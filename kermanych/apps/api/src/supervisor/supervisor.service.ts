@@ -3953,7 +3953,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     if ((await this.worktree.unmergedFiles(dir)).length)
       throw new Error("unresolved merge conflicts - resolve them before finishing");
     if (await this.worktree.hasUncommitted(dir))
-      await this.worktree.commitAll(dir, `session work: ${s.name}`);
+      await this.worktree.commitAll(dir, `session work: ${s.name}\n\nCo-Authored-By: ${KERMANYCH_COAUTHOR}`);
 
     // The card's reports take their last listing NOW: below, the worktree is removed (or the
     // in-place checkout handed back to its base) and the Live with its transcript dropped. A
