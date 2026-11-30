@@ -523,6 +523,43 @@ launches are independent, and its mirror is removed on its own «Відключ�
   Kermanych asks where the ticket should go next and applies that transition in
   Jira.
 
+### Linear
+
+A workspace can mirror **one Linear team** onto «Дошка». The owner connects it in
+**Менеджмент → Integrations** in two steps: a personal API key (linear.app → Settings → API),
+checked against Linear before it is accepted, then the team picker. Changing the team
+(«Змінити команду») re-points the same connection; «Відключити Linear» removes the mirror. The
+board page grows a «Linear» view next to «Задачі» (and Jira / Plane when they are connected).
+
+- **Keys are personal and local.** Each member who wants to *act* adds their own Linear API
+  key in the Linear card's settings on the Integrations tab. Acting means moving, commenting,
+  creating/editing/deleting tickets and subtasks. The key is stored in this machine's registry
+  SQLite (`linear_tokens`, keyed by the Linear organization and the member) and never reaches
+  the cloud. Actions land in Linear under that member's own account. A member without a key
+  gets a read-only mirror.
+- **The columns are the team's workflow states.** Each state is one column, in Linear's order.
+  Dragging a card to a column moves the ticket to that state; the card moves only once Linear
+  accepts the change.
+- **Linear is the source of truth.** The mirror lives in Supabase behind workspace membership.
+  Whoever has the Linear view open polls Linear every ~30 s (a shared lease keeps N open boards
+  to one poller), and a poll reads only the tickets changed since the last one, with their
+  comments and attachments. The team's states, and tickets deleted in Linear, are reconciled by
+  a full sweep every 10 minutes and on «Синхронізувати», which also skips the lease. Your own
+  actions are written to Linear at once and reflected back immediately.
+- **Text is Markdown both ways.** Linear stores descriptions and comments as Markdown, so they
+  go through unchanged.
+- **Fields:** the five Linear priorities (none, urgent, high, medium, low), the estimate in
+  points, labels chosen by name (names the team does not define are dropped), the assignee,
+  the due date and the parent. The start date is read-only: Linear sets it when work starts.
+- **No worklogs, no uploads.** Linear has no time tracking, so the ticket dialog has no
+  «Ворклоги» tab. Attachments are Linear's links, listed read-only.
+- **Tickets launch like tasks.** «Запустити» asks for the Kermanych project (repo) and the
+  Linear state to move the ticket to (skipped when it is already in a started state), and runs
+  it on a hidden shadow task (`tasks.linear_key`); the card wears the agent's live status chip.
+  If Linear refuses the state change, the session still runs and the refusal is shown beside
+  it. After the merge, Kermanych asks the developer who ran it which state the ticket goes to
+  next.
+
 ### Plane
 
 A workspace can mirror **up to ten Plane projects** onto «Дошка», from Plane Cloud or a
@@ -1396,9 +1433,11 @@ reply, see [Voice dictation](#voice-dictation-диктування) — free, lo
 - **Cost.** $0.05 per minute of conversation, billed per second to your key, plus 15 s at each
   connection start; the agent runs on your usual Claude / omp plan.
 - **macOS microphone.** The first conversation triggers the system prompt
-  (`NSMicrophoneUsageDescription`). The `.dmg` is unsigned, so macOS may ask again after
-  installing a new build. Refused once: System Settings → Privacy & Security → Microphone. The
-  embedded session browser never gets the microphone.
+  (`NSMicrophoneUsageDescription`). Release builds are signed and notarized (see
+  [Installing a release](#installing-a-release)); a local unsigned build
+  ([Building locally](#building-locally)) may be asked again after each rebuild. Refused once:
+  System Settings → Privacy & Security → Microphone. The embedded session browser never gets
+  the microphone.
 
 ### Voice dictation («Диктування»)
 
@@ -1744,7 +1783,7 @@ is gone: prototyping on the live app is «Синергія» below (spec:
 
 The «Синергія» tab, right after «Дошка», is for building a feature by talking to the running
 app: «прибери кнопку», «перемісти ліворуч», «перенеси пункт меню в іншу секцію», «додай сторінку
-зі списком замовлень», by text, by voice and with «◎ Вказати». Each change should land in seconds;
+зі списком замовлень», by text, by dictation and with «◎ Вказати». Each change should land in seconds;
 when the result is right, «Імплементувати» hands it to a regular agent, or «Задача →» files it as
 a card for later or for a teammate (specs: `docs/specs/2026-11-06-synergy.md`,
 `docs/specs/2026-11-09-merge-design-into-synergy.md`).
@@ -1764,9 +1803,9 @@ a card for later or for a teammate (specs: `docs/specs/2026-11-06-synergy.md`,
   (missing data is hardcoded and marked `synergy-mock`), no tests, checks, docs or commits, no
   questions. Synergy sessions never wait for an agent slot.
 - **Requests.** Every request carries the preview's current address and the picks in the tray
-  (then the tray empties), whether typed, sent with «Надіслати агенту» or said in a
-  [voice conversation](#voice-conversation-голосова-розмова), so «оце перемісти ліворуч» after a ◎ pick reaches the
-  agent with the element.
+  (then the tray empties), whether typed, sent with «Надіслати агенту» or
+  [dictated](#voice-dictation-диктування) with 🎤, so «оце перемісти ліворуч» after a ◎ pick
+  reaches the agent with the element. «Синергія» has no voice conversation, only dictation.
 - **Steps.** After every turn that changed files, Kermanych commits the worktree itself
   (`synergy: <request>`, `--no-verify`, no model call). The strip under the browser lists the
   steps from «Початок»; «Повернутися сюди» brings a step's files back as a new commit
