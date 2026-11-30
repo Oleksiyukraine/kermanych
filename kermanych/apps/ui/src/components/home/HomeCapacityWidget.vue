@@ -28,14 +28,7 @@
           :title="t('management.home.capacity.period')"
           placement="down"
         />
-        <KChipSelect
-          v-if="src.available.length > 1"
-          :model-value="src.kind ?? 'jira'"
-          :options="TRACKER_SOURCE_OPTIONS"
-          :title="t('management.capacity.source')"
-          placement="down"
-          @update:model-value="(v: string) => src.setKind(v)"
-        />
+        <TrackerSource compact />
         <span class="capw__range mono">{{ range.from }} — {{ range.to }}</span>
       </div>
 
@@ -89,11 +82,11 @@ import { useI18n } from 'vue-i18n';
 import { RouterLink } from 'vue-router';
 import KChipSelect from 'components/kit/KChipSelect.vue';
 import KSkeleton from 'components/kit/KSkeleton.vue';
+import TrackerSource from 'components/capacity/TrackerSource.vue';
 import { useLoadPhase } from '../../composables/useLoadPhase';
 import { useTrackerSource } from 'stores/tracker';
 import { useNow } from '../../composables/useNow';
 import { hours } from '../../lib/format';
-import { TRACKER_SOURCE_OPTIONS } from '../../lib/tracker-source';
 import {
   CAPACITY_PRESETS,
   DEFAULT_HOURS_PER_DAY,

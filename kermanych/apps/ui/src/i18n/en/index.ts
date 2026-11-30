@@ -3019,12 +3019,13 @@ export const en: MessageSchema = {
     },
     capacity: {
       leadBefore: 'Team capacity of workspace',
-      leadAfter: '— tracker (Jira or Plane) estimates and logged work against {hours} h per person per business day.',
+      leadAfter: '— estimates and logged work from the connected tracker, against {hours} h per person per business day.',
       gateTitle: 'Capacity reads from Jira or Plane',
       gateText: 'Team Capacity adds up the estimates and worklogs of the workspace’s Jira board or Plane project. The native board has no estimates, so there is nothing to show until Jira or Plane is connected.',
       gateButton: 'Open Integrations',
       loadError: 'Could not read the tracker mirror: {error}',
       source: 'Tracker',
+      sourceLabel: 'Source',
       from: 'From',
       to: 'To',
       preset: {

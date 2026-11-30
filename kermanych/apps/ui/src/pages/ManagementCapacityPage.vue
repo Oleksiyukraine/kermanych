@@ -27,9 +27,13 @@
     </template>
 
     <template v-else>
+      <!-- Which tracker every figure below comes from, and its switch when both are connected.
+           Its own row: the toolbar's widths are positional (nth-child) and assume dates first. -->
+      <div class="cap__source">
+        <TrackerSource />
+      </div>
+
       <div class="cap__toolbar">
-        <!-- Which tracker the screen reads, offered only when the workspace has both. -->
-        <KTabs v-if="src.available.length > 1" v-model="sourceModel" :tabs="TRACKER_SOURCE_OPTIONS" />
         <KDateField
           :model-value="from"
           :label="t('management.capacity.from')"
@@ -192,8 +196,8 @@
 // range the operator picks. The shell (ManagementPage) renders the heading and the workspace
 // gate; this component assumes a workspace and adds one gate of its own: a Jira board or a
 // Plane project, because the native board has no estimates and capacity without estimates is
-// a blank chart. With both connected, the toolbar's «Jira | Plane» switch picks the source
-// (stores/tracker.ts).
+// a blank chart. The source row names the tracker and board the figures come from and, with
+// both connected, switches between them (components/capacity/TrackerSource.vue, stores/tracker.ts).
 //
 // View state only. Every number comes from lib/capacity.ts `capacityReport`, which is also
 // what the Менеджмент assistant is handed — so a figure quoted in the chat is a figure on
@@ -211,12 +215,12 @@ import KTag from 'components/kit/KTag.vue';
 import KSkeleton from 'components/kit/KSkeleton.vue';
 import { useLoadPhase } from '../composables/useLoadPhase';
 import CapacityChart from 'components/capacity/CapacityChart.vue';
+import TrackerSource from 'components/capacity/TrackerSource.vue';
 import { useTrackerSource, type TrackerToken } from 'stores/tracker';
 import { useNow } from '../composables/useNow';
 import { formatIsoDate } from '../lib/calendar';
 import { hours } from '../lib/format';
 import { UNASSIGNED } from '../lib/jira-view';
-import { TRACKER_SOURCE_OPTIONS } from '../lib/tracker-source';
 import {
   CAPACITY_PRESETS,
   DEFAULT_HOURS_PER_DAY,
@@ -245,11 +249,6 @@ const src = useTrackerSource();
 // The report is anchored on today; a minute's tick is enough for a screen measured in days.
 const nowMs = useNow(60_000);
 const today = computed(() => todayIso(nowMs.value));
-
-const sourceModel = computed({
-  get: () => src.kind ?? 'jira',
-  set: (v: string) => src.setKind(v),
-});
 
 const TEAM = '@team';
 const ALL = '';
@@ -465,7 +464,7 @@ watch(
 );
 
 watch(range, () => void loadWorklogs());
-// The «Jira | Plane» switch: the other tracker's worklogs. A source appearing or vanishing
+// The source switch: the other tracker's worklogs. A source appearing or vanishing
 // (null on either side) is a workspace switch or the first probe, which enter() covers.
 watch(
   () => src.kind,
@@ -662,6 +661,12 @@ const issueRows = computed<CapacityIssueRow[]>(() =>
   margin: 0;
   font-size: var(--k-fs-xs);
   color: var(--k-faint);
+}
+
+.cap__source {
+  display: flex;
+  align-items: center;
+  min-width: 0;
 }
 
 .cap__toolbar {
