@@ -131,7 +131,10 @@ test("auto-commits uncommitted worktree work onto the branch before retiring it"
   expect(await sup.finishSession(id)).toEqual({ finished: true, branch: "kermanych/s1" });
 
   expect(git(repo, "show", "kermanych/s1:dirty.txt").trim()).toBe("uncommitted");
-  expect(git(repo, "log", "--oneline", "kermanych/s1").trim()).toMatch(/session work: task one/);
+  // The full message: a subject, a blank line, and the trailer every Kermanych commit carries.
+  expect(git(repo, "log", "-1", "--format=%B", "kermanych/s1").trim()).toBe(
+    "session work: task one\n\nCo-Authored-By: Kermanych <327010303+kermanychsupport-ai@users.noreply.github.com>",
+  );
   expect(existsSync(join(repo, "dirty.txt"))).toBe(false); // dev never saw it
 });
 
