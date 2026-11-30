@@ -3035,9 +3035,11 @@ Wherever it is opened, that chat is a real assistant, and it is deliberately nar
 - **It reads the team's capacity.** Team Capacity is the one section marked `read`: the
   screen adds up the tracker's remaining estimates (spread over business days up to
   each ticket's due date) and its worklogs against 8 h per person per business day, for a
-  date range you pick. The tracker is the workspace's Jira board or Plane project; with both
-  connected, a «Jira | Plane» switch on the screen and on the Home capacity and tasks tiles
-  picks one (remembered per workspace, Jira by default). A Plane item counts as estimated only
+  date range you pick. The tracker is the workspace's Jira board or Plane project. A «Джерело»
+  marker at the top of the screen and on the Home capacity and tasks tiles names it: the tracker,
+  then the board's or project's key and name (on the tiles, in the tip). With both connected,
+  the tracker name in the marker is a «Jira | Plane» switch that picks one (remembered per
+  workspace, Jira by default). A Plane item counts as estimated only
   with a time-type estimate. The screen shows the range as a chart or a table, for the whole
   team or the people you tick
   in the roster picker — the chart, the table and the totals all show that same selection. The

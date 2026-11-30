@@ -1,15 +1,9 @@
 <template>
   <div class="taskw">
-    <!-- Which tracker the tile reads, offered only when the workspace has both; the pick is
+    <!-- Which tracker the tile reads, and its switch when the workspace has both; the pick is
          shared with the capacity tile (stores/tracker.ts). -->
-    <div v-if="src.available.length > 1" class="taskw__toolbar">
-      <KChipSelect
-        :model-value="src.kind ?? 'jira'"
-        :options="TRACKER_SOURCE_OPTIONS"
-        :title="t('management.capacity.source')"
-        placement="down"
-        @update:model-value="(v: string) => src.setKind(v)"
-      />
+    <div v-if="src.integration" class="taskw__toolbar">
+      <TrackerSource compact />
     </div>
     <p v-if="src.integration === null" class="taskw__note mono">
       {{ t('management.home.tasks.gate') }}
@@ -67,13 +61,12 @@ import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { RouterLink } from 'vue-router';
 import { useTrackerSource } from 'stores/tracker';
-import KChipSelect from 'components/kit/KChipSelect.vue';
 import KSkeleton from 'components/kit/KSkeleton.vue';
+import TrackerSource from 'components/capacity/TrackerSource.vue';
 import { useLoadPhase } from '../../composables/useLoadPhase';
 import { useNow } from '../../composables/useNow';
 import { todayIso } from '../../lib/capacity';
 import { todayTaskGroups, type TodayGroup } from '../../lib/home-digest';
-import { TRACKER_SOURCE_OPTIONS } from '../../lib/tracker-source';
 
 defineProps<{ workspaceId: string }>();
 

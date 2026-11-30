@@ -3,6 +3,8 @@
 // (docs/specs/2026-11-04-plane-integration.md, Decision 14). Pure, so the rule is tested
 // apart from the stores that feed it.
 
+import type { JiraIntegration, PlaneIntegration } from '@kermanych/cloud';
+
 export type TrackerKind = 'jira' | 'plane';
 
 // The «Jira | Plane» switch's options: product names, the same in every language.
@@ -24,4 +26,14 @@ export function pickTrackerSource(available: readonly TrackerKind[], stored: str
   if (stored && (available as readonly string[]).includes(stored)) return stored as TrackerKind;
   if (available.includes('jira')) return 'jira';
   return available[0] ?? null;
+}
+
+/**
+ * The board or project the numbers come from, as the source marker names it: the key
+ * prefix the operator sees on every ticket, then the name they gave it when connecting.
+ */
+export function trackerSourceScope(integration: JiraIntegration | PlaneIntegration): string {
+  return 'boardName' in integration
+    ? `${integration.projectKey} · ${integration.boardName}`
+    : `${integration.projectIdentifier} · ${integration.projectName}`;
 }
