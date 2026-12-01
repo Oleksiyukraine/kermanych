@@ -84,6 +84,8 @@ it. The notification must show the findings of its run's session.
   - `components/assistant/ScheduleSlipView.vue`: the run's session from the orchestrator store;
     the «Знахідки · N» block with `SessionFindings` under the text; the confirmation before
     deleting a slip whose session has open findings.
+  - `components/agents/SessionFindings.vue`: emits `count` (all findings of the session) once its
+    list has answered, so the slip view shows the block only when there is something in it.
   - `components/assistant/ScheduleSlipCard.vue`: «⚑ N знахідок» in the meta line.
   - i18n `uk` / `en`: the block heading, the card mark (plural), the confirmation's title and
     message.
@@ -93,8 +95,19 @@ it. The notification must show the findings of its run's session.
 
 ## Verification
 
-- `apps/ui` `vitest run --maxWorkers=4` for the touched components, `vue-tsc --noEmit`.
-- Live preview: a seeded run slip whose session holds open findings — the card shows «⚑ N
-  знахідок»; the view lists them under the text; «Відхилити» lowers the mark on the card;
-  «Видалити сповіщення» asks, and deletes at once once none is open; a slip of a session without
-  findings shows no block.
+- `apps/ui`: `vue-tsc --noEmit` clean; `vitest run --maxWorkers=4` on `notification-center`,
+  `schedules`, `findings`, `i18n-completeness`, `i18n-plural`: 62 passed.
+- Live preview (`KERMANYCH_PREVIEW=1`, seeded DB with two run slips: one whose session holds a
+  `security` and a `bug` finding, one whose session holds none):
+  - the feed showed «⚑ 2 знахідки» on the first slip and nothing on the second;
+  - the first slip's view listed both findings under the text, headed «Знахідки · 2», with
+    «Створити задачу →» and «Відхилити»;
+  - «Відхилити» turned the row into «відхилено» and the card's mark into «⚑ 1 знахідка» live;
+  - «Видалити сповіщення» asked «Нерозглянутих знахідок у цьому запуску: 1. Вони лишаться в
+    сесії на «Агентах».»; «Видалити» removed the slip, and both findings stayed in
+    `session_findings` (one `dismissed`, one `open`);
+  - the second slip's view showed no findings block, and «Видалити сповіщення» removed it at
+    once.
+- Not exercised: filing a finding from the slip view into a real board, Jira or Plane (the
+  preview has no cloud); the dialog is the same `SessionFindings` one «Агенти» and the research
+  panel use.

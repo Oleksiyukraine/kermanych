@@ -2159,7 +2159,7 @@ at most 20 open findings. Past that, the tool refuses and tells the agent to men
 problems in its reply.
 
 - **Where.** The session's **Знахідки** tab on «Агенти» lists them (a research shows the same list
-  behind «Знахідки N» in its panel). Its counter and the ⚑ mark on the agent's session card show how many are still open.
+  behind «Знахідки N» in its panel, and a scheduled run's notification under its text). Its counter and the ⚑ mark on the agent's session card show how many are still open.
   A new report arrives live, and it does not change the session's status or interrupt the
   agent.
 - **Створити задачу →** opens one dialog for every target, prefilled and editable: the title,
@@ -2907,8 +2907,12 @@ else sees them and nothing is written to the cloud apart from a run's hidden boa
   reminders (with «Готово» and «Відкласти» 10 хв / 1 год), finished runs and runs that were
   skipped or failed, with the reason. Clicking a slip opens its details over the console, the way
   a «Розклад» row opens its task: the kind, the project, the status, when it fired and for which
-  time, and the text — the reminder, the run's answer or why it did not run. Under it are two
-  buttons. «Видалити сповіщення» removes the slip for good (the run stays in the task's history).
+  time, and the text — the reminder, the run's answer or why it did not run. A project run's
+  findings follow the text under «Знахідки · N», the same list as the session's «Знахідки» tab,
+  each with «Створити задачу →» and «Відхилити»; while some are still open, the slip in the feed
+  shows «⚑ N знахідок». Under it are two buttons. «Видалити сповіщення» removes the slip for good
+  (the run stays in the task's history); while the run has open findings it asks first, and the
+  findings stay in the session.
   «Створити задачу» closes ЦТ and opens «Нова задача» on «Агенти» in the slip's project (or the
   selected one; with neither the button is off), its description the text under a line saying
   which task and when; a card made from a finished run marks that run «Взято в роботу». A

@@ -219,6 +219,9 @@ import { useDictationField } from '../../composables/useDictationField';
 import { useDraft } from '../../lib/drafts';
 
 const props = defineProps<{ session: Session }>();
+// How many findings the session holds, in every state, once its list has answered: a host
+// that shows the pane only when there is something in it (ScheduleSlipView) reads it here.
+const emit = defineEmits<{ count: [n: number] }>();
 
 const { t } = useI18n();
 const store = useOrchestrator();
@@ -249,6 +252,10 @@ async function load(): Promise<void> {
     if (props.session.id === id) loadError.value = errorText(e);
   }
 }
+
+watch([findings, loadedFor], () => {
+  if (loadedFor.value === props.session.id) emit('count', findings.value.length);
+});
 
 watch(
   () => props.session.id,

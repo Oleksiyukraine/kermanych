@@ -15,9 +15,10 @@
         <span class="ssc__when mono">{{ renderTime(t, relativeTime(slip.at, now)) }}</span>
       </span>
       <span class="ssc__text">{{ line }}</span>
-      <span v-if="marker || due" class="ssc__meta mono">
+      <span v-if="marker || due || findings" class="ssc__meta mono">
         <span v-if="marker" class="ssc__mark">{{ marker }}</span>
         <span v-if="due">{{ due }}</span>
+        <span v-if="findings" class="ssc__findings">{{ t('cuk.notifications.slip.findingsMark', { n: findings }, findings) }}</span>
       </span>
     </button>
     <div class="ssc__actions">
@@ -83,6 +84,13 @@ const due = computed(() =>
     ? t('cuk.notifications.slip.due', { at: formatFiring(props.slip.scheduledFor, task.value?.timeZone ?? machineTimeZone(), locale.value) })
     : '',
 );
+
+// The run's session's open findings, live (docs/specs/2026-12-01-schedule-run-findings-in-slip.md,
+// decision 2): filing or dismissing one lowers it, and at 0 the mark goes.
+const findings = computed(() => {
+  const id = props.slip.sessionId;
+  return (id && local.sessions.find((s) => s.id === id)?.openFindings) || 0;
+});
 
 const seen = () => schedules.markSlipsSeen([props.slip.id]);
 
@@ -205,6 +213,11 @@ const runNow = useAsyncAction(async () => {
   border: var(--k-rule-thin) solid var(--k-warning);
   border-radius: var(--k-r-pill);
   color: var(--k-text);
+}
+
+// The ⚑ of the session card on «Агенти» (KSessionCard .k-session-card__findings).
+.ssc__findings {
+  color: var(--k-accent);
 }
 
 .ssc__actions {

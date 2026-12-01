@@ -4693,6 +4693,9 @@ export const uk = {
         toastReminder: 'Нагадування: {text}',
         toastRun: '«{name}»: {text}',
         toastFailed: '«{name}» не виконано: {text}',
+        // docs/specs/2026-12-01-schedule-run-findings-in-slip.md
+        findings: 'Знахідки · {n}',
+        findingsMark: '⚑ {n} знахідка | ⚑ {n} знахідки | ⚑ {n} знахідок',
       },
       loadFailed: 'Не вдалося прочитати сповіщення: {error}. Повторна спроба — автоматично.',
       retry: 'Спробувати ще',
@@ -5593,6 +5596,11 @@ export const uk = {
     deleteSchedule: {
       title: 'Видалити задачу за розкладом?',
       message: 'Задачу «{name}» буде видалено разом з історією її запусків.',
+    },
+    // docs/specs/2026-12-01-schedule-run-findings-in-slip.md, decision 3.
+    deleteSlipWithFindings: {
+      title: 'Видалити сповіщення?',
+      message: 'Нерозглянутих знахідок у цьому запуску: {n}. Вони лишаться в сесії на «Агентах».',
     },
     clearScheduleNotes: {
       title: 'Очистити нотатки?',
