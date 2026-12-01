@@ -4,7 +4,8 @@
 import { defineConfig } from '#q-app/wrappers';
 import { execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { createRequire } from 'node:module';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 // The one version of the app: electron-builder stamps it into the bundle (app.getVersion(),
@@ -22,6 +23,29 @@ const ENTITLEMENTS = join(appDir, 'src-electron', 'entitlements.mac.plist');
 // the api looks when packaged.
 const WHISPER_BUILD_SCRIPT = join(appDir, 'scripts', 'build-whisper-server.sh');
 const WHISPER_SERVER = join(appDir, '..', '..', '.whisper-build', 'bin', 'whisper-server');
+
+// `pnpm dev:app` runs the stock Electron.app from node_modules, so the Dock and the application
+// menu name it «Electron»: macOS takes the name from the bundle's Info.plist, and app.setName()
+// does not reach the Dock. Write our product name into that Info.plist before the dev launch.
+// The stock bundle is ad-hoc signed with its Info.plist unbound, so the edit breaks no
+// signature. LaunchServices caches bundle names per path, so a changed bundle is re-registered.
+const PRODUCT_NAME = 'Kermanych';
+const LSREGISTER =
+  '/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister';
+function brandDevElectron() {
+  // require('electron') is the path of the binary: <bundle>.app/Contents/MacOS/Electron.
+  const electronBinary = createRequire(import.meta.url)('electron') as string;
+  const bundle = resolve(dirname(electronBinary), '..', '..');
+  const plist = join(bundle, 'Contents', 'Info.plist');
+  let changed = false;
+  for (const key of ['CFBundleName', 'CFBundleDisplayName']) {
+    const current = execFileSync('plutil', ['-extract', key, 'raw', plist], { encoding: 'utf8' }).trim();
+    if (current === PRODUCT_NAME) continue;
+    execFileSync('plutil', ['-replace', key, '-string', PRODUCT_NAME, plist]);
+    changed = true;
+  }
+  if (changed) execFileSync(LSREGISTER, ['-f', bundle]);
+}
 
 export default defineConfig((ctx) => {
   return {
@@ -45,6 +69,10 @@ export default defineConfig((ctx) => {
       vueRouterMode: 'hash', // 'hash' | 'history'
 
       env: { APP_VERSION },
+
+      beforeDev() {
+        if (ctx.modeName === 'electron' && process.platform === 'darwin') brandDevElectron();
+      },
 
       // @kermanych/core is a CJS workspace dep consumed via its built dist. Vite prebundles it
       // (optimizeDeps) and converts its CJS named exports (commonjsOptions). Two hazards handled:
@@ -102,7 +130,7 @@ export default defineConfig((ctx) => {
 
       builder: {
         appId: 'com.kermanych.app', // never change: the updater matches installs by it
-        productName: 'Kermanych',
+        productName: PRODUCT_NAME,
         // Signed, notarized releases (docs/specs/2026-10-12-desktop-releases-and-updates.md).
         // The release workflow hands electron-builder the Developer ID certificate (CSC_LINK,
         // CSC_KEY_PASSWORD) and an App Store Connect API key (APPLE_API_KEY*). A local

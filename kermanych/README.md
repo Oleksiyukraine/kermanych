@@ -1134,6 +1134,12 @@ pnpm dev:app      # run the desktop app in dev
 pnpm build:app    # build the dmg + zip (macOS) or AppImage (Linux) under apps/ui/dist/electron/Packaged
 ```
 
+On macOS `pnpm dev:app` runs the stock `Electron.app` from `node_modules`. Before the launch it
+writes `Kermanych` into that bundle's `Info.plist` (`CFBundleName`, `CFBundleDisplayName`) and
+re-registers it with LaunchServices, so the Dock and the application menu say «Kermanych»
+rather than «Electron» (`brandDevElectron` in `apps/ui/quasar.config.ts`). An Electron
+reinstall restores the stock plist; the next `pnpm dev:app` writes it again.
+
 A local build is signed only when a **Developer ID Application** identity is in your login
 keychain: electron-builder finds it by itself, and macOS asks once whether `codesign` may use the
 key (answer **Always Allow**; a shell that cannot show that prompt fails with
