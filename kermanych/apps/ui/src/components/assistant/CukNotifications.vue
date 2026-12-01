@@ -47,6 +47,10 @@
       <div v-if="store.tab === 'feed'" class="nc__page" role="tabpanel">
         <KSkeleton v-if="feedPhase === 'skeleton'" variant="rows" :rows="4" />
         <template v-else-if="feedPhase === 'ready'">
+          <!-- The header's project or workspace by default; «Усі» shows every project's slips. -->
+          <div v-if="store.scopeIds" class="nc__scope">
+            <KToggle :options="[scopeLabel, allLabel]" :model-value="store.showAll ? allLabel : scopeLabel" @update:model-value="store.showAll = $event === allLabel" />
+          </div>
           <!-- Under the tabs, not beside them: three tabs and the unread count fill the 300 px head. -->
           <div v-if="store.unread" class="nc__bar">
             <KBtn variant="ghost" :loading="markAll.busy.value" @click="markAll.run()">✓ {{ t('cuk.notifications.markAll') }}</KBtn>
@@ -59,9 +63,10 @@
             {{ t('cuk.schedule.loadFailed', { error: schedules.loadError }) }}
           </p>
           <p v-if="!store.feed.length && store.phase !== 'error'" class="nc__blank">{{ t('cuk.notifications.empty') }}</p>
+          <p v-else-if="!store.visibleFeed.length && store.phase !== 'error'" class="nc__blank">{{ t('cuk.notifications.scope.empty') }}</p>
           <ul v-else class="nc__list">
             <li
-              v-for="item in store.feed"
+              v-for="item in store.visibleFeed"
               :key="item.kind === 'skill-improvement' ? item.entry.id : item.kind === 'app-update' ? item.update.id : `slip:${item.slip.id}`"
             >
               <button
@@ -168,6 +173,7 @@ import { tasksInWorkspace } from '../../lib/schedules';
 import { sessionScopedProjectIds } from '../../lib/scope';
 import KBtn from 'components/kit/KBtn.vue';
 import KSkeleton from 'components/kit/KSkeleton.vue';
+import KToggle from 'components/kit/KToggle.vue';
 import ScheduleRow from './ScheduleRow.vue';
 import ScheduleSlipCard from './ScheduleSlipCard.vue';
 
@@ -209,6 +215,12 @@ const sortedTasks = computed(() =>
 // «Оновлення»: each version's heading, date and first note. The changelog is bundled, so this is
 // worked out once.
 const versions = appUpdate.changelog.map((e) => ({ version: e.version, date: e.date, summary: changelogSummary(e.body) }));
+
+// The scope toggle's two segments. «Усі» carries how many slips the scope keeps out.
+const scopeLabel = computed(() => t(local.selectedProjectId ? 'cuk.notifications.scope.project' : 'cuk.notifications.scope.workspace'));
+const allLabel = computed(() =>
+  store.outOfScope ? t('cuk.notifications.scope.allCount', { n: store.outOfScope }) : t('cuk.notifications.scope.all'),
+);
 
 // A failure is the default toast: the list itself stays as it was.
 const markAll = useAsyncAction(() => store.markAllSeen());
@@ -356,6 +368,12 @@ function origin(e: SkillImprovementEntry): string {
   line-height: 14px;
   letter-spacing: 0;
   text-align: center;
+}
+
+// «Цей проєкт | Усі» at the head of the feed, at its left.
+.nc__scope {
+  display: flex;
+  margin-bottom: var(--k-sp-2);
 }
 
 // «✓ Позначити все прочитаним» above the feed, at its right.

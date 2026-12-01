@@ -56,7 +56,9 @@ import { IS_PREVIEW } from '../lib/preview';
 import { globalTr } from '../boot/i18n';
 import { bounceDock } from '../lib/dock';
 import { reasonText } from '../lib/schedules';
-import { isUnseen, mergeFeed, type NotificationItem } from '../lib/notification-feed';
+import { feedInScope, isUnseen, mergeFeed, type NotificationItem } from '../lib/notification-feed';
+import { sessionScopedProjectIds } from '../lib/scope';
+import { useProjects } from './projects';
 import { useAppUpdate } from './app-update';
 import { cloudReadErrorText } from '../lib/cloud-errors';
 
@@ -99,6 +101,7 @@ export const useNotificationCenter = defineStore('notification-center', () => {
   const overlay = useAssistantOverlay();
   const schedules = useSchedules();
   const appUpdate = useAppUpdate();
+  const projects = useProjects();
 
   // The cloud rows. Newest first, at most SKILL_IMPROVEMENTS_KEEP: the cloud keeps no more, so
   // neither does the column.
@@ -122,6 +125,26 @@ export const useNotificationCenter = defineStore('notification-center', () => {
   // The one feed: cloud improvements, local slips and local app updates by time (lib/notification-feed.ts).
   const feed = computed(() => mergeFeed(items.value.map((i) => i.entry), schedules.slips ?? [], appUpdate.updates));
   const unread = computed(() => feed.value.filter(isUnseen).length);
+
+  // The column shows the header's scope by default: the selected project, or the selected
+  // workspace's projects read as the Агенти page reads them (lib/scope.ts sessionScopedProjectIds).
+  // Nothing selected is no scope. «Усі» (`showAll`) lifts it for the life of the app; the count
+  // and the avatar's dot stay on the whole feed, so news of another project is still heard.
+  const showAll = ref(false);
+  const scopeIds = computed<string[] | undefined>(() => {
+    const workspaceId = ui.selectedWorkspaceId;
+    const projectId = ui.selectedProjectId;
+    if (!workspaceId && !projectId) return undefined;
+    return sessionScopedProjectIds(
+      { workspaceId, projectId },
+      { projects: projects.projects, listRead: projects.listRead },
+      ui.projectWorkspace,
+    );
+  });
+  const scopedFeed = computed(() => feedInScope(feed.value, scopeIds.value));
+  const visibleFeed = computed(() => (showAll.value ? feed.value : scopedFeed.value));
+  // What the scope keeps out — the count on «Усі».
+  const outOfScope = computed(() => feed.value.length - scopedFeed.value.length);
 
   let started = false;
   // Bumped by every (re)bind, so a read that lands after a sign-out or a user switch is dropped.
@@ -181,13 +204,15 @@ export const useNotificationCenter = defineStore('notification-center', () => {
   }
 
   // «Переглянути» on a slip: a run without a project opens its full answer; any other slip opens
-  // the window on the feed, where it sits on top.
+  // the window on the feed, where it sits on top — with «Усі» on when the scope would hide it.
   function viewSlip(slip: ScheduleSlip): void {
     if (slip.body && !slip.sessionId) {
       openSlip(slip.id);
       return;
     }
     close();
+    const ids = scopeIds.value;
+    if (ids && slip.projectId && !ids.includes(slip.projectId)) showAll.value = true;
     tab.value = 'feed';
     overlay.show();
   }
@@ -439,6 +464,10 @@ export const useNotificationCenter = defineStore('notification-center', () => {
   return {
     items,
     feed,
+    visibleFeed,
+    showAll,
+    scopeIds,
+    outOfScope,
     phase,
     error,
     tab,
