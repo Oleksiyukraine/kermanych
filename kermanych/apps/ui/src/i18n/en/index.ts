@@ -4674,6 +4674,9 @@ export const en: MessageSchema = {
         toastReminder: 'Reminder: {text}',
         toastRun: '«{name}»: {text}',
         toastFailed: '«{name}» did not run: {text}',
+        // docs/specs/2026-12-01-schedule-run-findings-in-slip.md
+        findings: 'Findings · {n}',
+        findingsMark: '⚑ {n} finding | ⚑ {n} findings',
       },
       loadFailed: 'Could not read the notifications: {error}. Retrying automatically.',
       retry: 'Try again',
@@ -5573,6 +5576,11 @@ export const en: MessageSchema = {
     deleteSchedule: {
       title: 'Delete the scheduled task?',
       message: 'The task «{name}» is deleted with its run history.',
+    },
+    // docs/specs/2026-12-01-schedule-run-findings-in-slip.md, decision 3.
+    deleteSlipWithFindings: {
+      title: 'Delete the notification?',
+      message: 'Findings of this run not yet decided: {n}. They stay in the session on «Agents».',
     },
     clearScheduleNotes: {
       title: 'Clear the notes?',

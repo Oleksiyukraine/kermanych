@@ -3,9 +3,11 @@
        opened from the feed the way a «Розклад» row opens its task: what fired, when, for which
        project, how it ended and the text — a reminder's, a run's answer or the reason it did not
        run. A run with a result takes the operator's reaction
-       (docs/specs/2026-11-23-scheduled-task-run-memory.md, decision 5). The footer holds the two
-       things to do with a slip (docs/specs/2026-11-24-notification-panel-actions.md): delete it,
-       or turn what it says into a task. -->
+       (docs/specs/2026-11-23-scheduled-task-run-memory.md, decision 5), and a project run's
+       findings follow its text (docs/specs/2026-12-01-schedule-run-findings-in-slip.md). The
+       footer holds the two things to do with a slip
+       (docs/specs/2026-11-24-notification-panel-actions.md): delete it, or turn what it says into
+       a task. -->
   <section class="ssv" :aria-labelledby="headingId">
     <header class="ssv__head">
       <button
@@ -51,11 +53,18 @@
         </dl>
         <p v-if="failed" class="ssv__reason">{{ reasonText(t, slip.reason, slip.text) }}</p>
         <div v-else class="k-log__markdown ssv__text" v-html="renderMarkdown(slip.body ?? slip.text)"></div>
+        <!-- The run's findings live in its session; shown once its list says there are any. -->
+        <section v-if="session" v-show="showFindings" class="ssv__findings" :aria-labelledby="findingsId">
+          <h3 :id="findingsId" class="ssv__findings-head mono">
+            {{ findingsCount === undefined ? t('agents.tabs.findings') : t('cuk.notifications.slip.findings', { n: findingsCount }) }}
+          </h3>
+          <SessionFindings :session="session" @count="findingsCount = $event" />
+        </section>
       </template>
     </div>
 
     <footer v-if="slip" class="ssv__controls">
-      <KBtn variant="ghost" :loading="remove.busy.value" @click="remove.run()">{{ t('cuk.notifications.slip.delete') }}</KBtn>
+      <KBtn variant="ghost" :loading="remove.busy.value" @click="deleteSlip">{{ t('cuk.notifications.slip.delete') }}</KBtn>
       <KBtn
         variant="primary"
         :disabled="!taskProjectId || remove.busy.value"
@@ -81,6 +90,7 @@ import { useAssistantOverlay } from 'stores/assistant-overlay';
 import { useNow } from '../../composables/useNow';
 import { errorText, useAsyncAction } from '../../composables/useAsyncAction';
 import { useLoadPhase } from '../../composables/useLoadPhase';
+import { confirmAction } from '../../lib/confirm';
 import { relativeTime, renderTime } from '../../lib/time';
 import { renderMarkdown } from '../../lib/markdown';
 import { formatFiring, machineTimeZone, reasonText } from '../../lib/schedules';
@@ -88,6 +98,7 @@ import { locale } from '../../lib/locale';
 import KBtn from 'components/kit/KBtn.vue';
 import KSkeleton from 'components/kit/KSkeleton.vue';
 import ScheduleRunReaction from './ScheduleRunReaction.vue';
+import SessionFindings from 'components/agents/SessionFindings.vue';
 
 const props = defineProps<{ id: string }>();
 const emit = defineEmits<{ close: [] }>();
@@ -102,6 +113,7 @@ const overlay = useAssistantOverlay();
 const now = useNow(60_000);
 const headingId = useId();
 const backEl = ref<HTMLButtonElement | null>(null);
+const findingsId = useId();
 
 const slip = computed(() => schedules.slips?.find((s) => s.id === props.id));
 // The task the slip came from, while it is still in the schedule.
@@ -144,11 +156,38 @@ onMounted(() => {
   void nextTick(() => backEl.value?.focus());
 });
 
+// The run's session, while this machine still has it (archived ones included): its findings
+// follow the text (docs/specs/2026-12-01-schedule-run-findings-in-slip.md, decision 1). The block
+// shows as soon as open findings are known, so their list loads with a skeleton, and stays only
+// when the list holds any; a session without findings shows none.
+const session = computed(() => {
+  const id = slip.value?.sessionId;
+  return id ? local.sessions.find((s) => s.id === id) : undefined;
+});
+const findingsCount = ref<number>();
+const showFindings = computed(() => (findingsCount.value ?? session.value?.openFindings ?? 0) > 0);
+
 // «Видалити сповіщення»: gone for good, and the panel with it; the run stays in the task's history.
 const remove = useAsyncAction(async () => {
   await schedules.removeSlip(props.id);
   emit('close');
 });
+
+// Open findings are not dropped out of sight silently (decision 3): the operator is told they
+// stay in the session on «Агенти» first. Deleting the slip never touches them.
+async function deleteSlip(): Promise<void> {
+  const open = session.value?.openFindings ?? 0;
+  if (
+    open > 0 &&
+    !(await confirmAction({
+      title: t('confirmations.deleteSlipWithFindings.title'),
+      message: t('confirmations.deleteSlipWithFindings.message', { n: open }),
+      confirmLabel: t('confirmations.label.delete'),
+    }))
+  )
+    return;
+  await remove.run();
+}
 
 // What the panel shows, headed by where it came from (decision 4): the answer, the reason a run
 // did not happen, or the reminder's text. The title comes from the text, not from the header.
@@ -275,6 +314,25 @@ function createTask(): void {
 .ssv__text {
   font-size: var(--k-fs-sm);
   line-height: 1.5;
+}
+
+// The run's findings under its text, set off by a rule like the facts above the text.
+.ssv__findings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--k-sp-1);
+  margin-top: var(--k-sp-2);
+  padding-top: var(--k-sp-2);
+  border-top: var(--k-rule-thin) solid var(--k-line);
+}
+
+.ssv__findings-head {
+  margin: 0;
+  font-size: var(--k-fs-xs);
+  font-weight: var(--k-fw-semibold);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--k-muted);
 }
 
 // The task view's facts (ScheduleTaskView .stv__facts).
