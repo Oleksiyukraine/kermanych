@@ -4661,6 +4661,14 @@ export const uk = {
       count: 'Нових: {n}',
       markAll: 'Позначити все прочитаним',
       empty: 'Тут з’являтимуться нагадування й результати задач за розкладом, оновлення Kermanych, а також зміни, які ваші агенти вносять у ваші навички.',
+      // The feed's scope toggle: the header's project or workspace by default, or every project.
+      scope: {
+        project: 'Цей проєкт',
+        workspace: 'Цей воркспейс',
+        all: 'Усі',
+        allCount: 'Усі · {n}',
+        empty: 'Тут сповіщень немає. Сповіщення інших проєктів — в «Усі».',
+      },
       tabs: {
         feed: 'Сповіщення',
         schedule: 'Розклад',
