@@ -4633,6 +4633,14 @@ export const en: MessageSchema = {
       count: 'New: {n}',
       markAll: 'Mark all as read',
       empty: 'Reminders and results of scheduled tasks show up here, and so do Kermanych updates and changes your agents make to your skills.',
+      // The feed's scope toggle: the header's project or workspace by default, or every project.
+      scope: {
+        project: 'This project',
+        workspace: 'This workspace',
+        all: 'All',
+        allCount: 'All · {n}',
+        empty: 'No notifications here. Other projects’ notifications are under “All”.',
+      },
       tabs: {
         // Short: three equal thirds of the 300 px column; «Notifications» does not fit one.
         feed: 'Alerts',

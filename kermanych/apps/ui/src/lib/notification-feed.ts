@@ -40,3 +40,24 @@ export function isUnseen(i: NotificationItem): boolean {
   if (i.kind === 'app-update') return !i.update.seenAt;
   return !i.slip.seen;
 }
+
+/** The project an item is about; an app update, and a reminder or a one-shot run without a project, have none. */
+export function itemProjectId(i: NotificationItem): string | undefined {
+  if (i.kind === 'skill-improvement') return i.entry.projectId;
+  if (i.kind === 'schedule-slip') return i.slip.projectId;
+  return undefined;
+}
+
+/**
+ * The feed narrowed to the header's scope: an item of one of `projectIds`, or of no project at all —
+ * those are about the operator or the app, not a project, so every scope shows them (as
+ * lib/schedules.ts tasksInWorkspace keeps the tasks without a project). `undefined` is no scope.
+ */
+export function feedInScope(items: NotificationItem[], projectIds: readonly string[] | undefined): NotificationItem[] {
+  if (!projectIds) return items;
+  const inScope = new Set(projectIds);
+  return items.filter((i) => {
+    const id = itemProjectId(i);
+    return !id || inScope.has(id);
+  });
+}

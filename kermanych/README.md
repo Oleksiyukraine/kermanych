@@ -2822,6 +2822,14 @@ and says when an assistant is thinking, has answered, or there are new notificat
   per update this machine received, «Kermanych X · Оновлено з Y», kept in this machine's
   `localStorage` (the last 10), not in the cloud. Opening it shows that update's «Що нового».
 
+  The feed shows the project selected in the header by default — or, with only a workspace
+  selected, that workspace's projects — plus the entries that belong to no project (Kermanych
+  updates, reminders without a project). «Цей проєкт» / «Цей воркспейс» | «Усі» at its top
+  switches to every project; «Усі · N» says how many entries the scope hides, and the choice holds
+  until the app restarts. With nothing selected the feed shows everything. The unread count and
+  the character's dot count every project. «Переглянути» on a toast of another project's slip
+  opens the feed on «Усі».
+
   Below ~1280 px of window width the column hides behind 🔔, which carries the count of new entries.
 - **«Дослідження» is the second strip of the curtain**, for everyone (spec:
   `docs/specs/2026-11-16-research-mode.md`). An agent that only reads: ask how something works,

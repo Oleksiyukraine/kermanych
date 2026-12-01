@@ -44,7 +44,13 @@ vi.mock('@kermanych/cloud', () => ({
 const auth = reactive<{ user: { id: string } | null; client: object }>({ user: { id: 'u1' }, client: {} });
 vi.mock('../src/stores/auth', () => ({ useAuth: () => auth }));
 const notify = vi.fn();
-vi.mock('../src/stores/orchestrator', () => ({ useOrchestrator: () => ({ notify }) }));
+// The header's selection, the feed's default scope: nothing selected (no scope) unless a test picks one.
+const selection = reactive<{ selectedWorkspaceId?: string | undefined; selectedProjectId?: string | undefined; projectWorkspace: Record<string, string> }>({
+  projectWorkspace: {},
+});
+vi.mock('../src/stores/orchestrator', () => ({ useOrchestrator: () => Object.assign(selection, { notify }) }));
+const projectList = reactive<{ projects: { id: string; workspaceId: string }[]; listRead: boolean }>({ projects: [], listRead: true });
+vi.mock('../src/stores/projects', () => ({ useProjects: () => projectList }));
 const show = vi.fn();
 vi.mock('../src/stores/assistant-overlay', () => ({ useAssistantOverlay: () => ({ show }) }));
 // This machine's app updates, the column's other kind: none here, so these tests see skills only.
@@ -127,6 +133,9 @@ describe('notification center', () => {
     auth.user = { id: 'u1' };
     schedules.slips = [];
     slipListener = undefined;
+    selection.selectedWorkspaceId = undefined;
+    selection.selectedProjectId = undefined;
+    projectList.projects = [];
   });
 
   it('binds Realtime before the first read, lists newest first and raises no toast for old records', async () => {
@@ -316,6 +325,44 @@ describe('notification center', () => {
       const [text, kind] = notify.mock.calls[0]!;
       expect(text).toContain('cuk.schedule.reason.overlap');
       expect(kind).toBe('error');
+    });
+
+    it('the feed shows the selected project by default, keeps projectless slips, and «Усі» shows the rest', async () => {
+      projectList.projects = [
+        { id: 'p1', workspaceId: 'w1' },
+        { id: 'p2', workspaceId: 'w1' },
+        { id: 'p3', workspaceId: 'w2' },
+      ];
+      selection.selectedWorkspaceId = 'w1';
+      selection.selectedProjectId = 'p1';
+      schedules.slips = [
+        slip('s1', '2026-11-04T10:00:04Z', { projectId: 'p1' }),
+        slip('s2', '2026-11-04T10:00:03Z', { projectId: 'p2' }),
+        slip('s3', '2026-11-04T10:00:02Z'),
+      ];
+      const store = await started([entry('i1', { projectId: 'p3' })]);
+      const ids = () => store.visibleFeed.map((i) => (i.kind === 'skill-improvement' ? i.entry.id : i.kind === 'schedule-slip' ? i.slip.id : i.update.id));
+      expect(ids()).toEqual(['s1', 's3']);
+      expect(store.outOfScope).toBe(2);
+      // The dot and the count still hear every project.
+      expect(store.unread).toBe(4);
+      // A workspace without a project: every project of it.
+      selection.selectedProjectId = undefined;
+      expect(ids()).toEqual(['s1', 's2', 's3']);
+      store.showAll = true;
+      expect(ids()).toEqual(['s1', 's2', 's3', 'i1']);
+    });
+
+    it('«Переглянути» on a slip the scope hides opens the feed on «Усі»', async () => {
+      projectList.projects = [{ id: 'p1', workspaceId: 'w1' }];
+      selection.selectedWorkspaceId = 'w1';
+      selection.selectedProjectId = 'p1';
+      const store = await started([]);
+      store.viewSlip(slip('r1', '2026-11-04T12:00:00Z', { projectId: 'p1' }));
+      expect(store.showAll).toBe(false);
+      store.viewSlip(slip('r2', '2026-11-04T12:00:00Z', { projectId: 'p9' }));
+      expect(store.showAll).toBe(true);
+      expect(store.tab).toBe('feed');
     });
   });
 });
