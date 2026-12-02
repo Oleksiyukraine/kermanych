@@ -181,7 +181,8 @@ export class PreviewService implements OnModuleInit, OnModuleDestroy {
     } catch {
       return;
     }
-    const ids = new Set(this.registry.listSessions().map((s) => s.id));
+    // A testing copy's preview lives here too (docs/specs/2026-12-02-testing-scenarios.md).
+    const ids = new Set([...this.registry.listSessions().map((s) => s.id), ...this.registry.listTestingCopies().map((c) => c.id)]);
     for (const name of names) {
       if (ids.has(name.replace(/\.sqlite$/, ""))) continue;
       await rm(join(this.opts.root, name), { recursive: true, force: true });
@@ -359,18 +360,21 @@ export class PreviewService implements OnModuleInit, OnModuleDestroy {
   }
 
   // Decisions 2 and 8: only an agent session, of a project with a browser or a device
-  // (mobile decision 8), with a directory.
+  // (mobile decision 8), with a directory — or a «Тестування» testing copy, which runs its
+  // branch's app from its own worktree (docs/specs/2026-12-02-testing-scenarios.md, decision 7).
   private resolve(id: string): { projectId: string; dir: string; platform: Platform | undefined } {
     const s = this.registry.listSessions().find((x) => x.id === id);
-    if (!s) throw new Error("session not found");
-    if (s.kind !== "agent") throw new Error(`only agent sessions have a live preview (this is a ${s.kind})`);
-    const project = this.registry.listProjects().find((p) => p.id === s.projectId);
+    const copy = s ? undefined : this.registry.getTestingCopy(id);
+    if (!s && !copy) throw new Error("session not found");
+    if (s && s.kind !== "agent") throw new Error(`only agent sessions have a live preview (this is a ${s.kind})`);
+    const projectId = s?.projectId ?? copy!.projectId;
+    const project = this.registry.listProjects().find((p) => p.id === projectId);
     if (!project) throw new Error("project not found");
     if (!platformHasPreview(project.platform)) throw new Error(`a ${project.platform} project has no live preview`);
-    if (s.worktree && !s.worktreePath) throw new Error("this session is finished: it has no worktree to preview");
-    const dir = s.worktreePath || project.localRepoPath;
+    if (s?.worktree && !s.worktreePath) throw new Error("this session is finished: it has no worktree to preview");
+    const dir = copy ? copy.worktreePath : s!.worktreePath || project.localRepoPath;
     if (!dir) throw new Error("project not bound");
-    return { projectId: s.projectId, dir, platform: project.platform ?? undefined };
+    return { projectId, dir, platform: project.platform ?? undefined };
   }
 
   private publish(id: string, state: PreviewState | null): void {

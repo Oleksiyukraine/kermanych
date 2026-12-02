@@ -1,0 +1,548 @@
+// apps/api/src/testing/testing.service.ts
+// «Тестування» (docs/specs/2026-12-02-testing-scenarios.md): the runs of saved scenarios this
+// machine drives, and the testing copies they run in.
+//
+// A run is a cloud row (`test_runs`) plus, while it is active, a local row (`test_runs_local`) and
+// an entry here. It waits on its target's chain — one run at a time per branch copy or session
+// (decision 16) — then prepares (the copy reset to the branch, the preview up), then its agent runs
+// as a `review` child of the tested session or the copy (SupervisorService.runTestScenario), and
+// it ends when that child's turn does: the plan is closed (`finalizePlan`), the status set and the
+// child retired. The agent's verdicts arrive meanwhile through TestRunRecorder.
+//
+// A testing copy (decision 7) is a detached worktree of `origin/<branch>`, one per project and
+// branch, reset before each run and removed by «Очистити» or by housekeeping once idle for
+// TESTING_COPY_IDLE_DAYS or once its branch is gone on origin.
+import { BadRequestException, Injectable, NotFoundException, Optional, type OnModuleDestroy, type OnModuleInit } from "@nestjs/common";
+import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import { homedir } from "node:os";
+import type { Subscription } from "rxjs";
+import {
+  PREVIEW_CONFIG_PATH,
+  TESTER_DEFAULT_MODEL,
+  TESTING_COPY_IDLE_DAYS,
+  TEST_SCENARIO_DESCRIPTION_MAX,
+  TestScenarioCycleError,
+  TestScenarioMissingError,
+  allPlanActions,
+  draftStepsPrompt,
+  expandScenario,
+  finalizePlan,
+  finishedRunStatus,
+  isGitBranchName,
+  isTestRunActive,
+  parseDraftedSteps,
+  platformHasDevice,
+  testRunRefusal,
+  worktreeDir,
+  type Project,
+  type Session,
+  type TestRun,
+  type TestRunPlan,
+  type TestRunRefusal,
+  type TestRunTarget,
+  type TestScenario,
+  type TestStep,
+  type TranscriptEntry,
+} from "@kermanych/core";
+import { getTestRun, insertTestRun, listTestScenarios, updateTestRun } from "@kermanych/cloud";
+import { RegistryService, type TestingCopyRow } from "../registry/registry.service";
+import { WorktreeService } from "../worktree/worktree.service";
+import { AuthService } from "../auth/auth.service";
+import { SupervisorService } from "../supervisor/supervisor.service";
+import { PreviewService } from "../preview/preview.service";
+import { ModelsService } from "../models/models.service";
+import { MachineResourcesService } from "../machine/machine-resources.service";
+import { RpcChatPool, readTurn } from "../assistant/rpc-chat-pool";
+import { CodedError } from "../management/coded-error";
+import { browserHost } from "../browser/browser-host";
+import { isTesterSession } from "../tester/tester-tools";
+import { copyCarryFiles } from "../env/carry-files";
+import { TestRunRecorder } from "./test-run-recorder";
+
+/** What «Запустити» asks for: a branch (its testing copy) or an open agent session (decision 1). */
+export type TestRunStart = { projectId: string; scenarioId: string; target: { kind: "branch"; branch: string } | { kind: "session"; sessionId: string } };
+
+/** A testing copy as the «Тестування» page lists it. `busy`: a run uses or waits for it. */
+export type TestingCopyView = { id: string; branch: string; path: string; lastUsedAt: string; busy: boolean };
+
+// Why «Запустити» cannot start (core testRunRefusal), in the words the api answers with.
+const REFUSALS: Record<TestRunRefusal, string> = {
+  platform: "this project's platform has neither a browser nor a device to test on",
+  "no-browser": "the session browser is not available: Kermanych is running without its desktop app",
+  "not-bound": "the project has no local checkout on this machine",
+  "session-not-agent": "only an open agent session can be tested",
+  "session-finished": "the session is finished — its worktree is gone",
+  "session-busy": "wait for the agent to finish its turn before testing",
+  "session-tested": "a «Тестувальник» run of this session is open: wait until it ends",
+};
+
+// The folder under the project's worktrees folder that holds the copies: `<repo>/.worktrees/kermanych-testing/<branch>`.
+const COPY_FOLDER = "kermanych-testing";
+// How often housekeeping looks for copies to remove (decision 7).
+const HOUSEKEEPING_MS = 6 * 60 * 60_000;
+// The preview log lines a failed preparation keeps in the run's error.
+const PREVIEW_FAILURE_LINES = 20;
+// A preview wait is cut into slices so a «Зупинити» does not wait out the whole start.
+const PREVIEW_SLICE_MS = 5_000;
+// Drafting is one tool-less answer; past this the child is wedged.
+const DRAFT_TIMEOUT_MS = 120_000;
+
+// One run this machine drives, from its insert to its end.
+type Driven = {
+  id: string;
+  projectId: string;
+  // Its target's chain (decision 16).
+  key: string;
+  scenario: TestScenario;
+  phase: "queued" | "preparing" | "running";
+  stopAsked: boolean;
+  sessionId?: string;
+  sub?: Subscription;
+  ended?: Promise<void>;
+};
+
+function chainKey(projectId: string, target: TestRunTarget): string {
+  return target.kind === "branch" ? `branch:${projectId}:${target.branch}` : `session:${target.sessionId}`;
+}
+
+// What a queued run waits for (decision 16), shown in its `error` until it starts.
+function waitNote(target: TestRunTarget, title: string): string {
+  return target.kind === "branch" ? `Чекає: на гілці ${target.branch} іде "${title}"` : `Чекає: у сесії «${target.sessionName}» іде "${title}"`;
+}
+
+function lastAssistantText(entries: readonly TranscriptEntry[]): string {
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const e = entries[i]!;
+    if (e.kind === "assistant_text" && e.text.trim()) return e.text.trim();
+  }
+  return "";
+}
+
+function errText(err: unknown): string {
+  return (err as Error)?.message ?? String(err);
+}
+
+@Injectable()
+export class TestingService implements OnModuleInit, OnModuleDestroy {
+  // Mutable so specs can shorten them; the api never changes them.
+  readonly opts = { previewWaitMs: 20 * 60_000 };
+  private runs = new Map<string, Driven>();
+  // Target key → the run ids on its chain; the head is the one preparing or running.
+  private queues = new Map<string, string[]>();
+  // One copy operation (create, reset, removal) per project and branch at a time.
+  private copyOps = new Map<string, Promise<unknown>>();
+  private pool: RpcChatPool;
+  private timer?: NodeJS.Timeout;
+  private recovering?: Promise<void>;
+  private sweeping?: Promise<void>;
+
+  constructor(
+    private registry: RegistryService,
+    private worktree: WorktreeService,
+    private auth: AuthService,
+    private supervisor: SupervisorService,
+    private preview: PreviewService,
+    private recorder: TestRunRecorder,
+    private models: ModelsService,
+    @Optional() resources?: MachineResourcesService,
+  ) {
+    this.pool = new RpcChatPool({ label: "testing drafts", turnTimeoutMs: DRAFT_TIMEOUT_MS, registry, ...(resources ? { resources } : {}) });
+    this.recorder.updates$.subscribe((run) => this.supervisor.publish({ type: "test_run_update", run }));
+  }
+
+  onModuleInit(): void {
+    // The runs an earlier api left active end once the cloud can be written (decision: restart).
+    if (this.auth.current()) void this.recoverRestart();
+    else this.auth.onToken(() => void this.recoverRestart());
+    void this.housekeeping();
+    this.timer = setInterval(() => void this.housekeeping(), HOUSEKEEPING_MS);
+    this.timer.unref();
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    clearInterval(this.timer);
+    await this.pool.dropAll();
+  }
+
+  // ── runs ──────────────────────────────────────────────────────────────────────────────────
+
+  /** «Запустити»: the run is written `queued` and waits on its target's chain. */
+  async start(input: TestRunStart): Promise<TestRun> {
+    const project = this.registry.listProjects().find((p) => p.id === input.projectId);
+    if (!project) throw new NotFoundException("project not found");
+    let session: Session | undefined;
+    let branch = "";
+    if (input.target.kind === "session") {
+      session = this.supervisor.sessionView(input.target.sessionId);
+      if (!session || session.projectId !== project.id) throw new NotFoundException("session not found");
+    } else {
+      branch = input.target.branch;
+      if (!isGitBranchName(branch)) throw new BadRequestException(`not a branch name: ${branch}`);
+    }
+    const sessions = this.registry.listSessions();
+    const refusal = testRunRefusal({
+      platform: project.platform,
+      browserHost: !!browserHost(),
+      bound: !!project.localRepoPath,
+      ...(session
+        ? {
+            session: {
+              kind: session.kind,
+              status: session.status,
+              worktree: session.worktree,
+              worktreePath: session.worktreePath,
+              // A QA run holds the session; a «Тестування» run of it only queues this one.
+              testerOpen: sessions.some((s) => s.parentSessionId === session.id && isTesterSession(s) && !s.testRun && s.status !== "merged"),
+            },
+          }
+        : {}),
+    });
+    if (refusal) throw new BadRequestException({ message: REFUSALS[refusal], refusal });
+
+    const client = this.auth.cloudClient();
+    const scenarios = await listTestScenarios(client, project.id);
+    const scenario = scenarios.find((s) => s.id === input.scenarioId);
+    if (!scenario) throw new NotFoundException("scenario not found");
+    let plan: TestRunPlan;
+    try {
+      plan = expandScenario(scenario, new Map(scenarios.map((s) => [s.id, s])));
+    } catch (err) {
+      if (err instanceof TestScenarioCycleError || err instanceof TestScenarioMissingError) throw new BadRequestException(err.message);
+      throw err;
+    }
+    if (!allPlanActions(plan).length) throw new BadRequestException("the scenario has no steps to run");
+
+    const target: TestRunTarget = session
+      ? { kind: "session", sessionId: session.id, sessionName: session.name, branch: session.branch }
+      : { kind: "branch", branch };
+    const key = chainKey(project.id, target);
+    const ahead = this.queues.get(key)?.[0];
+    const aheadTitle = ahead ? this.runs.get(ahead)?.scenario.title : undefined;
+    const run = await insertTestRun(client, {
+      projectId: project.id,
+      scenarioId: scenario.id,
+      scenarioTitle: scenario.title,
+      target,
+      status: "queued",
+      plan,
+      ...(aheadTitle ? { error: waitNote(target, aheadTitle) } : {}),
+    });
+    this.recorder.track(run);
+    this.registry.putLocalTestRun({ runId: run.id, projectId: project.id, status: "queued" });
+    this.runs.set(run.id, { id: run.id, projectId: project.id, key, scenario, phase: "queued", stopAsked: false });
+    this.supervisor.publish({ type: "test_run_update", run });
+    this.enqueue(key, run.id);
+    return run;
+  }
+
+  /**
+   * «Зупинити»: a queued run leaves its chain, a preparing one ends once its preparation returns
+   * (no agent is spawned), a running one's agent is stopped. Only a run this machine drives.
+   */
+  async stop(runId: string): Promise<{ ok: true }> {
+    const d = this.runs.get(runId);
+    if (!d) throw new NotFoundException("this run is not driven by this machine");
+    d.stopAsked = true;
+    if (d.phase === "queued") await this.end(d, "stopped");
+    else if (d.phase === "running" && d.sessionId) {
+      await this.supervisor.stopSession(d.sessionId);
+      await this.end(d, "stopped");
+    }
+    return { ok: true };
+  }
+
+  private enqueue(key: string, id: string): void {
+    const q = this.queues.get(key) ?? [];
+    q.push(id);
+    this.queues.set(key, q);
+    if (q.length === 1) void this.turn(id);
+  }
+
+  // A run left its chain. When it was the head, the next one starts, and those behind it are told
+  // whom they wait for now.
+  private advance(key: string, id: string): void {
+    const q = this.queues.get(key);
+    if (!q) return;
+    const head = q[0] === id;
+    const at = q.indexOf(id);
+    if (at >= 0) q.splice(at, 1);
+    if (!q.length) {
+      this.queues.delete(key);
+      return;
+    }
+    if (!head) return;
+    const next = this.runs.get(q[0]!);
+    if (!next) return;
+    void this.turn(next.id);
+    for (const w of q.slice(1)) {
+      const target = this.recorder.get(w)?.target;
+      if (target) void this.recorder.update(w, { error: waitNote(target, next.scenario.title) }).catch((err: unknown) => console.warn(`[testing] run ${w}: ${errText(err)}`));
+    }
+  }
+
+  // The run's turn on its chain: prepare, spawn its agent, and leave the rest to watch().
+  private async turn(id: string): Promise<void> {
+    const d = this.runs.get(id);
+    if (!d) return;
+    d.phase = "preparing";
+    try {
+      this.registry.putLocalTestRun({ runId: id, projectId: d.projectId, status: "preparing" });
+      await this.recorder.update(id, { status: "preparing", error: "" });
+      const at = await this.prepare(d);
+      if (d.stopAsked) return void (await this.end(d, "stopped"));
+      const run = this.recorder.get(id)!;
+      const child = await this.supervisor.runTestScenario({
+        projectId: d.projectId,
+        parentId: at.parentId,
+        cwd: at.cwd,
+        runId: id,
+        scenario: d.scenario,
+        target: run.target,
+        plan: run.plan,
+      });
+      d.sessionId = child.id;
+      d.phase = "running";
+      this.watch(d);
+      this.registry.putLocalTestRun({ runId: id, projectId: d.projectId, sessionId: child.id, status: "running" });
+      await this.recorder.update(id, { status: "running", sessionId: child.id });
+      // A stop that came while the agent was being spawned.
+      if (d.stopAsked) {
+        await this.supervisor.stopSession(child.id);
+        await this.end(d, "stopped");
+      }
+    } catch (err) {
+      await this.end(d, "error", errText(err));
+    }
+  }
+
+  // Step 2 of a run: its copy or session ready, the commit recorded, the web preview running.
+  // A Mobile project's preview is left to the agent: its first preview_start is the clean start.
+  private async prepare(d: Driven): Promise<{ parentId: string; cwd: string }> {
+    const project = this.registry.listProjects().find((p) => p.id === d.projectId);
+    if (!project?.localRepoPath) throw new Error(REFUSALS["not-bound"]);
+    const target = this.recorder.get(d.id)!.target;
+    const web = !platformHasDevice(project.platform);
+    let parentId: string;
+    let cwd: string;
+    if (target.kind === "branch") {
+      const copy = await this.copyOp(project.id, target.branch, () => this.ensureCopy(project, target.branch));
+      parentId = copy.id;
+      cwd = copy.worktreePath;
+    } else {
+      const s = this.registry.listSessions().find((x) => x.id === target.sessionId);
+      if (!s || s.status === "merged" || (s.worktree && !s.worktreePath)) throw new Error("the session is finished or deleted: there is nothing to test");
+      parentId = s.id;
+      cwd = s.worktreePath || project.localRepoPath;
+    }
+    const commit = await this.worktree.revParse(cwd, "HEAD");
+    if (commit) await this.recorder.update(d.id, { target: { ...target, commit } });
+    const config = this.preview.info(parentId).config;
+    if (config.kind === "missing") throw new Error(`set up the live preview first: ${PREVIEW_CONFIG_PATH} is missing in the ${target.kind === "branch" ? "branch" : "session directory"}`);
+    if (config.kind === "invalid") throw new Error(`set up the live preview first: ${PREVIEW_CONFIG_PATH} is invalid: ${config.error}`);
+    // A copy's preview restarts on the fresh code; a session's is started only when it is not running.
+    if (web && (target.kind === "branch" || this.preview.state(parentId)?.phase !== "running")) await this.previewUp(d, parentId, target.kind === "branch");
+    return { parentId, cwd };
+  }
+
+  // Start the preview and wait until it runs, up to opts.previewWaitMs; a failure throws with the
+  // preview's reason and its last log lines. A stop ends the wait.
+  private async previewUp(d: Driven, id: string, restart: boolean): Promise<void> {
+    this.preview.start(id, { restart });
+    const deadline = Date.now() + this.opts.previewWaitMs;
+    let state = this.preview.state(id);
+    while (state?.phase === "starting" && !d.stopAsked && Date.now() < deadline) state = await this.preview.settled(id, Math.min(PREVIEW_SLICE_MS, deadline - Date.now()));
+    if (d.stopAsked || state?.phase === "running") return;
+    if (state?.phase === "failed") {
+      const lines = this.preview.tail(id, state.step, PREVIEW_FAILURE_LINES);
+      throw new Error(`the live preview failed at ${state.step}: ${state.error.split("\n")[0]}\n\nLast ${lines.length} lines of ${state.step}:\n${lines.join("\n") || "(no output)"}`);
+    }
+    if (state?.phase === "starting") throw new Error(`the live preview did not start in ${Math.round(this.opts.previewWaitMs / 60_000)} min (still at ${state.step})`);
+    throw new Error(`the live preview ${state ? `is ${state.phase}` : "did not start"}`);
+  }
+
+  // Step 4: the run's agent ended its turn, failed, or was stopped or removed.
+  private watch(d: Driven): void {
+    const sid = d.sessionId!;
+    d.sub = this.supervisor.events$.subscribe((e) => {
+      if (e.type === "session_removed" && e.sessionId === sid) void this.end(d, "stopped");
+      if (e.type !== "session_update" || e.session.id !== sid) return;
+      const status = e.session.status;
+      if (status === "done" || status === "in_review") void this.end(d, "done");
+      else if (status === "error") void this.end(d, "error", e.session.error || "the agent stopped with an error");
+      else if (status === "stopped" || status === "merged") void this.end(d, "stopped");
+    });
+  }
+
+  // The run's end, once: the plan closed, the status, the agent's last paragraph, the child retired,
+  // and the target's next run started.
+  private end(d: Driven, how: "done" | "error" | "stopped", detail?: string): Promise<void> {
+    d.ended ??= this.finish(d, how, detail);
+    return d.ended;
+  }
+
+  private async finish(d: Driven, how: "done" | "error" | "stopped", detail?: string): Promise<void> {
+    d.sub?.unsubscribe();
+    const outcome = d.stopAsked ? "stopped" : how;
+    const summary = d.sessionId ? lastAssistantText(this.supervisor.getTranscript(d.sessionId)) : "";
+    const at = new Date().toISOString();
+    let written = false;
+    try {
+      await this.recorder.update(d.id, (cur) => {
+        const plan = finalizePlan(cur.plan, at);
+        return { status: outcome === "done" ? finishedRunStatus(plan) : outcome, plan, summary, finishedAt: at, error: outcome === "error" ? (detail ?? "") : "" };
+      });
+      written = true;
+    } catch (err) {
+      console.warn(`[testing] the end of run ${d.id} was not recorded: ${errText(err)}`);
+    }
+    if (d.sessionId) await this.supervisor.retireTestRun(d.sessionId).catch((err: unknown) => console.warn(`[testing] retiring session ${d.sessionId} failed: ${errText(err)}`));
+    // An end the cloud did not take stays local: the next start writes it as an interrupted run.
+    if (written) this.registry.removeLocalTestRun(d.id);
+    this.recorder.forget(d.id);
+    this.runs.delete(d.id);
+    this.advance(d.key, d.id);
+  }
+
+  // An api restart (step 7): every run the previous process left active ends `error`, its session
+  // retired. Once per process, from the first moment the cloud can be written; a row whose write
+  // fails stays for the next start.
+  private recoverRestart(): Promise<void> {
+    this.recovering ??= (async () => {
+      const client = this.auth.cloudClient();
+      for (const r of this.registry.listLocalTestRuns()) {
+        if (this.runs.has(r.runId)) continue;
+        try {
+          const cur = await getTestRun(client, r.runId);
+          if (cur && isTestRunActive(cur.status)) {
+            const at = new Date().toISOString();
+            const run = await updateTestRun(client, r.runId, { status: "error", error: "Kermanych restarted during the run", plan: finalizePlan(cur.plan, at), finishedAt: at });
+            this.supervisor.publish({ type: "test_run_update", run });
+          }
+        } catch (err) {
+          console.warn(`[testing] run ${r.runId} left by an earlier start: ${errText(err)}`);
+          continue;
+        }
+        if (r.sessionId) await this.supervisor.retireTestRun(r.sessionId).catch(() => {});
+        this.registry.removeLocalTestRun(r.runId);
+      }
+    })().catch((err: unknown) => console.warn(`[testing] recovering interrupted runs failed: ${errText(err)}`));
+    return this.recovering;
+  }
+
+  // ── testing copies (decision 7) ───────────────────────────────────────────────────────────
+
+  private copyOp<T>(projectId: string, branch: string, run: () => Promise<T>): Promise<T> {
+    const key = `${projectId}:${branch}`;
+    const next = (this.copyOps.get(key) ?? Promise.resolve()).then(run, run);
+    const tail = next.catch(() => undefined);
+    this.copyOps.set(key, tail);
+    void tail.then(() => {
+      if (this.copyOps.get(key) === tail) this.copyOps.delete(key);
+    });
+    return next;
+  }
+
+  // The copy of `branch`, made or reset to the branch's latest commit: `origin/<branch>` fetched
+  // first, the local branch when there is no origin. The agent never edits code there, so whatever
+  // the last run left is thrown away; ignored files (installed dependencies) stay.
+  private async ensureCopy(project: Project, branch: string): Promise<TestingCopyRow> {
+    const repo = project.localRepoPath;
+    const fetched = await this.worktree.fetchBranch(repo, branch);
+    if (fetched === "absent") throw new Error(`origin has no branch ${branch}: it was deleted or never pushed`);
+    const remote = `refs/remotes/origin/${branch}`;
+    const ref = fetched !== "skipped" && (await this.worktree.refExists(repo, remote)) ? remote : `refs/heads/${branch}`;
+    if (!(await this.worktree.refExists(repo, ref))) throw new Error(`there is no branch ${branch} to test`);
+    let copy = this.registry.testingCopyFor(project.id, branch);
+    if (copy && existsSync(copy.worktreePath)) await this.worktree.resetDetached(copy.worktreePath, ref);
+    else {
+      const dir = copy?.worktreePath ?? worktreeDir(repo, `${COPY_FOLDER}/${branch}`);
+      // A copy removed by hand: git forgets its registration first, so the path takes a tree again.
+      await this.worktree.pruneWorktrees(repo);
+      await this.worktree.addDetachedWorktree(repo, dir, ref);
+      copy ??= this.registry.createTestingCopy({ projectId: project.id, branch, worktreePath: dir });
+    }
+    await copyCarryFiles(repo, copy.worktreePath, project.carryFiles ?? [".env"]);
+    this.registry.touchTestingCopy(copy.id);
+    return this.registry.getTestingCopy(copy.id)!;
+  }
+
+  private copyBusy(c: TestingCopyRow): boolean {
+    return this.queues.has(`branch:${c.projectId}:${c.branch}`);
+  }
+
+  /** GET /testing/projects/:id/copies. */
+  listCopies(projectId: string): TestingCopyView[] {
+    return this.registry.listTestingCopies(projectId).map((c) => ({ id: c.id, branch: c.branch, path: c.worktreePath, lastUsedAt: c.lastUsedAt, busy: this.copyBusy(c) }));
+  }
+
+  /** «Очистити»: refused while a run uses or waits for the copy. */
+  async deleteCopy(id: string): Promise<{ ok: true }> {
+    const copy = this.registry.getTestingCopy(id);
+    if (!copy) throw new NotFoundException("testing copy not found");
+    if (this.copyBusy(copy)) throw new BadRequestException("a «Тестування» run uses this testing copy: stop it or wait until it ends");
+    await this.copyOp(copy.projectId, copy.branch, () => this.removeCopy(copy));
+    return { ok: true };
+  }
+
+  // Its preview and device first (they run in the tree), then the tree, then the row.
+  private async removeCopy(copy: TestingCopyRow): Promise<void> {
+    if (!this.registry.getTestingCopy(copy.id)) return;
+    await this.preview.forget(copy.id);
+    const repo = this.registry.listProjects().find((p) => p.id === copy.projectId)?.localRepoPath;
+    if (repo) await this.worktree.removeWorktree(repo, copy.worktreePath);
+    this.registry.removeTestingCopy(copy.id);
+  }
+
+  /**
+   * At api start and every 6 h: a copy no run used for TESTING_COPY_IDLE_DAYS, or whose branch is
+   * gone on origin, is removed. A busy copy is left alone.
+   */
+  housekeeping(now = Date.now()): Promise<void> {
+    this.sweeping ??= (async () => {
+      for (const c of this.registry.listTestingCopies()) {
+        if (this.copyBusy(c)) continue;
+        const repo = this.registry.listProjects().find((p) => p.id === c.projectId)?.localRepoPath;
+        try {
+          const idle = now - Date.parse(c.lastUsedAt) > TESTING_COPY_IDLE_DAYS * 24 * 60 * 60_000;
+          const gone = !idle && !!repo && (await this.worktree.fetchBranch(repo, c.branch)) === "absent";
+          if (!idle && !gone) continue;
+          await this.copyOp(c.projectId, c.branch, async () => {
+            if (!this.copyBusy(c)) await this.removeCopy(c);
+          });
+        } catch (err) {
+          console.warn(`[testing] removing the testing copy of ${c.branch} failed: ${errText(err)}`);
+        }
+      }
+    })().finally(() => (this.sweeping = undefined));
+    return this.sweeping;
+  }
+
+  // ── drafting steps (decision 3) ──────────────────────────────────────────────────────────
+
+  /** «Розбити на кроки»: one tool-less turn on the project's tester model, its answer parsed. */
+  async draftSteps(projectId: string, text: string): Promise<{ steps: TestStep[] }> {
+    const project = this.registry.listProjects().find((p) => p.id === projectId);
+    if (!project) throw new NotFoundException("project not found");
+    const description = text.trim();
+    if (!description) throw new BadRequestException("describe the flow first");
+    if (description.length > TEST_SCENARIO_DESCRIPTION_MAX) throw new BadRequestException(`the description is longer than ${TEST_SCENARIO_DESCRIPTION_MAX} characters`);
+    const scenarios = await listTestScenarios(this.auth.cloudClient(), projectId);
+    const settings = this.registry.getTesterSettings(projectId);
+    const model = (await this.models.validModel(settings.model || TESTER_DEFAULT_MODEL)) ?? (await this.models.validModel(project.defaultModel));
+    const key = `testing-draft:${randomUUID()}`;
+    const startedAt = Date.now();
+    try {
+      const raw = await this.pool.enqueue(key, async () => {
+        const live = await this.pool.child(key, () => ({ opts: { cwd: homedir(), noTools: true, thinking: "low", ...(model ? { model } : {}) } }));
+        const { events, notices } = await this.pool.drive(key, live, draftStepsPrompt(description, scenarios), []);
+        return readTurn(events, notices, startedAt).raw;
+      });
+      const steps = parseDraftedSteps(raw, new Set(scenarios.map((s) => s.id)), () => randomUUID());
+      if (!steps) throw new CodedError("testing_draft_unreadable", "модель не повернула кроки — спробуйте ще раз або запишіть їх вручну");
+      return { steps };
+    } finally {
+      await this.pool.reset(key);
+    }
+  }
+}

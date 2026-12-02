@@ -188,6 +188,23 @@ export class WorktreeService {
     if (!r.ok) throw new Error(`git worktree add failed: ${r.out}`);
   }
 
+  // A «Тестування» testing copy (docs/specs/2026-12-02-testing-scenarios.md, decision 7): `ref`
+  // checked out on a detached HEAD, so no branch is created or held by the copy.
+  async addDetachedWorktree(repoDir: string, wtDir: string, ref: string): Promise<void> {
+    const r = await git(repoDir, ["worktree", "add", "--detach", wtDir, ref]);
+    if (!r.ok) throw new Error(`git worktree add failed: ${r.out}`);
+  }
+
+  // Before each run on a testing copy: `ref` forced over whatever the last run left, and the
+  // untracked files gone — NOT the ignored ones (`-x`), so the installed dependencies stay and the
+  // preview's `setup` reuses them.
+  async resetDetached(dir: string, ref: string): Promise<void> {
+    const r = await git(dir, ["checkout", "--force", "--detach", ref]);
+    if (!r.ok) throw new Error(`git checkout failed: ${r.out}`);
+    const c = await git(dir, ["clean", "-fd"]);
+    if (!c.ok) throw new Error(`git clean failed: ${c.out}`);
+  }
+
   // Push a local branch to origin and set its upstream (docs/specs/2026-11-09-merge-design-into-
   // synergy.md, decision 2). `token`, the project's GIT_TOKEN, reaches git as a credential helper
   // (credentialEnv), so an https origin authenticates as the project's account; without one, and

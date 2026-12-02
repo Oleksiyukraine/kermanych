@@ -122,12 +122,15 @@ export class StartupGcService implements OnModuleInit {
     }
   }
 
-  // Paths no sweep may delete: every row's worktree, and every bound checkout — a project can be
-  // bound to a linked worktree of another project's repository, and then lives inside that
-  // repository's worktrees folder. A candidate that is one of them, or contains one, stays.
+  // Paths no sweep may delete: every row's worktree, every «Тестування» testing copy (its tree
+  // sits in the worktrees folder on no session's branch, docs/specs/2026-12-02-testing-scenarios.md)
+  // and every bound checkout — a project can be bound to a linked worktree of another project's
+  // repository, and then lives inside that repository's worktrees folder. A candidate that is one
+  // of them, or contains one, stays.
   private async protectedPaths(): Promise<string[]> {
     const paths = [
       ...this.registry.listSessions().map((s) => s.worktreePath),
+      ...this.registry.listTestingCopies().map((c) => c.worktreePath),
       ...this.registry.listProjects().map((p) => p.localRepoPath),
     ].filter(Boolean);
     return Promise.all(paths.map(canon));

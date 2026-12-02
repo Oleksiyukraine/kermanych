@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { mkdirSync } from "node:fs";
 import { Subject } from "rxjs";
 import { isThinkingLevel, isNativeHarness, isAgentLanguage, isSkillImprovementLevel, DEFAULT_SKILL_IMPROVEMENT_LEVEL, isFindingKind, isPlatform, parseFindingTarget, docsPolicy, combineReportWrites, readMinionResult, isMinionPauseCode, clampMinionCap, MINION_CAP_DEFAULT, isDevicePlatform, ACTIVE_STATUSES, validateScheduleSpec, isScheduleRunReaction, SCHEDULE_RUNS_KEEP, SCHEDULE_SLIPS_KEEP, ACTIVITY_SPAN_KINDS, analyticsSessionClass, normalizePrLoopSettings, PR_LOOP_DEFAULTS } from "@kermanych/core";
-import type { AgentFinding, DeviceChoice, DocsPolicy, FindingReport, FindingTarget, MinionPause, MinionResult, NativeSettings, Platform, Project, ResourceDecision, Session, SessionDevice, SessionStatus, ThinkingLevel, Usage, AgentLanguage, SkillImprovementLevel, TaskReportsWrite, TesterSettings, ScheduledTask, ScheduleRun, ScheduleRunReason, ScheduleRunStatus, ScheduleRunTrigger, ScheduleSlip, ActivitySpanKind, ActivitySpanRow, AnalyticsFindingRow, AnalyticsImportState, AnalyticsInput, AnalyticsSessionClass, AnalyticsSessionRow, UsageHourRow, PrLoopSettings, RemotePushSubscription, WorktreeSetupRun } from "@kermanych/core";
+import type { AgentFinding, DeviceChoice, DocsPolicy, FindingReport, FindingTarget, MinionPause, MinionResult, NativeSettings, Platform, Project, ResourceDecision, Session, SessionDevice, SessionStatus, ThinkingLevel, Usage, AgentLanguage, SkillImprovementLevel, TaskReportsWrite, TesterSettings, ScheduledTask, ScheduleRun, ScheduleRunReason, ScheduleRunStatus, ScheduleRunTrigger, ScheduleSlip, ActivitySpanKind, ActivitySpanRow, AnalyticsFindingRow, AnalyticsImportState, AnalyticsInput, AnalyticsSessionClass, AnalyticsSessionRow, UsageHourRow, PrLoopSettings, RemotePushSubscription, TestRunStatus, WorktreeSetupRun } from "@kermanych/core";
 
 // A watched session's loop bookkeeping (docs/specs/2026-11-23-pr-feedback-loop.md).
 export type PrLoopRow = {
@@ -55,7 +55,7 @@ type UsageHourDbRow = {
   cache_write: number;
   cost: number;
 };
-type LedgerOwnerDbRow = { project_id: string; kind: string; tester: number; minion: number; design_dir: string | null; synergy: number; schedule_id: string | null };
+type LedgerOwnerDbRow = { project_id: string; kind: string; tester: number; test_run: string | null; minion: number; design_dir: string | null; synergy: number; schedule_id: string | null };
 
 // The flags of a `sessions` row → core's «тип сесії». A row of the retired «Дизайн» tab still
 // carries `design_dir` and is counted as one (docs/specs/2026-11-09-merge-design-into-synergy.md).
@@ -64,11 +64,27 @@ function ledgerClass(r: LedgerOwnerDbRow): AnalyticsSessionClass {
   return analyticsSessionClass({
     kind: r.kind as Session["kind"],
     ...(r.tester ? { tester: true } : {}),
+    ...(r.test_run ? { testRun: r.test_run } : {}),
     ...(r.minion ? { minion: true } : {}),
     ...(r.synergy ? { synergy: {} } : {}),
     ...(r.schedule_id ? { schedule: { id: r.schedule_id, name: "" } } : {}),
   });
 }
+
+// A «Тестування» testing copy (docs/specs/2026-12-02-testing-scenarios.md, decision 7): one
+// detached worktree of `origin/<branch>` per project and branch on THIS machine. Its id stands in
+// for a session id wherever a preview, a device or a worktree is resolved; `lastUsedAt` is the
+// start of its latest run, which the idle housekeeping reads.
+export type TestingCopyRow = { id: string; projectId: string; branch: string; worktreePath: string; createdAt: string; lastUsedAt: string };
+type TestingCopyDbRow = { id: string; project_id: string; branch: string; worktree_path: string; created_at: string; last_used_at: string };
+const TESTING_COPY_COLUMNS = "id, project_id, branch, worktree_path, created_at, last_used_at";
+function readTestingCopy(r: TestingCopyDbRow): TestingCopyRow {
+  return { id: r.id, projectId: r.project_id, branch: r.branch, worktreePath: r.worktree_path, createdAt: r.created_at, lastUsedAt: r.last_used_at };
+}
+
+// A «Тестування» run this machine drives, while it is active: what an api restart turns into an
+// `error` run (the cloud row would otherwise stay `running` forever) and whose session it retires.
+export type LocalTestRunRow = { runId: string; projectId: string; sessionId?: string; status: TestRunStatus };
 
 // The cached Supabase session. Lives in SQLite so a restarted api still knows who
 // its user is without a cloud round trip.
@@ -786,6 +802,20 @@ export class RegistryService {
     } catch {
       /* column already exists */
     }
+    // Additive migration: a «Тестування» run's session (docs/specs/2026-12-02-testing-scenarios.md)
+    // carries its cloud run id, fixed at creation like `tester`.
+    try {
+      this.db.exec(`ALTER TABLE sessions ADD COLUMN test_run TEXT`);
+    } catch {
+      /* column already exists */
+    }
+    // «Тестування» on this machine (docs/specs/2026-12-02-testing-scenarios.md, decision 7 and the
+    // restart rule): the testing copies, one per project and branch, with their device clone like a
+    // session's `device`; and the runs this machine drives while they are active.
+    this.db.exec(
+      `CREATE TABLE IF NOT EXISTS testing_copies (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, branch TEXT NOT NULL, worktree_path TEXT NOT NULL, device TEXT, created_at TEXT NOT NULL, last_used_at TEXT NOT NULL, UNIQUE (project_id, branch))`,
+    );
+    this.db.exec(`CREATE TABLE IF NOT EXISTS test_runs_local (run_id TEXT PRIMARY KEY, project_id TEXT NOT NULL, session_id TEXT, status TEXT NOT NULL)`);
     this.retireManagedClaude();
     this.archiveNativeChats();
     // The first index in this schema: listSessions(projectId) filters on project_id on
@@ -1310,16 +1340,18 @@ export class RegistryService {
     this.db.prepare(`DELETE FROM tester_settings WHERE project_id = ?`).run(id);
     this.db.prepare(`DELETE FROM pr_loop_projects WHERE project_id = ?`).run(id);
     this.db.prepare(`DELETE FROM tester_accounts WHERE project_id = ?`).run(id);
+    this.db.prepare(`DELETE FROM testing_copies WHERE project_id = ?`).run(id);
+    this.db.prepare(`DELETE FROM test_runs_local WHERE project_id = ?`).run(id);
     this.db.prepare(`DELETE FROM projects WHERE id = ?`).run(id);
   }
 
   listSessions(projectId?: string): Session[] {
-    const sql = `SELECT id, project_id as projectId, task_id as taskId, name, task, worktree_path as worktreePath, branch, worktree, base_branch as baseBranch, omp_session_id as ompSessionId, omp_session_file as ompSessionFile, parent_session_id as parentSessionId, kind, model, prefix, runtime, native, deep_analysis, synergy, synergy_page, minion, minion_result, finding_kind, tester, schedule_id, schedule_name, effort, status, pr_opened as prOpened, pr_url, pr_opened_at, archived, usage, pending_prompt, worktree_setup, created_at as createdAt, last_activity_at as lastActivityAt, (SELECT COUNT(*) FROM session_findings f WHERE f.session_id = sessions.id AND f.status = 'open') as open_findings FROM sessions`;
+    const sql = `SELECT id, project_id as projectId, task_id as taskId, name, task, worktree_path as worktreePath, branch, worktree, base_branch as baseBranch, omp_session_id as ompSessionId, omp_session_file as ompSessionFile, parent_session_id as parentSessionId, kind, model, prefix, runtime, native, deep_analysis, synergy, synergy_page, minion, minion_result, finding_kind, tester, test_run, schedule_id, schedule_name, effort, status, pr_opened as prOpened, pr_url, pr_opened_at, archived, usage, pending_prompt, worktree_setup, created_at as createdAt, last_activity_at as lastActivityAt, (SELECT COUNT(*) FROM session_findings f WHERE f.session_id = sessions.id AND f.status = 'open') as open_findings FROM sessions`;
     const rows = (
       projectId
         ? this.db.prepare(sql + ` WHERE project_id = ? ORDER BY created_at`).all(projectId)
         : this.db.prepare(sql + ` ORDER BY created_at`).all()
-    ) as (Omit<Session, "archived" | "worktree" | "usage" | "effort" | "runtime" | "prOpened" | "prUrl" | "prOpenedAt" | "native" | "deepAnalysis" | "synergy" | "minion" | "minionResult" | "findingKind" | "tester" | "schedule" | "openFindings" | "pendingPrompt" | "worktreeSetup"> & { archived: number; worktree: number; usage: string | null; effort: string | null; runtime: string | null; prOpened: number; pr_url: string | null; pr_opened_at: string | null; native: number; deep_analysis: number; synergy: number; synergy_page: string | null; minion: number; minion_result: string | null; finding_kind: string | null; tester: number; schedule_id: string | null; schedule_name: string | null; open_findings: number; pending_prompt: string | null; worktree_setup: string | null })[];
+    ) as (Omit<Session, "archived" | "worktree" | "usage" | "effort" | "runtime" | "prOpened" | "prUrl" | "prOpenedAt" | "native" | "deepAnalysis" | "synergy" | "minion" | "minionResult" | "findingKind" | "tester" | "testRun" | "schedule" | "openFindings" | "pendingPrompt" | "worktreeSetup"> & { archived: number; worktree: number; usage: string | null; effort: string | null; runtime: string | null; prOpened: number; pr_url: string | null; pr_opened_at: string | null; native: number; deep_analysis: number; synergy: number; synergy_page: string | null; minion: number; minion_result: string | null; finding_kind: string | null; tester: number; test_run: string | null; schedule_id: string | null; schedule_name: string | null; open_findings: number; pending_prompt: string | null; worktree_setup: string | null })[];
     // SQLite stores the flag as 0/1; hand callers a real boolean. `effort` is validated rather
     // than cast: a row written by an older build (or by hand) must degrade to "not known" —
     // typing an unknown word as a ThinkingLevel would send it straight back into omp's argv.
@@ -1334,10 +1366,10 @@ export class RegistryService {
     // `tester` likewise appears only on a tester run,
     // `synergy` (with its start path, when there is one) only on a «Синергія» session, and
     // `schedule` only on a scheduled run's session (docs/specs/2026-11-06-scheduled-tasks.md).
-    return rows.map(({ native, deep_analysis, synergy, synergy_page, minion, minion_result, finding_kind, tester, schedule_id, schedule_name, open_findings, pending_prompt, worktree_setup, pr_url, pr_opened_at, ...r }) => {
+    return rows.map(({ native, deep_analysis, synergy, synergy_page, minion, minion_result, finding_kind, tester, test_run, schedule_id, schedule_name, open_findings, pending_prompt, worktree_setup, pr_url, pr_opened_at, ...r }) => {
       const minionResult = readMinionColumn(minion_result);
       const worktreeSetup = readWorktreeSetupColumn(worktree_setup);
-      return { ...r, ...(native ? { native: true } : {}), ...(deep_analysis ? { deepAnalysis: true } : {}), ...(synergy ? { synergy: synergy_page ? { page: synergy_page } : {} } : {}), ...(minion ? { minion: true } : {}), ...(minionResult ? { minionResult } : {}), ...(isFindingKind(finding_kind) ? { findingKind: finding_kind } : {}), ...(tester ? { tester: true } : {}), ...(schedule_id ? { schedule: { id: schedule_id, name: schedule_name ?? "" } } : {}), ...(open_findings ? { openFindings: open_findings } : {}), ...(pending_prompt !== null ? { pendingPrompt: pending_prompt } : {}), ...(worktreeSetup ? { worktreeSetup } : {}), ...(pr_url ? { prUrl: pr_url } : {}), ...(pr_opened_at ? { prOpenedAt: pr_opened_at } : {}), archived: r.archived !== 0, worktree: r.worktree !== 0, prOpened: r.prOpened !== 0, taskId: r.taskId ?? undefined, model: r.model ?? undefined, prefix: r.prefix ?? undefined, runtime: isNativeHarness(r.runtime) ? r.runtime : undefined, effort: isThinkingLevel(r.effort) ? r.effort : undefined, usage: readUsage(r.usage) };
+      return { ...r, ...(native ? { native: true } : {}), ...(deep_analysis ? { deepAnalysis: true } : {}), ...(synergy ? { synergy: synergy_page ? { page: synergy_page } : {} } : {}), ...(minion ? { minion: true } : {}), ...(minionResult ? { minionResult } : {}), ...(isFindingKind(finding_kind) ? { findingKind: finding_kind } : {}), ...(tester ? { tester: true } : {}), ...(test_run ? { testRun: test_run } : {}), ...(schedule_id ? { schedule: { id: schedule_id, name: schedule_name ?? "" } } : {}), ...(open_findings ? { openFindings: open_findings } : {}), ...(pending_prompt !== null ? { pendingPrompt: pending_prompt } : {}), ...(worktreeSetup ? { worktreeSetup } : {}), ...(pr_url ? { prUrl: pr_url } : {}), ...(pr_opened_at ? { prOpenedAt: pr_opened_at } : {}), archived: r.archived !== 0, worktree: r.worktree !== 0, prOpened: r.prOpened !== 0, taskId: r.taskId ?? undefined, model: r.model ?? undefined, prefix: r.prefix ?? undefined, runtime: isNativeHarness(r.runtime) ? r.runtime : undefined, effort: isThinkingLevel(r.effort) ? r.effort : undefined, usage: readUsage(r.usage) };
     });
   }
 
@@ -1364,7 +1396,7 @@ export class RegistryService {
     };
     this.db
       .prepare(
-        `INSERT INTO sessions (id, project_id, task_id, name, task, worktree_path, branch, worktree, base_branch, omp_session_id, omp_session_file, parent_session_id, kind, model, prefix, runtime, native, deep_analysis, synergy, synergy_page, minion, finding_kind, tester, schedule_id, schedule_name, effort, status, created_at, last_activity_at, estimate_minutes) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        `INSERT INTO sessions (id, project_id, task_id, name, task, worktree_path, branch, worktree, base_branch, omp_session_id, omp_session_file, parent_session_id, kind, model, prefix, runtime, native, deep_analysis, synergy, synergy_page, minion, finding_kind, tester, test_run, schedule_id, schedule_name, effort, status, created_at, last_activity_at, estimate_minutes) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       )
       .run(
         row.id,
@@ -1390,6 +1422,7 @@ export class RegistryService {
         row.minion ? 1 : 0,
         row.findingKind ?? null,
         row.tester ? 1 : 0,
+        row.testRun ?? null,
         row.schedule?.id ?? null,
         row.schedule?.name ?? null,
         row.effort ?? null,
@@ -1512,7 +1545,7 @@ export class RegistryService {
   // row still reads right after the session is deleted. Undefined for a row already gone.
   private ledgerOwner(sessionId: string): { projectId: string; sessionClass: AnalyticsSessionClass } | undefined {
     const r = this.db
-      .prepare(`SELECT project_id, kind, tester, minion, design_dir, synergy, schedule_id FROM sessions WHERE id = ?`)
+      .prepare(`SELECT project_id, kind, tester, test_run, minion, design_dir, synergy, schedule_id FROM sessions WHERE id = ?`)
       .get(sessionId) as LedgerOwnerDbRow | undefined;
     return r ? { projectId: r.project_id, sessionClass: ledgerClass(r) } : undefined;
   }
@@ -1668,7 +1701,7 @@ export class RegistryService {
     const sessions = (
       this.db
         .prepare(
-          `SELECT id, project_id, name, kind, tester, minion, design_dir, synergy, schedule_id, status, created_at, pr_opened, pr_opened_at, minion_result, parent_session_id, estimate_minutes,
+          `SELECT id, project_id, name, kind, tester, test_run, minion, design_dir, synergy, schedule_id, status, created_at, pr_opened, pr_opened_at, minion_result, parent_session_id, estimate_minutes,
              EXISTS (SELECT 1 FROM usage_hours u WHERE u.session_id = sessions.id) AS has_usage,
              (SELECT COALESCE(SUM(cost), 0) FROM usage_hours u WHERE u.session_id = sessions.id AND u.cost_known = 1) AS lifetime_cost
            FROM sessions WHERE 1 = 1${scope("project_id")}`,
@@ -2096,14 +2129,80 @@ export class RegistryService {
     this.db.prepare(`UPDATE projects SET device_choice = ? WHERE id = ?`).run(JSON.stringify(choice), projectId);
   }
 
+  // A testing copy (docs/specs/2026-12-02-testing-scenarios.md) owns a preview and so a device
+  // clone like a session: its id reads and writes the copy's own column.
   getSessionDevice(sessionId: string): SessionDevice | null {
-    const row = this.db.prepare(`SELECT device FROM sessions WHERE id = ?`).get(sessionId) as { device: string | null } | undefined;
+    const row =
+      (this.db.prepare(`SELECT device FROM sessions WHERE id = ?`).get(sessionId) as { device: string | null } | undefined) ??
+      (this.db.prepare(`SELECT device FROM testing_copies WHERE id = ?`).get(sessionId) as { device: string | null } | undefined);
     return readSessionDevice(row?.device ?? null);
   }
 
   // `null` forgets the clone (it was deleted).
   setSessionDevice(sessionId: string, device: SessionDevice | null): void {
-    this.db.prepare(`UPDATE sessions SET device = ? WHERE id = ?`).run(device ? JSON.stringify(device) : null, sessionId);
+    const value = device ? JSON.stringify(device) : null;
+    if (!this.db.prepare(`UPDATE sessions SET device = ? WHERE id = ?`).run(value, sessionId).changes)
+      this.db.prepare(`UPDATE testing_copies SET device = ? WHERE id = ?`).run(value, sessionId);
+  }
+
+  // ── «Тестування» (docs/specs/2026-12-02-testing-scenarios.md) ──────────────────────────────
+
+  listTestingCopies(projectId?: string): TestingCopyRow[] {
+    const rows = (
+      projectId
+        ? this.db.prepare(`SELECT ${TESTING_COPY_COLUMNS} FROM testing_copies WHERE project_id = ? ORDER BY branch`).all(projectId)
+        : this.db.prepare(`SELECT ${TESTING_COPY_COLUMNS} FROM testing_copies ORDER BY project_id, branch`).all()
+    ) as TestingCopyDbRow[];
+    return rows.map(readTestingCopy);
+  }
+
+  getTestingCopy(id: string): TestingCopyRow | undefined {
+    const row = this.db.prepare(`SELECT ${TESTING_COPY_COLUMNS} FROM testing_copies WHERE id = ?`).get(id) as TestingCopyDbRow | undefined;
+    return row ? readTestingCopy(row) : undefined;
+  }
+
+  testingCopyFor(projectId: string, branch: string): TestingCopyRow | undefined {
+    const row = this.db.prepare(`SELECT ${TESTING_COPY_COLUMNS} FROM testing_copies WHERE project_id = ? AND branch = ?`).get(projectId, branch) as
+      | TestingCopyDbRow
+      | undefined;
+    return row ? readTestingCopy(row) : undefined;
+  }
+
+  createTestingCopy(c: Pick<TestingCopyRow, "projectId" | "branch" | "worktreePath">): TestingCopyRow {
+    const at = new Date().toISOString();
+    const row: TestingCopyRow = { id: randomUUID(), ...c, createdAt: at, lastUsedAt: at };
+    this.db
+      .prepare(`INSERT INTO testing_copies (${TESTING_COPY_COLUMNS}) VALUES (?,?,?,?,?,?)`)
+      .run(row.id, row.projectId, row.branch, row.worktreePath, row.createdAt, row.lastUsedAt);
+    return row;
+  }
+
+  touchTestingCopy(id: string, at = new Date().toISOString()): void {
+    this.db.prepare(`UPDATE testing_copies SET last_used_at = ? WHERE id = ?`).run(at, id);
+  }
+
+  removeTestingCopy(id: string): void {
+    this.db.prepare(`DELETE FROM testing_copies WHERE id = ?`).run(id);
+  }
+
+  listLocalTestRuns(): LocalTestRunRow[] {
+    const rows = this.db.prepare(`SELECT run_id, project_id, session_id, status FROM test_runs_local`).all() as {
+      run_id: string;
+      project_id: string;
+      session_id: string | null;
+      status: TestRunStatus;
+    }[];
+    return rows.map((r) => ({ runId: r.run_id, projectId: r.project_id, status: r.status, ...(r.session_id ? { sessionId: r.session_id } : {}) }));
+  }
+
+  putLocalTestRun(r: LocalTestRunRow): void {
+    this.db
+      .prepare(`INSERT OR REPLACE INTO test_runs_local (run_id, project_id, session_id, status) VALUES (?,?,?,?)`)
+      .run(r.runId, r.projectId, r.sessionId ?? null, r.status);
+  }
+
+  removeLocalTestRun(runId: string): void {
+    this.db.prepare(`DELETE FROM test_runs_local WHERE run_id = ?`).run(runId);
   }
 
   // ── «Тестувальник» settings (docs/specs/2026-11-04-qa-tester-agent.md, decision 4) ──────────

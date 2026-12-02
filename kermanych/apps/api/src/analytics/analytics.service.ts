@@ -24,7 +24,7 @@ const DAY_MS = 86_400_000;
 // Decision 5: ledger rows older than this go at start.
 const PRUNE_DAYS = 400;
 // Runs nobody attends: their pauses between turns are no one's to answer.
-const UNATTENDED: Partial<Record<AnalyticsSessionClass, true>> = { minion: true, schedule: true, tester: true };
+const UNATTENDED: Partial<Record<AnalyticsSessionClass, true>> = { minion: true, schedule: true, tester: true, testing: true };
 
 // What the import writes for one session.
 export type ImportedHistory = { usage: UsageHourEntry[]; working: { startedAt: string; endedAt: string }[]; prOpenedAt?: string };

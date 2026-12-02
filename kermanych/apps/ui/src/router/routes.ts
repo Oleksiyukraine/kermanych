@@ -55,6 +55,9 @@ const routes: RouteRecordRaw[] = [
       { path: 'board', name: 'board', component: () => import('pages/BoardPage.vue'), meta: { public: false } },
       { path: 'kit', name: 'kit', component: () => import('pages/KitGalleryPage.vue'), meta: { public: false } },
       { path: 'synergy', name: 'synergy', component: () => import('pages/SynergyPage.vue'), meta: { public: false } },
+      // «Тестування» (docs/specs/2026-12-02-testing-scenarios.md). PROTOTYPE until the design is approved:
+      // docs/design/2026-12-02-testing; `?state=` picks the state.
+      { path: 'testing', name: 'testing', component: () => import('pages/design/testing/TestingDesignPage.vue'), meta: { public: false } },
       // Налаштування is ONE record with the category in a param, not a nested
       // shell like Менеджмент below: all eleven categories share a single
       // component, because the save bar and the draft they queue into are one
