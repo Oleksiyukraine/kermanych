@@ -2,8 +2,20 @@
 // «ШІ-команда → MCP-сервери» (docs/specs/2026-11-14-project-mcp-servers.md). Local files only:
 // no cloud, and nothing is committed. Behind the global auth guard.
 import { BadRequestException, Body, Controller, Delete, Get, Param, Post, Put, Query } from "@nestjs/common";
-import type { McpCheckResult, McpProjectView, McpSaveBody, McpWriteResult } from "@kermanych/core";
+import type { McpCheckResult, McpProjectView, McpSaveBody, McpSummary, McpWriteResult } from "@kermanych/core";
 import { McpError, McpService } from "../mcp/mcp.service";
+
+// The sidebar's MCP mark (docs/specs/2026-12-02-sidebar-mcp-mark.md): every bound project at once,
+// from the files alone.
+@Controller("mcp")
+export class McpSummaryController {
+  constructor(private mcp: McpService) {}
+
+  @Get("summary")
+  summary(): Promise<McpSummary> {
+    return this.mcp.summary();
+  }
+}
 
 @Controller("projects/:id/mcp")
 export class McpController {

@@ -738,6 +738,7 @@ export {
   expandMcpVars,
   expandMcpDef,
   mcpSecretVarName,
+  mcpRailEntry,
   type McpFile,
   type McpHarness,
   type McpServerDef,
@@ -753,6 +754,8 @@ export {
   type McpCodexConflict,
   type McpWriteResult,
   type McpCheckResult,
+  type McpRailEntry,
+  type McpSummary,
 } from "./mcp";
 export {
   REMOTE_PAIRING_TTL_MS,

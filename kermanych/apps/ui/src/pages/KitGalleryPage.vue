@@ -209,6 +209,7 @@
           :project="r.project"
           :active="r.active"
           :attention="r.attention"
+          :mcp="r.mcp"
         />
         <KUserButton label="oleksii-motornyi" :title="t('kit.gallery.userTitle')" />
       </div>
@@ -237,6 +238,7 @@
             :project="r.project"
             :active="r.project.id === wsDragged"
             :attention="r.attention"
+            :mcp="r.mcp"
             indent
             draggable
             @dragstart="wsDragged = $event"
@@ -674,7 +676,7 @@
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type {
-  SessionStatus, Session, TranscriptEntry, RpcExtensionUIResponse, ThinkingLevel, Usage, ModelOption,
+  SessionStatus, Session, TranscriptEntry, RpcExtensionUIResponse, ThinkingLevel, Usage, ModelOption, McpRailEntry,
 } from '@kermanych/core';
 import { DICTATION_SEND_MS, emptyPrLoopCi, type PrLoopState } from '@kermanych/core';
 import type { StatusLineLoading } from '../lib/status-line';
@@ -1088,12 +1090,32 @@ const logSamples: TranscriptEntry[] = [
 ];
 // One row per attention level, top priority first, so every mark the sidebar can wear shows —
 // plus a running pill that also carries the error flag.
-const railProjects: { project: RailProject; active: boolean; attention: Attention; workspaceId: string }[] = [
-  { project: { id: 'p1', name: 'api-gateway', state: 'bound' }, active: true, attention: { ...NO_ATTENTION, input: 1, running: 3 }, workspaceId: 'w1' },
+// The MCP mark's three looks: servers (p1), a server missing its variable (p4), none (p5); the
+// unbound p2 has no checkout to read, so no mark.
+const railProjects: { project: RailProject; active: boolean; attention: Attention; workspaceId: string; mcp?: McpRailEntry }[] = [
+  {
+    project: { id: 'p1', name: 'api-gateway', state: 'bound' },
+    active: true,
+    attention: { ...NO_ATTENTION, input: 1, running: 3 },
+    workspaceId: 'w1',
+    mcp: { servers: [{ name: 'project-docs', seenBy: ['omp', 'claude'], unset: [] }, { name: 'playwright', seenBy: ['omp', 'claude', 'codex'], unset: [] }], hidden: [], errors: [] },
+  },
   { project: { id: 'p2', name: 'web client', state: 'unbound' }, active: false, attention: NO_ATTENTION, workspaceId: 'w1' },
   { project: { id: 'p3', name: 'billing', state: 'orphan' }, active: false, attention: { ...NO_ATTENTION, running: 12, error: 1 }, workspaceId: 'w2' },
-  { project: { id: 'p4', name: 'docs site', state: 'bound' }, active: false, attention: { ...NO_ATTENTION, error: 1, result: 1 }, workspaceId: 'w2' },
-  { project: { id: 'p5', name: 'mobile', state: 'bound' }, active: false, attention: { ...NO_ATTENTION, result: 2 }, workspaceId: 'w2' },
+  {
+    project: { id: 'p4', name: 'docs site', state: 'bound' },
+    active: false,
+    attention: { ...NO_ATTENTION, error: 1, result: 1 },
+    workspaceId: 'w2',
+    mcp: { servers: [{ name: 'dev-db', seenBy: ['omp', 'claude'], unset: ['DEV_DB_RO_URL'] }], hidden: ['figma'], errors: [] },
+  },
+  {
+    project: { id: 'p5', name: 'mobile', state: 'bound' },
+    active: false,
+    attention: { ...NO_ATTENTION, result: 2 },
+    workspaceId: 'w2',
+    mcp: { servers: [], hidden: [], errors: [] },
+  },
 ];
 
 // One coloured, one not, so both dot states show. The ids are what KSelect's pair form

@@ -290,3 +290,31 @@ export function mcpSecretVarName(server: string, key: string): string {
   const name = `${server}_${key}`.toUpperCase().replace(/[^A-Z0-9_]+/g, "_").replace(/^_+|_+$/g, "").replace(/_+/g, "_");
   return /^[A-Z_]/.test(name) ? name : `MCP_${name}`;
 }
+
+/**
+ * The sidebar's MCP mark for one project (docs/specs/2026-12-02-sidebar-mcp-mark.md, decision 1):
+ * the servers its sessions get (the git root), with who sees each and the variables set nowhere;
+ * the names found only under a bound subfolder, which no session sees; the files that do not parse.
+ */
+export type McpRailEntry = {
+  servers: { name: string; seenBy: McpHarness[]; unset: string[] }[];
+  hidden: string[];
+  errors: string[];
+};
+
+/** `GET /api/mcp/summary`: every project bound on this machine, by id. */
+export type McpSummary = Record<string, McpRailEntry>;
+
+export function mcpRailEntry(rows: readonly McpServerRow[], errors: readonly McpFileError[]): McpRailEntry {
+  const root = rows.filter((r) => r.location === "root");
+  const rootNames = new Set(root.map((r) => r.name));
+  return {
+    servers: root.map((r) => ({
+      name: r.name,
+      seenBy: r.seenBy,
+      unset: r.vars.filter((v) => v.state === "unset" && !v.optional).map((v) => v.name),
+    })),
+    hidden: rows.filter((r) => r.location === "subdir" && !rootNames.has(r.name)).map((r) => r.name),
+    errors: errors.map((e) => e.file),
+  };
+}

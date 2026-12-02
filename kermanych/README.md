@@ -402,6 +402,16 @@ the browser's local storage; finished agents from before this feature shipped co
 The desktop app's Dock icon counts the same agents, except the running ones (see
 [Desktop app](#desktop-app-macos)).
 
+**The plug before a project's name lists its MCP servers.** It sits right of the «Посіпака»
+icon, on every project bound on this machine. Hover it to see the servers the project's sessions
+get (the MCP files at the checkout's git root, see [MCP servers](#mcp-servers-ші-команда--mcp-сервери)),
+with the agents that see each and any variable set nowhere. It is bright when servers are
+connected, yellow when a server lacks a variable or an MCP file does not parse, and grey when
+there is none; the grey plug's tooltip says how to add one («ШІ-команда» → «MCP-сервери» →
+«Додати сервер»). Servers found only in a bound subfolder are named but not counted, because
+no session starts there. The list is re-read every minute while the window is visible and at
+once after a change in «MCP-сервери». (Spec: `docs/specs/2026-12-02-sidebar-mcp-mark.md`.)
+
 **The collapsed sidebar shows workspaces only.** Collapse it with « at the bottom and
 the tree shrinks to one mark per workspace; its projects stay hidden until you click that
 workspace's mark, which scopes to the workspace and opens its project icons beneath it.
@@ -2576,7 +2586,9 @@ checkout, because that is where every session's harness starts.
   (`subdir` removes the server from the bound subfolder's MCP files), `POST …/:name/copy`,
   `POST …/:name/move-to-root` (writes answer `{ view }`, or `{ conflict: { current, next } }` when
   a codex table differs; send again with `replaceCodex: true`), and
-  `POST …/:name/check?location=root|subdir`.
+  `POST …/:name/check?location=root|subdir`. `GET /api/mcp/summary` answers the sidebar's MCP
+  mark for every bound project at once (`{ [projectId]: { servers, hidden, errors } }`), from the
+  files alone, without git.
 
 ### Project documentation
 
