@@ -74,8 +74,16 @@
         </div>
       </div>
 
+      <!-- «Анкета рішень» — the agent's questions in one form, in the decision block's place -->
+      <KDecisionForm
+        v-if="questionnaire"
+        :request="questionnaire"
+        :answering="answering"
+        @answer="(res) => emit('answer', res)"
+      />
+
       <!-- decision block — the ONE accent block-strip in the log -->
-      <div v-if="req" class="k-panel__decision">
+      <div v-else-if="req" class="k-panel__decision">
         <div class="k-panel__decision-head mono">{{ t('kit.panel.decisionNeeded') }}</div>
         <div v-if="req.title" class="k-panel__decision-title">{{ req.title }}</div>
         <div v-if="req.message" class="k-panel__decision-msg">{{ req.message }}</div>
@@ -249,7 +257,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { Session, RpcExtensionUIResponse, ImageInput, ModelOption, ThinkingLevel } from '@kermanych/core';
+import KDecisionForm from './KDecisionForm.vue';
+import { isQuestionnaire, type Session, type RpcExtensionUIResponse, type ImageInput, type ModelOption, type ThinkingLevel } from '@kermanych/core';
 import KStatusDot from './KStatusDot.vue';
 import KTag from './KTag.vue';
 import KBtn from './KBtn.vue';
@@ -611,6 +620,9 @@ watch(
 );
 
 const req = computed(() => props.session.pendingUiRequest);
+// Kermanych's questionnaire (docs/specs/2026-12-02-decision-questionnaire.md) takes the decision
+// block's place; dictation leaves it alone (its block methods are the extension ones only).
+const questionnaire = computed(() => (isQuestionnaire(req.value) ? req.value : null));
 
 const running = computed(
   () => props.session.status === 'thinking' || props.session.status === 'tool',

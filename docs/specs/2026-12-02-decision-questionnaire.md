@@ -69,10 +69,13 @@ recommendation already selected, and get every answer back in one go.
    held open over HTTP for as long as the operator takes (fetch and Node server timeouts), with
    nothing gained for managed sessions.
 3. **Which sessions get the tool:** every agent session with an operator — ordinary tasks,
-   «Глибокий аналіз», «Синергія», Тестувальник, Ревізор, branches and discussions. Not a
+   «Глибокий аналіз», «Синергія», Тестувальник, Ревізор, research chats and review branches. Not a
    «Посіпака» run and not a scheduled run in flight (the same `unattended` rule in `spawnOpts`
    that already turns `ask` off; a scheduled run the operator reopened after its end gets it),
-   and not the Менеджмент / ЦУК chats (`rpc-chat-pool.ts`, no operator surface).
+   not the Менеджмент / ЦУК chats (`rpc-chat-pool.ts`, no operator surface), and — changed during
+   implementation — not a discussion branch: it runs `--no-tools` and its system append
+   (`DISCUSSION_NO_TOOLS_APPEND`) tells the model it has no tools at all, so one tool there would
+   contradict its own instruction.
    *Rejected:* «Глибокий аналіз» only — 134 of the 897 one-digit answers were in other sessions.
 4. **Where it shows:** at the end of the log, in place of the «ПОТРІБНЕ РІШЕННЯ» block, with the
    same accent strip, scrolling with the log; the log follows it the way it follows the block now.
@@ -120,8 +123,10 @@ recommendation already selected, and get every answer back in one go.
 12. **A stopped child takes its pending form with it.** App quit, a crash or a respawn
     (`/minion`) ends the pending host call; nothing is persisted, as with today's decision block
     (`pendingUiRequest` lives in memory). The tool description and the skill say: if
-    `ask_decisions` was interrupted, ask again. How omp closes the pending call after `--resume`
-    is measured on a live omp during implementation and recorded here.
+    `ask_decisions` was interrupted, ask again. **Measured** (omp 19.4.1, a live `--mode rpc`
+    child stopped while the call waited, then a new child with `switch_session` on its file): omp
+    writes the call's result as an error, «RPC client disconnected before host tool execution
+    completed», into the history; the resumed child has `ask_decisions` again and asks anew.
     *Rejected:* persisting the form in SQLite and delivering late answers as a message — a second
     delivery path for a rare case.
 13. **The rule changes in code and in the operator's library copy.** The four places above get:
@@ -158,65 +163,77 @@ recommendation already selected, and get every answer back in one go.
   change of their own.
 - Extension UI requests (`select` / `confirm` / `input` / `editor`) keep the current block.
 
-## Design of the change
+## Design of the change (as built)
 
 - **core**
-  - `types.ts`: `DecisionQuestion`, `DecisionOption`; `RpcExtensionUIRequest` gains the
-    Kermanych-side variant `method: "questionnaire"` with `questions: DecisionQuestion[]` (built by
-    the api from a host call, never sent by omp); `QuestionnaireResponse
-    {type: "questionnaire_response", id, answers: {option?: number; text?: string}[]}` beside
-    `RpcExtensionUIResponse` for the `/answer` route. `RpcEvent` gains `host_tool_call` /
+  - `types.ts`: `DecisionOption`, `DecisionQuestion`, `DecisionAnswer`; `RpcExtensionUIRequest`
+    gains `method: "questionnaire"` with `questions` (built by the api from a host call, never sent
+    by omp); `RpcExtensionUIResponse` gains `{id, decisions: DecisionAnswer[]}`, posted through the
+    existing `/answer` route and never written to omp. `RpcEvent` gains `host_tool_call` /
     `host_tool_cancel`.
   - `status.ts`: `questionnaire` in `INTERACTIVE_UI_METHODS`.
-  - new `decision-questionnaire.ts`: the tool definition (name, description, JSON schema with the
-    limits), `validateQuestionnaire(args)`, `questionnaireResultText(questions, answers)`,
-    `questionnaireMessageResult(text)` (decision 7), `describeQuestionnaire` for voice.
-  - `skills.ts` (`deep-analysis`), `deep-analysis.ts`, `helpers.ts` (`ask`): decision 13's rule,
-    within `ASSIGNED_BYTES_WARN`.
+  - new `decision-questionnaire.ts` (no runtime imports, so «Пульт» takes it through the
+    `@kermanych/core/decision-questionnaire` subpath): the limits, `readDecisionQuestions(args)`,
+    `decisionDefaults`, `decisionAnswersValid`, `decisionResultText`, `decisionMessageResultText`
+    (decision 7), `isQuestionnaire`.
+  - new `decision-tool.ts`: `askDecisionsTool(language)` — the host tool definition (description,
+    JSON schema with the limits); apart because it reads the agent language.
+  - `voice-bridge.ts`: `delegationAction(utterance, pending, draft?)` and `describeUiRequest` for a
+    questionnaire (decision 9).
+  - `i18n-codes.ts`: `questionnaire_closed`, `questionnaire_invalid`.
+  - `skills.ts` (`deep-analysis`), `deep-analysis.ts`, `helpers.ts` (`ask`): decision 13's rule.
 - **api**
-  - `rpc-session.ts` / `agent-runtime.ts`: `RuntimeLaunchOpts.hostTools`; after `ready` the
-    session sends `set_host_tools`; `host_tool_call` / `host_tool_cancel` frames reach `onEvent`;
-    `hostToolResult(id, result, isError?)` writes `host_tool_result`.
-  - `supervisor.service.ts`: `spawnOpts` (or its caller) adds `ask_decisions` to
-    `hostTools` unless the row is unattended (decision 3); every spawn and resume registers it.
-    On `host_tool_call` for `ask_decisions`: validate (an invalid call is answered at once with
-    `isError`); otherwise remember `{callId, toolCallId, questions}` and, on that tool's
-    `tool_execution_start` (it comes after the call), feed a synthesized
-    `extension_ui_request {method: "questionnaire"}` through the reducer, so the session is
-    `waiting_input` with `pendingUiRequest`. `answerUi` with a `questionnaire_response` answers
-    the host call with `questionnaireResultText`. A message delivered while the form waits
-    (`sendMessage`, any source) answers the host call with `questionnaireMessageResult(text)`
-    instead of a `steer`, and the user entry is appended as usual. `host_tool_cancel` and child
-    exit drop the pending form.
-  - `sessions.controller.ts` / `remote-phone.ts`: `/answer` accepts `questionnaire_response`
-    (same id check against `pendingUiRequest`).
-- **ui**
-  - new `components/kit/KDecisionForm.vue`: the form of decisions 4–6 and the keyboard default;
-    `KPanel.vue` renders it for `method === "questionnaire"` in place of the block.
-  - `stores/voice.ts` and its `delegationAction` / `describeUiRequest`: decision 9. Dictation's
-    `parseUiAnswer` ignores a questionnaire (the phrase goes to the composer).
-  - `KitGalleryPage.vue`: a waiting session with a questionnaire.
-  - `i18n/{uk,en}`: the form's strings.
-- **remote**: `QuestionForm.vue` renders the questionnaire (decision 10).
-- **docs**: README — the «Глибокий аналіз» paragraph (line 472) and a short «Анкета рішень»
-  paragraph next to the decision block / «Пульт» / voice descriptions.
+  - `agent-runtime.ts` / `rpc-session.ts`: `RuntimeLaunchOpts.hostTools`, registered with
+    `set_host_tools` after `ready` (awaited, so the first prompt already sees the tool) and again
+    after every `switch_session`; `hostToolResult(callId, content, {isError, details})`.
+  - `supervisor.service.ts`: `spawnOpts` adds `askDecisionsTool` to `hostTools` (decision 3). On
+    `host_tool_call`: an invalid call is answered at once with `isError` and the reason; otherwise
+    `Live.questionnaire` remembers `{callId, toolCallId, questions}` and, on that tool's
+    `tool_execution_start`, a synthesized `extension_ui_request {method: "questionnaire"}` goes
+    through `onRpcEvent`, so the session is `waiting_input` with `pendingUiRequest`. `answerUi`
+    with `decisions` checks them (`questionnaire_closed` / `questionnaire_invalid`) and answers the
+    host call with `decisionResultText`. An operator message delivered while the form waits
+    (`deliverNow`, any surface) answers the host call with `decisionMessageResultText` and its
+    images instead of a `steer`. `host_tool_cancel`, the tool's end frame and `agent_end` drop the
+    pending form.
+  - `remote-phone.ts`: `/answer` reads `decisions` field by field.
+- **ui**: `KDecisionForm.vue` in `KPanel.vue`; the form's draft in a store the voice store reads;
+  `stores/voice.ts`; `KitGalleryPage.vue`; `i18n/{uk,en}`.
+- **remote**: `QuestionForm.vue` renders the questionnaire (decision 10); `vite.config.ts`
+  pre-bundles the new core subpath.
+- **docs**: README — the «Глибокий аналіз» paragraph, a new «Анкета рішень» paragraph, and the
+  «Пульт», voice conversation and dictation paragraphs.
 
 ## Verification
 
-- core: unit tests of `validateQuestionnaire` (limits, `recommended` out of range) and
-  `questionnaireResultText` (recommended pick, changed pick, comment, own answer).
-- api: supervisor spec — a `host_tool_call` then `tool_execution_start` leaves the session
-  `waiting_input` with the questionnaire; `/answer` completes the host call with the expected
-  text; a composer message while it waits completes it with the message case and does not
-  `steer`; an unattended row does not register the tool; an invalid call is answered with
-  `isError` and no form.
-- ui / remote: component specs of the form (preselection, comment kept with the option, «Свій
-  варіант», ⌘Enter), the voice store («надсилай» sends; another phrase becomes a message).
-- `tsc --noEmit` (api), `vue-tsc --noEmit` (ui, remote).
-- Live: a real `omp --mode rpc` child in the preview asked to use `ask_decisions` shows the form,
-  and the answer reaches the agent; the omp `--resume` behaviour of decision 12 is recorded.
-  Screenshots of the form at 640 px and on the phone layout go to
-  `docs/design/2026-12-02-decision-questionnaire/screens/`.
+- core `test/decision-questionnaire.spec.ts`: the call's limits and every refusal reason, the
+  defaults, answer validity, the form's edits (a comment kept across a pick, «Свій варіант» needs
+  text), the result text, and the voice «надсилай» / message split. With the touched core specs
+  (voice-bridge, i18n-codes, status, helpers, skills, deep-analysis): 7 files, 80 tests passed.
+- api `test/questionnaire.spec.ts` (supervisor with a fake child): the tool is registered for an
+  operator's session and not for an unattended one; a host call then its tool start leaves the
+  session `waiting_input` with the questions; `/answer` completes the call with the expected
+  text and the tool's end clears the request; a second answer is `questionnaire_closed`; an
+  incomplete one is `questionnaire_invalid`; a composer message replaces the form and is not
+  steered; an invalid call gets an `isError` result and no form. `test/rpc-session.host-tools.spec.ts`
+  (a fake omp binary): `set_host_tools` precedes the first prompt and follows a `switch_session`;
+  the `host_tool_result` frame shape. `test/remote-server.spec.ts`: the phone's `decisions` are
+  rebuilt field by field, a malformed one is refused. With the neighbouring specs (rpc-session,
+  compact/helpers delivery, minion, chat/branch runtime, management, cuk): all green.
+- ui `test/decision-form.spec.ts`, `test/voice-store.spec.ts` (two new cases),
+  `test/i18n-completeness.spec.ts`, `test/composer-dictation.spec.ts`: 37 passed; remote vitest:
+  38 passed. Neither vitest loads `.vue` files, so the form is tested through its store and
+  helpers.
+- `tsc --noEmit` (api), `vue-tsc --noEmit` (ui, remote): clean.
+- Live omp (19.4.1, `anthropic/claude-haiku-4-5`) through the real `RpcSession` with
+  `hostTools: [askDecisionsTool()]`: the agent called `ask_decisions` with two valid questions;
+  the child was stopped mid-call and resumed (decision 12's measurement); the resumed child asked
+  again, and `decisionResultText` reached it as the tool's result.
+- Live preview, «Kit» page: the form renders at 640 px
+  (`docs/design/2026-12-02-decision-questionnaire/screens/questionnaire@640.png`); an empty
+  «Свій варіант» disables «Надіслати» with the hint; ⌘Enter sent the expected `decisions`.
+- Not verified: a whole session in the preview (no signed-in workspace or project there), the
+  phone layout in a browser, and the voice conversation with GPT-Live.
 
 ## Measurement (decision 14)
 

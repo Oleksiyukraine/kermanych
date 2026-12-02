@@ -177,6 +177,15 @@
           <KLogBlock v-for="(e, i) in waitingLog" :key="i" :entry="e" session-id="kit-demo" :expand-all="galleryExpandAll" />
         </KPanel>
         <KPanel
+          :session="questionnaireSession"
+          @send="onSend"
+          @answer="onAnswer"
+          @stop="onStop"
+          @expand-all="onGalleryExpandAll"
+        >
+          <KLogBlock v-for="(e, i) in waitingLog" :key="i" :entry="e" session-id="kit-demo" :expand-all="galleryExpandAll" />
+        </KPanel>
+        <KPanel
           :session="stalledSession"
           @send="onSend"
           @restart="onRestart"
@@ -942,6 +951,36 @@ const waitingSession = mkSession({
     type: 'extension_ui_request', id: 'req-1', method: 'select',
     title: t('kit.gallery.request.title'),
     options: [t('kit.gallery.request.optMerge'), t('kit.gallery.request.optKeep')],
+  },
+});
+// «Анкета рішень»: three questions, one of them with a long option description.
+const questionnaireSession = mkSession({
+  id: 's4', status: 'waiting_input', branch: 'feat/questionnaire',
+  pendingUiRequest: {
+    type: 'extension_ui_request', id: 'req-q', method: 'questionnaire',
+    questions: [
+      {
+        id: 'storage', header: t('kit.gallery.questionnaire.storageHeader'), question: t('kit.gallery.questionnaire.storageQuestion'), recommended: 0,
+        options: [
+          { label: t('kit.gallery.questionnaire.storageMemory'), description: t('kit.gallery.questionnaire.storageMemoryDesc') },
+          { label: t('kit.gallery.questionnaire.storageDisk'), description: t('kit.gallery.questionnaire.storageDiskDesc') },
+        ],
+      },
+      {
+        id: 'scope', header: t('kit.gallery.questionnaire.scopeHeader'), question: t('kit.gallery.questionnaire.scopeQuestion'), recommended: 0,
+        options: [
+          { label: t('kit.gallery.questionnaire.scopeUi'), description: t('kit.gallery.questionnaire.scopeUiDesc') },
+          { label: t('kit.gallery.questionnaire.scopeAll'), description: t('kit.gallery.questionnaire.scopeAllDesc') },
+        ],
+      },
+      {
+        id: 'tests', header: t('kit.gallery.questionnaire.testsHeader'), question: t('kit.gallery.questionnaire.testsQuestion'), recommended: 1,
+        options: [
+          { label: t('kit.gallery.questionnaire.testsUnit'), description: t('kit.gallery.questionnaire.testsUnitDesc') },
+          { label: t('kit.gallery.questionnaire.testsE2e'), description: t('kit.gallery.questionnaire.testsE2eDesc') },
+        ],
+      },
+    ],
   },
 });
 const agentColumns: KTableColumn[] = [

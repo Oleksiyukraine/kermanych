@@ -290,6 +290,25 @@ export {
   type AgentKind,
 } from "./agents";
 export { DEEP_ANALYSIS_SKILL, deepAnalysisPrompt } from "./deep-analysis";
+export {
+  ASK_DECISIONS_TOOL,
+  DECISION_HEADER_MAX,
+  DECISION_OPTIONS_MAX,
+  DECISION_OPTIONS_MIN,
+  DECISION_QUESTIONS_MAX,
+  DECISION_QUESTIONS_MIN,
+  QUESTIONNAIRE_METHOD,
+  decisionAnswersValid,
+  decisionDefaults,
+  decisionPayload,
+  decisionWithOption,
+  decisionWithText,
+  decisionMessageResultText,
+  decisionResultText,
+  isQuestionnaire,
+  readDecisionQuestions,
+} from "./decision-questionnaire";
+export { askDecisionsTool, type HostToolDefinition } from "./decision-tool";
 export { researchAppend, type ResearchProject } from "./research";
 export { DESIGN_SCREENS_DIR, designReadmePath, designDirOf, designScreenshots } from "./design";
 export {

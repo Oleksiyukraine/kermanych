@@ -3,7 +3,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
 import { LineSplitter, ChunkReassembler } from "@kermanych/core";
 import type { RpcEvent, RpcExtensionUIResponse, ImageInput, ThinkingLevel, SubagentSubscriptionLevel, SubagentInfo, SubagentMessagesPage } from "@kermanych/core";
-import type { AgentRuntime, RpcStateData, RuntimeLaunchOpts } from "../runtime/agent-runtime";
+import type { AgentRuntime, HostToolContent, RpcStateData, RuntimeLaunchOpts } from "../runtime/agent-runtime";
 import { MCP_TOKEN_ENV, MCP_URL_ENV, ompMcpBridgePath } from "../runtime/omp-mcp-bridge";
 import { AuthFailure, authFailureCode, type AuthFailureCode } from "../runtime/auth-failure";
 import { childLedger } from "../runtime/child-ledger";
@@ -43,7 +43,7 @@ export class RpcSession implements AgentRuntime {
   // otherwise liveOrResume's fast path hands a caller the dying child and the write to its
   // already-ended stdin vanishes, the exact silent loss the resume-on-dead contract prevents.
   private stopping = false;
-  constructor(private opts: { cwd: string; model?: string; thinking?: ThinkingLevel; ompPath?: string; fork?: string; noTools?: boolean; tools?: string[]; noLsp?: boolean; appendSystemPrompt?: string; commandTimeoutMs?: number; configPaths?: string[]; extensionPath?: string; subagentSubscription?: SubagentSubscriptionLevel; mcp?: RuntimeLaunchOpts["mcp"]; env?: RuntimeLaunchOpts["env"]; onSpawn?: RuntimeLaunchOpts["onSpawn"] }) {}
+  constructor(private opts: { cwd: string; model?: string; thinking?: ThinkingLevel; ompPath?: string; fork?: string; noTools?: boolean; tools?: string[]; noLsp?: boolean; appendSystemPrompt?: string; commandTimeoutMs?: number; configPaths?: string[]; extensionPath?: string; subagentSubscription?: SubagentSubscriptionLevel; mcp?: RuntimeLaunchOpts["mcp"]; env?: RuntimeLaunchOpts["env"]; onSpawn?: RuntimeLaunchOpts["onSpawn"]; hostTools?: RuntimeLaunchOpts["hostTools"] }) {}
 
   onEvent(cb: (e: RpcEvent) => void) { this.eventCbs.push(cb); }
   onExit(cb: (code: number | null, reason: string, cause?: AuthFailureCode) => void) { this.exitCbs.push(cb); }
@@ -123,6 +123,20 @@ export class RpcSession implements AgentRuntime {
       for (const line of this.splitter.push(outDec.write(b))) this.handleLine(line);
     });
     await Promise.race([ready.then(() => { ready_ = true; }), settleBeforeReady]);
+    await this.registerHostTools();
+  }
+
+  // Awaited, not fire-and-forget like the subscription: the first prompt follows start() at
+  // once, and the agent must already see the tools in it. An omp without host tools only loses
+  // them; the session itself still runs.
+  private async registerHostTools(): Promise<void> {
+    if (!this.opts.hostTools?.length) return;
+    try {
+      const r = await this.command("set_host_tools", { tools: this.opts.hostTools });
+      if (!r.success) console.warn(`[rpc] set_host_tools refused: ${r.error ?? "unknown error"}`);
+    } catch (err) {
+      console.warn(`[rpc] set_host_tools failed: ${(err as Error).message}`);
+    }
   }
 
   // Shared failure path for both 'exit' and 'error': reject start() if not yet ready, reject+clear all
@@ -192,6 +206,14 @@ export class RpcSession implements AgentRuntime {
   followUp(message: string, images?: ImageInput[]) { this.write({ id: `req_${++this.seq}`, type: "prompt", message, streamingBehavior: "followUp", ...imagesFrame(images) }); }
   steer(message: string, images?: ImageInput[]) { this.write({ id: `req_${++this.seq}`, type: "steer", message, ...imagesFrame(images) }); }
   answerUi(res: RpcExtensionUIResponse) { this.write(res); }
+  hostToolResult(callId: string, content: HostToolContent[], opts: { isError?: boolean; details?: unknown } = {}) {
+    this.write({
+      type: "host_tool_result",
+      id: callId,
+      result: { content, ...(opts.details !== undefined ? { details: opts.details } : {}), ...(opts.isError ? { isError: true } : {}) },
+      ...(opts.isError ? { isError: true } : {}),
+    });
+  }
   // Ends the running turn at once: omp closes the assistant message with what it has written,
   // emits `agent_end`, and the child stays ready for the next prompt. Fire-and-forget like
   // `prompt` — the turn's own `agent_end` is the acknowledgement.
@@ -206,6 +228,8 @@ export class RpcSession implements AgentRuntime {
   async switchSession(sessionPath: string): Promise<void> {
     const r = await this.command("switch_session", { sessionPath });
     if (!r.success) throw new Error(r.error ?? "switch_session failed");
+    // The reloaded session must still carry the host tools: registered again, idempotently.
+    await this.registerHostTools();
   }
 
   // Retune a live child's model. Addressed by provider + id (an id can exist under two

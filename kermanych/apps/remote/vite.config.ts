@@ -19,7 +19,7 @@ export default defineConfig({
     commonjsOptions: { include: [/node_modules/, /packages[/\\]core[/\\]dist/] },
   },
   // Dev: linked workspace deps are not prebundled by default, and CJS modules need it.
-  optimizeDeps: { include: ["@kermanych/core/remote", "@kermanych/core/status"] },
+  optimizeDeps: { include: ["@kermanych/core/remote", "@kermanych/core/status", "@kermanych/core/decision-questionnaire"] },
   server: {
     // `pnpm --filter @kermanych/remote dev` against a running api: the remote server's port is
     // given in REMOTE_DEV_TARGET (e.g. http://127.0.0.1:4318) so `/remote/*` stays same-origin.

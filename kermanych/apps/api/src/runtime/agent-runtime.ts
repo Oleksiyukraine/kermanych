@@ -1,5 +1,5 @@
 // apps/api/src/runtime/agent-runtime.ts
-import type { RpcEvent, RpcExtensionUIResponse, ImageInput, ThinkingLevel, TodoPhase, SubagentSubscriptionLevel, SubagentInfo, SubagentMessagesPage } from "@kermanych/core";
+import type { RpcEvent, RpcExtensionUIResponse, ImageInput, ThinkingLevel, TodoPhase, SubagentSubscriptionLevel, SubagentInfo, SubagentMessagesPage, HostToolDefinition } from "@kermanych/core";
 import { RpcSession } from "../rpc/rpc-session";
 import type { AuthFailureCode } from "./auth-failure";
 
@@ -48,6 +48,10 @@ export interface RuntimeLaunchOpts {
   // ready: the supervisor renices it then, so the MCP servers and workers it starts inherit
   // the lower priority, and keeps the pid for the memory watchdog.
   onSpawn?: (pid: number) => void;
+  // omp host tools (`set_host_tools`) registered at every start and after every switch_session:
+  // the session's `ask_decisions` («Анкета рішень», docs/specs/2026-12-02-decision-questionnaire.md).
+  // Their calls arrive as `host_tool_call` events and are answered with hostToolResult.
+  hostTools?: HostToolDefinition[];
 }
 
 // The backend-neutral session surface the supervisor drives. Method names match the current
@@ -62,6 +66,8 @@ export interface AgentRuntime {
   // End the turn in flight; the child stays up (`agent_end` follows with the partial answer).
   abort(): void;
   answerUi(res: RpcExtensionUIResponse): void;
+  // Completes a pending `host_tool_call` (its `id`) with text and image content.
+  hostToolResult(callId: string, content: HostToolContent[], opts?: { isError?: boolean; details?: unknown }): void;
   getState(): Promise<RpcStateData>;
   switchSession(sessionPath: string): Promise<void>;
   setModel(provider: string, modelId: string): Promise<void>;
@@ -81,6 +87,9 @@ export interface AgentRuntime {
   // child died — a signed-out CLI, a missing binary — so callers need not re-read `reason`.
   onExit(cb: (code: number | null, reason: string, cause?: AuthFailureCode) => void): void;
 }
+
+// One block of a host tool's result, as omp's `UserContent`.
+export type HostToolContent = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
 
 export function createRuntime(opts: RuntimeLaunchOpts): AgentRuntime {
   return new RpcSession(opts);

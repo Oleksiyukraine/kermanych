@@ -240,15 +240,28 @@ export type TranscriptEntry =
   | { kind: "notice"; id: string; at: number; level: "info" | "warn" | "error"; text: string; code?: NoticeCode; params?: NoticeParams }
   | { kind: "turn"; id: string; at: number; model?: string; ms?: number; usage?: Usage };
 
+// `questionnaire` is Kermanych's own method, never sent by omp: the api builds it from an
+// `ask_decisions` host tool call (decision-questionnaire.ts) and carries the call's `questions`.
 export type RpcExtensionUIRequest = {
   type: "extension_ui_request"; id: string;
-  method: "select" | "confirm" | "input" | "editor" | "cancel" | "notify" | string;
+  method: "select" | "confirm" | "input" | "editor" | "cancel" | "notify" | "questionnaire" | string;
   title?: string; message?: string; placeholder?: string; options?: string[]; timeout?: number;
+  questions?: DecisionQuestion[];
 };
+// `decisions` answers a `questionnaire`; the api turns it into the host tool's result and never
+// writes it to omp.
 export type RpcExtensionUIResponse =
   | { type: "extension_ui_response"; id: string; value: string }
   | { type: "extension_ui_response"; id: string; confirmed: boolean }
-  | { type: "extension_ui_response"; id: string; cancelled: true };
+  | { type: "extension_ui_response"; id: string; cancelled: true }
+  | { type: "extension_ui_response"; id: string; decisions: DecisionAnswer[] };
+
+// «Анкета рішень» (docs/specs/2026-12-02-decision-questionnaire.md).
+export type DecisionOption = { label: string; description: string };
+export type DecisionQuestion = { id: string; header: string; question: string; options: DecisionOption[]; recommended: number };
+// One question's answer: `option` with an optional comment `text`, or no `option` and the
+// operator's own answer in `text`.
+export type DecisionAnswer = { option?: number; text?: string };
 
 export type RpcEvent =
   | { type: "ready"; protocolVersion: number; supportedProtocolVersions?: number[] }
@@ -282,6 +295,10 @@ export type RpcEvent =
   | { type: "subagent_lifecycle"; subagentId?: string; [k: string]: unknown }
   | { type: "subagent_progress"; subagentId?: string; [k: string]: unknown }
   | { type: "subagent_event"; subagentId?: string; [k: string]: unknown }
+  // omp's host-owned tools (`set_host_tools`): a call the host answers with `host_tool_result`,
+  // and its withdrawal when the turn is aborted.
+  | { type: "host_tool_call"; id: string; toolCallId: string; toolName: string; arguments: Record<string, unknown> }
+  | { type: "host_tool_cancel"; id: string; targetId: string }
   | RpcExtensionUIRequest
   | { type: "rpc_chunk"; chunkId: string; index: number; count: number; byteLength: number; data: string }
   | { type: string; [k: string]: unknown };

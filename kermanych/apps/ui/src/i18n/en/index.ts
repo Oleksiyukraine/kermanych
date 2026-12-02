@@ -3461,6 +3461,17 @@ export const en: MessageSchema = {
     progress: {
       label: 'Working…',
     },
+    // Decision questionnaire (KDecisionForm, spec 2026-12-02-decision-questionnaire).
+    decisionForm: {
+      head: 'DECISION QUESTIONNAIRE',
+      recommended: 'recommended',
+      own: 'Own answer',
+      field: 'Own answer / comment',
+      fieldAria: 'Own answer or comment on «{header}»',
+      send: 'Send',
+      sendHint: '⌘Enter / Ctrl+Enter — send',
+      ownEmpty: '«Own answer» is selected but the field is empty — write the answer',
+    },
     panel: {
       sending: 'sending…',
       outgoingImages: 'images: {count}',
@@ -3914,6 +3925,27 @@ export const en: MessageSchema = {
         title: 'Where should the session logic go?',
         optMerge: 'Merge into session.ts',
         optKeep: 'Leave as is, add a test',
+      },
+      questionnaire: {
+        storageHeader: 'Storage',
+        storageQuestion: 'Where should questionnaire drafts live?',
+        storageMemory: 'In memory',
+        storageMemoryDesc: 'They live while the session waits for the answer; an app restart drops them.',
+        storageDisk: 'In SQLite',
+        storageDiskDesc:
+          'They survive a restart, but need a schema migration, cleanup of orphaned rows once a session ends, a separate delivery path for a late answer, and a test for each of these paths.',
+        scopeHeader: 'Scope',
+        scopeQuestion: 'What does this step cover?',
+        scopeUi: 'UI only',
+        scopeUiDesc: 'The form, the remote and voice; core and api stay as they are.',
+        scopeAll: 'UI and api',
+        scopeAllDesc: 'Together with the answer route and answer validation.',
+        testsHeader: 'Tests',
+        testsQuestion: 'Which level of tests to add?',
+        testsUnit: 'Unit',
+        testsUnitDesc: 'Pure form functions and the drafts store.',
+        testsE2e: 'End to end',
+        testsE2eDesc: 'A live agent in the preview asks and gets the answer.',
       },
       column: {
         status: 'Status',
@@ -4373,6 +4405,9 @@ export const en: MessageSchema = {
     minion_takeover_unsupported:
       'Only an open agent session with a branch can be handed to Minion — not a chat, discussion, review, Synergy or scheduled run.',
     minion_takeover_running: 'Minion is already running this session on its own.',
+    // Decision questionnaire (2026-12-02-decision-questionnaire spec).
+    questionnaire_closed: 'This questionnaire is already closed: the agent no longer waits for it.',
+    questionnaire_invalid: 'The questionnaire is not complete: pick an option or write your own answer in every question.',
     // An in-place agent works in the project checkout itself — the refusals name what blocks
     // it and the two ways out: clean the checkout, or keep the worktree isolation on.
     inplace_tree_dirty:
