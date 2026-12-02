@@ -8,7 +8,7 @@ import type { SkillsService } from "../src/skills/skills.service";
 type Result = { callId: string; text: string; isError?: boolean };
 const children: FakeChild[] = [];
 interface FakeChild {
-  opts: { hostTools?: { name: string }[] };
+  opts: { hostTools?: { name: string }[]; appendSystemPrompt?: string };
   emit(e: RpcEvent): void;
   results: Result[];
   sent: string[];
@@ -18,7 +18,7 @@ vi.mock("../src/rpc/rpc-session", () => {
     cbs: ((e: RpcEvent) => void)[] = [];
     results: Result[] = [];
     sent: string[] = [];
-    constructor(public opts: { hostTools?: { name: string }[] }) {
+    constructor(public opts: { hostTools?: { name: string }[]; appendSystemPrompt?: string }) {
       children.push(this);
     }
     emit(e: RpcEvent) {
@@ -56,6 +56,7 @@ vi.mock("../src/rpc/rpc-session", () => {
   return { RpcSession: FakeRpc };
 });
 
+import { ONE_QUESTION_APPEND } from "@kermanych/core";
 import { SupervisorService } from "../src/supervisor/supervisor.service";
 import { RegistryService } from "../src/registry/registry.service";
 import { offlineAuth } from "./offline-auth";
@@ -83,9 +84,10 @@ const questions = [
   },
 ];
 
-async function chat() {
+async function chat(questionnaire = true) {
   children.length = 0;
   const registry = new RegistryService(":memory:");
+  if (!questionnaire) registry.setQuestionnaireSettings({ enabled: false });
   const worktree = {
     isGitRepo: vi.fn().mockResolvedValue(true),
     currentBranch: vi.fn().mockResolvedValue("main"),
@@ -119,6 +121,24 @@ describe("«Анкета рішень» in a managed session", () => {
     registry.updateSession(id, { minion: true });
     const opts = await (sup as unknown as { spawnOpts(id: string, cwd: string, skills: undefined): Promise<{ hostTools?: unknown }> }).spawnOpts(id, "/tmp/proj", undefined);
     expect(opts.hostTools).toBeUndefined();
+  });
+
+  // docs/specs/2026-12-02-decision-questionnaire-switch.md: the machine's switch off is the
+  // previous behaviour — no form, and the agent told to ask one question per message.
+  it("with the switch off, registers no tool and asks one question per message", async () => {
+    const { sup, id, registry, child } = await chat(false);
+    expect(child.opts.hostTools).toBeUndefined();
+    expect(child.opts.appendSystemPrompt).toContain(ONE_QUESTION_APPEND);
+
+    // An unattended run asks nobody: it gets neither.
+    registry.updateSession(id, { minion: true });
+    const append = (sup as unknown as { systemAppendOpts(id: string, projectId: string, kind: string): { appendSystemPrompt?: string } }).systemAppendOpts(id, "p1", "chat");
+    expect(append.appendSystemPrompt ?? "").not.toContain(ONE_QUESTION_APPEND);
+  });
+
+  it("with the switch on (the default), adds no one-question append", async () => {
+    const { child } = await chat();
+    expect(child.opts.appendSystemPrompt ?? "").not.toContain(ONE_QUESTION_APPEND);
   });
 
   it("waits on the operator with the questions, and answers the call with the form", async () => {

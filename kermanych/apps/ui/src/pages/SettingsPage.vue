@@ -660,6 +660,24 @@
 
           <div class="set__rule"></div>
 
+          <!-- docs/specs/2026-12-02-decision-questionnaire-switch.md: machine-local (api
+               questionnaire_settings), applied when a session next starts or resumes. -->
+          <div class="set__group">
+            <span class="set__label">{{ t('settings.questionnaire.label') }}</span>
+            <KSkeleton v-if="questionnairePhase === 'skeleton'" variant="line" width="60%" />
+            <p v-else-if="questionnaireError" class="set__note" role="alert">{{ questionnaireError }}</p>
+            <KCheckbox
+              v-else-if="questionnairePhase === 'ready'"
+              :model-value="questionnairePick.value"
+              :loading="questionnairePick.pending"
+              :label="t('settings.questionnaire.enabled')"
+              @update:model-value="questionnairePick.set"
+            />
+            <p class="set__note">{{ t('settings.questionnaire.note') }}</p>
+          </div>
+
+          <div class="set__rule"></div>
+
           <div class="set__group">
             <span class="set__label">{{ t('settings.language.label') }}</span>
             <!-- Applies on selection: the language is written to the cloud immediately and
@@ -1093,7 +1111,7 @@ import { computed, effectScope, onBeforeUnmount, onMounted, reactive, ref, watch
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import { confirmAction } from '../lib/confirm';
-import type { EnvFileView, ThinkingLevel, AgentLanguage, DocsPolicyKey, DocsRule, MachineResources, NativeSettings, Platform, PrLoopSettings, SkillImprovementLevel } from '@kermanych/core';
+import type { EnvFileView, ThinkingLevel, AgentLanguage, DocsPolicyKey, DocsRule, MachineResources, NativeSettings, Platform, PrLoopSettings, QuestionnaireSettings, SkillImprovementLevel } from '@kermanych/core';
 import {
   AGENT_LANGUAGES,
   AGENT_LANGUAGE_LABELS,
@@ -2037,6 +2055,33 @@ watch(
       nativeSettings.value = await api.nativeSettings();
     } catch (e) {
       nativeError.value = errorText(e);
+    }
+  },
+  { immediate: true },
+);
+
+// «Анкета рішень» on this machine (api questionnaire_settings,
+// docs/specs/2026-12-02-decision-questionnaire-switch.md), read on entering this section.
+const questionnaireSettings = ref<QuestionnaireSettings | null>(null);
+const questionnaireError = ref('');
+const questionnairePhase = useLoadPhase(() => questionnaireSettings.value === null && !questionnaireError.value);
+const questionnairePick = reactive(
+  useOptimisticValue<boolean>(
+    () => questionnaireSettings.value?.enabled ?? true,
+    async (next) => {
+      questionnaireSettings.value = await api.setQuestionnaireSettings({ enabled: next });
+    },
+  ),
+);
+watch(
+  () => section.value.key,
+  async (key) => {
+    if (key !== 'app-runtime') return;
+    questionnaireError.value = '';
+    try {
+      questionnaireSettings.value = await api.questionnaireSettings();
+    } catch (e) {
+      questionnaireError.value = errorText(e);
     }
   },
   { immediate: true },

@@ -494,3 +494,9 @@ export type TerminalAttachReply = { terminal: TerminalInfo; replay: string } | T
 // input pinned at the bottom — which keeps no scrollback, so the Лог's find reaches only the
 // rows on screen. Off (the default), claude prints inline and its history stays searchable.
 export type NativeSettings = { claudeFullScreen: boolean };
+
+// «Анкета рішень» on this machine (machine-local, never synced;
+// docs/specs/2026-12-02-decision-questionnaire-switch.md). `enabled` (the default): an operator's
+// managed session gets `ask_decisions`, and the prompts ask in waves of independent questions.
+// Off: no tool, and every agent asks one question per message, as before the questionnaire.
+export type QuestionnaireSettings = { enabled: boolean };

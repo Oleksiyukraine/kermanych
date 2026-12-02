@@ -10,6 +10,12 @@ export const ASK_DECISIONS_TOOL = "ask_decisions";
 // by omp: it names Kermanych's own form among omp's extension UI methods.
 export const QUESTIONNAIRE_METHOD = "questionnaire";
 
+// The system append of a managed session while the operator has «Анкета рішень» switched off
+// (QuestionnaireSettings): the default `deep-analysis` skill, the operator's library copy of it and
+// the `/ask` helper still say «ask in waves», so the operator's choice has to override them.
+export const ONE_QUESTION_APPEND =
+  "The operator turned off «Анкета рішень» (several questions in one form). When the operator has to decide, ask one question per message, with the options you see and your recommended one, and end your turn to wait for the answer. This overrides any skill, prompt or helper that tells you to put several questions into one form, one call or one message.";
+
 // Decision 11: 1–6 questions, 2–4 options, a single choice.
 export const DECISION_QUESTIONS_MIN = 1;
 export const DECISION_QUESTIONS_MAX = 6;

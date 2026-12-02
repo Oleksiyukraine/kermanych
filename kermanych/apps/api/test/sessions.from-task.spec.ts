@@ -490,7 +490,7 @@ describe("createSessionFromTask", () => {
 
     expect(registry.listSessions().find((s) => s.id === session.id)?.deepAnalysis).toBe(true);
     const [text] = prompts.at(-1) as [string];
-    expect(text.startsWith(deepAnalysisPrompt("wire GitHub OAuth"))).toBe(true);
+    expect(text.startsWith(deepAnalysisPrompt("wire GitHub OAuth", { questionnaire: true }))).toBe(true);
     expect(text).toContain("## Task\n\nwire GitHub OAuth");
     expect(text).toMatch(/Co-Authored-By: Kermanych </);
     const first = sup.getTranscript(session.id).find((e) => e.kind === "user_text");
