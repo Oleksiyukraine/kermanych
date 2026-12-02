@@ -82,6 +82,8 @@ const resources = {
 } as unknown as MachineResourcesService;
 
 type Launchable = { launch(session: Session, project: Project, opts?: object): Promise<Session> };
+// The supervisor's record of scheduled runs in flight, which launchTask fills before the launch.
+type InFlightRuns = { scheduleRuns: Map<string, { scheduleId: string; starting: boolean }> };
 
 function make(registry = new RegistryService(":memory:"), extra: { native?: NativeSessionService; watchdog?: WatchdogService } = {}) {
   const worktree = {
@@ -103,8 +105,17 @@ function make(registry = new RegistryService(":memory:"), extra: { native?: Nati
     const s = registry.createSession({ projectId: project.id, name, task: "t", worktreePath: "/tmp/wt", branch: `feature/${name}` });
     return registry.updateSession(s.id, { ompSessionFile: `/tmp/${name}.jsonl`, status: "done" });
   };
+  // A scheduled run's launch as launchTask makes it: the row names its schedule, the run is in
+  // flight (docs/specs/2026-11-06-scheduled-tasks.md, «Slots»).
+  const scheduled = (name: string) => {
+    const s = registry.createSession({
+      projectId: project.id, name, task: `task ${name}`, worktreePath: "", branch: `chore/${name}`, worktree: false, schedule: { id: `sch-${name}`, name },
+    });
+    (sup as unknown as InFlightRuns).scheduleRuns.set(s.id, { scheduleId: `sch-${name}`, starting: false });
+    return (sup as unknown as Launchable).launch(s, project);
+  };
   const row = (id: string) => sup.snapshot().sessions.find((s) => s.id === id)!;
-  return { sup, registry, launch, doneAgent, row };
+  return { sup, registry, launch, doneAgent, scheduled, row };
 }
 
 // One whole turn of a running child, ending at rest.
@@ -326,6 +337,83 @@ describe("agent slots", () => {
     expect(second.row(d.id).pendingPrompt).toBeUndefined();
     await sleep(10);
     expect(instances).toHaveLength(0);
+    second.sup.onModuleDestroy();
+  });
+
+  it("an operator's waiting message starts ahead of a scheduled run queued before it", async () => {
+    const { launch, doneAgent, scheduled, sup, row } = make();
+    await launch("a");
+    const s = await scheduled("s");
+    const d = doneAgent("d");
+    await sup.sendMessage(d.id, "add the tests", "prompt");
+    expect(row(d.id).slotWait?.position).toBe(1);
+    expect(row(s.id).slotWait?.position).toBe(2);
+
+    settle(instances[0]);
+    await vi.waitFor(() => expect(instances[1]?.prompts).toEqual(["add the tests"]));
+    expect(row(s.id).slotWait?.position).toBe(1);
+
+    settle(instances[1]);
+    await vi.waitFor(() => expect(instances).toHaveLength(3));
+    expect(instances[2].prompts[0]).toContain("task s");
+  });
+
+  it("scheduled runs hold at most limit − 1 slots, so the operator's message starts at once", async () => {
+    agents = 2;
+    const { doneAgent, scheduled, sup, row } = make();
+    await scheduled("s1");
+    const s2 = await scheduled("s2");
+    expect(instances).toHaveLength(1);
+    expect(row(s2.id).slotWait).toEqual({ position: 1, running: 1, limit: 2 });
+
+    const d = doneAgent("d");
+    await sup.sendMessage(d.id, "add the tests", "prompt");
+    expect(instances[1]?.prompts).toEqual(["add the tests"]);
+    expect(row(d.id).slotWait).toBeUndefined();
+
+    // The operator's slot frees up: it stays the operator's, the scheduled run keeps waiting.
+    settle(instances[1]);
+    await sleep(10);
+    expect(instances).toHaveLength(2);
+    expect(row(s2.id).slotWait?.position).toBe(1);
+
+    settle(instances[0]);
+    await vi.waitFor(() => expect(instances).toHaveLength(3));
+    expect(instances[2].prompts[0]).toContain("task s2");
+  });
+
+  it("a waiting message names the slots scheduled runs hold", async () => {
+    agents = 2;
+    const { launch, doneAgent, scheduled, sup } = make();
+    await scheduled("s");
+    await launch("a");
+    const d = doneAgent("d");
+    await sup.sendMessage(d.id, "add the tests", "prompt");
+    expect(sup.getTranscript(d.id)[1]).toMatchObject({ code: "slot_wait_background", params: { running: 2, limit: 2, background: 1 } });
+  });
+
+  it("after a restart a scheduled launch still waits behind the operator's message", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const registry = new RegistryService(":memory:");
+    const first = make(registry);
+    const d = first.doneAgent("d");
+    vi.setSystemTime(1_000);
+    const a = await first.launch("a");
+    registry.updateSession(a.id, { ompSessionFile: "/tmp/a.jsonl" });
+    vi.setSystemTime(2_000);
+    const s = await first.scheduled("s");
+    vi.setSystemTime(3_000);
+    await first.sup.sendMessage(d.id, "add the tests", "prompt");
+
+    instances.length = 0;
+    const second = make(registry);
+    second.sup.onModuleInit();
+    await vi.waitFor(() => expect(instances[0]?.prompts).toEqual(["add the tests"]));
+    expect(second.row(s.id).slotWait).toEqual({ position: 1, running: 1, limit: 1 });
+
+    settle(instances[0]);
+    await vi.waitFor(() => expect(instances).toHaveLength(2));
+    expect(instances[1].prompts[0]).toContain("task s");
     second.sup.onModuleDestroy();
   });
 });

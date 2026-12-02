@@ -260,6 +260,9 @@ type SlotWaiter = {
   // What the log shows meanwhile (the messages, «чекає на слот»). Never in a Live's transcript:
   // appendEntry needs a Live, and the real rows are appended when the delivery runs.
   entries: TranscriptEntry[];
+  // A scheduled run's launch (docs/specs/2026-11-06-scheduled-tasks.md, «Slots»): it waits behind
+  // every operator session, whatever their enqueue times.
+  background: boolean;
 };
 
 // A «Посіпака» run's place in the protocol of docs/specs/2026-10-23-minion-auto-run.md
@@ -736,6 +739,34 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     return waiting === 0 && running < limit;
   }
 
+  // A scheduled run in flight (docs/specs/2026-11-06-scheduled-tasks.md, «Slots»): nobody watches
+  // it, so in the slot queue it yields to the operator. Once the operator steps in (stop, finish)
+  // the run is over and the session is his.
+  private background(id: string): boolean {
+    return this.scheduleRuns.has(id);
+  }
+
+  // The slots background runs hold now.
+  private backgroundRunning(): number {
+    let n = 0;
+    for (const s of this.registry.listSessions()) if (this.background(s.id) && this.countsForSlot(s) && !this.waiting.has(s.id) && this.holdsSlot(s)) n++;
+    return n;
+  }
+
+  // How many slots background runs may hold at once: with a limit of 2 or more one slot is kept
+  // for the operator, so his message never waits behind runs nobody watches.
+  private backgroundCap(limit: number): number {
+    return limit >= 2 ? limit - 1 : limit;
+  }
+
+  // The queue in the order slots are granted: operator sessions first, then background runs,
+  // each FIFO by enqueue time.
+  private slotQueue(): string[] {
+    return [...this.waiting]
+      .sort(([, a], [, b]) => Number(a.background) - Number(b.background) || a.at - b.at)
+      .map(([id]) => id);
+  }
+
   // The minion runs whose turn runs now — starting, mid-turn, or just sent a message the child
   // has not answered yet — or which are between a turn and the docs or PR turn it leads to: the
   // count the minion's cap is measured against.
@@ -774,14 +805,14 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   }
 
   private slotWait(id: string): NonNullable<Session["slotWait"]> {
-    const order = [...this.waiting].sort(([, a], [, b]) => a.at - b.at).map(([k]) => k);
-    return { position: order.indexOf(id) + 1, running: this.slotCounts().running, limit: this.resources?.active()?.agents ?? 0 };
+    return { position: this.slotQueue().indexOf(id) + 1, running: this.slotCounts().running, limit: this.resources?.active()?.agents ?? 0 };
   }
 
   // Run `op` — what starts an agent's turn or its native TUI — in an agent slot, or park
   // `replay` until one frees up; false when parked. A session that already holds a slot (its turn
   // runs, or this is the replay that was granted one) keeps it across `op`. Sessions that take no
   // slot (countsForSlot) are never counted, and with no limit (decision `declined`) nothing waits.
+  // A background run starts only behind an empty queue and within backgroundCap.
   private async withSlot(
     s: Session,
     op: () => Promise<unknown>,
@@ -793,7 +824,12 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       return true;
     }
     const limit = this.resources?.active()?.agents;
-    const free = !this.waiting.has(s.id) && (this.holdsSlot(s) || limit === undefined || this.slotCounts().running < limit);
+    const free =
+      !this.waiting.has(s.id) &&
+      (this.holdsSlot(s) ||
+        limit === undefined ||
+        (this.slotCounts().running < limit &&
+          (!this.background(s.id) || (this.waiting.size === 0 && this.backgroundRunning() < this.backgroundCap(limit)))));
     if (!free) {
       this.park(s.id, replay, message);
       return false;
@@ -824,10 +860,17 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
 
   // Put a call on the session's wait. Its message shows in the log at once, «надіслано, чекає
   // на слот» (the entries are served by getTranscript, never appended to a Live), and its text is
-  // written to the row so a restart does not lose it.
-  private park(id: string, job: () => Promise<unknown>, message?: { text: string; images?: ImageInput[] }, at = Date.now()): void {
+  // written to the row so a restart does not lose it. The notice names the slots background runs
+  // hold, the ones «Запустити зараз» is worth skipping.
+  private park(
+    id: string,
+    job: () => Promise<unknown>,
+    message?: { text: string; images?: ImageInput[] },
+    at = Date.now(),
+    background = this.background(id),
+  ): void {
     const first = !this.waiting.has(id);
-    const w = this.waiting.get(id) ?? { at, jobs: [], texts: [], entries: [] };
+    const w = this.waiting.get(id) ?? { at, jobs: [], texts: [], entries: [], background };
     this.waiting.set(id, w);
     w.jobs.push(job);
     const added: TranscriptEntry[] = [];
@@ -839,8 +882,15 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     if (first) {
       const { running } = this.slotCounts();
       const limit = this.resources?.active()?.agents ?? 0;
+      const busy = this.backgroundRunning();
       added.push(
-        this.noticeEntry({ text: `Повідомлення чекає на вільний слот: працюють ${running} з ${limit}.`, code: "slot_wait", params: { running, limit } }),
+        busy
+          ? this.noticeEntry({
+              text: `Повідомлення чекає на вільний слот: працюють ${running} з ${limit}, з них ${busy} — фонові запуски «Розкладу». «Запустити зараз» запустить його без черги.`,
+              code: "slot_wait_background",
+              params: { running, limit, background: busy },
+            })
+          : this.noticeEntry({ text: `Повідомлення чекає на вільний слот: працюють ${running} з ${limit}.`, code: "slot_wait", params: { running, limit } }),
       );
     }
     w.entries.push(...added);
@@ -869,15 +919,21 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     return w;
   }
 
-  // Start waiting sessions, oldest first, while slots are free. Called wherever a slot can free
-  // up — a settled turn, a dead child or TUI, a stop, a delete, a finish, a start that ran no
-  // turn — and when the limit changes.
+  // Start waiting sessions, operators' first, while slots are free; background runs only up to
+  // backgroundCap. Called wherever a slot can free up — a settled turn, a dead child or TUI, a
+  // stop, a delete, a finish, a start that ran no turn — and when the limit changes.
   private drainSlots(): void {
     if (this.destroyed || !this.waiting.size) return;
     const limit = this.resources?.active()?.agents;
     let { running } = this.slotCounts();
-    for (const [id] of [...this.waiting].sort(([, a], [, b]) => a.at - b.at)) {
+    let background = this.backgroundRunning();
+    for (const id of this.slotQueue()) {
       if (limit !== undefined && running >= limit) break;
+      if (this.waiting.get(id)?.background) {
+        // Every one after it is a background run too.
+        if (limit !== undefined && background >= this.backgroundCap(limit)) break;
+        background++;
+      }
       running++;
       void this.runWaiter(id);
     }
@@ -915,7 +971,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // every agent row holding a pending prompt, plus a managed launch left `queued` that never got
   // a child (no session handle: one that had a child crashed mid-turn, and is not a launch to
   // repeat). A `queued` row is a parked launch, any other a parked message (replayed as the
-  // operator's: that is what nearly every one is, and its triggers and helpers never ran).
+  // operator's: that is what nearly every one is, and its triggers and helpers never ran). A
+  // parked launch with `schedule` is a scheduled run's and waits behind the operator again.
   private restoreSlotQueue(): void {
     const queuedAt = this.registry.slotQueuedAt();
     const at = (s: Session) => queuedAt.get(s.id) ?? Date.parse(s.createdAt);
@@ -941,7 +998,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
           : s.status === "queued"
             ? () => this.relaunch(s.id, text)
             : () => this.deliver(s.id, text, "prompt", undefined, true);
-      this.park(s.id, job, { text }, at(s));
+      this.park(s.id, job, { text }, at(s), !!s.schedule && s.status === "queued");
     }
     // Started once the api listens, not here: a native harness is handed the api's port.
     const server = this.http?.httpAdapter?.getHttpServer() as { listening?: boolean; once(e: "listening", cb: () => void): void } | undefined;
