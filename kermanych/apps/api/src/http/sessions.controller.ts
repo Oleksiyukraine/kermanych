@@ -587,6 +587,16 @@ export class SessionsController {
     }
   }
 
+  // «Виправити» on a PR that conflicts with its base (docs/specs/2026-12-02-status-line-conflict-fix.md).
+  @Post(":id/fix-pr-conflict")
+  async fixPrConflict(@Param("id") id: string) {
+    try {
+      return await this.sup.fixPrConflict(id);
+    } catch (err) {
+      throw sessionFailure(err);
+    }
+  }
+
   // Non-destructive counterpart to :id/restart — wakes a dormant session so its transcript
   // rehydrates, and leaves a live one (and its running turn) alone.
   @Post(":id/resume")

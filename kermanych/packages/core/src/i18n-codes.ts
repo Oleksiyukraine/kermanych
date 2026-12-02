@@ -34,6 +34,10 @@ export type NoticeCode =
   // supervisor.service.ts — the base-sync notices (docs/specs/2026-10-14-create-pr-base-sync.md):
   | "base_fetch_failed" // supervisor.service.ts launch — origin/<base> could not be refreshed; forked from the last-known base (params: { base, ref })
   | "pr_behind_base" // supervisor.service.ts after a PR/commit turn — the PR head lacks commits of origin/<base> (params: { base, count })
+  // supervisor.service.ts — «Виправити» on a PR conflict (docs/specs/2026-12-02-status-line-conflict-fix.md):
+  | "conflict_fix_merged_clean" // fixPrConflict — origin/<base> merged with no conflicts, the branch pushed (params: { base, branch })
+  | "conflict_fix_pushed" // checkTurnEnd — the agent finished the merge, the branch pushed (params: { base, branch })
+  | "conflict_fix_push_failed" // fixPrConflict / checkTurnEnd — the merge is done but the push failed (params: { branch, reason })
   // supervisor.service.ts — the same two for a linked repository of a cross-repo session (docs/specs/2026-12-02-cross-repo-cards.md):
   | "base_fetch_failed_repo" // launch — the linked repository's origin/<base> could not be refreshed (params: { repo, base, ref })
   | "pr_behind_base_repo" // after a PR/commit turn — the linked repository's PR head lacks commits of origin/<base> (params: { repo, base, count })
@@ -176,7 +180,14 @@ export type ApiErrorCode =
   | "worktree_setup_turn_running" // a rerun while the agent's turn runs (params: none)
   | "nail_game_board_invalid" // the board snapshot is malformed (params: none)
   // testing/testing.service.ts — «Тестування» step drafting (docs/specs/2026-12-02-testing-scenarios.md, decision 3):
-  | "testing_draft_unreadable"; // the model's answer held no steps in the asked-for JSON (params: none)
+  | "testing_draft_unreadable" // the model's answer held no steps in the asked-for JSON (params: none)
+  // supervisor.service.ts fixPrConflict — «Виправити» on a PR conflict refused (docs/specs/2026-12-02-status-line-conflict-fix.md):
+  | "pr_conflict_busy" // the agent's turn is running or waits for a slot (params: none)
+  | "pr_conflict_dirty" // the worktree has uncommitted changes (params: { count, files } — files: the first few paths, comma-joined, `…` when cut)
+  | "pr_conflict_no_base" // no base branch to merge, or origin has none of that name (params: { base })
+  | "pr_conflict_fetch_failed" // origin/<base> could not be fetched (params: { base })
+  | "pr_conflict_merge_failed" // git merge failed without leaving conflicts (params: { base, reason })
+  | "pr_conflict_not_agent"; // not an open agent session with a branch and its tree (params: none)
 
 // Runtime mirrors of the unions above. MUST list every member of their type exactly once;
 // the exhaustiveness test in test/i18n-codes.spec.ts fails on a drift or a duplicate.
@@ -195,6 +206,9 @@ export const NOTICE_CODES = [
   "minion_takeover_started",
   "base_fetch_failed",
   "pr_behind_base",
+  "conflict_fix_merged_clean",
+  "conflict_fix_pushed",
+  "conflict_fix_push_failed",
   "base_fetch_failed_repo",
   "pr_behind_base_repo",
   "omp_not_authenticated",
@@ -303,6 +317,12 @@ export const API_ERROR_CODES = [
   "nail_game_board_invalid",
   "worktree_setup_turn_running",
   "testing_draft_unreadable",
+  "pr_conflict_busy",
+  "pr_conflict_dirty",
+  "pr_conflict_no_base",
+  "pr_conflict_fetch_failed",
+  "pr_conflict_merge_failed",
+  "pr_conflict_not_agent",
 ] as const satisfies readonly ApiErrorCode[];
 
 // Compile-time exhaustiveness (checked by `tsc` at build; test/ is not compiled). The

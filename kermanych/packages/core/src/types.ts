@@ -3,7 +3,7 @@ import type { BranchPrefix } from "./worktree-names";
 import type { Platform } from "./platform";
 import type { PreviewState } from "./preview";
 import type { ThinkingLevel } from "./thinking";
-import type { NoticeCode, NoticeParams } from "./i18n-codes";
+import type { Notice, NoticeCode, NoticeParams } from "./i18n-codes";
 import type { NativeHarness } from "./runtime";
 import type { MachineAlert } from "./machine-profile";
 import type { MinionResult, MinionState } from "./minion";
@@ -405,7 +405,11 @@ export type ServerEvent =
   | { type: "remote_update"; state: RemoteState }
   // «Тестування» (docs/specs/2026-12-02-testing-scenarios.md): a run this machine drives changed
   // (queued, preparing, a verdict, a problem, its end). Carries the whole run as written to the cloud.
-  | { type: "test_run_update"; run: TestRun };
+  | { type: "test_run_update"; run: TestRun }
+  // «Виправити» on a PR conflict (docs/specs/2026-12-02-status-line-conflict-fix.md): the api's push
+  // of the merged branch went through (`ok`) or failed. Every window toasts the notice; a managed
+  // session's transcript gets it too, a native one's cannot.
+  | { type: "conflict_fix"; sessionId: string; ok: boolean; notice: Notice };
 
 // How much of omp's subagent activity a session subscribes to. "progress" streams lifecycle
 // + coalesced progress (enough for the agent map); "events" adds every subagent tool/message

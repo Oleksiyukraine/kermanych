@@ -131,14 +131,14 @@ export const agentAbout: typeof uk = {
   },
   'resolve-conflict': {
     tagline: 'Resolves merge conflicts, keeping both sides',
-    when: 'The “Resolve automatically” button in the finish sheet, when there are conflicts. A trigger can also run it.',
+    when: 'The “Resolve automatically” button in the finish sheet, when there are conflicts, and “Fix” in the status line — when a turn stopped mid-merge or the PR conflicts with its base branch (Kermanych then merges origin/<base> first). A trigger can also run it.',
     steps:
       'Sends a message to the session’s agent while the worktree is mid-merge.\nIt edits each conflicted file and removes the markers, keeping both sides.\nStages the files and completes the merge with a commit.',
     inputs: {
       files: 'The list of conflicted files, one per line.',
     },
     adds: '',
-    ends: 'Progress shows in the normal session feed. Once the merge is done, the session returns to In review (if it has a PR) or Done.',
+    ends: 'Progress shows in the normal session feed. Once the merge is done, the session returns to In review (if it has a PR) or Done. When “Fix” on a PR conflict called it, Kermanych pushes the branch after the turn that completes the merge.',
   },
   finish: {
     tagline: 'Closes the session: removes the worktree, keeps the branch for the PR',

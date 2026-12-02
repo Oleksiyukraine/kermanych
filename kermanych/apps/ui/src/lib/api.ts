@@ -1322,6 +1322,12 @@ export const api = {
   resolveConflict: (id: string): Promise<{ ok: boolean }> =>
     post(`/sessions/${id}/resolve`, {}),
 
+  // «Виправити» on a PR conflict (docs/specs/2026-12-02-status-line-conflict-fix.md): `agent` — the
+  // merge conflicts went to «Вирішувач конфліктів»; `pushed` / `push_failed` — a clean merge, the
+  // api pushed it itself (a `conflict_fix` event toasts the outcome).
+  fixPrConflict: (id: string): Promise<{ outcome: 'agent' | 'pushed' | 'push_failed' }> =>
+    post(`/sessions/${id}/fix-pr-conflict`, {}),
+
   restartSession: (id: string): Promise<{ ok: boolean }> =>
     post<{ ok: boolean }>(`/sessions/${id}/restart`, {}),
 

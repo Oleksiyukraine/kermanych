@@ -53,6 +53,17 @@ export type StatusLineLoading = {
   repoLoopSend?: readonly string[];
 };
 
+/**
+ * Which conflict «Виправити» fixes (docs/specs/2026-12-02-status-line-conflict-fix.md): `local` —
+ * a turn ended mid-merge (status `conflict`), «Вирішувач конфліктів» on the unmerged files; `pr` —
+ * the open PR conflicts with its base on GitHub, the api merges the base and pushes. null: none.
+ */
+export function conflictFix(s: Session, loop: PrLoopState | null | undefined): 'local' | 'pr' | null {
+  if (s.status === 'conflict') return 'local';
+  const hasPr = !!s.prOpened || s.status === 'in_review';
+  return hasPr && loop?.mergeable === 'conflict' && loop.pr?.state === 'open' ? 'pr' : null;
+}
+
 /** A cross-repo session's linked repository's PR as the line lists it: the project id, its name
  *  and the loop's state (docs/specs/2026-12-02-cross-repo-cards.md, decision 11). */
 export type RepoLoop = { repo: string; name: string; state: PrLoopState };
