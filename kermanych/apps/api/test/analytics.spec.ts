@@ -1,12 +1,12 @@
 // apps/api/test/analytics.spec.ts
 // «Аналітика»'s ledger writers (docs/specs/2026-11-07-developer-analytics.md, decisions 5-6): the
 // one-time history import, the crash recovery of open spans, and codex's cumulative usage.
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { Subject } from "rxjs";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ServerEvent, Session } from "@kermanych/core";
+import { analyticsReport, type ServerEvent, type Session } from "@kermanych/core";
 import { AnalyticsService, importedHistory } from "../src/analytics/analytics.service";
 import { RegistryService } from "../src/registry/registry.service";
 import { codexFileUsageEvents, usageHourEntries } from "../src/native/native-session.service";
@@ -34,12 +34,13 @@ function ompLine(role: string, at: number, usage?: { input: number; output: numb
   });
 }
 
-// Partial mocks at the DI seams: the service only reads `events$` and the file resolver.
+// Partial mocks at the DI seams: the service only reads `events$`, `operatorPrompt$` and the file resolver.
 function make(registry: RegistryService) {
   const events = new Subject<ServerEvent>();
-  const supervisor = { events$: events.asObservable() } as unknown as SupervisorService;
+  const prompts = new Subject<string>();
+  const supervisor = { events$: events.asObservable(), operatorPrompt$: prompts.asObservable() } as unknown as SupervisorService;
   const native = { sessionFilePath: (s: Session) => s.ompSessionFile } as unknown as NativeSessionService;
-  return { svc: new AnalyticsService(supervisor, registry, native), events };
+  return { svc: new AnalyticsService(supervisor, registry, native), events, prompts };
 }
 
 const rows = (r: RegistryService) => r.analyticsRows(undefined, iso(0), iso(Date.now() + 10 * HOUR));
@@ -139,6 +140,71 @@ describe("activity spans", () => {
 
     expect(rows(r).spans.map((x) => x.kind).sort()).toEqual(["waiting", "working"]);
     svc.onModuleDestroy();
+  });
+
+  describe("the pause after a turn ended without ask", () => {
+    const T = Date.parse("2026-11-30T10:00:00.000Z");
+    const MIN = 60_000;
+    let r: RegistryService;
+    let m: ReturnType<typeof make>;
+    const at = (ms: number) => vi.setSystemTime(T + ms);
+    const status = (s: Partial<Session>, st: Session["status"]) =>
+      m.events.next({ type: "session_update", session: { projectId: "p1", ...s, status: st } as Session });
+    const waits = () => rows(r).spans.filter((x) => x.kind === "waiting");
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      at(0);
+      r = new RegistryService(":memory:");
+      r.setAnalyticsImport({ state: "done", done: 0, total: 0 });
+      m = make(r);
+      m.svc.onModuleInit();
+    });
+    afterEach(() => {
+      m.svc.onModuleDestroy();
+      vi.useRealTimers();
+    });
+
+    it("counts from `done` to the operator's next message, a slot wait included", () => {
+      status({ id: "s1" }, "thinking");
+      status({ id: "s1" }, "done");
+      at(7 * MIN);
+      // Parked for a slot: the session reads `queued` before the prompt is told.
+      status({ id: "s1" }, "queued");
+      m.prompts.next("s1");
+      at(9 * MIN);
+      status({ id: "s1" }, "thinking");
+
+      expect(waits()).toEqual([{ sessionId: "s1", projectId: "p1", kind: "waiting", startedAt: iso(T), endedAt: iso(T + 7 * MIN) }]);
+      const report = analyticsReport({ period: "7d", timeZone: "UTC", now: new Date(T + 10 * MIN), ...rows(r), import: r.analyticsMeta().import });
+      expect(report.tiles.waitMedianMs).toBe(7 * MIN);
+      expect(report.tiles.waitingMs.value).toBe(7 * MIN);
+    });
+
+    it("leaves out unattended runs, Kermanych's own turns, and a session that ended meanwhile", () => {
+      const unattended: Partial<Session>[] = [
+        { id: "minion", minion: true },
+        { id: "schedule", schedule: { id: "x", name: "x" } },
+        { id: "tester", tester: true },
+      ];
+      for (const s of unattended) status(s, "done");
+      // A docs turn or a PR-loop round starts while the agent still waits on the operator.
+      status({ id: "auto" }, "done");
+      at(MIN);
+      status({ id: "auto" }, "thinking");
+      for (const [id, end] of [["merged", "merged"], ["stopped", "stopped"], ["error", "error"]] as const) {
+        status({ id }, "done");
+        status({ id }, end);
+      }
+      status({ id: "archived" }, "done");
+      status({ id: "archived", archived: true }, "done");
+      status({ id: "removed" }, "done");
+      m.events.next({ type: "session_removed", sessionId: "removed" });
+      at(30 * MIN);
+      for (const id of ["minion", "schedule", "tester", "auto", "merged", "stopped", "error", "archived", "removed"]) m.prompts.next(id);
+
+      expect(waits()).toEqual([]);
+    });
   });
 });
 
