@@ -99,6 +99,15 @@ outcomes (PRs), models, projects, and the rhythm of the week.
      the coarse status enters the kind and closes when it leaves. On a clean shutdown open spans
      close at that moment; after a crash, at start, an open span closes at its session's
      `last_activity_at`.
+     **Amended 2026-12-02:** agents mostly ask in text and end the turn rather than call `ask`,
+     so `waiting` also covers the pause from `done` to the operator's next message
+     (`supervisor.operatorPrompt$`). Only in sessions somebody attends (not Посіпака, Розклад or
+     Тестувальник), and written only when the operator's message ends it, from `done` to that
+     message (a slot wait after it is `queued`): a turn Kermanych starts itself (the PR loop, a
+     docs turn), finishing, stopping, an error, the archive or deletion drop the pause unwritten,
+     and so does an app restart (the pause is held in memory). A native session's pause counts
+     only when the answer goes through Kermanych's composer: input typed into its terminal is
+     not seen.
    - `analytics_meta` — one row: `ledger_started_at`, the history import's state and counts.
    - `sessions.pr_opened_at` — set beside `pr_opened` (`supervisor.service.ts:2301-2306`).
 
@@ -134,7 +143,8 @@ outcomes (PRs), models, projects, and the rhythm of the week.
       - **Токени** — total, and the cache share `cacheRead / (input + cacheRead)`;
       - **Час роботи агентів** — the sum of `working` spans, and **паралельність** = that sum ÷ the
         wall time with at least one agent working («×2,4»);
-      - **Агенти чекали на тебе** — the median from `waiting_input` to your answer, and the total;
+      - **Агенти чекали на тебе** — the median from `waiting_input` or the end of the agent's
+        turn to your answer, and the total (decision 5);
       - **Сесій запущено** — sessions created in the period;
       - **PR відкрито** — sessions whose `pr_opened_at` falls in the period, and the cost per PR
         (the lifetime spend of those sessions ÷ their count).

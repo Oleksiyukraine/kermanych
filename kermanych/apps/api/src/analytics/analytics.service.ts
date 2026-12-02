@@ -7,7 +7,7 @@
 import { Injectable, type OnModuleDestroy, type OnModuleInit } from "@nestjs/common";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { activitySpanKind, type ActivitySpanKind, type Session } from "@kermanych/core";
+import { activitySpanKind, analyticsSessionClass, type ActivitySpanKind, type AnalyticsSessionClass, type Session } from "@kermanych/core";
 import type { Subscription } from "rxjs";
 import { RegistryService, type UsageHourEntry } from "../registry/registry.service";
 import { SupervisorService } from "../supervisor/supervisor.service";
@@ -23,6 +23,8 @@ import {
 const DAY_MS = 86_400_000;
 // Decision 5: ledger rows older than this go at start.
 const PRUNE_DAYS = 400;
+// Runs nobody attends: their pauses between turns are no one's to answer.
+const UNATTENDED: Partial<Record<AnalyticsSessionClass, true>> = { minion: true, schedule: true, tester: true };
 
 // What the import writes for one session.
 export type ImportedHistory = { usage: UsageHourEntry[]; working: { startedAt: string; endedAt: string }[]; prOpenedAt?: string };
@@ -52,7 +54,13 @@ export class AnalyticsService implements OnModuleInit, OnModuleDestroy {
   // The span each session has open right now. Memory only: after a crash the rows still open in
   // SQLite are closed at start (closeDanglingSpans), so nothing is carried over.
   private open = new Map<string, { id: string; kind: ActivitySpanKind }>();
+  // The pause after the agent's turn ended (`done`), by session: when it began. Written as a
+  // `waiting` span only when the operator's own message ends it (decision 5); a turn Kermanych
+  // starts, or the session finishing, stopping, going to the archive or away, drops it unwritten.
+  // Memory only, like `open`: a pause the app was closed through is not one anybody measured.
+  private idle = new Map<string, { projectId: string; startedAt: string }>();
   private sub?: Subscription;
+  private promptSub?: Subscription;
   private importRun?: Promise<void>;
 
   constructor(
@@ -73,6 +81,7 @@ export class AnalyticsService implements OnModuleInit, OnModuleDestroy {
       if (e.type === "session_update") this.onSession(e.session);
       else if (e.type === "session_removed") this.onRemoved(e.sessionId);
     });
+    this.promptSub = this.supervisor.operatorPrompt$.subscribe((id) => this.onOperatorPrompt(id));
     void this.runImport().catch((err: unknown) => console.warn(`[analytics] import failed: ${(err as Error).message}`));
   }
 
@@ -80,14 +89,17 @@ export class AnalyticsService implements OnModuleInit, OnModuleDestroy {
   // across the time the app was closed.
   onModuleDestroy(): void {
     this.sub?.unsubscribe();
+    this.promptSub?.unsubscribe();
     const at = new Date().toISOString();
     for (const span of this.open.values()) this.registry.closeSpan(span.id, at);
     this.open.clear();
+    this.idle.clear();
   }
 
   // A span opens when the coarse status enters its kind and closes when it leaves (decision 5);
   // `thinking` ↔ `tool` stay one `working` span.
   private onSession(s: Session): void {
+    this.trackIdle(s);
     const kind = activitySpanKind(s.status);
     const cur = this.open.get(s.id);
     if (cur?.kind === kind) return;
@@ -105,10 +117,35 @@ export class AnalyticsService implements OnModuleInit, OnModuleDestroy {
   }
 
   private onRemoved(id: string): void {
+    this.idle.delete(id);
     const cur = this.open.get(id);
     if (!cur) return;
     this.open.delete(id);
     this.registry.closeSpan(cur.id, new Date().toISOString());
+  }
+
+  // Agents ask in text and end the turn far more often than they call `ask`: the pause from
+  // `done` to the operator's next message is a wait too (decision 5). It opens at `done` in a
+  // session somebody attends and survives `queued` (a message parked for a slot is told on
+  // `operatorPrompt$` right after it parks). Any other status ends it unanswered: a turn that
+  // starts before the operator wrote is Kermanych's own (the PR loop, a docs turn) — the
+  // supervisor tells the operator's prompt before the child reports its turn — and `merged`,
+  // `stopped` or `error` end the session's wait for good.
+  private trackIdle(s: Session): void {
+    if (s.status === "done" && !s.archived && !UNATTENDED[analyticsSessionClass(s)]) {
+      if (!this.idle.has(s.id)) this.idle.set(s.id, { projectId: s.projectId, startedAt: new Date().toISOString() });
+    } else if (s.status !== "queued" || s.archived) this.idle.delete(s.id);
+  }
+
+  private onOperatorPrompt(id: string): void {
+    const pause = this.idle.get(id);
+    if (!pause) return;
+    this.idle.delete(id);
+    try {
+      this.registry.closeSpan(this.registry.openSpan(id, pause.projectId, "waiting", pause.startedAt), new Date().toISOString());
+    } catch (err) {
+      console.warn(`[analytics] could not record a wait of ${id}: ${(err as Error).message}`);
+    }
   }
 
   // The one-time history import (decision 6). Once `done`, never again. One file at a time,

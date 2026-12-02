@@ -2746,7 +2746,10 @@ local SQLite only, nothing is sent to the cloud, and every signed-in user sees t
   `analytics_meta`, `sessions.pr_opened_at`, `sessions.estimate_minutes`) recorded from the first start of this version: a
   managed session's turns where the «Сесія» total is counted, a native session's harness file
   after each turn, and the coarse status of every session (working, waiting for input, waiting for
-  a slot). The ledger outlives a deleted session, goes with a removed project, and rows older than
+  a slot). «Agents waited for you» also counts the pause from the end of an agent's turn to your
+  next message, in the sessions you attend (not Посіпака, Розклад or Тестувальник); a pause ended
+  by a turn Kermanych starts itself (the PR loop, a docs turn), or by finishing, stopping,
+  archiving or deleting the session, is not counted. The ledger outlives a deleted session, goes with a removed project, and rows older than
   400 days are pruned at start. `GET /api/analytics?period=7d|30d|90d|12m&projectIds=…&tz=…`
   returns the aggregated report.
 - **History import.** On the first start the api reads, in the background, every session file still
