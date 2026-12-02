@@ -41,7 +41,7 @@ const P: AiOwner = { scope: "project", id: "p1" };
 const W: AiOwner = { scope: "workspace", id: "w1" };
 
 type Applied = { sessionId: string; summary: string; createdAt: string };
-function make(opts: { rows?: AiSkill[]; kind?: Session["kind"]; native?: boolean; worktreePath?: string; signedIn?: boolean; count?: number; handed?: Record<string, string>; resumed?: Record<string, string>; applied?: Applied[] } = {}) {
+function make(opts: { rows?: AiSkill[]; kind?: Session["kind"]; native?: boolean; worktreePath?: string; signedIn?: boolean; count?: number; handed?: Record<string, string>; resumed?: Record<string, string>; forked?: Record<string, string>; applied?: Applied[] } = {}) {
   const registry = new RegistryService(":memory:");
   registry.upsertProject({ id: "p1", name: "p", localRepoPath: "", workspaceId: "w1" });
   const s = registry.createSession({
@@ -78,8 +78,10 @@ function make(opts: { rows?: AiSkill[]; kind?: Session["kind"]; native?: boolean
     listAppliedSkillImprovements: vi.fn(async () => opts.applied ?? []),
   };
   // What the session's launch materialised; none = an api that never launched it (a restart).
+  // With `forked`, `handed` is what another session held and this one forked its transcript.
   const handed = new HandedSkills();
-  if (opts.handed) handed.launched(s.id, new Map(Object.entries(opts.handed)));
+  if (opts.handed) handed.launched(opts.forked ? "parent" : s.id, new Map(Object.entries(opts.handed)));
+  if (opts.forked) handed.resumed(s.id, new Map(Object.entries(opts.forked)), "parent");
   // What a later resume onto the same transcript materialised.
   if (opts.resumed) handed.resumed(s.id, new Map(Object.entries(opts.resumed)));
   const service = new SkillImprovementService(registry, skills, auth, cloud as unknown as SkillImprovementCloud, handed);
@@ -275,6 +277,21 @@ describe("improve_skill", () => {
 
   it("does not refuse after a resume when the skill is unchanged", async () => {
     const t = make({ rows: [row(P, "deploy")], handed: { deploy: BODY }, resumed: { deploy: BODY } });
+    expect((await t.improve(edit("deploy"))).ok).toBe(true);
+  });
+
+  // A fork copies another session's transcript, which still shows the text that session read.
+  it("refuses once in a fork when the skill changed since the parent was handed it", async () => {
+    const now = "# Deploy\n\nRun the build.\nThen ship it.\nCheck the remote first.\n";
+    const t = make({ rows: [row(P, "deploy"), row(U, "deploy", now)], handed: { deploy: BODY }, forked: { deploy: now } });
+    const first = await t.improve(edit("deploy"));
+    expect(first.ok).toBe(false);
+    expect(first.text).toContain(`--- current text of deploy ---\n${now}`);
+    expect((await t.improve(edit("deploy"))).ok).toBe(true);
+  });
+
+  it("does not refuse in a fork when the skill is unchanged", async () => {
+    const t = make({ rows: [row(P, "deploy")], handed: { deploy: BODY }, forked: { deploy: BODY } });
     expect((await t.improve(edit("deploy"))).ok).toBe(true);
   });
 });
