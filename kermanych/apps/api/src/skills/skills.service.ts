@@ -328,30 +328,44 @@ export function renderRuleFile(t: AiTrigger, body: string): string {
 export type Materialized = { configPath?: string; view: SkillView[]; stale?: boolean; handed?: Map<string, string> };
 
 /**
- * The library text each session's latest launch was handed, so `improve_skill` can tell an agent
- * that the skill changed under it (docs/specs/2026-11-07-skill-improvement-review.md, decision 3).
- * In memory: an api restart forgets it, and then no call is refused as stale.
+ * The library text each session holds, so `improve_skill` can tell an agent that the skill
+ * changed under it (docs/specs/2026-11-07-skill-improvement-review.md, decision 3). In memory:
+ * an api restart forgets it, and a resume then starts over from what it is handed.
  */
 @Injectable()
 export class HandedSkills {
-  private bySession = new Map<string, { at: number; bodies: Map<string, string> }>();
+  private bySession = new Map<string, Map<string, { at: number; body: string }>>();
 
   /** A launch: `bodies` replaces what the session held; none (a stale library) forgets it. */
   launched(sessionId: string, bodies: Map<string, string> | undefined): void {
-    if (bodies) this.bySession.set(sessionId, { at: Date.now(), bodies: new Map(bodies) });
-    else this.bySession.delete(sessionId);
+    if (!bodies) return void this.bySession.delete(sessionId);
+    const at = Date.now();
+    this.bySession.set(sessionId, new Map([...bodies].map(([name, body]) => [name, { at, body }])));
   }
 
-  /** The text the session holds for `name`, and when its launch was. */
+  /**
+   * A resume onto the session's own transcript: the conversation still shows the texts it was
+   * handed before, so those stay, and only a skill it never held is added. A session nothing is
+   * known of (an api restart) takes `bodies` as a launch would.
+   */
+  resumed(sessionId: string, bodies: Map<string, string> | undefined): void {
+    const held = this.bySession.get(sessionId);
+    if (!held) return this.launched(sessionId, bodies);
+    const at = Date.now();
+    for (const [name, body] of bodies ?? []) if (!held.has(name)) held.set(name, { at, body });
+  }
+
+  /** The text the session holds for `name`, and when it was handed. */
   get(sessionId: string, name: string): { at: number; body: string } | undefined {
-    const s = this.bySession.get(sessionId);
-    const body = s?.bodies.get(name);
-    return s && body !== undefined ? { at: s.at, body } : undefined;
+    return this.bySession.get(sessionId)?.get(name);
   }
 
   /** The session now holds `body` for `name`: its own change, or a refusal that showed it. */
   set(sessionId: string, name: string, body: string): void {
-    this.bySession.get(sessionId)?.bodies.set(name, body);
+    const held = this.bySession.get(sessionId);
+    if (!held) return;
+    const prev = held.get(name);
+    held.set(name, { at: prev?.at ?? Date.now(), body });
   }
 }
 
