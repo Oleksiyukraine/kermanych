@@ -132,6 +132,19 @@ test("a subfolder copy is deleted from the subfolder only, the root server stays
   expect(JSON.parse(read(".mcp.json")).mcpServers["project-docs"]).toMatchObject(NEXT_DOCS);
 });
 
+test("the sidebar summary counts what sessions see, names subfolder-only servers, and skips unbound projects", async () => {
+  const sub = join(repo, "app");
+  write(".mcp.json", JSON.stringify({ mcpServers: { "dev-db": DEV_DB } }));
+  write(".cursor/mcp.json", "{ not json");
+  write(".mcp.json", JSON.stringify({ mcpServers: { "dev-db": DEV_DB, figma: { url: "http://127.0.0.1:3845/mcp" } } }), sub);
+  const worktree = new WorktreeService();
+  const registry = { listProjects: () => [{ id: "p1", localRepoPath: sub }, { id: "p2", localRepoPath: "" }] } as unknown as RegistryService;
+  const summary = await new McpService(registry, new EnvFileService(worktree), worktree).summary();
+  expect(summary).toEqual({
+    p1: { servers: [{ name: "dev-db", seenBy: ["omp", "claude"], unset: ["DEV_DB_RO_URL_KMQ"] }], hidden: ["figma"], errors: [".cursor/mcp.json"] },
+  });
+});
+
 test("mcpLaunchEnv hands over only the referenced .env keys", async () => {
   expect(mcpLaunchEnv(repo)).toEqual({});
   write(".mcp.json", JSON.stringify({ mcpServers: { "dev-db": DEV_DB } }));

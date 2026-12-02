@@ -83,6 +83,7 @@
                   :active="p.id === store.selectedProjectId"
                   :attention="attentionOf(p.id)"
                   :minion="minionProjects.has(p.id)"
+                  :mcp="mcpSummary.summary[p.id]"
                   :draggable="hasCloudList && !moving.busyFor(p.id)"
                   @click="selectProject(p.id)"
                   @dragstart="draggingProjectId = $event"
@@ -103,6 +104,7 @@
                   :active="p.id === store.selectedProjectId"
                   :attention="attentionOf(p.id)"
                   :minion="minionProjects.has(p.id)"
+                  :mcp="mcpSummary.summary[p.id]"
                   @click="selectProject(p.id)"
                 />
               </li>
@@ -630,6 +632,7 @@ import { useBoard } from 'stores/board';
 import { useProjectDocs } from 'stores/project-docs';
 import { useSeen } from 'stores/seen';
 import { useMinion } from 'stores/minion';
+import { useMcpSummary } from 'stores/mcp-summary';
 import { useRemote } from 'stores/remote';
 import { usePrLoop } from 'stores/pr-loop';
 import { IS_PREVIEW } from '../lib/preview';
@@ -736,6 +739,9 @@ const lounge = useLounge();
 // the projects it is activated for on this machine.
 const minion = useMinion();
 const minionProjects = computed(() => new Set(minion.state?.projects ?? []));
+// The MCP mark beside it (docs/specs/2026-12-02-sidebar-mcp-mark.md): created with the shell so
+// the first snapshot reads every bound project's servers.
+const mcpSummary = useMcpSummary();
 // «Пульт» the same way: created with the shell so the first `snapshot` reads its state and the
 // bottom bar can show «Пульт · N телефонів» on any screen (docs/specs/2026-11-24-mobile-remote-control.md,
 // decision 7). Not `remote`: that name is a git remote further down.
@@ -1976,6 +1982,7 @@ const pullHint = computed(() => {
 }
 .shell--min :deep(.k-rail__name),
 .shell--min :deep(.k-rail__minion),
+.shell--min :deep(.k-rail__mcp),
 .shell--min :deep(.k-rail__agents) {
   display: none;
 }
@@ -2021,6 +2028,7 @@ const pullHint = computed(() => {
   :deep(.k-count),
   :deep(.k-rail__name),
   :deep(.k-rail__minion),
+  :deep(.k-rail__mcp),
   :deep(.k-rail__agents),
   :deep(.k-ws__name),
   :deep(.k-ws__end),

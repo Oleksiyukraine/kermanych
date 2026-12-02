@@ -14,6 +14,7 @@ import {
   codexKnown,
   codexTablesEqual,
   expandMcpDef,
+  mcpRailEntry,
   mcpSeenBy,
   mcpToCodex,
   mcpVarRefs,
@@ -26,6 +27,7 @@ import {
   type McpSaveBody,
   type McpServerDef,
   type McpServerRow,
+  type McpSummary,
 } from "@kermanych/core";
 import { RegistryService } from "../registry/registry.service";
 import { EnvFileService } from "../env/env-file.service";
@@ -55,8 +57,7 @@ export class McpService {
     const p = this.registry.listProjects().find((x) => x.id === projectId);
     if (!p) throw new McpError("project not found");
     if (!p.localRepoPath) throw new McpError("project not bound");
-    const root = findGitRoot(p.localRepoPath) ?? p.localRepoPath;
-    return { repo: p.localRepoPath, root, subdir: relative(root, p.localRepoPath) };
+    return placeOf(p.localRepoPath);
   }
 
   // Every server of one folder, by name, with the file each definition came from.
@@ -86,9 +87,8 @@ export class McpService {
     return { state: codexTablesEqual(codexKnown(current.raw), mapped.table) ? "mirrored" : "differs" };
   }
 
-  async view(projectId: string): Promise<McpProjectView> {
-    const { repo, root, subdir } = this.place(projectId);
-    const errors: McpFileError[] = [];
+  // Every server of the checkout: the git root's, then the bound subfolder's. Files only, no git.
+  private async servers({ repo, root, subdir }: Place, errors: McpFileError[]): Promise<McpServerRow[]> {
     const dotenv = readDotenv(repo);
     const rows = (found: Map<string, Found>, location: McpServerRow["location"]): McpServerRow[] =>
       [...found].map(([name, { files }]) => {
@@ -110,12 +110,39 @@ export class McpService {
       });
     const servers = rows(await this.scan(root, errors, ""), "root");
     if (subdir) servers.push(...rows(await this.scan(repo, errors, `${subdir}/`), "subdir"));
+    return servers;
+  }
+
+  async view(projectId: string): Promise<McpProjectView> {
+    const place = this.place(projectId);
+    const { repo, root, subdir } = place;
+    const errors: McpFileError[] = [];
+    const servers = await this.servers(place, errors);
 
     // `git status` lists an untracked folder as `.codex/`, not the file inside it.
     const changed = await this.worktree.uncommittedFiles(root).catch(() => [] as string[]);
     const uncommitted = [MCP_JSON_FILE, MCP_CODEX_FILE].filter((f) => changed.some((c) => c === f || (c.endsWith("/") && f.startsWith(c))));
     const envIgnored = await this.worktree.isIgnored(repo, ".env");
     return { root, subdir, servers, uncommitted, envIgnored, errors };
+  }
+
+  /**
+   * The sidebar's MCP mark for every project bound on this machine
+   * (docs/specs/2026-12-02-sidebar-mcp-mark.md). Reads the files only, so it is cheap to poll;
+   * a project whose files cannot be read reports that instead of failing the others.
+   */
+  async summary(): Promise<McpSummary> {
+    const out: McpSummary = {};
+    for (const p of this.registry.listProjects()) {
+      if (!p.localRepoPath) continue;
+      const errors: McpFileError[] = [];
+      try {
+        out[p.id] = mcpRailEntry(await this.servers(placeOf(p.localRepoPath), errors), errors);
+      } catch (err) {
+        out[p.id] = { servers: [], hidden: [], errors: [(err as Error).message] };
+      }
+    }
+    return out;
   }
 
   private validate(name: string, body: McpSaveBody): void {
@@ -212,6 +239,11 @@ export class McpService {
     const env = { ...process.env, ...readDotenv(place.repo) } as Record<string, string>;
     return checkMcpServer(expandMcpDef(def, env), found.dir, env);
   }
+}
+
+function placeOf(repo: string): Place {
+  const root = findGitRoot(repo) ?? repo;
+  return { repo, root, subdir: relative(root, repo) };
 }
 
 function isStringMap(v: unknown): boolean {
