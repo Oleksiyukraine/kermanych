@@ -26,7 +26,7 @@ type ProjectRow = {
   doc_folders: string[] | null;
   docs_required: boolean | null;
   docs_policy: unknown;
-  // `not null default '{}'` (20261202090000); optional for a hand-built row from before it.
+  // `not null default '{}'` (20261202100000); optional for a hand-built row from before it.
   linked_project_ids?: string[] | null;
   created_at: string;
 };

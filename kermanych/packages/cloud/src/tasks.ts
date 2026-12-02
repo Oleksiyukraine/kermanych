@@ -40,7 +40,7 @@ type TaskRow = {
   branch_slug: string | null;
   synergy_branch: string | null;
   estimate_minutes: number | null;
-  // `not null default '{}'` (20261202090000); optional for a hand-built row from before it.
+  // `not null default '{}'` (20261202100000); optional for a hand-built row from before it.
   linked_project_ids?: string[] | null;
   image_paths: string[] | null;
   jira_key: string | null;
