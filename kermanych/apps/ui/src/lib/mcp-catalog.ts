@@ -15,7 +15,7 @@
 import type { McpServerDef } from '@kermanych/core';
 import { mcpDraftFrom, type McpDraft } from './mcp';
 
-export const MCP_CATALOG_GROUPS = ['browser', 'work', 'docs', 'design', 'backend', 'web'] as const;
+export const MCP_CATALOG_GROUPS = ['browser', 'work', 'docs', 'design', 'backend', 'analytics', 'web'] as const;
 export type McpCatalogGroup = (typeof MCP_CATALOG_GROUPS)[number];
 
 /**
@@ -47,6 +47,25 @@ const npx = (pkg: string, version: string, args: string[] = [], env: Record<stri
   args: ['-y', `${pkg}@${version}`, ...args],
   env,
 });
+
+// PostHog for the «Маркетолог» (docs/specs/2026-12-02-marketer-agent.md, decision 7): read-only,
+// and only the categories that answer with aggregates — no `persons` or `replay`, so people's
+// emails, names and recorded input never reach a transcript. A project that needs them adds them
+// to the URL through «Змінити».
+export const POSTHOG_FEATURES = [
+  'workspace',
+  'insights',
+  'product_analytics',
+  'web_analytics',
+  'events',
+  'data_schema',
+  'actions',
+  'annotations',
+  'experiments',
+  'flags',
+  'error_tracking',
+  'sql',
+] as const;
 
 export const MCP_CATALOG: readonly McpCatalogEntry[] = [
   {
@@ -185,6 +204,46 @@ export const MCP_CATALOG: readonly McpCatalogEntry[] = [
     auth: 'none',
     def: http('https://mcp.firecrawl.dev/v2/mcp'),
     docs: 'https://docs.firecrawl.dev/mcp-server',
+  },
+  // «Аналітика» (docs/specs/2026-12-02-marketer-agent.md, decision 15): what the «Маркетолог» reads.
+  // All three only read. GA4 twice: Stape's hosted fork signs in with Google in the browser, like
+  // PostHog; Google's own server runs here and reads a credentials file, with no third party between.
+  {
+    id: 'posthog',
+    name: 'posthog',
+    title: 'PostHog',
+    group: 'analytics',
+    auth: 'oauth',
+    def: http(`https://mcp.posthog.com/mcp?readonly=true&features=${POSTHOG_FEATURES.join(',')}`),
+    docs: 'https://posthog.com/docs/model-context-protocol',
+  },
+  {
+    id: 'googleAnalyticsStape',
+    name: 'google-analytics',
+    title: 'Google Analytics (Stape)',
+    group: 'analytics',
+    auth: 'oauth',
+    def: http('https://mcp-google-analytics.stape.io/mcp'),
+    docs: 'https://github.com/stape-io/google-analytics-mcp',
+  },
+  {
+    id: 'googleAnalytics',
+    name: 'google-analytics-google',
+    title: 'Google Analytics (Google)',
+    group: 'analytics',
+    auth: 'key',
+    // A Python server from PyPI, run by uv's `uvx` and pinned like an npx entry: `<pkg>==<version>`.
+    def: {
+      kind: 'stdio',
+      command: 'uvx',
+      args: ['--from', 'analytics-mcp==1.1.0', 'google-analytics-mcp'],
+      env: {
+        GOOGLE_APPLICATION_CREDENTIALS: '${GOOGLE_APPLICATION_CREDENTIALS}',
+        GOOGLE_CLOUD_PROJECT: '${GOOGLE_CLOUD_PROJECT}',
+      },
+    },
+    docs: 'https://developers.google.com/analytics/devguides/MCP',
+    key: { url: 'https://developers.google.com/analytics/devguides/MCP#set_up_authentication', placeholder: '' },
   },
 ];
 

@@ -82,7 +82,10 @@
         <span class="cukcard__label mono">{{ t('cuk.card.task') }}</span>
         <textarea v-model="text" class="cukcard__input cukcard__input--area" rows="4" :disabled="state !== 'pending'"></textarea>
       </label>
-      <KCheckbox v-model="deep" :label="t('cuk.card.deep')" :disabled="state !== 'pending'" />
+      <!-- The card's mode: «Глибокий аналіз» or «Маркетолог», never both
+           (docs/specs/2026-12-02-marketer-agent.md, decision 14). -->
+      <KCheckbox :model-value="deep" :label="t('cuk.card.deep')" :disabled="state !== 'pending'" @update:model-value="setMode('deep', $event)" />
+      <KCheckbox :model-value="marketer" :label="t('cuk.card.marketer')" :disabled="state !== 'pending'" @update:model-value="setMode('marketer', $event)" />
     </template>
     <label v-else-if="action.kind === 'session.message'" class="cukcard__field">
       <span class="cukcard__label mono">{{ t('cuk.card.message') }}</span>
@@ -151,7 +154,19 @@ function initialText(): string {
 }
 const text = ref(initialText());
 const title = ref(props.action.kind === 'task.create' || props.action.kind === 'agent.start' ? (props.action.title ?? '') : '');
-const deep = ref(props.action.kind === 'task.create' || props.action.kind === 'agent.start' ? !!props.action.deepAnalysis : false);
+const taskAction = props.action.kind === 'task.create' || props.action.kind === 'agent.start' ? props.action : undefined;
+const deep = ref(!!taskAction?.deepAnalysis);
+const marketer = ref(!deep.value && !!taskAction?.marketer);
+// Checking one mode clears the other; unchecking touches only itself.
+function setMode(mode: 'deep' | 'marketer', on: boolean): void {
+  if (mode === 'deep') {
+    deep.value = on;
+    if (on) marketer.value = false;
+  } else {
+    marketer.value = on;
+    if (on) deep.value = false;
+  }
+}
 
 // Message keys cannot hold a dot (vue-i18n reads it as a path), so `session.stop` → `session_stop`.
 const kindLabel = computed(() => t(`cuk.card.kind.${props.action.kind.replace('.', '_')}`));
@@ -211,6 +226,7 @@ function run(): void {
       task: text.value.trim(),
       ...(name ? { title: name } : {}),
       ...(deep.value ? { deepAnalysis: true } : {}),
+      ...(marketer.value ? { marketer: true } : {}),
     });
     return;
   }

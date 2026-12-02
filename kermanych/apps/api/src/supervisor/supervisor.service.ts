@@ -58,6 +58,9 @@ import {
   isGitBranchName,
   deepAnalysisPrompt,
   DEEP_ANALYSIS_SKILL,
+  MARKETER_AGENT_ID,
+  MARKETER_SKILLS,
+  marketerHoles,
   BRANCH_PREFIXES,
   platformHasDevice,
   platformHasBrowser,
@@ -166,6 +169,7 @@ import { NativeSessionService, nativeUnsupported } from "../native/native-sessio
 import { CodedError } from "../management/coded-error";
 import { limit } from "../runtime/limit";
 import { removeMcpConfig } from "../native/native-hooks";
+import { analyticsServersIn } from "../mcp/mcp-files";
 import { todayIso } from "../management/management-prompt";
 import { allPrUrls, firstPrUrl } from "./pr-url";
 import { launchAppendFor, launchToolsFor, researchProjects } from "./chat-tools";
@@ -1634,6 +1638,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       // A «Глибокий аналіз» card opens with the wrapped prompt (launch → openingPrompt). The
       // minion never takes one: that agent interviews a person.
       ...(task.deepAnalysis && !unattended ? { deepAnalysis: true } : {}),
+      // A «Маркетолог» card opens with the marketer's instruction (docs/specs/2026-12-02-marketer-
+      // agent.md). Neither the minion nor a scheduled run takes one: it may interview a person.
+      ...(task.marketer && !unattended ? { marketer: true } : {}),
       ...(minion ? { minion: true } : {}),
       // A minion run of a finding card carries the kind for its opening prompt (decision 14).
       ...(minion && task.findingKind ? { findingKind: task.findingKind } : {}),
@@ -2174,6 +2181,18 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       const card = firstPrompt.trim() === session.name.trim() ? session.name : `${session.name}\n\n${firstPrompt}`;
       const about = kind ? `\n\n${minionFindingLine(kind)}` : "";
       return `${renderInstruction(agentById(MINION_AGENT_ID)!, { task: card }, template)}${about}${block}\n\n${MINION_OUTCOME_CONTRACT}`;
+    }
+    // A «Маркетолог» card (docs/specs/2026-12-02-marketer-agent.md, decision 12): the marketer's
+    // instruction around the card — the «ШІ-команда» override and assigned skills like every
+    // agent — then `product-analytics` and `analytics-setup`, resolved by name so a repository,
+    // project or workspace skill of that name wins. The analytics servers are read from the
+    // worktree's MCP files, the ones this session's harness gets.
+    if (session.marketer && firstPrompt.trim()) {
+      const { template, block } = await this.agentPrompt(session.projectId, MARKETER_AGENT_ID, cwd, MARKETER_SKILLS);
+      const card = firstPrompt.trim() === session.name.trim() ? session.name : `${session.name}\n\n${firstPrompt}`;
+      const platform = this.registry.listProjects().find((p) => p.id === session.projectId)?.platform;
+      const holes = marketerHoles(card, platform, analyticsServersIn(cwd));
+      return renderInstruction(agentById(MARKETER_AGENT_ID)!, holes, template) + block;
     }
     if (!session.deepAnalysis || !firstPrompt.trim()) return firstPrompt;
     let block = "";

@@ -41,6 +41,7 @@ function task(id: string, projectId: string, over: Partial<Task> = {}): Task {
     worktree: true,
     hidden: false,
     deepAnalysis: false,
+    marketer: false,
     autoRun: false,
     ...over,
   };

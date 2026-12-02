@@ -33,9 +33,11 @@ test('only instruction-bearing agents can be assigned to', () => {
     'commit',
     'resolve-conflict',
     'minion',
+    'marketer',
     'synergy',
     'synergy-implement',
     'tester',
+    'scenario-tester',
   ]);
 });
 

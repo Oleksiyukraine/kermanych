@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { mcpToCodex, type McpServerDef } from '@kermanych/core';
+import { analyticsTool, mcpToCodex, type McpServerDef } from '@kermanych/core';
 import { emptyMcpDraft, mcpDraftFrom, mcpDraftToSave, type McpDraft, type McpPair } from '../src/lib/mcp';
 import { MCP_CATALOG, mcpCatalogDraft } from '../src/lib/mcp-catalog';
 
@@ -68,13 +68,33 @@ describe('MCP catalog', () => {
     expect(new Set(MCP_CATALOG.map((e) => e.name)).size).toBe(MCP_CATALOG.length);
   });
 
-  // docs/specs/2026-11-26-agentic-maturity-quick-wins.md: `npx -y` runs whatever the registry
-  // serves, so a local entry must name an exact release, not `@latest` or a range.
+  // docs/specs/2026-11-26-agentic-maturity-quick-wins.md: `npx -y` (and `uvx`) runs whatever the
+  // registry serves, so a local entry must name an exact release, not `@latest` or a range.
   it('pins every local server to an exact package version', () => {
     for (const entry of MCP_CATALOG) {
       if (entry.def.kind !== 'stdio') continue;
-      expect(entry.def.args[1], entry.id).toMatch(/^(@[^/]+\/)?[^@]+@\d+\.\d+\.\d+$/);
+      const pin = entry.def.command === 'uvx' ? /^[A-Za-z0-9._-]+==\d+\.\d+\.\d+$/ : /^(@[^/]+\/)?[^@]+@\d+\.\d+\.\d+$/;
+      expect(['npx', 'uvx'], entry.id).toContain(entry.def.command);
+      expect(entry.def.args[1], entry.id).toMatch(pin);
     }
+  });
+
+  // docs/specs/2026-12-02-marketer-agent.md, decisions 12 and 15: the «Маркетолог» launch and its
+  // agent page find a project's analytics by these definitions, so every «Аналітика» entry must be
+  // recognised (and nothing else), or the agent is told no analytics is connected when it is.
+  it('recognises exactly the «Аналітика» entries as analytics servers', () => {
+    for (const entry of MCP_CATALOG) expect(!!analyticsTool(entry.def), entry.id).toBe(entry.group === 'analytics');
+  });
+
+  it('keeps PostHog read-only and without personal data', () => {
+    const posthog = MCP_CATALOG.find((e) => e.id === 'posthog')!.def;
+    if (posthog.kind !== 'http') throw new Error('posthog is a URL server');
+    const url = new URL(posthog.url);
+    expect(url.searchParams.get('readonly')).toBe('true');
+    const features = url.searchParams.get('features')!.split(',');
+    expect(features).toContain('sql');
+    expect(features).not.toContain('persons');
+    expect(features).not.toContain('replay');
   });
 
   it('asks for the key instead of offering to keep one, and stores a pasted token alone', () => {

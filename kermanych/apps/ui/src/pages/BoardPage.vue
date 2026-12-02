@@ -186,6 +186,7 @@
           :assignee="resolveAssignee(task.assigneeId, membersOf(task.projectId))"
           :assignee-loading="!!task.assigneeId && rosterPending(task.projectId)"
           :deep-analysis="task.deepAnalysis"
+          :marketer="task.marketer"
           :auto-run="task.autoRun"
           :needs-decision="cardDecisionReason(t, task)"
           :not-needed="cardNotNeededReason(t, task)"
@@ -1331,10 +1332,12 @@ const draftAssignee = ref('');
 // «Дозволити автовиконання», sent on both create and save.
 const draftAutoRun = ref(false);
 // Why the box cannot be switched on, or undefined when it can: a colleague's card (only its
-// author may allow it), or a «Глибокий аналіз» card (that agent interviews, nobody is there).
+// author may allow it), or a «Глибокий аналіз» or «Маркетолог» card (those agents interview,
+// nobody is there).
 const autoRunLockReason = computed(() => {
   if (autoRunSwitchLocked(draftAutoRun.value, editingTask.value, auth.user?.id ?? '')) return t('minion.autoRun.authorOnly');
   if (!draftAutoRun.value && editingTask.value?.deepAnalysis) return t('minion.autoRun.notWithDeep');
+  if (!draftAutoRun.value && editingTask.value?.marketer) return t('minion.autoRun.notWithMarketer');
   return undefined;
 });
 // The switch as the form opened on a card.

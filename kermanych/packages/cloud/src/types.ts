@@ -108,6 +108,10 @@ export type Task = {
   // present. `true` means the card was filed as «Глибокий аналіз»: whoever launches it, the
   // agent interviews the operator and writes the task document before any code.
   deepAnalysis: boolean;
+  // `tasks.marketer` is `not null default false`, so like `deepAnalysis` this key is always present.
+  // `true` means the card was filed as «Маркетолог» (docs/specs/2026-12-02-marketer-agent.md): its
+  // launch opens with the marketer's instruction. Never together with `deepAnalysis` or `autoRun`.
+  marketer: boolean;
   // `tasks.auto_run` is `not null default false`, so like `hidden` this key is always present.
   // `true` means «Дозволити автовиконання»: «Посіпака» on its author's machine may take the card
   // by itself (docs/specs/2026-10-23-minion-auto-run.md). Only the author can switch it on, and
@@ -175,6 +179,7 @@ export type TaskInsert = {
   worktree?: boolean;
   hidden?: boolean;
   deepAnalysis?: boolean;
+  marketer?: boolean;
   autoRun?: boolean;
   findingKind?: FindingKind;
   kind?: string;
@@ -199,6 +204,7 @@ export type TaskPatch = {
   worktree?: boolean;
   hidden?: boolean;
   deepAnalysis?: boolean;
+  marketer?: boolean;
   // No `findingKind`: it is a fact of the insert, and tasks_guard() would ignore a change anyway.
   autoRun?: boolean;
   kind?: string;

@@ -79,6 +79,7 @@ function card(id: string, at: string, over: Partial<Task> = {}): Task {
     worktree: true,
     hidden: false,
     deepAnalysis: false,
+    marketer: false,
     autoRun: false,
     createdAt: `2026-11-01T00:00:${id.slice(1).padStart(2, '0')}.000Z`,
     updatedAt: at,

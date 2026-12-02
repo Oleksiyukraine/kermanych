@@ -14,9 +14,11 @@ import {
   CODEX_TABLE_KEYS,
   MCP_CODEX_FILE,
   MCP_FILES,
+  analyticsServers,
   mcpDefFromCodex,
   mcpDefFromJson,
   mcpVarRefs,
+  type AnalyticsServer,
   type CodexTable,
   type McpFile,
   type McpServerDef,
@@ -271,4 +273,21 @@ export function mcpLaunchEnv(dir: string): Record<string, string> {
   } catch {
     return {};
   }
+}
+
+/**
+ * The analytics servers (PostHog, Google Analytics) a session starting in `dir` gets: those its git
+ * root's MCP files define, one per name, the first file in MCP_FILES order winning
+ * (docs/specs/2026-12-02-marketer-agent.md, decision 12). Never throws: a launch must not fail
+ * over this, so an unreadable file counts as defining nothing.
+ */
+export function analyticsServersIn(dir: string): AnalyticsServer[] {
+  const root = findGitRoot(dir) ?? dir;
+  const defs = new Map<string, McpServerDef>();
+  for (const file of MCP_FILES) {
+    const read = readMcpFile(root, file);
+    if (!read || "error" in read) continue;
+    for (const [name, { def }] of read.servers) if (!defs.has(name)) defs.set(name, def);
+  }
+  return analyticsServers(defs);
 }

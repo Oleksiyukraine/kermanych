@@ -292,6 +292,7 @@ export {
   SYNERGY_IMPLEMENT_AGENT_ID,
   TESTER_AGENT_ID,
   SCENARIO_TESTER_AGENT_ID,
+  MARKETER_AGENT_ID,
   PR_CONVENTIONS_FALLBACK,
   KERMANYCH_COAUTHOR,
   COAUTHOR_DIRECTIVE,
@@ -308,6 +309,15 @@ export {
   type AgentKind,
 } from "./agents";
 export { DEEP_ANALYSIS_SKILL, deepAnalysisPrompt } from "./deep-analysis";
+export {
+  ANALYTICS_SETUP_SKILL,
+  MARKETER_SKILLS,
+  PRODUCT_ANALYTICS_SKILL,
+  analyticsServers,
+  analyticsTool,
+  marketerHoles,
+  type AnalyticsServer,
+} from "./marketer";
 export {
   ASK_DECISIONS_TOOL,
   DECISION_HEADER_MAX,
