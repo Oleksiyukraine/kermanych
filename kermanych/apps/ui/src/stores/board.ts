@@ -451,6 +451,11 @@ export const useBoard = defineStore('board', () => {
       if (patch.imagePaths.length) next.imagePaths = patch.imagePaths;
       else delete next.imagePaths;
     }
+    // Same shape as imagePaths: toTask maps an empty selection to an absent key.
+    if (patch.linkedProjectIds !== undefined) {
+      if (patch.linkedProjectIds.length) next.linkedProjectIds = patch.linkedProjectIds;
+      else delete next.linkedProjectIds;
+    }
     if (patch.qaChecklist !== undefined) next.qaChecklist = patch.qaChecklist;
     return next;
   }

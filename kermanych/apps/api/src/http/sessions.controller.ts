@@ -351,10 +351,11 @@ export class SessionsController {
   }
 
   // A read, so GET; the path rides in the query, where its slashes need no route gymnastics.
+  // `repo`: a linked repository of a cross-repo session (docs/specs/2026-12-02-cross-repo-cards.md).
   @Get(":id/diff")
-  async fileDiff(@Param("id") id: string, @Query("path") path?: string) {
+  async fileDiff(@Param("id") id: string, @Query("path") path?: string, @Query("repo") repo?: string) {
     try {
-      return await this.sup.fileDiff(id, path ?? "");
+      return await this.sup.fileDiff(id, path ?? "", repo || undefined);
     } catch (err) {
       throw sessionFailure(err);
     }
@@ -383,10 +384,10 @@ export class SessionsController {
   // Raw bytes for the viewer's preview mode (a PDF has no text body). StreamableFile for the
   // same reason as /projects/:id/docs/raw: a bare Buffer would be JSON-serialized.
   @Get(":id/raw")
-  async raw(@Param("id") id: string, @Query("path") path?: string) {
+  async raw(@Param("id") id: string, @Query("path") path?: string, @Query("repo") repo?: string) {
     let file: { bytes: Buffer; contentType: string } | null;
     try {
-      file = await this.sup.sessionRaw(id, path ?? "");
+      file = await this.sup.sessionRaw(id, path ?? "", repo || undefined);
     } catch (err) {
       throw sessionFailure(err);
     }
