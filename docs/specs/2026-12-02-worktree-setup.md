@@ -160,11 +160,42 @@ Settled with the operator one question at a time (2026-12-02).
     on this machine (it would stall Посіпака and Розклад until someone clicks); an opt-out
     switch in settings.
 
+### After merging `dev` (2026-12-02)
+
+Two features landed on `dev` while this one was in review and create worktrees of their own:
+cross-repo cards (`docs/specs/2026-12-02-cross-repo-cards.md`) and «Тестування»
+(`docs/specs/2026-12-02-testing-scenarios.md`). Settled with the operator one question at a time.
+
+16. **A cross-repo session prepares every worktree, one after another, in one run.** First the
+    main repository's `setup`, then each linked repository's (`Session.extraRepos`, in their
+    order), each read from its own worktree's `.kermanych/worktree.json` and run in that worktree
+    with its own variables (`KERMANYCH_ROOT_PATH` is that repository's main checkout,
+    `KERMANYCH_WORKTREE_PATH` its worktree) and its own `.env`. A repository without the file
+    or without `setup` is skipped; with none at all there is no run. The run stops at the first
+    failure. It stays one `WorktreeSetupRun`, with one «Підготовка» stage, one log and one
+    «Запустити ще раз»; each command keeps its own repository's `timeoutMinutes`. A cross-repo run's log heads
+    each part with `── <project name> ──`, and a failed run names its repository
+    (`WorktreeSetupRun.repo`) in the stage's tip, the transcript notice and the model's paragraph.
+    A single-repository run looks as before. The «Сесія» tab's `WORKTREE` row and «Налаштувати»
+    stay about the main repository. `teardown` already runs per worktree as each is removed.
+    *Rejected:* parallel runs per repository with per-repository state, panel tabs and retries
+    (faster, but a second state model and a heavier panel for installs that take seconds); the
+    main repository only (the agent would install the linked repositories' dependencies itself,
+    the problem this feature removes).
+17. **«Тестування»'s testing copies run no worktree setup.** The agent there never edits code,
+    and before every run Kermanych resets the copy and restarts its preview, whose own `setup`
+    (`.kermanych/preview.json`) installs the dependencies. A branch run needs the preview anyway.
+    A copy's `teardown` runs when it is removed («Очистити», the 7-day cleanup), because that
+    goes through `removeWorktree`. *Rejected:* setup before every run (a second install and a
+    second point of failure in front of the preview's); setup only when the copy is made (stale
+    after a lockfile change, so the preview's `setup` is relied on anyway).
+
 ### Settled without a question
 
 - **Where it applies:** only where Kermanych creates a worktree, which means `launch` (cards,
   Посіпака, Розклад, promoted chats, «Синергія») and `reopenSession`. In-place sessions,
   Тестувальник, discussions and reviews create no worktree, so none of them run setup.
+  «Тестування»'s testing copies do create one; decision 17 leaves them to the preview's `setup`.
 - **Launch timing.** When the tree has a `setup`, `launch` returns once git and `carryFiles` are
   done, with the row `queued`. The spawn happens after setup, on the deferred path (a failure
   lands on the row as `error` and keeps the worktree, as after a slot wait). Without `setup`,
