@@ -26,6 +26,7 @@ import type {
   McpProjectView,
   McpSaveBody,
   McpServerRow,
+  McpSummary,
   McpWriteResult,
   TranscriptEntry,
   ThinkingLevel,
@@ -1083,6 +1084,8 @@ export const api = {
   // files, read and written by the local api. A write answers the fresh view, or the codex table
   // it stopped at.
   mcpView: (id: string): Promise<McpProjectView> => get<McpProjectView>(`/projects/${id}/mcp`),
+  // The sidebar's MCP mark (docs/specs/2026-12-02-sidebar-mcp-mark.md): every bound project at once.
+  mcpSummary: (): Promise<McpSummary> => get<McpSummary>('/mcp/summary'),
   mcpCreate: (id: string, name: string, body: McpSaveBody): Promise<McpWriteResult> =>
     post<McpWriteResult>(`/projects/${id}/mcp`, { ...body, name }),
   mcpUpdate: (id: string, name: string, body: McpSaveBody): Promise<McpWriteResult> =>

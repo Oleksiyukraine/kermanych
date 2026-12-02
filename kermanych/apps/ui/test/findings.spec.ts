@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { pickFindingIssueType, pickPlaneFindingIssueType } from "../src/lib/findings";
+import type { AgentFinding } from "@kermanych/core";
+import { pickFindingIssueType, pickPlaneFindingIssueType, seedWithFindings } from "../src/lib/findings";
 
 const types = [
   { id: "10", name: "Sub-task", subtask: true },
@@ -31,4 +32,35 @@ describe("pickPlaneFindingIssueType", () => {
   // whatever type happens to come first.
   it("picks nothing when the project has no such type", () =>
     expect(pickPlaneFindingIssueType([{ id: "1", name: "Story" }], "bug")).toBeUndefined());
+});
+
+// A scheduled run's «Створити задачу» (spec 2026-12-02-board-window-and-slip-task-context,
+// decision 8): the agent that takes the task must read each finding whole, not only the run's
+// first line.
+describe("seedWithFindings", () => {
+  const finding = (id: string, title: string): AgentFinding => ({
+    id,
+    sessionId: "s1",
+    status: "open",
+    kind: "tech-debt",
+    title,
+    context: `context of ${id}`,
+    evidence: [`src/${id}.ts:1`],
+    acceptanceCriteria: [`criterion of ${id}`],
+    suggestedFix: `fix ${id}`,
+    createdAt: "2026-12-01T08:05:12.600Z",
+    updatedAt: "2026-12-01T08:05:12.600Z",
+  });
+  const origin = { project: "Multiagent-app", branch: "chore/schedule-1", session: "Розклад · Аналіз" };
+
+  it("puts every finding after the text, under its own heading, with its context, evidence, criteria and fix", () => {
+    const text = seedWithFindings("Результат:\n\nПропоную фічу", [finding("f1", "Перша"), finding("f2", "Друга")], origin, (t) => `Знахідка «${t}»`);
+    expect(text.startsWith("Результат:\n\nПропоную фічу\n\n# Знахідка «Перша»\n\n## Context\ncontext of f1")).toBe(true);
+    for (const part of ["`src/f1.ts:1`", "- [ ] criterion of f1", "fix f1", "# Знахідка «Друга»", "context of f2", "fix f2", "project «Multiagent-app»"])
+      expect(text).toContain(part);
+    expect(text.indexOf("Перша")).toBeLessThan(text.indexOf("Друга"));
+  });
+
+  it("leaves the text as it is without findings", () =>
+    expect(seedWithFindings("Результат", [], origin, (t) => t)).toBe("Результат"));
 });

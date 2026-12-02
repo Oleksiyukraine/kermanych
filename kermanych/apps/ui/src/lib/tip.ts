@@ -154,6 +154,8 @@ function show(el: HTMLElement): void {
   if (tip.parentElement !== layer) layer.appendChild(tip);
   host = el;
   tip.textContent = text;
+  // `v-tip.lines`: the text is a short list, one item per line, so its line breaks are kept.
+  tip.classList.toggle('k-tip--lines', !!el.dataset.tipLines);
   // Measured before it is shown: the resting style is `visibility: hidden`, not
   // `display: none`, so the box is already laid out here.
   place(el, tip);
@@ -200,6 +202,7 @@ export const tip: Directive<HTMLElement, string | undefined> = {
   mounted(el, binding) {
     setText(el, binding.value);
     if (binding.modifiers.overflow) el.dataset.tipOverflow = '1';
+    if (binding.modifiers.lines) el.dataset.tipLines = '1';
     for (const [name, fn] of EVENTS) el.addEventListener(name, fn);
   },
 

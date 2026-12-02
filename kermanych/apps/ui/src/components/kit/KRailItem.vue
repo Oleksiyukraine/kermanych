@@ -17,6 +17,7 @@ export type RailProject = {
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
+import type { McpRailEntry } from '@kermanych/core';
 import { initialsOf } from '../../lib/initials';
 import { describeAttention, type Attention } from '../../lib/attention';
 import KAttentionBadge from './KAttentionBadge.vue';
@@ -29,7 +30,9 @@ import KIcon from './KIcon.vue';
 // is the question the rail gets scanned for. The active row gets a subtle surface
 // highlight — no colour fill, no initials chip. A project where «Посіпака» is activated on this
 // machine (docs/specs/2026-10-23-minion-auto-run.md, decision 6) carries its bot mark before the
-// name: it says the backlog may move without the operator, not that anything waits.
+// name: it says the backlog may move without the operator, not that anything waits. Right of it,
+// the project's MCP mark (docs/specs/2026-12-02-sidebar-mcp-mark.md): a plug whose tooltip lists
+// the servers its sessions get, grey with advice on adding one when there are none.
 const props = withDefaults(
   defineProps<{
     project: RailProject;
@@ -42,8 +45,11 @@ const props = withDefaults(
     draggable?: boolean;
     // «Посіпака» is activated for this project on this machine (MinionState.projects).
     minion?: boolean;
+    // The project's MCP servers (stores/mcp-summary.ts); absent while unknown or unbound, and
+    // then there is no mark at all.
+    mcp?: McpRailEntry | undefined;
   }>(),
-  { indent: false, draggable: false, minion: false },
+  { indent: false, draggable: false, minion: false, mcp: undefined },
 );
 
 const emit = defineEmits<{ dragstart: [id: string]; dragend: [] }>();
@@ -66,6 +72,44 @@ const title = computed(
     (props.minion ? t('kit.railItem.minion') : '') +
     describeAttention(props.attention, t),
 );
+
+// `off` — nothing a session gets; `warn` — a variable set nowhere or a file that does not parse
+// (either breaks a server silently); `on` — the rest.
+const mcpTone = computed(() => {
+  const m = props.mcp;
+  if (!m) return undefined;
+  if (m.errors.length || m.servers.some((s) => s.unset.length)) return 'warn';
+  return m.servers.length ? 'on' : 'off';
+});
+
+// One item per line (`v-tip.lines`): the servers, then what keeps the list from being whole.
+const mcpTip = computed(() => {
+  const m = props.mcp;
+  if (!m) return '';
+  const lines = m.servers.length
+    ? [
+        t('kit.railItem.mcpCount', { count: m.servers.length }),
+        ...m.servers.map((s) =>
+          [s.name, s.seenBy.join(', '), s.unset.length ? t('kit.railItem.mcpUnset', { vars: s.unset.join(', ') }) : '']
+            .filter(Boolean)
+            .join(' · '),
+        ),
+      ]
+    : [t('kit.railItem.mcpNone'), t('kit.railItem.mcpHowTo'), t('kit.railItem.mcpCommit')];
+  if (m.hidden.length) lines.push(t('kit.railItem.mcpHidden', { names: m.hidden.join(', ') }));
+  if (m.errors.length) lines.push(t('kit.railItem.mcpErrors', { files: m.errors.join(', ') }));
+  return lines.join('\n');
+});
+
+// The mark is aria-hidden like the others, so the button's label carries its names.
+const label = computed(() => {
+  const m = props.mcp;
+  if (!m) return title.value;
+  return (
+    title.value +
+    (m.servers.length ? t('kit.railItem.mcpLabel', { names: m.servers.map((s) => s.name).join(', ') }) : t('kit.railItem.mcpLabelNone'))
+  );
+});
 const initials = computed(() => initialsOf(props.project.name, '#'));
 
 // `setData` is what makes this a standards-conformant drag, but the DROP cannot read it
@@ -86,7 +130,7 @@ function onDragStart(e: DragEvent): void {
     :class="{ 'k-rail--active': active, 'k-rail--indent': indent }"
     type="button"
     v-tip="title"
-    :aria-label="title"
+    :aria-label="label"
     :aria-pressed="active"
     :draggable="draggable"
     @dragstart="onDragStart"
@@ -96,6 +140,10 @@ function onDragStart(e: DragEvent): void {
     <!-- Aria-hidden like the badge: the button's label says it. `k-rail__minion` names the slot
          so the minified rail can hide it with the name. -->
     <KIcon v-if="minion" name="minion" class="k-rail__minion" />
+    <!-- Its own bubble, over the row's: hovering the plug swaps the row's tooltip for the list. -->
+    <span v-if="mcp" class="k-rail__mcp" :class="`k-rail__mcp--${mcpTone}`" v-tip.lines="mcpTip" aria-hidden="true">
+      <KIcon name="integrations" />
+    </span>
     <span class="k-rail__name">{{ project.name }}</span>
     <!-- `k-rail__agents` names the slot so the minified rail (MainLayout's .shell--min)
          can hide it; the look lives in KAttentionBadge. -->
@@ -166,6 +214,25 @@ function onDragStart(e: DragEvent): void {
 .k-rail__minion {
   --k-icon-size: var(--k-icon-sm);
   color: var(--k-muted);
+}
+
+// The plug is `KToolCommandsRow`'s MCP mark. Its colours stay off the accent and the green, which
+// belong to the attention badge: the row's text ink when servers are there, the warning colour
+// when one of them cannot start as written, the faint grey when there is none.
+.k-rail__mcp {
+  display: inline-flex;
+  flex: none;
+  --k-icon-size: var(--k-icon-sm);
+}
+.k-rail__mcp--on {
+  color: var(--k-text);
+}
+.k-rail__mcp--warn {
+  color: var(--k-warning);
+}
+.k-rail__mcp--off {
+  color: var(--k-faint);
+  opacity: 0.6;
 }
 
 // Compact tile shown only in the minified rail; the parent toggles it on via .shell--min.

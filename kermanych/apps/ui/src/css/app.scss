@@ -126,6 +126,10 @@ body,
 .k-tip:not(.k-tip--on)[data-side='top'] {
   transform: translateY(3px);
 }
+// `v-tip.lines` (src/lib/tip.ts): a list keeps one item per line; long items still wrap.
+.k-tip--lines {
+  white-space: pre-line;
+}
 
 // Resting state stays laid out (hidden, not display:none) so the bubble can be
 // measured before it is positioned.

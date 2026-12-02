@@ -8,7 +8,7 @@ import { FsController } from "./http/fs.controller";
 import { UsageController } from "./http/usage.controller";
 import { SkillsController } from "./http/skills.controller";
 import { SkillImportController } from "./http/skill-import.controller";
-import { McpController } from "./http/mcp.controller";
+import { McpController, McpSummaryController } from "./http/mcp.controller";
 import { McpService } from "./mcp/mcp.service";
 import { ManagementController } from "./http/management.controller";
 import { CukController } from "./http/cuk.controller";
@@ -84,7 +84,7 @@ import { TestingService } from "./testing/testing.service";
 import { TestRunRecorder } from "./testing/test-run-recorder";
 
 @Module({
-  controllers: [AuthController, ProjectsController, SessionsController, FsController, UsageController, CloudController, SkillsController, SkillImportController, McpController, ManagementController, ManagementMcpController, CukController, ModelsController, JiraController, LinearController, PlaneController, SlackController, AccountController, DocsController, NativeController, BrowserMcpController, MachineController, MinionController, TesterController, VoiceController, DeviceController, SchedulesController, AnalyticsController, GitController, NailGameController, PrLoopController, RemoteController, TestingController],
+  controllers: [AuthController, ProjectsController, SessionsController, FsController, UsageController, CloudController, SkillsController, SkillImportController, McpController, McpSummaryController, ManagementController, ManagementMcpController, CukController, ModelsController, JiraController, LinearController, PlaneController, SlackController, AccountController, DocsController, NativeController, BrowserMcpController, MachineController, MinionController, TesterController, VoiceController, DeviceController, SchedulesController, AnalyticsController, GitController, NailGameController, PrLoopController, RemoteController, TestingController],
   providers: [
     RegistryService, WorktreeService, SupervisorService, PreviewService, EnvFileService, EventsGateway, McpService,
     UsageService,

@@ -1293,6 +1293,8 @@ export const en: MessageSchema = {
     header: {
       count: '{n} task | {n} tasks',
       newTask: 'New task',
+      loaded: '{n} of {total} loaded',
+      loadMore: 'Load more',
     },
     viewSwitch: {
       tasks: 'Tasks',
@@ -1336,6 +1338,7 @@ export const en: MessageSchema = {
     loadHint: {
       reading: 'Reading the board…',
       error: 'Cloud unavailable: {error}',
+      noWorkspace: 'Pick a workspace in the sidebar',
     },
     localOnly: {
       hint: 'Project “{name}” lives only on this machine, so it has no cloud tasks — publish it below.',
@@ -1430,6 +1433,7 @@ export const en: MessageSchema = {
       cannotReassignActive: 'An active task can’t be reassigned',
       cannotDeleteActive: 'An active task can’t be deleted',
       forceStopForbidden: 'Only its assignee or the project owner can mark a task stopped',
+      cardGone: 'This card is gone, or you have no access to it',
     },
     action: {
       cancel: 'Cancel',
@@ -3720,6 +3724,16 @@ export const en: MessageSchema = {
       unbound: ' · not linked',
       orphan: ' · outside the cloud',
       minion: ' · Minion active on this machine',
+      // The MCP mark (docs/specs/2026-12-02-sidebar-mcp-mark.md): its tooltip, one item per line.
+      mcpCount: 'MCP servers: {count}',
+      mcpUnset: 'not set: {vars}',
+      mcpNone: 'No MCP servers connected.',
+      mcpHowTo: 'To add one: AI team → MCP servers → «Add server», from the catalog of popular ones (Playwright, GitHub, Context7…) or your own.',
+      mcpCommit: 'It goes to .mcp.json at the repository root; new sessions get it once it is committed to the base branch.',
+      mcpHidden: 'Only in a subfolder, sessions do not see it: {names}',
+      mcpErrors: 'Cannot be read: {files}',
+      mcpLabel: ' · MCP: {names}',
+      mcpLabelNone: ' · no MCP servers',
     },
     attention: {
       input: 'awaiting an answer: {count}',
@@ -3859,7 +3873,7 @@ export const en: MessageSchema = {
         kbd: 'KKbd · ⌘ and ⏎ carry far less ink than a letter of the same em, so the chip is sized off the ICON scale (--k-icon-sm), never off --k-fs-*, and is never dimmed with opacity. tone="on-accent" inherits the control colour for a chip riding inside a filled button; tone="muted" is the standalone hint. aria-hidden: the keybinding belongs in the control label, not in this span.',
         fields: 'branch={branch} · select(rows)={branchSel} · select(pairs)={wsSel} · select(search)={modelSel} · date={date} — the list shows the name on the right while the model holds the id: a name filter breaks the moment a second workspace with the same name appears. The date lives in the model as YYYY-MM-DD and shows itself as dd.mm.yyyy — either can be typed by hand.',
         lastAction: 'last action: {action}',
-        rail: 'To the right of a project — a «does this need me» mark, by priority: a pulsing orange pill with a number — an agent awaits an answer; a green pill with a number — agents are running; a red dot — an error or conflict (on a pill\'s corner when a pill is the mark); an orange ring — a new result nobody has opened yet; nothing — nothing going on. A workspace row shows the same over all its projects, the tooltip gives the full breakdown. The account tile sits at the foot of the rail (click to sign out). With no GitHub picture — initials.',
+        rail: 'To the right of a project — a «does this need me» mark, by priority: a pulsing orange pill with a number — an agent awaits an answer; a green pill with a number — agents are running; a red dot — an error or conflict (on a pill\'s corner when a pill is the mark); an orange ring — a new result nobody has opened yet; nothing — nothing going on. A workspace row shows the same over all its projects, the tooltip gives the full breakdown. Before the name — the MCP plug: bright — servers connected, yellow — a server lacks a variable or a file does not parse, grey — no servers; hover it for the list or the advice. The account tile sits at the foot of the rail (click to sign out). With no GitHub picture — initials.',
         wsTree: 'Three click zones in a workspace row: the chevron only collapses (does not touch scope), «+» (shown on hover) creates a project inside, the rest of the row switches scope. Projects inside — indented and draggable: drag onto another workspace and it gets outlined with the accent. last action: {action}',
         table: 'selected: {selected} · action: {action}',
         navRow: 'rail row: label + counter — and the same row with a second line of text (the Management section rail)',
@@ -4685,6 +4699,8 @@ export const en: MessageSchema = {
         taskHeadFailed: 'The scheduled task «{name}» did not run ({when}):',
         taskHeadReminder: 'The reminder «{name}» ({when}):',
         reactFailed: 'The task is created, but «Taken into work» was not saved on the run: {error}',
+        taskFinding: 'Finding «{title}»',
+        fileFailed: 'The finding «{title}» was not marked filed on the card: {error}',
         toastReminder: 'Reminder: {text}',
         toastRun: '«{name}»: {text}',
         toastFailed: '«{name}» did not run: {text}',

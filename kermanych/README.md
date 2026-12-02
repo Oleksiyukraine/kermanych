@@ -402,6 +402,16 @@ the browser's local storage; finished agents from before this feature shipped co
 The desktop app's Dock icon counts the same agents, except the running ones (see
 [Desktop app](#desktop-app-macos)).
 
+**The plug before a project's name lists its MCP servers.** It sits right of the «Посіпака»
+icon, on every project bound on this machine. Hover it to see the servers the project's sessions
+get (the MCP files at the checkout's git root, see [MCP servers](#mcp-servers-ші-команда--mcp-сервери)),
+with the agents that see each and any variable set nowhere. It is bright when servers are
+connected, yellow when a server lacks a variable or an MCP file does not parse, and grey when
+there is none; the grey plug's tooltip says how to add one («ШІ-команда» → «MCP-сервери» →
+«Додати сервер»). Servers found only in a bound subfolder are named but not counted, because
+no session starts there. The list is re-read every minute while the window is visible and at
+once after a change in «MCP-сервери». (Spec: `docs/specs/2026-12-02-sidebar-mcp-mark.md`.)
+
 **The collapsed sidebar shows workspaces only.** Collapse it with « at the bottom and
 the tree shrinks to one mark per workspace; its projects stay hidden until you click that
 workspace's mark, which scopes to the workspace and opens its project icons beneath it.
@@ -2030,9 +2040,18 @@ developer's machine. The direction is always task → session.
    the unchanged status every 45 s (`TASK_STATUS_KEEPALIVE_MS`), so the card's
    `updated_at` stays fresh. Realtime and the board's list carry a card without its QA
    checklist and «Документація» report; the card dialog and «Агенти» read those for the card
-   they show. Once a minute while the window is visible, and when it returns after a long
-   hide, the board asks only for `id, updated_at` and re-reads the cards that changed. The
-   full list is read once, at sign-in. (Spec: `docs/specs/2026-11-03-board-egress-and-lag.md`.)
+   they show. «Дошка» reads the **selected workspace** only (a selected project means its
+   workspace) and only its **100 newest cards**, hidden and Jira / Linear / Plane shadow cards
+   included, so the columns may show fewer. While older cards remain, the heading says
+   «Завантажено N з M» and «Завантажити ще» adds the next 100. With no workspace selected nothing
+   is read and the columns say «Виберіть воркспейс у сайдбарі». «Агенти → Задачі», a session's
+   card, the Jira / Linear / Plane views and ЦУК see the same cards, so a card older than what
+   is loaded is absent there too. Realtime and the reconcile follow the selected workspace: a
+   new card appears at once; once a minute while the window is visible, and when it returns
+   after a long hide, the board asks for `id, updated_at` of the cards it holds and of the ones
+   created since, and re-reads those that changed. (Specs:
+   `docs/specs/2026-11-03-board-egress-and-lag.md`,
+   `docs/specs/2026-12-02-board-window-and-slip-task-context.md`.)
    `in_review` is the pull-request outcome: «Завершити» → «Створити ПР» has the
    agent commit, bring the latest `origin/<base>` in, push and open the PR, and when that
    turn ends the card lands in the
@@ -2206,6 +2225,9 @@ problems in its reply.
     connected Plane project or this machine has no token for its address and Plane workspace.
   A tracker's «not connected» reason is shown only while the other tracker has nothing
   connected either.
+- **A filed card opens from its finding.** «на дошці: <назва картки>» opens «Дошка» on that
+  card: the board switches to the card's project when it shows another scope and reads the card
+  by id when it is older than what is loaded.
 - **Відхилити** marks a finding dismissed. This cannot be undone, and the agent sees it in
   `list_findings`.
 - **Routes.** `GET /api/sessions/:id/findings`;
@@ -2615,7 +2637,9 @@ checkout, because that is where every session's harness starts.
   (`subdir` removes the server from the bound subfolder's MCP files), `POST …/:name/copy`,
   `POST …/:name/move-to-root` (writes answer `{ view }`, or `{ conflict: { current, next } }` when
   a codex table differs; send again with `replaceCodex: true`), and
-  `POST …/:name/check?location=root|subdir`.
+  `POST …/:name/check?location=root|subdir`. `GET /api/mcp/summary` answers the sidebar's MCP
+  mark for every bound project at once (`{ [projectId]: { servers, hidden, errors } }`), from the
+  files alone, without git.
 
 ### Project documentation
 
@@ -2989,7 +3013,7 @@ else sees them and nothing is written to the cloud apart from a run's hidden boa
   reminders (with «Готово» and «Відкласти» 10 хв / 1 год), finished runs and runs that were
   skipped or failed, with the reason. Clicking a slip opens its details over the console, the way
   a «Розклад» row opens its task: the kind, the project, the status, when it fired and for which
-  time, and the text — the reminder, the run's answer or why it did not run. A project run's
+  time, and the text — the reminder, the run's whole answer or why it did not run. A project run's
   findings follow the text under «Знахідки · N», the same list as the session's «Знахідки» tab,
   each with «Створити задачу →» and «Відхилити»; while some are still open, the slip in the feed
   shows «⚑ N знахідок». Under it are two buttons. «Видалити сповіщення» removes the slip for good
@@ -2997,7 +3021,10 @@ else sees them and nothing is written to the cloud apart from a run's hidden boa
   findings stay in the session.
   «Створити задачу» closes ЦТ and opens «Нова задача» on «Агенти» in the slip's project (or the
   selected one; with neither the button is off), its description the text under a line saying
-  which task and when; a card made from a finished run marks that run «Взято в роботу». A
+  which task and when, then each of the run's still open findings as its own card would describe
+  it; once the card exists, those findings are marked filed on it and a card made from a
+  finished run marks that run «Взято в роботу». Slips written before a project run kept its
+  whole answer show only its first line. A
   finished agent run takes your reaction in its slip and in the task's run history: «Взято в
   роботу» (the next runs may build on it) or «Не цікаво» (they drop it); press it again to take
   it back. «Розклад» lists the tasks with their next firing and a pause

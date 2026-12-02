@@ -226,6 +226,7 @@ import KSkeleton from 'components/kit/KSkeleton.vue';
 import KHarnessMark from 'components/kit/KHarnessMark.vue';
 import McpServerEditor from './McpServerEditor.vue';
 import McpCodexConflict from './McpCodexConflict.vue';
+import { useMcpSummary } from 'stores/mcp-summary';
 
 const props = defineProps<{ projectId: string; bound: boolean }>();
 const { t } = useI18n();
@@ -409,6 +410,13 @@ watch(
   },
   { immediate: true },
 );
+
+// The sidebar's MCP mark (docs/specs/2026-12-02-sidebar-mcp-mark.md) follows every fresh read and
+// write here, rather than the next minute's summary.
+const mcpSummary = useMcpSummary();
+watch(view, (v) => {
+  if (v) mcpSummary.apply(props.projectId, v);
+});
 </script>
 
 <style scoped lang="scss">

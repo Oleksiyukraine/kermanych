@@ -543,7 +543,7 @@ describe.skipIf(!URL || !ANON || !SERVICE)("supabase RLS and triggers", () => {
 
   // «Приховати з дошки», through the TYPED surface rather than raw PostgREST: the whole
   // point of the flag is that BoardPage sees `hidden === true` on a card it read with
-  // listTasks/getTask, and that only holds if the column is in TASK_COLUMNS and survives
+  // listTaskPage/getTask, and that only holds if the column is in TASK_COLUMNS and survives
   // toTask. A raw `select("hidden")` would pass even with the mapper broken.
   it("defaults hidden to false, accepts true at creation, and patches back to visible", async () => {
     const def = await createTask(owner.client, {
