@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type { RpcEvent, TranscriptEntry } from "@kermanych/core";
 import type { WorktreeService } from "../src/worktree/worktree.service";
-import type { AiScopeSet, Materialized } from "../src/skills/skills.service";
+import { HandedSkills, type AiScopeSet, type Materialized } from "../src/skills/skills.service";
 import type { SkillsService } from "../src/skills/skills.service";
 
 // The subset of RpcSession options this file asserts on, plus the supervisor's own event
@@ -11,6 +11,8 @@ import type { SkillsService } from "../src/skills/skills.service";
 type SpawnOpts = { cwd: string; tools?: string[]; configPaths?: string[] };
 const started: SpawnOpts[] = [];
 let emit: (e: RpcEvent) => void = () => {};
+// Cleared to make the live child read as exited, so the next wake resumes it.
+let alive = true;
 vi.mock("../src/rpc/rpc-session", () => {
   class FakeRpc {
     constructor(opts: SpawnOpts) {
@@ -22,7 +24,7 @@ vi.mock("../src/rpc/rpc-session", () => {
     onExit() {}
     async start() {}
     isAlive() {
-      return true;
+      return alive;
     }
     async getState() {
       return {};
@@ -51,14 +53,15 @@ function skillsStub(materialize: (scope: AiScopeSet, cwd: string) => Promise<Mat
   return { materialize, materializeTriggers: async () => ({}), operatorTriggers: async () => [] } as unknown as SkillsService;
 }
 
-function make(skills: SkillsService, resources?: MachineResourcesService) {
+function make(skills: SkillsService, resources?: MachineResourcesService, handed?: HandedSkills) {
   const registry = new RegistryService(":memory:");
   const worktree = {
     isGitRepo: vi.fn().mockResolvedValue(true),
     currentBranch: vi.fn().mockResolvedValue("main"),
     hasUncommitted: vi.fn().mockResolvedValue(false),
   } as unknown as WorktreeService;
-  const sup = new SupervisorService(registry, worktree, offlineAuth(), skills, undefined as never, undefined, undefined, resources);
+  const sup = new SupervisorService(registry, worktree, offlineAuth(), skills, undefined as never, undefined, undefined, resources,
+    undefined, undefined, undefined, undefined, undefined, handed);
   const project = registry.upsertProject({ id: "p1", name: "g", localRepoPath: "/tmp/proj" });
   return { sup, registry, project };
 }
@@ -66,6 +69,7 @@ function make(skills: SkillsService, resources?: MachineResourcesService) {
 beforeEach(() => {
   started.length = 0;
   emit = () => {};
+  alive = true;
   // Fixes skillsRoot() so the materialised path a badge points at is an exact string.
   process.env.KERMANYCH_SKILLS_HOME = "/tmp/kmq-skills-home";
 });
@@ -246,5 +250,37 @@ describe("the materialised view labels the session's skill rows", () => {
       ["c1", "бібліотека", undefined],
       ["c2", "репо", "/tmp/proj/.claude/skills/probe-beta/SKILL.md"],
     ]);
+  });
+});
+
+// docs/specs/2026-11-07-skill-improvement-review.md, decision 3: a resume reloads the session's own
+// transcript, which still shows the texts the agent read, so improve_skill must compare against
+// those and not against the library the resume materialised.
+describe("what a resume hands the agent", () => {
+  it("keeps the texts the session already held and adds only skills it never held", async () => {
+    let library = new Map([["deploy", "old deploy"]]);
+    const handed = new HandedSkills();
+    const { sup, registry, project } = make(
+      skillsStub(async () => ({ configPath: "/tmp/p1.config.yml", view: [], handed: library })),
+      undefined,
+      handed,
+    );
+    const chat = registry.createSession({
+      projectId: project.id, name: "дослідження 1", task: "q", worktreePath: "", branch: "",
+      worktree: false, kind: "chat", runtime: "omp", status: "done", ompSessionFile: "/tmp/chat.jsonl",
+    });
+
+    // Nothing is known of the session (an api restart): the resume takes what it materialised.
+    await sup.resume(chat.id);
+    expect(handed.get(chat.id, "deploy")?.body).toBe("old deploy");
+
+    // The skill changes elsewhere while the child sleeps; the next wake reloads the same transcript.
+    library = new Map([["deploy", "new deploy"], ["review", "review text"]]);
+    alive = false;
+    await sup.resume(chat.id);
+
+    expect(started).toHaveLength(2);
+    expect(handed.get(chat.id, "deploy")?.body).toBe("old deploy");
+    expect(handed.get(chat.id, "review")?.body).toBe("review text");
   });
 });

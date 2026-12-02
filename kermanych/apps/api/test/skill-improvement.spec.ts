@@ -41,7 +41,7 @@ const P: AiOwner = { scope: "project", id: "p1" };
 const W: AiOwner = { scope: "workspace", id: "w1" };
 
 type Applied = { sessionId: string; summary: string; createdAt: string };
-function make(opts: { rows?: AiSkill[]; kind?: Session["kind"]; native?: boolean; worktreePath?: string; signedIn?: boolean; count?: number; handed?: Record<string, string>; applied?: Applied[] } = {}) {
+function make(opts: { rows?: AiSkill[]; kind?: Session["kind"]; native?: boolean; worktreePath?: string; signedIn?: boolean; count?: number; handed?: Record<string, string>; resumed?: Record<string, string>; applied?: Applied[] } = {}) {
   const registry = new RegistryService(":memory:");
   registry.upsertProject({ id: "p1", name: "p", localRepoPath: "", workspaceId: "w1" });
   const s = registry.createSession({
@@ -80,6 +80,8 @@ function make(opts: { rows?: AiSkill[]; kind?: Session["kind"]; native?: boolean
   // What the session's launch materialised; none = an api that never launched it (a restart).
   const handed = new HandedSkills();
   if (opts.handed) handed.launched(s.id, new Map(Object.entries(opts.handed)));
+  // What a later resume onto the same transcript materialised.
+  if (opts.resumed) handed.resumed(s.id, new Map(Object.entries(opts.resumed)));
   const service = new SkillImprovementService(registry, skills, auth, cloud as unknown as SkillImprovementCloud, handed);
   const improve = (args: Record<string, unknown>) => service.improve(s.id, args);
   return { registry, session: s, store, records, cloud, readSkills, improve };
@@ -259,6 +261,21 @@ describe("improve_skill", () => {
 
     const restarted = make({ rows: [row(P, "deploy"), row(U, "deploy", "# Deploy\n\nRun the build.\nMoved.\n")] });
     expect((await restarted.improve(edit("deploy"))).ok).toBe(true);
+  });
+
+  // The resumed child reloads its own transcript, which still shows the text it read at launch.
+  it("refuses once after a resume when the skill changed since the launch", async () => {
+    const now = "# Deploy\n\nRun the build.\nThen ship it.\nCheck the remote first.\n";
+    const t = make({ rows: [row(P, "deploy"), row(U, "deploy", now)], handed: { deploy: BODY }, resumed: { deploy: now } });
+    const first = await t.improve(edit("deploy"));
+    expect(first.ok).toBe(false);
+    expect(first.text).toContain(`--- current text of deploy ---\n${now}`);
+    expect((await t.improve(edit("deploy"))).ok).toBe(true);
+  });
+
+  it("does not refuse after a resume when the skill is unchanged", async () => {
+    const t = make({ rows: [row(P, "deploy")], handed: { deploy: BODY }, resumed: { deploy: BODY } });
+    expect((await t.improve(edit("deploy"))).ok).toBe(true);
   });
 });
 
