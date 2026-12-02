@@ -1,4 +1,5 @@
-import type { RpcExtensionUIRequest, RpcExtensionUIResponse, TranscriptEntry } from "./types";
+import { decisionDefaults, isQuestionnaire } from "./decision-questionnaire";
+import type { DecisionAnswer, RpcExtensionUIRequest, RpcExtensionUIResponse, TranscriptEntry } from "./types";
 
 // The bridge between GPT-Live and the session's agent (docs/specs/2026-11-02-voice-conversation.md,
 // decisions 5–8 and 10). Pure: the ui's voice store feeds it GPT-Live's events and the session's
@@ -65,8 +66,16 @@ export type VoiceAction =
 
 const ASKS: Record<string, true> = { select: true, confirm: true, input: true, editor: true };
 
-export function delegationAction(utterance: string, pending: RpcExtensionUIRequest | undefined): VoiceAction {
+// `draft`: the questionnaire as it stands on screen («Анкета рішень», decision 9), when the
+// pending request is one; a send phrase answers with it, anything else goes to the agent as a
+// message, which replaces the form.
+export function delegationAction(utterance: string, pending: RpcExtensionUIRequest | undefined, draft?: readonly DecisionAnswer[]): VoiceAction {
   if (!utterance.trim()) return { kind: "askAgain", commentary: "Nothing was heard for this request. Ask the operator to repeat it." };
+  if (isQuestionnaire(pending)) {
+    if (!isSendPhrase(utterance)) return { kind: "send", text: utterance.trim() };
+    const decisions = draft?.length === pending.questions.length ? [...draft] : decisionDefaults(pending.questions);
+    return { kind: "answer", response: { type: "extension_ui_response", id: pending.id, decisions } };
+  }
   if (!pending || !ASKS[pending.method]) return { kind: "send", text: utterance.trim() };
   const answer = parseUiAnswer(pending, utterance);
   if (answer) return { kind: "answer", response: answer };
@@ -87,6 +96,16 @@ function normalize(s: string): string {
     .replace(/[^\p{L}\p{N}' ]+/gu, " ")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+// «Надсилай» and its kin send a questionnaire as it stands (decision 9). Only a phrase made of
+// nothing but these words counts: «надішли агентові, що міграція не потрібна» is a message.
+const SEND_WORDS = /^(надсилай|надсилайте|надішли|надішліть|відправ|відправляй|відправте|приймаю|приймаємо|прийми|прийняти|погоджуюсь|погоджуюся|send|submit|accept)$/u;
+const SEND_FILLERS = /^(так|все|усе|всі|усі|анкету|анкета|форму|рекомендації|рекомендацію|будь|ласка|ок|окей|добре|давай|please|it|all|the|form|yes|ok|okay)$/u;
+
+function isSendPhrase(utterance: string): boolean {
+  const words = normalize(utterance).split(" ").filter(Boolean);
+  return words.some((w) => SEND_WORDS.test(w)) && words.every((w) => SEND_WORDS.test(w) || SEND_FILLERS.test(w));
 }
 
 // A refusal is matched first and taken out of the phrase, so «не роби» is a no rather than a no
@@ -159,6 +178,14 @@ export function parseUiAnswer(req: RpcExtensionUIRequest, utterance: string): Rp
 
 /** The decision block as GPT-Live should say it. */
 export function describeUiRequest(req: RpcExtensionUIRequest): string {
+  if (isQuestionnaire(req)) {
+    const parts = [`The agent asks the operator ${req.questions.length} questions in one form and waits for the answers. Each has the agent's recommendation already selected on screen.`];
+    for (const [i, q] of req.questions.entries()) parts.push(`${i + 1}) ${q.header}: ${q.question} Recommended: ${q.options[q.recommended]!.label}.`);
+    parts.push(
+      "Read each question with its recommendation. Then tell the operator: saying «надсилай» sends the form as it stands on screen; anything else they say goes to the agent as a message instead of the form.",
+    );
+    return parts.join("\n");
+  }
   const parts = ["The agent asks the operator a question and waits for the answer."];
   if (req.title) parts.push(`Question: ${req.title}`);
   if (req.message) parts.push(req.message);

@@ -65,6 +65,7 @@ import type {
   PrLoopState,
   NativeSettings,
   PrCheck,
+  RepoChanges,
   QaRunScope,
   TesterSettings,
   SynergyStepsView,
@@ -77,6 +78,9 @@ import type {
   GitInspect,
   GithubRepo,
   GitCloneState,
+  TestRun,
+  TestRunRefusal,
+  TestStep,
 } from '@kermanych/core';
 import { LineSplitter } from '@kermanych/core';
 import type {
@@ -166,16 +170,32 @@ export type MessageMode = 'prompt' | 'follow_up' | 'steer';
 // `code`+`params` let the UI re-render it in the active locale. `message` is the localized
 // line (falling back to `serverMessage` for an unknown code), so every existing `e.message`
 // call site shows localized prose with no change; `code`/`serverMessage` stay available.
+// `body` is the parsed error body, for a route that answers more than a message (a test run's
+// `refusal`).
 export class ApiError extends Error {
   readonly code: ApiErrorCode | undefined;
   readonly params: ApiErrorParams | undefined;
   readonly serverMessage: string;
-  constructor(message: string, serverMessage: string, code?: ApiErrorCode, params?: ApiErrorParams) {
+  readonly body: Record<string, unknown> | undefined;
+  constructor(message: string, serverMessage: string, code?: ApiErrorCode, params?: ApiErrorParams, body?: Record<string, unknown>) {
     super(message);
     this.name = 'ApiError';
     this.serverMessage = serverMessage;
     this.code = code;
     this.params = params;
+    this.body = body;
+  }
+}
+
+// `POST /testing/runs` refused the run (400 `{ message, refusal }`): `refusal` is core's
+// `TestRunRefusal`, which the page words in the active locale; `message` is the server's line.
+export class TestRunRefusedError extends ApiError {
+  constructor(
+    e: ApiError,
+    readonly refusal: TestRunRefusal,
+  ) {
+    super(e.message, e.serverMessage, e.code, e.params, e.body);
+    this.name = 'TestRunRefusedError';
   }
 }
 
@@ -191,6 +211,7 @@ async function toError(r: Response, used: string | undefined): Promise<Error> {
   let serverMessage = r.statusText || `HTTP ${r.status}`;
   let code: ApiErrorCode | undefined;
   let params: ApiErrorParams | undefined;
+  let parsed: Record<string, unknown> | undefined;
   if (text) {
     try {
       const body = JSON.parse(text) as {
@@ -203,11 +224,12 @@ async function toError(r: Response, used: string | undefined): Promise<Error> {
       serverMessage = m || body.error || serverMessage;
       code = body.code;
       params = body.params;
+      if (typeof body === 'object' && body !== null) parsed = body as Record<string, unknown>;
     } catch {
       serverMessage = text;
     }
   }
-  return new ApiError(localizeError(globalTr, code, params, serverMessage), serverMessage, code, params);
+  return new ApiError(localizeError(globalTr, code, params, serverMessage), serverMessage, code, params, parsed);
 }
 
 async function post<T>(path: string, body: unknown): Promise<T> {
@@ -249,6 +271,9 @@ async function get<T>(path: string): Promise<T> {
 async function getBlob(path: string): Promise<Blob> {
   return await (await send('GET', path)).blob();
 }
+
+// `&repo=` for a linked repository of a cross-repo session; nothing for the session's own.
+const repoQuery = (repo: string | undefined): string => (repo ? `&repo=${encodeURIComponent(repo)}` : '');
 
 async function put<T>(path: string, body: unknown): Promise<T> {
   return (await (await send('PUT', path, { json: body })).json()) as T;
@@ -435,6 +460,12 @@ export type SlackAccountStatus =
   | { connected: false }
   | { connected: true; teamName: string; userName: string; clientId: string };
 export type ReleaseNoteSent = { channelName: string; ts: string };
+
+// ── «Тестування» (docs/specs/2026-12-02-testing-scenarios.md): a run's target as the operator
+// picks it (the api snapshots the session's name and branch into the run), and a machine-local
+// testing copy — a detached worktree of `origin/<branch>` a branch run works in (decision 7).
+export type TestRunStartTarget = { kind: 'branch'; branch: string } | { kind: 'session'; sessionId: string };
+export type TestingCopy = { id: string; branch: string; path: string; lastUsedAt: string; busy: boolean };
 
 export const api = {
   // LOCAL project rows. Creation and deletion live in the cloud (see stores/projects.ts);
@@ -811,12 +842,13 @@ export const api = {
 
   // Hand the PR's feedback to the agent now, by hand: the unreported CI failure, the trusted
   // comments, and the untrusted comments whose `keys` are listed. Resets the round counter.
-  prLoopSend: (id: string, keys?: string[]): Promise<{ sent: true }> =>
-    post<{ sent: true }>(`/sessions/${id}/pr-loop/send`, keys ? { keys } : {}),
+  // `repo`: a linked repository's PR of a cross-repo session (its project id); absent = own.
+  prLoopSend: (id: string, keys?: string[], repo?: string): Promise<{ sent: true }> =>
+    post<{ sent: true }>(`/sessions/${id}/pr-loop/send`, { ...(keys ? { keys } : {}), ...(repo ? { repo } : {}) }),
 
   // «Продовжити петлю»: resets the round counter and re-evaluates the session at once.
-  prLoopResume: (id: string): Promise<PrLoopState> =>
-    post<PrLoopState>(`/sessions/${id}/pr-loop/resume`, {}),
+  prLoopResume: (id: string, repo?: string): Promise<PrLoopState> =>
+    post<PrLoopState>(`/sessions/${id}/pr-loop/resume`, repo ? { repo } : {}),
 
   // The loop's mode and round limit for a project, on this machine only (decision 2).
   prLoopSettings: (projectId: string): Promise<PrLoopSettings> =>
@@ -917,6 +949,29 @@ export const api = {
 
   // «Видалити сповіщення»: the slip only; its run stays in the task's history.
   deleteScheduleSlip: (id: string): Promise<void> => del(`/schedules/slips/${encodeURIComponent(id)}`),
+
+  // «Тестування»: runs are started and stopped by this machine's api (it drives the agent and
+  // the testing copy); the cloud row answers at once and `test_run_update` follows every change.
+  // A refusal (the platform, no browser host, an unbound checkout, the session's state) throws
+  // `TestRunRefusedError` with core's `refusal` code.
+  testingStartRun: (input: { projectId: string; scenarioId: string; target: TestRunStartTarget }): Promise<TestRun> =>
+    post<TestRun>('/testing/runs', input).catch((e: unknown) => {
+      const refusal = e instanceof ApiError ? e.body?.refusal : undefined;
+      throw typeof refusal === 'string' ? new TestRunRefusedError(e as ApiError, refusal as TestRunRefusal) : e;
+    }),
+
+  testingStopRun: (id: string): Promise<{ ok: true }> =>
+    post<{ ok: true }>(`/testing/runs/${encodeURIComponent(id)}/stop`, {}),
+
+  // «Чернетка кроків»: a free-text description → steps (one tool-less model turn).
+  testingDraftSteps: (projectId: string, text: string): Promise<{ steps: TestStep[] }> =>
+    post<{ steps: TestStep[] }>('/testing/draft-steps', { projectId, text }),
+
+  testingCopies: (projectId: string): Promise<TestingCopy[]> =>
+    get<TestingCopy[]>(`/testing/projects/${encodeURIComponent(projectId)}/copies`),
+
+  // «Очистити»: the copy's preview, worktree and row; refused while a run uses it.
+  testingRemoveCopy: (id: string): Promise<void> => del(`/testing/copies/${encodeURIComponent(id)}`),
 
   // «Аналітика» (docs/specs/2026-11-07-developer-analytics.md): personal and machine-local
   // (decision 1), aggregated in the api from this machine's ledger (decision 9). `projectIds`
@@ -1127,10 +1182,14 @@ export const api = {
     conflicts: string[];
     files: { path: string; added: number; removed: number }[];
     docsGate: DocsGate;
+    // A cross-repo session's linked repositories (docs/specs/2026-12-02-cross-repo-cards.md,
+    // decision 9); the fields above stay the session's own repository.
+    repos?: RepoChanges[];
   }> => get(`/sessions/${id}/finish`),
 
-  fileDiff: (id: string, path: string): Promise<FileDiff> =>
-    get<FileDiff>(`/sessions/${id}/diff?path=${encodeURIComponent(path)}`),
+  // `repo`: a linked repository of a cross-repo session (its project id); absent = own.
+  fileDiff: (id: string, path: string, repo?: string): Promise<FileDiff> =>
+    get<FileDiff>(`/sessions/${id}/diff?path=${encodeURIComponent(path)}${repoQuery(repo)}`),
 
   sessionTree: (id: string, path: string): Promise<TreeEntry[]> =>
     get<TreeEntry[]>(`/sessions/${id}/tree${path ? `?path=${encodeURIComponent(path)}` : ''}`),
@@ -1139,8 +1198,8 @@ export const api = {
     get<FileContent>(`/sessions/${id}/file?path=${encodeURIComponent(path)}`),
 
   // Raw bytes for the viewer's preview mode — a PDF has no text body for sessionFile to carry.
-  sessionRaw: (id: string, path: string): Promise<Blob> =>
-    getBlob(`/sessions/${id}/raw?path=${encodeURIComponent(path)}`),
+  sessionRaw: (id: string, path: string, repo?: string): Promise<Blob> =>
+    getBlob(`/sessions/${id}/raw?path=${encodeURIComponent(path)}${repoQuery(repo)}`),
 
   projectTree: (id: string, path: string): Promise<TreeEntry[]> =>
     get<TreeEntry[]>(`/projects/${id}/tree${path ? `?path=${encodeURIComponent(path)}` : ''}`),

@@ -57,7 +57,7 @@ const node = () => `node ${JSON.stringify(script)}`;
 type Fixture = { config?: unknown; raw?: string; kind?: Session["kind"]; platform?: Platform; finished?: boolean; device?: FakeDeviceOptions };
 
 // One session in a fresh directory holding the given `.kermanych/preview.json`, behind a
-// registry seam (the service reads only these two lists), with a fake device.
+// registry seam (the service reads only these lists; no testing copies), with a fake device.
 function make(f: Fixture = {}): { svc: PreviewService; dir: string; fake: ReturnType<typeof fakeDevice> } {
   const dir = mkdtempSync(join(base, "repo-"));
   if (f.config !== undefined || f.raw !== undefined) {
@@ -67,6 +67,8 @@ function make(f: Fixture = {}): { svc: PreviewService; dir: string; fake: Return
   const stub = {
     listSessions: () => [{ id: "s1", projectId: "p1", kind: f.kind ?? "agent", worktree: true, worktreePath: f.finished ? "" : dir }],
     listProjects: () => [{ id: "p1", localRepoPath: "/nowhere", ...(f.platform ? { platform: f.platform } : {}) }],
+    listTestingCopies: () => [],
+    getTestingCopy: () => undefined,
   };
   const root = join(base, `previews-${dir.slice(-6)}`);
   const fake = fakeDevice({ appMarker: () => join(root, "s1", "app.up"), ...f.device });

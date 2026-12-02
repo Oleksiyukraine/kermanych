@@ -9,9 +9,11 @@ import { defineStore } from 'pinia';
 import { computed, ref, watch } from 'vue';
 import {
   PROGRESS_EVERY_MS,
+  decisionPayload,
   delegationAction,
   describeUiRequest,
   finalReply,
+  isQuestionnaire,
   progressNote,
   shouldHangUp,
   takeUtterance,
@@ -30,6 +32,7 @@ import { globalTr } from '../boot/i18n';
 import { errorText } from '../composables/useAsyncAction';
 import { useHeldTranscript } from '../composables/useHeldTranscript';
 import { useAuth } from './auth';
+import { useDecisionDrafts } from './decision-drafts';
 import { useOrchestrator } from './orchestrator';
 
 export type VoicePhase = 'idle' | VoiceBarState['phase'];
@@ -57,7 +60,9 @@ const BARGE_SPOKE_MS = 300;
 const BARGE_QUIET_MS = 800;
 const TICK_MS = 150;
 
-const ASKS: Record<string, true> = { select: true, confirm: true, input: true, editor: true };
+// The agent's pending requests said aloud; a questionnaire is read question by question
+// (docs/specs/2026-12-02-decision-questionnaire.md, decision 9).
+const ASKS: Record<string, true> = { select: true, confirm: true, input: true, editor: true, questionnaire: true };
 
 function agentBusy(s: Session | undefined): boolean {
   return !!s && (s.status === 'thinking' || s.status === 'tool' || s.status === 'queued');
@@ -66,6 +71,7 @@ function agentBusy(s: Session | undefined): boolean {
 export const useVoice = defineStore('voice', () => {
   const orchestrator = useOrchestrator();
   const auth = useAuth();
+  const decisionDrafts = useDecisionDrafts();
 
   const phase = ref<VoicePhase>('idle');
   const sessionId = ref<string | null>(null);
@@ -207,7 +213,10 @@ export const useVoice = defineStore('voice', () => {
     if (!s || !live()) return;
     const { text, rest } = takeUtterance(heard, offsetMs);
     heard = rest;
-    const action = delegationAction(text, s.pendingUiRequest);
+    // «Надсилай» sends a questionnaire as it stands on screen (decision 9).
+    const req = s.pendingUiRequest;
+    const draft = isQuestionnaire(req) ? decisionPayload(decisionDrafts.answers(req)) : undefined;
+    const action = delegationAction(text, req, draft);
     try {
       if (action.kind === 'askAgain') commentary(delegationId, action.commentary);
       else if (action.kind === 'answer') {

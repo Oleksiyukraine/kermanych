@@ -1,7 +1,8 @@
 <template>
   <div class="qa-run">
-    <!-- A tester of this session runs: the control leads to it instead of starting a second. -->
-    <KBtn v-if="state.kind === 'running'" variant="secondary" :title="t('tester.run.runningTip')" @click="emit('select', state.testerId)">
+    <!-- A tester of this session runs: the control leads to it instead of starting a second — a
+         scenario run's agent is hidden from «Агенти», so that one leads to its run on «Тестування». -->
+    <KBtn v-if="state.kind === 'running'" variant="secondary" :title="t('tester.run.runningTip')" @click="openRunning(state)">
       <KSpinner :size="10" />{{ t('tester.run.running') }}
     </KBtn>
     <template v-else>
@@ -37,13 +38,14 @@
 // the tester's session id — the new one after a launch, or the running one.
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
+import { useRouter } from 'vue-router';
 import { platformHasDevice, type PreviewConfigStatus, type QaRunScope, type Session } from '@kermanych/core';
 import { useOrchestrator } from 'stores/orchestrator';
 import { useBoard } from 'stores/board';
 import { useSessionBrowser } from 'stores/browser';
 import { useAsyncAction } from '../../composables/useAsyncAction';
 import { useTaskDetails } from '../../composables/useTaskDetails';
-import { qaRunState } from '../../lib/tester';
+import { qaRunState, testRunRoute, type QaRunState } from '../../lib/tester';
 import KBtn from 'components/kit/KBtn.vue';
 import KChipSelect from 'components/kit/KChipSelect.vue';
 import KSpinner from 'components/kit/KSpinner.vue';
@@ -55,6 +57,7 @@ const emit = defineEmits<{ select: [sessionId: string] }>();
 
 const { t } = useI18n();
 const store = useOrchestrator();
+const router = useRouter();
 const board = useBoard();
 const sessionBrowser = useSessionBrowser();
 
@@ -139,6 +142,11 @@ const launch = useAsyncAction(async (s: Session, chosen: QaRunScope) => {
 function onRun(): void {
   if (state.value.kind !== 'ready' || detailsPending.value || previewPending.value) return;
   void launch.run(props.session, runScope.value);
+}
+
+function openRunning(st: Extract<QaRunState, { kind: 'running' }>): void {
+  if (st.testRun) void router.push(testRunRoute(st.testRun));
+  else emit('select', st.testerId);
 }
 </script>
 

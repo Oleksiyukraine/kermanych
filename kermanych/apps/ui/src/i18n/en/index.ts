@@ -119,6 +119,7 @@ export const en: MessageSchema = {
       viewAgents: 'Agents',
       viewBoard: 'Board',
       viewSynergy: 'Synergy',
+      viewTesting: 'Testing',
       viewManagement: 'Management',
       viewAiTeam: 'AI team',
       viewAnalytics: 'Analytics',
@@ -249,6 +250,7 @@ export const en: MessageSchema = {
       summary: 'Summary',
       minion: 'Minion',
       tester: 'Tester',
+      'scenario-tester': 'Scenario tester',
       synergy: 'Synergy',
       'synergy-implement': 'Implement Synergy',
     },
@@ -494,6 +496,13 @@ export const en: MessageSchema = {
       typeLabel: 'Branch type',
       worktreeLabel: 'Isolate in a worktree',
       worktreeDesc: 'A separate folder, a separate checkout. The agent won’t touch your working state.',
+      // A cross-repo card (2026-12-02-cross-repo-cards spec, decisions 2–3).
+      linkedLabel: 'Linked repositories',
+      linkedDesc: 'The agent also works in the checked repositories: the same branch, a worktree in each, one PR per repository.',
+      linkedNotBound: 'not bound on this machine',
+      linkedUnlinked: 'no longer linked — uncheck it',
+      worktreeForced: 'A task with linked repositories always runs in a worktree.',
+      linkedManagedOnly: 'A task with linked repositories launches only in Kermanych mode.',
       hiddenLabel: 'Hide from the board',
       hiddenDesc: 'The task stays in Tasks and launches like any other — it just won’t take a column slot on the team board.',
       deepLabel: 'Deep analysis',
@@ -712,6 +721,7 @@ export const en: MessageSchema = {
       },
       mergedTitle: 'PR merged',
       mergedLead: '{pr} is merged on GitHub. Close the task? The session finishes as with “Finish”: the worktree goes, the branch stays, the card moves to “Done”.',
+      mergedLeadAll: 'Every PR of the task is merged on GitHub. Close the task? The session finishes as with “Finish”: the worktrees go, the branches stay, the card moves to “Done”.',
       leftoverDirty: 'The worktree has uncommitted changes.',
       leftoverUnpushed: 'The branch has commits that are not in the PR.',
       leftoverBranch: 'After closing they will remain only on the branch {branch}. To deliver them, press “Not now” and open a new PR.',
@@ -736,6 +746,8 @@ export const en: MessageSchema = {
       prTitle: 'Pull request',
       prHint: 'The agent commits the work, pushes the branch and opens a PR.',
       commitHint: 'The agent commits what is new and pushes it to the open PR.',
+      prHintRepos: 'The agent commits the work in every repository with changes, pushes the branches and opens one PR in each, linking them to each other.',
+      commitHintRepos: 'The agent commits what is new in every repository and pushes it to the open PRs; a repository with changes and no PR gets its own.',
       createPr: 'Create PR',
       commit: 'Commit',
       action: 'Finish',
@@ -1004,6 +1016,15 @@ export const en: MessageSchema = {
       saved: 'Tester settings saved',
       loadFailed: 'Could not read the tester settings: {error}',
       unsaved: 'There are unsaved changes. An account without a name or login is not saved.',
+    },
+  },
+  // «Тестування» (docs/specs/2026-12-02-testing-scenarios.md).
+  testing: {
+    errors: {
+      preview: 'The preview has no team cloud, so test scenarios and runs are available only in the app.',
+      cycle: 'Scenario «{title}» references itself through other scenarios. Remove one of the references.',
+      missing: 'A scenario a step references no longer exists. Remove that step.',
+      inUse: 'Other scenarios use this one: {titles}. Remove the references to it there first.',
     },
   },
   onboarding: {
@@ -1692,7 +1713,7 @@ export const en: MessageSchema = {
       },
       'project-git': {
         label: 'Git settings',
-        sub: 'base, PRs, commits, token',
+        sub: 'base, PRs, commits, linked projects, token',
         blurb: 'Where the agent branches from, the rules it follows when writing commits and PRs, and the token it uses for git.',
       },
       'project-files': {
@@ -1832,6 +1853,10 @@ export const en: MessageSchema = {
       tokenBindHint: 'Bind a local repository folder — the token is stored in its {env}.',
       tokenReveal: 'Show',
       tokenHide: 'Hide',
+      linked: 'Linked projects',
+      linkedNone: 'This workspace has no other projects to link this one to.',
+      linkedNote:
+        'Cards of this project can then also work in the linked projects’ repositories — they are checked in the task launcher. A link goes both ways and every workspace member sees it.',
     },
     docs: {
       folders: 'Documentation folders',
@@ -3371,6 +3396,12 @@ export const en: MessageSchema = {
       resume: 'Continue the loop',
       send: 'Pass to the agent',
     },
+    repos: {
+      label: 'Linked repositories’ PRs',
+      noPr: 'no PR',
+      details: '{stage} in {repo}: details',
+      tally: 'PRs merged: {merged} of {total}',
+    },
     notify: {
       title: 'PR feedback loop',
       open: 'Open',
@@ -3460,6 +3491,17 @@ export const en: MessageSchema = {
     },
     progress: {
       label: 'Working…',
+    },
+    // Decision questionnaire (KDecisionForm, spec 2026-12-02-decision-questionnaire).
+    decisionForm: {
+      head: 'DECISION QUESTIONNAIRE',
+      recommended: 'recommended',
+      own: 'Own answer',
+      field: 'Own answer / comment',
+      fieldAria: 'Own answer or comment on «{header}»',
+      send: 'Send',
+      sendHint: '⌘Enter / Ctrl+Enter — send',
+      ownEmpty: '«Own answer» is selected but the field is empty — write the answer',
     },
     panel: {
       sending: 'sending…',
@@ -3915,6 +3957,27 @@ export const en: MessageSchema = {
         optMerge: 'Merge into session.ts',
         optKeep: 'Leave as is, add a test',
       },
+      questionnaire: {
+        storageHeader: 'Storage',
+        storageQuestion: 'Where should questionnaire drafts live?',
+        storageMemory: 'In memory',
+        storageMemoryDesc: 'They live while the session waits for the answer; an app restart drops them.',
+        storageDisk: 'In SQLite',
+        storageDiskDesc:
+          'They survive a restart, but need a schema migration, cleanup of orphaned rows once a session ends, a separate delivery path for a late answer, and a test for each of these paths.',
+        scopeHeader: 'Scope',
+        scopeQuestion: 'What does this step cover?',
+        scopeUi: 'UI only',
+        scopeUiDesc: 'The form, the remote and voice; core and api stay as they are.',
+        scopeAll: 'UI and api',
+        scopeAllDesc: 'Together with the answer route and answer validation.',
+        testsHeader: 'Tests',
+        testsQuestion: 'Which level of tests to add?',
+        testsUnit: 'Unit',
+        testsUnitDesc: 'Pure form functions and the drafts store.',
+        testsE2e: 'End to end',
+        testsE2eDesc: 'A live agent in the preview asks and gets the answer.',
+      },
       column: {
         status: 'Status',
         name: 'Agent',
@@ -4310,6 +4373,7 @@ export const en: MessageSchema = {
       discussion: 'discussion',
       review: 'review',
       tester: 'Tester',
+      testing: 'Testing',
       minion: 'Minion',
       design: 'design',
       synergy: 'synergy',
@@ -4373,6 +4437,9 @@ export const en: MessageSchema = {
     minion_takeover_unsupported:
       'Only an open agent session with a branch can be handed to Minion — not a chat, discussion, review, Synergy or scheduled run.',
     minion_takeover_running: 'Minion is already running this session on its own.',
+    // Decision questionnaire (2026-12-02-decision-questionnaire spec).
+    questionnaire_closed: 'This questionnaire is already closed: the agent no longer waits for it.',
+    questionnaire_invalid: 'The questionnaire is not complete: pick an option or write your own answer in every question.',
     // An in-place agent works in the project checkout itself — the refusals name what blocks
     // it and the two ways out: clean the checkout, or keep the worktree isolation on.
     inplace_tree_dirty:
@@ -4381,6 +4448,11 @@ export const en: MessageSchema = {
       'An agent without a worktree is already running in this project — finish or delete it, or turn “Isolate in a worktree” back on.',
     inplace_detached_head:
       'The project repository is on a detached HEAD — check out a branch, or turn “Isolate in a worktree” back on.',
+    // A cross-repo card (2026-12-02-cross-repo-cards spec, decision 3).
+    linked_project_not_bound:
+      'The linked project “{project}” is not bound on this machine — bind its folder or uncheck it.',
+    linked_project_not_linked:
+      'The project “{project}” is no longer linked to the card’s project — uncheck it in the launcher.',
     voice_key_missing: 'No OpenAI key: Settings → App → “Voice”.',
     voice_key_invalid: 'OpenAI refused the key — check it in Settings → “Voice”.',
     voice_no_access: 'This OpenAI key has no access to {model}.',
@@ -4395,6 +4467,7 @@ export const en: MessageSchema = {
     nail_game_opponents_invalid: 'pick 1 to {max} different opponent models',
     nail_game_model_unknown: 'the model {model} is not available on this machine',
     nail_game_board_invalid: 'the game sent a malformed board',
+    testing_draft_unreadable: 'the model did not answer with a list of steps — try again or write the steps yourself',
     image: {
       unsupported: 'unsupported type: {mime} (need PNG/JPEG/GIF/WebP)',
       unknownMime: 'unknown',
@@ -4455,6 +4528,8 @@ export const en: MessageSchema = {
     minion_takeover_started: 'session handed to Minion: the agent makes the remaining decisions itself and opens a PR',
     base_fetch_failed: 'Could not update origin/{base} — the branch was created from {ref} as of the last successful fetch, so the base may not be the latest.',
     pr_behind_base: 'The PR is missing {count} commit from origin/{base}: the agent did not merge the base or did not push the merge. Press “Commit” in the “Finish the session” window. | The PR is missing {count} commits from origin/{base}: the agent did not merge the base or did not push the merge. Press “Commit” in the “Finish the session” window.',
+    base_fetch_failed_repo: 'Repository “{repo}”: could not update origin/{base} — the branch was created from {ref} as of the last successful fetch, so the base may not be the latest.',
+    pr_behind_base_repo: 'The PR in repository “{repo}” is missing {count} commit from origin/{base}: the agent did not merge the base or did not push the merge. Press “Commit” in the “Finish the session” window. | The PR in repository “{repo}” is missing {count} commits from origin/{base}: the agent did not merge the base or did not push the merge. Press “Commit” in the “Finish the session” window.',
     // The backend child died MID-SESSION — its launch succeeded long ago, so there is nobody to
     // throw to and this transcript row is the only account of it. The same fault at launch time
     // becomes a `runtime_*` error above instead.

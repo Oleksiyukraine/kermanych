@@ -122,12 +122,16 @@ export class StartupGcService implements OnModuleInit {
     }
   }
 
-  // Paths no sweep may delete: every row's worktree, and every bound checkout — a project can be
-  // bound to a linked worktree of another project's repository, and then lives inside that
-  // repository's worktrees folder. A candidate that is one of them, or contains one, stays.
+  // Paths no sweep may delete: every row's worktree (a cross-repo session's linked ones too),
+  // every «Тестування» testing copy (its tree sits in the worktrees folder on no session's branch,
+  // docs/specs/2026-12-02-testing-scenarios.md) and every bound checkout — a project can be bound
+  // to a linked worktree of another project's
+  // repository, and then lives inside that repository's worktrees folder. A candidate that is one
+  // of them, or contains one, stays.
   private async protectedPaths(): Promise<string[]> {
     const paths = [
-      ...this.registry.listSessions().map((s) => s.worktreePath),
+      ...this.registry.listSessions().flatMap((s) => [s.worktreePath, ...(s.extraRepos ?? []).map((r) => r.worktreePath)]),
+      ...this.registry.listTestingCopies().map((c) => c.worktreePath),
       ...this.registry.listProjects().map((p) => p.localRepoPath),
     ].filter(Boolean);
     return Promise.all(paths.map(canon));
@@ -158,12 +162,15 @@ export class StartupGcService implements OnModuleInit {
         seen.add(key);
         if (!(await this.worktrees.isGitRepo(repo))) continue;
         await this.worktrees.pruneWorktrees(repo);
-        // Every project bound to this checkout, and the trees their agents would have been given.
+        // Every project bound to this checkout, and the trees their agents would have been given —
+        // a cross-repo session's linked tree in this repository too
+        // (docs/specs/2026-12-02-cross-repo-cards.md).
         const projects = new Set<string>();
         for (const p of this.registry.listProjects()) if (p.localRepoPath && (await canon(p.localRepoPath)) === key) projects.add(p.id);
         const made = new Set<string>();
         for (const s of sessions) {
-          if (!projects.has(s.projectId) || !s.worktree || !s.branch) continue;
+          if (!s.worktree || !s.branch) continue;
+          if (!projects.has(s.projectId) && !s.extraRepos?.some((r) => projects.has(r.projectId))) continue;
           try {
             for (const folder of WORKTREE_FOLDERS) made.add(await canon(worktreeDir(repo, s.branch, folder)));
           } catch {
@@ -237,7 +244,7 @@ export class StartupGcService implements OnModuleInit {
     const made = new Set<string>();
     for (const s of this.registry.listSessions()) {
       if (!s.worktree || !s.branch) continue;
-      for (const base of bases.get(s.projectId) ?? []) {
+      for (const base of [s.projectId, ...(s.extraRepos ?? []).map((r) => r.projectId)].flatMap((id) => [...(bases.get(id) ?? [])])) {
         for (const folder of WORKTREE_FOLDERS) {
           try {
             made.add(resolve(worktreeDir(base, s.branch, folder)));

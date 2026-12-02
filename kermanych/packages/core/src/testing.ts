@@ -1,0 +1,616 @@
+// «Тестування» (docs/specs/2026-12-02-testing-scenarios.md): saved scenarios an agent runs in the
+// live app. This module is the shared contract between the cloud wrappers (the row shapes), the
+// api (expansion at a run's start, the run's MCP tools, the end of a run), the UI (the editor, the
+// results, the task text) and the model (the steps block and the appended contract).
+//
+// A scenario is a list of steps; a step is an action with its expected result, or a live
+// reference to another scenario of the same project (decision 4). A run expands the references at
+// its start into a plan — a tree whose groups are the referenced scenarios — and keeps that plan,
+// so the history keeps its meaning after a scenario is edited.
+
+import { platformHasDevice, type Platform } from "./platform";
+import { CREDENTIAL_TOOL, DEVICE_CREDENTIAL_TOOL } from "./tester";
+import type { FindingTarget } from "./findings";
+
+// ── names shared by the api, the UI and the model ───────────────────────────────────────────
+
+/** The MCP tool that records one step's verdict. */
+export const TEST_STEP_RESULT_TOOL = "report_step_result";
+/** The MCP tool that records a problem the agent noticed that is not one step's outcome. */
+export const TEST_PROBLEM_TOOL = "report_test_problem";
+/** The private storage bucket of run screenshots: `{projectId}/{runId}/{uuid}.png`. */
+export const TEST_RUN_IMAGE_BUCKET = "test-run-images";
+/** What the agent puts into the name of everything it creates (decision 8). */
+export const TEST_DATA_MARK = "[kermanych-test]";
+/** A testing copy unused this long is removed by housekeeping (decision 7). */
+export const TESTING_COPY_IDLE_DAYS = 7;
+
+// The table's checks, mirrored so the editor refuses before the database does.
+export const TEST_SCENARIO_TITLE_MAX = 120;
+export const TEST_SCENARIO_DESCRIPTION_MAX = 4000;
+export const TEST_STEP_TEXT_MAX = 1000;
+export const TEST_STEPS_MAX = 100;
+// The longest note a verdict or a problem keeps: a paragraph, not a log dump.
+export const TEST_NOTE_MAX = 4000;
+// A runaway agent stops here: report_test_problem refuses past it.
+export const TEST_PROBLEMS_MAX = 30;
+// The deepest chain of references a run expands.
+export const TEST_NESTING_MAX = 8;
+
+// ── scenarios ───────────────────────────────────────────────────────────────────────────────
+
+export type TestActionStep = { id: string; kind: "action"; text: string; expected: string };
+/** A live reference: at a run's start it becomes the referenced scenario's current steps. */
+export type TestRefStep = { id: string; kind: "scenario"; scenarioId: string };
+export type TestStep = TestActionStep | TestRefStep;
+
+export type TestScenario = {
+  id: string;
+  projectId: string;
+  title: string;
+  /** The operator's free text the steps were drafted from; kept for the next redraft. */
+  description: string;
+  steps: TestStep[];
+  /** «Після запуску»: run always, also after a failure (decision 8). */
+  cleanup: TestStep[];
+  createdBy: string;
+  updatedBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type TestScenarioInput = Pick<TestScenario, "title" | "description" | "steps" | "cleanup">;
+
+function isStr(v: unknown): v is string {
+  return typeof v === "string";
+}
+
+/** An untrusted value (a jsonb column, a request body) → its steps; malformed entries are dropped. */
+export function readTestSteps(v: unknown): TestStep[] {
+  if (!Array.isArray(v)) return [];
+  const out: TestStep[] = [];
+  for (const raw of v) {
+    if (typeof raw !== "object" || raw === null) continue;
+    const s = raw as Record<string, unknown>;
+    if (!isStr(s.id) || !s.id) continue;
+    if (s.kind === "action" && isStr(s.text)) out.push({ id: s.id, kind: "action", text: s.text, expected: isStr(s.expected) ? s.expected : "" });
+    else if (s.kind === "scenario" && isStr(s.scenarioId) && s.scenarioId) out.push({ id: s.id, kind: "scenario", scenarioId: s.scenarioId });
+  }
+  return out;
+}
+
+/** The scenarios a scenario references directly, unique, in order. */
+export function scenarioRefs(s: Pick<TestScenario, "steps" | "cleanup">): string[] {
+  return [...new Set([...s.steps, ...s.cleanup].filter((x): x is TestRefStep => x.kind === "scenario").map((x) => x.scenarioId))];
+}
+
+export type TestScenarioError =
+  | { kind: "title" }
+  | { kind: "title-long" }
+  | { kind: "description-long" }
+  | { kind: "no-steps" }
+  | { kind: "too-many-steps" }
+  | { kind: "step-empty"; stepId: string }
+  | { kind: "step-long"; stepId: string }
+  | { kind: "self-ref" }
+  | { kind: "cycle"; via: string };
+
+/**
+ * What is wrong with a scenario before it is saved, or null. `id` is the scenario's own id (absent
+ * for a new one); `all` the project's scenarios, for the cycle check the database repeats.
+ */
+export function testScenarioError(id: string | undefined, input: TestScenarioInput, all: readonly Pick<TestScenario, "id" | "steps" | "cleanup">[]): TestScenarioError | null {
+  if (!input.title.trim()) return { kind: "title" };
+  if (input.title.trim().length > TEST_SCENARIO_TITLE_MAX) return { kind: "title-long" };
+  if (input.description.length > TEST_SCENARIO_DESCRIPTION_MAX) return { kind: "description-long" };
+  if (input.steps.length === 0) return { kind: "no-steps" };
+  if (input.steps.length > TEST_STEPS_MAX || input.cleanup.length > TEST_STEPS_MAX) return { kind: "too-many-steps" };
+  for (const s of [...input.steps, ...input.cleanup]) {
+    if (s.kind !== "action") continue;
+    if (!s.text.trim()) return { kind: "step-empty", stepId: s.id };
+    if (s.text.length > TEST_STEP_TEXT_MAX || s.expected.length > TEST_STEP_TEXT_MAX) return { kind: "step-long", stepId: s.id };
+  }
+  if (!id) return null;
+  const refs = scenarioRefs(input);
+  if (refs.includes(id)) return { kind: "self-ref" };
+  const byId = new Map(all.map((s) => [s.id, s] as const));
+  for (const start of refs) {
+    const seen = new Set<string>();
+    const stack = [start];
+    while (stack.length) {
+      const cur = stack.pop()!;
+      if (cur === id) return { kind: "cycle", via: start };
+      if (seen.has(cur)) continue;
+      seen.add(cur);
+      const s = byId.get(cur);
+      if (s) stack.push(...scenarioRefs(s));
+    }
+  }
+  return null;
+}
+
+/** The scenarios that reference `id` directly — what blocks its deletion. */
+export function scenarioUsers<T extends Pick<TestScenario, "id" | "steps" | "cleanup">>(id: string, all: readonly T[]): T[] {
+  return all.filter((s) => s.id !== id && scenarioRefs(s).includes(id));
+}
+
+// ── runs ────────────────────────────────────────────────────────────────────────────────────
+
+/** What a run tests (decision 1): a testing copy of a branch, or an open agent session. */
+export type TestRunTarget =
+  | { kind: "branch"; branch: string; commit?: string }
+  | { kind: "session"; sessionId: string; sessionName: string; branch: string; commit?: string };
+
+export const TEST_RUN_STATUSES = ["queued", "preparing", "running", "passed", "failed", "stopped", "error"] as const;
+export type TestRunStatus = (typeof TEST_RUN_STATUSES)[number];
+export const TEST_RUN_ACTIVE: readonly TestRunStatus[] = ["queued", "preparing", "running"];
+
+export function isTestRunActive(status: TestRunStatus): boolean {
+  return TEST_RUN_ACTIVE.includes(status);
+}
+
+export const TEST_STEP_STATUSES = ["passed", "failed", "blocked", "skipped"] as const;
+export type TestStepStatus = (typeof TEST_STEP_STATUSES)[number];
+/** The statuses the agent may report; `skipped` is Kermanych's own, for steps a run never reached. */
+export const TEST_REPORTED_STATUSES = ["passed", "failed", "blocked"] as const;
+export type TestReportedStatus = (typeof TEST_REPORTED_STATUSES)[number];
+
+export function isTestReportedStatus(v: unknown): v is TestReportedStatus {
+  return typeof v === "string" && (TEST_REPORTED_STATUSES as readonly string[]).includes(v);
+}
+
+export type TestStepResult = {
+  status: TestStepStatus;
+  /** What was done and seen; for failed/blocked — why. Empty for a step Kermanych closed. */
+  note: string;
+  /** A storage path in TEST_RUN_IMAGE_BUCKET. */
+  screenshot?: string;
+  /** Kermanych blocked it because this group (a referenced scenario) did not pass. */
+  blockedBy?: string;
+  at: string;
+};
+
+/** One node of a run's plan: an action, or a referenced scenario's steps as a group. */
+export type TestRunNode =
+  | { kind: "action"; id: string; text: string; expected: string; result?: TestStepResult }
+  | { kind: "group"; id: string; scenarioId: string; title: string; children: TestRunNode[] };
+
+export type TestRunAction = Extract<TestRunNode, { kind: "action" }>;
+export type TestRunGroup = Extract<TestRunNode, { kind: "group" }>;
+
+/** The expanded steps of a run: the main section and «Після запуску». */
+export type TestRunPlan = { main: TestRunNode[]; cleanup: TestRunNode[] };
+
+/** A problem the agent recorded that is not one step's outcome (decision 6). */
+export type TestRunProblem = { id: string; title: string; details: string; screenshot?: string; at: string };
+
+export type TestRun = {
+  id: string;
+  projectId: string;
+  scenarioId: string;
+  /** The scenario's title at the run's start. */
+  scenarioTitle: string;
+  startedBy: string;
+  target: TestRunTarget;
+  status: TestRunStatus;
+  plan: TestRunPlan;
+  problems: TestRunProblem[];
+  /** The agent's closing paragraph. */
+  summary: string;
+  /** Why the run ended in `error` (or what it waits for while `queued`). */
+  error?: string;
+  /** The run's local agent session, on the machine that started it. */
+  sessionId?: string;
+  /** Where each problem went: keyed by a step id or a problem id (`runIssues`'s `ref`). */
+  filings: Record<string, FindingTarget>;
+  startedAt: string;
+  finishedAt?: string;
+};
+
+export class TestScenarioCycleError extends Error {
+  constructor(readonly scenarioId: string) {
+    super(`test scenario ${scenarioId} references itself through other scenarios`);
+    this.name = "TestScenarioCycleError";
+  }
+}
+
+export class TestScenarioMissingError extends Error {
+  constructor(readonly scenarioId: string) {
+    super(`test scenario ${scenarioId} is referenced but does not exist`);
+    this.name = "TestScenarioMissingError";
+  }
+}
+
+/**
+ * A scenario → the plan a run walks: references expanded into groups, any depth, action ids
+ * numbered `1`, `2`, … through the main section and then the cleanup, group ids `g1`, `g2`, ….
+ * Throws on a cycle, a reference too deep or a missing scenario.
+ */
+export function expandScenario(root: Pick<TestScenario, "id" | "steps" | "cleanup">, byId: ReadonlyMap<string, Pick<TestScenario, "id" | "title" | "steps" | "cleanup">>): TestRunPlan {
+  let actions = 0;
+  let groups = 0;
+  // A referenced scenario contributes its main steps and then its own cleanup, inside its group:
+  // «Залогінитись» has nothing to clean, «Створити товар» may remove its product.
+  const walk = (steps: readonly TestStep[], chain: readonly string[]): TestRunNode[] =>
+    steps.map((s): TestRunNode => {
+      if (s.kind === "action") return { kind: "action", id: String(++actions), text: s.text, expected: s.expected };
+      if (chain.includes(s.scenarioId)) throw new TestScenarioCycleError(s.scenarioId);
+      if (chain.length >= TEST_NESTING_MAX) throw new TestScenarioCycleError(s.scenarioId);
+      const ref = byId.get(s.scenarioId);
+      if (!ref) throw new TestScenarioMissingError(s.scenarioId);
+      const id = `g${++groups}`;
+      const next = [...chain, ref.id];
+      return { kind: "group", id, scenarioId: ref.id, title: ref.title, children: [...walk(ref.steps, next), ...walk(ref.cleanup, next)] };
+    });
+  const main = walk(root.steps, [root.id]);
+  const cleanup = walk(root.cleanup, [root.id]);
+  return { main, cleanup };
+}
+
+/** Every action of a node list, depth first, in run order. */
+export function planActions(nodes: readonly TestRunNode[]): TestRunAction[] {
+  const out: TestRunAction[] = [];
+  const visit = (list: readonly TestRunNode[]) => {
+    for (const n of list) {
+      if (n.kind === "action") out.push(n);
+      else visit(n.children);
+    }
+  };
+  visit(nodes);
+  return out;
+}
+
+/** Every action of the plan, main section first. */
+export function allPlanActions(plan: TestRunPlan): TestRunAction[] {
+  return [...planActions(plan.main), ...planActions(plan.cleanup)];
+}
+
+/** Every group of the plan, outer before inner. */
+export function planGroups(plan: TestRunPlan): TestRunGroup[] {
+  const out: TestRunGroup[] = [];
+  const visit = (list: readonly TestRunNode[]) => {
+    for (const n of list)
+      if (n.kind === "group") {
+        out.push(n);
+        visit(n.children);
+      }
+  };
+  visit(plan.main);
+  visit(plan.cleanup);
+  return out;
+}
+
+function mapActions(nodes: readonly TestRunNode[], f: (a: TestRunAction) => TestRunAction): TestRunNode[] {
+  return nodes.map((n) => (n.kind === "action" ? f(n) : { ...n, children: mapActions(n.children, f) }));
+}
+
+/** The plan with one action's result set; the same plan when the id names no action. */
+export function withStepResult(plan: TestRunPlan, stepId: string, result: TestStepResult): TestRunPlan {
+  const f = (a: TestRunAction): TestRunAction => (a.id === stepId ? { ...a, result } : a);
+  return { main: mapActions(plan.main, f), cleanup: mapActions(plan.cleanup, f) };
+}
+
+/**
+ * A group's status from its steps: failed when any failed, else blocked when any is blocked, else
+ * passed when all passed, else skipped when all were skipped; undefined while some step has none.
+ */
+export function groupStatus(g: TestRunGroup): TestStepStatus | undefined {
+  const results = planActions(g.children).map((a) => a.result?.status);
+  if (results.includes("failed")) return "failed";
+  if (results.includes("blocked")) return "blocked";
+  if (results.some((r) => r === undefined)) return undefined;
+  if (results.every((r) => r === "skipped")) return "skipped";
+  return "passed";
+}
+
+/**
+ * The plan as a run leaves it (decision 4): an action the agent never reported is `blocked` by the
+ * first group of the main section that did not pass before it, or `skipped` when nothing blocked it.
+ * The cleanup section is never blocked by the main one: it runs whatever happened.
+ */
+export function finalizePlan(plan: TestRunPlan, at: string): TestRunPlan {
+  const close = (nodes: readonly TestRunNode[], blockable: boolean): TestRunNode[] => {
+    let blocker: string | undefined;
+    const visit = (list: readonly TestRunNode[]): TestRunNode[] =>
+      list.map((n) => {
+        if (n.kind === "action") {
+          if (n.result) return n;
+          return { ...n, result: blocker ? { status: "blocked", note: "", blockedBy: blocker, at } : { status: "skipped", note: "", at } };
+        }
+        const children = visit(n.children);
+        const done: TestRunGroup = { ...n, children };
+        const status = groupStatus(done);
+        if (blockable && !blocker && (status === "failed" || status === "blocked")) blocker = n.id;
+        return done;
+      });
+    return visit(nodes);
+  };
+  return { main: close(plan.main, true), cleanup: close(plan.cleanup, false) };
+}
+
+export type TestRunCounts = { total: number; passed: number; failed: number; blocked: number; skipped: number; pending: number };
+
+export function runCounts(plan: TestRunPlan): TestRunCounts {
+  const c: TestRunCounts = { total: 0, passed: 0, failed: 0, blocked: 0, skipped: 0, pending: 0 };
+  for (const a of allPlanActions(plan)) {
+    c.total++;
+    if (a.result) c[a.result.status]++;
+    else c.pending++;
+  }
+  return c;
+}
+
+/**
+ * How a finished run ended: `failed` when any step failed or was blocked, `passed` otherwise. The
+ * problems the agent noticed on the way are listed apart and do not fail the run.
+ */
+export function finishedRunStatus(plan: TestRunPlan): "passed" | "failed" {
+  const c = runCounts(plan);
+  return c.failed + c.blocked > 0 ? "failed" : "passed";
+}
+
+/** One thing a task can be filed from (decision 6): a failed or blocked step, or a recorded problem. */
+export type TestRunIssue = {
+  /** The step id or the problem id — the key of `TestRun.filings`. */
+  ref: string;
+  kind: "step" | "problem";
+  status?: "failed" | "blocked";
+  title: string;
+  /** The step's expected result; empty for a problem. */
+  expected: string;
+  /** The agent's note, or the problem's details. */
+  details: string;
+  /** The titles of the groups the step sits in, outer first. */
+  path: string[];
+  blockedBy?: string;
+  screenshot?: string;
+  filed?: FindingTarget;
+};
+
+/** A run's issues in run order: its failed and blocked steps, then its problems. */
+export function runIssues(run: Pick<TestRun, "plan" | "problems" | "filings">): TestRunIssue[] {
+  const out: TestRunIssue[] = [];
+  const visit = (list: readonly TestRunNode[], path: string[]) => {
+    for (const n of list) {
+      if (n.kind === "group") {
+        visit(n.children, [...path, n.title]);
+        continue;
+      }
+      const status = n.result?.status;
+      if (status !== "failed" && status !== "blocked") continue;
+      // A step Kermanych blocked after a failed group is not a problem of its own: the group's
+      // failure is, and filing each blocked step would only repeat it.
+      if (n.result?.blockedBy) continue;
+      out.push({
+        ref: n.id,
+        kind: "step",
+        status,
+        title: n.text,
+        expected: n.expected,
+        details: n.result?.note ?? "",
+        path,
+        ...(n.result?.screenshot ? { screenshot: n.result.screenshot } : {}),
+        ...(run.filings[n.id] ? { filed: run.filings[n.id] } : {}),
+      });
+    }
+  };
+  visit(run.plan.main, []);
+  visit(run.plan.cleanup, []);
+  for (const p of run.problems)
+    out.push({
+      ref: p.id,
+      kind: "problem",
+      title: p.title,
+      expected: "",
+      details: p.details,
+      path: [],
+      ...(p.screenshot ? { screenshot: p.screenshot } : {}),
+      ...(run.filings[p.id] ? { filed: run.filings[p.id] } : {}),
+    });
+  return out;
+}
+
+/** Where a run came from, named in a task's last line. */
+export type TestRunOrigin = { project: string; scenario: string; target: string; startedAt: string };
+
+/** The human name of a run's target: `гілка dev` / `сесія «…» (feature/x)`. English like the task body. */
+export function testRunTargetLabel(t: TestRunTarget): string {
+  return t.kind === "branch" ? `branch \`${t.branch}\`` : `session «${t.sessionName}» (branch \`${t.branch}\`)`;
+}
+
+/**
+ * A card / issue from a run (decision 6): the title and the markdown body of the chosen issues.
+ * English section heads like a finding's; the notes are the agent's own words. The operator edits
+ * both in the filing dialog before anything is created. One issue → its own title.
+ */
+export function renderTestRunTask(scenario: string, issues: readonly TestRunIssue[], origin: TestRunOrigin): { title: string; description: string } {
+  const one = issues.length === 1 ? issues[0] : undefined;
+  const title = (one ? `${scenario}: ${one.title}` : `Тестування «${scenario}»: ${issues.length} проблем`).slice(0, 120);
+  const out: string[] = [];
+  for (const [i, issue] of issues.entries()) {
+    if (!one) out.push(`## ${i + 1}. ${issue.title}`);
+    if (issue.kind === "step") {
+      if (issue.path.length) out.push(`**Scenario part:** ${issue.path.join(" → ")}`);
+      out.push(`**Step:** ${issue.title}`);
+      if (issue.expected.trim()) out.push(`**Expected:** ${issue.expected.trim()}`);
+      out.push(`**Result:** ${issue.status === "failed" ? "failed" : "blocked"}${issue.details.trim() ? ` — ${issue.details.trim()}` : ""}`);
+    } else out.push(issue.details.trim());
+    out.push("");
+  }
+  out.push("---", `Found by a Kermanych test run: project «${origin.project}», scenario «${origin.scenario}», ${origin.target}, ${origin.startedAt}.`);
+  return { title, description: out.join("\n").trim() };
+}
+
+// ── what may start a run ────────────────────────────────────────────────────────────────────
+
+/**
+ * Why «Запустити» cannot start now (decision 12), or null. One function for the api's guard and the
+ * UI's disabled-with-hint button. A session target adds its own refusals (`session-*`).
+ */
+export type TestRunRefusal =
+  | "platform" // a back-end project: neither a browser nor a device
+  | "no-browser" // a project with a browser, and no desktop browser host (web build)
+  | "not-bound" // the project has no local checkout on this machine
+  | "session-not-agent" // the chosen session is not an open agent session
+  | "session-finished" // it is finished: no worktree
+  | "session-busy" // it is mid-turn
+  | "session-tested"; // a «Тестувальник» QA run of it is open
+
+export function testRunRefusal(input: {
+  platform: Platform | null | undefined;
+  browserHost: boolean;
+  bound: boolean;
+  session?: { kind: string; status: string; worktree: boolean; worktreePath: string; testerOpen: boolean };
+}): TestRunRefusal | null {
+  if (input.platform === "backend") return "platform";
+  if (input.platform !== "mobile" && !input.browserHost) return "no-browser";
+  if (!input.bound) return "not-bound";
+  const s = input.session;
+  if (!s) return null;
+  if (s.kind !== "agent") return "session-not-agent";
+  if (s.status === "merged" || (s.worktree && !s.worktreePath)) return "session-finished";
+  if (s.testerOpen) return "session-tested";
+  if (s.status === "thinking" || s.status === "tool") return "session-busy";
+  return null;
+}
+
+// ── prompt pieces (model-facing, so English) ────────────────────────────────────────────────
+
+function stepLine(a: TestRunAction, indent: string): string {
+  const expected = a.expected.trim() ? ` — expected: ${a.expected.trim()}` : "";
+  return `${indent}- \`${a.id}\`: ${a.text.trim()}${expected}`;
+}
+
+function nodeLines(nodes: readonly TestRunNode[], indent = ""): string[] {
+  const out: string[] = [];
+  for (const n of nodes) {
+    if (n.kind === "action") out.push(stepLine(n, indent));
+    else {
+      out.push(`${indent}- Scenario «${n.title}» (\`${n.id}\`):`);
+      out.push(...nodeLines(n.children, `${indent}  `));
+    }
+  }
+  return out;
+}
+
+/** The `{{steps}}` hole: the plan with every step's id, the groups named. */
+export function testRunStepsBlock(plan: TestRunPlan): string {
+  const main = nodeLines(plan.main).join("\n");
+  if (!plan.cleanup.length) return main;
+  return `${main}\n\nAfter the run — always, also when steps above failed:\n${nodeLines(plan.cleanup).join("\n")}`;
+}
+
+/** The `{{target}}` hole. */
+export function testRunTargetLine(t: TestRunTarget): string {
+  return t.kind === "branch"
+    ? `a fresh copy of branch \`${t.branch}\`${t.commit ? ` at ${t.commit.slice(0, 10)}` : ""}`
+    : `the work of session «${t.sessionName}» on branch \`${t.branch}\``;
+}
+
+/** The mark of one run: `[kermanych-test] 2026-12-02 14:03` in the machine's local time. */
+export function testDataMark(at: Date): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${TEST_DATA_MARK} ${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())} ${pad(at.getHours())}:${pad(at.getMinutes())}`;
+}
+
+/**
+ * Appended after the «Тестування за сценарієм» instruction — the default or any rewrite — so no
+ * rewrite can drop how a run works and reports (the tester's precedent).
+ */
+export function scenarioTesterContract(platform: Platform | null | undefined, mark: string): string {
+  const device = platformHasDevice(platform);
+  const pre = device ? "device" : "browser";
+  const credential = device ? DEVICE_CREDENTIAL_TOOL : CREDENTIAL_TOOL;
+  const action = device ? "device_tap" : "browser_click";
+  const where = device ? "on the device" : "in the browser";
+  const surface = device
+    ? [
+        "- This is a Mobile project: you test the app on the device. Your first call is `preview_start`: it restarts ",
+        "the live preview with the app's data cleared, so the app starts signed out. The device tools are refused until ",
+        "it has run. Then drive the app with the `device_*` tools. Where a step says page or click, read screen or tap.\n",
+      ]
+    : [
+        "- Work in the live preview: `preview_status`, `preview_start` when it is not running, then `browser_navigate` ",
+        "with no URL to open it. Your browser starts empty and signed out. The page's console and network requests count ",
+        "as what you observed.\n",
+      ];
+  return [
+    "How this run works and reports — this part is Kermanych's own and applies whatever the instruction above says:\n",
+    ...surface,
+    `- Walk the steps in order. For every step: perform it ${where}, then call \`${TEST_STEP_RESULT_TOOL}\` exactly once `,
+    "with its `stepId`, a `status` and a `note`. `passed` — the app did what the step expects. `failed` — it did not: the ",
+    "note says what you did, what you expected and what you saw, and you pass `screenshot: true` so Kermanych attaches ",
+    "the current screen. `blocked` — you could not perform the step (no account with the needed role, a sign-in you ",
+    "cannot pass, missing data, the preview does not start): the note says what stopped you. Never report a result you ",
+    "did not observe.\n",
+    "- A «Scenario» entry is another scenario whose steps are listed under it. When one of its steps fails or is ",
+    "blocked, stop the steps before «After the run»: do not try the rest, Kermanych marks them blocked. Then go on with ",
+    "«After the run».\n",
+    "- The steps under «After the run» clean up: perform them always, also when earlier steps failed, and report each.\n",
+    `- Put \`${mark}\` into the name or title of everything you create (a product, a user, an order), so test data is `,
+    "easy to find and remove.\n",
+    `- A problem you notice that is not the outcome of a step — an error in the console, a broken layout, a very slow `,
+    `page, a wrong text — goes to \`${TEST_PROBLEM_TOOL}\`, once per problem. Do not repeat a failed step there.\n`,
+    "- Nobody answers questions during the run: never ask and never wait for an answer. When something stops you, ",
+    "mark the step blocked with the reason and go on. The operator may write to you during the run: follow their hints.\n",
+    "- Be quick: the steps already say what to do, so this is a walk through a known flow, not an investigation. Open ",
+    "code or docs only when a step does not tell you where to go, and do not repeat a check you have already observed.\n",
+    "- Put calls that follow each other into one response — they run one after another, in order: an action together ",
+    `with the check of its result (\`${action}\` then \`${pre}_wait_for\` or \`${pre}_snapshot\`), and a step's `,
+    `\`${TEST_STEP_RESULT_TOOL}\` together with the first action of the next step.\n`,
+    `- Read the ${device ? "screen" : "page"} with \`${pre}_snapshot\` and \`${pre}_wait_for\`; take a screenshot only to judge `,
+    "something visual.\n",
+    `- Type logins and passwords only with \`${credential}\`; you are never given a password and must not read one back.\n`,
+    "- Write the notes in the language you were told to communicate in.\n",
+    "- Do not edit, create or delete any file, and do not commit.\n",
+    "- When every step has a verdict, end your turn with one short paragraph: how many steps passed, failed and were ",
+    "blocked, and the most important failure.",
+  ].join("");
+}
+
+// ── drafting steps from free text (decision 3) ──────────────────────────────────────────────
+
+/** The one-turn prompt that turns the operator's free text into steps; the answer is JSON only. */
+export function draftStepsPrompt(text: string, scenarios: readonly Pick<TestScenario, "id" | "title">[]): string {
+  const known = scenarios.length
+    ? scenarios.map((s) => `- \`${s.id}\`: ${s.title}`).join("\n")
+    : "(none)";
+  return [
+    "Turn this description of a user flow into test steps for a tester who will perform them in the running app.\n\n",
+    "Answer with JSON only, no prose and no code fence: an array whose items are either ",
+    '{"kind":"action","text":"<what to do>","expected":"<what the app must show or do>"} or ',
+    '{"kind":"scenario","scenarioId":"<id>"} — the latter only when a part of the flow is exactly one of the existing ',
+    "scenarios below (for example signing in), which is then reused instead of repeating its steps.\n\n",
+    "Rules: one user action per step; `expected` is observable in the app; keep the language of the description; at most ",
+    `${TEST_STEPS_MAX} steps.\n\n`,
+    `Existing scenarios of the project:\n${known}\n\n`,
+    `Description:\n${text.trim()}`,
+  ].join("");
+}
+
+/**
+ * The model's answer → steps with fresh ids, or undefined when it is not the asked-for JSON.
+ * References to scenarios outside `known` are dropped. `newId` mints step ids.
+ */
+export function parseDraftedSteps(raw: string, known: ReadonlySet<string>, newId: () => string): TestStep[] | undefined {
+  const start = raw.indexOf("[");
+  const end = raw.lastIndexOf("]");
+  if (start < 0 || end <= start) return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw.slice(start, end + 1));
+  } catch {
+    return undefined;
+  }
+  if (!Array.isArray(parsed)) return undefined;
+  const out: TestStep[] = [];
+  for (const item of parsed) {
+    if (typeof item !== "object" || item === null) continue;
+    const s = item as Record<string, unknown>;
+    if (s.kind === "scenario" && isStr(s.scenarioId) && known.has(s.scenarioId)) out.push({ id: newId(), kind: "scenario", scenarioId: s.scenarioId });
+    else if (isStr(s.text) && s.text.trim())
+      out.push({ id: newId(), kind: "action", text: s.text.trim().slice(0, TEST_STEP_TEXT_MAX), expected: isStr(s.expected) ? s.expected.trim().slice(0, TEST_STEP_TEXT_MAX) : "" });
+    if (out.length >= TEST_STEPS_MAX) break;
+  }
+  return out.length ? out : undefined;
+}

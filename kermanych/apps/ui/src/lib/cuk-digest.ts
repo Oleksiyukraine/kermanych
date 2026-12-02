@@ -24,13 +24,14 @@ const CLOSED_TASK: Record<string, true> = { merged: true, done: true };
 
 // Live sessions first — the ones waiting for an answer at the very top, then the rest by
 // latest activity — and after them the most recent archived ones, so «розархівуй» has a
-// session to name. Merged sessions and project chats are not the console's business.
+// session to name. Merged sessions, project chats and «Тестування» runs' agents (`testRun`,
+// that page's own) are not the console's business.
 export function cukSessionRows(
   sessions: readonly Session[],
   projectName: (projectId: string) => string,
   previewOn: (sessionId: string) => boolean,
 ): { rows: CukSessionRow[]; omitted: number } {
-  const eligible = sessions.filter((s) => s.kind !== 'chat' && s.status !== 'merged');
+  const eligible = sessions.filter((s) => s.kind !== 'chat' && !s.testRun && s.status !== 'merged');
   const waiting = (s: Session): boolean => s.status === 'waiting_input' || !!s.pendingUiRequest;
   const recent = (a: Session, b: Session): number => b.lastActivityAt.localeCompare(a.lastActivityAt);
   const live = eligible.filter((s) => !s.archived).sort((a, b) => Number(waiting(b)) - Number(waiting(a)) || recent(a, b));
@@ -88,12 +89,14 @@ export function cukScheduleRows(tasks: readonly ScheduledTask[], projectName: (p
 }
 
 // The session a `ref` names: an exact id, or the one session whose id starts with it. Two
-// matches name nobody — the executor says so rather than picking one.
+// matches name nobody — the executor says so rather than picking one. A «Тестування» run's agent
+// is never named: the digest leaves it out, so the console must not act on it either.
 export function findSessionByRef(sessions: readonly Session[], ref: string): Session | undefined {
   const wanted = ref.trim().toLowerCase();
   if (!wanted) return undefined;
-  const exact = sessions.find((s) => s.id.toLowerCase() === wanted);
+  const named = sessions.filter((s) => !s.testRun);
+  const exact = named.find((s) => s.id.toLowerCase() === wanted);
   if (exact) return exact;
-  const hits = sessions.filter((s) => s.id.toLowerCase().startsWith(wanted));
+  const hits = named.filter((s) => s.id.toLowerCase().startsWith(wanted));
   return hits.length === 1 ? hits[0] : undefined;
 }

@@ -79,9 +79,12 @@ import { PrLoopController } from "./http/pr-loop.controller";
 import { PrLoopService } from "./pr-loop/pr-loop.service";
 import { RemoteController } from "./http/remote.controller";
 import { RemoteService } from "./remote/remote.service";
+import { TestingController } from "./http/testing.controller";
+import { TestingService } from "./testing/testing.service";
+import { TestRunRecorder } from "./testing/test-run-recorder";
 
 @Module({
-  controllers: [AuthController, ProjectsController, SessionsController, FsController, UsageController, CloudController, SkillsController, SkillImportController, McpController, McpSummaryController, ManagementController, ManagementMcpController, CukController, ModelsController, JiraController, LinearController, PlaneController, SlackController, AccountController, DocsController, NativeController, BrowserMcpController, MachineController, MinionController, TesterController, VoiceController, DeviceController, SchedulesController, AnalyticsController, GitController, NailGameController, PrLoopController, RemoteController],
+  controllers: [AuthController, ProjectsController, SessionsController, FsController, UsageController, CloudController, SkillsController, SkillImportController, McpController, McpSummaryController, ManagementController, ManagementMcpController, CukController, ModelsController, JiraController, LinearController, PlaneController, SlackController, AccountController, DocsController, NativeController, BrowserMcpController, MachineController, MinionController, TesterController, VoiceController, DeviceController, SchedulesController, AnalyticsController, GitController, NailGameController, PrLoopController, RemoteController, TestingController],
   providers: [
     RegistryService, WorktreeService, SupervisorService, PreviewService, EnvFileService, EventsGateway, McpService,
     UsageService,
@@ -224,6 +227,13 @@ import { RemoteService } from "./remote/remote.service";
     // (RemotePhone) and reads AuthService's sign-in; nothing depends back, and its `remote_update`
     // rides the supervisor's `events$` to the socket.
     RemoteService,
+    // «Тестування» (docs/specs/2026-12-02-testing-scenarios.md): the runs this machine drives — their
+    // chains, preparation, agent (SupervisorService.runTestScenario) and end — and the testing copies
+    // they run in. TestRunRecorder holds the live runs and writes the agent's verdicts, so
+    // BrowserMcpService records them without depending on the supervisor. Nothing depends back on
+    // TestingService; its `test_run_update` rides the supervisor's `events$`.
+    TestRunRecorder,
+    TestingService,
     // Global by design: the api binds 127.0.0.1 but was previously drivable by
     // anything on the machine, including GET /fs/list (arbitrary local directory
     // enumeration). Opt out per route with @Public(), never per module.

@@ -75,6 +75,22 @@ export const agentAbout: typeof uk = {
     adds: 'The reporting rules: a verdict per item through report_qa_result, a screenshot for every failure, passwords only through browser_type_credential (device_type_credential on a device), change nothing. Speed rules: a known flow, not an investigation; an action and its check in one step. The qa-tester skill when there is no checklist yet. The run starts on Claude Sonnet 5.5 at a low effort unless the project’s tester settings choose another model.',
     ends: '✓ / ✗ / ⏸ verdicts beside the items on the QA tab and on the card. “⤴ Hand over to the doer” sends the failed items to the doer and closes the session; “Discard” closes it without a message.',
   },
+  'scenario-tester': {
+    tagline: 'Walks a saved test scenario in the live app step by step and records the outcome of each step',
+    when: 'The “Run” button on the “Testing” page: the scenario runs either on a fresh testing copy of a branch or in an open agent session while that agent is idle. Needs a set-up preview; a web project also needs the desktop app. A back-end project cannot be tested. A trigger cannot run it.',
+    steps:
+      'Prepares the target: for a branch it resets the testing copy to a fresh `origin/<branch>` and restarts its preview; for a session it starts the session’s preview when it is not running.\nOpens a separate “тест: …” session, shown only on the “Testing” page, with read-only tools, the browser (the device in a Mobile project) and the preview, in a clean browser of its own.\nWalks the steps in order, as a user would, and records each outcome: passed, failed or blocked, with a note; Kermanych takes the screenshot of a failed step itself.\nWhen a nested scenario fails, Kermanych marks the rest of the main steps blocked; the “After the run” steps always run.\nChanges no code and commits nothing.',
+    inputs: {
+      loginPath: 'The sign-in page from this project’s tester settings; in a Mobile project, a deep link to the sign-in screen.',
+      scenario: 'The scenario’s title and description.',
+      target: 'What is tested: a branch (and its commit) or an agent session with its branch.',
+      accounts: 'The project’s test accounts on this machine: names, logins and notes — no passwords.',
+      notes: 'The notes for the tester from the project settings.',
+      steps: 'The scenario’s steps with their ids: the action and the expected result; nested scenarios expanded as groups, the “After the run” block apart.',
+    },
+    adds: 'The reporting rules: an outcome per step through report_step_result, a screenshot for every failure, side problems (a console error, a broken layout, a slow page) through report_test_problem. The `[kermanych-test]` mark in the name of everything the agent creates, so test data is easy to find and remove. The “After the run” block always runs, also after a failure. It asks no questions and waits for no answer: whatever stops it becomes the reason of a blocked step, and it goes on. It edits no files and commits nothing; passwords only through browser_type_credential (device_type_credential on a device). The model, effort, accounts and notes come from the “Tester” settings page; without them, Claude Sonnet 5.5 at a low effort.',
+    ends: '✓ / ✗ / ⏸ outcomes beside the run’s steps on the “Testing” page, its problems and the agent’s summary. Failed steps and problems can be filed as a task on the board, in Jira or in Plane; Kermanych closes the agent’s session itself.',
+  },
   'pull-request': {
     tagline: 'Commits, pushes the branch and opens a pull request',
     when: 'The “Create PR” button in the finish sheet, while the branch has no PR. Also started by a trigger, and by the Minion after a ready verdict.',

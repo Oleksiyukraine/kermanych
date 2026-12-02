@@ -469,8 +469,9 @@ board to click.
 **«Глибокий аналіз» starts a task with a conversation instead of code.** «Нова задача» in
 «Агенти» is a split button: its main half opens the launcher exactly as before, and ▾ lists
 «Нова задача» and «Глибокий аналіз». A deep-analysis task runs the same agent, but its opening
-prompt makes it study the code first, then interview you one question at a time (each with
-the options it sees and its recommended answer) until every decision is settled, write the
+prompt makes it study the code first, then interview you in waves — the independent questions
+of one step together in one «Анкета рішень» (below), each with the options it sees and its
+recommended answer, the questions that depend on them in the next wave — until every decision is settled, write the
 task document (`docs/specs/YYYY-MM-DD-<topic>.md`, or wherever the project's documentation
 policy says), commit it, and wait for your explicit go-ahead before it writes any code. The
 choice is the launcher's «Глибокий аналіз» checkbox, and it is stored on the card
@@ -484,6 +485,23 @@ keeps it. Migration `20261008100000_task_deep_analysis.sql` adds the column; eve
 selects it, so apply it before shipping a client that knows it
 ([Applying a migration](#applying-a-migration-to-the-teams-project)). Spec:
 `docs/specs/2026-10-08-deep-analysis-task.md`.
+
+**«Анкета рішень»: an agent's questions in one form.** An agent of a «Керманич» session asks you
+to decide through its `ask_decisions` tool: 1–6 independent questions at once, each with a
+header, 2–4 options with a description, and its recommendation. The form opens at the end of
+«Лог», where the «Потрібне рішення» block appears, with every recommendation already selected
+and marked «рекомендовано», so «Надіслати» on an untouched form accepts them all. Under each
+question «Свій варіант / коментар» adds a comment to the chosen option; the last option, «Свій
+варіант», answers with that text alone. <kbd>⌘Enter</kbd> sends. The session waits as «потребує
+уваги» on «Агенти», on «Пульт» and in the voice conversation meanwhile. A message you write
+instead — in the composer, from the phone or by voice — closes the form and reaches the agent in
+its place, so you can ask what a question means; there is no «Скасувати», ■ stops the agent as
+usual. A stopped child (app quit, crash, `/minion`) takes its pending form with it and the agent
+asks again. «Посіпака», a scheduled run in flight, discussion branches and native sessions do not
+get the tool (native sessions ask through their harness's own form in the terminal). The default
+`deep-analysis` skill, the «Глибокий аналіз» prompt and the `/ask` helper tell agents to put
+independent questions into one form and to go back to one question at a time when you ask for
+it. Spec: `docs/specs/2026-12-02-decision-questionnaire.md`.
 
 **«Дозволити автовиконання» lets «Посіпака» take a card by itself.** The switch is in the
 launcher, in the board's create/edit form and in the findings dialog, and it is stored on the
@@ -1291,7 +1309,8 @@ edge to resize (the height and whether it is open are remembered).
 
 Spec: `docs/specs/2026-11-24-mobile-remote-control.md`. Your phone watches and steers the agents
 running on this computer: the list of sessions with «потребує уваги» first, the live conversation,
-a message to an agent (photos from the camera too), an answer to an agent's question, «Зупинити».
+a message to an agent (photos from the camera too), an answer to an agent's question or its whole
+«Анкета рішень», «Зупинити».
 Nothing else — no diff, PR, preview, terminal or settings — is reachable from the phone.
 
 The phone opens a web page the computer serves; there is no app to install from a store. The
@@ -1446,7 +1465,9 @@ reply, see [Voice dictation](#voice-dictation-диктування) — free, lo
   has an answer.
 - **Its questions.** A «Потрібне рішення» block is read aloud with numbered options. Answer with
   a number («другий», «варіант три»), «так» / «ні», or free text for an input; an unclear answer
-  is asked again rather than guessed. The buttons keep working.
+  is asked again rather than guessed. The buttons keep working. An «Анкета рішень» is read question
+  by question with each recommendation; «надсилай» or «приймаю» sends it as it stands on screen,
+  and anything else you say goes to the agent as a message in its place.
 - **One conversation per app**, bound to the session it started in: switch pages or agents and
   it keeps talking to that session; a pill beside the settings gear shows it with 🔇 and ✕.
   Starting one elsewhere asks first. It ends on «Завершити», when the session is archived,
@@ -1495,7 +1516,9 @@ replaced the OpenAI-based `docs/specs/2026-11-03-voice-dictation.md`).
   ЦУК and «Менеджмент» words said while the assistant answers wait in the field and are sent
   after the answer, behind the same countdown. A «Потрібне рішення» block can be answered by
   voice: «другий», «варіант три», «так» / «ні» highlight the choice and send it after the same
-  countdown; for a text answer the words go into the block's own field.
+  countdown; for a text answer the words go into the block's own field. An «Анкета рішень» is
+  answered on screen: dictation writes into the composer as usual, and what it sends replaces the
+  form like a typed message.
 - **In task popups.** «Диктувати» under the description of every popup that creates or edits a
   task: «Нова задача» on «Агенти» (incl. «Глибокий аналіз»), the card editor on «Дошка»,
   «Синергія»'s «Задача →», a task from a document, a finding → task, and the Jira / Linear /
@@ -2177,6 +2200,50 @@ phases, interactive prompts and the provider-plan spend under the account name (
 THAT a task waits for input, and only the person running it can answer, on their own
 machine.
 
+### Cross-repo cards («Пов'язані репозиторії»)
+
+A feature that touches both a front end and a back end is one card, one session and one branch,
+even when the two live in separate repositories (separate projects).
+
+- **Link the projects.** Settings → project → «Git Налаштування» → «Пов'язані проєкти» lists
+  the other projects of the same workspace; tick the ones this project works with and save. The
+  link is stored in the cloud (`projects.linked_project_ids`) and is symmetric: linking FE to BE
+  also links BE to FE, for every member of the workspace.
+- **Pick them on the card.** The launcher shows «Пов'язані репозиторії» for a project that has
+  links; ticked ones are stored on the card (`tasks.linked_project_ids`), so a teammate's ▶ and
+  «Посіпака» launch the same set. A linked project not bound on this machine cannot be ticked.
+  A cross-repo card always runs in a worktree and only in «Керманич» (native harnesses are
+  refused). The launch refuses a project that is no longer linked or not bound here before it
+  touches git.
+- **Run.** The launch makes a worktree on the same branch in each linked repository, forked
+  from that repository's own base (its project's default branch, else the branch its checkout is
+  on), copies that project's `carryFiles` into it, and starts omp with `--add-dir <worktree>` for
+  each. The opening prompt and the agent's system prompt name every repository: its path, whether
+  it is the working directory or a linked one, its role from the project's platform (web front
+  end, back end, mobile app) and the base its PR targets. Discussions, reviews and tester runs of
+  the session get the same directories.
+- **«Зміни» and finishing.** «Зміни» and the finish sheet show one section per repository: branch,
+  base, commits, uncommitted work, conflicts and files; a file's diff opens from its own worktree.
+  A conflict in any repository holds the session at `conflict`, and «Вирішити автоматично» names
+  the files of all of them. «Завершити» commits loose work and removes every worktree, keeping
+  the branch in each; reopening brings them all back; deleting the session removes them and their
+  branches.
+- **Pull requests.** «Створити ПР» asks the agent for one PR per repository that has changes,
+  each base-synced and pushed with that repository's own `GIT_TOKEN`, then a
+  `## Related pull requests` section in each PR linking the others. The PR URLs the agent prints
+  are matched to repositories by `origin`. After the turn, every repository's pushed branch is
+  checked against its base. «Петля після ПР» watches every PR of the session separately: the
+  status line lists each linked repository's PR with its CI, review and its own «Продовжити
+  петлю» / «Передати агенту»; a round for a linked PR tells the agent which worktree to work in.
+- **Done only when all are merged.** The merged-PR check asks GitHub about every repository
+  that needs a PR (one whose URL was captured, or whose branch carries work past its base).
+  «Сесія» lists each PR with its state, so a partly merged card shows which are still open;
+  «PR змерджено» / «Закрити задачу» appears only once all of them are merged, and only then does
+  the card move to «Завершені».
+
+The documentation gate, «Файли» and the live preview work with the card's own repository.
+(Spec: `docs/specs/2026-12-02-cross-repo-cards.md`.)
+
 ### Agent findings («Знахідки»)
 
 Agents often notice problems outside their own task. A session's agent can report one
@@ -2396,6 +2463,57 @@ project, on the session's device — item by item, and records a verdict for eac
   `20261104090000_qa_checklist_item_functions.sql`).
 - **Routes.** `POST /api/sessions/:id/qa-run` (`{ scope?: "all" | "open" }`),
   `GET` / `PUT /api/tester/projects/:id`; the socket event `qa_checklist_update`.
+
+### «Тестування» (scenario runs)
+
+The «Тестування» tab, right after «Синергія», keeps the project's key user flows as saved scenarios
+and has an agent walk one in the live app (spec: `docs/specs/2026-12-02-testing-scenarios.md`).
+
+- **A scenario** is a title, the flow in your own words («залогінитись → створити товар →
+  активувати/деактивувати») and a list of steps, each an action with its expected result.
+  «✦ Розбити на кроки» turns the words into steps with one short model call (the «Тестувальник»
+  model of the project, Claude Sonnet 5.5 by default); edit the list or write the steps by hand. A
+  step can also be another scenario of the project («↳ Залогінитись»): a run takes its current
+  steps, any depth, and shows them as a group. A reference that leads back to the scenario itself
+  is refused, and so is deleting a scenario another one uses. «Після запуску» holds clean-up steps
+  that run always, also after a failure.
+- **Shared with the team.** Scenarios, runs, verdicts and screenshots are in the cloud (tables
+  `test_scenarios`, `test_scenario_refs`, `test_runs`, `test_run_filings`, private bucket
+  `test-run-images`, migration `20261202090000_testing_scenarios.sql`). Every member of the project
+  reads, writes and deletes scenarios; a run's verdicts are written only by the machine of the member
+  who started it; a run is deleted by its author or the workspace owner. Test accounts and passwords
+  stay on each machine (the «Тестувальник» settings page): a step names an account, each machine
+  types its own password.
+- **Running.** «▶ Запустити» asks what to test:
+  - **Гілка** — a testing copy of `origin/<branch>` on this machine (a detached worktree under the
+    project's worktrees folder, `kermanych-testing/<branch>`) with its own live preview. Each run
+    fetches the branch, resets the copy to it (`git clean -fd`: ignored files such as
+    `node_modules` stay, so a repeated `setup` is quicker) and restarts the preview. A copy unused for
+    7 days, or whose branch is gone from origin, is removed by Kermanych; the project's copies can
+    also be removed by hand. The back end the app talks to is whatever the project's `.env` says.
+  - **Сесія** — an open agent session of the project: its worktree and preview, as «Тестувальник»
+    uses them. Refused while the session is mid-turn or a QA run of it is open.
+  One run at a time per branch copy and per session: the next waits in «Зараз» and starts when the
+  first ends; different branches run side by side. A run takes no agent slot.
+- **The agent** («Тестування за сценарієм», instruction in «ШІ-команда → Агенти») works in its own
+  temporary browser (or, in a Mobile project, on the device after a clean start), signs in with
+  `browser_type_credential`, reports each step with `report_step_result` (✓ / ✗ / ⏸, a note,
+  a screenshot Kermanych takes for a failure) and anything else it notices with
+  `report_test_problem`. It puts `[kermanych-test] <date time>` into the name of everything it
+  creates. When a referenced scenario fails, the rest of the main steps are marked blocked and the
+  clean-up still runs. It never asks: you can write to it during the run («я сам увійшов через
+  Google»), and it goes on without waiting for an answer. «■ Зупинити» ends a run at once.
+- **After a run.** The centre shows the agent's summary and every failed or blocked step and noticed
+  problem with its screenshot. «Створити задачу» files one card / Jira issue / Plane work item for the
+  issues you tick; «Створити задачу →» files one issue (the same dialog as for «Знахідки»). A filed
+  issue shows its card or key and cannot be filed again.
+- **Limits.** As «Тестувальник»: a project with a browser runs in the desktop app only, a Mobile one
+  in either build, a back-end project not at all — scenarios and history stay viewable and editable
+  there. A run interrupted by quitting Kermanych ends as an error.
+- **Routes.** `POST /api/testing/runs` (`{ projectId, scenarioId, target: { kind: "branch", branch }
+  | { kind: "session", sessionId } }`), `POST /api/testing/runs/:id/stop`,
+  `POST /api/testing/draft-steps` (`{ projectId, text }`), `GET /api/testing/projects/:id/copies`,
+  `DELETE /api/testing/copies/:id`; the socket event `test_run_update`.
 
 ### Agents («ШІ-команда → Агенти»)
 
