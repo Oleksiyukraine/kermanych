@@ -1818,9 +1818,17 @@ the agent starts, and clean it up before it is removed (spec:
   agent's first prompt: board cards, «Посіпака», «Розклад», a research promoted to an agent,
   «Синергія», native sessions, and a reopened session (whose next message waits for it).
   In-place sessions, «Тестувальник», discussions and reviews make no worktree and run none.
+  «Тестування»'s testing copies run no setup either: before every run the copy's preview
+  `setup` installs what it needs; their `teardown` still runs when a copy is removed.
   The launch answers at once; the session stays «в черзі» while setup runs. Setup takes no
   agent slot: the session keeps its place in the slot queue and starts once both the setup has
   ended and a slot is free.
+- **Cross-repo sessions** prepare every worktree in one run, one after another: the main
+  repository's `setup`, then each linked repository's, each from its own worktree's file, in that
+  worktree, with its own checkout as `KERMANYCH_ROOT_PATH` and its own `.env` and
+  `timeoutMinutes`. A repository without `setup` is skipped. The run stops at the first failure;
+  the log heads each part `── <project> ──`, and the stage's tooltip, the notice and the agent's
+  paragraph name the repository that failed. «Налаштувати» is about the main repository.
 - **What you see.** The status line gets a «Підготовка» stage between «Задача» and «Агент»
   (only for sessions that ran a setup): spinner with the time, ✓ with the duration, or ✗ with
   `код N` / `тайм-аут`. A click opens its panel: the command, the duration, the exit code and the

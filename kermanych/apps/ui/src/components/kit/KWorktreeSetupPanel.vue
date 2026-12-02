@@ -2,7 +2,8 @@
   <!-- The details of «Підготовка» (docs/specs/2026-12-02-worktree-setup.md, decision 4): inside the
        status line's popover, like CI's and Ревʼю's. -->
   <div class="k-wsp">
-    <p class="k-wsp__label mono">{{ t('statusLine.setup.command') }}</p>
+    <!-- A cross-repo run: the repository whose command runs or stopped (decision 16). -->
+    <p class="k-wsp__label mono">{{ t('statusLine.setup.command') }}<template v-if="run.repo"> · {{ run.repo }}</template></p>
     <pre class="k-wsp__command mono">{{ run.command }}</pre>
 
     <p class="k-wsp__state" :class="`k-wsp--${stage.state}`">

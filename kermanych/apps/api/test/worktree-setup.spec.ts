@@ -64,6 +64,7 @@ import { RegistryService } from "../src/registry/registry.service";
 import { WorktreeService } from "../src/worktree/worktree.service";
 import { WorktreeSetupService } from "../src/worktree/worktree-setup.service";
 import { runWorktreeTeardown } from "../src/worktree/worktree-config";
+import { setupFailureReason } from "../src/worktree/worktree-prompt";
 import { offlineAuth } from "./offline-auth";
 import { stubSkills } from "./skills-stub";
 
@@ -175,6 +176,62 @@ describe("WorktreeSetupService", () => {
   });
 });
 
+describe("a cross-repo session's setup", () => {
+  // The main project «g» at <tmp>/repo and a linked one «api» at <tmp>/api, each with its worktree and file.
+  function crossRepo(mainSetup: string, apiSetup: string) {
+    const { registry, repo, setup } = makeSetup();
+    const apiRepo = join(tmp, "api");
+    mkdirSync(apiRepo);
+    registry.upsertProject({ id: "p2", name: "api", localRepoPath: apiRepo });
+    const wt = join(tmp, "wt-main");
+    const apiWt = join(tmp, "wt-api");
+    writeConfig(wt, { setup: mainSetup });
+    writeConfig(apiWt, { setup: apiSetup });
+    const s = registry.createSession({ projectId: "p1", name: "a", task: "t", worktreePath: wt, branch: "feature/a" });
+    registry.updateSession(s.id, { extraRepos: [{ projectId: "p2", worktreePath: apiWt }] });
+    return { registry, setup, repo, apiRepo, wt, apiWt, id: s.id };
+  }
+  const record = 'echo "$KERMANYCH_ROOT_PATH" > root.txt; pwd > pwd.txt';
+
+  it("runs every worktree's own `setup` in turn, in its tree with its own checkout, under headed log parts", async () => {
+    const { registry, setup, repo, apiRepo, wt, apiWt, id } = crossRepo(record, record);
+    expect(await setup.start(id)).toBe(true);
+    await vi.waitFor(() => expect(setup.running(id)).toBe(false), { timeout: 5_000 });
+
+    expect(readFileSync(join(wt, "root.txt"), "utf8").trim()).toBe(repo);
+    expect(readFileSync(join(apiWt, "root.txt"), "utf8").trim()).toBe(apiRepo);
+    expect(readFileSync(join(apiWt, "pwd.txt"), "utf8").trim()).toMatch(/wt-api$/);
+    expect(registry.listSessions()[0]!.worktreeSetup).toMatchObject({ state: "done", repo: "api", exitCode: 0 });
+    expect((await setup.logLines(id, 0)).lines.map((l) => l.text)).toEqual(["── g ──", "── api ──"]);
+  });
+
+  it("stops at the first failure and names its repository", async () => {
+    const { registry, setup, apiWt, id } = crossRepo("echo main broke; exit 4", record);
+    await setup.start(id);
+    await vi.waitFor(() => expect(setup.running(id)).toBe(false), { timeout: 5_000 });
+
+    expect(registry.listSessions()[0]!.worktreeSetup).toMatchObject({ state: "failed", repo: "g", exitCode: 4, command: "echo main broke; exit 4" });
+    expect(existsSync(join(apiWt, "root.txt"))).toBe(false);
+    expect(setupFailureReason(registry.listSessions()[0]!.worktreeSetup!)).toBe("g: exited with code 4");
+  });
+
+  it("skips a repository without the file", async () => {
+    const { registry, setup, apiWt, id } = crossRepo(record, record);
+    rmSync(join(apiWt, ".kermanych"), { recursive: true });
+    await setup.start(id);
+    await vi.waitFor(() => expect(setup.running(id)).toBe(false), { timeout: 5_000 });
+    expect(registry.listSessions()[0]!.worktreeSetup).toMatchObject({ state: "done", repo: "g" });
+  });
+
+  it("fails on an invalid file in a linked repository before running anything", async () => {
+    const { registry, setup, wt, apiWt, id } = crossRepo(record, "true");
+    writeConfig(apiWt, "{ not json");
+    expect(await setup.start(id)).toBe(false);
+    expect(registry.listSessions()[0]!.worktreeSetup).toMatchObject({ state: "failed", repo: "api" });
+    expect(existsSync(join(wt, "root.txt"))).toBe(false);
+  });
+});
+
 describe("launch with a worktree setup", () => {
   function makeSupervisor() {
     const { registry, repo, project, setup } = makeSetup();
@@ -222,7 +279,7 @@ describe("launch with a worktree setup", () => {
     await vi.waitFor(() => expect(instances).toHaveLength(1), { timeout: 5_000 });
 
     const prompt = instances[0]!.prompts[0]!;
-    expect(prompt).toMatch(/preparation failed: its setup command `echo 'ERR_PNPM_NO_LOCKFILE'; exit 1` .* exited with code 1/);
+    expect(prompt).toMatch(/preparation failed: the setup command `echo 'ERR_PNPM_NO_LOCKFILE'; exit 1` from .* exited with code 1/);
     expect(prompt).toContain("ERR_PNPM_NO_LOCKFILE");
     expect(prompt.indexOf("preparation failed")).toBeLessThan(prompt.indexOf("task a"));
     const notice = sup.getTranscript(a.id).find((e) => e.kind === "notice" && e.code === "worktree_setup_failed");

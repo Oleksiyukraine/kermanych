@@ -94,39 +94,58 @@ export class WorktreeSetupService implements OnModuleDestroy {
   async start(id: string): Promise<boolean> {
     if (this.active.has(id)) return true;
     const s = this.registry.listSessions().find((x) => x.id === id);
-    const repo = s && this.registry.listProjects().find((p) => p.id === s.projectId)?.localRepoPath;
-    if (!s?.worktreePath || !repo) return false;
-    const dir = s.worktreePath;
+    const projects = this.registry.listProjects();
+    const own = s && projects.find((p) => p.id === s.projectId);
+    if (!s?.worktreePath || !own?.localRepoPath) return false;
     const { promise: done, resolve: finish } = Promise.withResolvers<void>();
     const entry: Active = { run: ++this.runs, done, stopping: false };
     // Claimed before the first await: a second start (a double click) finds this one.
     this.active.set(id, entry);
-    const file = await readWorktreeConfig(dir);
+    // Decision 16: a cross-repo session's every worktree, the main one first, each with its own
+    // file, checkout and `.env`. A linked repository whose project is gone from this machine has
+    // nothing to prepare.
+    const trees = [
+      { name: own.name, repo: own.localRepoPath, dir: s.worktreePath },
+      ...(s.extraRepos ?? []).flatMap((r) => {
+        const p = projects.find((x) => x.id === r.projectId);
+        return p?.localRepoPath && r.worktreePath ? [{ name: p.name, repo: p.localRepoPath, dir: r.worktreePath }] : [];
+      }),
+    ];
+    const cross = trees.length > 1;
+    const files = await Promise.all(trees.map((t) => readWorktreeConfig(t.dir)));
     const startedAt = new Date().toISOString();
-    if (file.status.kind === "invalid" || !file.config?.setup) {
+    const invalid = files.findIndex((f) => f.status.kind === "invalid");
+    const steps = trees.flatMap((t, i) => {
+      const config = files[i]!.config;
+      return config?.setup ? [{ ...t, command: config.setup, limitMs: (config.timeoutMinutes ?? WORKTREE_SETUP_DEFAULT_MINUTES) * this.opts.minuteMs }] : [];
+    });
+    if (invalid >= 0 || !steps.length) {
       this.active.delete(id);
-      if (file.status.kind === "invalid") {
-        const error = `.kermanych/worktree.json: ${file.status.error}`;
-        this.save(id, { state: "failed", command: "", startedAt, finishedAt: startedAt, exitCode: null, error });
-        this.openLog(id, entry.run).lines.push({ seq: ++this.seq, text: error });
+      const status = invalid >= 0 ? files[invalid]!.status : undefined;
+      if (status?.kind === "invalid") {
+        const error = `.kermanych/worktree.json: ${status.error}`;
+        const repo = cross ? trees[invalid]!.name : undefined;
+        this.save(id, { state: "failed", command: "", ...(repo ? { repo } : {}), startedAt, finishedAt: startedAt, exitCode: null, error });
+        const ring = this.openLog(id, entry.run);
+        for (const text of repo ? [`── ${repo} ──`, error] : [error]) ring.lines.push({ seq: ++this.seq, text });
       } else if (s.worktreeSetup) this.save(id, undefined);
       finish();
       this.changes.next({ sessionId: id, ended: true });
       return false;
     }
-    const command = file.config.setup;
-    const limitMs = (file.config.timeoutMinutes ?? WORKTREE_SETUP_DEFAULT_MINUTES) * this.opts.minuteMs;
-    this.save(id, { state: "running", command, startedAt });
+    const first = steps[0]!;
+    this.save(id, { state: "running", command: first.command, ...(cross ? { repo: first.name } : {}), startedAt });
     this.changes.next({ sessionId: id, ended: false });
-    void this.execute(id, entry, finish, { dir, repo, branch: s.branch, command, startedAt, limitMs });
+    void this.execute(id, entry, finish, { branch: s.branch, startedAt, cross, steps });
     return true;
   }
 
+  // The steps in order, stopping at the first that fails. The row says which one runs.
   private async execute(
     id: string,
     entry: Active,
     finish: () => void,
-    run: { dir: string; repo: string; branch: string; command: string; startedAt: string; limitMs: number },
+    run: { branch: string; startedAt: string; cross: boolean; steps: { name: string; repo: string; dir: string; command: string; limitMs: number }[] },
   ): Promise<void> {
     const ring = this.openLog(id, entry.run);
     await mkdir(this.opts.root, { recursive: true })
@@ -134,36 +153,46 @@ export class WorktreeSetupService implements OnModuleDestroy {
         if (this.logs.get(id) === ring) ring.file = createWriteStream(this.logPath(id), { flags: "w" });
       })
       .catch((err: unknown) => console.warn(`[worktree-setup] no log file for session ${id}: ${(err as Error).message}`));
-    const env = await worktreeEnv(run.repo, run.dir, run.branch);
-    let timedOut = false;
-    if (!entry.stopping) {
-      entry.step = spawnShellStep(run.command, run.dir, env, "worktree setup", (line) => this.log(id, ring, line));
-      const step = entry.step;
+    let result: WorktreeSetupRun | undefined;
+    for (const step of run.steps) {
+      if (entry.stopping) break;
+      const repo = run.cross ? { repo: step.name } : {};
+      // The row names the step that runs; the first one start() already wrote.
+      if (result) {
+        this.save(id, { state: "running", command: step.command, ...repo, startedAt: run.startedAt });
+        this.changes.next({ sessionId: id, ended: false });
+      }
+      if (run.cross) this.log(id, ring, `── ${step.name} ──`);
+      const env = await worktreeEnv(step.repo, step.dir, run.branch);
+      if (entry.stopping) break;
+      let timedOut = false;
+      const proc = spawnShellStep(step.command, step.dir, env, "worktree setup", (line) => this.log(id, ring, line));
+      entry.step = proc;
       const timer = setTimeout(() => {
         timedOut = true;
-        void stopShellStep(step, this.opts.killGraceMs);
-      }, run.limitMs);
-      await step.exited;
+        void stopShellStep(proc, this.opts.killGraceMs);
+      }, step.limitMs);
+      await proc.exited;
       clearTimeout(timer);
+      const ok = proc.code === 0;
+      result = {
+        state: ok ? "done" : "failed",
+        command: step.command,
+        ...repo,
+        startedAt: run.startedAt,
+        exitCode: proc.code,
+        ...(timedOut ? { timedOut: true } : {}),
+        ...(ok ? {} : { error: timedOut ? `did not finish within ${minutes(step.limitMs)}` : proc.reason }),
+      };
+      if (!ok) break;
     }
     ring.file?.end();
     ring.file = undefined;
     this.active.delete(id);
     finish();
     // A forget or a quit: the row is gone, or keeps `running` for the next start to run again.
-    if (entry.stopping) return;
-    const step = entry.step!;
-    const finishedAt = new Date().toISOString();
-    const ok = step.code === 0;
-    this.save(id, {
-      state: ok ? "done" : "failed",
-      command: run.command,
-      startedAt: run.startedAt,
-      finishedAt,
-      exitCode: step.code,
-      ...(timedOut ? { timedOut: true } : {}),
-      ...(ok ? {} : { error: timedOut ? `did not finish within ${minutes(run.limitMs)}` : step.reason }),
-    });
+    if (entry.stopping || !result) return;
+    this.save(id, { ...result, finishedAt: new Date().toISOString() });
     this.changes.next({ sessionId: id, ended: true });
   }
 

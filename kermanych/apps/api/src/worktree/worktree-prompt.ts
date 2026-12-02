@@ -10,15 +10,18 @@ export const WORKTREE_CONFIG_SKILL = "worktree-config";
 export const SETUP_TAIL_FOR_MODEL = 30;
 export const SETUP_TAIL_FOR_NOTICE = 10;
 
-// The reason as one phrase: the command's own when it ran, the file's error when it did not.
+// The reason as one phrase: the command's own when it ran, the file's error when it did not;
+// a cross-repo run's names the repository first (decision 16).
 export function setupFailureReason(run: WorktreeSetupRun): string {
-  return run.error ?? (run.exitCode !== undefined && run.exitCode !== null ? `exited with code ${run.exitCode}` : "failed");
+  const reason = run.error ?? (run.exitCode !== undefined && run.exitCode !== null ? `exited with code ${run.exitCode}` : "failed");
+  return run.repo ? `${run.repo}: ${reason}` : reason;
 }
 
 // Decision 6: goes in front of the model's next prompt — the opening one, or the operator's next
 // message after a failed rerun — once per failed run.
 export function setupFailurePrompt(run: WorktreeSetupRun, tail: readonly string[]): string {
-  const what = run.command ? `its setup command \`${run.command}\` from \`${WORKTREE_CONFIG_PATH}\`` : `\`${WORKTREE_CONFIG_PATH}\``;
+  const where = run.repo ? ` of the repository ${run.repo}` : "";
+  const what = run.command ? `the setup command \`${run.command}\`${where} from \`${WORKTREE_CONFIG_PATH}\`` : `\`${WORKTREE_CONFIG_PATH}\`${where}`;
   return [
     `Kermanych prepared this worktree before handing it to you, and the preparation failed: ${what} — ${setupFailureReason(run)}. Dependencies or generated files may be missing.`,
     ...(tail.length ? [`The last lines of its output:\n\`\`\`\n${tail.join("\n")}\n\`\`\``] : []),

@@ -184,6 +184,11 @@ describe('pipelineOf · worktree setup', () => {
       setupStates('done', 'failed', 'done', 'done', 'done', 'done', 'done'),
     );
   });
+
+  it('a cross-repo setup that failed names its repository first in the tip', () => {
+    const s = session({ worktreeSetup: run({ state: 'failed', exitCode: 1, repo: 'api', error: 'exited with code 1' }) });
+    expect(stage(s)!.tip).toEqual([{ text: 'api' }, { text: 'exited with code 1' }]);
+  });
 });
 
 // docs/specs/2026-12-02-cross-repo-cards.md: a cross-repo session's linked repositories' PRs.

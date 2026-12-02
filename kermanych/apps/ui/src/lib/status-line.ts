@@ -230,7 +230,9 @@ export function setupStage(run: WorktreeSetupRun, now: number): Stage {
     : typeof run.exitCode === 'number'
       ? k('statusLine.note.setupCode', { code: run.exitCode })
       : k('statusLine.note.setupError');
-  return run.error ? { key: 'setup', state: 'failed', note: [note], tip: [{ text: run.error }] } : { key: 'setup', state: 'failed', note: [note] };
+  // A cross-repo run names the repository it stopped at (worktree-setup spec, decision 16).
+  const tip = [run.repo, run.error].filter((x): x is string => !!x).map((text) => ({ text }));
+  return tip.length ? { key: 'setup', state: 'failed', note: [note], tip } : { key: 'setup', state: 'failed', note: [note] };
 }
 
 /** A vue-i18n `t`, structural so this module stays free of the composer (as lib/time.ts). */

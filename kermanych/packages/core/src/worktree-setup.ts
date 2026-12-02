@@ -27,9 +27,12 @@ export type WorktreeConfigStatus = { kind: "missing" } | { kind: "invalid"; erro
 // `exitCode` is null when the process was killed or never started; `error` is the reason of a
 // failure as the operator reads it. `noticeShown` / `modelTold`: the failure's transcript notice
 // and the paragraph for the model went out (decision 6), each once per failed run.
+// A cross-repo session runs each repository's `setup` in turn (decision 16): `command` is the one
+// running or the last one run, and `repo` names its project — set only on a cross-repo run.
 export type WorktreeSetupRun = {
   state: "running" | "done" | "failed";
   command: string;
+  repo?: string;
   startedAt: string;
   finishedAt?: string;
   exitCode?: number | null;
