@@ -90,6 +90,7 @@ describe("listTaskPage", () => {
       worktree: true,
       hidden: false,
       deepAnalysis: false,
+      marketer: false,
       autoRun: false,
       createdAt: "2026-08-21T00:00:00.000Z",
       updatedAt: "2026-08-21T00:10:00.000Z",
@@ -563,12 +564,14 @@ describe("releaseLaunchClaim", () => {
 
 describe("minion candidates and claim", () => {
   // Every condition is part of the trust rule: only the caller's own backlog cards that allow
-  // auto-run, never a deep analysis, a «Синергія» prototype, a Jira/Linear/Plane shadow card, or a colleague's assignment.
+  // auto-run, never a deep analysis, a «Маркетолог», a «Синергія» prototype, a Jira/Linear/Plane
+  // shadow card, or a colleague's assignment.
   const predicate = (ops: Op[]) => [
     ["eq", "status", "backlog"],
     ["eq", "auto_run", true],
     ["eq", "created_by", "u1"],
     ["eq", "deep_analysis", false],
+    ["eq", "marketer", false],
     ["is", "synergy_branch", null],
     ["is", "jira_key", null],
     ["is", "linear_key", null],

@@ -13,7 +13,7 @@ import { isFindingKind, readDocsReport, readSessionReport, type QaChecklist } fr
 // on every card read it. Literal strings, so supabase-js can type the selects; Realtime's
 // `select` takes the same list as an array.
 const TASK_LIST_COLUMNS =
-  "id, project_id, title, description, status, assignee_id, created_by, model, effort, prefix, kind, branch, branch_slug, synergy_branch, estimate_minutes, linked_project_ids, worktree, hidden, deep_analysis, auto_run, finding_kind, image_paths, jira_key, linear_key, plane_key, session_report, created_at, updated_at";
+  "id, project_id, title, description, status, assignee_id, created_by, model, effort, prefix, kind, branch, branch_slug, synergy_branch, estimate_minutes, linked_project_ids, worktree, hidden, deep_analysis, marketer, auto_run, finding_kind, image_paths, jira_key, linear_key, plane_key, session_report, created_at, updated_at";
 const TASK_COLUMNS = `${TASK_LIST_COLUMNS}, qa_checklist, docs_report` as const;
 const TASK_LIST_COLUMN_NAMES = TASK_LIST_COLUMNS.split(", ");
 
@@ -32,6 +32,7 @@ type TaskRow = {
   worktree: boolean;
   hidden: boolean;
   deep_analysis: boolean;
+  marketer: boolean;
   auto_run: boolean;
   finding_kind: string | null;
   kind: string | null;
@@ -63,6 +64,8 @@ export function toTask(row: TaskRow): Task {
     worktree: row.worktree,
     hidden: row.hidden,
     deepAnalysis: row.deep_analysis,
+    // `not null default false`; `=== true` keeps a row from a pre-migration select an ordinary card.
+    marketer: row.marketer === true,
     // `not null default false`; `=== true` keeps a row from a pre-migration select an ordinary card.
     autoRun: row.auto_run === true,
   };
@@ -126,6 +129,7 @@ export function toTaskRow(patch: TaskPatch): Record<string, unknown> {
   if (patch.worktree !== undefined) row.worktree = patch.worktree;
   if (patch.hidden !== undefined) row.hidden = patch.hidden;
   if (patch.deepAnalysis !== undefined) row.deep_analysis = patch.deepAnalysis;
+  if (patch.marketer !== undefined) row.marketer = patch.marketer;
   if (patch.autoRun !== undefined) row.auto_run = patch.autoRun;
   if (patch.kind !== undefined) row.kind = patch.kind.trim() || null;
   if (patch.branch !== undefined) row.branch = patch.branch.trim() || null;
@@ -273,6 +277,7 @@ export async function createTask(
       worktree: input.worktree,
       hidden: input.hidden,
       deepAnalysis: input.deepAnalysis,
+      marketer: input.marketer,
       autoRun: input.autoRun,
       imagePaths: input.imagePaths,
       jiraKey: input.jiraKey,
@@ -448,6 +453,8 @@ export async function listMinionCandidates(
     .eq("auto_run", true)
     .eq("created_by", userId)
     .eq("deep_analysis", false)
+    // A marketer card may need a person (docs/specs/2026-12-02-marketer-agent.md, decision 10).
+    .eq("marketer", false)
     // A prototype is continued with a person at hand; nobody watches a minion run.
     .is("synergy_branch", null)
     .is("jira_key", null)
@@ -472,6 +479,8 @@ export async function claimMinionTask(client: SupabaseClient, id: string, userId
     .eq("auto_run", true)
     .eq("created_by", userId)
     .eq("deep_analysis", false)
+    // A marketer card may need a person (docs/specs/2026-12-02-marketer-agent.md, decision 10).
+    .eq("marketer", false)
     .is("synergy_branch", null)
     .is("jira_key", null)
     .is("linear_key", null)

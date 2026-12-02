@@ -733,6 +733,13 @@ export class RegistryService {
     } catch {
       /* column already exists */
     }
+    // Additive migration: a «Маркетолог» session (docs/specs/2026-12-02-marketer-agent.md) opened
+    // with the marketer's instruction. Set at creation only.
+    try {
+      this.db.exec(`ALTER TABLE sessions ADD COLUMN marketer INTEGER NOT NULL DEFAULT 0`);
+    } catch {
+      /* column already exists */
+    }
     // Additive migration: a «Дизайн» session (docs/specs/2026-10-29-design-tab.md) carried the
     // folder it wrote its design into. The tab is gone (docs/specs/2026-11-09-merge-design-into-
     // synergy.md) and nothing writes the column; its old rows still count as designs in «Аналітика».
@@ -1364,12 +1371,12 @@ export class RegistryService {
   }
 
   listSessions(projectId?: string): Session[] {
-    const sql = `SELECT id, project_id as projectId, task_id as taskId, name, task, worktree_path as worktreePath, branch, worktree, base_branch as baseBranch, omp_session_id as ompSessionId, omp_session_file as ompSessionFile, parent_session_id as parentSessionId, kind, model, prefix, runtime, native, deep_analysis, synergy, synergy_page, minion, minion_result, finding_kind, tester, test_run, schedule_id, schedule_name, effort, status, pr_opened as prOpened, pr_url, pr_opened_at, extra_repos, archived, usage, pending_prompt, created_at as createdAt, last_activity_at as lastActivityAt, (SELECT COUNT(*) FROM session_findings f WHERE f.session_id = sessions.id AND f.status = 'open') as open_findings FROM sessions`;
+    const sql = `SELECT id, project_id as projectId, task_id as taskId, name, task, worktree_path as worktreePath, branch, worktree, base_branch as baseBranch, omp_session_id as ompSessionId, omp_session_file as ompSessionFile, parent_session_id as parentSessionId, kind, model, prefix, runtime, native, deep_analysis, marketer, synergy, synergy_page, minion, minion_result, finding_kind, tester, test_run, schedule_id, schedule_name, effort, status, pr_opened as prOpened, pr_url, pr_opened_at, extra_repos, archived, usage, pending_prompt, created_at as createdAt, last_activity_at as lastActivityAt, (SELECT COUNT(*) FROM session_findings f WHERE f.session_id = sessions.id AND f.status = 'open') as open_findings FROM sessions`;
     const rows = (
       projectId
         ? this.db.prepare(sql + ` WHERE project_id = ? ORDER BY created_at`).all(projectId)
         : this.db.prepare(sql + ` ORDER BY created_at`).all()
-    ) as (Omit<Session, "archived" | "worktree" | "usage" | "effort" | "runtime" | "prOpened" | "prUrl" | "prOpenedAt" | "extraRepos" | "native" | "deepAnalysis" | "synergy" | "minion" | "minionResult" | "findingKind" | "tester" | "testRun" | "schedule" | "openFindings" | "pendingPrompt"> & { archived: number; worktree: number; usage: string | null; effort: string | null; runtime: string | null; prOpened: number; pr_url: string | null; pr_opened_at: string | null; extra_repos: string | null; native: number; deep_analysis: number; synergy: number; synergy_page: string | null; minion: number; minion_result: string | null; finding_kind: string | null; tester: number; test_run: string | null; schedule_id: string | null; schedule_name: string | null; open_findings: number; pending_prompt: string | null })[];
+    ) as (Omit<Session, "archived" | "worktree" | "usage" | "effort" | "runtime" | "prOpened" | "prUrl" | "prOpenedAt" | "extraRepos" | "native" | "deepAnalysis" | "marketer" | "synergy" | "minion" | "minionResult" | "findingKind" | "tester" | "testRun" | "schedule" | "openFindings" | "pendingPrompt"> & { archived: number; worktree: number; usage: string | null; effort: string | null; runtime: string | null; prOpened: number; pr_url: string | null; pr_opened_at: string | null; extra_repos: string | null; native: number; deep_analysis: number; marketer: number; synergy: number; synergy_page: string | null; minion: number; minion_result: string | null; finding_kind: string | null; tester: number; test_run: string | null; schedule_id: string | null; schedule_name: string | null; open_findings: number; pending_prompt: string | null })[];
     // SQLite stores the flag as 0/1; hand callers a real boolean. `effort` is validated rather
     // than cast: a row written by an older build (or by hand) must degrade to "not known" —
     // typing an unknown word as a ThinkingLevel would send it straight back into omp's argv.
@@ -1385,10 +1392,10 @@ export class RegistryService {
     // `synergy` (with its start path, when there is one) only on a «Синергія» session,
     // `schedule` only on a scheduled run's session (docs/specs/2026-11-06-scheduled-tasks.md), and
     // `extraRepos` only on a cross-repo session (docs/specs/2026-12-02-cross-repo-cards.md).
-    return rows.map(({ native, deep_analysis, synergy, synergy_page, minion, minion_result, finding_kind, tester, test_run, schedule_id, schedule_name, open_findings, pending_prompt, pr_url, pr_opened_at, extra_repos, ...r }) => {
+    return rows.map(({ native, deep_analysis, marketer, synergy, synergy_page, minion, minion_result, finding_kind, tester, test_run, schedule_id, schedule_name, open_findings, pending_prompt, pr_url, pr_opened_at, extra_repos, ...r }) => {
       const minionResult = readMinionColumn(minion_result);
       const extraRepos = readExtraRepos(extra_repos);
-      return { ...r, ...(native ? { native: true } : {}), ...(deep_analysis ? { deepAnalysis: true } : {}), ...(synergy ? { synergy: synergy_page ? { page: synergy_page } : {} } : {}), ...(minion ? { minion: true } : {}), ...(minionResult ? { minionResult } : {}), ...(isFindingKind(finding_kind) ? { findingKind: finding_kind } : {}), ...(tester ? { tester: true } : {}), ...(test_run ? { testRun: test_run } : {}), ...(schedule_id ? { schedule: { id: schedule_id, name: schedule_name ?? "" } } : {}), ...(open_findings ? { openFindings: open_findings } : {}), ...(pending_prompt !== null ? { pendingPrompt: pending_prompt } : {}), ...(pr_url ? { prUrl: pr_url } : {}), ...(pr_opened_at ? { prOpenedAt: pr_opened_at } : {}), ...(extraRepos ? { extraRepos } : {}), archived: r.archived !== 0, worktree: r.worktree !== 0, prOpened: r.prOpened !== 0, taskId: r.taskId ?? undefined, model: r.model ?? undefined, prefix: r.prefix ?? undefined, runtime: isNativeHarness(r.runtime) ? r.runtime : undefined, effort: isThinkingLevel(r.effort) ? r.effort : undefined, usage: readUsage(r.usage) };
+      return { ...r, ...(native ? { native: true } : {}), ...(deep_analysis ? { deepAnalysis: true } : {}), ...(marketer ? { marketer: true } : {}), ...(synergy ? { synergy: synergy_page ? { page: synergy_page } : {} } : {}), ...(minion ? { minion: true } : {}), ...(minionResult ? { minionResult } : {}), ...(isFindingKind(finding_kind) ? { findingKind: finding_kind } : {}), ...(tester ? { tester: true } : {}), ...(test_run ? { testRun: test_run } : {}), ...(schedule_id ? { schedule: { id: schedule_id, name: schedule_name ?? "" } } : {}), ...(open_findings ? { openFindings: open_findings } : {}), ...(pending_prompt !== null ? { pendingPrompt: pending_prompt } : {}), ...(pr_url ? { prUrl: pr_url } : {}), ...(pr_opened_at ? { prOpenedAt: pr_opened_at } : {}), ...(extraRepos ? { extraRepos } : {}), archived: r.archived !== 0, worktree: r.worktree !== 0, prOpened: r.prOpened !== 0, taskId: r.taskId ?? undefined, model: r.model ?? undefined, prefix: r.prefix ?? undefined, runtime: isNativeHarness(r.runtime) ? r.runtime : undefined, effort: isThinkingLevel(r.effort) ? r.effort : undefined, usage: readUsage(r.usage) };
     });
   }
 
@@ -1415,7 +1422,7 @@ export class RegistryService {
     };
     this.db
       .prepare(
-        `INSERT INTO sessions (id, project_id, task_id, name, task, worktree_path, branch, worktree, base_branch, omp_session_id, omp_session_file, parent_session_id, kind, model, prefix, runtime, native, deep_analysis, synergy, synergy_page, minion, finding_kind, tester, test_run, schedule_id, schedule_name, effort, status, created_at, last_activity_at, estimate_minutes, extra_repos) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        `INSERT INTO sessions (id, project_id, task_id, name, task, worktree_path, branch, worktree, base_branch, omp_session_id, omp_session_file, parent_session_id, kind, model, prefix, runtime, native, deep_analysis, marketer, synergy, synergy_page, minion, finding_kind, tester, test_run, schedule_id, schedule_name, effort, status, created_at, last_activity_at, estimate_minutes, extra_repos) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       )
       .run(
         row.id,
@@ -1436,6 +1443,7 @@ export class RegistryService {
         row.runtime ?? null,
         row.native ? 1 : 0,
         row.deepAnalysis ? 1 : 0,
+        row.marketer ? 1 : 0,
         row.synergy ? 1 : 0,
         row.synergy?.page ?? null,
         row.minion ? 1 : 0,

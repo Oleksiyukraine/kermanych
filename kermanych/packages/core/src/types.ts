@@ -98,6 +98,10 @@ export type Session = {
   // opening turn asked for the interview and the task document before any code. Stamped from
   // the card when the session is created and never changed. Absent means an ordinary task.
   deepAnalysis?: boolean;
+  // Launched from a «Маркетолог» card (docs/specs/2026-12-02-marketer-agent.md, decision 4): the
+  // opening turn is the marketer's instruction with the `product-analytics` and `analytics-setup`
+  // skills. Stamped from the card when the session is created and never changed.
+  marketer?: boolean;
   // Run by «Посіпака» (docs/specs/2026-10-23-minion-auto-run.md): the minion took the card and
   // runs it with nobody watching — no ask tool, a `report_outcome` verdict, a PR at the end.
   // Stamped when the session is created, or set later when the operator hands the session to

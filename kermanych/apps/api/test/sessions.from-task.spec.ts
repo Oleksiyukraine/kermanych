@@ -497,6 +497,29 @@ describe("createSessionFromTask", () => {
     expect(first).toMatchObject({ kind: "user_text", text: "wire GitHub OAuth" });
   });
 
+  // «Маркетолог» (docs/specs/2026-12-02-marketer-agent.md, decisions 4 and 12): the card's mode is
+  // stamped on the row, and the model's opening turn is the marketer's instruction around the card,
+  // with what the project ships filled in. The operator's transcript still shows the raw task.
+  it("opens a marketer card with the marketer's instruction", async () => {
+    const { sup, registry } = make();
+    bind(registry);
+    registry.upsertProject({ ...registry.listProjects().find((p) => p.id === PROJECT)!, platform: "web" });
+    task({ assigneeId: USER, createdBy: USER, marketer: true });
+
+    const session = await sup.createSessionFromTask("task-1", USER);
+
+    const row = registry.listSessions().find((s) => s.id === session.id)!;
+    expect(row.marketer).toBe(true);
+    expect(row.deepAnalysis).toBeUndefined();
+    const [text] = prompts.at(-1) as [string];
+    expect(text).toMatch(/^You are «Маркетолог»/);
+    expect(text).toContain("The project ships: a web front end.");
+    expect(text).toContain("## Card\nAdd login\n\nwire GitHub OAuth");
+    expect(text).not.toContain("{{");
+    const first = sup.getTranscript(session.id).find((e) => e.kind === "user_text");
+    expect(first).toMatchObject({ kind: "user_text", text: "wire GitHub OAuth" });
+  });
+
   // «Задача →» from «Синергія» (docs/specs/2026-11-09-merge-design-into-synergy.md, decision 5): the
   // card continues the prototype's pushed branch in a worktree, whatever prefix and in-place choice
   // it carries; its base stays the card's, so the pull request targets it; the opening turn is the

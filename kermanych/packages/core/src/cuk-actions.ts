@@ -78,10 +78,11 @@ export type CukAction =
   | ManagementTodoUpdate
   | ManagementTodoDelete
   // File a card on the board («в беклог»). `title` optional: the executor derives one from
-  // the task text the way the launcher does.
-  | { kind: "task.create"; project: string; task: string; title?: string; deepAnalysis?: boolean }
+  // the task text the way the launcher does. `deepAnalysis` and `marketer` are the card's mode;
+  // the two never come together (docs/specs/2026-12-02-marketer-agent.md, decision 14).
+  | { kind: "task.create"; project: string; task: string; title?: string; deepAnalysis?: boolean; marketer?: boolean }
   // File the card AND launch an agent on it, as «Нова задача» → «Запустити».
-  | { kind: "agent.start"; project: string; task: string; title?: string; deepAnalysis?: boolean }
+  | { kind: "agent.start"; project: string; task: string; title?: string; deepAnalysis?: boolean; marketer?: boolean }
   // One message into a live session's conversation.
   | { kind: "session.message"; session: string; text: string }
   | { kind: CukSessionVerb; session: string }
@@ -331,12 +332,19 @@ function taskAction(kind: "task.create" | "agent.start", o: Record<string, unkno
         params: { max: CUK_TITLE_MAX },
       },
     };
+  const deepAnalysis = o.deepAnalysis === true || o.deepAnalysis === "true";
+  const marketer = o.marketer === true || o.marketer === "true";
+  if (deepAnalysis && marketer)
+    return {
+      error: { text: `${kind}: «Глибокий аналіз» і «Маркетолог» не поєднуються`, code: "cuk_mode_conflict", params: { kind } },
+    };
   return {
     kind,
     project,
     task,
     ...(title !== undefined ? { title } : {}),
-    ...(o.deepAnalysis === true || o.deepAnalysis === "true" ? { deepAnalysis: true } : {}),
+    ...(deepAnalysis ? { deepAnalysis: true } : {}),
+    ...(marketer ? { marketer: true } : {}),
   };
 }
 

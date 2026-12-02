@@ -398,6 +398,7 @@ export type ManagementRejectionCode =
   | "cuk_session_missing" // a session action without the session ref (params: { kind })
   | "cuk_project_missing" // a task.create / agent.start without a project name (params: { kind })
   | "cuk_task_missing" // a task.create / agent.start without the task text (params: { kind })
+  | "cuk_mode_conflict" // a task.create / agent.start asking for both «Глибокий аналіз» and «Маркетолог» (params: { kind })
   | "cuk_message_missing" // a session.message without the message text (params: none)
   // validateCukAction's schedule.* blocks and ./schedules' validators — «Задачі за розкладом»
   // (docs/specs/2026-11-06-scheduled-tasks.md):
@@ -482,6 +483,7 @@ export const MANAGEMENT_REJECTION_CODES = [
   "cuk_session_missing",
   "cuk_project_missing",
   "cuk_task_missing",
+  "cuk_mode_conflict",
   "cuk_message_missing",
   "schedule_ref_missing",
   "schedule_name_missing",

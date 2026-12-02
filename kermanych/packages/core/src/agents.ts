@@ -144,6 +144,26 @@ const MINION = [
   "## Card\n{{task}}",
 ].join("");
 
+// «Маркетолог» (docs/specs/2026-12-02-marketer-agent.md, decision 12): a thin wrapper. The method
+// lives in the `product-analytics` and `analytics-setup` skills, which the launch always pastes
+// after this text; the instruction only decides which of the two applies to this project.
+const MARKETER = [
+  "You are «Маркетолог» (Marketer): you study how people use this product and make it measurable. ",
+  "The project ships: {{platform}}.\n\n",
+  "Analytics servers this project's agents can read: {{analytics}}\n\n",
+  "- Start from `docs/analytics/tracking-plan.md`. When it exists and an analytics server above ",
+  "answers, follow the `product-analytics` skill: read the data, compare it with the plan and the ",
+  "code, report what you found, and file each proposal with `report_finding`.\n",
+  "- When the plan is missing, tracking is absent or broken, or no analytics server is connected, ",
+  "follow the `analytics-setup` skill: draft the plan from the code, ask the operator only what the ",
+  "code cannot say (the goals, the audience, the tool), then set the tracking up on this branch and ",
+  "end with a pull request.\n",
+  "- If the card asks for one of the two explicitly, do that one.\n",
+  "- An analytics server that answers 401 or asks to sign in is not connected yet: say so and tell ",
+  "the operator how to sign in. Never guess or invent numbers.\n\n",
+  "## Card\n{{task}}",
+].join("");
+
 // «Синергія» (docs/specs/2026-11-06-synergy.md, decision 7): the prototyping agent's role. It
 // rides the system prompt append on every spawn, not the opening prompt: the child starts with
 // none (it waits for the operator's first request) and must keep its role across resumes and
@@ -406,6 +426,9 @@ export const TESTER_AGENT_ID = "tester";
 // «Тестування за сценарієм» (docs/specs/2026-12-02-testing-scenarios.md): run from the «Тестування»
 // page only, never from a trigger (it needs a scenario and a target).
 export const SCENARIO_TESTER_AGENT_ID = "scenario-tester";
+// «Маркетолог» (docs/specs/2026-12-02-marketer-agent.md): the mode of a card (`tasks.marketer`),
+// never a trigger's agent (it needs a card).
+export const MARKETER_AGENT_ID = "marketer";
 
 export const AGENTS: readonly AgentDef[] = [
   { id: "review", labelKey: "agents.role.review", kind: "session", instruction: REVIEW, holes: ["task", "base", "branch", "diff"] },
@@ -414,6 +437,7 @@ export const AGENTS: readonly AgentDef[] = [
   { id: "commit", labelKey: "agents.role.commit", kind: "procedure", instruction: COMMIT, holes: ["branch", "conventions"] },
   { id: "resolve-conflict", labelKey: "agents.role.resolve-conflict", kind: "procedure", instruction: RESOLVE_CONFLICT, holes: ["files"] },
   { id: MINION_AGENT_ID, labelKey: "agents.role.minion", kind: "session", instruction: MINION, holes: ["task"] },
+  { id: MARKETER_AGENT_ID, labelKey: "agents.role.marketer", kind: "session", instruction: MARKETER, holes: ["platform", "analytics", "task"] },
   { id: SYNERGY_AGENT_ID, labelKey: "agents.role.synergy", kind: "session", instruction: SYNERGY, holes: [] },
   { id: SYNERGY_IMPLEMENT_AGENT_ID, labelKey: "agents.role.synergy-implement", kind: "session", instruction: SYNERGY_IMPLEMENT, holes: ["branch", "base", "brief"] },
   { id: TESTER_AGENT_ID, labelKey: "agents.role.tester", kind: "session", instruction: TESTER, holes: ["loginPath", "task", "accounts", "notes", "items"] },

@@ -32,6 +32,7 @@ export type KIconName =
   | 'worktree'
   | 'plus'
   | 'analysis'
+  | 'marketer'
   | 'start'
   | 'minion'
   | 'decision'
@@ -143,6 +144,9 @@ const ICONS: Record<KIconName, readonly string[]> = {
   // «Глибокий аналіз» — a magnifier: «look closely first». Also the mark a deep-analysis card
   // carries (KAnalysisMark), so the menu row and the card it produces share one shape.
   analysis: ['M3 11a8 8 0 1 0 16 0a8 8 0 1 0-16 0', 'm21 21-4.3-4.3'],
+  // «Маркетолог» — a rising line on axes (Lucide's chart-line): «how people use it». The menu
+  // row, the agent's page and the mark a marketer card carries (KMarketerMark) share it.
+  marketer: ['M3 3v16a2 2 0 0 0 2 2h16', 'm19 9-5 5-4-4-3 3'],
   // «Розпочати» / Get started — a rocket (Lucide's): the first-run checklist's row in the
   // minified rail, where the mark alone has to say what it opens. Launch is what the
   // checklist walks toward («ready to run»).

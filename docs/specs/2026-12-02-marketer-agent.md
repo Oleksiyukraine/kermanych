@@ -8,8 +8,8 @@
   minion's candidate filter, CUK prompt), `apps/ui` (the «Нова задача» menu and launcher, card
   and session marks, the CUK action card, the MCP catalog's «Аналітика» group, the «Маркетолог»
   agent page, i18n `uk` / `en`), `kermanych/README.md`.
-- **Status:** decisions agreed with the operator in the deep-analysis interview (2026-12-02);
-  waiting for the go-ahead.
+- **Status:** decisions agreed with the operator in the deep-analysis interview (2026-12-02),
+  approved the same day; implemented on this branch.
 - **Builds on:** `docs/specs/2026-10-08-deep-analysis-task.md` (a card mode with its own opening
   prompt), `docs/specs/2026-11-14-project-mcp-servers.md` and `docs/specs/2026-11-16-mcp-catalog.md`
   (MCP lives in the repository; the catalog), `docs/specs/2026-11-03-ai-team-agent-pages.md`,
@@ -273,7 +273,9 @@ key file on every machine for a landing's numbers).
 `/ai-team/agents/marketer`, grouped under «Виконання». Workspace scope: instruction and skills,
 as every agent. Project scope: read-only instruction plus a block «Аналітика проєкту» — the
 analytics servers detected in the bound checkout's root MCP files with the existing check status
-(«Перевірити»), or «Не підключено» with a link to «MCP-сервери» opened on the «Аналітика» group.
+(«Перевірити»), or «Не підключено» with a link to «MCP-сервери» and the path «Додати сервер» →
+«Аналітика» in words. (Implementation note: the catalog dialog has no deep link to one group;
+adding one for this link alone was not worth a route parameter through three components.)
 No machine-local settings.
 
 ## Order of work
@@ -281,7 +283,7 @@ No machine-local settings.
 1. `packages/core`: `MARKETER_AGENT_ID`, the `marketer` `AGENTS` entry and instruction, the two
    default skills, `Task.marketer` / `Session.marketer`, CUK action field and parser,
    analytics-server detection; i18n role name.
-2. Migration `supabase/migrations/<ts>_task_marketer.sql` (column + `tasks_guard()`);
+2. Migration `supabase/migrations/20261203090000_task_marketer.sql` (column + `tasks_guard()`);
    `packages/cloud` column list, mapping, patch, minion filters.
 3. `apps/api`: SQLite column, launch prompt via `agentPrompt`, unattended launches never marketer,
    CUK prompt, preview seed card.

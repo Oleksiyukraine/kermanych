@@ -63,9 +63,10 @@
           <span v-if="statusLine" v-tip.overflow="statusTip" class="k-session-card__status-line">{{ statusLine }}</span>
         </span>
         <!-- Marks as icons alone: the row is one line, and every mark's tooltip names it. -->
-        <span v-if="harness || deepAnalysis || minion || schedule || autoRun || needsDecision || notNeeded" class="k-session-card__marks mono">
+        <span v-if="harness || deepAnalysis || marketer || minion || schedule || autoRun || needsDecision || notNeeded" class="k-session-card__marks mono">
           <KHarnessMark v-if="harness" :harness="harness" />
           <KAnalysisMark v-if="deepAnalysis" icon-only />
+          <KMarketerMark v-if="marketer" icon-only />
           <KMinionMark v-if="minion" kind="running" icon-only />
           <KMinionMark v-else-if="autoRun" kind="allowed" icon-only />
           <KScheduleMark v-if="schedule" :name="schedule" icon-only />
@@ -101,6 +102,7 @@ import type { PrLoopState, Session, SessionStatus, Usage } from '@kermanych/core
 import KStatusDot from './KStatusDot.vue';
 import KHarnessMark from './KHarnessMark.vue';
 import KAnalysisMark from './KAnalysisMark.vue';
+import KMarketerMark from './KMarketerMark.vue';
 import KMinionMark from './KMinionMark.vue';
 import KScheduleMark from './KScheduleMark.vue';
 import KDecisionMark from './KDecisionMark.vue';
@@ -151,6 +153,7 @@ import type { RepoLoop } from '../../lib/status-line';
 //
 // `deepAnalysis` marks a «Глибокий аналіз» card (KAnalysisMark) in the status row, right
 // after the harness: it is HOW this agent works, and it never clips — the status does.
+// `marketer` marks a «Маркетолог» card (KMarketerMark) in the same place, for the same reason.
 //
 // `minion` marks a session «Посіпака» runs, `autoRun` a card it may take (KMinionMark, the same
 // shape, a different tooltip); `needsDecision` is the worded reason of a run that stopped on a
@@ -176,6 +179,8 @@ const props = withDefaults(
     harness?: LaunchMode | undefined;
     // A «Глибокий аналіз» task or session: the agent interviews before it codes.
     deepAnalysis?: boolean | undefined;
+    // A «Маркетолог» task or session (docs/specs/2026-12-02-marketer-agent.md).
+    marketer?: boolean | undefined;
     // Run by «Посіпака».
     minion?: boolean | undefined;
     // A scheduled task's run: the task's name.

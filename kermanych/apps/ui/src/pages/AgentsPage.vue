@@ -137,6 +137,7 @@
               :status-line="markdownPreview(item.card.description)"
               :model="item.card.model"
               :deep-analysis="item.card.deepAnalysis"
+              :marketer="item.card.marketer"
               :auto-run="item.card.autoRun"
               :needs-decision="cardDecisionReason(t, item.card)"
               :not-needed="cardNotNeededReason(t, item.card)"
@@ -162,6 +163,7 @@
               :model="item.session.model"
               :harness="item.session.kind === 'task' ? undefined : sessionLaunchMode(item.session)"
               :deep-analysis="item.session.deepAnalysis"
+              :marketer="item.session.marketer"
               :minion="item.session.minion"
               :schedule="item.session.schedule?.name"
               :needs-decision="sessionDecisionReason(t, item.session)"
@@ -255,6 +257,7 @@
             >{{ shownName }}</span>
             <KTag v-if="selectedSession.branch" class="agents__detail-branch">⑂ {{ selectedSession.branch }}</KTag>
             <KAnalysisMark v-if="selectedSession.deepAnalysis" />
+            <KMarketerMark v-if="selectedSession.marketer" />
               <KMinionMark v-if="selectedSession.minion" kind="running" />
             <KScheduleMark v-if="selectedSession.schedule" :name="selectedSession.schedule.name" />
             <!-- A tester walks this session's QA checklist: the run is one click away. A
@@ -1132,26 +1135,46 @@
               <KCheckbox
                 :model-value="draftDeep"
                 :label="t('agents.launcher.deepLabel')"
-                :disabled="draftAutoRun"
+                :disabled="draftAutoRun || draftMarketer"
                 @update:model-value="onDraftModes(withDeepAnalysis, $event)"
               />
               <p class="agents-launcher__check-desc">
-                {{ t('agents.launcher.deepDesc') }}
+                {{ draftMarketer ? t('agents.launcher.notWithMarketer') : t('agents.launcher.deepDesc') }}
+              </p>
+            </div>
+            <!-- «Маркетолог» (docs/specs/2026-12-02-marketer-agent.md, decision 13): the agent
+                 analyses how people use the product or sets its tracking up. A card field like
+                 «Глибокий аналіз», and excludes both other modes: it interviews the operator too. -->
+            <div class="agents-launcher__check">
+              <KCheckbox
+                :model-value="draftMarketer"
+                :label="t('agents.launcher.marketerLabel')"
+                :disabled="draftDeep || draftAutoRun"
+                @update:model-value="onDraftModes(withMarketer, $event)"
+              />
+              <p class="agents-launcher__check-desc">
+                {{ draftDeep || draftAutoRun ? t('agents.launcher.marketerExcluded') : t('agents.launcher.marketerDesc') }}
               </p>
             </div>
             <!-- «Дозволити автовиконання»: «Посіпака» on the author's machine may take the card
                  by itself. It takes effect for «В беклог»; «Запустити» is a manual run and only
-                 stores the flag. Not with «Глибокий аналіз» (nobody is there to interview), and
-                 only the author may switch it on — tasks_guard() refuses anyone else. -->
+                 stores the flag. Not with «Глибокий аналіз» or «Маркетолог» (nobody is there to
+                 interview), and only the author may switch it on — tasks_guard() refuses anyone else. -->
             <div class="agents-launcher__check">
               <KCheckbox
                 :model-value="draftAutoRun"
                 :label="t('minion.autoRun.label')"
-                :disabled="draftDeep || draftAutoRunLocked"
+                :disabled="draftDeep || draftMarketer || draftAutoRunLocked"
                 @update:model-value="onDraftModes(withAutoRun, $event)"
               />
               <p class="agents-launcher__check-desc">
-                {{ draftAutoRunLocked ? t('minion.autoRun.authorOnly') : t('minion.autoRun.caption') }}
+                {{
+                  draftAutoRunLocked
+                    ? t('minion.autoRun.authorOnly')
+                    : draftMarketer
+                      ? t('minion.autoRun.notWithMarketer')
+                      : t('minion.autoRun.caption')
+                }}
               </p>
             </div>
           </div>
@@ -1499,7 +1522,9 @@ import {
   taskPatchFromDraft,
   withAutoRun,
   withDeepAnalysis,
+  withMarketer,
   type CardModes,
+  type NewTaskMode,
 } from '../lib/tasks-view';
 import { planBacklogPublication } from '../lib/publish-backlog';
 import {
@@ -1521,6 +1546,7 @@ import KTag from 'components/kit/KTag.vue';
 import KSessionCard from 'components/kit/KSessionCard.vue';
 import SessionFindings from 'components/agents/SessionFindings.vue';
 import KAnalysisMark from 'components/kit/KAnalysisMark.vue';
+import KMarketerMark from 'components/kit/KMarketerMark.vue';
 import DocTaskDialog from 'components/docs/DocTaskDialog.vue';
 import { canTaskFromDoc, isDesignReadme } from '../lib/doc-task';
 import KMinionMark from 'components/kit/KMinionMark.vue';
@@ -3173,11 +3199,14 @@ const draftHidden = ref(false);
 // «Глибокий аналіз»: the card's agent interviews, documents and only then codes. Seeded from
 // the «Нова задача» menu (a new card) or from the card being edited.
 const draftDeep = ref(false);
-// «Дозволити автовиконання» — excludes «Глибокий аналіз»: checking either clears the other.
+// «Маркетолог» (docs/specs/2026-12-02-marketer-agent.md): seeded like «Глибокий аналіз».
+const draftMarketer = ref(false);
+// «Дозволити автовиконання». The three modes exclude each other: checking one clears the others.
 const draftAutoRun = ref(false);
 function onDraftModes(flip: (m: CardModes, on: boolean) => CardModes, on: boolean): void {
-  const next = flip({ deepAnalysis: draftDeep.value, autoRun: draftAutoRun.value }, on);
+  const next = flip({ deepAnalysis: draftDeep.value, marketer: draftMarketer.value, autoRun: draftAutoRun.value }, on);
   draftDeep.value = next.deepAnalysis;
+  draftMarketer.value = next.marketer;
   draftAutoRun.value = next.autoRun;
 }
 const nameEdited = ref(false);
@@ -3319,16 +3348,16 @@ const canLaunch = computed(
   () => !!launchProjectId.value && draftName.value.trim() !== '' && draftTask.value.trim() !== '',
 );
 
-// A NEW deep-analysis card says so in the title too: the checkbox alone is easy to miss in a
-// form the operator opened through a different menu item than they think.
+// A NEW deep-analysis or marketer card says so in the title too: the checkbox alone is easy to
+// miss in a form the operator opened through a different menu item than they think.
 const launcherTitle = computed(() => {
   if (editingTaskId.value) return t('agents.launcher.editTitle');
-  return draftDeep.value ? t('agents.launcher.deepTitle') : t('agents.board.newTask');
+  if (draftDeep.value) return t('agents.launcher.deepTitle');
+  return draftMarketer.value ? t('agents.launcher.marketerTitle') : t('agents.board.newTask');
 });
 
 // The «Нова задача» split button's menu: the ways a task can start, each with a caption that
 // says how it differs. Picking «Нова задача» there is the main half's own click.
-type NewTaskMode = 'task' | 'deepAnalysis';
 const newTaskModes = computed<{ value: NewTaskMode; label: string; caption: string; icon: KIconName }[]>(() => [
   { value: 'task', label: t('agents.board.newTaskModes.task'), caption: t('agents.board.newTaskModes.taskCaption'), icon: 'plus' },
   {
@@ -3337,9 +3366,15 @@ const newTaskModes = computed<{ value: NewTaskMode; label: string; caption: stri
     caption: t('agents.board.newTaskModes.deepAnalysisCaption'),
     icon: 'analysis',
   },
+  {
+    value: 'marketer',
+    label: t('agents.board.newTaskModes.marketer'),
+    caption: t('agents.board.newTaskModes.marketerCaption'),
+    icon: 'marketer',
+  },
 ]);
 function onNewTaskMode(mode: NewTaskMode): void {
-  openLauncher(undefined, mode === 'deepAnalysis');
+  openLauncher(undefined, mode);
 }
 
 // Footer status: the binding first (it blocks launching outright), then the form nudge,
@@ -3449,8 +3484,8 @@ async function loadLaunchBranches(preferred: string | undefined): Promise<void> 
 // (openTaskFromText's `onCreated`); every other opening clears it.
 let onCardCreated: ((card: Task) => void) | undefined;
 
-// `deepAnalysis` seeds «Глибокий аналіз» for a NEW card; a card being edited keeps its own.
-function openLauncher(card?: Task, deepAnalysis = false): void {
+// `mode` seeds «Глибокий аналіз» or «Маркетолог» for a NEW card; a card being edited keeps its own.
+function openLauncher(card?: Task, mode: NewTaskMode = 'task'): void {
   // Before loadLaunchBranches(), which reads it. A card being edited stays in its own
   // project; a new one lands in the selected project, and the «Нова задача» button is
   // disabled unless there is one.
@@ -3480,8 +3515,9 @@ function openLauncher(card?: Task, deepAnalysis = false): void {
   draftBranchSlug.value = card?.branchSlug ?? '';
   draftEstimate.value = estimateTextFromMinutes(card?.estimateMinutes);
   draftHidden.value = card?.hidden ?? false;
-  const modes = cardModesFromCard(card, deepAnalysis);
+  const modes = cardModesFromCard(card, mode);
   draftDeep.value = modes.deepAnalysis;
+  draftMarketer.value = modes.marketer;
   draftAutoRun.value = modes.autoRun;
   openedAutoRun = modes.autoRun;
   // `tasks.branch` IS the base branch (the board labels it «Базова гілка»).
@@ -3597,6 +3633,7 @@ async function submitLauncher(asTask: boolean): Promise<void> {
     worktree: draftWorktree.value,
     hidden: draftHidden.value,
     deepAnalysis: draftDeep.value,
+    marketer: draftMarketer.value,
     autoRun: draftAutoRun.value,
     baseBranch: draftBaseBranch.value || undefined,
     branchSlug: draftBranchSlug.value,

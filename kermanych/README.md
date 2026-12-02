@@ -503,12 +503,33 @@ get the tool (native sessions ask through their harness's own form in the termin
 independent questions into one form and to go back to one question at a time when you ask for
 it. Spec: `docs/specs/2026-12-02-decision-questionnaire.md`.
 
+**«Маркетолог» analyses how people use the product, or sets its tracking up.** It is the third
+item of the «Нова задача» ▾ menu and a checkbox in the launcher, and it is stored on the card
+(`tasks.marketer`), so any launch of the card runs it. Kermanych collects no user data itself: the
+agent reads the project's own PostHog or Google Analytics through the analytics MCP servers in the
+repository's `.mcp.json` («ШІ-команда → MCP-сервери» → «Додати сервер» → «Аналітика»). Its opening
+turn is the «Маркетолог» agent's instruction (editable in «ШІ-команда → Агенти» like every agent),
+told what the project ships and which analytics servers its MCP files define, followed by the
+default skills `product-analytics` and `analytics-setup`. With a tracking plan
+(`docs/analytics/tracking-plan.md`) and data, it analyses — aggregates only, no personal data —
+answers with a report and files each proposal as a «Знахідка»; without them it drafts the plan
+from the code, asks you about goals, audience and the tool, installs the SDK and opens a pull
+request. It does not combine with «Глибокий аналіз» or «Дозволити автовиконання» (it may ask you
+something), so «Посіпака» never takes such a card. ЦУК files and starts one too («налаштуй
+аналітику в …»), and a regular report is a «Розклад» agent task with the skill
+`product-analytics`. Marketer cards and agents carry a chart mark where deep analysis has its
+magnifier. The agent's page at project scope lists the project's analytics servers with
+«Перевірити». Migration `20261203090000_task_marketer.sql` adds the column and the mode to
+`tasks_guard()`'s list; every task read selects it, so apply it before shipping a client that
+knows it. Spec: `docs/specs/2026-12-02-marketer-agent.md`.
+
 **«Дозволити автовиконання» lets «Посіпака» take a card by itself.** The switch is in the
 launcher, in the board's create/edit form and in the findings dialog, and it is stored on the
 card (`tasks.auto_run`). Only the card's author can switch it on; anyone can switch it off; and
 when anyone but the author changes what the card asks for (title, description, project, base
-branch, branch name, model, effort, prefix, worktree, images, «Глибокий аналіз»), the database
-switches it off. It does not combine with «Глибокий аналіз», which needs a person to interview.
+branch, branch name, model, effort, prefix, worktree, images, «Глибокий аналіз», «Маркетолог»,
+linked repositories), the database switches it off. It does not combine with «Глибокий аналіз»
+or «Маркетолог», which need a person to interview.
 Such cards carry the «Посіпака» mark on «Дошка» and in «Задачі». What the minion does with them
 is described under [Cloud tasks and local sessions](#cloud-tasks-and-local-sessions) →
 «Посіпака».
@@ -2532,7 +2553,8 @@ what Kermanych appends that no override changes, and how it ends.
   launch gets — the project's own row, else the workspace's, else the default (the source is
   named) — and links to the workspace scope. «Посіпака»'s page also has its machine block
   (activation, cap, pause); «Тестувальник»'s page has this machine's test accounts, sign-in page
-  and notes for the project.
+  and notes for the project; «Маркетолог»'s page lists the project's analytics MCP servers
+  (PostHog, Google Analytics) with «Перевірити», or links to «MCP-сервери» when there are none.
 - **User scope:** no agent layer.
 
 ### Skills («ШІ-команда → Навички»)
@@ -2667,12 +2689,16 @@ checkout, because that is where every session's harness starts.
 - **The catalog.** «Додати сервер» opens a catalog of popular servers (spec:
   `docs/specs/2026-11-16-mcp-catalog.md`), by group: browser and tests (Playwright, Chrome
   DevTools), code and issues (GitHub, Linear, Atlassian, Sentry), docs (Context7, Notion), design
-  (Figma), backend (Supabase, Neon, Vercel, Stripe) and web search (Brave Search, Firecrawl), with
+  (Figma), backend (Supabase, Neon, Vercel, Stripe), analytics (PostHog; Google Analytics through
+  Stape's hosted server or Google's own local one) and web search (Brave Search, Firecrawl), with
   a search and «Власний сервер» for anything else. A card says how the service signs in: no key,
   a key (the form asks for it, links to where it is issued, and stores it in `.env`), or OAuth
   (sign in inside the agent after saving). A pick fills the form, which you review and save as
   usual; a name already in `.mcp.json` shows as «вже додано». Supabase is added read-only
-  (`?read_only=true`). Local (`npx`) entries name an exact package version, never `@latest`, so a
+  (`?read_only=true`); PostHog read-only and without persons or session recordings
+  (`?readonly=true&features=…`); Google's GA4 server needs `uv` (`brew install uv`), a Google Cloud
+  project with the Analytics Admin and Data APIs, and in `.env` the path to a credentials JSON and
+  the project id. Local (`npx`, `uvx`) entries name an exact package version, never `@latest`, so a
   new release reaches agents only through a reviewed bump. The entries live in
   `apps/ui/src/lib/mcp-catalog.ts`, and a test holds each of them to saving cleanly, reaching
   codex and, for a local one, being pinned.
