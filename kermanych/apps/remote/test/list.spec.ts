@@ -20,22 +20,25 @@ const projects: RemoteProject[] = [
 ];
 
 describe("tierOf / needsAttention", () => {
-  it("ranks a question above a failure above work above the rest", () => {
-    expect(tierOf("waiting_input")).toBe(0);
-    expect(tierOf("error")).toBe(1);
-    expect(tierOf("conflict")).toBe(1);
-    expect(tierOf("queued")).toBe(2);
-    expect(tierOf("thinking")).toBe(2);
-    expect(tierOf("tool")).toBe(2);
-    for (const s of ["done", "in_review", "stopped", "merged", "backlog"] as const) expect(tierOf(s)).toBe(3);
+  it("ranks a question above a failure above a turn that awaits the operator above work above the rest", () => {
+    expect(tierOf({ status: "waiting_input" })).toBe(0);
+    expect(tierOf({ status: "error" })).toBe(1);
+    expect(tierOf({ status: "conflict" })).toBe(1);
+    expect(tierOf({ status: "done", awaitsOperator: true })).toBe(2);
+    expect(tierOf({ status: "in_review", awaitsOperator: true })).toBe(2);
+    expect(tierOf({ status: "queued" })).toBe(3);
+    expect(tierOf({ status: "thinking" })).toBe(3);
+    expect(tierOf({ status: "tool" })).toBe(3);
+    for (const status of ["done", "in_review", "stopped", "merged", "backlog"] as const) expect(tierOf({ status })).toBe(4);
   });
 
-  it("marks only questions and failures as needing the operator", () => {
-    expect(needsAttention("waiting_input")).toBe(true);
-    expect(needsAttention("error")).toBe(true);
-    expect(needsAttention("conflict")).toBe(true);
-    expect(needsAttention("thinking")).toBe(false);
-    expect(needsAttention("done")).toBe(false);
+  it("marks questions, failures and turns that await the operator as needing the operator", () => {
+    expect(needsAttention({ status: "waiting_input" })).toBe(true);
+    expect(needsAttention({ status: "error" })).toBe(true);
+    expect(needsAttention({ status: "conflict" })).toBe(true);
+    expect(needsAttention({ status: "done", awaitsOperator: true })).toBe(true);
+    expect(needsAttention({ status: "thinking" })).toBe(false);
+    expect(needsAttention({ status: "done" })).toBe(false);
   });
 });
 
@@ -50,6 +53,11 @@ describe("compareSessions", () => {
       session("conflict", "conflict", 5),
     ];
     expect(list.sort(compareSessions).map((s) => s.id)).toEqual(["asks", "conflict", "failed", "working", "new-done", "old-done"]);
+  });
+
+  it("puts a turn that awaits the operator above the working agents", () => {
+    const yours = { ...session("yours", "done", 90), awaitsOperator: true as const };
+    expect([session("working", "tool", 1), session("minion-done", "done", 0), yours].sort(compareSessions).map((s) => s.id)).toEqual(["yours", "working", "minion-done"]);
   });
 
   it("puts an unparsable time last within its tier", () => {

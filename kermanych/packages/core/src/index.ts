@@ -764,6 +764,7 @@ export {
   REMOTE_SOCKET_PATH,
   REMOTE_API_PREFIX,
   toRemoteSession,
+  awaitsOperator,
   remotePushKind,
   type RemoteTailscale,
   type RemoteDevice,

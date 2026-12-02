@@ -1,23 +1,25 @@
 // The list's order (spec → «grouped by project, «needs you» first»), pure so test/list.spec.ts can
 // pin it. Within a project: sessions that need the operator — a question (`waiting_input`) above a
-// failure (`error` / `conflict`) — then the working ones, then the rest; each tier newest first.
+// failure (`error` / `conflict`) above an agent that ended its turn and waits for the operator
+// (`awaitsOperator`) — then the working ones, then the rest; each tier newest first.
 // Projects follow their most urgent session, so a project with a question sits on top.
 
-import type { RemoteProject, RemoteSession, SessionStatus } from "@kermanych/core";
+import type { RemoteProject, RemoteSession } from "@kermanych/core";
 
-/** 0 asks, 1 failed, 2 works, 3 everything else. */
-export type Tier = 0 | 1 | 2 | 3;
+/** 0 asks, 1 failed, 2 awaits the operator after its turn, 3 works, 4 everything else. */
+export type Tier = 0 | 1 | 2 | 3 | 4;
 
-export function tierOf(status: SessionStatus): Tier {
-  if (status === "waiting_input") return 0;
-  if (status === "error" || status === "conflict") return 1;
-  if (status === "queued" || status === "thinking" || status === "tool") return 2;
-  return 3;
+export function tierOf(s: Pick<RemoteSession, "status" | "awaitsOperator">): Tier {
+  if (s.status === "waiting_input") return 0;
+  if (s.status === "error" || s.status === "conflict") return 1;
+  if (s.awaitsOperator) return 2;
+  if (s.status === "queued" || s.status === "thinking" || s.status === "tool") return 3;
+  return 4;
 }
 
 /** The «потребує уваги» mark: the operator owes the session something. */
-export function needsAttention(status: SessionStatus): boolean {
-  return tierOf(status) <= 1;
+export function needsAttention(s: Pick<RemoteSession, "status" | "awaitsOperator">): boolean {
+  return tierOf(s) <= 2;
 }
 
 function activityOf(s: RemoteSession): number {
@@ -26,7 +28,7 @@ function activityOf(s: RemoteSession): number {
 }
 
 export function compareSessions(a: RemoteSession, b: RemoteSession): number {
-  return tierOf(a.status) - tierOf(b.status) || activityOf(b) - activityOf(a) || a.id.localeCompare(b.id);
+  return tierOf(a) - tierOf(b) || activityOf(b) - activityOf(a) || a.id.localeCompare(b.id);
 }
 
 export type SessionGroup = {

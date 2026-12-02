@@ -44,6 +44,20 @@ describe("listedSessions", () => {
     ];
     expect(listedSessions(rows).map((s) => s.id)).toEqual(["b", "c", "a"]);
   });
+
+  it("puts a turn that awaits the operator above working agents, but not an unattended run's", () => {
+    const rows = [
+      session({ id: "working", lastActivityAt: "2026-11-24T11:00:00.000Z" }),
+      session({ id: "minion", status: "done", minion: true, lastActivityAt: "2026-11-24T10:30:00.000Z" }),
+      session({ id: "yours", status: "done", lastActivityAt: "2026-11-24T08:00:00.000Z" }),
+    ];
+    expect(listedSessions(rows).map((s) => s.id)).toEqual(["yours", "working", "minion"]);
+    expect(new RemoteFeed({ sessions: () => rows, projects: () => [] }).list().sessions.map((s) => [s.id, s.awaitsOperator ?? false])).toEqual([
+      ["yours", true],
+      ["working", false],
+      ["minion", false],
+    ]);
+  });
 });
 
 describe("RemoteFeed", () => {

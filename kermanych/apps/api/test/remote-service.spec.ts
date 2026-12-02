@@ -292,8 +292,33 @@ describe("push (decision 4)", () => {
     const n = t.pushes.length;
     t.events$.next({ type: "session_update", session: session({ id: "chat", kind: "chat", status: "waiting_input" }) });
     expect(t.pushes).toHaveLength(n);
-    // Finished work earns none either.
+    // Settling out of a failure is no turn the agent ended.
     t.events$.next({ type: "session_update", session: session({ id: "a", status: "done" }) });
+    expect(t.pushes).toHaveLength(n);
+  });
+
+  it("pushes a turn the agent ended without ask in a session the operator drives, never for unattended runs", async () => {
+    const t = make();
+    const d = t.registry.addRemoteDevice("phone", "hash");
+    t.registry.setRemoteDevicePush(d.id, sub("https://push.example/1"));
+    const unattended = [session({ id: "minion", minion: true }), session({ id: "schedule", schedule: { id: "s1", name: "Аналіз" } }), session({ id: "tester", kind: "review", tester: true })];
+    t.rows.current = [session({ id: "a" }), session({ id: "pr", status: "tool", prOpened: true }), ...unattended];
+    await turnOn(t);
+    setPresence(() => "away");
+
+    const settled = (s: Session) => {
+      const next = { ...s, status: s.prOpened ? ("in_review" as const) : ("done" as const) };
+      t.rows.current = t.rows.current.map((r) => (r.id === s.id ? next : r));
+      t.events$.next({ type: "session_update", session: next });
+    };
+    settled(t.rows.current[0]!);
+    expect(t.pushes.map((p) => p.payload)).toEqual([{ sessionId: "a", project: "Shop", title: "a", kind: "turn" }]);
+    // A turn that settles on «На ревʼю» (the branch has a PR) is a turn as well.
+    settled(t.rows.current[1]!);
+    expect(t.pushes.at(-1)?.payload).toMatchObject({ sessionId: "pr", kind: "turn" });
+
+    const n = t.pushes.length;
+    for (const s of unattended) settled(s);
     expect(t.pushes).toHaveLength(n);
   });
 
