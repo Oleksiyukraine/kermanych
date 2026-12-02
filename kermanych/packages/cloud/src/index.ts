@@ -361,3 +361,23 @@ export {
   upsertReleaseNotesSlack,
   deleteReleaseNotesSlack,
 } from "./slack";
+
+export type { TestRunPatch } from "./testing";
+export {
+  TestScenarioInUseError,
+  toTestScenario,
+  toTestRun,
+  toTestRunRow,
+  listTestScenarios,
+  createTestScenario,
+  updateTestScenario,
+  deleteTestScenario,
+  listTestRuns,
+  getTestRun,
+  insertTestRun,
+  updateTestRun,
+  deleteTestRun,
+  fileTestRunIssues,
+  uploadTestRunImage,
+  testRunImageUrls,
+} from "./testing";
