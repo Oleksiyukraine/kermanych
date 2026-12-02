@@ -42,7 +42,15 @@ worktrees, the RPC bridge — is shared.
   `~/.kermanych/worktrees/` layout no session names are
   removed, and so are their omp conversations (`~/.omp/agent/sessions/-.kermanych-worktrees-<id>`)
   no session reads; so are `$TMPDIR/kermanych-native/mcp-<id>.json` files of deleted sessions and
-  the session-browser partitions of deleted projects.
+  the session-browser partitions of deleted projects; and the services agents started through
+  omp's daemon (the `bash` tool's named services, `omp ps --all`) are stopped when they were
+  started in a worktree Kermanych made that is no longer on disk.
+- **A removed worktree** (finishing, deleting or retiring a session, and every sweep above) takes
+  with it the services its agents started through omp's daemon: each running `proc` unit filed
+  under that tree is stopped with `omp ps stop <id>` before the tree is deleted. These services
+  outlive the agent by design and are in no agent's process group, so nothing else would stop
+  them. Services the operator's own omp started from another directory, and in-place sessions'
+  ones (their directory is the project's own checkout), are left alone.
 - **Deleting a session** also deletes its omp conversation file (with its subagents' folder) and
   a native session's MCP config. A native agent's own harness transcript (claude's, codex's) stays,
   so it can still be resumed outside Kermanych. **Archiving** stops its omp child and frees its

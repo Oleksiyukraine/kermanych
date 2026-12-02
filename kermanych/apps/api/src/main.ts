@@ -11,6 +11,7 @@ import { setPresence, type PresenceProbe } from "./remote/presence";
 import { setScheduleTray, type ScheduleTrayListener } from "./schedules/schedule-tray";
 import { setUiProof, uiProofFor } from "./auth/ui-proof";
 import { ChildLedger, setChildLedger } from "./runtime/child-ledger";
+import { OmpServices, setOmpServices } from "./runtime/omp-services";
 
 export type {
   BrowserActionResult,
@@ -53,6 +54,9 @@ export async function bootstrap(
   const ledger = new ChildLedger();
   await ledger.open().catch((err: unknown) => console.warn(`[children] ledger unavailable: ${(err as Error).message}`));
   setChildLedger(ledger);
+  // A removed worktree takes the services its agents started through omp's daemon with it, and
+  // the startup sweep stops those of trees that are already gone (runtime/omp-services.ts).
+  setOmpServices(new OmpServices());
   // Images ride message/create payloads as base64 (omp caps each at 20 MiB),
   // so lift the body limit well past Express's 100 KB default.
   const app = await NestFactory.create<NestExpressApplication>(AppModule, { bodyParser: false });
