@@ -7,6 +7,7 @@ import { addedFileDiff, splitDiff, type SplitDiff } from "./split-diff";
 import { isGitBranchName, WORKTREE_FOLDERS, type TreeEntry, type FileContent, type ReleaseCommit } from "@kermanych/core";
 import { credentialEnv } from "../git/git-credentials";
 import { ompServices, within } from "../runtime/omp-services";
+import { runWorktreeTeardown } from "./worktree-config";
 
 export type ChangedFile = { path: string; added: number; removed: number };
 
@@ -235,8 +236,13 @@ export class WorktreeService {
   // throws, and a tree that cannot be deleted surfaces as git's own error at the next add.
   // The services the tree's agents started through omp's daemon go first: they outlive the agent,
   // and would keep their ports and run the removed branch's code (runtime/omp-services.ts).
+  // Before anything goes, the tree's own `teardown` runs (docs/specs/2026-12-02-worktree-setup.md,
+  // decision 9) while its files and services are still there. Its failure never stops the removal,
+  // and only the api log tells it: the session is being retired or is gone, with no log open.
   async removeWorktree(repoDir: string, wtDir: string): Promise<void> {
     if (!wtDir) return;
+    const failed = await runWorktreeTeardown(repoDir, wtDir);
+    if (failed) console.warn(`[worktree] teardown of ${wtDir} failed, removing it anyway: ${failed}`);
     const roots = [resolve(wtDir), await realpath(wtDir).catch(() => resolve(wtDir))];
     await ompServices()?.stopWhere((dir) => roots.some((root) => within(resolve(dir), root)), "its worktree is being removed");
     await git(repoDir, ["worktree", "remove", "--force", wtDir]);

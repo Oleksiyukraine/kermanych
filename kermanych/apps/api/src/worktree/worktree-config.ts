@@ -1,0 +1,74 @@
+// apps/api/src/worktree/worktree-config.ts
+// The worktree's own `.kermanych/worktree.json` (docs/specs/2026-12-02-worktree-setup.md): read
+// it, build the environment its commands get, and run its `teardown` before the tree goes.
+// The setup's run lives in WorktreeSetupService; the teardown is here because WorktreeService
+// runs it from removeWorktree, the one door every removal goes through (decision 9).
+import { execFile } from "node:child_process";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import {
+  WORKTREE_BRANCH_VAR,
+  WORKTREE_CONFIG_PATH,
+  WORKTREE_PATH_VAR,
+  WORKTREE_ROOT_VAR,
+  WORKTREE_TEARDOWN_MS,
+  parseWorktreeConfig,
+  type WorktreeConfig,
+  type WorktreeConfigStatus,
+} from "@kermanych/core";
+import { previewDotenv } from "../preview/preview-dotenv";
+import { minutes, spawnShellStep, stopShellStep, stripAnsi } from "../runtime/shell-step";
+
+export type WorktreeConfigFile = { status: WorktreeConfigStatus; config?: WorktreeConfig };
+
+export async function readWorktreeConfig(dir: string): Promise<WorktreeConfigFile> {
+  let text: string;
+  try {
+    text = await readFile(join(dir, WORKTREE_CONFIG_PATH), "utf8");
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT" || (err as NodeJS.ErrnoException).code === "ENOTDIR") return { status: { kind: "missing" } };
+    return { status: { kind: "invalid", error: `cannot read the file: ${(err as Error).message}` } };
+  }
+  const parsed = parseWorktreeConfig(text);
+  if (!parsed.ok) return { status: { kind: "invalid", error: parsed.error } };
+  return { status: { kind: "ok", setup: !!parsed.config.setup, teardown: !!parsed.config.teardown }, config: parsed.config };
+}
+
+// Decision 10: the worktree's `.env` by the preview's rules, under Kermanych's three names.
+export async function worktreeEnv(repo: string, wtDir: string, branch: string): Promise<Record<string, string>> {
+  return { ...(await previewDotenv(wtDir)), [WORKTREE_ROOT_VAR]: repo, [WORKTREE_PATH_VAR]: wtDir, [WORKTREE_BRANCH_VAR]: branch };
+}
+
+// The branch checked out in a tree ("" on a detached HEAD or a broken tree).
+function currentBranch(dir: string): Promise<string> {
+  const { promise, resolve } = Promise.withResolvers<string>();
+  execFile("git", ["branch", "--show-current"], { cwd: dir, timeout: 5_000 }, (err, out) => resolve(err ? "" : out.trim()));
+  return promise;
+}
+
+// Lines of a teardown's output kept for the failure's reason.
+const TEARDOWN_TAIL_LINES = 10;
+
+// Run the tree's `teardown`, if its file has one, within WORKTREE_TEARDOWN_MS. Never throws:
+// answers the failure's reason (with the output's last lines), or undefined when it exited 0 or
+// there was nothing to run. An invalid file is not a teardown failure — there is no command.
+export async function runWorktreeTeardown(repo: string, wtDir: string, limitMs = WORKTREE_TEARDOWN_MS): Promise<string | undefined> {
+  const { config } = await readWorktreeConfig(wtDir);
+  if (!config?.teardown) return undefined;
+  const env = await worktreeEnv(repo, wtDir, await currentBranch(wtDir));
+  const tail: string[] = [];
+  const step = spawnShellStep(config.teardown, wtDir, env, "worktree teardown", (line) => {
+    tail.push(stripAnsi(line));
+    if (tail.length > TEARDOWN_TAIL_LINES) tail.shift();
+  });
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    void stopShellStep(step, 2_000);
+  }, limitMs);
+  await step.exited;
+  clearTimeout(timer);
+  if (step.code === 0) return undefined;
+  const reason = timedOut ? `did not finish within ${minutes(limitMs)}` : step.reason;
+  return tail.length ? `${reason}\n${tail.join("\n")}` : reason;
+}

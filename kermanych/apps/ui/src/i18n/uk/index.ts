@@ -397,6 +397,20 @@ export const uk = {
       branch: 'Гілка',
       worktreeYes: 'так',
       worktreeNo: 'ні',
+      // The `WORKTREE` row's worktree setup (docs/specs/2026-12-02-worktree-setup.md, decision 13).
+      worktreeSetupNone: 'так · підготовка не налаштована',
+      worktreeSetupInvalid: 'так · worktree.json з помилкою',
+      worktreeSetupReady: 'так · підготовка налаштована',
+      worktreeSetupRunning: 'так · підготовка триває {time}',
+      worktreeSetupDone: 'так · підготовка ✓ {time}',
+      worktreeSetupFailed: 'так · підготовка ✗ {note}',
+      worktreeSetupOpen: 'Подробиці підготовки worktree',
+      worktreeSetupConfigure: 'Налаштувати',
+      worktreeSetupConfigureTip: 'Агент напише .kermanych/worktree.json за навичкою worktree-config: як підготувати свіжий worktree (залежності, генерація) і як прибрати за ним.',
+      worktreeSetupConfigureSent: 'Агент отримав завдання налаштувати підготовку worktree.',
+      worktreeSetupRun: 'Запустити',
+      worktreeSetupRunTip: 'Запустити підготовку worktree з .kermanych/worktree.json',
+      worktreeSetupReadFailed: 'Не вдалося прочитати налаштування підготовки: {error}',
       base: 'База',
       context: 'Контекст',
       skills: 'Скіли',
@@ -3347,6 +3361,7 @@ export const uk = {
     expand: 'Розгорнути етапи задачі',
     stage: {
       task: 'Задача',
+      setup: 'Підготовка',
       agent: 'Агент',
       pr: 'ПР',
       ci: 'CI',
@@ -3381,6 +3396,9 @@ export const uk = {
       awaitingReview: 'чекає ревʼю',
       prClosed: 'ПР закрито',
       mergeReady: 'можна зливати',
+      setupCode: 'код {code}',
+      setupTimeout: 'тайм-аут',
+      setupError: 'помилка',
     },
     action: {
       runNow: 'Запустити зараз',
@@ -3390,6 +3408,18 @@ export const uk = {
       signIn: 'Увійти',
       resolve: 'Розвʼязати',
       continue: 'Продовжити',
+      setupRerun: 'Запустити ще раз',
+    },
+    // «Підготовка»'s panel (components/kit/KWorktreeSetupPanel.vue).
+    setup: {
+      command: 'Команда',
+      log: 'Лог',
+      logEmpty: 'Лог порожній',
+      logFailed: 'Не вдалося прочитати лог: {error}',
+      running: 'триває {time}',
+      done: '✓ готово за {time}',
+      failed: '✗ {note} · {time}',
+      turnRunning: 'Агент зараз працює — запустити підготовку ще раз можна, коли його хід закінчиться',
     },
   },
   // «Петля після ПР» (docs/specs/2026-11-23-pr-feedback-loop.md): the CI / Ревʼю details of the
@@ -4435,6 +4465,7 @@ export const uk = {
     },
   },
   errors: {
+    worktree_setup_turn_running: 'агент зараз працює — запустити підготовку worktree ще раз можна, коли його хід закінчиться',
     conversation_id_missing: 'не вказано розмову (conversationId)',
     message_empty: 'повідомлення порожнє',
     workspace_missing: 'не вказано воркспейс',
@@ -4562,6 +4593,8 @@ export const uk = {
   },
   notices: {
     slot_wait: 'надіслано, чекає на слот · {running} з {limit} працюють',
+    worktree_setup_wait: 'надіслано, чекає, поки закінчиться підготовка worktree',
+    worktree_setup_failed: 'Підготовка worktree впала: {reason}\n{tail}',
     slot_wait_background: 'надіслано, чекає на слот · {running} з {limit} працюють, з них {background} — фонові запуски розкладу · «Запустити зараз» стартує без черги',
     watchdog_killed: 'Команду {command} зупинено: на машині закінчилась пам’ять ({size})',
     tool_commands_added:
