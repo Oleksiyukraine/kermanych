@@ -1,0 +1,93 @@
+# «Тестування»
+
+## Purpose — who uses the screen and for what
+
+A developer or tester of the project's team keeps the app's key user flows as saved scenarios
+(«залогінитись → створити товар → активувати/деактивувати») and has an agent walk one in the live
+app — on a fresh copy of a branch or on an open agent session — then files tasks from what failed.
+Spec: `docs/specs/2026-12-02-testing-scenarios.md`.
+
+## References
+
+- The operator's request (2026-12-02): a main-menu tab right after «Синергія»; «створити нове
+  тестування» or run an existing one; the workflow described in words; the agent performs it,
+  notes the problems, a task can be filed at the end.
+- «Синергія» (`apps/ui/src/pages/SynergyPage.vue`) — taken: the three-column frame (rail, stage
+  with the session browser, a right column with tabs), the bar with the title and actions, the
+  resizable seams.
+- «Тестувальник» QA verdicts (`QaVerdict.vue`) — taken: ✓ / ✗ / ⏸ marks and colours.
+- «Знахідки» «Створити задачу →» (`SessionFindings.vue`) — taken: one filing dialog for the board,
+  Jira and Plane.
+
+## Screens
+
+One page, route `/#/testing`, prototype `kermanych/apps/ui/src/pages/design/testing/`
+(`TestingDesignPage.vue`, `ProtoStepList.vue`, `fixtures.ts`). `?state=` picks the state; the strip
+of dashed buttons above the page switches it.
+
+- **Rail** — «+ Нове тестування», search, «Зараз» (running and queued runs of this machine), then
+  the project's scenarios with the last run's mark, when and on what, the step count and how many
+  scenarios it references (↳).
+- **Scenario** — the bar (title, who changed it, «▶ Запустити», «Редагувати», ⋯ with «Видалити»),
+  tabs «Кроки» (the description, the steps with referenced scenarios expanded as a group, «Після
+  запуску», where it is used) and «Запуски» (every run of the team, newest first).
+- **Editor** (edit and new) — title, «Опис воркфлоу», «✦ Розбити на кроки», the step list (action +
+  expected result, a reference row «↳ <сценарій>» with open / move / remove), «+ Крок», «↳
+  Сценарій…», the «Після запуску» block with the same controls.
+- **Start** — a modal: «Гілка» (branch picker) or «Сесія» (open agent sessions of the project).
+- **Run** — the bar (← back to the scenario, when, target and commit, live status, «■ Зупинити» or
+  «Створити задачу» / «↻ Запустити знову»). Live: the session browser in the centre. Finished: the
+  agent's summary and every issue (failed / blocked steps and problems noticed on the way) with its
+  screenshot and «Створити задачу →». Right column: «Кроки» (verdicts live, groups nested) and «Лог»
+  with the composer (the agent never waits for an answer).
+- **Створити задачу** — the findings dialog with the run's issues ticked in or out; an issue already
+  filed is shown with its key and cannot be ticked.
+
+## States
+
+| State | Screenshot |
+|---|---|
+| scenario, data | `screens/scenario-data@1280.png` |
+| scenario, «Запуски» | `screens/scenario-history@1280.png` |
+| edit | `screens/scenario-edit@1280.png` |
+| new, empty | `screens/new-empty@1280.png` |
+| start modal | `screens/start-branch@1280.png` |
+| a run queued behind another on the same branch (rail «Зараз») | `screens/rail-queued@1280.png` |
+| run, live | `screens/run-running@1280.png`, `screens/run-running@1024.png` |
+| run, finished with failures | `screens/run-done-failed@1280.png` |
+| filing dialog | `screens/run-task-dialog@1280.png` |
+| web build: «Запустити» disabled with the reason | `screens/scenario-web-build@1280.png` |
+| no scenarios | `screens/empty@1280.png` |
+| loading | `screens/loading@1280.png` |
+
+Narrow width: the app shell (MainLayout with the project sidebar) has no layout for 390, like
+«Синергія»; the smallest checked window is 1024, where a run's view hides the scenario rail and
+keeps the browser and the steps.
+
+## Decisions
+
+- The «Синергія» frame, not three separate screens (spec, decision 11).
+- A finished run shows its result in the centre, not the browser: the run's temporary browser is
+  gone with it.
+- References render as a nested group with ↳; in the editor a reference is one row (its steps are
+  edited in its own scenario).
+- The run's right column is «Кроки» first: verdicts are what the operator watches; «Лог» second.
+
+## Open questions
+
+None.
+
+## Acceptance criteria
+
+- «Тестування» is the tab right after «Синергія».
+- Every list, the scenario and the run show a skeleton while loading, never an empty state.
+- A web-build or back-end project shows «Запустити» disabled with the reason; scenarios and history
+  stay viewable and editable.
+- A live run's steps update as the agent reports them; a group shows its own mark.
+- From a finished run, a task can be filed for all chosen issues or for one; a filed issue shows its
+  key.
+
+## Kit gaps
+
+None: `KTabs`, `KBtn`, `KModal`, `KField`, `KSelect`, `KToggle`, `KCheckbox`, `KSkeleton`,
+`KBrowserPane`, `KPanel`, `KRequestBlock` cover it.

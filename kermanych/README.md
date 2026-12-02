@@ -2397,6 +2397,57 @@ project, on the session's device — item by item, and records a verdict for eac
 - **Routes.** `POST /api/sessions/:id/qa-run` (`{ scope?: "all" | "open" }`),
   `GET` / `PUT /api/tester/projects/:id`; the socket event `qa_checklist_update`.
 
+### «Тестування» (scenario runs)
+
+The «Тестування» tab, right after «Синергія», keeps the project's key user flows as saved scenarios
+and has an agent walk one in the live app (spec: `docs/specs/2026-12-02-testing-scenarios.md`).
+
+- **A scenario** is a title, the flow in your own words («залогінитись → створити товар →
+  активувати/деактивувати») and a list of steps, each an action with its expected result.
+  «✦ Розбити на кроки» turns the words into steps with one short model call (the «Тестувальник»
+  model of the project, Claude Sonnet 5.5 by default); edit the list or write the steps by hand. A
+  step can also be another scenario of the project («↳ Залогінитись»): a run takes its current
+  steps, any depth, and shows them as a group. A reference that leads back to the scenario itself
+  is refused, and so is deleting a scenario another one uses. «Після запуску» holds clean-up steps
+  that run always, also after a failure.
+- **Shared with the team.** Scenarios, runs, verdicts and screenshots are in the cloud (tables
+  `test_scenarios`, `test_scenario_refs`, `test_runs`, `test_run_filings`, private bucket
+  `test-run-images`, migration `20261202090000_testing_scenarios.sql`). Every member of the project
+  reads, writes and deletes scenarios; a run's verdicts are written only by the machine of the member
+  who started it; a run is deleted by its author or the workspace owner. Test accounts and passwords
+  stay on each machine (the «Тестувальник» settings page): a step names an account, each machine
+  types its own password.
+- **Running.** «▶ Запустити» asks what to test:
+  - **Гілка** — a testing copy of `origin/<branch>` on this machine (a detached worktree under the
+    project's worktrees folder, `kermanych-testing/<branch>`) with its own live preview. Each run
+    fetches the branch, resets the copy to it (`git clean -fd`: ignored files such as
+    `node_modules` stay, so a repeated `setup` is quicker) and restarts the preview. A copy unused for
+    7 days, or whose branch is gone from origin, is removed by Kermanych; the project's copies can
+    also be removed by hand. The back end the app talks to is whatever the project's `.env` says.
+  - **Сесія** — an open agent session of the project: its worktree and preview, as «Тестувальник»
+    uses them. Refused while the session is mid-turn or a QA run of it is open.
+  One run at a time per branch copy and per session: the next waits in «Зараз» and starts when the
+  first ends; different branches run side by side. A run takes no agent slot.
+- **The agent** («Тестування за сценарієм», instruction in «ШІ-команда → Агенти») works in its own
+  temporary browser (or, in a Mobile project, on the device after a clean start), signs in with
+  `browser_type_credential`, reports each step with `report_step_result` (✓ / ✗ / ⏸, a note,
+  a screenshot Kermanych takes for a failure) and anything else it notices with
+  `report_test_problem`. It puts `[kermanych-test] <date time>` into the name of everything it
+  creates. When a referenced scenario fails, the rest of the main steps are marked blocked and the
+  clean-up still runs. It never asks: you can write to it during the run («я сам увійшов через
+  Google»), and it goes on without waiting for an answer. «■ Зупинити» ends a run at once.
+- **After a run.** The centre shows the agent's summary and every failed or blocked step and noticed
+  problem with its screenshot. «Створити задачу» files one card / Jira issue / Plane work item for the
+  issues you tick; «Створити задачу →» files one issue (the same dialog as for «Знахідки»). A filed
+  issue shows its card or key and cannot be filed again.
+- **Limits.** As «Тестувальник»: a project with a browser runs in the desktop app only, a Mobile one
+  in either build, a back-end project not at all — scenarios and history stay viewable and editable
+  there. A run interrupted by quitting Kermanych ends as an error.
+- **Routes.** `POST /api/testing/runs` (`{ projectId, scenarioId, target: { kind: "branch", branch }
+  | { kind: "session", sessionId } }`), `POST /api/testing/runs/:id/stop`,
+  `POST /api/testing/draft-steps` (`{ projectId, text }`), `GET /api/testing/projects/:id/copies`,
+  `DELETE /api/testing/copies/:id`; the socket event `test_run_update`.
+
 ### Agents («ШІ-команда → Агенти»)
 
 A short list of Kermanych's own agents (spec: `docs/specs/2026-11-03-ai-team-agent-pages.md`),

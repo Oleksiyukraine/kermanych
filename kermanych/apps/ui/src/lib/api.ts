@@ -77,6 +77,9 @@ import type {
   GitInspect,
   GithubRepo,
   GitCloneState,
+  TestRun,
+  TestRunRefusal,
+  TestStep,
 } from '@kermanych/core';
 import { LineSplitter } from '@kermanych/core';
 import type {
@@ -166,16 +169,32 @@ export type MessageMode = 'prompt' | 'follow_up' | 'steer';
 // `code`+`params` let the UI re-render it in the active locale. `message` is the localized
 // line (falling back to `serverMessage` for an unknown code), so every existing `e.message`
 // call site shows localized prose with no change; `code`/`serverMessage` stay available.
+// `body` is the parsed error body, for a route that answers more than a message (a test run's
+// `refusal`).
 export class ApiError extends Error {
   readonly code: ApiErrorCode | undefined;
   readonly params: ApiErrorParams | undefined;
   readonly serverMessage: string;
-  constructor(message: string, serverMessage: string, code?: ApiErrorCode, params?: ApiErrorParams) {
+  readonly body: Record<string, unknown> | undefined;
+  constructor(message: string, serverMessage: string, code?: ApiErrorCode, params?: ApiErrorParams, body?: Record<string, unknown>) {
     super(message);
     this.name = 'ApiError';
     this.serverMessage = serverMessage;
     this.code = code;
     this.params = params;
+    this.body = body;
+  }
+}
+
+// `POST /testing/runs` refused the run (400 `{ message, refusal }`): `refusal` is core's
+// `TestRunRefusal`, which the page words in the active locale; `message` is the server's line.
+export class TestRunRefusedError extends ApiError {
+  constructor(
+    e: ApiError,
+    readonly refusal: TestRunRefusal,
+  ) {
+    super(e.message, e.serverMessage, e.code, e.params, e.body);
+    this.name = 'TestRunRefusedError';
   }
 }
 
@@ -191,6 +210,7 @@ async function toError(r: Response, used: string | undefined): Promise<Error> {
   let serverMessage = r.statusText || `HTTP ${r.status}`;
   let code: ApiErrorCode | undefined;
   let params: ApiErrorParams | undefined;
+  let parsed: Record<string, unknown> | undefined;
   if (text) {
     try {
       const body = JSON.parse(text) as {
@@ -203,11 +223,12 @@ async function toError(r: Response, used: string | undefined): Promise<Error> {
       serverMessage = m || body.error || serverMessage;
       code = body.code;
       params = body.params;
+      if (typeof body === 'object' && body !== null) parsed = body as Record<string, unknown>;
     } catch {
       serverMessage = text;
     }
   }
-  return new ApiError(localizeError(globalTr, code, params, serverMessage), serverMessage, code, params);
+  return new ApiError(localizeError(globalTr, code, params, serverMessage), serverMessage, code, params, parsed);
 }
 
 async function post<T>(path: string, body: unknown): Promise<T> {
@@ -435,6 +456,12 @@ export type SlackAccountStatus =
   | { connected: false }
   | { connected: true; teamName: string; userName: string; clientId: string };
 export type ReleaseNoteSent = { channelName: string; ts: string };
+
+// ── «Тестування» (docs/specs/2026-12-02-testing-scenarios.md): a run's target as the operator
+// picks it (the api snapshots the session's name and branch into the run), and a machine-local
+// testing copy — a detached worktree of `origin/<branch>` a branch run works in (decision 7).
+export type TestRunStartTarget = { kind: 'branch'; branch: string } | { kind: 'session'; sessionId: string };
+export type TestingCopy = { id: string; branch: string; path: string; lastUsedAt: string; busy: boolean };
 
 export const api = {
   // LOCAL project rows. Creation and deletion live in the cloud (see stores/projects.ts);
@@ -917,6 +944,29 @@ export const api = {
 
   // «Видалити сповіщення»: the slip only; its run stays in the task's history.
   deleteScheduleSlip: (id: string): Promise<void> => del(`/schedules/slips/${encodeURIComponent(id)}`),
+
+  // «Тестування»: runs are started and stopped by this machine's api (it drives the agent and
+  // the testing copy); the cloud row answers at once and `test_run_update` follows every change.
+  // A refusal (the platform, no browser host, an unbound checkout, the session's state) throws
+  // `TestRunRefusedError` with core's `refusal` code.
+  testingStartRun: (input: { projectId: string; scenarioId: string; target: TestRunStartTarget }): Promise<TestRun> =>
+    post<TestRun>('/testing/runs', input).catch((e: unknown) => {
+      const refusal = e instanceof ApiError ? e.body?.refusal : undefined;
+      throw typeof refusal === 'string' ? new TestRunRefusedError(e as ApiError, refusal as TestRunRefusal) : e;
+    }),
+
+  testingStopRun: (id: string): Promise<{ ok: true }> =>
+    post<{ ok: true }>(`/testing/runs/${encodeURIComponent(id)}/stop`, {}),
+
+  // «Чернетка кроків»: a free-text description → steps (one tool-less model turn).
+  testingDraftSteps: (projectId: string, text: string): Promise<{ steps: TestStep[] }> =>
+    post<{ steps: TestStep[] }>('/testing/draft-steps', { projectId, text }),
+
+  testingCopies: (projectId: string): Promise<TestingCopy[]> =>
+    get<TestingCopy[]>(`/testing/projects/${encodeURIComponent(projectId)}/copies`),
+
+  // «Очистити»: the copy's preview, worktree and row; refused while a run uses it.
+  testingRemoveCopy: (id: string): Promise<void> => del(`/testing/copies/${encodeURIComponent(id)}`),
 
   // «Аналітика» (docs/specs/2026-11-07-developer-analytics.md): personal and machine-local
   // (decision 1), aggregated in the api from this machine's ledger (decision 9). `projectIds`

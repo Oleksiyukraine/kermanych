@@ -26,9 +26,11 @@ export function isAnalyticsPeriod(v: unknown): v is AnalyticsPeriod {
 /**
  * What a session is, for the «тип сесії» split (decision 8.3). The stamped flags win over
  * `kind`: a Тестувальник is a `review` child, a Посіпака run or a synergy session is an
- * `agent`, a scheduled run is whichever kind it launched as. `design` is no longer derived (the
- * «Дизайн» tab is gone, docs/specs/2026-11-09-merge-design-into-synergy.md); it stays for the
- * usage rows recorded under it.
+ * `agent`, a scheduled run is whichever kind it launched as. A «Тестування» run is stamped
+ * `tester` too, but it walks a saved scenario, not a card's QA checklist: it is `testing`, kept
+ * out of the «Тестувальник» counts (docs/specs/2026-12-02-testing-scenarios.md). `design` is no
+ * longer derived (the «Дизайн» tab is gone, docs/specs/2026-11-09-merge-design-into-synergy.md);
+ * it stays for the usage rows recorded under it.
  */
 export const ANALYTICS_SESSION_CLASSES = [
   "agent",
@@ -36,6 +38,7 @@ export const ANALYTICS_SESSION_CLASSES = [
   "discussion",
   "review",
   "tester",
+  "testing",
   "minion",
   "design",
   "synergy",
@@ -45,8 +48,9 @@ export const ANALYTICS_SESSION_CLASSES = [
 export type AnalyticsSessionClass = (typeof ANALYTICS_SESSION_CLASSES)[number];
 
 export function analyticsSessionClass(
-  s: Pick<Session, "kind" | "tester" | "minion" | "synergy" | "schedule">,
+  s: Pick<Session, "kind" | "tester" | "testRun" | "minion" | "synergy" | "schedule">,
 ): AnalyticsSessionClass {
+  if (s.testRun) return "testing";
   if (s.tester) return "tester";
   if (s.minion) return "minion";
   if (s.synergy) return "synergy";

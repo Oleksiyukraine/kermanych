@@ -38,9 +38,10 @@ export function bucketOf(s: Session, parent: (id: string) => Session | undefined
 
 // Whether a session is work the operator tracks. Chats are the operator's own conversations,
 // not work to track, and anything `bucketOf` files as completed or as a backlog card is out:
-// archived and merged work (with the forks that hang off it) needs nothing.
+// archived and merged work (with the forks that hang off it) needs nothing. A «Тестування» run
+// lives on its own page (docs/specs/2026-12-02-testing-scenarios.md) and is out too.
 export function isTracked(s: Session, parent: (id: string) => Session | undefined): boolean {
-  if (s.kind === "chat") return false;
+  if (s.kind === "chat" || s.testRun) return false;
   const bucket = bucketOf(s, parent);
   return bucket !== "completed" && bucket !== "tasks";
 }

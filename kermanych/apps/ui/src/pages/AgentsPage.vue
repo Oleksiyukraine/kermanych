@@ -256,13 +256,14 @@
             <KAnalysisMark v-if="selectedSession.deepAnalysis" />
               <KMinionMark v-if="selectedSession.minion" kind="running" />
             <KScheduleMark v-if="selectedSession.schedule" :name="selectedSession.schedule.name" />
-            <!-- A tester walks this session's QA checklist: the run is one click away. -->
+            <!-- A tester walks this session's QA checklist: the run is one click away. A
+                 «Тестування» run's agent is hidden here: the mark leads to the run on that page. -->
             <button
               v-if="runningTester"
               type="button"
               class="agents__detail-tester mono"
               v-tip="t('tester.run.runningTip')"
-              @click="store.selectSession(runningTester.id)"
+              @click="openTester(runningTester)"
             ><KSpinner :size="9" />{{ t('tester.run.running') }}</button>
             <KDecisionMark v-if="selectedDecision" :reason="selectedDecision" />
             <KNotNeededMark v-else-if="selectedNotNeeded" :reason="selectedNotNeeded" />
@@ -1496,7 +1497,7 @@ import FinishSheet from 'components/agents/FinishSheet.vue';
 import QaRunButton from 'components/agents/QaRunButton.vue';
 import QaVerdict from 'components/agents/QaVerdict.vue';
 import KSpinner from 'components/kit/KSpinner.vue';
-import { runningTesterOf } from '../lib/tester';
+import { runningTesterOf, testRunRoute } from '../lib/tester';
 import KStatusLine from 'components/kit/KStatusLine.vue';
 import type { StatusLineLoading } from '../lib/status-line';
 import { usePrLoop } from 'stores/pr-loop';
@@ -1671,12 +1672,13 @@ const inScope = computed(() => new Set(scopedIds.value));
 // exactly as it is counted there. Researches live in the avatar window and Синергія sessions on
 // Синергія, each its only view; «Карта агентів» still shows them, because they are running
 // agents (AgentMap reads the store itself). «Імплементувати» clears `synergy`, and the session
-// shows up here as an ordinary agent.
+// shows up here as an ordinary agent. A «Тестування» run's agent (`testRun`) is neither here nor
+// on the map: that page is its only view (docs/specs/2026-12-02-testing-scenarios.md).
 const scopedBuckets = computed(() => {
   const byId = new Map(store.sessions.map((s) => [s.id, s]));
   const out: { session: Session; bucket: Bucket }[] = [];
   for (const s of store.sessions) {
-    if (s.kind === 'chat' || s.synergy || !inScope.value.has(s.projectId)) continue;
+    if (s.kind === 'chat' || s.synergy || s.testRun || !inScope.value.has(s.projectId)) continue;
     out.push({ session: s, bucket: bucketOf(s, (id) => byId.get(id)) });
   }
   return out;
@@ -1994,6 +1996,10 @@ const parentOfSelected = computed<Session | undefined>(() =>
 );
 // The tester walking the selected doer's QA checklist right now (docs/specs/2026-11-04-qa-tester-agent.md).
 const runningTester = computed(() => (selectedSession.value ? runningTesterOf(store.sessions, selectedSession.value.id) : undefined));
+function openTester(s: Session): void {
+  if (s.testRun) void router.push(testRunRoute(s.testRun));
+  else store.selectSession(s.id);
+}
 
 // A plain load that failed leaves `transcripts[id]` unset; this ends the skeleton for it.
 const transcriptFailed = ref<string | null>(null);
@@ -2427,10 +2433,11 @@ const menuOpen = ref(false);
 const sessionKey = (id: string): string => `session:${id}`;
 const findSession = (id: string): Session | undefined => store.sessions.find((x) => x.id === id);
 const goneFrom = (id: string) => (): boolean => !findSession(id);
-// A child of `id` the store did not hold before the fork/review — the result being waited on.
+// A child of `id` the store did not hold before the fork/review — the result being waited on. A
+// «Тестування» run started on the session meanwhile is not it.
 function childAppeared(id: string): () => boolean {
   const before = new Set(store.sessions.map((x) => x.id));
-  return () => store.sessions.some((x) => x.parentSessionId === id && !before.has(x.id));
+  return () => store.sessions.some((x) => x.parentSessionId === id && !x.testRun && !before.has(x.id));
 }
 const RUNNING_STATUSES: readonly SessionStatus[] = ['queued', 'thinking', 'tool'];
 // A fork or a delete can run for longer than the echo window; while the call itself is still

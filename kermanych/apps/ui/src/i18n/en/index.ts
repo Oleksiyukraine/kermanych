@@ -119,6 +119,7 @@ export const en: MessageSchema = {
       viewAgents: 'Agents',
       viewBoard: 'Board',
       viewSynergy: 'Synergy',
+      viewTesting: 'Testing',
       viewManagement: 'Management',
       viewAiTeam: 'AI team',
       viewAnalytics: 'Analytics',
@@ -249,6 +250,7 @@ export const en: MessageSchema = {
       summary: 'Summary',
       minion: 'Minion',
       tester: 'Tester',
+      'scenario-tester': 'Scenario tester',
       synergy: 'Synergy',
       'synergy-implement': 'Implement Synergy',
     },
@@ -1004,6 +1006,15 @@ export const en: MessageSchema = {
       saved: 'Tester settings saved',
       loadFailed: 'Could not read the tester settings: {error}',
       unsaved: 'There are unsaved changes. An account without a name or login is not saved.',
+    },
+  },
+  // «Тестування» (docs/specs/2026-12-02-testing-scenarios.md).
+  testing: {
+    errors: {
+      preview: 'The preview has no team cloud, so test scenarios and runs are available only in the app.',
+      cycle: 'Scenario «{title}» references itself through other scenarios. Remove one of the references.',
+      missing: 'A scenario a step references no longer exists. Remove that step.',
+      inUse: 'Other scenarios use this one: {titles}. Remove the references to it there first.',
     },
   },
   onboarding: {
@@ -4310,6 +4321,7 @@ export const en: MessageSchema = {
       discussion: 'discussion',
       review: 'review',
       tester: 'Tester',
+      testing: 'Testing',
       minion: 'Minion',
       design: 'design',
       synergy: 'synergy',
@@ -4395,6 +4407,7 @@ export const en: MessageSchema = {
     nail_game_opponents_invalid: 'pick 1 to {max} different opponent models',
     nail_game_model_unknown: 'the model {model} is not available on this machine',
     nail_game_board_invalid: 'the game sent a malformed board',
+    testing_draft_unreadable: 'the model did not answer with a list of steps — try again or write the steps yourself',
     image: {
       unsupported: 'unsupported type: {mime} (need PNG/JPEG/GIF/WebP)',
       unknownMime: 'unknown',
