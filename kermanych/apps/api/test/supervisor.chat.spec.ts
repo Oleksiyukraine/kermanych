@@ -54,7 +54,7 @@ vi.mock("@kermanych/cloud", () => ({
 
 import { SupervisorService } from "../src/supervisor/supervisor.service";
 import { RegistryService } from "../src/registry/registry.service";
-import type { AiScopeSet, SkillsService } from "../src/skills/skills.service";
+import { HandedSkills, type AiScopeSet, type SkillsService } from "../src/skills/skills.service";
 import type { AuthService } from "../src/auth/auth.service";
 import type { AiTrigger } from "@kermanych/cloud";
 import { stubSkills } from "./skills-stub";
@@ -66,7 +66,8 @@ const skills = {
   assignedForNames: async (_scope: AiScopeSet, names: readonly string[]) => ({ block: `\n\n<skill ${names.join(",")}>`, view: [], missing: [] }),
 } as unknown as SkillsService;
 
-function make() {
+// `library`: the skill texts each launch materialises, read at the time of that launch.
+function make(opts: { handed?: HandedSkills; library?: () => Map<string, string> } = {}) {
   const registry = new RegistryService(":memory:");
   const worktree = {
     isGitRepo: vi.fn().mockResolvedValue(true),
@@ -81,7 +82,10 @@ function make() {
     forkStart: vi.fn(async (_repo: string, base: string) => ({ ref: base, stale: false })),
     hasUncommitted: vi.fn().mockResolvedValue(false),
   };
-  const sup = new SupervisorService(registry, worktree as unknown as WorktreeService, auth, skills);
+  const lib = opts.library;
+  const sup = new SupervisorService(registry, worktree as unknown as WorktreeService, auth,
+    lib ? ({ ...skills, materialize: async () => ({ view: [], handed: lib() }) } as unknown as SkillsService) : skills,
+    undefined as never, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, opts.handed);
   return { sup, registry, worktree };
 }
 
@@ -345,6 +349,24 @@ describe("promoteChatToAgent", () => {
 
     expect(registry.listSessions().find((s) => s.id === chat.id)).toMatchObject({ projectId: g.id, kind: "chat" });
     expect(worktree.addWorktree).not.toHaveBeenCalled();
+  });
+
+  // docs/specs/2026-11-07-skill-improvement-review.md, decision 3: the promoted agent forks the
+  // chat's transcript, which still shows the texts the chat read, so improve_skill must compare
+  // against those and not against the library the promotion materialised.
+  it("keeps the skill texts the chat held and adds only skills it never held", async () => {
+    let library = new Map([["deploy", "old deploy"]]);
+    const handed = new HandedSkills();
+    const { sup, registry } = make({ handed, library: () => library });
+    const g = registry.upsertProject({ id: "p1", name: "g", localRepoPath: "/tmp/proj" });
+    const chat = await discussedChat(sup, g.id, "Додати експорт у CSV");
+    const at = handed.get(chat.id, "deploy")!.at;
+
+    library = new Map([["deploy", "new deploy"], ["review", "review text"]]);
+    await sup.promoteChatToAgent(chat.id, "card-1");
+
+    expect(handed.get(chat.id, "deploy")).toEqual({ at, body: "old deploy" });
+    expect(handed.get(chat.id, "review")?.body).toBe("review text");
   });
 });
 

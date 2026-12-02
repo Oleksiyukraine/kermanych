@@ -91,6 +91,10 @@ Kept: 8 of the 12 records, wholly or in part. Dropped as noise: 4, 5, 8, 9.
      so the texts the session already held stay, each with the time it was handed, and only a skill
      it never held is added with the text the resume materialised. After an api restart there is
      nothing to keep, so that resume counts as a launch and a change made before it is not refused.
+   - A fork reloads another transcript the same way: a discussion branch copies its parent's, a
+     chat promoted to an agent keeps its own. The fork holds a copy of what the source session held
+     (the same texts and times) and adds only a skill the source never held. A source nothing is
+     known of (an api restart) counts as a launch, as for a resume.
    - Rejected: only an instruction to give up when a refusal shows the lesson (the 4/5 pair had no
      refusal); doing nothing.
 

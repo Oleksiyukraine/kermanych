@@ -284,3 +284,31 @@ describe("what a resume hands the agent", () => {
     expect(handed.get(chat.id, "review")?.body).toBe("review text");
   });
 });
+
+// The same for a fork: a discussion branch reloads its parent's transcript, so it holds what the
+// parent was handed, not what the branch materialised.
+describe("what a fork hands the agent", () => {
+  it("copies the texts the parent held and adds only skills the parent never held", async () => {
+    let library = new Map([["deploy", "old deploy"]]);
+    const handed = new HandedSkills();
+    const { sup, registry, project } = make(
+      skillsStub(async () => ({ configPath: "/tmp/p1.config.yml", view: [], handed: library })),
+      undefined,
+      handed,
+    );
+    const parent = registry.createSession({
+      projectId: project.id, name: "AAA", task: "t", worktreePath: "/tmp/wt", branch: "feature/aaa",
+      kind: "agent", runtime: "omp", status: "done", ompSessionFile: "/tmp/aaa.jsonl",
+    });
+    await sup.resume(parent.id);
+    const at = handed.get(parent.id, "deploy")!.at;
+
+    library = new Map([["deploy", "new deploy"], ["review", "review text"]]);
+    const child = await sup.branchSession(parent.id);
+
+    expect(handed.get(child.id, "deploy")).toEqual({ at, body: "old deploy" });
+    expect(handed.get(child.id, "review")?.body).toBe("review text");
+    // The child's own copy: what it adds or is shown later is not the parent's.
+    expect(handed.get(parent.id, "review")).toBeUndefined();
+  });
+});

@@ -344,15 +344,18 @@ export class HandedSkills {
   }
 
   /**
-   * A resume onto the session's own transcript: the conversation still shows the texts it was
-   * handed before, so those stay, and only a skill it never held is added. A session nothing is
-   * known of (an api restart) takes `bodies` as a launch would.
+   * A child that reloads a transcript the session `from` already read: its own on a resume, or the
+   * one a fork copies (a discussion branch takes its parent's, a promoted chat keeps its own). The
+   * conversation still shows the texts `from` was handed, so those stay, and only a skill it never
+   * held is added. A source nothing is known of (an api restart) takes `bodies` as a launch would.
    */
-  resumed(sessionId: string, bodies: Map<string, string> | undefined): void {
-    const held = this.bySession.get(sessionId);
-    if (!held) return this.launched(sessionId, bodies);
+  resumed(sessionId: string, bodies: Map<string, string> | undefined, from = sessionId): void {
+    const source = this.bySession.get(from);
+    if (!source) return this.launched(sessionId, bodies);
+    const held = from === sessionId ? source : new Map([...source].map(([name, e]) => [name, { ...e }]));
     const at = Date.now();
     for (const [name, body] of bodies ?? []) if (!held.has(name)) held.set(name, { at, body });
+    this.bySession.set(sessionId, held);
   }
 
   /** The text the session holds for `name`, and when it was handed. */
