@@ -537,10 +537,13 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
 
   // Lay out the project's skill library for one child and remember how to label its rows.
   // Never throws: a library failure must degrade to "no library", never to a failed launch.
-  private async ompSkills(projectId: string, cwd: string, sessionId: string): Promise<string | undefined> {
+  // `resumed`: the child reloads this session's own transcript, which still shows the skill texts
+  // it read before, so what it was handed stays (HandedSkills.resumed).
+  private async ompSkills(projectId: string, cwd: string, sessionId: string, resumed = false): Promise<string | undefined> {
     try {
       const { configPath, view, stale, handed } = await this.skills.materialize(this.aiScope(projectId), cwd);
-      this.handedSkills?.launched(sessionId, handed);
+      if (resumed) this.handedSkills?.resumed(sessionId, handed);
+      else this.handedSkills?.launched(sessionId, handed);
       const labels = new Map<string, SkillLabel>();
       for (const v of view) {
         // A shadowed name means the agent will read the REPOSITORY's file, so the badge
@@ -561,7 +564,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       // programming error (a missing dependency) as readily as an expected degradation
       // (offline cloud, invalid project id, EACCES on the skills root).
       console.warn(`[supervisor] no skill library for session ${sessionId}: ${(err as Error).message}`);
-      this.handedSkills?.launched(sessionId, undefined);
+      if (resumed) this.handedSkills?.resumed(sessionId, undefined);
+      else this.handedSkills?.launched(sessionId, undefined);
       return undefined;
     }
   }
@@ -4724,7 +4728,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     const resumeHandle = s.ompSessionFile;
     // A «Синергія» child wakes as it was born (spawnLaunched): no skills, no triggers.
     const synergy = s.synergy ? await this.synergyInstruction(s.projectId) : undefined;
-    const configPath = s.synergy ? undefined : await this.ompSkills(s.projectId, dir, id);
+    const configPath = s.synergy ? undefined : await this.ompSkills(s.projectId, dir, id, !!resumeHandle);
     const extensionPath = s.synergy ? undefined : await this.ompTriggers(s.projectId, dir, id);
     // Forks (discussion/review) never get the session browser; agents, chats and a «Тестувальник»
     // run (docs/specs/2026-11-04-qa-tester-agent.md, decision 8) do.

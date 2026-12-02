@@ -84,8 +84,13 @@ Kept: 8 of the 12 records, wholly or in part. Dropped as noise: 4, 5, 8, 9.
    `summary` of every recorded change since, and asks the agent to call again only if its lesson is
    not covered yet, with `find` copied from the new text. The second call goes through as usual.
    - «Handed» means the text the session's latest launch resolved (the materialised library).
-     Changes the session made itself do not count. An api restart forgets what was handed; then no
-     call is refused for staleness.
+     Changes the session made itself do not count. An api restart forgets what was handed: until
+     the session's child is started again, no call is refused for staleness.
+   - A resume that reloads the session's own transcript (a sleeping session woken, a child that
+     exited or crashed) is not a new launch: the transcript still shows the texts the agent read,
+     so the texts the session already held stay, each with the time it was handed, and only a skill
+     it never held is added with the text the resume materialised. After an api restart there is
+     nothing to keep, so that resume counts as a launch and a change made before it is not refused.
    - Rejected: only an instruction to give up when a refusal shows the lesson (the 4/5 pair had no
      refusal); doing nothing.
 
