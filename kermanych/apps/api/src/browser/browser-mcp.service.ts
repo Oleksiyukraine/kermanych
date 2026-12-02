@@ -52,6 +52,7 @@ import {
   isTesterSession,
   maskSecret,
 } from "../tester/tester-tools";
+import { TEST_PROBLEM_TOOL_DEF, TEST_RUN_TOOL_NAMES, TEST_STEP_RESULT_TOOL_DEF, TestRunRecorder, type RunScreenshot } from "../testing/test-run-recorder";
 import {
   CREDENTIAL_TOOL,
   DEVICE_CREDENTIAL_TOOL,
@@ -59,6 +60,7 @@ import {
   DEVICE_PLATFORM_BUTTONS,
   PREVIEW_CONFIG_PATH,
   PREVIEW_DEVICE_STEP,
+  TEST_STEP_RESULT_TOOL,
   isDevicePlatform,
   platformHasBrowser,
   platformHasDevice,
@@ -773,14 +775,28 @@ export class BrowserMcpService {
     // improve_skill's work. Optional and last so specs construct the service positionally
     // without it — then the tool is not listed.
     @Optional() private improvements?: SkillImprovementService,
+    // «Тестування»'s run tools (docs/specs/2026-12-02-testing-scenarios.md). Optional and last, so
+    // specs construct the service without it — then those tools refuse.
+    @Optional() private testRuns?: TestRunRecorder,
   ) {}
 
   // Whose live preview — and, in a Mobile project, whose device — a session's tools act on: its
   // own, or for a tester run the parent's (docs/specs/2026-11-04-qa-tester-agent.md, decision 6;
   // docs/specs/2026-11-04-tester-mobile-device.md, decision 1) — no second set of dev servers
-  // from the same worktree, no second device.
+  // from the same worktree, no second device. A «Тестування» run's parent may be a testing copy,
+  // whose id the preview and the device resolve like a session's.
   private previewOwner(session: Session): string {
     return isTesterSession(session) && session.parentSessionId ? session.parentSessionId : session.id;
+  }
+
+  // The session whose worktree and device a tester run uses: its parent session, or a «Тестування»
+  // run's testing copy (docs/specs/2026-12-02-testing-scenarios.md), which owns a worktree.
+  private ownerOf(session: Session): Pick<Session, "id" | "worktree" | "worktreePath"> | undefined {
+    if (!isTesterSession(session)) return session;
+    const parent = this.registry.listSessions().find((s) => s.id === session.parentSessionId);
+    if (parent) return parent;
+    const copy = session.parentSessionId ? this.registry.getTestingCopy(session.parentSessionId) : undefined;
+    return copy ? { id: copy.id, worktree: true, worktreePath: copy.worktreePath } : undefined;
   }
 
   // The doer's device belongs to its tester until the run is retired
@@ -886,8 +902,11 @@ export class BrowserMcpService {
         // A tester run (a `review` child stamped `tester`) gets the agent's browser or device and
         // the parent's preview, plus its QA and credential tools; any other review or discussion
         // fork is never handed this server at all. In a Mobile project the device and the preview
-        // are the doer's (docs/specs/2026-11-04-tester-mobile-device.md, decisions 1 and 7).
+        // are the doer's (docs/specs/2026-11-04-tester-mobile-device.md, decisions 1 and 7). A
+        // «Тестування» run is a tester too, with its run's tools instead of the QA ones and no
+        // findings: its problems are the run's (docs/specs/2026-12-02-testing-scenarios.md).
         const tester = isTesterSession(session);
+        const testRun = tester && !!session.testRun;
         const device = platformHasDevice(platform);
         const level = this.registry.skillImprovementLevel();
         const improve = level !== "off" && this.improvesSkills(session) ? level : undefined;
@@ -901,9 +920,10 @@ export class BrowserMcpService {
           ...(tester && device ? [DEVICE_CREDENTIAL_TOOL_DEF] : []),
           // A «Синергія» prototype gets the browser and the preview only (decision 7): findings
           // belong to the agent that implements it.
-          ...(session?.synergy ? [] : findings),
+          ...(session?.synergy || testRun ? [] : findings),
           ...(session?.minion === true ? [OUTCOME_TOOL] : []),
-          ...(tester ? [QA_RESULT_TOOL_DEF, QA_CHECKLIST_TOOL_DEF] : []),
+          ...(tester && !testRun ? [QA_RESULT_TOOL_DEF, QA_CHECKLIST_TOOL_DEF] : []),
+          ...(testRun ? [TEST_STEP_RESULT_TOOL_DEF, TEST_PROBLEM_TOOL_DEF] : []),
           ...(improve ? [improveSkillTool(language, improve)] : []),
         ];
         return result({ tools });
@@ -912,7 +932,10 @@ export class BrowserMcpService {
         const name = typeof params.name === "string" ? params.name : "";
         const args = (params.arguments && typeof params.arguments === "object" ? params.arguments : {}) as Record<string, unknown>;
         let run: Promise<ToolResult>;
-        if (FINDING_TOOL_NAMES.has(name))
+        // A «Тестування» run is listed neither the findings nor the QA tools: a call by name is refused.
+        const testRunCaller = (FINDING_TOOL_NAMES.has(name) || TESTER_QA_TOOL_NAMES.has(name)) && !!this.registry.listSessions().find((s) => s.id === sessionId)?.testRun;
+        if (testRunCaller) run = Promise.reject(new Error(`${name} is not available in a «Тестування» run: record a problem with report_test_problem.`));
+        else if (FINDING_TOOL_NAMES.has(name))
           run = Promise.resolve().then(() => this.callFinding(sessionId, name, args));
         else if (name === IMPROVE_SKILL_TOOL_NAME && this.improvements) {
           const improvements = this.improvements;
@@ -938,11 +961,18 @@ export class BrowserMcpService {
         else if (UNQUEUED.has(name)) run = this.call(sessionId, name, args);
         else {
           // The device has one screen as the page has one view: its actions queue the same way —
-          // on the device's own session, which for a tester run is the doer's.
+          // on the device's own session, which for a tester run is the doer's. A «Тестування»
+          // run's report queues there too: its screenshot is of the screen the queue drives.
           const onDevice = DEVICE_TOOL_NAMES.has(name) || name === DEVICE_CREDENTIAL_TOOL;
-          const exec = onDevice ? () => this.callDevice(sessionId, name, args) : () => this.call(sessionId, name, args);
-          const caller = onDevice ? this.registry.listSessions().find((s) => s.id === sessionId) : undefined;
-          const key = caller ? this.previewOwner(caller) : sessionId;
+          const report = TEST_RUN_TOOL_NAMES.has(name);
+          const exec = report
+            ? () => this.callTestRun(sessionId, name, args)
+            : onDevice
+              ? () => this.callDevice(sessionId, name, args)
+              : () => this.call(sessionId, name, args);
+          const caller = onDevice || report ? this.registry.listSessions().find((s) => s.id === sessionId) : undefined;
+          const deviceQueue = onDevice || (report && platformHasDevice(this.registry.listProjects().find((p) => p.id === caller?.projectId)?.platform));
+          const key = caller && deviceQueue ? this.previewOwner(caller) : sessionId;
           run = (this.queues.get(key) ?? Promise.resolve()).then(exec);
           const tail = run.catch(() => undefined);
           this.queues.set(key, tail);
@@ -967,6 +997,31 @@ export class BrowserMcpService {
     return callFindingTool(this.registry, sessionId, name, args, () => this.findingReported$.next(sessionId));
   }
 
+  // A «Тестування» run's report (docs/specs/2026-12-02-testing-scenarios.md, decision 6), on the
+  // queue of the screen it may photograph.
+  private async callTestRun(sessionId: string, name: string, args: Record<string, unknown>): Promise<ToolResult> {
+    const session = this.registry.listSessions().find((s) => s.id === sessionId);
+    if (!session) throw new Error("This session no longer exists.");
+    if (!session.testRun || !this.testRuns) throw new Error(`${name} is only for «Тестування» runs.`);
+    const capture = () => this.runScreen(session);
+    return name === TEST_STEP_RESULT_TOOL ? this.testRuns.reportStep(session, args, capture) : this.testRuns.reportProblem(session, args, capture);
+  }
+
+  // What a run's agent sees now: the run's own page in the session browser, or in a Mobile project
+  // the screen of the device it drives (its parent's).
+  private async runScreen(session: Session): Promise<RunScreenshot> {
+    const platform = this.registry.listProjects().find((p) => p.id === session.projectId)?.platform;
+    if (platformHasDevice(platform)) {
+      const owner = this.previewOwner(session);
+      if (!this.device.runtime(owner)) throw new Error("the device is not running.");
+      return { bytes: await this.device.screenshot(owner), contentType: "image/png" };
+    }
+    const host = browserHost();
+    if (!host || !platformHasBrowser(platform)) throw new Error("the session browser is not available.");
+    const shot = await host.screenshot({ sessionId: session.id, projectId: session.projectId, ephemeral: true }, { fullPage: false });
+    return { bytes: Buffer.from(shot.data, "base64"), contentType: shot.mimeType };
+  }
+
   private async call(sessionId: string, name: string, args: Record<string, unknown>): Promise<ToolResult> {
     const host = browserHost();
     if (!host) throw new Error("The session browser is not available: Kermanych is running without its desktop app.");
@@ -977,7 +1032,7 @@ export class BrowserMcpService {
     if (!platformHasBrowser(platform)) throw new Error(`The session browser is off: this is a ${platform} project.`);
     const target: BrowserTarget = { sessionId, projectId: session.projectId, ...(isTesterSession(session) ? { ephemeral: true } : {}) };
     // A tester run writes screenshots into the tested session's worktree: it has none of its own.
-    const shotOwner = isTesterSession(session) ? this.registry.listSessions().find((s) => s.id === session.parentSessionId) : session;
+    const shotOwner = this.ownerOf(session);
     switch (name) {
       case "browser_navigate": {
         const url = typeof args.url === "string" && args.url ? args.url : this.preview.urlOf(this.previewOwner(session));
@@ -1050,6 +1105,7 @@ export class BrowserMcpService {
         if (fullPage && ref) throw new Error("`full_page` and `ref` cannot be combined.");
         // A chat in the operator's checkout has no worktree of its own: writing there would
         // change the operator's files behind their back.
+        if (path !== undefined && session.testRun) throw new Error(TEST_RUN_NO_FILES);
         if (path !== undefined && (!shotOwner?.worktree || !shotOwner.worktreePath))
           throw new Error("`path` needs a session with its own worktree; this one works in the operator's checkout.");
         const file = path === undefined ? undefined : screenshotFile(shotOwner!.worktreePath, path);
@@ -1180,7 +1236,7 @@ export class BrowserMcpService {
     if (!platformHasDevice(platform)) throw new Error(`The device is off: this project's platform is ${platform ?? "not set"}, not Mobile.`);
     // A tester run drives its doer's device, once its clean start has run; the doer is locked out
     // meanwhile (docs/specs/2026-11-04-tester-mobile-device.md, decisions 1 and 2).
-    const owner = tester ? this.registry.listSessions().find((s) => s.id === session.parentSessionId) : session;
+    const owner = this.ownerOf(session);
     if (!owner) throw new Error("The tested session no longer exists.");
     if (tester && !this.testerCleaned(session.id, owner.id))
       throw new Error("Start the preview with preview_start first: a «Тестувальник» run starts from a clean app.");
@@ -1199,6 +1255,7 @@ export class BrowserMcpService {
       case "device_screenshot": {
         const path = optStr(args, "path");
         // A tester run's screenshots go into the tested session's worktree: it has none of its own.
+        if (path !== undefined && session.testRun) throw new Error(TEST_RUN_NO_FILES);
         if (path !== undefined && (!owner.worktree || !owner.worktreePath))
           throw new Error("`path` needs a session with its own worktree; this one works in the operator's checkout.");
         const file = path === undefined ? undefined : screenshotFile(owner.worktreePath, path);
@@ -1365,6 +1422,8 @@ export class BrowserMcpService {
 }
 
 const DEVICE_PAUSED = "The operator paused your control of this session's device and preview. Ask them to resume it, or wait.";
+// A «Тестування» run's screenshots go with its verdicts (report_step_result `screenshot: true`).
+const TEST_RUN_NO_FILES = "A «Тестування» run writes no files: attach the screen with `screenshot: true` on report_step_result or report_test_problem instead of `path`.";
 const DEVICE_BUSY =
   "The device is busy with a «Тестувальник» run of this session: wait until it ends (the operator hands its result over to you or discards it). preview_status and preview_logs still answer.";
 const SWIPE_DIRECTIONS = ["up", "down", "left", "right"];

@@ -211,6 +211,24 @@ const TESTER = [
   "## QA checklist\n{{items}}",
 ].join("");
 
+// «Тестування за сценарієм» (docs/specs/2026-12-02-testing-scenarios.md, decision 13): a run of a
+// saved scenario on a branch's testing copy or an open session. Kermanych appends
+// `scenarioTesterContract` (testing.ts) after this text — the default or a workspace's rewrite — so
+// how the steps are reported never depends on the editable part.
+const SCENARIO_TESTER = [
+  "You are «Тестування за сценарієм» (Scenario tester). Walk the saved test scenario below in the running app the ",
+  "way a human tester would, step by step, and record what happened. You do not change code.\n\n",
+  "- Perform each step as a user would: open the screen, click or tap, type, wait for the result. Judge only what ",
+  "you can observe in the running app.\n",
+  "- Sign in only with the test accounts below. Sign-in: {{loginPath}}\n",
+  "- Follow the project notes below; never perform an action they forbid.\n\n",
+  "## Scenario\n{{scenario}}\n\n",
+  "## What is tested\n{{target}}\n\n",
+  "## Test accounts\n{{accounts}}\n\n",
+  "## Project notes\n{{notes}}\n\n",
+  "## Steps\n{{steps}}",
+].join("");
+
 // How GIT_TOKEN reaches `git push`/`git fetch` over HTTPS — ONE form for PULL_REQUEST, COMMIT and
 // baseSyncBlock, so agents never improvise their own. git does not read GH_TOKEN itself; the two
 // `-c` flags make `gh` its credential helper for that one command (the empty one clears any stored
@@ -385,6 +403,9 @@ export const SYNERGY_IMPLEMENT_AGENT_ID = "synergy-implement";
 // «Тестувальник» (docs/specs/2026-11-04-qa-tester-agent.md): run from «Виконати тестування» on a
 // doer session, never from a trigger (it needs a parent and a scope).
 export const TESTER_AGENT_ID = "tester";
+// «Тестування за сценарієм» (docs/specs/2026-12-02-testing-scenarios.md): run from the «Тестування»
+// page only, never from a trigger (it needs a scenario and a target).
+export const SCENARIO_TESTER_AGENT_ID = "scenario-tester";
 
 export const AGENTS: readonly AgentDef[] = [
   { id: "review", labelKey: "agents.role.review", kind: "session", instruction: REVIEW, holes: ["task", "base", "branch", "diff"] },
@@ -396,6 +417,7 @@ export const AGENTS: readonly AgentDef[] = [
   { id: SYNERGY_AGENT_ID, labelKey: "agents.role.synergy", kind: "session", instruction: SYNERGY, holes: [] },
   { id: SYNERGY_IMPLEMENT_AGENT_ID, labelKey: "agents.role.synergy-implement", kind: "session", instruction: SYNERGY_IMPLEMENT, holes: ["branch", "base", "brief"] },
   { id: TESTER_AGENT_ID, labelKey: "agents.role.tester", kind: "session", instruction: TESTER, holes: ["loginPath", "task", "accounts", "notes", "items"] },
+  { id: SCENARIO_TESTER_AGENT_ID, labelKey: "agents.role.scenario-tester", kind: "session", instruction: SCENARIO_TESTER, holes: ["loginPath", "scenario", "target", "accounts", "notes", "steps"] },
   { id: "finish", labelKey: "agents.role.finish", kind: "automation" },
   { id: "summary", labelKey: "agents.role.summary", kind: "automation" },
 ];

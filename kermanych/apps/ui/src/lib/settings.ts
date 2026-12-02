@@ -24,7 +24,7 @@
 // per machine by the api (`/machine/resources`); so does the voice conversation's OpenAI key
 // («Голос», stored per machine by the api, `/voice/key`).
 
-import { MINION_AGENT_ID, PLATFORMS, SYNERGY_AGENT_ID, SYNERGY_IMPLEMENT_AGENT_ID, TESTER_AGENT_ID, type AgentDef, type EnvEntry, type MachineResources, type Platform, type RepoSkill, type ResourceLimits, type ResourcesUpdate, type SkillView } from '@kermanych/core';
+import { MINION_AGENT_ID, PLATFORMS, SCENARIO_TESTER_AGENT_ID, SYNERGY_AGENT_ID, SYNERGY_IMPLEMENT_AGENT_ID, TESTER_AGENT_ID, type AgentDef, type EnvEntry, type MachineResources, type Platform, type RepoSkill, type ResourceLimits, type ResourcesUpdate, type SkillView } from '@kermanych/core';
 import type { AiAgentSkill, TriggerSource } from '@kermanych/cloud';
 
 export type SettingsScope = 'project' | 'workspace' | 'app';
@@ -333,6 +333,9 @@ const NOT_TRIGGERABLE: readonly string[] = [
   SYNERGY_AGENT_ID,
   SYNERGY_IMPLEMENT_AGENT_ID,
   TESTER_AGENT_ID,
+  // «Тестування за сценарієм» needs a scenario and a target, which the «Тестування» page gives
+  // (docs/specs/2026-12-02-testing-scenarios.md).
+  SCENARIO_TESTER_AGENT_ID,
 ];
 export function triggerAgentOptions(agents: readonly AgentDef[]): { value: string; labelKey: string }[] {
   return agents.filter((a) => a.instruction && !NOT_TRIGGERABLE.includes(a.id)).map((a) => ({ value: a.id, labelKey: a.labelKey }));

@@ -260,7 +260,8 @@ const bucketCounts = computed(() => {
   const counts: Record<MapBucket, number> = { agents: 0, completed: 0 };
   const byId = new Map(store.sessions.map((s) => [s.id, s]));
   for (const s of store.sessions) {
-    if (s.kind === 'chat' || s.status === 'backlog') continue;
+    // As the tree (lib/agentMap.ts): a «Тестування» run's agent is not on the map.
+    if (s.kind === 'chat' || s.testRun || s.status === 'backlog') continue;
     const b = bucketOf(s, (id) => byId.get(id));
     if (b !== 'tasks') counts[b]++;
   }

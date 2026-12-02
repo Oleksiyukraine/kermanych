@@ -69,7 +69,8 @@ export function isUnseen(lastActivityAt: string, seenAt: string | undefined, bas
 }
 
 // Per project, in one pass, over the tracked sessions. `stopped` gets no mark — the operator
-// stopped it, so there is nothing new to read.
+// stopped it, so there is nothing new to read. A «Тестування» run's agent (`testRun`) is not
+// counted: it lives on that page only (docs/specs/2026-12-02-testing-scenarios.md).
 export function attentionByProject(
   sessions: readonly Session[],
   unseen: (s: Session) => boolean,
@@ -78,7 +79,7 @@ export function attentionByProject(
   const parent = (id: string): Session | undefined => byId.get(id);
   const out = new Map<string, Attention>();
   for (const s of sessions) {
-    if (!isTracked(s, parent)) continue;
+    if (s.testRun || !isTracked(s, parent)) continue;
     const key = stateOf(s, unseen);
     if (!key) continue;
     let a = out.get(s.projectId);
@@ -108,7 +109,8 @@ export function isYourTurnEvent(
   parent: (id: string) => Session | undefined,
 ): boolean {
   if (s.loopTurn && (s.status === 'in_review' || s.status === 'done')) return false;
-  return shouldNotify(prev, s.status) && isTracked(s, parent);
+  // A «Тестування» run's agent settles on that page; its runs announce nothing here.
+  return !s.testRun && shouldNotify(prev, s.status) && isTracked(s, parent);
 }
 
 // The header switcher's mark: everything that needs the operator in the projects they are

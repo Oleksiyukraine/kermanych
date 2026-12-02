@@ -163,7 +163,9 @@ export type ApiErrorCode =
   // http/nail-game.controller.ts — «Гвіздки» with AI opponents (docs/specs/2026-11-19-nail-game-ai-opponents.md):
   | "nail_game_opponents_invalid" // not 1…max distinct model ids (params: { max })
   | "nail_game_model_unknown" // a model this machine's omp does not list (params: { model })
-  | "nail_game_board_invalid"; // the board snapshot is malformed (params: none)
+  | "nail_game_board_invalid" // the board snapshot is malformed (params: none)
+  // testing/testing.service.ts — «Тестування» step drafting (docs/specs/2026-12-02-testing-scenarios.md, decision 3):
+  | "testing_draft_unreadable"; // the model's answer held no steps in the asked-for JSON (params: none)
 
 // Runtime mirrors of the unions above. MUST list every member of their type exactly once;
 // the exhaustiveness test in test/i18n-codes.spec.ts fails on a drift or a duplicate.
@@ -282,6 +284,7 @@ export const API_ERROR_CODES = [
   "nail_game_opponents_invalid",
   "nail_game_model_unknown",
   "nail_game_board_invalid",
+  "testing_draft_unreadable",
 ] as const satisfies readonly ApiErrorCode[];
 
 // Compile-time exhaustiveness (checked by `tsc` at build; test/ is not compiled). The
