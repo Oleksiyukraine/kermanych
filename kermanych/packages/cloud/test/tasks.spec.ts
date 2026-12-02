@@ -8,9 +8,10 @@ import {
   forceStopTask,
   getTask,
   listMinionCandidates,
-  listTasks,
+  listTaskPage,
   listTasksByIds,
   listTaskVersions,
+  listTaskVersionsSince,
   patchTask,
   pushTaskStatus,
   REALTIME_IN_FILTER_MAX,
@@ -22,7 +23,7 @@ import {
 
 type Op = [string, ...unknown[]];
 type Query = { table: string; ops: Op[] };
-type Result = { data: unknown; error: { message: string } | null };
+type Result = { data: unknown; error: { message: string } | null; count?: number | null };
 
 // A PostgrestBuilder is a thenable that collects chained calls; this fake has the same
 // shape, so `await client.from(t).update(v).eq(k, v).select(c).maybeSingle()` resolves to
@@ -37,7 +38,7 @@ function fakeClient(...results: Result[]) {
       const builder: Record<string, unknown> = {
         then: (resolve: (v: Result) => unknown) => Promise.resolve(result).then(resolve),
       };
-      for (const op of ["select", "insert", "update", "delete", "eq", "in", "is", "or", "order", "limit", "single", "maybeSingle"]) {
+      for (const op of ["select", "insert", "update", "delete", "eq", "in", "is", "or", "gt", "order", "limit", "single", "maybeSingle"]) {
         builder[op] = (...args: unknown[]) => {
           q.ops.push([op, ...args]);
           return builder;
@@ -70,12 +71,13 @@ const taskRow = {
   updated_at: "2026-08-21T00:10:00.000Z",
 };
 
-describe("listTasks", () => {
-  it("filters by the project set, orders by creation and maps rows to camelCase", async () => {
-    const { client, queries } = fakeClient({ data: [taskRow], error: null });
+describe("listTaskPage", () => {
+  it("asks for the newest page of the project set with its total and maps rows to camelCase", async () => {
+    const { client, queries } = fakeClient({ data: [taskRow], error: null, count: 454 });
 
-    const [t] = await listTasks(client, ["p1", "p2"]);
-    expect(t).toEqual({
+    const page = await listTaskPage(client, ["p1", "p2"]);
+    expect(page.total).toBe(454);
+    expect(page.tasks[0]).toEqual({
       id: "t1",
       projectId: "p1",
       title: "Ship the board",
@@ -93,46 +95,89 @@ describe("listTasks", () => {
       updatedAt: "2026-08-21T00:10:00.000Z",
     });
     expect(queries[0]!.table).toBe("tasks");
-    expect(queries[0]!.ops[1]).toEqual(["in", "project_id", ["p1", "p2"]]);
-    expect(queries[0]!.ops[2]).toEqual(["order", "created_at", { ascending: true }]);
+    expect(queries[0]!.ops.slice(1)).toEqual([
+      ["in", "project_id", ["p1", "p2"]],
+      ["order", "created_at", { ascending: false }],
+      ["order", "id", { ascending: false }],
+      ["limit", 100],
+    ]);
+    expect(queries[0]!.ops[0]![2]).toEqual({ count: "exact" });
   });
 
-  it("returns [] without a query for an empty project set", async () => {
+  it("asks for the cards older than the cursor, the id breaking a created_at tie", async () => {
+    const { client, queries } = fakeClient({ data: [], error: null, count: 454 });
+    await listTaskPage(client, ["p1"], { before: { createdAt: "2026-12-02T07:43:50.916567+00:00", id: "t9" }, limit: 50 });
+    expect(queries[0]!.ops).toContainEqual([
+      "or",
+      'created_at.lt."2026-12-02T07:43:50.916567+00:00",and(created_at.eq."2026-12-02T07:43:50.916567+00:00",id.lt.t9)',
+    ]);
+    expect(queries[0]!.ops).toContainEqual(["limit", 50]);
+  });
+
+  it("returns an empty page without a query for an empty project set", async () => {
     const { client, queries } = fakeClient();
-    await expect(listTasks(client, [])).resolves.toEqual([]);
+    await expect(listTaskPage(client, [])).resolves.toEqual({ tasks: [], total: 0 });
     expect(queries).toHaveLength(0);
   });
 
   it("maps a non-empty image_paths array to imagePaths and omits it when empty", async () => {
     const withImages = { ...taskRow, image_paths: ["p1/a.png", "p1/b.png"] };
     const { client } = fakeClient({ data: [withImages], error: null });
-    const [t] = await listTasks(client, ["p1"]);
+    const [t] = (await listTaskPage(client, ["p1"])).tasks;
     expect(t!.imagePaths).toEqual(["p1/a.png", "p1/b.png"]);
 
     const noImages = fakeClient({ data: [{ ...taskRow, image_paths: [] }], error: null });
-    const [t2] = await listTasks(noImages.client, ["p1"]);
+    const [t2] = (await listTaskPage(noImages.client, ["p1"])).tasks;
     expect(t2!.imagePaths).toBeUndefined();
   });
 
   it("throws the postgrest message so the UI can toast an RLS refusal", async () => {
     const { client } = fakeClient({ data: null, error: { message: "permission denied for table tasks" } });
-    await expect(listTasks(client, ["p1"])).rejects.toThrow(/permission denied/);
+    await expect(listTaskPage(client, ["p1"])).rejects.toThrow(/permission denied/);
   });
 });
 
 describe("listTaskVersions", () => {
-  it("reads only id and updated_at of the project set", async () => {
-    const { client, queries } = fakeClient({ data: [{ id: "t1", updated_at: "2026-08-21T00:10:00.000Z" }], error: null });
-    await expect(listTaskVersions(client, ["p1", "p2"])).resolves.toEqual([{ id: "t1", updatedAt: "2026-08-21T00:10:00.000Z" }]);
+  it("reads only id and updated_at of the given cards, at most 100 ids a request", async () => {
+    const ids = Array.from({ length: 101 }, (_, i) => `t${i}`);
+    const { client, queries } = fakeClient(
+      { data: [{ id: "t1", updated_at: "2026-08-21T00:10:00.000Z" }], error: null },
+      { data: [{ id: "t100", updated_at: "2026-08-21T00:11:00.000Z" }], error: null },
+    );
+    await expect(listTaskVersions(client, ids)).resolves.toEqual([
+      { id: "t1", updatedAt: "2026-08-21T00:10:00.000Z" },
+      { id: "t100", updatedAt: "2026-08-21T00:11:00.000Z" },
+    ]);
     expect(queries[0]!.ops).toEqual([
       ["select", "id, updated_at"],
-      ["in", "project_id", ["p1", "p2"]],
+      ["in", "id", ids.slice(0, 100)],
+    ]);
+    expect(queries[1]!.ops[1]).toEqual(["in", "id", ["t100"]]);
+  });
+
+  it("asks nothing for no cards", async () => {
+    const { client, queries } = fakeClient();
+    await expect(listTaskVersions(client, [])).resolves.toEqual([]);
+    expect(queries).toHaveLength(0);
+  });
+});
+
+describe("listTaskVersionsSince", () => {
+  it("reads the versions of the project set's cards created after the given time", async () => {
+    const { client, queries } = fakeClient({ data: [{ id: "t5", updated_at: "2026-08-21T00:10:00.000Z" }], error: null });
+    await expect(listTaskVersionsSince(client, ["p1"], "2026-08-21T00:00:00.000Z")).resolves.toEqual([
+      { id: "t5", updatedAt: "2026-08-21T00:10:00.000Z" },
+    ]);
+    expect(queries[0]!.ops).toEqual([
+      ["select", "id, updated_at"],
+      ["in", "project_id", ["p1"]],
+      ["gt", "created_at", "2026-08-21T00:00:00.000Z"],
     ]);
   });
 
   it("asks nothing for an empty project set", async () => {
     const { client, queries } = fakeClient();
-    await expect(listTaskVersions(client, [])).resolves.toEqual([]);
+    await expect(listTaskVersionsSince(client, [], "2026-08-21T00:00:00.000Z")).resolves.toEqual([]);
     expect(queries).toHaveLength(0);
   });
 });
@@ -257,9 +302,9 @@ describe("worktree on a task", () => {
 // intact, because a `hidden` that arrives as `undefined` reads as «visible» and would put a
 // card the author hid back onto the team's board.
 describe("hidden on a task", () => {
-  it("is selected, so a listTasks snapshot agrees with the realtime echo", async () => {
+  it("is selected, so a listTaskPage snapshot agrees with the realtime echo", async () => {
     const { client, queries } = fakeClient({ data: [taskRow], error: null });
-    await listTasks(client, ["p1"]);
+    await listTaskPage(client, ["p1"]);
     const [, columns] = queries[0]!.ops[0] as [string, string];
     expect(columns.split(", ")).toContain("hidden");
   });
@@ -293,7 +338,7 @@ describe("hidden on a task", () => {
 describe("deepAnalysis on a task", () => {
   it("is selected", async () => {
     const { client, queries } = fakeClient({ data: [taskRow], error: null });
-    await listTasks(client, ["p1"]);
+    await listTaskPage(client, ["p1"]);
     const [, columns] = queries[0]!.ops[0] as [string, string];
     expect(columns.split(", ")).toContain("deep_analysis");
   });
@@ -348,7 +393,7 @@ describe("synergyBranch on a task", () => {
 describe("branchSlug on a task", () => {
   it("is selected and mapped, and absent while the column is null", async () => {
     const { client, queries } = fakeClient({ data: [{ ...taskRow, branch_slug: "my-login" }, { ...taskRow, id: "t2", branch_slug: null }], error: null });
-    const [named, generated] = await listTasks(client, ["p1"]);
+    const [named, generated] = (await listTaskPage(client, ["p1"])).tasks;
     const [, columns] = queries[0]!.ops[0] as [string, string];
     expect(columns.split(", ")).toContain("branch_slug");
     expect(named!.branchSlug).toBe("my-login");
@@ -369,7 +414,7 @@ describe("branchSlug on a task", () => {
 describe("estimateMinutes on a task", () => {
   it("is selected and mapped, and absent while the column is null", async () => {
     const { client, queries } = fakeClient({ data: [{ ...taskRow, estimate_minutes: 90 }, { ...taskRow, id: "t2", estimate_minutes: null }], error: null });
-    const [estimated, unestimated] = await listTasks(client, ["p1"]);
+    const [estimated, unestimated] = (await listTaskPage(client, ["p1"])).tasks;
     const [, columns] = queries[0]!.ops[0] as [string, string];
     expect(columns.split(", ")).toContain("estimate_minutes");
     expect(estimated!.estimateMinutes).toBe(90);
@@ -394,7 +439,7 @@ describe("session reports on a task", () => {
 
   it("the list leaves the two report blobs to getTask and keeps session_report", async () => {
     const list = fakeClient({ data: [taskRow], error: null });
-    await listTasks(list.client, ["p1"]);
+    await listTaskPage(list.client, ["p1"]);
     const [, listed] = list.queries[0]!.ops[0] as [string, string];
     expect(listed.split(", ")).toContain("session_report");
     expect(listed.split(", ")).not.toContain("qa_checklist");
@@ -710,7 +755,7 @@ describe("subscribeTasks", () => {
       table: "tasks",
       filter: "project_id=in.(p1,p2)",
     });
-    // The payload is the list's row: the same columns listTasks reads, never the two blobs.
+    // The payload is the list's row: the same columns listTaskPage reads, never the two blobs.
     expect(select).toEqual(expect.arrayContaining(["id", "status", "updated_at", "session_report"]));
     expect(select).not.toContain("qa_checklist");
     expect(select).not.toContain("docs_report");

@@ -2,7 +2,7 @@
 // operator edits anything (docs/specs/2026-10-13-agent-findings.md, Decision 8;
 // docs/specs/2026-11-04-plane-integration.md, Decision 14), and the board card it files. Pure,
 // so the dialog stays wiring.
-import { findingIssueTypeName, type AgentFinding, type FindingKind } from '@kermanych/core';
+import { findingIssueTypeName, renderFindingDescription, type AgentFinding, type FindingKind, type FindingOrigin } from '@kermanych/core';
 import type { CloudProject, TaskInsert } from '@kermanych/cloud';
 
 type IssueType = { id: string; name: string; subtask: boolean };
@@ -58,4 +58,19 @@ export function findingTaskInsert(
     autoRun: fields.autoRun,
     findingKind: f.kind,
   };
+}
+
+/**
+ * A scheduled run's task seed with the run's findings after it
+ * (docs/specs/2026-12-02-board-window-and-slip-task-context.md, decision 8): each under its own
+ * heading, in the body its own card would get, so the agent that takes the task reads what
+ * the run found and not only its first line.
+ */
+export function seedWithFindings(
+  text: string,
+  findings: readonly AgentFinding[],
+  origin: FindingOrigin,
+  heading: (title: string) => string,
+): string {
+  return [text, ...findings.map((f) => `# ${heading(f.title)}\n\n${renderFindingDescription(f, origin)}`)].join('\n\n');
 }

@@ -158,7 +158,7 @@ export type ScheduleSlip = {
   scheduledFor?: string;
   // The reminder text | the first line of the run's answer | the reason sentence.
   text: string;
-  // A one-shot run's full answer (no project, decision 9).
+  // A finished run's full answer without its notes, with or without a project.
   body?: string;
   runId?: string;
   sessionId?: string;

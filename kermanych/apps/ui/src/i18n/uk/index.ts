@@ -1294,6 +1294,8 @@ export const uk = {
     header: {
       count: '{n} задач',
       newTask: 'Нова задача',
+      loaded: 'Завантажено {n} з {total}',
+      loadMore: 'Завантажити ще',
     },
     viewSwitch: {
       tasks: 'Задачі',
@@ -1337,6 +1339,7 @@ export const uk = {
     loadHint: {
       reading: 'Читаю дошку…',
       error: 'Хмара недоступна: {error}',
+      noWorkspace: 'Виберіть воркспейс у сайдбарі',
     },
     localOnly: {
       hint: 'Проєкт «{name}» живе лише на цій машині, тому задач у хмарі в нього немає — опублікуйте його нижче.',
@@ -1432,6 +1435,7 @@ export const uk = {
       cannotReassignActive: 'Активну задачу не можна переасайнити',
       cannotDeleteActive: 'Активну задачу не можна видалити',
       forceStopForbidden: 'Позначити задачу зупиненою може лише її виконавець або власник проєкту',
+      cardGone: 'Цієї картки вже немає або у вас немає до неї доступу',
     },
     action: {
       cancel: 'Скасувати',
@@ -4699,6 +4703,8 @@ export const uk = {
         taskHeadFailed: 'Задачу за розкладом «{name}» не виконано ({when}):',
         taskHeadReminder: 'Нагадування «{name}» ({when}):',
         reactFailed: 'Задачу створено, але реакцію «Взято в роботу» не збережено: {error}',
+        taskFinding: 'Знахідка «{title}»',
+        fileFailed: 'Знахідку «{title}» не позначено поданою на картку: {error}',
         toastReminder: 'Нагадування: {text}',
         toastRun: '«{name}»: {text}',
         toastFailed: '«{name}» не виконано: {text}',

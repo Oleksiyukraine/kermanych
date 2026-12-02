@@ -1749,7 +1749,7 @@ const boardGroups = computed<BoardGroup[]>(() => {
 const scopedCards = computed(() =>
   myBacklogTasks(board.tasks, auth.user?.id ?? '', scopedIds.value),
 );
-// myBacklogTasks filters WITHOUT sorting — listTasks hands the rows over `created_at`
+// myBacklogTasks filters WITHOUT sorting — the board store keeps the rows by `created_at`
 // ascending — so this is where the inbox's order is decided: the card touched last leads.
 const taskCards = computed(() =>
   [...filterTaskCards(scopedCards.value, query.value)].sort(byNewestTask),
@@ -3283,7 +3283,7 @@ async function loadLaunchBranches(preferred: string | undefined): Promise<void> 
 
 // What the opener of this launcher wants to hear once the popup has written a NEW card
 // (openTaskFromText's `onCreated`); every other opening clears it.
-let onCardCreated: (() => void) | undefined;
+let onCardCreated: ((card: Task) => void) | undefined;
 
 // `deepAnalysis` seeds «Глибокий аналіз» for a NEW card; a card being edited keeps its own.
 function openLauncher(card?: Task, deepAnalysis = false): void {
@@ -3338,7 +3338,7 @@ function openTaskFromText(
   text: string,
   projectId?: string,
   title = taskNameFromText(text),
-  onCreated?: () => void,
+  onCreated?: (card: Task) => void,
 ): void {
   // The finding belongs to the project the transcript came from, which under a workspace
   // scope is not necessarily the selected one.
@@ -3453,7 +3453,7 @@ async function submitLauncher(asTask: boolean): Promise<void> {
       // Once per card: a retried launch edits this card and is no new one.
       const hook = onCardCreated;
       onCardCreated = undefined;
-      hook?.();
+      hook?.(created);
     }
     // The card holds the text now. A retry after a failed launch edits that card, so further
     // edits are its draft.

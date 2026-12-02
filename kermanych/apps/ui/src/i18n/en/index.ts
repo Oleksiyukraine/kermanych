@@ -1282,6 +1282,8 @@ export const en: MessageSchema = {
     header: {
       count: '{n} task | {n} tasks',
       newTask: 'New task',
+      loaded: '{n} of {total} loaded',
+      loadMore: 'Load more',
     },
     viewSwitch: {
       tasks: 'Tasks',
@@ -1325,6 +1327,7 @@ export const en: MessageSchema = {
     loadHint: {
       reading: 'Reading the board…',
       error: 'Cloud unavailable: {error}',
+      noWorkspace: 'Pick a workspace in the sidebar',
     },
     localOnly: {
       hint: 'Project “{name}” lives only on this machine, so it has no cloud tasks — publish it below.',
@@ -1419,6 +1422,7 @@ export const en: MessageSchema = {
       cannotReassignActive: 'An active task can’t be reassigned',
       cannotDeleteActive: 'An active task can’t be deleted',
       forceStopForbidden: 'Only its assignee or the project owner can mark a task stopped',
+      cardGone: 'This card is gone, or you have no access to it',
     },
     action: {
       cancel: 'Cancel',
@@ -4672,6 +4676,8 @@ export const en: MessageSchema = {
         taskHeadFailed: 'The scheduled task «{name}» did not run ({when}):',
         taskHeadReminder: 'The reminder «{name}» ({when}):',
         reactFailed: 'The task is created, but «Taken into work» was not saved on the run: {error}',
+        taskFinding: 'Finding «{title}»',
+        fileFailed: 'The finding «{title}» was not marked filed on the card: {error}',
         toastReminder: 'Reminder: {text}',
         toastRun: '«{name}»: {text}',
         toastFailed: '«{name}» did not run: {text}',

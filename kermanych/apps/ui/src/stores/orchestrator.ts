@@ -34,6 +34,7 @@ import { confirmAction } from '../lib/confirm';
 import { isYourTurnEvent } from '../lib/attention';
 import { bounceDock } from '../lib/dock';
 import { synergyOutgoing, type SynergyContext } from '../lib/synergy-outgoing';
+import type { Task } from '@kermanych/cloud';
 
 // The persisted selection (see `savedSelection` in the store). Guarded both ways: a missing
 // or unreadable value is simply «nothing selected».
@@ -84,7 +85,7 @@ export type Toast = {
 };
 
 /** The «Нова задача» popup, asked for from outside «Агенти» (`requestNewTask`). */
-export type NewTaskRequest = { projectId: string; title: string; text: string; onCreated?: () => void };
+export type NewTaskRequest = { projectId: string; title: string; text: string; onCreated?: (card: Task) => void };
 
 // i18n keys for the attention-worthy statuses shouldNotify() fires on. Resolved through
 // globalTr at notification time (point-in-time copy), the same adapter the api client uses.

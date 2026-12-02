@@ -67,7 +67,22 @@
     <header class="board__head">
       <div class="board__title">
         <h1 class="board__heading">{{ scopeHeading }}</h1>
-        <span v-if="tasksPhase === 'ready'" class="board__count mono">{{ t('board.header.count', { n: visibleTasks.length }, visibleTasks.length) }}</span>
+        <!-- The board holds a window of its workspace (docs/specs/2026-12-02-board-window-and-
+             slip-task-context.md, decisions 3 and 6): while older cards remain, the heading
+             says how many of how many are loaded and offers the next page. -->
+        <template v-if="local.selectedWorkspaceId && tasksPhase === 'ready'">
+          <template v-if="board.hasMore && board.total !== undefined">
+            <span class="board__count mono">{{ t('board.header.loaded', { n: board.tasks.length, total: Math.max(board.total, board.tasks.length) }) }}</span>
+            <button
+              type="button"
+              class="board__more mono"
+              :disabled="loadMore.busy.value"
+              :aria-busy="loadMore.busy.value || undefined"
+              @click="loadMore.run()"
+            ><KSpinner v-if="loadMore.busy.value" :size="10" /> {{ t('board.header.loadMore') }}</button>
+          </template>
+          <span v-else class="board__count mono">{{ t('board.header.count', { n: visibleTasks.length }, visibleTasks.length) }}</span>
+        </template>
       </div>
       <div class="board__controls">
         <KSelect v-model="projectFilter" :options="projectOptions" :placeholder="t('board.filter.allProjects')" />
@@ -93,6 +108,8 @@
     <!-- Five empty columns under a «Дошка команди» heading read as breakage, so a scope
          that is legitimately empty names itself. -->
     <p v-if="localOnlyHint" class="board__hint mono">{{ localOnlyHint }}</p>
+    <!-- No workspace, no read (decision 2): the columns stay and say why they are empty. -->
+    <p v-else-if="!local.selectedWorkspaceId && cloud.projects.length" class="board__hint mono">{{ t('board.loadHint.noWorkspace') }}</p>
     <!-- The way out of «дошка порожня, а кнопка сіра». A project that lives only in this
          machine's registry has no cloud row for a task to point at, and nothing else in the
          app can give it one — so every project made before the team cloud (or while
@@ -424,7 +441,7 @@
 // from AgentsPage's LOCAL session table. Cards are cloud tasks; execution still happens
 // on the assignee's own machine, which is why «Запустити» needs a local binding.
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
-import { useRouter } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import { confirmAction } from '../lib/confirm';
 import { BRANCH_PREFIXES, prependHelper, type Project, type ThinkingLevel } from '@kermanych/core';
@@ -443,7 +460,9 @@ import KCheckbox from 'components/kit/KCheckbox.vue';
 import QaVerdict from 'components/agents/QaVerdict.vue';
 import KKanbanCard from 'components/kit/KKanbanCard.vue';
 import KSkeleton from 'components/kit/KSkeleton.vue';
+import KSpinner from 'components/kit/KSpinner.vue';
 import { useLoadPhase } from '../composables/useLoadPhase';
+import { useAsyncAction } from '../composables/useAsyncAction';
 import KKanbanColumn from 'components/kit/KKanbanColumn.vue';
 import KAvatar from 'components/kit/KAvatar.vue';
 import KAttachStrip from 'components/kit/KAttachStrip.vue';
@@ -703,12 +722,11 @@ async function loadMembers(): Promise<void> {
 watch(() => cloud.workspaces.map((w) => w.id).join(','), () => void loadMembers());
 
 // ── Scope and filters ─────────────────────────────────────────────────────────
-// Scope comes from the sidebar: a workspace narrows to its projects, nothing selected
-// means every project this user can see, and a selected project carrying no workspace is
-// local-only and scopes to nothing (lib/scope.ts explains why empty is the exact answer
-// there). This does NOT narrow the Realtime channel — stores/board.ts stays subscribed to
-// every visible project, because a postgres_changes filter cannot be edited in place and
-// would be torn down and rebuilt on every workspace click.
+// Scope comes from the sidebar: a workspace narrows to its projects, and a selected project
+// carrying no workspace is local-only and scopes to nothing (lib/scope.ts explains why empty
+// is the exact answer there). The store itself reads, watches and reconciles only the selected
+// workspace, and nothing at all without one (docs/specs/2026-12-02-board-window-and-slip-task-
+// context.md, decisions 1, 2 and 7); this narrows what it holds to the selection.
 const scoped = computed(() =>
   scopedProjectIds(
     {
@@ -1447,6 +1465,37 @@ function openEdit(task: Task): void {
   editorOpen.value = true;
 }
 
+// «Завантажити ще» (decision 6): the next page of the workspace; a refusal is a toast.
+const loadMore = useAsyncAction(() => board.loadMore());
+
+// «на дошці: …» in a filed finding opens its card here, as `?task=<id>` (decision 11). The card
+// is read by id, the scope moves to its project when the board does not show it, and it joins
+// the window when the new scope's first page did not bring it.
+const route = useRoute();
+const revealCard = useAsyncAction(async (id: string) => {
+  const card = board.tasks.find((x) => x.id === id) ?? (await board.readTask(id));
+  if (!card) {
+    local.notify(t('board.notify.cardGone'), 'error');
+    return;
+  }
+  if (!scoped.value.includes(card.projectId) || (projectFilter.value && projectFilter.value !== card.projectId)) {
+    local.selectProject(card.projectId);
+  }
+  await board.settled();
+  board.adopt(card);
+  openEdit(board.tasks.find((x) => x.id === id) ?? card);
+});
+watch(
+  () => route.query.task,
+  (id) => {
+    if (typeof id !== 'string' || !id) return;
+    // Consumed: a reload or «назад» must not open it again.
+    void router.replace({ query: { ...route.query, task: undefined } });
+    void revealCard.run(id);
+  },
+  { immediate: true },
+);
+
 async function submitEditor(): Promise<void> {
   if (submitting.value) return;
   // The phrase being spoken belongs to the description: it lands before the form is read.
@@ -1593,6 +1642,23 @@ async function onDelete(task: Task): Promise<void> {
     border-color: var(--k-line-strong);
     background: var(--k-surface2);
   }
+}
+
+.board__more {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  font-family: var(--k-font-mono);
+  font-size: 11px;
+  color: var(--k-accent);
+  cursor: pointer;
+
+  &:hover { text-decoration: underline; }
+  &:disabled { opacity: 0.5; cursor: default; text-decoration: none; }
+  &:focus-visible { outline: 1px solid var(--k-accent); outline-offset: 2px; }
 }
 
 .board__count,

@@ -239,7 +239,7 @@ describe('myBacklogTasks', () => {
 });
 
 describe('boardTasks', () => {
-  // The kanban's whole guest list. Order is preserved — the columns rely on listTasks'
+  // The kanban's whole guest list. Order is preserved — the columns rely on the board store's
   // `created_at` ascending — and the two exclusions are the card's own properties, not the
   // operator's filters, which is why they are decided before filterTasks runs.
   it('drops hidden cards and tracker shadows, keeps everything else in order', () => {

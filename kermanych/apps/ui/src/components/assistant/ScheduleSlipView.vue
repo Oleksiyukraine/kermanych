@@ -67,9 +67,10 @@
       <KBtn variant="ghost" :loading="remove.busy.value" @click="deleteSlip">{{ t('cuk.notifications.slip.delete') }}</KBtn>
       <KBtn
         variant="primary"
+        :loading="create.busy.value"
         :disabled="!taskProjectId || remove.busy.value"
         :title="taskProjectId ? '' : t('cuk.notifications.slip.noProject')"
-        @click="createTask"
+        @click="create.run()"
       >{{ t('cuk.notifications.slip.createTask') }}</KBtn>
     </footer>
   </section>
@@ -81,7 +82,8 @@
 import { computed, nextTick, onMounted, ref, useId } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRouter } from 'vue-router';
-import { taskNameFromText } from '@kermanych/core';
+import { taskNameFromText, type AgentFinding } from '@kermanych/core';
+import type { Task } from '@kermanych/cloud';
 import { useNotificationCenter } from 'stores/notification-center';
 import { useSchedules } from 'stores/schedules';
 import { useProjects } from 'stores/projects';
@@ -95,6 +97,8 @@ import { relativeTime, renderTime } from '../../lib/time';
 import { renderMarkdown } from '../../lib/markdown';
 import { formatFiring, machineTimeZone, reasonText } from '../../lib/schedules';
 import { locale } from '../../lib/locale';
+import { api } from '../../lib/api';
+import { seedWithFindings } from '../../lib/findings';
 import KBtn from 'components/kit/KBtn.vue';
 import KSkeleton from 'components/kit/KSkeleton.vue';
 import ScheduleRunReaction from './ScheduleRunReaction.vue';
@@ -209,12 +213,36 @@ function takeRun(scheduleId: string, runId: string): void {
   schedules.react(r, 'taken').catch((e: unknown) => local.notify(t('cuk.notifications.slip.reactFailed', { error: errorText(e) }), 'error'));
 }
 
+// The findings that went into the card are filed on it
+// (docs/specs/2026-12-02-board-window-and-slip-task-context.md, decision 10): their rows say
+// «на дошці», the slip's «⚑ N» drops, and a second filing cannot duplicate the card.
+function fileFindings(sessionId: string, findings: readonly AgentFinding[], card: Task): void {
+  for (const f of findings) {
+    api
+      .fileFinding(sessionId, f.id, { kind: 'board', taskId: card.id })
+      .catch((e: unknown) => local.notify(t('cuk.notifications.slip.fileFailed', { title: f.title, error: errorText(e) }), 'error'));
+  }
+}
+
 // «Створити задачу»: ЦТ steps aside and «Агенти» opens «Нова задача» prefilled (decision 7). A
 // project outside the scope picked at the top becomes it, so the new card shows in the backlog.
-function createTask(): void {
+// The run's open findings follow its answer in the description, read now so a finding filed or
+// dismissed a moment ago is not carried (docs/specs/2026-12-02-…, decision 8).
+const create = useAsyncAction(async () => {
   const s = slip.value;
   const projectId = taskProjectId.value;
   if (!s || !projectId) return;
+  const runSession = session.value;
+  const open = runSession ? (await api.sessionFindings(runSession.id)).filter((f) => f.status === 'open') : [];
+  const seed = taskSeed(s);
+  const text = runSession && open.length
+    ? seedWithFindings(
+        seed.text,
+        open,
+        { project: project.value || runSession.projectId, branch: runSession.branch, session: runSession.name },
+        (title) => t('cuk.notifications.slip.taskFinding', { title }),
+      )
+    : seed.text;
   const runId = reactable.value ? s.runId : undefined;
   const inScope =
     local.selectedProjectId === projectId ||
@@ -222,13 +250,21 @@ function createTask(): void {
   if (!inScope) local.selectProject(projectId);
   local.requestNewTask({
     projectId,
-    ...taskSeed(s),
-    ...(runId ? { onCreated: () => takeRun(s.scheduleId, runId) } : {}),
+    title: seed.title,
+    text,
+    ...(runId || open.length
+      ? {
+          onCreated: (card: Task) => {
+            if (runId) takeRun(s.scheduleId, runId);
+            if (runSession && open.length) fileFindings(runSession.id, open, card);
+          },
+        }
+      : {}),
   });
   nc.close();
   overlay.close();
   void router.push({ name: 'agents' });
-}
+});
 </script>
 
 <style scoped lang="scss">

@@ -173,7 +173,7 @@ export function toRiskRow(patch: WorkspaceRiskPatch): Record<string, unknown> {
   return row;
 }
 
-// One workspace at a time, unlike listTasks: the register is a screen you open for a group,
+// One workspace at a time, as the board's listTaskPage: the register is a screen you open for a group,
 // and it is that group's membership that decides who may read it — so the workspace is both
 // the scope of the query and the scope of the authorization behind it.
 //

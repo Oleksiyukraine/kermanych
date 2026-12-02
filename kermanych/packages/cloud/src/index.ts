@@ -169,12 +169,14 @@ export {
   setMemberRole,
 } from "./workspaces";
 
-export type { TaskChange, TaskChannelState, TaskVersion } from "./tasks";
+export type { TaskChange, TaskChannelState, TaskCursor, TaskPage, TaskVersion } from "./tasks";
 export {
   toTask,
   toTaskRow,
-  listTasks,
+  listTaskPage,
+  TASK_PAGE_SIZE,
   listTaskVersions,
+  listTaskVersionsSince,
   listTasksByIds,
   getTask,
   createTask,

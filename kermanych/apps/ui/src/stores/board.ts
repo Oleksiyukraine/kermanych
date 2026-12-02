@@ -1,21 +1,23 @@
 // apps/ui/src/stores/board.ts
 import { defineStore } from 'pinia';
 import { computed, ref, watch } from 'vue';
-import type { Task, TaskChange, TaskChannelState, TaskInsert, TaskPatch } from '@kermanych/cloud';
+import type { Task, TaskChange, TaskChannelState, TaskCursor, TaskInsert, TaskPage, TaskPatch } from '@kermanych/cloud';
 import type { QaChecklist, QaChecklistItem } from '@kermanych/core';
 import {
   createTask as cloudCreateTask,
   deleteTask as cloudDeleteTask,
   forceStopTask as cloudForceStopTask,
   getTask as cloudGetTask,
-  listTasks as cloudListTasks,
+  listTaskPage as cloudListTaskPage,
   listTasksByIds as cloudListTasksByIds,
   listTaskVersions as cloudListTaskVersions,
+  listTaskVersionsSince as cloudListTaskVersionsSince,
   patchTask as cloudPatchTask,
   patchQaItems as cloudPatchQaItems,
   subscribeTasks as cloudSubscribeTasks,
   uploadTaskImages as cloudUploadTaskImages,
   TASK_IMAGE_BUCKET,
+  TASK_PAGE_SIZE,
 } from '@kermanych/cloud';
 // Import from core's status module directly (not the barrel): @kermanych/core is a CJS
 // workspace dep whose named exports vite/rollup only sees once its dist is commonjs-
@@ -34,6 +36,12 @@ import { globalTr } from '../boot/i18n';
 // stores/projects.ts; local sessions and the socket live in stores/orchestrator.ts. Writes
 // are optimistic and roll back when the cloud refuses, because RLS and tasks_guard() — not
 // this store — decide what is allowed.
+//
+// It holds a WINDOW, not the table (docs/specs/2026-12-02-board-window-and-slip-task-context.md):
+// the newest TASK_PAGE_SIZE cards of the selected workspace, «Завантажити ще» adding the next
+// as many, plus whatever Realtime, a write or a card opened by id brings. No workspace selected
+// means nothing is read. Supabase answers at most 1000 rows to a read, so the whole table —
+// every workspace's history — could never arrive anyway, and the newest cards were the ones lost.
 export const useBoard = defineStore('board', () => {
   const auth = useAuth();
   const cloud = useProjects();
@@ -66,7 +74,26 @@ export const useBoard = defineStore('board', () => {
     OFFLINE_GRACE_MS,
   );
 
-  const projectIds = computed(() => cloud.projects.map((p) => p.id));
+  // The scope (decisions 1–2): the selected workspace — a selected project carries its own —
+  // or none, and then nothing is read, watched or reconciled.
+  const projectIds = computed(() => {
+    const ws = local.selectedWorkspaceId;
+    return ws ? cloud.projects.filter((p) => p.workspaceId === ws).map((p) => p.id) : [];
+  });
+  // Every card of the scope, hidden and shadow ones included, as the last page read counted
+  // it; a card arriving or leaving meanwhile moves it (apply). `undefined` until a page answers.
+  const total = ref<number>();
+  // The last page came back short: there is nothing older to ask for.
+  const exhausted = ref(false);
+  const hasMore = computed(() => loaded.value && !exhausted.value);
+  // The oldest card the pages read so far ended on; «Завантажити ще» asks for what is older.
+  let cursor: TaskCursor | undefined;
+  // Bumped by every scope change and sign-out: a read that answers for a scope no longer
+  // shown is dropped rather than mixed into the new one.
+  let scopeRun = 0;
+  // subscribe() was asked for and unsubscribe() has not taken it back: a scope change then
+  // re-reads and rebuilds the channel by itself.
+  let wanted = false;
 
   // Store-local, not reactive: nothing renders it, and exposing it would let a component
   // tear the channel down behind the store's back.
@@ -114,14 +141,39 @@ export const useBoard = defineStore('board', () => {
     };
   }
 
+  // The newest card of the scope the store holds: what a card arriving is compared against to
+  // tell a new one (counted into `total`) from an old one outside the window (counted already).
+  function newestInScope(scope: ReadonlySet<string>): string | undefined {
+    for (let i = tasks.value.length - 1; i >= 0; i--) {
+      const t = tasks.value[i]!;
+      if (scope.has(t.projectId)) return t.createdAt;
+    }
+    return undefined;
+  }
+
   // One array write per batch, sorted by createdAt so a Realtime insert lands in a stable
   // place instead of appending to whichever column happened to render last. Keyed by id, so
   // the optimistic row, the awaited response and the Realtime echo all collapse into one.
+  // `total` follows: a card of the scope that is gone leaves it, one newer than anything held
+  // joins it; an older one (a page, a card opened by id, an old card's update) was counted.
   function apply(rows: readonly Task[], gone: readonly string[] = [], full = false): void {
+    const scope = new Set(projectIds.value);
+    const newest = newestInScope(scope);
+    const newestAt = newest === undefined ? -Infinity : Date.parse(newest);
+    let delta = 0;
     const byId = new Map(tasks.value.map((t) => [t.id, t]));
-    for (const id of gone) byId.delete(id);
-    for (const row of rows) byId.set(row.id, merge(byId.get(row.id), row, full));
+    for (const id of gone) {
+      const t = byId.get(id);
+      if (t && scope.has(t.projectId)) delta--;
+      byId.delete(id);
+    }
+    for (const row of rows) {
+      const prev = byId.get(row.id);
+      if (!prev && scope.has(row.projectId) && Date.parse(row.createdAt) > newestAt) delta++;
+      byId.set(row.id, merge(prev, row, full));
+    }
     tasks.value = [...byId.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    if (delta && total.value !== undefined) total.value = Math.max(0, total.value + delta);
     for (const id of holds.keys()) if (needsDetails(id)) void loadDetails(id);
   }
 
@@ -194,21 +246,47 @@ export const useBoard = defineStore('board', () => {
     local.notify(assignmentRefusalText(raw) ?? raw, 'error');
   }
 
-  // Everything after the first read: which cards exist and when each changed (`id,
-  // updated_at`, a few dozen kB), then only the rows that moved or are new. The board used to
-  // re-read every row every minute — about 1 MB per workspace, the bulk of the project's
-  // egress — and replaced every card object, which re-ran every watcher and re-rendered
-  // every card. Now a quiet board costs one small read and no array write at all.
+  // Everything after the first read: which of the held cards still exist and when each
+  // changed (`id, updated_at`), the cards created after the newest one held, then only the
+  // rows that moved or are new. A quiet board costs two small reads and no array write at all.
   async function catchUp(ids: string[]): Promise<void> {
+    const run = scopeRun;
     // The drop set comes from what was held BEFORE the versions read: a card inserted after
     // that read reaches the board through Realtime and must not be dropped for missing from it.
     const before = new Map(tasks.value.map((t) => [t.id, versionOf(t)]));
-    const versions = await cloudListTaskVersions(auth.client, ids);
-    const live = new Set(versions.map((v) => v.id));
+    const after = newestInScope(new Set(ids));
+    // Nothing held to compare against: the first page is the answer.
+    if (!after) return readFirstPage();
+    const [known, fresh] = await Promise.all([
+      cloudListTaskVersions(auth.client, [...before.keys()]),
+      cloudListTaskVersionsSince(auth.client, ids, after),
+    ]);
+    if (run !== scopeRun) return;
+    const live = new Set(known.map((v) => v.id));
+    const versions = [...known, ...fresh.filter((v) => !live.has(v.id))];
     const moved = versions.filter((v) => before.get(v.id) !== Date.parse(v.updatedAt)).map((v) => v.id);
     const gone = [...before.keys()].filter((id) => !live.has(id));
     const rows = moved.length ? await cloudListTasksByIds(auth.client, moved) : [];
+    if (run !== scopeRun) return;
     if (rows.length || gone.length) apply(rows, gone);
+  }
+
+  function takePage(page: TaskPage): void {
+    total.value = page.total;
+    const last = page.tasks.at(-1);
+    if (last) cursor = { createdAt: last.createdAt, id: last.id };
+    exhausted.value = page.tasks.length < TASK_PAGE_SIZE;
+  }
+
+  // The newest page of the scope replaces what the store holds. No scope, no read (decision 2).
+  async function readFirstPage(): Promise<void> {
+    const run = scopeRun;
+    const ids = projectIds.value;
+    const page: TaskPage = ids.length ? await cloudListTaskPage(auth.client, ids, { limit: TASK_PAGE_SIZE }) : { tasks: [], total: 0 };
+    if (run !== scopeRun) return;
+    const held = new Set(page.tasks.map((t) => t.id));
+    apply(page.tasks, tasks.value.filter((t) => !held.has(t.id)).map((t) => t.id));
+    takePage(page);
   }
 
   // The task query is scoped by project, so the cloud project list is a hard prerequisite.
@@ -223,27 +301,62 @@ export const useBoard = defineStore('board', () => {
       if (IS_PREVIEW) loaded.value = true;
       return;
     }
-    // Only the first read of this user's board is a full list (`loaded` resets on sign-out);
-    // only it shows as loading, so a reconcile never flashes a hint.
+    // Only the first read of a scope is a page (`loaded` resets on a scope change and on
+    // sign-out); only it shows as loading, so a reconcile never flashes a hint.
     const first = !loaded.value;
+    const run = scopeRun;
     if (first) loading.value = true;
     loadError.value = null;
     try {
       if (!cloud.projects.length) await cloud.load();
-      if (first) {
-        const rows = await cloudListTasks(auth.client, projectIds.value);
-        const held = new Set(rows.map((t) => t.id));
-        apply(rows, tasks.value.filter((t) => !held.has(t.id)).map((t) => t.id));
-      } else await catchUp(projectIds.value);
+      // cloud.load() may have changed the scope meanwhile; that change starts its own read.
+      if (run !== scopeRun) return;
+      if (first) await readFirstPage();
+      else await catchUp(projectIds.value);
     } catch (e) {
       // Deliberately NOT a toast: an unreachable Supabase must not greet the user with a
       // popup on a screen they may have opened only to read the columns. BoardPage renders
       // loadError inline instead.
-      loadError.value = e instanceof Error ? e.message : String(e);
+      if (run === scopeRun) loadError.value = e instanceof Error ? e.message : String(e);
     } finally {
-      if (first) loading.value = false;
-      loaded.value = true;
+      if (run === scopeRun) {
+        if (first) loading.value = false;
+        loaded.value = true;
+      }
     }
+  }
+
+  // «Завантажити ще»: the next page, older than the oldest one read. A refusal is the caller's
+  // to show (useAsyncAction toasts it); the window keeps what it holds.
+  async function loadMore(): Promise<void> {
+    if (!hasMore.value || !cursor || !auth.user) return;
+    const run = scopeRun;
+    const page = await cloudListTaskPage(auth.client, projectIds.value, { limit: TASK_PAGE_SIZE, before: cursor });
+    if (run !== scopeRun) return;
+    apply(page.tasks);
+    takePage(page);
+  }
+
+  // Resolves once the current scope's first read has answered (rows or an error).
+  function settled(): Promise<void> {
+    if (loaded.value) return Promise.resolve();
+    const { promise, resolve } = Promise.withResolvers<void>();
+    const stop = watch(loaded, (v) => {
+      if (!v) return;
+      stop();
+      resolve();
+    });
+    return promise;
+  }
+
+  // A card asked for by id (a finding's «на дошці» link, decision 11): the whole row, read
+  // without touching the window. `adopt` then puts it on the board, outside the page count.
+  function readTask(id: string): Promise<Task | undefined> {
+    return cloudGetTask(auth.client, id);
+  }
+
+  function adopt(card: Task): void {
+    if (!tasks.value.some((t) => t.id === card.id)) upsertFull(card);
   }
 
   // A reconcile on every (re)subscribe is the whole staleness story: events that fired while
@@ -260,10 +373,13 @@ export const useBoard = defineStore('board', () => {
   // way installVisibilityResync's tests do.
   async function subscribe(reconcile: ReconcileOptions = reconcileOptions): Promise<void> {
     const mine = ++generation;
+    wanted = true;
     reconcileOptions = reconcile;
-    unsubscribe();
+    teardown();
     await load();
     if (mine !== generation || !auth.user || !projectIds.value.length) return;
+    // The channel listens to the scope's projects only (decision 7): a card of another
+    // workspace is none of this board's business until that workspace is selected.
     unsubscribeChannel = cloudSubscribeTasks(
       auth.client,
       projectIds.value,
@@ -282,6 +398,11 @@ export const useBoard = defineStore('board', () => {
   }
 
   function unsubscribe(): void {
+    wanted = false;
+    teardown();
+  }
+
+  function teardown(): void {
     unsubscribeChannel?.();
     unsubscribeChannel = undefined;
     stopReconcile?.();
@@ -470,15 +591,32 @@ export const useBoard = defineStore('board', () => {
     }
   }
 
-  // The project set is the channel's filter, and a postgres_changes filter cannot be edited
-  // in place — a project added, or membership revoked, means rebuilding the channel. Only
-  // while a channel actually exists: before the board mounts there is nothing to rebuild.
+  // Forgets the window: a scope change and a sign-out start from nothing, never mixing two
+  // scopes' cards. The holds stay — the screens still on show read their card again once it
+  // is back.
+  function reset(): void {
+    scopeRun++;
+    tasks.value = [];
+    detailsAt.value = {};
+    total.value = undefined;
+    cursor = undefined;
+    exhausted.value = false;
+    loadError.value = null;
+    loading.value = false;
+    loaded.value = false;
+  }
+
+  // A new scope (another workspace, a project added or gone) is a new window and a new
+  // channel: a postgres_changes filter cannot be edited in place. Synchronous, so a caller that
+  // switches the workspace and then awaits settled() waits for the NEW scope's read.
   watch(
     () => projectIds.value.join(','),
     (next, prev) => {
-      if (next === prev || !unsubscribeChannel) return;
-      void subscribe();
+      if (next === prev) return;
+      reset();
+      if (wanted) void subscribe();
     },
+    { flush: 'sync' },
   );
 
   // Sign-out must take the channel with it. Left running, the socket would keep a revoked
@@ -488,10 +626,7 @@ export const useBoard = defineStore('board', () => {
     (u) => {
       if (u) return;
       unsubscribe();
-      tasks.value = [];
-      detailsAt.value = {};
-      loadError.value = null;
-      loaded.value = false;
+      reset();
     },
   );
 
@@ -555,9 +690,15 @@ export const useBoard = defineStore('board', () => {
     loading,
     loadError,
     loaded,
+    total,
+    hasMore,
     channelState,
     offline,
     load,
+    loadMore,
+    settled,
+    readTask,
+    adopt,
     subscribe,
     unsubscribe,
     createTask,
