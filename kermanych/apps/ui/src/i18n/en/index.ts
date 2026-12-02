@@ -4422,6 +4422,7 @@ export const en: MessageSchema = {
   },
   notices: {
     slot_wait: 'sent, waiting for a slot · {running} of {limit} running',
+    slot_wait_background: 'sent, waiting for a slot · {running} of {limit} running, {background} of them background schedule runs · «Run now» starts it without waiting',
     watchdog_killed: 'Command {command} stopped: the machine ran out of memory ({size})',
     tool_commands_added: 'mounted a tool command: {names} | mounted tool commands: {names}',
     tool_commands_removed: 'unmounted a tool command: {names} | unmounted tool commands: {names}',

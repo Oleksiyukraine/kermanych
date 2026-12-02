@@ -134,10 +134,12 @@ Behaviour:
   `slotWait: { position, running, limit }`, and the card shows «чекає на слот · 2 з 2
   працюють».
 - **What waits.** The worktree and branch are created at once. Only the child spawn waits.
-- **Order.** FIFO by enqueue time.
+- **Order.** FIFO by enqueue time, except that a scheduled run
+  (`docs/specs/2026-11-06-scheduled-tasks.md`, «Slots») waits behind every other session.
 - **Pending message.** A message sent to a waiting session shows in its log as «надіслано,
-  чекає на слот». It is stored on the session row (`pending_prompt`), so a restart does not
-  lose it.
+  чекає на слот»; when scheduled runs hold some of the running slots the notice says how many
+  and points at «Запустити зараз» (`slot_wait_background`). It is stored on the session row
+  (`pending_prompt`), so a restart does not lose it.
 - **Bypass.** «Запустити зараз» in the waiting session's header bypasses the limit for that
   one session. It is not on the card itself: the card is one `<button>`, and a nested button is
   invalid markup.

@@ -160,9 +160,12 @@ The operator wants tasks on a schedule, the way Hermes Agent has them
   key; a restart cannot fire an occurrence twice. «Запустити зараз» has no `scheduled_for`.
 - **Overlap.** An occurrence that comes due while the same task's previous run is still going is
   recorded as skipped («попередній запуск ще триває»).
-- **Slots.** A project run takes an agent slot like any launch and waits in the queue when the
-  slots are full. One-shot runs (decision 9) do not take a slot; they run one at a time per
-  machine.
+- **Slots.** A project run takes an agent slot and waits in the queue when the slots are full,
+  but it yields to the operator: a waiting operator session starts before it whenever it was
+  queued, and with a limit of N ≥ 2 project runs hold at most N − 1 slots at once, so a message
+  to a finished session does not wait behind runs nobody watches. A restart keeps that order: a
+  queued launch whose row names its `schedule` waits behind the operator again. One-shot runs
+  (decision 9) do not take a slot; they run one at a time per machine.
 - **Background mode ends with the last live task.** The menu-bar icon stays while some task is
   enabled and has a next firing or a run in flight; a fired «once» does not keep it.
 - **The first tick** runs 5 s after start, so a run never launches before the api listens.

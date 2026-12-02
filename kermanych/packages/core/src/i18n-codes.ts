@@ -44,6 +44,7 @@ export type NoticeCode =
   | "project_dir_missing" // rpc-session.ts exit cause — the project's folder (omp --cwd) does not exist (params: none)
   // supervisor.service.ts — the machine resource profile (docs/specs/2026-10-21-machine-resource-profile.md):
   | "slot_wait" // supervisor.service.ts — a message is accepted but waits for an agent slot (params: { running, limit })
+  | "slot_wait_background" // supervisor.service.ts — the same, while scheduled runs hold some of the running slots (params: { running, limit, background })
   | "watchdog_killed" // watchdog.service.ts — the watchdog killed an agent command at critical memory pressure (params: { command, size })
   // transcript-reducer.ts — omp's «Tool commands: added …; removed …» notice, one entry per
   // direction: MCP/extension tools mounted or unmounted as bash commands mid-session:
@@ -182,6 +183,7 @@ export const NOTICE_CODES = [
   "omp_binary_missing",
   "project_dir_missing",
   "slot_wait",
+  "slot_wait_background",
   "watchdog_killed",
   "tool_commands_added",
   "tool_commands_removed",

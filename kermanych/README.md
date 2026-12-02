@@ -141,7 +141,10 @@ With the limits on:
   finished sessions do not. A new launch, a message to a finished agent or «Продовжити» of a
   native agent beyond the limit waits in `queued` («чекає на слот · 2 з 2»), first in first
   out; the worktree is created at once, only the agent process waits. A waiting message is kept
-  across a restart. «Запустити зараз» starts one session past the limit.
+  across a restart. «Запустити зараз» starts one session past the limit. A «Розклад» run waits
+  behind every session of yours, whenever it was queued, and with a limit of 2 or more such runs
+  hold at most limit − 1 slots, so one is always left for you; a message that still waits says
+  how many slots they hold.
 - **Inside each agent** (applied when its process starts): omp gets a second `--config` overlay
   with `task.maxConcurrency` and `bash.autoBackground.enabled`; claude gets
   `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` and `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS`. A value you set
