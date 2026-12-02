@@ -21,9 +21,11 @@ Spec: `docs/specs/2026-12-02-testing-scenarios.md`.
 
 ## Screens
 
-One page, route `/#/testing`, prototype `kermanych/apps/ui/src/pages/design/testing/`
-(`TestingDesignPage.vue`, `ProtoStepList.vue`, `fixtures.ts`). `?state=` picks the state; the strip
-of dashed buttons above the page switches it.
+One page, route `/#/testing`, implemented in `kermanych/apps/ui/src/pages/TestingPage.vue` with
+`components/testing/` (`TestPlanList`, `TestScenarioEditor`, `TestStepEditor`, `TestRunView`,
+`TestRunStartDialog`). The prototype these screenshots were taken from (`?state=` and its strip of
+dashed buttons) is deleted; the differences of the built page are listed in
+`docs/specs/2026-12-03-testing-page-implementation.md`.
 
 - **Rail** — «+ Нове тестування», search, «Зараз» (running and queued runs of this machine), then
   the project's scenarios with the last run's mark, when and on what, the step count and how many
