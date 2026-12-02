@@ -1,0 +1,181 @@
+// apps/api/test/cross-repo.spec.ts
+// A cross-repo session (docs/specs/2026-12-02-cross-repo-cards.md) over two real git repositories:
+// «Зміни» per repository, conflicts in a linked one, finish / reopen / delete of every worktree,
+// and the merged-PR check that waits for every PR (a fake GitHub, `fetch` stubbed).
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { worktreeDir, type Session } from "@kermanych/core";
+import { RegistryService } from "../src/registry/registry.service";
+import { WorktreeService } from "../src/worktree/worktree.service";
+import { SupervisorService } from "../src/supervisor/supervisor.service";
+import { EnvFileService } from "../src/env/env-file.service";
+import { offlineAuth } from "./offline-auth";
+import { stubSkills } from "./skills-stub";
+
+const FE = "11111111-aaaa-4aaa-8aaa-111111111111";
+const BE = "22222222-bbbb-4bbb-8bbb-222222222222";
+const BRANCH = "feature/cross";
+const git = (cwd: string, ...args: string[]): string => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+const write = (dir: string, rel: string, body: string): void => {
+  mkdirSync(dirname(join(dir, rel)), { recursive: true });
+  writeFileSync(join(dir, rel), body);
+};
+
+const wt = new WorktreeService();
+let trash: string[];
+let reg: RegistryService;
+let sup: SupervisorService;
+let fe: string;
+let be: string;
+
+function repo(name: string, origin: string): string {
+  const dir = mkdtempSync(join(tmpdir(), `kmq-cross-${name}-`));
+  trash.push(dir);
+  execFileSync("git", ["-c", "init.defaultBranch=dev", "init", "-q"], { cwd: dir });
+  git(dir, "config", "user.email", "t@t");
+  git(dir, "config", "user.name", "t");
+  git(dir, "remote", "add", "origin", origin);
+  write(dir, "README.md", `${name}\n`);
+  write(dir, ".gitignore", ".env\n");
+  git(dir, "add", "-A");
+  git(dir, "commit", "-q", "-m", "base");
+  return dir;
+}
+
+beforeEach(() => {
+  trash = [];
+  fe = repo("fe", "git@github.com:o/fe.git");
+  be = repo("be", "https://github.com/o/be.git");
+  reg = new RegistryService(":memory:");
+  reg.upsertProject({ id: FE, name: "FE", localRepoPath: fe, platform: "web" });
+  reg.upsertProject({ id: BE, name: "BE", localRepoPath: be, platform: "backend" });
+  sup = new SupervisorService(reg, wt, offlineAuth(), stubSkills(), undefined as never, undefined, undefined, undefined, undefined, undefined, undefined, new EnvFileService(wt));
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  for (const d of trash) rmSync(d, { recursive: true, force: true });
+});
+
+// A session with a worktree on BRANCH in each repository, as launch leaves it.
+async function seed(patch: Partial<Session> = {}): Promise<{ id: string; feWt: string; beWt: string }> {
+  const feWt = worktreeDir(fe, BRANCH);
+  const beWt = worktreeDir(be, BRANCH);
+  await wt.addWorktree(fe, feWt, BRANCH, "dev");
+  await wt.addWorktree(be, beWt, BRANCH, "dev");
+  const s = reg.createSession({
+    projectId: FE, name: "task", task: "t", worktreePath: feWt, branch: BRANCH, baseBranch: "dev",
+    extraRepos: [{ projectId: BE, worktreePath: beWt, baseBranch: "dev" }],
+  });
+  if (Object.keys(patch).length) reg.updateSession(s.id, patch);
+  return { id: s.id, feWt, beWt };
+}
+
+describe("«Зміни» per repository", () => {
+  it("lists the linked repository's changes beside the own and opens its diff by repository", async () => {
+    const { id, beWt } = await seed();
+    write(beWt, "src/api.ts", "export const api = 1;\n");
+
+    const info = await sup.finishInfo(id);
+    expect(info.files).toEqual([]);
+    expect(info.repos).toEqual([
+      { projectId: BE, name: "BE", path: beWt, branch: BRANCH, target: "dev", ahead: 0, behind: 0, dirty: true, conflicts: [], files: [{ path: "src/api.ts", added: 1, removed: 0 }] },
+    ]);
+    const diff = await sup.fileDiff(id, "src/api.ts", BE);
+    expect(JSON.stringify(diff)).toContain("export const api = 1;");
+    await expect(sup.fileDiff(id, "src/api.ts", "33333333-cccc-4ccc-8ccc-333333333333")).rejects.toThrow("no worktree in that repository");
+  });
+
+  it("a conflict in the linked repository blocks finishing", async () => {
+    const { id, beWt } = await seed();
+    write(be, "README.md", "base side\n");
+    git(be, "commit", "-qam", "base side");
+    write(beWt, "README.md", "branch side\n");
+    git(beWt, "commit", "-qam", "branch side");
+    try {
+      git(beWt, "merge", "dev");
+    } catch {
+      /* the conflict is the point */
+    }
+
+    expect((await sup.finishInfo(id)).repos![0]!.conflicts).toEqual(["README.md"]);
+    await expect(sup.finishSession(id)).rejects.toThrow("unresolved merge conflicts");
+    expect(existsSync(beWt)).toBe(true);
+  });
+});
+
+describe("the session's life across repositories", () => {
+  it("finish commits loose work and retires every worktree; reopen brings each back on the branch; delete removes them", async () => {
+    const { id, feWt, beWt } = await seed();
+    write(beWt, "src/api.ts", "export const api = 1;\n");
+
+    await sup.finishSession(id);
+    expect(existsSync(feWt)).toBe(false);
+    expect(existsSync(beWt)).toBe(false);
+    expect(git(be, "show", `${BRANCH}:src/api.ts`)).toBe("export const api = 1;");
+    expect(reg.listSessions()[0]!.extraRepos).toEqual([{ projectId: BE, worktreePath: "", baseBranch: "dev" }]);
+
+    await sup.reopenSession(id);
+    const back = reg.listSessions()[0]!;
+    expect(back.extraRepos![0]!.worktreePath).toBe(beWt);
+    expect(git(beWt, "rev-parse", "--abbrev-ref", "HEAD")).toBe(BRANCH);
+    expect(existsSync(join(beWt, "src/api.ts"))).toBe(true);
+
+    await sup.deleteSession(id);
+    expect(existsSync(beWt)).toBe(false);
+    expect(git(be, "branch", "--list", BRANCH)).toBe("");
+  });
+});
+
+describe("prCheck over every PR", () => {
+  const later = new Date(Date.now() + 60_000).toISOString();
+  const pull = (repo: string, number: number, merged: boolean) => ({
+    number,
+    html_url: `https://github.com/o/${repo}/pull/${number}`,
+    state: merged ? "closed" : "open",
+    merged_at: merged ? later : null,
+    created_at: later,
+    head: { sha: "0".repeat(40), ref: BRANCH },
+    base: { ref: "dev" },
+  });
+  function github(beMerged: boolean): void {
+    vi.stubGlobal("fetch", async (url: string) => {
+      const u = new URL(url);
+      const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+      if (u.pathname === "/repos/o/fe/pulls/1") return json(pull("fe", 1, true));
+      if (u.pathname === "/repos/o/be/pulls/2") return json(pull("be", 2, beMerged));
+      if (u.pathname.endsWith("/pulls")) return json([]);
+      return new Response("", { status: 500 });
+    });
+  }
+
+  it("a partly merged card stays open and says which PR is not merged; all merged closes it", async () => {
+    const { id, beWt } = await seed({ status: "in_review", prOpened: true, prUrl: "https://github.com/o/fe/pull/1" });
+    reg.updateSession(id, { extraRepos: [{ projectId: BE, worktreePath: beWt, baseBranch: "dev", prUrl: "https://github.com/o/be/pull/2" }] });
+
+    github(false);
+    const partial = await sup.prCheck(id);
+    expect(partial).toMatchObject({
+      state: "open",
+      url: "https://github.com/o/fe/pull/1",
+      pulls: [
+        { projectId: FE, state: "merged", number: 1 },
+        { projectId: BE, state: "open", number: 2 },
+      ],
+    });
+    await expect(sup.closeMerged(id)).rejects.toThrow("pr is not merged");
+
+    github(true);
+    expect(await sup.prCheck(id)).toMatchObject({ state: "merged", pulls: [{ state: "merged" }, { state: "merged" }] });
+    await sup.closeMerged(id);
+    expect(reg.listSessions()[0]!.status).toBe("merged");
+  });
+
+  it("a repository with no PR and nothing on its branch does not hold the card", async () => {
+    const { id } = await seed({ status: "in_review", prOpened: true, prUrl: "https://github.com/o/fe/pull/1" });
+    github(false);
+    expect(await sup.prCheck(id)).toMatchObject({ state: "merged", pulls: [{ projectId: FE, state: "merged" }] });
+  });
+});

@@ -30,14 +30,14 @@
         <span v-if="i" class="k-sl__link" :class="{ 'k-sl__link--on': s.state !== 'todo' && s.state !== 'unknown' }" aria-hidden="true" />
         <button
           v-if="detailed(s.key)"
-          :ref="(el) => setAnchor(s.key, el)"
+          :ref="(el) => setAnchor(null, s.key, el)"
           type="button"
           class="k-sl__body k-sl__body--btn"
           aria-haspopup="dialog"
-          :aria-expanded="menu.open.value && openStage === s.key"
+          :aria-expanded="isOpen(null, s.key)"
           :aria-label="t('statusLine.details', { stage: t(`statusLine.stage.${s.key}`) })"
           v-tip="tipOf(s)"
-          @click="toggleStage(s.key)"
+          @click="toggleStage(s.key, null)"
         >
           <span class="k-sl__node"><KSpinner v-if="s.state === 'running'" :size="11" /><template v-else>{{ NODE[s.state] }}</template></span>
           <span class="k-sl__name">{{ t(`statusLine.stage.${s.key}`) }}</span>
@@ -70,10 +70,12 @@
       </template>
       <KBtn v-if="session.status === 'conflict'" variant="secondary" :loading="busy.resolve" :disabled="blocked" @click="emit('resolve')">{{ t('statusLine.action.resolve') }}</KBtn>
       <KBtn v-if="session.status === 'stopped' && !session.archived" variant="secondary" :loading="busy.resume" :disabled="blocked" @click="emit('resume')">{{ t('statusLine.action.continue') }}</KBtn>
-      <template v-if="watching">
+      <!-- The session's own PR's loop. A pipeline that follows a linked repository's PR (the
+           own repository opened none) leaves its actions to that repository's row below. -->
+      <template v-if="watching && !loop!.repo">
         <KBtn v-if="loop!.loop.phase === 'paused'" variant="secondary" :loading="busy.loopResume" @click="emit('loopResume')">{{ t('prLoop.action.resume') }}</KBtn>
         <KBtn
-          v-if="canSend"
+          v-if="canSend(loop!)"
           variant="secondary"
           :loading="busy.loopSend"
           :disabled="busySession"
@@ -85,37 +87,79 @@
       <KIconButton :title="t('statusLine.minimize')" @click="minimized = true"><KIcon name="chevronUp" class="k-sl__fold-icon" /></KIconButton>
     </span>
 
+    <!-- A cross-repo session's linked repositories' PRs (docs/specs/2026-12-02-cross-repo-cards.md,
+         decision 11): one row each — the repository, its PR, CI / Ревʼю / Злиття (CI and Ревʼю
+         open the same details popover) and the loop's own actions for that PR. -->
+    <ul v-if="repoRows.length" class="k-sl__repos" :aria-label="t('prLoop.repos.label')">
+      <li v-for="r in repoRows" :key="r.repo" class="k-sl__repo">
+        <span class="k-sl__repo-name">{{ r.name }}</span>
+        <a v-if="r.state.pr" class="k-sl__pop-link mono" :href="r.state.pr.url" target="_blank" rel="noopener" v-tip="t('statusLine.openPr')">#{{ r.state.pr.number }}</a>
+        <span v-else class="k-sl__muted">{{ t('prLoop.repos.noPr') }}</span>
+        <template v-for="s in r.stages" :key="s.key">
+          <button
+            v-if="r.watching && s.key !== 'merge'"
+            :ref="(el) => setAnchor(r.repo, s.key, el)"
+            type="button"
+            class="k-sl__chip k-sl__chip--btn"
+            :class="`k-sl--${s.state}`"
+            aria-haspopup="dialog"
+            :aria-expanded="isOpen(r.repo, s.key)"
+            :aria-label="t('prLoop.repos.details', { stage: t(`statusLine.stage.${s.key}`), repo: r.name })"
+            v-tip="tipOf(s)"
+            @click="toggleStage(s.key, r.repo)"
+          ><span class="k-sl__chip-dot" aria-hidden="true" />{{ t(`statusLine.stage.${s.key}`) }}</button>
+          <span v-else class="k-sl__chip" :class="`k-sl--${s.state}`" v-tip="tipOf(s)"><span class="k-sl__chip-dot" aria-hidden="true" />{{ t(`statusLine.stage.${s.key}`) }}</span>
+        </template>
+        <span v-if="r.watching" class="k-sl__repo-actions">
+          <KBtn
+            v-if="r.state.loop.phase === 'paused'"
+            variant="secondary"
+            :loading="busy.repoLoopResume?.includes(r.repo)"
+            @click="emit('loopResume', r.repo)"
+          >{{ t('prLoop.action.resume') }}</KBtn>
+          <KBtn
+            v-if="canSend(r.state)"
+            variant="secondary"
+            :loading="busy.repoLoopSend?.includes(r.repo)"
+            :disabled="busySession"
+            v-tip="busySession ? t('prLoop.busy') : ''"
+            @click="emit('loopSend', r.repo)"
+          >{{ t('prLoop.action.send') }}</KBtn>
+        </span>
+      </li>
+    </ul>
+
     <!-- The details of CI and Ревʼю (decision 4): what the merge-box rows used to say, with the
          per-comment «Передати». Under <body>, placed by useAnchoredMenu. -->
     <Teleport to="body">
       <div
-        v-if="menu.open.value && openStage && loop"
+        v-if="menu.open.value && openStage && popLoop"
         ref="menuEl"
         class="k-sl__pop"
         role="dialog"
         :aria-label="t('statusLine.details', { stage: t(`statusLine.stage.${openStage}`) })"
       >
-        <p class="k-sl__pop-title mono">{{ t(`statusLine.stage.${openStage}`) }}</p>
+        <p class="k-sl__pop-title mono">{{ t(`statusLine.stage.${openStage}`) }}<template v-if="popName"> · {{ popName }}</template></p>
 
         <template v-if="openStage === 'ci'">
-          <p class="k-sl__pop-row" :class="`k-sl__ci--${loop.ci.state}`">{{ ciText }}</p>
-          <ul v-if="loop.ci.failed.length" class="k-sl__pop-list">
-            <li v-for="f in loop.ci.failed" :key="f.name">
+          <p class="k-sl__pop-row" :class="`k-sl__ci--${popLoop.ci.state}`">{{ ciText(popLoop) }}</p>
+          <ul v-if="popLoop.ci.failed.length" class="k-sl__pop-list">
+            <li v-for="f in popLoop.ci.failed" :key="f.name">
               <a v-if="f.url" class="k-sl__pop-link" :href="f.url" target="_blank" rel="noopener">{{ f.name }}</a>
               <span v-else>{{ f.name }}</span>
             </li>
           </ul>
-          <p v-if="loop.ci.stuckMin !== undefined" class="k-sl__pop-row k-sl__warn">{{ t('prLoop.ci.stuck', { min: loop.ci.stuckMin }) }}</p>
-          <p v-if="loop.ci.checksDenied" class="k-sl__pop-row k-sl__warn">{{ t('prLoop.ci.checksDenied') }}</p>
-          <p v-else-if="loop.ci.checksVia" class="k-sl__pop-row">{{ t('prLoop.ci.viaActions') }}</p>
+          <p v-if="popLoop.ci.stuckMin !== undefined" class="k-sl__pop-row k-sl__warn">{{ t('prLoop.ci.stuck', { min: popLoop.ci.stuckMin }) }}</p>
+          <p v-if="popLoop.ci.checksDenied" class="k-sl__pop-row k-sl__warn">{{ t('prLoop.ci.checksDenied') }}</p>
+          <p v-else-if="popLoop.ci.checksVia" class="k-sl__pop-row">{{ t('prLoop.ci.viaActions') }}</p>
         </template>
 
         <template v-else>
           <p class="k-sl__pop-row">
-            {{ t(`prLoop.review.${loop.review.decision}`) }}<template v-if="loop.review.pending"> · {{ t('prLoop.review.pending', { n: loop.review.pending }, loop.review.pending) }}</template>
+            {{ t(`prLoop.review.${popLoop.review.decision}`) }}<template v-if="popLoop.review.pending"> · {{ t('prLoop.review.pending', { n: popLoop.review.pending }, popLoop.review.pending) }}</template>
           </p>
-          <ul v-if="loop.review.untrusted.length" class="k-sl__pop-list">
-            <li v-for="c in loop.review.untrusted" :key="c.key" class="k-sl__pop-item">
+          <ul v-if="popLoop.review.untrusted.length" class="k-sl__pop-list">
+            <li v-for="c in popLoop.review.untrusted" :key="c.key" class="k-sl__pop-item">
               <a class="k-sl__pop-link" :href="c.url" target="_blank" rel="noopener">@{{ c.author }}</a>
               <span class="k-sl__muted">{{ t('prLoop.review.untrusted') }}</span>
               <KBtn
@@ -123,12 +167,12 @@
                 :loading="busy.pass?.includes(c.key)"
                 :disabled="busySession"
                 v-tip="busySession ? t('prLoop.busy') : ''"
-                @click="emit('pass', c.key)"
+                @click="emit('pass', c.key, popLoop?.repo)"
               >{{ t('prLoop.review.pass') }}</KBtn>
             </li>
           </ul>
           <p class="k-sl__pop-label mono">{{ t('prLoop.row.loop') }}</p>
-          <p class="k-sl__pop-row">{{ loopText }}</p>
+          <p class="k-sl__pop-row">{{ loopText(popLoop) }}</p>
         </template>
       </div>
     </Teleport>
@@ -150,11 +194,15 @@ import { useAnchoredMenu } from '../../composables/useAnchoredMenu';
 import { relativeTime, renderTime, type TimeLabel } from '../../lib/time';
 import { needsSignIn } from '../../lib/session-auth';
 import {
+  pipelineLoop,
   pipelineOf,
+  prStagesOf,
+  prTally,
   silentMs,
   STALL_MS,
   statusLineMinimized,
   type NotePart,
+  type RepoLoop,
   type Stage,
   type StageKey,
   type StageState,
@@ -172,16 +220,19 @@ import {
 //
 // Presentational like the rest of the kit: every button emits, and the page wires it to the
 // action the rest of the page runs (AgentsPage). `loading` drives each button's spinner;
-// `blocked` — another action on this session is still settling (stores/pending).
+// `blocked` — another action on this session is still settling (stores/pending). `repoLoops`: a
+// cross-repo session's linked repositories' PRs (docs/specs/2026-12-02-cross-repo-cards.md): the
+// full line lists each with its own loop actions, the compact one counts the merged PRs.
 const props = withDefaults(
   defineProps<{
     session: Session;
     loop?: PrLoopState | null | undefined;
+    repoLoops?: readonly RepoLoop[] | undefined;
     variant?: 'full' | 'compact';
     loading?: StatusLineLoading | undefined;
     blocked?: boolean;
   }>(),
-  { loop: null, variant: 'full', loading: undefined, blocked: false },
+  { loop: null, repoLoops: () => [], variant: 'full', loading: undefined, blocked: false },
 );
 
 const emit = defineEmits<{
@@ -197,12 +248,13 @@ const emit = defineEmits<{
   signIn: [];
   /** `conflict`: «Розвʼязати». */
   resolve: [];
-  /** The loop paused on its round limit: «Продовжити петлю». */
-  loopResume: [];
+  /** The loop paused on its round limit: «Продовжити петлю». `repo`: a linked repository's PR
+   *  (its project id); absent = the session's own. */
+  loopResume: [repo?: string];
   /** «Передати агенту»: hand the PR's feedback over now. */
-  loopSend: [];
-  /** «Передати» on one comment from an author without access: its key. */
-  pass: [key: string];
+  loopSend: [repo?: string];
+  /** «Передати» on one comment from an author without access: its key, and the PR's repo. */
+  pass: [key: string, repo?: string];
 }>();
 
 const { t } = useI18n();
@@ -212,7 +264,11 @@ const now = useNow(props.variant === 'full' ? 1000 : 15_000);
 // `todo` is the empty ring itself; a glyph inside it would read as ◎.
 const NODE: Record<StageState, string> = { done: '✓', running: '', waiting: '●', failed: '✗', todo: '', unknown: '–' };
 
-const pipeline = computed(() => pipelineOf(props.session, props.loop, now.value));
+const linkedStates = computed(() => props.repoLoops.map((r) => r.state));
+// The loop the pipeline's PR stages follow: the own PR's, or a linked one's when the own
+// repository opened none (lib/status-line.ts `pipelineLoop`).
+const pipeLoop = computed(() => pipelineLoop(props.session, props.loop, linkedStates.value));
+const pipeline = computed(() => pipelineOf(props.session, pipeLoop.value, now.value));
 const currentStage = computed(() => pipeline.value.stages.find((s) => s.key === pipeline.value.current) ?? pipeline.value.stages[0]!);
 
 const signIn = computed(() => props.session.status === 'error' && needsSignIn(props.session.errorCode));
@@ -221,16 +277,26 @@ const busySession = computed(() => ACTIVE_STATUSES.includes(props.session.status
 const busy = computed<StatusLineLoading>(() => props.loading ?? {});
 
 // The loop state worth acting on: an open PR the loop can read.
-const loop = computed(() => (props.session.prOpened || props.session.status === 'in_review' ? props.loop ?? null : null));
-const watching = computed(() => !!loop.value && !loop.value.unavailable && loop.value.loop.phase !== 'ended');
+const loop = computed(() => (props.session.prOpened || props.session.status === 'in_review' ? pipeLoop.value : null));
+const isWatching = (l: PrLoopState): boolean => !l.unavailable && l.loop.phase !== 'ended';
+const watching = computed(() => !!loop.value && isWatching(loop.value));
 const prUrl = computed(() => loop.value?.pr?.url ?? props.session.prUrl);
 
 // «Передати агенту»: manual mode with something to pass, or a loop paused on its limit (the
 // manual pass works past it). The api refuses a pass with nothing in it and says so.
-const canSend = computed(() => {
-  const l = loop.value!.loop;
+function canSend(state: PrLoopState): boolean {
+  const l = state.loop;
   return l.mode === 'manual' || l.phase === 'paused' || l.phase === 'manual_ready';
-});
+}
+
+// The linked repositories' rows: CI / Ревʼю / Злиття of each PR, its base named in a conflict.
+const repoRows = computed(() =>
+  props.repoLoops.map((r) => ({
+    ...r,
+    stages: prStagesOf(r.state, props.session.extraRepos?.find((x) => x.projectId === r.repo)?.baseBranch),
+    watching: isWatching(r.state),
+  })),
+);
 
 /** A note's parts, `·`-joined. A param that is itself a time label is rendered first. */
 function render(parts: readonly NotePart[]): string {
@@ -252,40 +318,59 @@ function tipOf(s: Stage): string {
   return [t(`statusLine.stage.${s.key}`), render(s.note), s.tip ? render(s.tip) : ''].filter(Boolean).join(' · ');
 }
 
-const compactTip = computed(() => tipOf(currentStage.value));
+// A cross-repo session's card also says how many of its PRs are merged.
+const compactTip = computed(() => {
+  const tally = prTally(props.loop, linkedStates.value);
+  const tip = tipOf(currentStage.value);
+  return tally ? `${tip} · ${t('prLoop.repos.tally', { merged: tally.merged, total: tally.total })}` : tip;
+});
 
 // A local alias, so the template can assign it (an imported binding is read-only there).
 const minimized = statusLineMinimized;
 
 // ── CI / Ревʼю details ──────────────────────────────────────────────────────
+// One popover for the pipeline's PR (`openFor` null) and each linked repository's row
+// (`openFor` its project id).
 const detailed = (key: StageKey): boolean => watching.value && (key === 'ci' || key === 'review');
-const anchors = new Map<StageKey, HTMLElement>();
-function setAnchor(key: StageKey, el: Element | ComponentPublicInstance | null): void {
-  if (el instanceof HTMLElement) anchors.set(key, el);
-  else anchors.delete(key);
+const anchors = new Map<string, HTMLElement>();
+const anchorKey = (repo: string | null, key: StageKey): string => `${repo ?? ''}|${key}`;
+function setAnchor(repo: string | null, key: StageKey, el: Element | ComponentPublicInstance | null): void {
+  if (el instanceof HTMLElement) anchors.set(anchorKey(repo, key), el);
+  else anchors.delete(anchorKey(repo, key));
 }
 const anchorEl = ref<HTMLElement | null>(null);
 const menuEl = ref<HTMLElement | null>(null);
 const menu = useAnchoredMenu(anchorEl, menuEl);
 const openStage = ref<StageKey | null>(null);
-function toggleStage(key: StageKey): void {
-  if (menu.open.value && openStage.value === key) {
+const openFor = ref<string | null>(null);
+const isOpen = (repo: string | null, key: StageKey): boolean => menu.open.value && openStage.value === key && openFor.value === repo;
+function toggleStage(key: StageKey, repo: string | null): void {
+  if (isOpen(repo, key)) {
     menu.close();
     return;
   }
   menu.close();
   openStage.value = key;
-  anchorEl.value = anchors.get(key) ?? null;
+  openFor.value = repo;
+  anchorEl.value = anchors.get(anchorKey(repo, key)) ?? null;
   void menu.show();
 }
+// The open row, the state the popover shows (null once it can no longer be watched) and the
+// repository it names.
+const openRow = computed(() => (openFor.value === null ? undefined : repoRows.value.find((r) => r.repo === openFor.value)));
+const popLoop = computed<PrLoopState | null>(() => {
+  if (openFor.value === null) return watching.value ? loop.value : null;
+  return openRow.value?.watching ? openRow.value.state : null;
+});
+const popName = computed(() => openRow.value?.name ?? '');
 // The loop went away (PR merged, session left review), or the line folded to bars: nothing
 // left to anchor the popover to.
-watch([watching, minimized], ([w, folded]) => {
-  if (!w || folded) menu.close();
+watch([popLoop, minimized], ([l, folded]) => {
+  if (!l || folded) menu.close();
 });
 
-const ciText = computed(() => {
-  const ci = loop.value!.ci;
+function ciText(l: PrLoopState): string {
+  const ci = l.ci;
   switch (ci.state) {
     case 'pending':
       return t('prLoop.ci.pending', { done: ci.done, total: ci.total });
@@ -296,16 +381,16 @@ const ciText = computed(() => {
     default:
       return t(ci.checksDenied ? 'statusLine.note.noData' : 'prLoop.ci.none');
   }
-});
+}
 
-const loopText = computed(() => {
-  const l = loop.value!.loop;
+function loopText(state: PrLoopState): string {
+  const l = state.loop;
   const parts = [t(`prLoop.mode.${l.mode}`)];
   if (l.mode === 'auto') parts.push(t('prLoop.round', { round: l.round, max: l.maxRounds }));
   if (l.lastSentAt) parts.push(t('prLoop.lastSent', { time: renderTime(t, relativeTime(l.lastSentAt, now.value)) }));
   parts.push(l.phase === 'paused' ? t('prLoop.phase.paused', { n: l.maxRounds }, l.maxRounds) : t(`prLoop.phase.${l.phase}`));
   return parts.join(' · ');
-});
+}
 </script>
 
 <style scoped lang="scss">
@@ -551,6 +636,75 @@ const loopText = computed(() => {
   gap: var(--k-sp-2);
 
   &:empty { display: none; }
+}
+
+// ── Linked repositories' PRs ─────────────────────────────────────────────────
+// Under the pipeline, the full width: one row per linked repository's PR.
+.k-sl__repos {
+  flex: 1 0 100%;
+  display: flex;
+  flex-direction: column;
+  gap: var(--k-sp-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.k-sl__repo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--k-sp-1) var(--k-sp-3);
+  min-width: 0;
+}
+
+.k-sl__repo-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--k-text);
+  font-weight: var(--k-fw-medium);
+}
+
+// A stage of a linked PR: its tone as a dot and its name.
+.k-sl__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 4px;
+  border: 0;
+  border-radius: var(--k-r-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+
+.k-sl__chip--btn {
+  cursor: pointer;
+
+  &:hover { background: var(--k-surface2); }
+  &:focus-visible { outline: 1px solid var(--k-accent); outline-offset: 1px; }
+}
+
+.k-sl__chip-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--k-sl-tone);
+
+  .k-sl--todo > &,
+  .k-sl--unknown > & {
+    background: transparent;
+    border: 1px solid var(--k-line-strong);
+  }
+}
+
+.k-sl__repo-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: var(--k-sp-2);
 }
 
 // ── The CI / Ревʼю popover ───────────────────────────────────────────────────

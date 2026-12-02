@@ -654,6 +654,16 @@ export {
   type MinionState,
 } from "./minion";
 export {
+  repoRole,
+  crossRepoBlock,
+  crossRepoPrBlock,
+  crossRepoCommitBlock,
+  prRepoKey,
+  remoteRepoKey,
+  crossRepoPrState,
+  type CrossRepoEntry,
+} from "./cross-repo";
+export {
   PR_LOOP_MODES,
   PR_LOOP_DEFAULTS,
   PR_LOOP_MAX_ROUNDS_MIN,

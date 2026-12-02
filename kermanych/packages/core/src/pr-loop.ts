@@ -188,6 +188,11 @@ export type PrLoopPhase = "idle" | "quiet" | "waiting_ci" | "busy" | "fixing" | 
 
 export type PrLoopState = {
   sessionId: string;
+  /**
+   * The linked repository (its project id) this PR belongs to, for a cross-repo session's other
+   * repositories (docs/specs/2026-12-02-cross-repo-cards.md, decision 11). Absent: the session's own.
+   */
+  repo?: string;
   pr?: { number: number; url: string; state: "open" | "merged" | "closed" };
   /** Why the loop cannot watch this session; the rest is then empty. */
   unavailable?: PrLoopUnavailable;
@@ -270,6 +275,11 @@ export type PrFeedbackInput = {
   /** The failed checks of the head; empty when the round carries no CI failure. */
   failed: PrLoopCheck[];
   comments: PrLoopComment[];
+  /**
+   * A linked repository's PR of a cross-repo session (docs/specs/2026-12-02-cross-repo-cards.md,
+   * decision 11): its name and the worktree every command of the round runs in.
+   */
+  repo?: { name: string; path: string };
 };
 
 function quote(text: string): string {
@@ -286,6 +296,12 @@ export function prFeedbackPrompt(i: PrFeedbackInput): string {
     `Kermanych is watching pull request #${i.pr.number} (${i.pr.url}) of this session's branch \`${i.branch}\`. `,
     "New feedback arrived on it. Address it on the same branch; the pull request already exists — do NOT open a new one.\n\n",
   ];
+  if (i.repo)
+    out.push(
+      `This pull request belongs to the linked repository **${i.repo.name}**, not to your working directory. `,
+      `Its worktree is \`${i.repo.path}\`: \`cd\` there first and run every step below — the \`.env\`, the commits `,
+      "and the push — in that worktree.\n\n",
+    );
   if (i.failed.length) {
     out.push("## Failed CI checks\n");
     for (const c of i.failed) out.push(`- **${c.name}**${c.url ? ` — ${c.url}` : ""}${c.summary ? `\n${quote(c.summary)}` : ""}\n`);

@@ -19,6 +19,10 @@ export interface RpcStateData {
 // (branch/discussion); `thinking` is the opening effort.
 export interface RuntimeLaunchOpts {
   cwd: string;
+  // Further workspace directories beyond `cwd` (omp `--add-dir`, repeatable): the linked
+  // repositories' worktrees of a cross-repo session (docs/specs/2026-12-02-cross-repo-cards.md,
+  // decision 7). Launch-time only, like `--config`.
+  addDirs?: string[];
   model?: string;
   thinking?: ThinkingLevel;
   fork?: string;

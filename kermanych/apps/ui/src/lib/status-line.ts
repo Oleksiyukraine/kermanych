@@ -46,7 +46,37 @@ export type StatusLineLoading = {
   loopResume?: boolean;
   loopSend?: boolean;
   pass?: readonly string[];
+  /** The linked repositories (project ids) whose «Продовжити петлю» / «Передати агенту» runs. */
+  repoLoopResume?: readonly string[];
+  repoLoopSend?: readonly string[];
 };
+
+/** A cross-repo session's linked repository's PR as the line lists it: the project id, its name
+ *  and the loop's state (docs/specs/2026-12-02-cross-repo-cards.md, decision 11). */
+export type RepoLoop = { repo: string; name: string; state: PrLoopState };
+
+/**
+ * The loop state the pipeline's PR stages follow: the session's own PR's; for a cross-repo session
+ * whose own repository opened no PR (no `prUrl`, no state) the first linked PR's, so the pipeline
+ * follows the PR that exists instead of showing «no data» for one that does not.
+ */
+export function pipelineLoop(
+  s: Pick<Session, 'prUrl'>,
+  own: PrLoopState | null | undefined,
+  linked: readonly PrLoopState[],
+): PrLoopState | null {
+  if (own) return own;
+  if (s.prUrl) return null;
+  return linked.find((l) => l.pr) ?? null;
+}
+
+/** How many of a cross-repo session's PRs are merged, of all of them (its own and the linked
+ *  repositories' that have one); null for a session without linked PRs. */
+export function prTally(own: PrLoopState | null | undefined, linked: readonly PrLoopState[]): { merged: number; total: number } | null {
+  if (!linked.some((l) => l.pr)) return null;
+  const prs = [own, ...linked].flatMap((l) => (l?.pr ? [l.pr] : []));
+  return { merged: prs.filter((p) => p.state === 'merged').length, total: prs.length };
+}
 
 // ── The pipeline ───────────────────────────────────────────────────────────
 
@@ -90,7 +120,7 @@ export function pipelineOf(s: Session, loop: PrLoopState | null | undefined, now
     set('agent', 'done');
     const number = loop?.pr?.number ?? prNumberFromUrl(s.prUrl);
     set('pr', 'done', number === undefined ? [] : [{ text: `#${number}` }]);
-    prStages(set, s, loop);
+    prStages(set, s.baseBranch, loop);
   }
 
   // What the session itself is doing lands on the work stage, and is the current fact.
@@ -173,10 +203,18 @@ function settledCurrent(stages: Stage[]): StageKey {
   return pick.key;
 }
 
+/** CI, Ревʼю and Злиття of one PR on its own: a linked repository's row on the full line. `base`:
+ *  the repository's base branch, named in a conflict's note. */
+export function prStagesOf(loop: PrLoopState | null | undefined, base: string | undefined): Stage[] {
+  const st = new Map<StageKey, Stage>((['ci', 'review', 'merge'] as const).map((key) => [key, { key, state: 'todo', note: [] }]));
+  prStages((key, state, note = [], tip) => st.set(key, tip ? { key, state, note, tip } : { key, state, note }), base, loop);
+  return [...st.values()];
+}
+
 /** CI, Ревʼю and Злиття from the loop state; `unknown` with the reason when there is none. */
 function prStages(
   set: (key: StageKey, state: StageState, note?: NotePart[], tip?: NotePart[]) => void,
-  s: Session,
+  base: string | undefined,
   loop: PrLoopState | null | undefined,
 ): void {
   if (!loop || loop.unavailable) {
@@ -210,6 +248,6 @@ function prStages(
     set('merge', 'done');
   } else if (loop.pr?.state === 'closed') set('merge', 'failed', [k('statusLine.note.prClosed')]);
   else if (loop.mergeable === 'conflict') {
-    set('merge', 'failed', [s.baseBranch ? k('statusLine.note.conflict', { base: s.baseBranch }) : k('statusLine.note.conflictPlain')]);
+    set('merge', 'failed', [base ? k('statusLine.note.conflict', { base }) : k('statusLine.note.conflictPlain')]);
   } else if (isReadyToMerge(loop)) set('merge', 'waiting', [k('statusLine.note.mergeReady')]);
 }
