@@ -13,6 +13,7 @@ import type { QaChecklist } from "./task-actions";
 import type { ScheduledTask, ScheduleRun, ScheduleSlip } from "./schedules";
 import type { PrLoopState } from "./pr-loop";
 import type { RemoteState } from "./remote";
+import type { TestRun } from "./testing";
 
 // `in_review` is the PR hand-off state: the operator asked for a pull request, the agent
 // pushed it, and the work now waits on a HUMAN reviewer. It is settled (nothing moves on
@@ -117,6 +118,12 @@ export type Session = {
   // preview and records a verdict per item. Stamped at creation, never changed. Absent for
   // every other session, including an ordinary «Ревізор» fork.
   tester?: boolean;
+  // A «Тестування» run (docs/specs/2026-12-02-testing-scenarios.md): the cloud run id this session
+  // walks the scenario for. Such a session is also stamped `tester` — it is a `review` child that
+  // drives its parent's preview in a temporary browser like a QA run — and its parent is either an
+  // open agent session or a testing copy of a branch (not a session row). Stamped at creation,
+  // never changed. Absent for every other session, a QA run included.
+  testRun?: string;
   // A scheduled agent task's project run (docs/specs/2026-11-06-scheduled-tasks.md, decision 5):
   // the task it ran for, as it was named then — «Розклад · <назва>» on its row in «Агенти».
   // Stamped at creation, never changed. Absent for every other session.
@@ -369,7 +376,10 @@ export type ServerEvent =
   | { type: "pr_loop_update"; sessionId: string; repo?: string; state: PrLoopState | null }
   // «Пульт» (docs/specs/2026-11-24-mobile-remote-control.md): its switch, Tailscale checks, serve
   // phase or paired phones changed. The settings section and the bottom-bar mark redraw from it.
-  | { type: "remote_update"; state: RemoteState };
+  | { type: "remote_update"; state: RemoteState }
+  // «Тестування» (docs/specs/2026-12-02-testing-scenarios.md): a run this machine drives changed
+  // (queued, preparing, a verdict, a problem, its end). Carries the whole run as written to the cloud.
+  | { type: "test_run_update"; run: TestRun };
 
 // How much of omp's subagent activity a session subscribes to. "progress" streams lifecycle
 // + coalesced progress (enough for the agent map); "events" adds every subagent tool/message

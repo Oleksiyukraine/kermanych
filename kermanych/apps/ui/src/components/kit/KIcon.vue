@@ -59,6 +59,7 @@ export type KIconName =
   | 'agentFinish'
   | 'agentSummary'
   | 'agentTester'
+  | 'agentScenarioTester'
   | 'clock'
   | 'feedback';
 </script>
@@ -251,6 +252,8 @@ const ICONS: Record<KIconName, readonly string[]> = {
     'M19 17V5a2 2 0 0 0-2-2H4',
     'M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3',
   ],
+  // Тестування за сценарієм — a checked list (Lucide's list-checks): walks saved steps one by one.
+  agentScenarioTester: ['m3 17 2 2 4-4', 'm3 7 2 2 4-4', 'M13 6h8', 'M13 12h8', 'M13 18h8'],
   // Тестувальник — a lab flask (Lucide's flask-conical): checks the change by trying it.
   agentTester: [
     'M14 2v6a2 2 0 0 0 .245.96l5.51 10.08A2 2 0 0 1 18 22H6a2 2 0 0 1-1.755-2.96l5.51-10.08A2 2 0 0 0 10 8V2',

@@ -65,10 +65,11 @@
     </div>
 
     <!-- The doer's own tab while its «Тестувальник» drives the device
-         (docs/specs/2026-11-04-tester-mobile-device.md, decision 3); not in the tester's tab. -->
+         (docs/specs/2026-11-04-tester-mobile-device.md, decision 3); not in the tester's tab. A
+         «Тестування» run's agent is hidden from «Агенти»: its link opens the run on that page. -->
     <p v-if="tester" class="k-device__busy" role="status">
       <span>{{ t('tester.device.busy') }}</span>
-      <button type="button" class="k-device__busy-link" @click="store.selectSession(tester.id)">{{ t('tester.device.open') }}</button>
+      <button type="button" class="k-device__busy-link" @click="openTester(tester)">{{ t('tester.device.open') }}</button>
     </p>
 
     <KPreviewRow :preview="preview" />
@@ -134,6 +135,7 @@
 // the browser's parking.
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
+import { useRouter } from 'vue-router';
 import {
   DEVICE_PLATFORM_BUTTONS,
   DEVICE_PLATFORMS,
@@ -162,7 +164,7 @@ import { useDeviceStream } from '../../composables/useDeviceStream';
 import { useLoadPhase } from '../../composables/useLoadPhase';
 import { useOptimisticValue } from '../../composables/useOptimisticValue';
 import { useSessionPreview } from '../../composables/useSessionPreview';
-import { runningTesterOf } from '../../lib/tester';
+import { runningTesterOf, testRunRoute } from '../../lib/tester';
 
 // `session`: the session whose device this is — the doer, also in its tester's tab.
 // `splittable`: the host page can move the pane beside the Лог («Поруч із логом»).
@@ -180,6 +182,7 @@ const BUTTON_GLYPHS: Partial<Record<DeviceButton, string>> = { home: '⌂', back
 
 const { t } = useI18n();
 const store = useOrchestrator();
+const router = useRouter();
 const browser = useSessionBrowser();
 
 function fail(e: unknown): void {
@@ -187,6 +190,11 @@ function fail(e: unknown): void {
 }
 
 const tester = computed(() => (props.busyBanner ? runningTesterOf(store.sessions, props.session.id) : undefined));
+
+function openTester(s: Session): void {
+  if (s.testRun) void router.push(testRunRoute(s.testRun));
+  else store.selectSession(s.id);
+}
 
 // ── Device info ────────────────────────────────────────────────────────────
 // The tooling, the base devices of this machine, the project's choice and the session's clone.

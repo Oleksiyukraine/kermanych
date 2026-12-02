@@ -139,6 +139,14 @@ import {
   type SessionRepo,
   type RepoChanges,
   type RepoPull,
+  SCENARIO_TESTER_AGENT_ID,
+  scenarioTesterContract,
+  testDataMark,
+  testRunStepsBlock,
+  testRunTargetLine,
+  type TestRunPlan,
+  type TestRunTarget,
+  type TestScenario,
 } from "@kermanych/core";
 import { claimTaskForLaunch, createTask, getTask, listProjects, patchQaItems, patchTask, releaseLaunchClaim, setQaChecklistIfEmpty, type CloudProject, type AiTrigger, type Task } from "@kermanych/cloud";
 import { AuthService } from "../auth/auth.service";
@@ -749,8 +757,10 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // nor waits (docs/specs/2026-11-06-synergy.md, decision 9): the operator is watching it change
   // the app request by request, and a busy machine must not make each request wait minutes. Its
   // narrow toolset runs no test suites. «Імплементувати» clears the marker, and it counts again.
+  // A «Тестування» run neither (docs/specs/2026-12-02-testing-scenarios.md, decision 9): it starts
+  // at once like «Синергія», so it never parks and restoreSlotQueue never replays it.
   private countsForSlot(s: Session): boolean {
-    return (s.kind === "agent" && !s.synergy) || s.tester === true;
+    return (s.kind === "agent" && !s.synergy) || (s.tester === true && !s.testRun);
   }
 
   // «Посіпака» (docs/specs/2026-10-23-minion-auto-run.md, decision 8): a minion run starts only
@@ -1039,9 +1049,11 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // its ask tool here through a third overlay, on its first spawn and on every wake alike
   // (docs/specs/2026-10-23-minion-auto-run.md, decision 9), and so does a scheduled run while it
   // is in flight (docs/specs/2026-11-06-scheduled-tasks.md, «Unattended») — once it ended and the
-  // operator reopened it, it is an ordinary conversation again.
+  // operator reopened it, it is an ordinary conversation again — and a «Тестування» run, which
+  // never asks (docs/specs/2026-12-02-testing-scenarios.md, decision 10).
   private async spawnOpts(id: string, cwd: string, skillsConfig: string | undefined): Promise<Pick<RuntimeLaunchOpts, "configPaths" | "onSpawn">> {
-    const unattended = this.registry.listSessions().find((x) => x.id === id)?.minion === true || this.scheduleRuns.has(id);
+    const row = this.registry.listSessions().find((x) => x.id === id);
+    const unattended = row?.minion === true || !!row?.testRun || this.scheduleRuns.has(id);
     const overlay = await this.resources?.ompOverlay(cwd);
     const noAsk = unattended ? await noAskOverlay() : undefined;
     const configPaths = [skillsConfig, overlay, noAsk].filter((p): p is string => !!p);
@@ -1249,6 +1261,13 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
 
   async removeProject(id: string): Promise<void> {
     for (const s of this.registry.listSessions(id)) await this.deleteSession(s.id);
+    // «Тестування»'s testing copies go with their previews (docs/specs/2026-12-02-testing-scenarios.md);
+    // their run sessions went above with the rest.
+    const repo = this.registry.listProjects().find((p) => p.id === id)?.localRepoPath;
+    for (const c of this.registry.listTestingCopies(id)) {
+      await this.preview?.forget(c.id);
+      if (repo) await this.worktree.removeWorktree(repo, c.worktreePath);
+    }
     this.registry.removeProject(id);
     this.events.next({ type: "project_removed", projectId: id });
   }
@@ -2336,10 +2355,12 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     return this.merge(child);
   }
 
-  // Where a tester run works: its parent's worktree, or the project checkout of an in-place parent.
+  // Where a tester run works: its parent's worktree, the project checkout of an in-place parent,
+  // or — a «Тестування» run on a branch — its testing copy's worktree.
   private testerCwd(child: Session): string {
     const parent = this.registry.listSessions().find((x) => x.id === child.parentSessionId);
-    return parent?.worktreePath || this.boundProject(child.projectId).localRepoPath;
+    const copy = parent || !child.parentSessionId ? undefined : this.registry.getTestingCopy(child.parentSessionId);
+    return parent?.worktreePath || copy?.worktreePath || this.boundProject(child.projectId).localRepoPath;
   }
 
   // Spawn a tester child with its opening prompt; a failed spawn removes the row like «Ревізор».
@@ -2388,6 +2409,74 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     this.drainSlots();
   }
 
+  // «Тестування» (docs/specs/2026-12-02-testing-scenarios.md, decisions 1, 9, 13): a FRESH `review`
+  // child stamped `tester` — the QA tester's temporary browser, credential tools, the parent's
+  // preview, the Mobile clean start — and `testRun`, which swaps the QA tools for the run's and
+  // takes it off the agent slots: it starts at once. The parent is the tested session or a
+  // testing copy, `cwd` its worktree; TestingService has resolved both and owns the run's life.
+  async runTestScenario(input: {
+    projectId: string;
+    parentId: string;
+    cwd: string;
+    runId: string;
+    scenario: Pick<TestScenario, "title" | "description">;
+    target: TestRunTarget;
+    plan: TestRunPlan;
+  }): Promise<Session> {
+    const g = this.boundProject(input.projectId);
+    const settings = this.registry.getTesterSettings(input.projectId);
+    const { template, block } = await this.agentPrompt(input.projectId, SCENARIO_TESTER_AGENT_ID, input.cwd);
+    const description = input.scenario.description.trim();
+    const prompt =
+      renderInstruction(
+        agentById(SCENARIO_TESTER_AGENT_ID)!,
+        {
+          loginPath: testerLoginPathLine(settings.loginPath, g.platform),
+          scenario: description ? `«${input.scenario.title}»\n\n${description}` : `«${input.scenario.title}»`,
+          target: testRunTargetLine(input.target),
+          accounts: testerAccountsBlock(settings.accounts),
+          notes: testerNotesBlock(settings.notes),
+          steps: testRunStepsBlock(input.plan),
+        },
+        template,
+      ) +
+      `\n\n${scenarioTesterContract(g.platform, testDataMark(new Date()))}` +
+      block;
+    // The QA tester's model and effort (decision 13), with the same fallbacks as runTester.
+    const model = (await this.models.validModel(settings.model || TESTER_DEFAULT_MODEL)) ?? (await this.models.validModel(g.defaultModel));
+    const child = this.registry.createSession({
+      projectId: input.projectId,
+      name: `тест: ${input.scenario.title}`,
+      task: input.scenario.title,
+      worktreePath: "",
+      branch: "",
+      worktree: false,
+      kind: "review",
+      parentSessionId: input.parentId,
+      runtime: "omp",
+      tester: true,
+      testRun: input.runId,
+      model,
+      effort: settings.effort || TESTER_DEFAULT_EFFORT,
+    });
+    await this.startTester(child, input.cwd, prompt);
+    this.pushUpdate(child.id);
+    return this.merge(child);
+  }
+
+  // A «Тестування» run ended (or an api restart left it behind): retired like a QA run, the row kept
+  // for the run's log. A row already gone (its parent was deleted) has nothing left to retire.
+  async retireTestRun(id: string): Promise<void> {
+    if (!this.registry.listSessions().some((x) => x.id === id)) return;
+    await this.retireTester(id);
+  }
+
+  // One session as the UI sees it (the live status over the row's), for a guard outside this service.
+  sessionView(id: string): Session | undefined {
+    const s = this.registry.listSessions().find((x) => x.id === id);
+    return s ? this.merge(s) : undefined;
+  }
+
   // Pour a discussion or review child back into its parent: inject a (reviewed) summary
   // as a message into the parent's live conversation, then retire the child as merged.
   // A tester's message is built from its verdicts on the card, not its last words
@@ -2398,6 +2487,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     if ((c.kind !== "discussion" && c.kind !== "review") || !c.parentSessionId)
       throw new Error("not a discussion or review branch");
     const parentId = c.parentSessionId;
+    // A «Тестування» run ends by itself and hands nothing to a parent: its verdicts are the run's
+    // (docs/specs/2026-12-02-testing-scenarios.md).
+    if (c.testRun) throw new Error("a «Тестування» run is not merged: stop it on the «Тестування» page");
 
     if (c.tester === true) {
       const taskId = this.registry.listSessions().find((x) => x.id === parentId)?.taskId;
@@ -5176,7 +5268,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       (s.kind === "discussion" || s.kind === "review") && s.parentSessionId
         ? this.registry.listSessions().find((x) => x.id === s.parentSessionId)
         : undefined;
-    const dir = s.worktreePath || parent?.worktreePath || g.localRepoPath;
+    const dir = s.worktreePath || (s.tester === true ? this.testerCwd(s) : parent?.worktreePath || g.localRepoPath);
     if (s.kind === "agent" && !s.worktree && (await this.worktree.currentBranch(g.localRepoPath)) !== s.branch)
       throw new Error(`project is not on ${s.branch} — switch to it or delete the agent`);
     // omp reloads the saved session FILE through switch_session, re-rendering its transcript.

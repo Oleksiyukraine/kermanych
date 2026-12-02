@@ -23,14 +23,29 @@ export const TESTER_REFUSAL_KEYS: Record<TesterRefusal, string> = {
   'no-preview': 'tester.refusal.no-preview',
 };
 
-/** The running tester child of a doer session (at most one, decision 11). A retired one is history. */
+/**
+ * The running tester child of a doer session (at most one, decision 11). A retired one is history.
+ * A «Тестування» run on the session (`testRun`, also stamped `tester`) counts too: it holds the
+ * doer's preview the same way (docs/specs/2026-12-02-testing-scenarios.md, decision 16).
+ */
 export function runningTesterOf(sessions: readonly Session[], doerId: string): Session | undefined {
   return sessions.find((s) => s.tester === true && s.parentSessionId === doerId && s.status !== 'merged');
 }
 
+/**
+ * Where a «Тестування» run is shown: its agent session is hidden everywhere else, so a control
+ * that would open the tester's session leads to the run on that page instead.
+ */
+export function testRunRoute(runId: string): { name: 'testing'; query: { run: string } } {
+  return { name: 'testing', query: { run: runId } };
+}
+
 export type QaRunState =
-  /** A tester of this session runs: the button reads «Тестування триває» and opens it. */
-  | { kind: 'running'; testerId: string }
+  /**
+   * A tester of this session runs: the button reads «Тестування триває» and opens it — the
+   * session, or for a scenario run (`testRun`, the cloud run id) the run on «Тестування».
+   */
+  | { kind: 'running'; testerId: string; testRun?: string }
   /** It cannot start now: disabled, with the hint. */
   | { kind: 'refused'; hintKey: string }
   /**
@@ -53,7 +68,7 @@ export function qaRunState(input: {
 }): QaRunState {
   const { session: s } = input;
   const tester = runningTesterOf(input.sessions, s.id);
-  if (tester) return { kind: 'running', testerId: tester.id };
+  if (tester) return { kind: 'running', testerId: tester.id, ...(tester.testRun ? { testRun: tester.testRun } : {}) };
   const refusal = testerRefusal({
     kind: s.kind,
     status: s.status,
