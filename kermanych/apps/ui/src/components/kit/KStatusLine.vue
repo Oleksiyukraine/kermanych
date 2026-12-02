@@ -68,7 +68,14 @@
         <KBtn v-if="signIn" variant="secondary" @click="emit('signIn')">{{ t('statusLine.action.signIn') }}</KBtn>
         <KBtn v-else variant="secondary" :loading="busy.resume" :disabled="blocked" @click="emit('resume')">{{ t('statusLine.action.resume') }}</KBtn>
       </template>
-      <KBtn v-if="session.status === 'conflict'" variant="secondary" :loading="busy.resolve" :disabled="blocked" @click="emit('resolve')">{{ t('statusLine.action.resolve') }}</KBtn>
+      <KBtn
+        v-if="fix"
+        variant="secondary"
+        :loading="busy.resolve"
+        :disabled="blocked || busySession"
+        v-tip="busySession ? t('statusLine.fixBusy') : ''"
+        @click="emit('resolve')"
+      >{{ t('statusLine.action.resolve') }}</KBtn>
       <KBtn v-if="session.status === 'stopped' && !session.archived" variant="secondary" :loading="busy.resume" :disabled="blocked" @click="emit('resume')">{{ t('statusLine.action.continue') }}</KBtn>
       <template v-if="watching">
         <KBtn v-if="loop!.loop.phase === 'paused'" variant="secondary" :loading="busy.loopResume" @click="emit('loopResume')">{{ t('prLoop.action.resume') }}</KBtn>
@@ -150,6 +157,7 @@ import { useAnchoredMenu } from '../../composables/useAnchoredMenu';
 import { relativeTime, renderTime, type TimeLabel } from '../../lib/time';
 import { needsSignIn } from '../../lib/session-auth';
 import {
+  conflictFix,
   pipelineOf,
   silentMs,
   STALL_MS,
@@ -195,7 +203,8 @@ const emit = defineEmits<{
   resume: [];
   /** A provider sign-in error: «Увійти» — the page re-checks the sign-in. */
   signIn: [];
-  /** `conflict`: «Розвʼязати». */
+  /** «Виправити»: a turn that ended mid-merge (`conflict`), or an open PR that conflicts with its
+   *  base (`conflictFix`); the page picks the action by the same rule. */
   resolve: [];
   /** The loop paused on its round limit: «Продовжити петлю». */
   loopResume: [];
@@ -218,6 +227,7 @@ const currentStage = computed(() => pipeline.value.stages.find((s) => s.key === 
 const signIn = computed(() => props.session.status === 'error' && needsSignIn(props.session.errorCode));
 const stalled = computed(() => silentMs(props.session, now.value) >= STALL_MS);
 const busySession = computed(() => ACTIVE_STATUSES.includes(props.session.status));
+const fix = computed(() => conflictFix(props.session, props.loop));
 const busy = computed<StatusLineLoading>(() => props.loading ?? {});
 
 // The loop state worth acting on: an open PR the loop can read.

@@ -3285,6 +3285,7 @@ export const en: MessageSchema = {
     openPr: 'Open the PR on GitHub',
     minimize: 'Fold the stages to bars',
     expand: 'Unfold the task stages',
+    fixBusy: 'The agent is working — fix it once its turn ends',
     stage: {
       task: 'Task',
       agent: 'Agent',
@@ -3328,7 +3329,7 @@ export const en: MessageSchema = {
       answer: 'Answer',
       resume: 'Resume',
       signIn: 'Sign in',
-      resolve: 'Resolve',
+      resolve: 'Fix',
       continue: 'Continue',
     },
   },
@@ -4408,6 +4409,12 @@ export const en: MessageSchema = {
     nail_game_model_unknown: 'the model {model} is not available on this machine',
     nail_game_board_invalid: 'the game sent a malformed board',
     testing_draft_unreadable: 'the model did not answer with a list of steps — try again or write the steps yourself',
+    pr_conflict_busy: 'The agent is working — press “Fix” once its turn ends.',
+    pr_conflict_dirty: 'The branch has uncommitted changes ({count}): {files}. Press “Commit” in the “Finish the session” window first.',
+    pr_conflict_no_base: 'Nothing to merge: the base branch {base} is not set or not on origin.',
+    pr_conflict_fetch_failed: 'Could not fetch origin/{base} — check the network and the project’s GIT_TOKEN.',
+    pr_conflict_merge_failed: 'git merge origin/{base} failed: {reason}',
+    pr_conflict_not_agent: 'A conflict can be fixed only in an open agent session with a branch.',
     image: {
       unsupported: 'unsupported type: {mime} (need PNG/JPEG/GIF/WebP)',
       unknownMime: 'unknown',
@@ -4468,6 +4475,9 @@ export const en: MessageSchema = {
     minion_takeover_started: 'session handed to Minion: the agent makes the remaining decisions itself and opens a PR',
     base_fetch_failed: 'Could not update origin/{base} — the branch was created from {ref} as of the last successful fetch, so the base may not be the latest.',
     pr_behind_base: 'The PR is missing {count} commit from origin/{base}: the agent did not merge the base or did not push the merge. Press “Commit” in the “Finish the session” window. | The PR is missing {count} commits from origin/{base}: the agent did not merge the base or did not push the merge. Press “Commit” in the “Finish the session” window.',
+    conflict_fix_merged_clean: 'Merged origin/{base} with no conflicts and pushed {branch}.',
+    conflict_fix_pushed: 'Resolved the conflicts with origin/{base} and pushed {branch}.',
+    conflict_fix_push_failed: 'Could not push {branch}: {reason}. Press “Fix” again or “Commit” in the “Finish the session” window.',
     // The backend child died MID-SESSION — its launch succeeded long ago, so there is nobody to
     // throw to and this transcript row is the only account of it. The same fault at launch time
     // becomes a `runtime_*` error above instead.

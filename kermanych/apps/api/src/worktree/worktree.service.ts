@@ -724,22 +724,45 @@ export class WorktreeService {
     return r.ok ? r.out.trim() : "";
   }
 
-  // Refresh `origin/<branch>` alone, with the machine's own credentials like the footer's fetch:
-  // no prompt, a timeout. The explicit refspec writes the remote-tracking ref even in a clone
-  // whose configured refspec does not cover the branch, and a `+refs/heads/…` argument can never
-  // be read as an option.
-  async fetchBranch(repoDir: string, branch: string): Promise<BranchFetch> {
+  // Refresh `origin/<branch>` alone: no prompt, a timeout. The machine's own credentials, or with
+  // `token` (the project's GIT_TOKEN) a credential helper that answers with it, as pushBranch does
+  // — «Виправити» on a PR conflict fetches the base this way (docs/specs/2026-12-02-status-line-
+  // conflict-fix.md). The explicit refspec writes the remote-tracking ref even in a clone whose
+  // configured refspec does not cover the branch, and a `+refs/heads/…` argument can never be
+  // read as an option.
+  async fetchBranch(repoDir: string, branch: string, token = ""): Promise<BranchFetch> {
     const remotes = await git(repoDir, ["remote"]);
     const hasOrigin = remotes.ok && remotes.out.split("\n").some((name) => name.trim() === "origin");
     if (!hasOrigin || !isGitBranchName(branch)) return "skipped";
     const r = await this.serialRemote(repoDir, () =>
       git(repoDir, ["fetch", "--quiet", "--no-tags", "origin", `+refs/heads/${branch}:refs/remotes/origin/${branch}`], {
-        env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+        env: credentialEnv(token),
         timeoutMs: BRANCH_FETCH_TIMEOUT_MS,
       }),
     );
     if (r.ok) return "fetched";
     return /couldn't find remote ref/i.test(r.out) ? "absent" : "failed";
+  }
+
+  // «Виправити» on a PR conflict: `origin/<base>` merged into the session's branch without a
+  // commit, as the base-sync block asks the agent to. Conflicts leave `ok` false and the tree
+  // mid-merge (unmergedFiles lists them); any other refusal leaves it as it was, git's words in
+  // `out`. A fast-forward or «Already up to date» is `ok` with nothing to commit.
+  async mergeBase(dir: string, base: string): Promise<{ ok: boolean; out: string }> {
+    if (!isGitBranchName(base)) return { ok: false, out: `not a branch name: ${base}` };
+    return git(dir, ["merge", "--no-commit", `refs/remotes/origin/${base}`]);
+  }
+
+  // True while a merge waits for its commit (`MERGE_HEAD` exists), conflicted or not.
+  async mergeInProgress(dir: string): Promise<boolean> {
+    return (await git(dir, ["rev-parse", "-q", "--verify", "MERGE_HEAD"])).ok;
+  }
+
+  // Commit the merge in progress with git's own message and the Kermanych co-author trailer.
+  // `--no-verify`: the two sides were each committed through the project's hooks already.
+  async commitMerge(dir: string, coauthor: string): Promise<void> {
+    const r = await git(dir, ["commit", "--no-edit", "--no-verify", "--trailer", `Co-Authored-By: ${coauthor}`]);
+    if (!r.ok) throw new Error(`git commit failed: ${r.out.trim()}`);
   }
 
   // Where a new session branch starts (docs/specs/2026-10-14-create-pr-base-sync.md, decision 4):

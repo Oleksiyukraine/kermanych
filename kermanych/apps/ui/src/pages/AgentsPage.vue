@@ -1499,7 +1499,7 @@ import QaVerdict from 'components/agents/QaVerdict.vue';
 import KSpinner from 'components/kit/KSpinner.vue';
 import { runningTesterOf, testRunRoute } from '../lib/tester';
 import KStatusLine from 'components/kit/KStatusLine.vue';
-import type { StatusLineLoading } from '../lib/status-line';
+import { conflictFix, type StatusLineLoading } from '../lib/status-line';
 import { usePrLoop } from 'stores/pr-loop';
 import { useOmpCheck } from 'stores/omp-check';
 import { useSessionBrowser } from 'stores/browser';
@@ -3775,8 +3775,9 @@ async function onRunNow(s: Session): Promise<void> {
 // ── The status line (components/kit/KStatusLine.vue) ─────────────────────────────────────
 // Every button runs an action this page already has: «Запустити зараз» is the header's,
 // «Перезапустити» the stall restart KPanel offers elsewhere; «Відновити» / «Продовжити» wake the session as the
-// composer's ↻ does (a native one as its idle pane's «Відновити»); «Розвʼязати» is the finish
-// sheet's; «Увійти» re-checks the sign-in as the top bar's pill does. Only the loop's own are new.
+// composer's ↻ does (a native one as its idle pane's «Відновити»); «Виправити» on a mid-merge turn is
+// the finish sheet's «Вирішити автоматично»; «Увійти» re-checks the sign-in as the top bar's pill does.
+// New here: the loop's own, and «Виправити» on a PR conflict.
 async function onLineResume(): Promise<void> {
   const s = selectedSession.value;
   if (!s) return;
@@ -3797,9 +3798,19 @@ function onLineAnswer(): void {
   });
 }
 
-// The agent resolves the conflict in the background; the line spins until the status moves.
+// «Виправити» (docs/specs/2026-12-02-status-line-conflict-fix.md): a turn that ended mid-merge goes to
+// «Вирішувач конфліктів» as the finish sheet's «Вирішити автоматично» does, and the line spins until
+// the status moves; a PR that conflicts with its base asks the api to merge the base — the line
+// spins until the agent's turn starts, or not at all once the api merged cleanly and pushed itself
+// (the `conflict_fix` toast says how that went).
 const resolveAction = useAsyncAction(async (s: Session) => {
-  await pendingWhile(s.id, () => findSession(s.id)?.status !== 'conflict', () => store.resolveConflict(s.id));
+  if (conflictFix(s, prLoop.states[s.id]) !== 'pr') {
+    await pendingWhile(s.id, () => findSession(s.id)?.status !== 'conflict', () => store.resolveConflict(s.id));
+    return;
+  }
+  const started = (): boolean => RUNNING_STATUSES.includes(findSession(s.id)?.status ?? 'done');
+  const { outcome } = await pendingWhile(s.id, started, () => store.fixPrConflict(s.id));
+  if (outcome !== 'agent') pending.clear(sessionKey(s.id));
 });
 async function onLineResolve(): Promise<void> {
   const s = selectedSession.value;

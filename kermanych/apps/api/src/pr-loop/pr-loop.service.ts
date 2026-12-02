@@ -111,6 +111,11 @@ export class PrLoopService implements OnModuleInit, OnModuleDestroy {
         if (this.states.has(e.sessionId)) this.kick(e.sessionId);
         return;
       }
+      // «Виправити» pushed the merged branch: GitHub recomputes the PR's mergeability.
+      if (e.type === "conflict_fix") {
+        if (e.ok && this.states.has(e.sessionId)) this.kick(e.sessionId);
+        return;
+      }
       if (e.type !== "session_update") return;
       const s = e.session;
       const fresh = s.prOpened && !this.prOpened.has(s.id);

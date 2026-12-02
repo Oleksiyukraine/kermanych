@@ -2117,10 +2117,18 @@ developer's machine. The direction is always task → session.
    its name; its short note (`bash: pnpm test · тиша 12 с`, `#41`, `1 з 4 впала`,
    `2 коментарі`) is in the stage's tooltip. On the right sits the
    action the status calls for (run now, restart a stalled turn, answer, sign in, resume,
-   resolve, continue the loop, pass to the agent), and ⌃ folds the line to a strip of thin
+   fix a conflict, continue the loop, pass to the agent), and ⌃ folds the line to a strip of thin
    coloured bars across the pane, one per stage, each with the same tooltip; a click on the
    strip unfolds it. The fold is one choice for the device (`kermanych.statusLine.minimized`
-   in localStorage) and hides the action buttons. A finished turn without a PR waits on
+   in localStorage) and hides the action buttons. «Виправити» shows on either conflict the line
+   marks ✗: a turn that ended mid-merge hands the unmerged files to «Вирішувач конфліктів»; an
+   open PR that GitHub reports as conflicting with its base makes the api fetch `origin/<base>`
+   with the project's `GIT_TOKEN` and merge it into the branch — a clean merge is committed and
+   pushed at once, conflicts go to «Вирішувач конфліктів» and the api pushes after the turn that
+   completes the merge, however many turns that takes. It refuses while the agent works or the
+   branch has uncommitted changes («Закоміти» first); the push's outcome is a toast and, in a
+   managed session, a transcript notice. (Spec: `docs/specs/2026-12-02-status-line-conflict-fix.md`.)
+   A finished turn without a PR waits on
    «Агент» (`відповів · хід за вами`): it ends the turn, not the task, so «ПР» moves only once
    a PR is opened. Once the PR is open, work on review feedback
    shows on «Ревʼю» (`агент виправляє · коло 2`), never back on «Агент». CI and «Ревʼю» come

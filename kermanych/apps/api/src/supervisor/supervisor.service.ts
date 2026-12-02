@@ -155,6 +155,7 @@ import { noAskOverlay } from "../minion/ask-overlay";
 import { EARLIER_FINDINGS_MAX, runMemoryBlock, scheduledRunPrompt } from "../schedules/schedule-prompt";
 import { EnvFileService } from "../env/env-file.service";
 import { GithubClient, githubFailure, parseGithubPrUrl, parseGithubRemote, type GithubPull } from "../github/github-client";
+import { scrubToken } from "../git/git-credentials";
 import { PreviewService } from "../preview/preview.service";
 import { PREVIEW_CONFIG_SKILL, previewConfigPrompt } from "../preview/preview-prompt";
 import { activeTesterOf } from "../tester/tester-tools";
@@ -439,6 +440,10 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   private loopTurns = new Set<string>();
   private operatorPrompts = new Subject<string>();
   readonly operatorPrompt$: Observable<string> = this.operatorPrompts.asObservable();
+  // «Виправити» on a PR conflict handed the merge to the agent: the turn that ends with it complete
+  // pushes the branch (checkTurnEnd; docs/specs/2026-12-02-status-line-conflict-fix.md, decision 5).
+  // Sticky across turns, managed and native alike; live-only, like the PR flags.
+  private conflictPush = new Set<string>();
 
   // A finished session's omp child stays resident so a follow-up resumes instantly — but a
   // live `omp --mode rpc` process is by far the largest thing this service keeps alive (a big
@@ -2669,6 +2674,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       this.pushUpdate(id);
       return;
     }
+    if (this.conflictPush.has(id)) await this.afterConflictTurn(s, g, dir);
     if (!review || !l?.baseCheck) return;
     l.baseCheck = false;
     const base = this.syncBase(s, g);
@@ -3238,12 +3244,113 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     const dir = s.worktreePath || g.localRepoPath;
     const files = await this.worktree.unmergedFiles(dir);
     if (!files.length) throw new Error("no merge conflict to resolve");
+    await this.sendResolve(s, dir, files);
+    return { ok: true };
+  }
+
+  private async sendResolve(s: Session, dir: string, files: readonly string[]): Promise<void> {
     const { template, block } = await this.agentPrompt(s.projectId, "resolve-conflict", dir);
     const prompt =
       renderInstruction(agentById("resolve-conflict")!, { files: files.map((f) => `- ${f}`).join("\n") }, template) +
       block;
-    await this.sendAsKermanych(id, prompt, "prompt");
-    return { ok: true };
+    await this.sendAsKermanych(s.id, prompt, "prompt");
+  }
+
+  // «Виправити» on a PR that conflicts with its base (docs/specs/2026-12-02-status-line-conflict-
+  // fix.md): the api fetches `origin/<base>` with the project's token and merges it into the
+  // session's branch. Conflicts go to «Вирішувач конфліктів» exactly as «Розвʼязати» sends them,
+  // and the push waits for the turn that completes the merge (checkTurnEnd, across turns). A merge
+  // with no conflicts is committed and pushed here, with no agent. Refused before git is touched:
+  // a running turn, uncommitted changes (decision 3), no base, a failed fetch.
+  async fixPrConflict(id: string): Promise<{ outcome: "agent" | "pushed" | "push_failed" }> {
+    const s = this.registry.listSessions().find((x) => x.id === id);
+    if (!s) throw new Error("session not found");
+    const g = this.boundProject(s.projectId);
+    // checkTurnEnd's rule: a retired worktree session has no tree to merge in, and the project
+    // folder is not its tree.
+    const dir = s.worktreePath || (s.worktree ? "" : g.localRepoPath);
+    if (s.kind !== "agent" || !s.branch || !dir)
+      throw new CodedError("pr_conflict_not_agent", "виправити конфлікт можна лише у відкритій сесії агента з гілкою");
+    const merged = this.merge(s);
+    if (this.turnRunning(s) || merged.slotWait || ACTIVE_STATUSES.includes(merged.status))
+      throw new CodedError("pr_conflict_busy", "агент зараз працює — натисни «Виправити», коли він завершить хід");
+    const base = this.syncBase(s, g);
+    if (!base) {
+      const named = (s.baseBranch || g.defaultBranch || "").trim() || "—";
+      throw new CodedError("pr_conflict_no_base", `нема з чим зливати: базова гілка ${named} не задана або її немає на origin`, { base: named });
+    }
+
+    // A merge already waiting (the agent stopped mid-way) is carried on, not started over.
+    if (!(await this.worktree.mergeInProgress(dir))) {
+      const dirty = await this.worktree.uncommittedFiles(dir);
+      if (dirty.length) {
+        const files = dirty.slice(0, DIRTY_FILES_SHOWN).join(", ") + (dirty.length > DIRTY_FILES_SHOWN ? ", …" : "");
+        throw new CodedError(
+          "pr_conflict_dirty",
+          `У гілці є незакомічені зміни (${dirty.length}): ${files}. Спершу натисни «Закоміти» у вікні «Завершити сесію».`,
+          { count: dirty.length, files },
+        );
+      }
+      const fetched = await this.worktree.fetchBranch(g.localRepoPath, base, await this.gitToken(g.localRepoPath));
+      if (fetched === "absent" || fetched === "skipped")
+        throw new CodedError("pr_conflict_no_base", `на origin немає гілки ${base}`, { base });
+      if (fetched === "failed")
+        throw new CodedError("pr_conflict_fetch_failed", `не вдалося отримати origin/${base} — перевір мережу й GIT_TOKEN проєкту`, { base });
+      const r = await this.worktree.mergeBase(dir, base);
+      if (!r.ok && !(await this.worktree.unmergedFiles(dir)).length) {
+        const reason = r.out.trim();
+        throw new CodedError("pr_conflict_merge_failed", `git merge origin/${base} не вдався: ${reason}`, { base, reason });
+      }
+    }
+    // The operator's act: the loop's rounds count from zero again (PrLoopService).
+    this.operatorPrompts.next(id);
+    const files = await this.worktree.unmergedFiles(dir);
+    if (files.length) {
+      this.conflictPush.add(id);
+      await this.sendResolve(s, dir, files);
+      return { outcome: "agent" };
+    }
+    return { outcome: (await this.pushFixedMerge(s, g, dir, base, true)) ? "pushed" : "push_failed" };
+  }
+
+  // The end of «Виправити»: the merge committed if it still waits for its commit, the branch
+  // pushed with the project's token. Either outcome is a notice in a managed transcript and a
+  // `conflict_fix` event every window toasts (decision 6); the flag is spent both ways.
+  private async pushFixedMerge(s: Session, g: Project, dir: string, base: string, clean: boolean): Promise<boolean> {
+    this.conflictPush.delete(s.id);
+    const token = await this.gitToken(g.localRepoPath);
+    let notice: Notice;
+    let ok = true;
+    try {
+      if (await this.worktree.mergeInProgress(dir)) await this.worktree.commitMerge(dir, KERMANYCH_COAUTHOR);
+      await this.worktree.pushBranch(g.localRepoPath, s.branch, token);
+      notice = clean
+        ? { text: `Базу origin/${base} злито без конфліктів, гілку ${s.branch} запушено.`, code: "conflict_fix_merged_clean", params: { base, branch: s.branch } }
+        : { text: `Конфлікти з origin/${base} розвʼязано, гілку ${s.branch} запушено.`, code: "conflict_fix_pushed", params: { base, branch: s.branch } };
+    } catch (err) {
+      ok = false;
+      const reason = scrubToken((err as Error).message, token);
+      notice = {
+        text: `Не вдалося запушити ${s.branch}: ${reason}. Натисни «Виправити» ще раз або «Закоміти» у вікні «Завершити сесію».`,
+        code: "conflict_fix_push_failed",
+        params: { branch: s.branch, reason },
+      };
+    }
+    if (!s.native && this.map.has(s.id)) this.appendEntry(s.id, this.noticeEntry(notice, ok ? "info" : "warn"));
+    this.events.next({ type: "conflict_fix", sessionId: s.id, ok, notice });
+    return ok;
+  }
+
+  // A settled turn of a session «Виправити» armed, with no unmerged files left: the merge the
+  // agent finished (or left staged) is pushed. One that brought nothing of origin's base in was
+  // aborted — the flag goes without a push (decision 5).
+  private async afterConflictTurn(s: Session, g: Project, dir: string): Promise<void> {
+    const base = this.syncBase(s, g);
+    const done =
+      !!base &&
+      ((await this.worktree.mergeInProgress(dir)) || (await this.worktree.isAncestor(dir, `refs/remotes/origin/${base}`, "HEAD")));
+    if (done) await this.pushFixedMerge(s, g, dir, base, false);
+    else this.conflictPush.delete(s.id);
   }
 
   // The base the PR prompt names — the session's own, else the project's default — when git

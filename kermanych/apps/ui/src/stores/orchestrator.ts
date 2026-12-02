@@ -26,6 +26,7 @@ import { api, type MessageMode } from '../lib/api';
 import { applyTranscriptUpdate } from './transcript-update';
 import { machineAlertView } from '../lib/machine-alert';
 import { globalTr } from '../boot/i18n';
+import { localizeNotice } from '../lib/i18n-coded';
 import { readBucket } from '../lib/buckets';
 import type { Bucket } from '@kermanych/core';
 import { unsettledOutgoing, type OutgoingMessage } from '../lib/outgoing';
@@ -333,6 +334,10 @@ export const useOrchestrator = defineStore('orchestrator', () => {
       previews.value = e.state ? { ...previews.value, [e.sessionId]: e.state } : withoutKey(previews.value, e.sessionId);
     } else if (e.type === 'synergy_steps') {
       synergyStepsRev.value = { ...synergyStepsRev.value, [e.sessionId]: (synergyStepsRev.value[e.sessionId] ?? 0) + 1 };
+    } else if (e.type === 'conflict_fix') {
+      // «Виправити» on a PR conflict (docs/specs/2026-12-02-status-line-conflict-fix.md, decision 6):
+      // the api's push, done or failed. The only word a native session gets of it.
+      notify(localizeNotice(globalTr, e.notice), e.ok ? 'info' : 'error', e.ok ? 4000 : 10_000);
     }
   }
 
@@ -841,6 +846,10 @@ export const useOrchestrator = defineStore('orchestrator', () => {
     return api.resolveConflict(id);
   }
 
+  function fixPrConflict(id: string) {
+    return api.fixPrConflict(id);
+  }
+
   function restartSession(id: string) {
     return api.restartSession(id);
   }
@@ -942,6 +951,7 @@ export const useOrchestrator = defineStore('orchestrator', () => {
     dismissToast,
     openEditor,
     resolveConflict,
+    fixPrConflict,
     restartSession,
   };
 });
