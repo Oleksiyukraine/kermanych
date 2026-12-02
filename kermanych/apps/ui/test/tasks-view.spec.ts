@@ -14,6 +14,7 @@ import {
   taskPatchFromDraft,
   withAutoRun,
   withDeepAnalysis,
+  withMarketer,
   type LauncherDraft,
 } from '../src/lib/tasks-view';
 
@@ -28,6 +29,7 @@ function task(over: Partial<Task> & { id: string }): Task {
     worktree: true,
     hidden: false,
     deepAnalysis: false,
+    marketer: false,
     autoRun: false,
     createdAt: '2026-08-30T10:00:00.000Z',
     updatedAt: '2026-08-30T10:00:00.000Z',
@@ -106,14 +108,37 @@ describe('taskPatchFromDraft', () => {
       worktree: true,
       hidden: false,
       deepAnalysis: false,
+      marketer: false,
       branch: 'develop',
       branchSlug: '',
+      linkedProjectIds: [],
       estimateMinutes: null,
     });
   });
 
   it('leaves the estimate alone when the typed one is refused', () => {
     expect(taskPatchFromDraft({ ...draft, estimate: 'soon' }, false)).not.toHaveProperty('estimateMinutes');
+  });
+});
+
+describe('linked repositories', () => {
+  // A cross-repo card always runs in a worktree (the launch ignores «без worktree» for it), so
+  // the card must not record «in place» while it names linked repositories.
+  it('sends the selection on a new card only when there is one, and forces the worktree', () => {
+    expect(taskInsertFromDraft(draft, 'p1', ME)).not.toHaveProperty('linkedProjectIds');
+    expect(taskInsertFromDraft({ ...draft, linked: [] }, 'p1', ME)).not.toHaveProperty('linkedProjectIds');
+    const insert = taskInsertFromDraft({ ...draft, worktree: false, linked: ['p2'] }, 'p1', ME);
+    expect(insert).toMatchObject({ linkedProjectIds: ['p2'], worktree: true, branch: 'develop' });
+  });
+
+  // An absent key would leave the column alone, so unchecking every repository has to travel as [].
+  it('always sends the selection on an edit, so unchecking clears it', () => {
+    expect(taskPatchFromDraft({ ...draft, linked: ['p2', 'p3'] }, false).linkedProjectIds).toEqual(['p2', 'p3']);
+    expect(taskPatchFromDraft({ ...draft, linked: [] }, false).linkedProjectIds).toEqual([]);
+    expect(taskPatchFromDraft({ ...draft, worktree: false, linked: ['p2'] }, false)).toMatchObject({
+      worktree: true,
+      branch: 'develop',
+    });
   });
 });
 
@@ -179,24 +204,38 @@ describe('autoRun on a launcher draft', () => {
     expect(taskPatchFromDraft({ ...draft, autoRun: true }, true)).not.toHaveProperty('autoRun');
   });
 
-  it('never writes autoRun beside deepAnalysis', () => {
+  it('never writes autoRun beside deepAnalysis or marketer', () => {
     const both = { ...draft, deepAnalysis: true, autoRun: true };
     expect(taskInsertFromDraft(both, 'p1', ME)).toMatchObject({ deepAnalysis: true, autoRun: false });
     expect(taskPatchFromDraft(both, true)).toMatchObject({ deepAnalysis: true, autoRun: false });
+    const marketer = { ...draft, marketer: true, autoRun: true };
+    expect(taskInsertFromDraft(marketer, 'p1', ME)).toMatchObject({ deepAnalysis: false, marketer: true, autoRun: false });
+    expect(taskPatchFromDraft(marketer, true)).toMatchObject({ deepAnalysis: false, marketer: true, autoRun: false });
   });
 
-  it('checking one mode clears the other; unchecking leaves the other alone', () => {
-    expect(withAutoRun({ deepAnalysis: true, autoRun: false }, true)).toEqual({ deepAnalysis: false, autoRun: true });
-    expect(withDeepAnalysis({ deepAnalysis: false, autoRun: true }, true)).toEqual({ deepAnalysis: true, autoRun: false });
-    expect(withAutoRun({ deepAnalysis: false, autoRun: true }, false)).toEqual({ deepAnalysis: false, autoRun: false });
-    expect(withDeepAnalysis({ deepAnalysis: true, autoRun: false }, false)).toEqual({ deepAnalysis: false, autoRun: false });
+  // docs/specs/2026-12-02-marketer-agent.md, decision 10: the three modes exclude each other.
+  it('checking one mode clears the other two; unchecking leaves them alone', () => {
+    const none = { deepAnalysis: false, marketer: false, autoRun: false };
+    expect(withAutoRun({ ...none, deepAnalysis: true }, true)).toEqual({ ...none, autoRun: true });
+    expect(withAutoRun({ ...none, marketer: true }, true)).toEqual({ ...none, autoRun: true });
+    expect(withDeepAnalysis({ ...none, autoRun: true }, true)).toEqual({ ...none, deepAnalysis: true });
+    expect(withDeepAnalysis({ ...none, marketer: true }, true)).toEqual({ ...none, deepAnalysis: true });
+    expect(withMarketer({ ...none, deepAnalysis: true }, true)).toEqual({ ...none, marketer: true });
+    expect(withMarketer({ ...none, autoRun: true }, true)).toEqual({ ...none, marketer: true });
+    expect(withAutoRun({ ...none, autoRun: true }, false)).toEqual(none);
+    expect(withDeepAnalysis({ ...none, deepAnalysis: true }, false)).toEqual(none);
+    expect(withMarketer({ ...none, marketer: true }, false)).toEqual(none);
   });
 
-  it('reads the pair from a card, and seeds a new one from the menu', () => {
-    expect(cardModesFromCard(task({ id: 'a', autoRun: true }))).toEqual({ deepAnalysis: false, autoRun: true });
-    expect(cardModesFromCard(task({ id: 'b', deepAnalysis: true, autoRun: true }))).toEqual({ deepAnalysis: true, autoRun: false });
-    expect(cardModesFromCard(undefined, true)).toEqual({ deepAnalysis: true, autoRun: false });
-    expect(cardModesFromCard(undefined)).toEqual({ deepAnalysis: false, autoRun: false });
+  it('reads the triple from a card, and seeds a new one from the menu', () => {
+    const none = { deepAnalysis: false, marketer: false, autoRun: false };
+    expect(cardModesFromCard(task({ id: 'a', autoRun: true }))).toEqual({ ...none, autoRun: true });
+    expect(cardModesFromCard(task({ id: 'b', deepAnalysis: true, autoRun: true }))).toEqual({ ...none, deepAnalysis: true });
+    expect(cardModesFromCard(task({ id: 'c', marketer: true, autoRun: true }))).toEqual({ ...none, marketer: true });
+    expect(cardModesFromCard(task({ id: 'd', deepAnalysis: true, marketer: true }))).toEqual({ ...none, deepAnalysis: true });
+    expect(cardModesFromCard(undefined, 'deepAnalysis')).toEqual({ ...none, deepAnalysis: true });
+    expect(cardModesFromCard(undefined, 'marketer')).toEqual({ ...none, marketer: true });
+    expect(cardModesFromCard(undefined)).toEqual(none);
   });
 
   it('lets only the author switch it on, and anyone switch it off', () => {

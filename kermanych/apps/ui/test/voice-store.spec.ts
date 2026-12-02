@@ -39,6 +39,7 @@ vi.mock('../src/lib/voice-connection', () => ({
   micErrorWords: (e: unknown) => e,
 }));
 
+import { useDecisionDrafts } from '../src/stores/decision-drafts';
 import { useOrchestrator } from '../src/stores/orchestrator';
 import { useVoice } from '../src/stores/voice';
 
@@ -117,6 +118,47 @@ describe('the voice store bridges GPT-Live and the agent', () => {
 
     expect(answerUi).toHaveBeenCalledWith('s1', { type: 'extension_ui_response', id: 'q1', value: 'Надійно' });
     expect(sendMessage).not.toHaveBeenCalled();
+  });
+
+  describe('a questionnaire (docs/specs/2026-12-02-decision-questionnaire.md, decision 9)', () => {
+    const req = {
+      type: 'extension_ui_request' as const, id: 'q2', method: 'questionnaire',
+      questions: [
+        { id: 'a', header: 'Сховище', question: 'Де?', recommended: 0, options: [{ label: 'Пам’ять', description: 'm' }, { label: 'Диск', description: 'd' }] },
+        { id: 'b', header: 'Обсяг', question: 'Що?', recommended: 1, options: [{ label: 'UI', description: 'u' }, { label: 'API', description: 'a' }] },
+      ],
+    };
+    async function asked() {
+      await talking();
+      reduce!({ type: 'session_update', session: session({ status: 'waiting_input', pendingUiRequest: req }) });
+    }
+    async function say(words: string) {
+      live({ type: 'session.input_transcript.delta', delta: words, start_ms: 100, end_ms: 500 });
+      live({ type: 'session.delegation.created', offset_ms: 600, delegation: { id: 'del_q', target: 'client' } });
+      await vi.advanceTimersByTimeAsync(800);
+    }
+
+    it('reads it, then «надсилай» sends the form as it stands on screen', async () => {
+      await asked();
+      expect(sentOf('session.commentary.append').at(-1)?.content).toContain('Recommended: Пам’ять');
+      const drafts = useDecisionDrafts();
+      drafts.pick(req, 0, 1);
+      drafts.write(req, 0, 'але без міграції');
+      await say('надсилай');
+
+      expect(answerUi).toHaveBeenCalledWith('s1', {
+        type: 'extension_ui_response', id: 'q2', decisions: [{ option: 1, text: 'але без міграції' }, { option: 1 }],
+      });
+      expect(sendMessage).not.toHaveBeenCalled();
+    });
+
+    it('sends any other phrase to the agent as a message', async () => {
+      await asked();
+      await say('а що означає друге питання?');
+
+      expect(sendMessage).toHaveBeenCalledWith('s1', 'а що означає друге питання?', expect.anything(), [], true);
+      expect(answerUi).not.toHaveBeenCalled();
+    });
   });
 
   it('says the agent failed and then ends the conversation', async () => {

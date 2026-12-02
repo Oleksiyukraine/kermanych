@@ -26,6 +26,7 @@ function proj(id: string, workspaceId: string, name = id): CloudProject {
     docFolders: [],
     docsRequired: false,
     docsPolicy: { ...DEFAULT_DOCS_POLICY },
+    linkedProjectIds: [],
     createdAt: '2026-01-01T00:00:00.000Z',
   };
 }
@@ -40,6 +41,7 @@ function task(id: string, projectId: string, over: Partial<Task> = {}): Task {
     worktree: true,
     hidden: false,
     deepAnalysis: false,
+    marketer: false,
     autoRun: false,
     ...over,
   };

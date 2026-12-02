@@ -243,6 +243,19 @@ describe("the remote server", () => {
       expect(await native.json()).toMatchObject({ code: "native_unsupported" });
     });
 
+    it("passes a questionnaire's answers through field by field, and refuses a malformed one", async () => {
+      const { key } = device();
+      const decisions = [{ option: 1, text: "але з тестом", extra: "dropped" }, { text: "своя" }];
+      const res = { type: "extension_ui_response", id: "q-1", decisions };
+      expect((await call(`${REMOTE_API_PREFIX}/sessions/s-1/answer`, { method: "POST", key, body: { res } })).status).toBe(200);
+      expect(calls).toEqual([
+        `answer s-1 ${JSON.stringify({ type: "extension_ui_response", id: "q-1", decisions: [{ option: 1, text: "але з тестом" }, { text: "своя" }] })}`,
+      ]);
+
+      const bad = await call(`${REMOTE_API_PREFIX}/sessions/s-1/answer`, { method: "POST", key, body: { res: { ...res, decisions: [{ option: "1" }] } } });
+      expect(bad.status).toBe(400);
+    });
+
     it("stops an agent and keeps the push subscription per device", async () => {
       const { key, id } = device();
       expect((await call(`${REMOTE_API_PREFIX}/sessions/s-1/stop`, { method: "POST", key })).status).toBe(200);

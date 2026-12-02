@@ -21,6 +21,7 @@ import {
   type RemotePairResponse,
   type RemotePushSubscription,
   type RpcExtensionUIResponse,
+  type DecisionAnswer,
   type Session,
   type TranscriptEntry,
 } from "@kermanych/core";
@@ -265,11 +266,24 @@ function readImages(raw: unknown): { data: string; mimeType: string }[] {
 
 // Rebuilt field by field: nothing the phone adds rides on to the agent.
 function readAnswer(raw: unknown): RpcExtensionUIResponse | undefined {
-  const r = raw as { type?: unknown; id?: unknown; value?: unknown; confirmed?: unknown; cancelled?: unknown } | null;
+  const r = raw as { type?: unknown; id?: unknown; value?: unknown; confirmed?: unknown; cancelled?: unknown; decisions?: unknown } | null;
   if (r?.type !== "extension_ui_response" || typeof r.id !== "string" || !r.id) return undefined;
   if (typeof r.value === "string") return { type: "extension_ui_response", id: r.id, value: r.value };
   if (typeof r.confirmed === "boolean") return { type: "extension_ui_response", id: r.id, confirmed: r.confirmed };
   if (r.cancelled === true) return { type: "extension_ui_response", id: r.id, cancelled: true };
+  // A questionnaire's answers («Анкета рішень»): the shape only; the supervisor checks them
+  // against the questions.
+  if (Array.isArray(r.decisions)) {
+    const decisions: DecisionAnswer[] = [];
+    for (const d of r.decisions) {
+      if (typeof d !== "object" || d === null) return undefined;
+      const option = "option" in d ? d.option : undefined;
+      const text = "text" in d ? d.text : undefined;
+      if ((option !== undefined && typeof option !== "number") || (text !== undefined && typeof text !== "string")) return undefined;
+      decisions.push({ ...(option !== undefined ? { option } : {}), ...(text !== undefined ? { text } : {}) });
+    }
+    return { type: "extension_ui_response", id: r.id, decisions };
+  }
   return undefined;
 }
 

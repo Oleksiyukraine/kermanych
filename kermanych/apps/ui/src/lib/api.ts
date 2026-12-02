@@ -50,6 +50,8 @@ import type {
   PreviewInfo,
   PreviewLogs,
   PreviewState,
+  WorktreeSetupInfo,
+  WorktreeSetupLogs,
   DeviceChoice,
   DeviceInfo,
   DevicePick,
@@ -65,6 +67,7 @@ import type {
   PrLoopState,
   NativeSettings,
   PrCheck,
+  RepoChanges,
   QaRunScope,
   TesterSettings,
   SynergyStepsView,
@@ -270,6 +273,9 @@ async function get<T>(path: string): Promise<T> {
 async function getBlob(path: string): Promise<Blob> {
   return await (await send('GET', path)).blob();
 }
+
+// `&repo=` for a linked repository of a cross-repo session; nothing for the session's own.
+const repoQuery = (repo: string | undefined): string => (repo ? `&repo=${encodeURIComponent(repo)}` : '');
 
 async function put<T>(path: string, body: unknown): Promise<T> {
   return (await (await send('PUT', path, { json: body })).json()) as T;
@@ -838,12 +844,13 @@ export const api = {
 
   // Hand the PR's feedback to the agent now, by hand: the unreported CI failure, the trusted
   // comments, and the untrusted comments whose `keys` are listed. Resets the round counter.
-  prLoopSend: (id: string, keys?: string[]): Promise<{ sent: true }> =>
-    post<{ sent: true }>(`/sessions/${id}/pr-loop/send`, keys ? { keys } : {}),
+  // `repo`: a linked repository's PR of a cross-repo session (its project id); absent = own.
+  prLoopSend: (id: string, keys?: string[], repo?: string): Promise<{ sent: true }> =>
+    post<{ sent: true }>(`/sessions/${id}/pr-loop/send`, { ...(keys ? { keys } : {}), ...(repo ? { repo } : {}) }),
 
   // «Продовжити петлю»: resets the round counter and re-evaluates the session at once.
-  prLoopResume: (id: string): Promise<PrLoopState> =>
-    post<PrLoopState>(`/sessions/${id}/pr-loop/resume`, {}),
+  prLoopResume: (id: string, repo?: string): Promise<PrLoopState> =>
+    post<PrLoopState>(`/sessions/${id}/pr-loop/resume`, repo ? { repo } : {}),
 
   // The loop's mode and round limit for a project, on this machine only (decision 2).
   prLoopSettings: (projectId: string): Promise<PrLoopSettings> =>
@@ -1142,6 +1149,17 @@ export const api = {
   configurePreview: (id: string): Promise<{ sent: true }> =>
     post<{ sent: true }>(`/sessions/${id}/preview/configure`, {}),
 
+  // Worktree setup (docs/specs/2026-12-02-worktree-setup.md): the worktree's `.kermanych/worktree.json`
+  // and the latest run, read fresh; the run's log after the cursor `since` (a changed `run` means
+  // a new run: clear); a rerun (refused with `worktree_setup_turn_running` during a turn); and
+  // «Налаштувати», which asks the agent to write the file with the `worktree-config` skill.
+  worktreeSetup: (id: string): Promise<WorktreeSetupInfo> => get<WorktreeSetupInfo>(`/sessions/${id}/worktree-setup`),
+  worktreeSetupLogs: (id: string, since: number): Promise<WorktreeSetupLogs> =>
+    get<WorktreeSetupLogs>(`/sessions/${id}/worktree-setup/logs?since=${since}`),
+  rerunWorktreeSetup: (id: string): Promise<{ ok: true }> => post<{ ok: true }>(`/sessions/${id}/worktree-setup`, {}),
+  configureWorktreeSetup: (id: string): Promise<{ sent: true }> =>
+    post<{ sent: true }>(`/sessions/${id}/worktree-setup/configure`, {}),
+
   // «Змінні»: the `.env` of the directory the session's preview runs from (its worktree).
   getSessionEnv: (id: string): Promise<EnvFileView> => get<EnvFileView>(`/sessions/${id}/env`),
   saveSessionEnv: (id: string, edits: { set?: Record<string, string>; remove?: string[] }): Promise<EnvFileView> =>
@@ -1177,10 +1195,14 @@ export const api = {
     conflicts: string[];
     files: { path: string; added: number; removed: number }[];
     docsGate: DocsGate;
+    // A cross-repo session's linked repositories (docs/specs/2026-12-02-cross-repo-cards.md,
+    // decision 9); the fields above stay the session's own repository.
+    repos?: RepoChanges[];
   }> => get(`/sessions/${id}/finish`),
 
-  fileDiff: (id: string, path: string): Promise<FileDiff> =>
-    get<FileDiff>(`/sessions/${id}/diff?path=${encodeURIComponent(path)}`),
+  // `repo`: a linked repository of a cross-repo session (its project id); absent = own.
+  fileDiff: (id: string, path: string, repo?: string): Promise<FileDiff> =>
+    get<FileDiff>(`/sessions/${id}/diff?path=${encodeURIComponent(path)}${repoQuery(repo)}`),
 
   sessionTree: (id: string, path: string): Promise<TreeEntry[]> =>
     get<TreeEntry[]>(`/sessions/${id}/tree${path ? `?path=${encodeURIComponent(path)}` : ''}`),
@@ -1189,8 +1211,8 @@ export const api = {
     get<FileContent>(`/sessions/${id}/file?path=${encodeURIComponent(path)}`),
 
   // Raw bytes for the viewer's preview mode — a PDF has no text body for sessionFile to carry.
-  sessionRaw: (id: string, path: string): Promise<Blob> =>
-    getBlob(`/sessions/${id}/raw?path=${encodeURIComponent(path)}`),
+  sessionRaw: (id: string, path: string, repo?: string): Promise<Blob> =>
+    getBlob(`/sessions/${id}/raw?path=${encodeURIComponent(path)}${repoQuery(repo)}`),
 
   projectTree: (id: string, path: string): Promise<TreeEntry[]> =>
     get<TreeEntry[]>(`/projects/${id}/tree${path ? `?path=${encodeURIComponent(path)}` : ''}`),

@@ -554,6 +554,7 @@ export const useCukChat = defineStore('cuk-chat', () => {
           worktree: true,
           hidden: false,
           deepAnalysis: !!action.deepAnalysis,
+          marketer: !!action.marketer,
           autoRun: false,
         },
         project.id,

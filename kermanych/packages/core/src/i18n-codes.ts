@@ -38,6 +38,9 @@ export type NoticeCode =
   | "conflict_fix_merged_clean" // fixPrConflict — origin/<base> merged with no conflicts, the branch pushed (params: { base, branch })
   | "conflict_fix_pushed" // checkTurnEnd — the agent finished the merge, the branch pushed (params: { base, branch })
   | "conflict_fix_push_failed" // fixPrConflict / checkTurnEnd — the merge is done but the push failed (params: { branch, reason })
+  // supervisor.service.ts — the same two for a linked repository of a cross-repo session (docs/specs/2026-12-02-cross-repo-cards.md):
+  | "base_fetch_failed_repo" // launch — the linked repository's origin/<base> could not be refreshed (params: { repo, base, ref })
+  | "pr_behind_base_repo" // after a PR/commit turn — the linked repository's PR head lacks commits of origin/<base> (params: { repo, base, count })
   // runtime/*-runtime.ts — a runtime child that DIED MID-SESSION, long after its launch was
   // called a success. The launch-time twins of these live in `ApiErrorCode` below: the same
   // machine fault is a thrown error when it stops a session from starting, and a transcript
@@ -50,6 +53,9 @@ export type NoticeCode =
   | "slot_wait" // supervisor.service.ts — a message is accepted but waits for an agent slot (params: { running, limit })
   | "slot_wait_background" // supervisor.service.ts — the same, while scheduled runs hold some of the running slots (params: { running, limit, background })
   | "watchdog_killed" // watchdog.service.ts — the watchdog killed an agent command at critical memory pressure (params: { command, size })
+  // supervisor.service.ts — worktree setup (docs/specs/2026-12-02-worktree-setup.md):
+  | "worktree_setup_wait" // supervisor.service.ts — a message is accepted but waits for the worktree setup to finish (params: none)
+  | "worktree_setup_failed" // supervisor.service.ts — the worktree setup failed; the agent starts anyway (params: { reason, tail } — tail: the last log lines, newline-joined)
   // transcript-reducer.ts — omp's «Tool commands: added …; removed …» notice, one entry per
   // direction: MCP/extension tools mounted or unmounted as bash commands mid-session:
   | "tool_commands_added" // transcript-reducer.ts — tools mounted as commands (params: { names, count } — comma-joined names)
@@ -144,10 +150,16 @@ export type ApiErrorCode =
   // supervisor.service.ts handToMinion — /minion refused (docs/specs/2026-11-09-minion-takeover.md):
   | "minion_takeover_unsupported" // not an open agent session with a branch, or a design / «Синергія» / scheduled run (params: none)
   | "minion_takeover_running" // the session already runs as «Посіпака» on its own (params: none)
+  // supervisor.service.ts answerQuestionnaire — «Анкета рішень» (docs/specs/2026-12-02-decision-questionnaire.md):
+  | "questionnaire_closed" // the agent no longer waits on this form (answered, replaced by a message, or its child stopped) (params: none)
+  | "questionnaire_invalid" // the answers do not cover every question with an option or an own answer (params: none)
   // supervisor.service.ts resolveLaunchParams — an in-place (non-worktree) launch refused:
   | "inplace_tree_dirty" // the project checkout has uncommitted changes (params: { count, files } — files: the first few paths, comma-joined, `…` when cut)
   | "inplace_already_active" // another in-place agent already owns the project checkout (params: none)
   | "inplace_detached_head" // the project checkout is on no branch (params: none)
+  // supervisor.service.ts launchTask — a cross-repo card refused (docs/specs/2026-12-02-cross-repo-cards.md, decision 3):
+  | "linked_project_not_bound" // a linked project the card names is not bound on this machine (params: { project })
+  | "linked_project_not_linked" // the card names a project not linked to its own any more (params: { project })
   // voice/voice.service.ts — a voice conversation that could not start, or a key check:
   | "voice_key_missing" // no OpenAI key stored and no OPENAI_API_KEY (params: none)
   | "voice_key_invalid" // OpenAI refused the key, 401 (params: none)
@@ -164,6 +176,8 @@ export type ApiErrorCode =
   // http/nail-game.controller.ts — «Гвіздки» with AI opponents (docs/specs/2026-11-19-nail-game-ai-opponents.md):
   | "nail_game_opponents_invalid" // not 1…max distinct model ids (params: { max })
   | "nail_game_model_unknown" // a model this machine's omp does not list (params: { model })
+  // supervisor.service.ts rerunWorktreeSetup (docs/specs/2026-12-02-worktree-setup.md, decision 5):
+  | "worktree_setup_turn_running" // a rerun while the agent's turn runs (params: none)
   | "nail_game_board_invalid" // the board snapshot is malformed (params: none)
   // testing/testing.service.ts — «Тестування» step drafting (docs/specs/2026-12-02-testing-scenarios.md, decision 3):
   | "testing_draft_unreadable" // the model's answer held no steps in the asked-for JSON (params: none)
@@ -195,12 +209,16 @@ export const NOTICE_CODES = [
   "conflict_fix_merged_clean",
   "conflict_fix_pushed",
   "conflict_fix_push_failed",
+  "base_fetch_failed_repo",
+  "pr_behind_base_repo",
   "omp_not_authenticated",
   "omp_binary_missing",
   "project_dir_missing",
   "slot_wait",
   "slot_wait_background",
   "watchdog_killed",
+  "worktree_setup_wait",
+  "worktree_setup_failed",
   "tool_commands_added",
   "tool_commands_removed",
   "jira_issue_created",
@@ -276,9 +294,13 @@ export const API_ERROR_CODES = [
   "managed_claude_removed",
   "minion_takeover_unsupported",
   "minion_takeover_running",
+  "questionnaire_closed",
+  "questionnaire_invalid",
   "inplace_tree_dirty",
   "inplace_already_active",
   "inplace_detached_head",
+  "linked_project_not_bound",
+  "linked_project_not_linked",
   "voice_key_missing",
   "voice_key_invalid",
   "voice_no_access",
@@ -293,6 +315,7 @@ export const API_ERROR_CODES = [
   "nail_game_opponents_invalid",
   "nail_game_model_unknown",
   "nail_game_board_invalid",
+  "worktree_setup_turn_running",
   "testing_draft_unreadable",
   "pr_conflict_busy",
   "pr_conflict_dirty",
@@ -403,6 +426,7 @@ export type ManagementRejectionCode =
   | "cuk_session_missing" // a session action without the session ref (params: { kind })
   | "cuk_project_missing" // a task.create / agent.start without a project name (params: { kind })
   | "cuk_task_missing" // a task.create / agent.start without the task text (params: { kind })
+  | "cuk_mode_conflict" // a task.create / agent.start asking for both «Глибокий аналіз» and «Маркетолог» (params: { kind })
   | "cuk_message_missing" // a session.message without the message text (params: none)
   // validateCukAction's schedule.* blocks and ./schedules' validators — «Задачі за розкладом»
   // (docs/specs/2026-11-06-scheduled-tasks.md):
@@ -487,6 +511,7 @@ export const MANAGEMENT_REJECTION_CODES = [
   "cuk_session_missing",
   "cuk_project_missing",
   "cuk_task_missing",
+  "cuk_mode_conflict",
   "cuk_message_missing",
   "schedule_ref_missing",
   "schedule_name_missing",

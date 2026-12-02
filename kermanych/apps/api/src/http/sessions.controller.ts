@@ -320,6 +320,45 @@ export class SessionsController {
     }
   }
 
+  // Worktree setup (docs/specs/2026-12-02-worktree-setup.md): the file and the latest run, the
+  // run's log, «Запустити ще раз» (refused with a code during a turn) and «Налаштувати».
+  @Get(":id/worktree-setup")
+  async worktreeSetupInfo(@Param("id") id: string) {
+    try {
+      return await this.sup.worktreeSetupInfo(id);
+    } catch (err) {
+      throw sessionFailure(err);
+    }
+  }
+
+  @Get(":id/worktree-setup/logs")
+  async worktreeSetupLogs(@Param("id") id: string, @Query("since") since?: string) {
+    const after = Number(since);
+    try {
+      return await this.sup.worktreeSetupLogs(id, Number.isFinite(after) ? after : 0);
+    } catch (err) {
+      throw sessionFailure(err);
+    }
+  }
+
+  @Post(":id/worktree-setup")
+  async rerunWorktreeSetup(@Param("id") id: string) {
+    try {
+      return await this.sup.rerunWorktreeSetup(id);
+    } catch (err) {
+      throw sessionFailure(err);
+    }
+  }
+
+  @Post(":id/worktree-setup/configure")
+  async configureWorktreeSetup(@Param("id") id: string) {
+    try {
+      return await this.sup.configureWorktreeSetup(id);
+    } catch (err) {
+      throw sessionFailure(err);
+    }
+  }
+
   // «Змінні» of the preview row (docs/specs/2026-11-04-session-env-and-tester-preview-gate.md,
   // decision 2): the `.env` of the directory the preview runs from — the worktree, or the project
   // checkout of an in-place session — refused with the preview's messages otherwise.
@@ -351,10 +390,11 @@ export class SessionsController {
   }
 
   // A read, so GET; the path rides in the query, where its slashes need no route gymnastics.
+  // `repo`: a linked repository of a cross-repo session (docs/specs/2026-12-02-cross-repo-cards.md).
   @Get(":id/diff")
-  async fileDiff(@Param("id") id: string, @Query("path") path?: string) {
+  async fileDiff(@Param("id") id: string, @Query("path") path?: string, @Query("repo") repo?: string) {
     try {
-      return await this.sup.fileDiff(id, path ?? "");
+      return await this.sup.fileDiff(id, path ?? "", repo || undefined);
     } catch (err) {
       throw sessionFailure(err);
     }
@@ -383,10 +423,10 @@ export class SessionsController {
   // Raw bytes for the viewer's preview mode (a PDF has no text body). StreamableFile for the
   // same reason as /projects/:id/docs/raw: a bare Buffer would be JSON-serialized.
   @Get(":id/raw")
-  async raw(@Param("id") id: string, @Query("path") path?: string) {
+  async raw(@Param("id") id: string, @Query("path") path?: string, @Query("repo") repo?: string) {
     let file: { bytes: Buffer; contentType: string } | null;
     try {
-      file = await this.sup.sessionRaw(id, path ?? "");
+      file = await this.sup.sessionRaw(id, path ?? "", repo || undefined);
     } catch (err) {
       throw sessionFailure(err);
     }

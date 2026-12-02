@@ -54,6 +54,10 @@ export type CloudProject = {
   // DEFAULT_DOCS_POLICY.
   docsPolicy: DocsPolicy;
   color?: string;
+  // Other projects of the same workspace this one is linked to — an FE↔BE pair whose cards may
+  // span both repositories (docs/specs/2026-12-02-cross-repo-cards.md, decision 1). Symmetric:
+  // `set_project_links` keeps both rows in step. Empty when the project is linked to nothing.
+  linkedProjectIds: string[];
   // The group that owns this project AND supplies its member list. `not null` in
   // Postgres: there are no workspace-less projects in the cloud.
   workspaceId: string;
@@ -104,6 +108,10 @@ export type Task = {
   // present. `true` means the card was filed as «Глибокий аналіз»: whoever launches it, the
   // agent interviews the operator and writes the task document before any code.
   deepAnalysis: boolean;
+  // `tasks.marketer` is `not null default false`, so like `deepAnalysis` this key is always present.
+  // `true` means the card was filed as «Маркетолог» (docs/specs/2026-12-02-marketer-agent.md): its
+  // launch opens with the marketer's instruction. Never together with `deepAnalysis` or `autoRun`.
+  marketer: boolean;
   // `tasks.auto_run` is `not null default false`, so like `hidden` this key is always present.
   // `true` means «Дозволити автовиконання»: «Посіпака» on its author's machine may take the card
   // by itself (docs/specs/2026-10-23-minion-auto-run.md). Only the author can switch it on, and
@@ -127,6 +135,10 @@ export type Task = {
   // «Оцінка, год» in the forms, or a Jira/Plane time estimate on a shadow card. Absent means
   // «не оцінено». The launch stamps it on the local session for «Оцінка vs факт».
   estimateMinutes?: number;
+  // The linked projects the launcher picked for this card (docs/specs/2026-12-02-cross-repo-cards.md,
+  // decision 2): the launch adds a worktree of each on the same branch. Absent means a card of
+  // its own repository only.
+  linkedProjectIds?: string[];
   // Storage object paths in the `task-images` bucket (private). The board mints signed
   // URLs from these on demand; the row never carries a URL. Absent when the task has none.
   imagePaths?: string[];
@@ -167,6 +179,7 @@ export type TaskInsert = {
   worktree?: boolean;
   hidden?: boolean;
   deepAnalysis?: boolean;
+  marketer?: boolean;
   autoRun?: boolean;
   findingKind?: FindingKind;
   kind?: string;
@@ -174,6 +187,7 @@ export type TaskInsert = {
   branchSlug?: string;
   synergyBranch?: string;
   estimateMinutes?: number;
+  linkedProjectIds?: string[];
   imagePaths?: string[];
   jiraKey?: string;
   linearKey?: string;
@@ -190,12 +204,14 @@ export type TaskPatch = {
   worktree?: boolean;
   hidden?: boolean;
   deepAnalysis?: boolean;
+  marketer?: boolean;
   // No `findingKind`: it is a fact of the insert, and tasks_guard() would ignore a change anyway.
   autoRun?: boolean;
   kind?: string;
   branch?: string;
   branchSlug?: string; // "" clears the column: the launch names the branch again
   estimateMinutes?: number | null; // null clears the column: «не оцінено»
+  linkedProjectIds?: string[]; // [] clears the selection (the column is `not null default '{}'`)
   imagePaths?: string[];
   jiraKey?: string;
   linearKey?: string;

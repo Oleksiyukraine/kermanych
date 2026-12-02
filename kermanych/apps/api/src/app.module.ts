@@ -20,6 +20,7 @@ import { WorktreeService } from "./worktree/worktree.service";
 import { SupervisorService } from "./supervisor/supervisor.service";
 import { EventsGateway } from "./ws/events.gateway";
 import { PreviewService } from "./preview/preview.service";
+import { WorktreeSetupService } from "./worktree/worktree-setup.service";
 import { EnvFileService } from "./env/env-file.service";
 import { UsageService } from "./usage/usage.service";
 import { AuthService } from "./auth/auth.service";
@@ -87,6 +88,9 @@ import { TestRunRecorder } from "./testing/test-run-recorder";
   controllers: [AuthController, ProjectsController, SessionsController, FsController, UsageController, CloudController, SkillsController, SkillImportController, McpController, McpSummaryController, ManagementController, ManagementMcpController, CukController, ModelsController, JiraController, LinearController, PlaneController, SlackController, AccountController, DocsController, NativeController, BrowserMcpController, MachineController, MinionController, TesterController, VoiceController, DeviceController, SchedulesController, AnalyticsController, GitController, NailGameController, PrLoopController, RemoteController, TestingController],
   providers: [
     RegistryService, WorktreeService, SupervisorService, PreviewService, EnvFileService, EventsGateway, McpService,
+    // Worktree setup (docs/specs/2026-12-02-worktree-setup.md): the `setup` of a new worktree's
+    // `.kermanych/worktree.json`, run before the agent's first prompt.
+    WorktreeSetupService,
     UsageService,
     AuthService,
     SkillsService,

@@ -719,6 +719,22 @@ export const useOrchestrator = defineStore('orchestrator', () => {
     return api.configurePreview(id);
   }
 
+  function worktreeSetup(id: string) {
+    return api.worktreeSetup(id);
+  }
+
+  function worktreeSetupLogs(id: string, since: number) {
+    return api.worktreeSetupLogs(id, since);
+  }
+
+  function rerunWorktreeSetup(id: string) {
+    return api.rerunWorktreeSetup(id);
+  }
+
+  function configureWorktreeSetup(id: string) {
+    return api.configureWorktreeSetup(id);
+  }
+
   function listBranches(id: string) {
     return api.listBranches(id);
   }
@@ -751,8 +767,9 @@ export const useOrchestrator = defineStore('orchestrator', () => {
     return api.prCheck(id);
   }
 
-  function fileDiff(id: string, path: string) {
-    return api.fileDiff(id, path);
+  // `repo`: a linked repository of a cross-repo session (its project id); absent = own.
+  function fileDiff(id: string, path: string, repo?: string) {
+    return api.fileDiff(id, path, repo);
   }
 
   function sessionTree(id: string, path: string) {
@@ -763,8 +780,8 @@ export const useOrchestrator = defineStore('orchestrator', () => {
     return api.sessionFile(id, path);
   }
 
-  function sessionRaw(id: string, path: string) {
-    return api.sessionRaw(id, path);
+  function sessionRaw(id: string, path: string, repo?: string) {
+    return api.sessionRaw(id, path, repo);
   }
 
   function projectTree(id: string, path: string) {
@@ -915,6 +932,10 @@ export const useOrchestrator = defineStore('orchestrator', () => {
     previewInfo,
     previewLogs,
     configurePreview,
+    worktreeSetup,
+    worktreeSetupLogs,
+    rerunWorktreeSetup,
+    configureWorktreeSetup,
     launchPreviewApp,
     setProjectBinding,
     syncProjects,

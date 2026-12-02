@@ -57,15 +57,16 @@
         <!-- An agent's status is its stage pipeline (KStatusLine, compact;
              docs/specs/2026-11-25-status-line-pipeline.md, decision 3); a chat, a discussion, a
              review or a backlog card has no stages and keeps the dot and its word. -->
-        <KStatusLine v-if="session?.kind === 'agent'" class="k-session-card__status" variant="compact" :session="session" :loop="loop" />
+        <KStatusLine v-if="session?.kind === 'agent'" class="k-session-card__status" variant="compact" :session="session" :loop="loop" :repo-loops="repoLoops" />
         <span v-else class="k-session-card__status">
           <KStatusDot :status="status" />
           <span v-if="statusLine" v-tip.overflow="statusTip" class="k-session-card__status-line">{{ statusLine }}</span>
         </span>
         <!-- Marks as icons alone: the row is one line, and every mark's tooltip names it. -->
-        <span v-if="harness || deepAnalysis || minion || schedule || autoRun || needsDecision || notNeeded" class="k-session-card__marks mono">
+        <span v-if="harness || deepAnalysis || marketer || minion || schedule || autoRun || needsDecision || notNeeded" class="k-session-card__marks mono">
           <KHarnessMark v-if="harness" :harness="harness" />
           <KAnalysisMark v-if="deepAnalysis" icon-only />
+          <KMarketerMark v-if="marketer" icon-only />
           <KMinionMark v-if="minion" kind="running" icon-only />
           <KMinionMark v-else-if="autoRun" kind="allowed" icon-only />
           <KScheduleMark v-if="schedule" :name="schedule" icon-only />
@@ -101,6 +102,7 @@ import type { PrLoopState, Session, SessionStatus, Usage } from '@kermanych/core
 import KStatusDot from './KStatusDot.vue';
 import KHarnessMark from './KHarnessMark.vue';
 import KAnalysisMark from './KAnalysisMark.vue';
+import KMarketerMark from './KMarketerMark.vue';
 import KMinionMark from './KMinionMark.vue';
 import KScheduleMark from './KScheduleMark.vue';
 import KDecisionMark from './KDecisionMark.vue';
@@ -110,6 +112,7 @@ import KIcon from './KIcon.vue';
 import KStatusLine from './KStatusLine.vue';
 import { tokens, usageTokens, usd } from '../../lib/format';
 import type { LaunchMode } from '../../lib/native-session';
+import type { RepoLoop } from '../../lib/status-line';
 
 // Session summary card: the agent's name + time header with its branch under it (the branch
 // heads the card only when there is no name), then ONE row: the status dot with a one-line
@@ -150,6 +153,7 @@ import type { LaunchMode } from '../../lib/native-session';
 //
 // `deepAnalysis` marks a «Глибокий аналіз» card (KAnalysisMark) in the status row, right
 // after the harness: it is HOW this agent works, and it never clips — the status does.
+// `marketer` marks a «Маркетолог» card (KMarketerMark) in the same place, for the same reason.
 //
 // `minion` marks a session «Посіпака» runs, `autoRun` a card it may take (KMinionMark, the same
 // shape, a different tooltip); `needsDecision` is the worded reason of a run that stopped on a
@@ -175,6 +179,8 @@ const props = withDefaults(
     harness?: LaunchMode | undefined;
     // A «Глибокий аналіз» task or session: the agent interviews before it codes.
     deepAnalysis?: boolean | undefined;
+    // A «Маркетолог» task or session (docs/specs/2026-12-02-marketer-agent.md).
+    marketer?: boolean | undefined;
     // Run by «Посіпака».
     minion?: boolean | undefined;
     // A scheduled task's run: the task's name.
@@ -197,10 +203,12 @@ const props = withDefaults(
     pending?: boolean | undefined;
     // The session behind the card, for its compact status line (KStatusLine); a backlog card has none.
     session?: Session | undefined;
-    // The session's «Петля після ПР» state (stores/pr-loop.ts), for that line.
+    // The session's «Петля після ПР» state (stores/pr-loop.ts), for that line, and a cross-repo
+    // session's linked repositories' PR states (its tooltip counts the merged PRs).
     loop?: PrLoopState | null | undefined;
+    repoLoops?: readonly RepoLoop[];
   }>(),
-  { selected: false, fork: false, forkContinues: false, removable: false, browsing: false, draft: false, findings: 0, pending: false },
+  { selected: false, fork: false, forkContinues: false, removable: false, browsing: false, draft: false, findings: 0, pending: false, repoLoops: () => [] },
 );
 
 defineEmits<{ click: []; remove: [] }>();

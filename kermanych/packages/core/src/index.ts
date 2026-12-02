@@ -85,6 +85,23 @@ export {
   type PreviewLogs,
 } from "./preview";
 export {
+  WORKTREE_CONFIG_PATH,
+  WORKTREE_ROOT_VAR,
+  WORKTREE_PATH_VAR,
+  WORKTREE_BRANCH_VAR,
+  WORKTREE_SETUP_DEFAULT_MINUTES,
+  WORKTREE_SETUP_MIN_MINUTES,
+  WORKTREE_SETUP_MAX_MINUTES,
+  WORKTREE_TEARDOWN_MS,
+  parseWorktreeConfig,
+  type WorktreeConfig,
+  type WorktreeConfigRead,
+  type WorktreeConfigStatus,
+  type WorktreeSetupRun,
+  type WorktreeSetupInfo,
+  type WorktreeSetupLogs,
+} from "./worktree-setup";
+export {
   DEVICE_PLATFORMS,
   DEVICE_CLONE_PREFIX,
   DEVICE_BUTTONS,
@@ -275,6 +292,7 @@ export {
   SYNERGY_IMPLEMENT_AGENT_ID,
   TESTER_AGENT_ID,
   SCENARIO_TESTER_AGENT_ID,
+  MARKETER_AGENT_ID,
   PR_CONVENTIONS_FALLBACK,
   KERMANYCH_COAUTHOR,
   COAUTHOR_DIRECTIVE,
@@ -291,6 +309,34 @@ export {
   type AgentKind,
 } from "./agents";
 export { DEEP_ANALYSIS_SKILL, deepAnalysisPrompt } from "./deep-analysis";
+export {
+  ANALYTICS_SETUP_SKILL,
+  MARKETER_SKILLS,
+  PRODUCT_ANALYTICS_SKILL,
+  analyticsServers,
+  analyticsTool,
+  marketerHoles,
+  type AnalyticsServer,
+} from "./marketer";
+export {
+  ASK_DECISIONS_TOOL,
+  DECISION_HEADER_MAX,
+  DECISION_OPTIONS_MAX,
+  DECISION_OPTIONS_MIN,
+  DECISION_QUESTIONS_MAX,
+  DECISION_QUESTIONS_MIN,
+  QUESTIONNAIRE_METHOD,
+  decisionAnswersValid,
+  decisionDefaults,
+  decisionPayload,
+  decisionWithOption,
+  decisionWithText,
+  decisionMessageResultText,
+  decisionResultText,
+  isQuestionnaire,
+  readDecisionQuestions,
+} from "./decision-questionnaire";
+export { askDecisionsTool, type HostToolDefinition } from "./decision-tool";
 export { researchAppend, type ResearchProject } from "./research";
 export { DESIGN_SCREENS_DIR, designReadmePath, designDirOf, designScreenshots } from "./design";
 export {
@@ -720,6 +766,16 @@ export {
   type MinionPause,
   type MinionState,
 } from "./minion";
+export {
+  repoRole,
+  crossRepoBlock,
+  crossRepoPrBlock,
+  crossRepoCommitBlock,
+  prRepoKey,
+  remoteRepoKey,
+  crossRepoPrState,
+  type CrossRepoEntry,
+} from "./cross-repo";
 export {
   PR_LOOP_MODES,
   PR_LOOP_DEFAULTS,

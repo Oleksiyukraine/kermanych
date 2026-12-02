@@ -256,6 +256,7 @@ export const uk = {
       finish: 'Завершити',
       summary: 'Саммарі',
       minion: 'Посіпака',
+      marketer: 'Маркетолог',
       tester: 'Тестувальник',
       'scenario-tester': 'Тестування за сценарієм',
       synergy: 'Синергія',
@@ -274,6 +275,8 @@ export const uk = {
         taskCaption: 'Агент одразу береться до роботи',
         deepAnalysis: 'Глибокий аналіз',
         deepAnalysisCaption: 'Спершу розпитає вас і задокументує рішення, код — після вашої згоди',
+        marketer: 'Маркетолог',
+        marketerCaption: 'Аналіз поведінки або налаштування трекінгу',
       },
       searchPlaceholder: 'Пошук: назва, гілка, модель, текст задачі',
       searchCount: 'знайдено {n} з {total}',
@@ -394,6 +397,20 @@ export const uk = {
       branch: 'Гілка',
       worktreeYes: 'так',
       worktreeNo: 'ні',
+      // The `WORKTREE` row's worktree setup (docs/specs/2026-12-02-worktree-setup.md, decision 13).
+      worktreeSetupNone: 'так · підготовка не налаштована',
+      worktreeSetupInvalid: 'так · worktree.json з помилкою',
+      worktreeSetupReady: 'так · підготовка налаштована',
+      worktreeSetupRunning: 'так · підготовка триває {time}',
+      worktreeSetupDone: 'так · підготовка ✓ {time}',
+      worktreeSetupFailed: 'так · підготовка ✗ {note}',
+      worktreeSetupOpen: 'Подробиці підготовки worktree',
+      worktreeSetupConfigure: 'Налаштувати',
+      worktreeSetupConfigureTip: 'Агент напише .kermanych/worktree.json за навичкою worktree-config: як підготувати свіжий worktree (залежності, генерація) і як прибрати за ним.',
+      worktreeSetupConfigureSent: 'Агент отримав завдання налаштувати підготовку worktree.',
+      worktreeSetupRun: 'Запустити',
+      worktreeSetupRunTip: 'Запустити підготовку worktree з .kermanych/worktree.json',
+      worktreeSetupReadFailed: 'Не вдалося прочитати налаштування підготовки: {error}',
       base: 'База',
       context: 'Контекст',
       skills: 'Скіли',
@@ -504,11 +521,24 @@ export const uk = {
       typeLabel: 'Тип гілки',
       worktreeLabel: 'Ізолювати у worktree',
       worktreeDesc: 'Окрема тека, окремий чекаут. Агент не чіпає твій робочий стан.',
+      // Наскрізна картка (специфікація 2026-12-02-cross-repo-cards, рішення 2–3).
+      linkedLabel: 'Пов’язані репозиторії',
+      linkedDesc: 'Агент працюватиме й у позначених репозиторіях: та сама гілка, окремий worktree у кожному, по ПР на кожен.',
+      linkedNotBound: 'не прив’язано на цій машині',
+      linkedUnlinked: 'більше не пов’язаний — зніміть позначку',
+      worktreeForced: 'Задача з пов’язаними репозиторіями завжди працює у worktree.',
+      linkedManagedOnly: 'Задача з пов’язаними репозиторіями запускається лише в режимі «Керманич».',
       hiddenLabel: 'Приховати з дошки',
       hiddenDesc: 'Задача залишиться у «Задачі» й запуститься як звичайна — просто не займе колонку на дошці команди.',
       deepLabel: 'Глибокий аналіз',
       deepDesc: 'Агент спершу вивчить код і розпитає вас про кожне рішення, запише їх у документ задачі й почне писати код лише після вашої згоди.',
       deepTitle: 'Глибокий аналіз',
+      // «Маркетолог» (docs/specs/2026-12-02-marketer-agent.md).
+      marketerLabel: 'Маркетолог',
+      marketerDesc: 'Агент аналізує, як люди користуються продуктом (PostHog, Google Analytics), і пропонує зміни «Знахідками»; якщо аналітики ще немає — налаштовує трекінг і відкриває ПР.',
+      marketerExcluded: 'Не разом із глибоким аналізом чи автовиконанням: зніміть їх, щоб увімкнути.',
+      marketerTitle: 'Маркетолог',
+      notWithMarketer: 'Не разом із «Маркетологом»: у задачі може бути лише один режим.',
       from: 'від',
       defaultOption: 'за замовчуванням',
       effortLabel: 'Рівень роздумів',
@@ -723,6 +753,7 @@ export const uk = {
       },
       mergedTitle: 'PR змерджено',
       mergedLead: '{pr} змерджено на GitHub. Закрити задачу? Сесія завершиться, як після «Завершити»: worktree прибирається, гілка лишається, картка переходить у «Завершені».',
+      mergedLeadAll: 'Усі ПР задачі змерджено на GitHub. Закрити задачу? Сесія завершиться, як після «Завершити»: worktree прибираються, гілки лишаються, картка переходить у «Завершені».',
       leftoverDirty: 'У worktree є незакомічені зміни.',
       leftoverUnpushed: 'На гілці є коміти, яких немає в PR.',
       leftoverBranch: 'Після закриття вони лишаться тільки на гілці {branch}. Щоб їх доставити, натисніть «Не зараз» і відкрийте новий PR.',
@@ -747,6 +778,8 @@ export const uk = {
       prTitle: 'Пул-реквест',
       prHint: 'Агент закомітить роботу, запушить гілку й відкриє ПР.',
       commitHint: 'Агент закомітить нове й запушить його у відкритий ПР.',
+      prHintRepos: 'Агент закомітить роботу в кожному репозиторії зі змінами, запушить гілки й відкриє по ПР у кожному, з посиланнями один на одного.',
+      commitHintRepos: 'Агент закомітить нове в кожному репозиторії й запушить його у відкриті ПР; репозиторій зі змінами без ПР отримає свій.',
       createPr: 'Створити ПР',
       commit: 'Закоміти',
       action: 'Завершити',
@@ -888,6 +921,7 @@ export const uk = {
       caption: 'Посіпака на машині автора може взяти задачу сам',
       authorOnly: 'Лише автор задачі може дозволити автовиконання',
       notWithDeep: 'Не разом із глибоким аналізом: той агент розпитує вас, а Посіпака працює без людини',
+      notWithMarketer: 'Не разом із «Маркетологом»: той агент розпитує вас, а Посіпака працює без людини',
     },
     needsDecision: 'Потрібне рішення',
     notNeeded: 'Не потрібно',
@@ -1718,7 +1752,7 @@ export const uk = {
       },
       'project-git': {
         label: 'Git Налаштування',
-        sub: 'база, PR, коміти, токен',
+        sub: 'база, PR, коміти, пов’язані проєкти, токен',
         blurb:
           'Звідки агент відгалужується, за якими правилами пише коміти та PR і з яким токеном ходить у git.',
       },
@@ -1859,6 +1893,10 @@ export const uk = {
       tokenBindHint: 'Прив’яжіть локальну теку репозиторію — токен зберігається в її {env}.',
       tokenReveal: 'Показати',
       tokenHide: 'Сховати',
+      linked: 'Пов’язані проєкти',
+      linkedNone: 'У цьому воркспейсі більше немає проєктів, з якими можна пов’язати цей.',
+      linkedNote:
+        'Картки цього проєкту зможуть працювати й у репозиторіях пов’язаних — їх позначають у лончері задачі. Зв’язок взаємний і видимий усім учасникам воркспейсу.',
     },
     docs: {
       folders: 'Теки з документацією',
@@ -2519,6 +2557,7 @@ export const uk = {
           design: 'Дизайн',
           backend: 'Бекенд і дані',
           web: 'Пошук у вебі',
+          analytics: 'Аналітика',
         },
         auth: {
           none: 'без ключа',
@@ -2546,6 +2585,9 @@ export const uk = {
           stripe: 'Клієнти, платежі й підписки Stripe та пошук у його документації. Почніть із тестового середовища.',
           braveSearch: 'Пошук у вебі, новинах і зображеннях через Brave Search API.',
           firecrawl: 'Пошук і скрейпінг сторінок у markdown. Без ключа — базові інструменти з лімітом.',
+          posthog: 'Продуктова аналітика PostHog: тренди, воронки, ретеншн, події, фіча-флаги й SQL. Лише читання, без персон і записів сесій. Вхід у PostHog у браузері при першому зверненні агента.',
+          googleAnalyticsStape: 'Звіти GA4 через розміщений Stape сервер (форк офіційного від Google), лише читання. Вхід через Google у браузері, без Google Cloud. Звіти проходять через сервер Stape.',
+          googleAnalytics: 'Офіційний сервер GA4 від Google, працює на цьому компʼютері, лише читання; дані йдуть напряму від Google. Потрібні uv (brew install uv), проєкт Google Cloud з Analytics Admin API і Data API, у .env — шлях до JSON із ключем (сервісний акаунт із роллю Viewer у властивості GA4 або gcloud auth application-default login) і ID проєкту GCP.',
         },
       },
       editor: {
@@ -2587,6 +2629,17 @@ export const uk = {
           varName: 'Невідповідна назва змінної: «{detail}».',
         },
       },
+    },
+    // «Маркетолог»'s page, project scope (docs/specs/2026-12-02-marketer-agent.md, decision 16).
+    marketer: {
+      title: 'Аналітика проєкту',
+      lead: 'Що агенти цього проєкту можуть читати: сервери PostHog і Google Analytics із файлів MCP у корені репозиторію.',
+      notBound: 'Проєкт не привʼязано до теки на цій машині — файлів MCP не прочитати.',
+      loadFailed: 'Не вдалося прочитати файли MCP: {error}',
+      none: 'Не підключено: агент почне з налаштування трекінгу.',
+      connect: 'Підключити в «MCP-сервери» → «Додати сервер» → «Аналітика»',
+      unchecked: 'не перевірено',
+      signIn: 'Потрібен вхід: /mcp в omp або claude',
     },
     // «Агенти»: the short list and a page per agent (docs/specs/2026-11-03-ai-team-agent-pages.md).
     agents: {
@@ -3309,6 +3362,7 @@ export const uk = {
     fixBusy: 'Агент зараз працює — виправити можна, коли він завершить хід',
     stage: {
       task: 'Задача',
+      setup: 'Підготовка',
       agent: 'Агент',
       pr: 'ПР',
       ci: 'CI',
@@ -3343,6 +3397,9 @@ export const uk = {
       awaitingReview: 'чекає ревʼю',
       prClosed: 'ПР закрито',
       mergeReady: 'можна зливати',
+      setupCode: 'код {code}',
+      setupTimeout: 'тайм-аут',
+      setupError: 'помилка',
     },
     action: {
       runNow: 'Запустити зараз',
@@ -3352,6 +3409,18 @@ export const uk = {
       signIn: 'Увійти',
       resolve: 'Виправити',
       continue: 'Продовжити',
+      setupRerun: 'Запустити ще раз',
+    },
+    // «Підготовка»'s panel (components/kit/KWorktreeSetupPanel.vue).
+    setup: {
+      command: 'Команда',
+      log: 'Лог',
+      logEmpty: 'Лог порожній',
+      logFailed: 'Не вдалося прочитати лог: {error}',
+      running: 'триває {time}',
+      done: '✓ готово за {time}',
+      failed: '✗ {note} · {time}',
+      turnRunning: 'Агент зараз працює — запустити підготовку ще раз можна, коли його хід закінчиться',
     },
   },
   // «Петля після ПР» (docs/specs/2026-11-23-pr-feedback-loop.md): the CI / Ревʼю details of the
@@ -3405,6 +3474,12 @@ export const uk = {
     action: {
       resume: 'Продовжити петлю',
       send: 'Передати агенту',
+    },
+    repos: {
+      label: 'ПР пов’язаних репозиторіїв',
+      noPr: 'без ПР',
+      details: '{stage} у {repo}: подробиці',
+      tally: 'ПР змерджено: {merged} з {total}',
     },
     notify: {
       title: 'Петля після ПР',
@@ -3495,6 +3570,17 @@ export const uk = {
     },
     progress: {
       label: 'Виконується…',
+    },
+    // «Анкета рішень» (KDecisionForm, специфікація 2026-12-02-decision-questionnaire).
+    decisionForm: {
+      head: 'АНКЕТА РІШЕНЬ',
+      recommended: 'рекомендовано',
+      own: 'Свій варіант',
+      field: 'Свій варіант / коментар',
+      fieldAria: 'Свій варіант або коментар до питання «{header}»',
+      send: 'Надіслати',
+      sendHint: '⌘Enter / Ctrl+Enter — надіслати',
+      ownEmpty: 'Обрано «Свій варіант», але поле порожнє — напишіть відповідь',
     },
     panel: {
       sending: 'надсилаю…',
@@ -3728,6 +3814,10 @@ export const uk = {
       label: 'аналіз',
       tip: 'Глибокий аналіз: спершу обговорення й документація, потім код',
     },
+    marketerMark: {
+      label: 'маркетолог',
+      tip: 'Маркетолог: аналіз поведінки користувачів або налаштування трекінгу',
+    },
     minionMark: {
       label: 'посіпака',
       allowed: 'Автовиконання дозволено',
@@ -3949,6 +4039,27 @@ export const uk = {
         title: 'Куди звести логіку сесії?',
         optMerge: "Об'єднати в session.ts",
         optKeep: 'Лишити як є, додати тест',
+      },
+      questionnaire: {
+        storageHeader: 'Сховище',
+        storageQuestion: 'Де зберігати чернетки анкети?',
+        storageMemory: 'У пам’яті',
+        storageMemoryDesc: 'Живуть, доки сесія чекає на відповідь; перезапуск застосунку їх скидає.',
+        storageDisk: 'У SQLite',
+        storageDiskDesc:
+          'Переживають перезапуск, але потрібні міграція схеми, прибирання осиротілих рядків після завершення сесії, окрема гілка доставки відповіді, що запізнилась, і тест на кожен із цих шляхів.',
+        scopeHeader: 'Обсяг',
+        scopeQuestion: 'Що робимо в цьому кроці?',
+        scopeUi: 'Лише інтерфейс',
+        scopeUiDesc: 'Форма, «Пульт» і голос; ядро та api не змінюються.',
+        scopeAll: 'Інтерфейс і api',
+        scopeAllDesc: 'Разом із маршрутом відповіді й перевіркою відповідей.',
+        testsHeader: 'Тести',
+        testsQuestion: 'Якого рівня тести додати?',
+        testsUnit: 'Модульні',
+        testsUnitDesc: 'Чисті функції форми та стор чернеток.',
+        testsE2e: 'Наскрізні',
+        testsE2eDesc: 'Живий агент у прев’ю ставить питання й отримує відповідь.',
       },
       column: {
         status: 'Статус',
@@ -4355,6 +4466,7 @@ export const uk = {
     },
   },
   errors: {
+    worktree_setup_turn_running: 'агент зараз працює — запустити підготовку worktree ще раз можна, коли його хід закінчиться',
     conversation_id_missing: 'не вказано розмову (conversationId)',
     message_empty: 'повідомлення порожнє',
     workspace_missing: 'не вказано воркспейс',
@@ -4410,6 +4522,9 @@ export const uk = {
     minion_takeover_unsupported:
       'Посіпаці можна передати лише відкриту сесію агента з гілкою — не чат, обговорення, ревізію, «Синергію» чи запуск за розкладом.',
     minion_takeover_running: 'Посіпака вже веде цю сесію сам.',
+    // «Анкета рішень» (специфікація 2026-12-02-decision-questionnaire).
+    questionnaire_closed: 'Ця анкета вже закрита: агент більше на неї не чекає.',
+    questionnaire_invalid: 'Анкета заповнена не до кінця: у кожному питанні оберіть варіант або напишіть свій.',
     // Агент без worktree працює прямо в теці проєкту — відмова називає, що заважає, і два
     // виходи: прибрати зміни або лишити ізоляцію у worktree.
     inplace_tree_dirty:
@@ -4418,6 +4533,11 @@ export const uk = {
       'У цьому проєкті вже працює агент без worktree — завершіть або видаліть його, або увімкніть «Ізолювати у worktree».',
     inplace_detached_head:
       'Репозиторій проєкту у стані detached HEAD — перейдіть на гілку або увімкніть «Ізолювати у worktree».',
+    // Наскрізна картка (специфікація 2026-12-02-cross-repo-cards, рішення 3).
+    linked_project_not_bound:
+      'Пов’язаний проєкт «{project}» не прив’язано на цій машині — прив’яжіть його теку або зніміть позначку.',
+    linked_project_not_linked:
+      'Проєкт «{project}» більше не пов’язаний із проєктом картки — зніміть позначку в лончері.',
     voice_key_missing: 'Ключ OpenAI не задано: Налаштування → Застосунок → «Голос».',
     voice_key_invalid: 'OpenAI не прийняв ключ — перевірте його в Налаштування → «Голос».',
     voice_no_access: 'Цей ключ OpenAI не має доступу до {model}.',
@@ -4481,6 +4601,8 @@ export const uk = {
   },
   notices: {
     slot_wait: 'надіслано, чекає на слот · {running} з {limit} працюють',
+    worktree_setup_wait: 'надіслано, чекає, поки закінчиться підготовка worktree',
+    worktree_setup_failed: 'Підготовка worktree впала: {reason}\n{tail}',
     slot_wait_background: 'надіслано, чекає на слот · {running} з {limit} працюють, з них {background} — фонові запуски розкладу · «Запустити зараз» стартує без черги',
     watchdog_killed: 'Команду {command} зупинено: на машині закінчилась пам’ять ({size})',
     tool_commands_added:
@@ -4505,6 +4627,8 @@ export const uk = {
     conflict_fix_merged_clean: 'Базу origin/{base} злито без конфліктів, гілку {branch} запушено.',
     conflict_fix_pushed: 'Конфлікти з origin/{base} розвʼязано, гілку {branch} запушено.',
     conflict_fix_push_failed: 'Не вдалося запушити {branch}: {reason}. Натисни «Виправити» ще раз або «Закоміти» у вікні «Завершити сесію».',
+    base_fetch_failed_repo: 'Репозиторій «{repo}»: не вдалося оновити origin/{base} — гілку створено від {ref} станом на останній вдалий fetch, тож база може бути не найсвіжішою.',
+    pr_behind_base_repo: 'ПР у репозиторії «{repo}» бракує комітів з origin/{base}: {count}. Агент не підтягнув базу або не запушив злиття — натисни «Закоміти» у вікні «Завершити сесію».',
     // Дитина бекенду вмерла ПОСЕРЕД сесії — запуск уже давно вдався, тож помилку нема кому
     // кинути, і цей рядок у транскрипті є єдиним свідченням. Той самий збій під час запуску
     // натомість стає помилкою «runtime_*» вище.
@@ -4610,6 +4734,7 @@ export const uk = {
     cuk_session_missing: '{kind} без сесії',
     cuk_project_missing: '{kind} без проєкту',
     cuk_task_missing: '{kind} без тексту задачі',
+    cuk_mode_conflict: '{kind}: «Глибокий аналіз» і «Маркетолог» не поєднуються',
     cuk_message_missing: 'session.message без тексту повідомлення',
     block_unreadable: 'не вдалося прочитати блок дії: {message}',
     schedule_ref_missing: '{kind} не називає задачу розкладу',
@@ -4883,6 +5008,7 @@ export const uk = {
       task: 'Задача',
       message: 'Повідомлення',
       deep: 'Глибокий аналіз',
+      marketer: 'Маркетолог',
       run: 'Виконати',
       cancel: 'Скасувати',
       scheduleTask: 'Задача',

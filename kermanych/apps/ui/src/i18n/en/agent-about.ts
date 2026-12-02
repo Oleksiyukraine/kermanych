@@ -14,6 +14,19 @@ export const agentAbout: typeof uk = {
     adds: 'A requirement to report a verdict at the end: ready, not needed or needs a decision. For cards from a Finding, a line about the finding type. Also the rules on commit co-authorship and keeping docs up to date.',
     ends: 'Ready: Kermanych opens the PR itself and the session moves to In review. Not needed: the card closes. Needs a decision or failed: the session waits for you with the reason. After two failures in a row the Minion pauses.',
   },
+  marketer: {
+    tagline: 'Analyses how people use the product, or sets tracking up',
+    when: '“New task” ▾ → “Marketer”, or the “Marketer” checkbox in the launcher; also CUK (“set up analytics in …”). The mode is stored on the card, so any launch of it — from the backlog, the Board or by a teammate — runs this agent. Not together with deep analysis or auto-run. A trigger cannot run it.',
+    steps:
+      'Reads docs/analytics/tracking-plan.md: the product, the audience, the key funnels and goals, the events.\nWhen there is no plan, no tracking or broken tracking, it follows the analytics-setup skill: drafts the plan from the code, asks you only about goals, audience and the tool (PostHog or Google Analytics), installs the SDK, adds the events and the analytics MCP server to .mcp.json, and opens a PR.\nWhen there is data, it follows the product-analytics skill: reads it through the project’s MCP server (aggregates only, no personal data) and compares it with the plan and the code.\nIt writes the report in its answer and files each proposal as a separate Finding.',
+    inputs: {
+      task: 'The card name, plus its description when it differs from the name.',
+      platform: 'What the project ships: a web front end, a back end or a mobile app (from the project settings).',
+      analytics: 'The analytics MCP servers (PostHog, Google Analytics) the MCP files at the repository root define, or that there are none.',
+    },
+    adds: 'The product-analytics and analytics-setup skills after the assigned ones, plus the rules on commit co-authorship and keeping docs up to date.',
+    ends: 'An analysis ends with a report in the session and Findings you turn into cards. A setup ends with a PR, like any task.',
+  },
   promote: {
     tagline: 'Moves a research into work with full access',
     when: 'The “▶” button of the Research panel in the avatar window (“Continue as an agent” → “New task”). A trigger can also run it. For a Deep analysis the agent gets that instruction instead.',

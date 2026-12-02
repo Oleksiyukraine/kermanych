@@ -249,6 +249,7 @@ export const en: MessageSchema = {
       finish: 'Finish',
       summary: 'Summary',
       minion: 'Minion',
+      marketer: 'Marketer',
       tester: 'Tester',
       'scenario-tester': 'Scenario tester',
       synergy: 'Synergy',
@@ -266,6 +267,8 @@ export const en: MessageSchema = {
         taskCaption: 'The agent gets straight to work',
         deepAnalysis: 'Deep analysis',
         deepAnalysisCaption: 'It asks you first and documents the decisions; code comes once you approve',
+        marketer: 'Marketer',
+        marketerCaption: 'Analyse behaviour or set tracking up',
       },
       searchPlaceholder: 'Search: name, branch, model, brief',
       searchCount: '{n} of {total} matched',
@@ -386,6 +389,20 @@ export const en: MessageSchema = {
       branch: 'Branch',
       worktreeYes: 'yes',
       worktreeNo: 'no',
+      // The `WORKTREE` row's worktree setup (docs/specs/2026-12-02-worktree-setup.md, decision 13).
+      worktreeSetupNone: 'yes · setup not configured',
+      worktreeSetupInvalid: 'yes · worktree.json has an error',
+      worktreeSetupReady: 'yes · setup configured',
+      worktreeSetupRunning: 'yes · setup running {time}',
+      worktreeSetupDone: 'yes · setup ✓ {time}',
+      worktreeSetupFailed: 'yes · setup ✗ {note}',
+      worktreeSetupOpen: 'Worktree setup details',
+      worktreeSetupConfigure: 'Configure',
+      worktreeSetupConfigureTip: 'The agent writes .kermanych/worktree.json with the worktree-config skill: how to prepare a fresh worktree (dependencies, generated files) and how to clean up after it.',
+      worktreeSetupConfigureSent: 'The agent got the task to set up the worktree preparation.',
+      worktreeSetupRun: 'Run',
+      worktreeSetupRunTip: 'Run the worktree setup from .kermanych/worktree.json',
+      worktreeSetupReadFailed: 'Could not read the setup configuration: {error}',
       base: 'Base',
       context: 'Context',
       skills: 'Skills',
@@ -496,11 +513,24 @@ export const en: MessageSchema = {
       typeLabel: 'Branch type',
       worktreeLabel: 'Isolate in a worktree',
       worktreeDesc: 'A separate folder, a separate checkout. The agent won’t touch your working state.',
+      // A cross-repo card (2026-12-02-cross-repo-cards spec, decisions 2–3).
+      linkedLabel: 'Linked repositories',
+      linkedDesc: 'The agent also works in the checked repositories: the same branch, a worktree in each, one PR per repository.',
+      linkedNotBound: 'not bound on this machine',
+      linkedUnlinked: 'no longer linked — uncheck it',
+      worktreeForced: 'A task with linked repositories always runs in a worktree.',
+      linkedManagedOnly: 'A task with linked repositories launches only in Kermanych mode.',
       hiddenLabel: 'Hide from the board',
       hiddenDesc: 'The task stays in Tasks and launches like any other — it just won’t take a column slot on the team board.',
       deepLabel: 'Deep analysis',
       deepDesc: 'The agent first studies the code and asks you about every decision, writes them into the task document, and starts coding only once you approve.',
       deepTitle: 'Deep analysis',
+      // «Маркетолог» (docs/specs/2026-12-02-marketer-agent.md).
+      marketerLabel: 'Marketer',
+      marketerDesc: 'The agent analyses how people use the product (PostHog, Google Analytics) and proposes changes as Findings; when there is no analytics yet, it sets tracking up and opens a PR.',
+      marketerExcluded: 'Not with deep analysis or auto-run: clear them to switch it on.',
+      marketerTitle: 'Marketer',
+      notWithMarketer: 'Not with Marketer: a task has one mode at most.',
       from: 'from',
       defaultOption: 'default',
       effortLabel: 'Reasoning effort',
@@ -714,6 +744,7 @@ export const en: MessageSchema = {
       },
       mergedTitle: 'PR merged',
       mergedLead: '{pr} is merged on GitHub. Close the task? The session finishes as with “Finish”: the worktree goes, the branch stays, the card moves to “Done”.',
+      mergedLeadAll: 'Every PR of the task is merged on GitHub. Close the task? The session finishes as with “Finish”: the worktrees go, the branches stay, the card moves to “Done”.',
       leftoverDirty: 'The worktree has uncommitted changes.',
       leftoverUnpushed: 'The branch has commits that are not in the PR.',
       leftoverBranch: 'After closing they will remain only on the branch {branch}. To deliver them, press “Not now” and open a new PR.',
@@ -738,6 +769,8 @@ export const en: MessageSchema = {
       prTitle: 'Pull request',
       prHint: 'The agent commits the work, pushes the branch and opens a PR.',
       commitHint: 'The agent commits what is new and pushes it to the open PR.',
+      prHintRepos: 'The agent commits the work in every repository with changes, pushes the branches and opens one PR in each, linking them to each other.',
+      commitHintRepos: 'The agent commits what is new in every repository and pushes it to the open PRs; a repository with changes and no PR gets its own.',
       createPr: 'Create PR',
       commit: 'Commit',
       action: 'Finish',
@@ -879,6 +912,7 @@ export const en: MessageSchema = {
       caption: 'The Minion on the author’s machine may take the task by itself',
       authorOnly: 'Only the task’s author can allow auto-run',
       notWithDeep: 'Not with deep analysis: that agent interviews you, and the Minion works with nobody there',
+      notWithMarketer: 'Not with Marketer: that agent interviews you, and the Minion works with nobody there',
     },
     needsDecision: 'Decision needed',
     notNeeded: 'Not needed',
@@ -1703,7 +1737,7 @@ export const en: MessageSchema = {
       },
       'project-git': {
         label: 'Git settings',
-        sub: 'base, PRs, commits, token',
+        sub: 'base, PRs, commits, linked projects, token',
         blurb: 'Where the agent branches from, the rules it follows when writing commits and PRs, and the token it uses for git.',
       },
       'project-files': {
@@ -1843,6 +1877,10 @@ export const en: MessageSchema = {
       tokenBindHint: 'Bind a local repository folder — the token is stored in its {env}.',
       tokenReveal: 'Show',
       tokenHide: 'Hide',
+      linked: 'Linked projects',
+      linkedNone: 'This workspace has no other projects to link this one to.',
+      linkedNote:
+        'Cards of this project can then also work in the linked projects’ repositories — they are checked in the task launcher. A link goes both ways and every workspace member sees it.',
     },
     docs: {
       folders: 'Documentation folders',
@@ -2500,6 +2538,7 @@ export const en: MessageSchema = {
           design: 'Design',
           backend: 'Backend and data',
           web: 'Web search',
+          analytics: 'Analytics',
         },
         auth: {
           none: 'no key',
@@ -2527,6 +2566,9 @@ export const en: MessageSchema = {
           stripe: 'Stripe customers, payments and subscriptions, and search in its docs. Start with a sandbox.',
           braveSearch: 'Web, news and image search through the Brave Search API.',
           firecrawl: 'Search and scrape pages to markdown. Without a key: the basic tools, rate-limited.',
+          posthog: 'PostHog product analytics: trends, funnels, retention, events, feature flags and SQL. Read-only, without persons or session recordings. Sign in to PostHog in the browser on the agent’s first call.',
+          googleAnalyticsStape: 'GA4 reports through Stape’s hosted server (a fork of Google’s official one), read-only. Sign in with Google in the browser, no Google Cloud. Reports pass through Stape’s server.',
+          googleAnalytics: 'Google’s official GA4 server, running on this computer, read-only; the data comes straight from Google. Needs uv (brew install uv), a Google Cloud project with the Analytics Admin and Data APIs, and in .env the path to a JSON key (a service account with the Viewer role on the GA4 property, or gcloud auth application-default login) and the GCP project ID.',
         },
       },
       editor: {
@@ -2568,6 +2610,17 @@ export const en: MessageSchema = {
           varName: 'Not a valid variable name: «{detail}».',
         },
       },
+    },
+    // «Маркетолог»'s page, project scope (docs/specs/2026-12-02-marketer-agent.md, decision 16).
+    marketer: {
+      title: 'Project analytics',
+      lead: 'What this project’s agents can read: the PostHog and Google Analytics servers in the MCP files at the repository root.',
+      notBound: 'The project is not bound to a folder on this machine, so its MCP files cannot be read.',
+      loadFailed: 'Could not read the MCP files: {error}',
+      none: 'Not connected: the agent will start by setting tracking up.',
+      connect: 'Connect in “MCP servers” → “Add server” → “Analytics”',
+      unchecked: 'not checked',
+      signIn: 'Sign-in needed: /mcp in omp or claude',
     },
     // «Агенти»: the short list and a page per agent (docs/specs/2026-11-03-ai-team-agent-pages.md).
     agents: {
@@ -3288,6 +3341,7 @@ export const en: MessageSchema = {
     fixBusy: 'The agent is working — fix it once its turn ends',
     stage: {
       task: 'Task',
+      setup: 'Setup',
       agent: 'Agent',
       pr: 'PR',
       ci: 'CI',
@@ -3322,6 +3376,9 @@ export const en: MessageSchema = {
       awaitingReview: 'awaiting review',
       prClosed: 'PR closed',
       mergeReady: 'ready to merge',
+      setupCode: 'exit {code}',
+      setupTimeout: 'timed out',
+      setupError: 'error',
     },
     action: {
       runNow: 'Run now',
@@ -3331,6 +3388,18 @@ export const en: MessageSchema = {
       signIn: 'Sign in',
       resolve: 'Fix',
       continue: 'Continue',
+      setupRerun: 'Run again',
+    },
+    // «Setup»'s panel (components/kit/KWorktreeSetupPanel.vue).
+    setup: {
+      command: 'Command',
+      log: 'Log',
+      logEmpty: 'The log is empty',
+      logFailed: 'Could not read the log: {error}',
+      running: 'running {time}',
+      done: '✓ done in {time}',
+      failed: '✗ {note} · {time}',
+      turnRunning: 'The agent is working — the setup can run again once its turn is over',
     },
   },
   prLoop: {
@@ -3382,6 +3451,12 @@ export const en: MessageSchema = {
     action: {
       resume: 'Continue the loop',
       send: 'Pass to the agent',
+    },
+    repos: {
+      label: 'Linked repositories’ PRs',
+      noPr: 'no PR',
+      details: '{stage} in {repo}: details',
+      tally: 'PRs merged: {merged} of {total}',
     },
     notify: {
       title: 'PR feedback loop',
@@ -3472,6 +3547,17 @@ export const en: MessageSchema = {
     },
     progress: {
       label: 'Working…',
+    },
+    // Decision questionnaire (KDecisionForm, spec 2026-12-02-decision-questionnaire).
+    decisionForm: {
+      head: 'DECISION QUESTIONNAIRE',
+      recommended: 'recommended',
+      own: 'Own answer',
+      field: 'Own answer / comment',
+      fieldAria: 'Own answer or comment on «{header}»',
+      send: 'Send',
+      sendHint: '⌘Enter / Ctrl+Enter — send',
+      ownEmpty: '«Own answer» is selected but the field is empty — write the answer',
     },
     panel: {
       sending: 'sending…',
@@ -3705,6 +3791,10 @@ export const en: MessageSchema = {
       label: 'analysis',
       tip: 'Deep analysis: discussion and documentation first, then code',
     },
+    marketerMark: {
+      label: 'marketer',
+      tip: 'Marketer: user behaviour analysis or tracking setup',
+    },
     minionMark: {
       label: 'minion',
       allowed: 'Auto-run allowed',
@@ -3926,6 +4016,27 @@ export const en: MessageSchema = {
         title: 'Where should the session logic go?',
         optMerge: 'Merge into session.ts',
         optKeep: 'Leave as is, add a test',
+      },
+      questionnaire: {
+        storageHeader: 'Storage',
+        storageQuestion: 'Where should questionnaire drafts live?',
+        storageMemory: 'In memory',
+        storageMemoryDesc: 'They live while the session waits for the answer; an app restart drops them.',
+        storageDisk: 'In SQLite',
+        storageDiskDesc:
+          'They survive a restart, but need a schema migration, cleanup of orphaned rows once a session ends, a separate delivery path for a late answer, and a test for each of these paths.',
+        scopeHeader: 'Scope',
+        scopeQuestion: 'What does this step cover?',
+        scopeUi: 'UI only',
+        scopeUiDesc: 'The form, the remote and voice; core and api stay as they are.',
+        scopeAll: 'UI and api',
+        scopeAllDesc: 'Together with the answer route and answer validation.',
+        testsHeader: 'Tests',
+        testsQuestion: 'Which level of tests to add?',
+        testsUnit: 'Unit',
+        testsUnitDesc: 'Pure form functions and the drafts store.',
+        testsE2e: 'End to end',
+        testsE2eDesc: 'A live agent in the preview asks and gets the answer.',
       },
       column: {
         status: 'Status',
@@ -4331,6 +4442,7 @@ export const en: MessageSchema = {
     },
   },
   errors: {
+    worktree_setup_turn_running: 'the agent is working — the worktree setup can run again once its turn is over',
     conversation_id_missing: 'No conversation specified',
     message_empty: 'The message is empty',
     workspace_missing: 'No workspace specified',
@@ -4386,6 +4498,9 @@ export const en: MessageSchema = {
     minion_takeover_unsupported:
       'Only an open agent session with a branch can be handed to Minion — not a chat, discussion, review, Synergy or scheduled run.',
     minion_takeover_running: 'Minion is already running this session on its own.',
+    // Decision questionnaire (2026-12-02-decision-questionnaire spec).
+    questionnaire_closed: 'This questionnaire is already closed: the agent no longer waits for it.',
+    questionnaire_invalid: 'The questionnaire is not complete: pick an option or write your own answer in every question.',
     // An in-place agent works in the project checkout itself — the refusals name what blocks
     // it and the two ways out: clean the checkout, or keep the worktree isolation on.
     inplace_tree_dirty:
@@ -4394,6 +4509,11 @@ export const en: MessageSchema = {
       'An agent without a worktree is already running in this project — finish or delete it, or turn “Isolate in a worktree” back on.',
     inplace_detached_head:
       'The project repository is on a detached HEAD — check out a branch, or turn “Isolate in a worktree” back on.',
+    // A cross-repo card (2026-12-02-cross-repo-cards spec, decision 3).
+    linked_project_not_bound:
+      'The linked project “{project}” is not bound on this machine — bind its folder or uncheck it.',
+    linked_project_not_linked:
+      'The project “{project}” is no longer linked to the card’s project — uncheck it in the launcher.',
     voice_key_missing: 'No OpenAI key: Settings → App → “Voice”.',
     voice_key_invalid: 'OpenAI refused the key — check it in Settings → “Voice”.',
     voice_no_access: 'This OpenAI key has no access to {model}.',
@@ -4456,6 +4576,8 @@ export const en: MessageSchema = {
   },
   notices: {
     slot_wait: 'sent, waiting for a slot · {running} of {limit} running',
+    worktree_setup_wait: 'sent, waiting for the worktree setup to finish',
+    worktree_setup_failed: 'Worktree setup failed: {reason}\n{tail}',
     slot_wait_background: 'sent, waiting for a slot · {running} of {limit} running, {background} of them background schedule runs · «Run now» starts it without waiting',
     watchdog_killed: 'Command {command} stopped: the machine ran out of memory ({size})',
     tool_commands_added: 'mounted a tool command: {names} | mounted tool commands: {names}',
@@ -4478,6 +4600,8 @@ export const en: MessageSchema = {
     conflict_fix_merged_clean: 'Merged origin/{base} with no conflicts and pushed {branch}.',
     conflict_fix_pushed: 'Resolved the conflicts with origin/{base} and pushed {branch}.',
     conflict_fix_push_failed: 'Could not push {branch}: {reason}. Press “Fix” again or “Commit” in the “Finish the session” window.',
+    base_fetch_failed_repo: 'Repository “{repo}”: could not update origin/{base} — the branch was created from {ref} as of the last successful fetch, so the base may not be the latest.',
+    pr_behind_base_repo: 'The PR in repository “{repo}” is missing {count} commit from origin/{base}: the agent did not merge the base or did not push the merge. Press “Commit” in the “Finish the session” window. | The PR in repository “{repo}” is missing {count} commits from origin/{base}: the agent did not merge the base or did not push the merge. Press “Commit” in the “Finish the session” window.',
     // The backend child died MID-SESSION — its launch succeeded long ago, so there is nobody to
     // throw to and this transcript row is the only account of it. The same fault at launch time
     // becomes a `runtime_*` error above instead.
@@ -4583,6 +4707,7 @@ export const en: MessageSchema = {
     cuk_session_missing: '{kind} without a session',
     cuk_project_missing: '{kind} without a project',
     cuk_task_missing: '{kind} without the task text',
+    cuk_mode_conflict: '{kind}: “Deep analysis” and “Marketer” do not combine',
     cuk_message_missing: 'session.message without the message text',
     block_unreadable: 'could not read the action block: {message}',
     schedule_ref_missing: '{kind} does not name a scheduled task',
@@ -4855,6 +4980,7 @@ export const en: MessageSchema = {
       task: 'Task',
       message: 'Message',
       deep: 'Deep analysis',
+      marketer: 'Marketer',
       run: 'Run',
       cancel: 'Cancel',
       scheduleTask: 'Task',

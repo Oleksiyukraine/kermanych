@@ -37,7 +37,8 @@ function stubGithub(): void {
     calls.push({ url, headers: { ...(init.headers as Record<string, string>) } });
     const u = new URL(url);
     const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
-    const p = u.pathname;
+    // A cross-repo session's linked repository `o/r2` (PR #9) answers with the same fake data.
+    const p = u.pathname.replace(/^\/repos\/o\/r2\//, "/repos/o/r/").replace(/\/(pulls|issues)\/9(?=\/|$)/, "/$1/7");
     if (p === "/repos/o/r/pulls/7")
       return json({
         number: 7,
@@ -98,12 +99,16 @@ function service(r = reg): PrLoopService {
     events$: events,
     operatorPrompt$: prompts,
     mergedSessions: () => r.listSessions().map((s) => ({ ...s, ...live[s.id] })),
-    githubPrSource: async (s: Session) => {
-      const stored = s.prUrl ? parseGithubPrUrl(s.prUrl) : null;
+    githubPrSource: async (prUrl: string | undefined) => {
+      const stored = prUrl ? parseGithubPrUrl(prUrl) : null;
       return { token, stored, remote: async () => ({ owner: "o", repo: "r" }) };
     },
-    sessionPulls: (_s: Session, _g: unknown, pulls: unknown[]) => pulls,
-    syncBase: () => "dev",
+    prRepos: (s: Session) => [
+      { projectId: s.projectId, name: "g", repoPath: "/repo", dir: s.worktreePath, base: "dev", ...(s.prUrl ? { prUrl: s.prUrl } : {}), linked: false },
+      ...(s.extraRepos ?? []).map((x) => ({ projectId: x.projectId, name: "be", repoPath: "/be", dir: x.worktreePath, base: "main", ...(x.prUrl ? { prUrl: x.prUrl } : {}), linked: true })),
+    ],
+    sessionPulls: (_s: Session, _base: string, pulls: unknown[]) => pulls,
+    syncBaseOf: (b: string) => b,
     sendLoopFeedback: async (id: string, text: string, opts: { loopTurn: boolean }) => {
       sent.push({ id, text, loopTurn: opts.loopTurn });
       if (opts.loopTurn) live[id] = { ...live[id], loopTurn: true };
@@ -122,8 +127,9 @@ function seed(patch: Partial<Session> = {}): string {
   return s.id;
 }
 
-const lastState = (id: string): PrLoopState | null | undefined => {
-  const e = published.filter((x): x is Extract<ServerEvent, { type: "pr_loop_update" }> => x.type === "pr_loop_update" && x.sessionId === id).at(-1);
+// The session's own PR's last state (a linked repository's when `repo` is given).
+const lastState = (id: string, repo?: string): PrLoopState | null | undefined => {
+  const e = published.filter((x): x is Extract<ServerEvent, { type: "pr_loop_update" }> => x.type === "pr_loop_update" && x.sessionId === id && x.repo === repo).at(-1);
   return e?.state;
 };
 
@@ -426,6 +432,71 @@ describe("persistence", () => {
     await again.tick();
     expect(sent).toHaveLength(1);
     expect(again.list()[0]).toMatchObject({ sessionId: id, loop: { round: 1 }, review: { pending: 0 } });
+  });
+});
+
+// docs/specs/2026-12-02-cross-repo-cards.md, decision 11.
+describe("cross-repo session", () => {
+  const BE = "77777777-7777-4777-8777-777777777777";
+  const linked = (prUrl?: string) => ({ extraRepos: [{ projectId: BE, worktreePath: "/be-wt", baseBranch: "main", ...(prUrl ? { prUrl } : {}) }] });
+
+  it("watches the linked repository's PR as its own unit, and its round works in that worktree", async () => {
+    const id = seed(linked("https://github.com/o/r2/pull/9"));
+    const svc = service();
+    await svc.tick();
+    expect(lastState(id)).toMatchObject({ pr: { number: 7 } });
+    expect(lastState(id)!.repo).toBeUndefined();
+    expect(lastState(id, BE)).toMatchObject({ repo: BE, pr: { state: "open" }, loop: { phase: "idle" } });
+    expect(reg.getPrLoop(`${id}#${BE}`)).toMatchObject({ baselined: true });
+
+    gh.conversation = [conv("OWNER", "please fix", 10)];
+    await svc.tick();
+    // Both PRs see the comment (the fake serves both); each round is its own.
+    expect(sent).toHaveLength(2);
+    const toLinked = sent.find((x) => x.text.includes("/be-wt"))!;
+    expect(toLinked.text).toContain("linked repository **be**");
+    expect(toLinked.text).toContain("origin/main");
+    expect(lastState(id, BE)!.loop.round).toBe(1);
+
+    // A manual pass and a resume reach the linked PR by its repository.
+    svc.setSettings(P, { mode: "manual", maxRounds: 3 });
+    gh.conversation.push(conv("OWNER", "and this", 10));
+    await svc.tick();
+    expect(lastState(id, BE)!.loop.phase).toBe("manual_ready");
+    await svc.send(id, [], BE);
+    expect(sent.at(-1)!.text).toContain("/be-wt");
+    expect(reg.getPrLoop(`${id}#${BE}`)!.round).toBe(0);
+    await expect(svc.resume(id, "no-such-repo")).rejects.toThrow(/does not watch/);
+  });
+
+  it("an operator message resets every PR's round, and a retired session takes them all off the UI", async () => {
+    const id = seed(linked("https://github.com/o/r2/pull/9"));
+    const svc = service();
+    await svc.tick();
+    gh.conversation = [conv("OWNER", "fix", 10)];
+    await svc.tick();
+    expect(reg.getPrLoop(id)!.round).toBe(1);
+    expect(reg.getPrLoop(`${id}#${BE}`)!.round).toBe(1);
+    prompts.next(id);
+    expect(reg.getPrLoop(id)!.round).toBe(0);
+    expect(reg.getPrLoop(`${id}#${BE}`)!.round).toBe(0);
+
+    reg.updateSession(id, { status: "merged" });
+    await svc.tick();
+    expect(lastState(id)).toBeNull();
+    expect(lastState(id, BE)).toBeNull();
+    expect(svc.list()).toEqual([]);
+  });
+
+  it("a linked repository whose branch has no PR is not shown", async () => {
+    const id = seed(linked());
+    const fake = globalThis.fetch;
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) =>
+      new URL(url).pathname === "/repos/o/r/pulls" ? new Response("[]", { status: 200, headers: { "content-type": "application/json" } }) : fake(url, init),
+    );
+    await service().tick();
+    expect(lastState(id)).toMatchObject({ pr: { number: 7 } });
+    expect(lastState(id, BE)).toBeUndefined();
   });
 });
 

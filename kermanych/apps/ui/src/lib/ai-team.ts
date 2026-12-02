@@ -23,6 +23,7 @@
 import {
   AGENTS,
   DEFAULT_SKILLS,
+  MARKETER_AGENT_ID,
   MINION_AGENT_ID,
   SCENARIO_TESTER_AGENT_ID,
   SYNERGY_AGENT_ID,
@@ -84,7 +85,7 @@ export function aiTeamSection(key: unknown): AiTeamSection {
 export type AiTeamAgentGroup = 'work' | 'synergy' | 'ship' | 'auto';
 
 export const AI_TEAM_AGENT_GROUPS: readonly { key: AiTeamAgentGroup; agents: readonly string[] }[] = [
-  { key: 'work', agents: [MINION_AGENT_ID, 'promote'] },
+  { key: 'work', agents: [MINION_AGENT_ID, MARKETER_AGENT_ID, 'promote'] },
   // «Синергія» (docs/specs/2026-11-06-synergy.md): the prototyping role and its handoff.
   { key: 'synergy', agents: [SYNERGY_AGENT_ID, SYNERGY_IMPLEMENT_AGENT_ID] },
   { key: 'ship', agents: ['review', TESTER_AGENT_ID, SCENARIO_TESTER_AGENT_ID, 'pull-request', 'commit', 'resolve-conflict'] },
@@ -93,6 +94,7 @@ export const AI_TEAM_AGENT_GROUPS: readonly { key: AiTeamAgentGroup; agents: rea
 
 export const AGENT_ICONS: Readonly<Record<string, KIconName>> = {
   [MINION_AGENT_ID]: 'minion',
+  [MARKETER_AGENT_ID]: 'marketer',
   promote: 'agentPromote',
   [SYNERGY_AGENT_ID]: 'synergy',
   [SYNERGY_IMPLEMENT_AGENT_ID]: 'agentSynergyImplement',

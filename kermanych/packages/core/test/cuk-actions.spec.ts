@@ -39,6 +39,20 @@ test("agent.start needs a project and the task text; the title is optional and c
   });
 });
 
+// docs/specs/2026-12-02-marketer-agent.md, decision 14: ЦУК files a «Маркетолог» card, never one
+// that is also a deep analysis.
+test("task.create / agent.start carry the marketer mode, and refuse it beside deepAnalysis", () => {
+  expect(validateCukAction({ kind: "task.create", project: "Альфа", task: "налаштуй аналітику", marketer: true })).toEqual({
+    kind: "task.create",
+    project: "Альфа",
+    task: "налаштуй аналітику",
+    marketer: true,
+  });
+  expect(validateCukAction({ kind: "agent.start", project: "Альфа", task: "x", marketer: "true", deepAnalysis: true })).toMatchObject({
+    error: { code: "cuk_mode_conflict", params: { kind: "agent.start" } },
+  });
+});
+
 test("session verbs need the session; a message needs its text", () => {
   expect(validateCukAction({ kind: "session.stop" })).toMatchObject({ error: { code: "cuk_session_missing" } });
   expect(validateCukAction({ kind: "session.message", session: "abc" })).toMatchObject({

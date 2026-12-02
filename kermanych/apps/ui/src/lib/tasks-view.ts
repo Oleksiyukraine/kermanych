@@ -19,9 +19,13 @@ export type LauncherDraft = {
   // «Глибокий аналіз»: the card runs its agent through the interview and the task document
   // before any code. A card field, not a launch choice, so a later launch keeps it.
   deepAnalysis: boolean;
+  // «Маркетолог» (docs/specs/2026-12-02-marketer-agent.md): the card's agent analyses how people
+  // use the product or sets its tracking up. A card field like deepAnalysis; absent = off, so the
+  // forms that never offer it (research, Синергія, ЦУК's own) need not name it.
+  marketer?: boolean | undefined;
   // «Дозволити автовиконання»: «Посіпака» on the author's machine may take the card by itself
-  // (docs/specs/2026-10-23-minion-auto-run.md, decision 3). Never together with deepAnalysis:
-  // that agent interviews the operator, and nobody is there.
+  // (docs/specs/2026-10-23-minion-auto-run.md, decision 3). Never together with deepAnalysis or
+  // marketer: those agents interview the operator, and nobody is there.
   autoRun: boolean;
   baseBranch?: string | undefined;
   // The agent's own branch after the prefix, typed in the launcher's «Гілка». Blank or absent:
@@ -30,6 +34,10 @@ export type LauncherDraft = {
   // «Оцінка, год» as typed (docs/specs/2026-11-09-task-estimate.md). Blank or absent: «не
   // оцінено». The forms refuse a value estimateMinutesFromText calls invalid before they save.
   estimate?: string | undefined;
+  // «Пов'язані репозиторії» (docs/specs/2026-12-02-cross-repo-cards.md, decision 2): project ids
+  // of linked projects the card also works in. Only the launcher offers it; the other forms make
+  // single-repo cards and leave it absent. A cross-repo card always runs in a worktree.
+  linked?: string[] | undefined;
 };
 
 /**
@@ -50,24 +58,33 @@ export function estimateTextFromMinutes(minutes: number | undefined): string {
   return String(Math.round((minutes / 60) * 100) / 100).replace('.', ',');
 }
 
-// The two card modes that exclude each other, as one pair so every form flips them the same way.
-export type CardModes = { deepAnalysis: boolean; autoRun: boolean };
+// The three card modes exclude each other (docs/specs/2026-12-02-marketer-agent.md, decision 10),
+// as one triple so every form flips them the same way.
+export type CardModes = { deepAnalysis: boolean; marketer: boolean; autoRun: boolean };
 
-// Checking one mode clears the other; unchecking touches only itself.
+// Checking one mode clears the other two; unchecking touches only itself.
 export function withDeepAnalysis(modes: CardModes, on: boolean): CardModes {
-  return { deepAnalysis: on, autoRun: on ? false : modes.autoRun };
+  return on ? { deepAnalysis: true, marketer: false, autoRun: false } : { ...modes, deepAnalysis: false };
+}
+
+export function withMarketer(modes: CardModes, on: boolean): CardModes {
+  return on ? { deepAnalysis: false, marketer: true, autoRun: false } : { ...modes, marketer: false };
 }
 
 export function withAutoRun(modes: CardModes, on: boolean): CardModes {
-  return { autoRun: on, deepAnalysis: on ? false : modes.deepAnalysis };
+  return on ? { deepAnalysis: false, marketer: false, autoRun: true } : { ...modes, autoRun: false };
 }
 
-// A card → the launcher's or the board form's pair. `deepAnalysis` seeds a NEW card (the
-// «Нова задача» menu); a stored card keeps its own. A stored card that somehow carries both
-// (an older client wrote one of them) shows deep analysis: the minion skips such a card anyway.
-export function cardModesFromCard(card: Task | undefined, deepAnalysis = false): CardModes {
-  const deep = card ? card.deepAnalysis : deepAnalysis;
-  return { deepAnalysis: deep, autoRun: !deep && !!card?.autoRun };
+/** How a NEW card starts: the «Нова задача» menu's items. */
+export type NewTaskMode = 'task' | 'deepAnalysis' | 'marketer';
+
+// A card → the launcher's or the board form's triple. `mode` seeds a NEW card (the «Нова задача»
+// menu); a stored card keeps its own. A stored card that somehow carries two (an older client
+// wrote one of them) shows deep analysis first, then the marketer: the minion skips both anyway.
+export function cardModesFromCard(card: Task | undefined, mode: NewTaskMode = 'task'): CardModes {
+  const deep = card ? card.deepAnalysis : mode === 'deepAnalysis';
+  const marketer = !deep && (card ? card.marketer : mode === 'marketer');
+  return { deepAnalysis: deep, marketer, autoRun: !deep && !marketer && !!card?.autoRun };
 }
 
 // tasks_guard(): only the author switches auto-run ON; anyone may switch it off. A new card is
@@ -89,7 +106,9 @@ export function taskInsertFromDraft(
   projectId: string,
   assigneeId: string,
 ): TaskInsert & { assigneeId: string } {
-  const base = draft.worktree ? draft.baseBranch?.trim() : undefined;
+  const linked = draft.linked ?? [];
+  const worktree = draft.worktree || linked.length > 0;
+  const base = worktree ? draft.baseBranch?.trim() : undefined;
   const estimate = estimateMinutesFromText(draft.estimate);
   return {
     projectId,
@@ -98,10 +117,12 @@ export function taskInsertFromDraft(
     ...(draft.model ? { model: draft.model } : {}),
     ...(draft.effort ? { effort: draft.effort } : {}),
     prefix: draft.prefix,
-    worktree: draft.worktree,
+    worktree,
     hidden: draft.hidden,
     deepAnalysis: draft.deepAnalysis,
-    autoRun: draft.autoRun && !draft.deepAnalysis,
+    ...(draft.marketer && !draft.deepAnalysis ? { marketer: true } : {}),
+    autoRun: draft.autoRun && !draft.deepAnalysis && !draft.marketer,
+    ...(linked.length ? { linkedProjectIds: [...linked] } : {}),
     ...(draft.branchSlug?.trim() ? { branchSlug: draft.branchSlug.trim() } : {}),
     ...(typeof estimate === 'number' ? { estimateMinutes: estimate } : {}),
     ...(base ? { branch: base } : {}),
@@ -116,7 +137,9 @@ export function taskInsertFromDraft(
 // colleague's form is open, and a stale copy would either undo the author's change or — sent as
 // `true` by a non-author — make tasks_guard() refuse the whole save.
 export function taskPatchFromDraft(draft: LauncherDraft, openedAutoRun: boolean): TaskPatch {
-  const autoRun = draft.autoRun && !draft.deepAnalysis;
+  const autoRun = draft.autoRun && !draft.deepAnalysis && !draft.marketer;
+  const linked = draft.linked ?? [];
+  const worktree = draft.worktree || linked.length > 0;
   const estimate = estimateMinutesFromText(draft.estimate);
   return {
     title: draft.name.trim(),
@@ -124,12 +147,15 @@ export function taskPatchFromDraft(draft: LauncherDraft, openedAutoRun: boolean)
     model: draft.model ?? '',
     effort: draft.effort ?? '',
     prefix: draft.prefix,
-    worktree: draft.worktree,
+    worktree,
     hidden: draft.hidden,
     deepAnalysis: draft.deepAnalysis,
+    marketer: !!draft.marketer && !draft.deepAnalysis,
     ...(autoRun !== openedAutoRun ? { autoRun } : {}),
-    branch: (draft.worktree ? draft.baseBranch?.trim() : '') ?? '',
+    branch: (worktree ? draft.baseBranch?.trim() : '') ?? '',
     branchSlug: draft.branchSlug?.trim() ?? '',
+    // Always sent, so unchecking every linked repository clears the card's selection.
+    linkedProjectIds: [...linked],
     // A blank field clears the estimate; a refused one (the form should not have saved) leaves it.
     ...(estimate === 'invalid' ? {} : { estimateMinutes: estimate }),
   };

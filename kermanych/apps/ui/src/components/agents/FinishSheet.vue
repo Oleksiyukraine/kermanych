@@ -10,14 +10,18 @@
     @update:model-value="emit('update:modelValue', $event)"
   >
     <div class="finish">
-      <!-- The branch being retired and how far it is from its base. -->
+      <!-- The branch being retired and how far it is from its base; a cross-repo session's in
+           each of its repositories, under the repository's name. -->
       <section class="finish__branch">
         <span class="finish__label">{{ t('agents.finish.branch') }}</span>
         <template v-if="info">
-          <code class="finish__branch-name mono">{{ info.branch }}</code>
-          <span class="finish__meta mono">
-            {{ t('agents.finish.ahead', { n: info.ahead, base: info.target }, info.ahead) }}<template v-if="info.dirty">{{ t('agents.finish.aheadDirty') }}</template>
-          </span>
+          <template v-for="r in repos" :key="r.key">
+            <span v-if="crossRepo" class="finish__repo">{{ r.name }}</span>
+            <code class="finish__branch-name mono">{{ r.branch }}</code>
+            <span class="finish__meta mono">
+              {{ t('agents.finish.ahead', { n: r.ahead, base: r.target }, r.ahead) }}<template v-if="r.dirty">{{ t('agents.finish.aheadDirty') }}</template>
+            </span>
+          </template>
         </template>
         <KSkeleton v-else-if="infoPhase === 'skeleton'" variant="lines" :rows="2" />
       </section>
@@ -26,9 +30,12 @@
       <section v-if="conflicts.length" class="finish__alert" role="alert">
         <p class="finish__alert-title">{{ t('agents.finish.conflictError') }}</p>
         <p class="finish__hint">{{ t('agents.finish.conflictFiles') }}</p>
-        <ul class="finish__list mono">
-          <li v-for="f in conflicts" :key="f">{{ f }}</li>
-        </ul>
+        <template v-for="r in conflicted" :key="r.key">
+          <span v-if="crossRepo" class="finish__repo">{{ r.name }}</span>
+          <ul class="finish__list mono">
+            <li v-for="f in r.conflicts" :key="f">{{ f }}</li>
+          </ul>
+        </template>
         <p class="finish__hint">{{ t('agents.finish.conflictHint') }}</p>
         <div class="finish__alert-actions">
           <KBtn :loading="resolveAction.busy.value" @click="run(resolveAction)">{{ t('agents.finish.resolveAuto') }}</KBtn>
@@ -36,9 +43,11 @@
       </section>
 
       <template v-else>
-        <p v-if="info && info.behind > 0" class="finish__warn">
-          {{ t('agents.finish.behindInfo', { n: info.behind, base: info.target, action: hasPr ? t('agents.finish.commit') : t('agents.finish.createPr') }, info.behind) }}
-        </p>
+        <template v-for="r in repos" :key="r.key">
+          <p v-if="r.behind > 0" class="finish__warn">
+            <template v-if="crossRepo">{{ r.name }}: </template>{{ t('agents.finish.behindInfo', { n: r.behind, base: r.target, action: hasPr ? t('agents.finish.commit') : t('agents.finish.createPr') }, r.behind) }}
+          </p>
+        </template>
 
         <!-- DOCUMENTATION POLICY — only for a project that switched it on: what the api will
              refuse PR / commit / finish over. A handoff or an API request the operator wants
@@ -75,7 +84,7 @@
             <KIcon class="finish__step-icon" :name="hasPr ? 'agentCommit' : 'agentPullRequest'" />
             <div class="finish__step-text">
               <span class="finish__step-title">{{ t('agents.finish.prTitle') }}</span>
-              <span class="finish__hint">{{ hasPr ? t('agents.finish.commitHint') : t('agents.finish.prHint') }}</span>
+              <span class="finish__hint">{{ prHint }}</span>
             </div>
             <KBtn
               class="finish__step-btn"
@@ -144,9 +153,29 @@ const DOCS_FAILURE_KEYS: Record<DocsGateFailure, string> = {
 };
 // Documentation policy (project setting): the gate's failures, as the api reported them.
 const docsFailures = computed<DocsGateFailure[]>(() => info.value?.docsGate.failures ?? []);
-// Files still to resolve in the worktree: a tree left mid-merge (the agent folded the base
-// in) cannot be retired, so the sheet shows them instead of the finish summary.
-const conflicts = computed(() => info.value?.conflicts ?? []);
+// The session's repositories: its own, then a cross-repo session's linked ones
+// (docs/specs/2026-12-02-cross-repo-cards.md, decision 9). Each line of the sheet is per repository.
+const repos = computed(() => {
+  const i = info.value;
+  if (!i) return [];
+  const ownName = store.projects.find((p) => p.id === props.session?.projectId)?.name ?? '';
+  return [
+    { key: '', name: ownName, branch: i.branch, target: i.target, ahead: i.ahead, behind: i.behind, dirty: i.dirty, conflicts: i.conflicts },
+    ...(i.repos ?? []).map((r) => ({ ...r, key: r.projectId })),
+  ];
+});
+const crossRepo = computed(() => repos.value.length > 1);
+// A cross-repo session's PR / commit goes to every repository with changes, one PR each.
+const prHint = computed(() =>
+  hasPr.value
+    ? t(crossRepo.value ? 'agents.finish.commitHintRepos' : 'agents.finish.commitHint')
+    : t(crossRepo.value ? 'agents.finish.prHintRepos' : 'agents.finish.prHint'),
+);
+// Files still to resolve in a worktree: a tree left mid-merge (the agent folded the base in)
+// cannot be retired, so the sheet shows them instead of the finish summary — per repository,
+// and a conflict in any of them blocks. «Розвʼязати» is one call: the api resolves them all.
+const conflicted = computed(() => repos.value.filter((r) => r.conflicts.length));
+const conflicts = computed(() => conflicted.value.flatMap((r) => r.conflicts));
 
 // A session whose branch already has an open PR: its secondary finish action is «Закоміти»
 // (land follow-up work onto that PR), never «Створити ПР» (which would try to open a second
@@ -265,6 +294,16 @@ function run(action: { run: (s: Session) => Promise<unknown> }): void {
   font-size: var(--k-fs-base);
   color: var(--k-text);
   overflow-wrap: anywhere;
+}
+
+// A cross-repo session's repository name over its lines.
+.finish__repo {
+  font-size: var(--k-fs-xs);
+  font-weight: var(--k-fw-semibold);
+  color: var(--k-muted);
+
+  .finish__meta + &,
+  .finish__list + & { margin-top: var(--k-sp-2); }
 }
 
 .finish__meta {

@@ -9,10 +9,10 @@ import { RegistryService } from "../registry/registry.service";
 import { WorktreeService, type ChangedFile } from "../worktree/worktree.service";
 import { StartupGcService } from "../gc/startup-gc.service";
 import type { SplitDiff } from "../worktree/split-diff";
-import { createRuntime, type AgentRuntime, type RuntimeLaunchOpts } from "../runtime/agent-runtime";
+import { createRuntime, type AgentRuntime, type HostToolContent, type RuntimeLaunchOpts } from "../runtime/agent-runtime";
 import { BrowserMcpService } from "../browser/browser-mcp.service";
 import { browserHost } from "../browser/browser-host";
-import { languageAppendFor } from "../runtime/resolve-language";
+import { languageAppendFor, resolveLanguage } from "../runtime/resolve-language";
 import { messagesToTranscript } from "./messages-to-transcript";
 import { reduceRpcEvents, toolRowMatches, type SkillLabel, type SkillSource } from "./transcript-reducer";
 import { ToolDetailCache } from "./tool-detail-cache";
@@ -58,6 +58,9 @@ import {
   isGitBranchName,
   deepAnalysisPrompt,
   DEEP_ANALYSIS_SKILL,
+  MARKETER_AGENT_ID,
+  MARKETER_SKILLS,
+  marketerHoles,
   BRANCH_PREFIXES,
   platformHasDevice,
   platformHasBrowser,
@@ -129,6 +132,25 @@ import {
   type QaChecklist,
   type QaRunScope,
   type TesterRefusal,
+  ASK_DECISIONS_TOOL,
+  QUESTIONNAIRE_METHOD,
+  askDecisionsTool,
+  decisionAnswersValid,
+  decisionMessageResultText,
+  decisionResultText,
+  readDecisionQuestions,
+  type DecisionAnswer,
+  type DecisionQuestion,
+  crossRepoBlock,
+  crossRepoPrBlock,
+  crossRepoCommitBlock,
+  prRepoKey,
+  remoteRepoKey,
+  crossRepoPrState,
+  type CrossRepoEntry,
+  type SessionRepo,
+  type RepoChanges,
+  type RepoPull,
   SCENARIO_TESTER_AGENT_ID,
   scenarioTesterContract,
   testDataMark,
@@ -137,6 +159,8 @@ import {
   type TestRunPlan,
   type TestRunTarget,
   type TestScenario,
+  type WorktreeSetupInfo,
+  type WorktreeSetupLogs,
 } from "@kermanych/core";
 import { claimTaskForLaunch, createTask, getTask, listProjects, patchQaItems, patchTask, releaseLaunchClaim, setQaChecklistIfEmpty, type CloudProject, type AiTrigger, type Task } from "@kermanych/cloud";
 import { AuthService } from "../auth/auth.service";
@@ -145,8 +169,9 @@ import { NativeSessionService, nativeUnsupported } from "../native/native-sessio
 import { CodedError } from "../management/coded-error";
 import { limit } from "../runtime/limit";
 import { removeMcpConfig } from "../native/native-hooks";
+import { analyticsServersIn } from "../mcp/mcp-files";
 import { todayIso } from "../management/management-prompt";
-import { firstPrUrl } from "./pr-url";
+import { allPrUrls, firstPrUrl } from "./pr-url";
 import { launchAppendFor, launchToolsFor, researchProjects } from "./chat-tools";
 import { MachineResourcesService } from "../machine/machine-resources.service";
 import { WatchdogService } from "../machine/watchdog.service";
@@ -158,6 +183,16 @@ import { GithubClient, githubFailure, parseGithubPrUrl, parseGithubRemote, type 
 import { scrubToken } from "../git/git-credentials";
 import { PreviewService } from "../preview/preview.service";
 import { PREVIEW_CONFIG_SKILL, previewConfigPrompt } from "../preview/preview-prompt";
+import { WorktreeSetupService } from "../worktree/worktree-setup.service";
+import { readWorktreeConfig } from "../worktree/worktree-config";
+import {
+  SETUP_TAIL_FOR_MODEL,
+  SETUP_TAIL_FOR_NOTICE,
+  WORKTREE_CONFIG_SKILL,
+  setupFailurePrompt,
+  setupFailureReason,
+  worktreeConfigPrompt,
+} from "../worktree/worktree-prompt";
 import { activeTesterOf } from "../tester/tester-tools";
 
 // Why «Виконати тестування» cannot start (core testerRefusal), in the words the api answers with.
@@ -218,6 +253,10 @@ type Live = {
   // afterwards checks that the PR head has origin's base (checkTurnEnd). Sticky across turns
   // like `prRequested`, and left armed while the tree is mid-merge.
   baseCheck?: boolean;
+  // A cross-repo session's repositories by `origin` (core remoteRepoKey → project id), read when
+  // «Створити ПР» / «Закоміти» arms the flags above: the turn's PR URLs are matched to their
+  // repository synchronously (docs/specs/2026-12-02-cross-repo-cards.md, decision 8).
+  repoKeys?: Map<string, string>;
   // Whether the "which model is this child actually running" question has been settled for
   // this child (refreshState). One lookup per omp process, not one per two-second poll.
   modelResolved?: boolean;
@@ -235,6 +274,10 @@ type Live = {
   // slip into the same slot in between. Cleared by the first status change (onRpcEvent).
   turnPending?: boolean;
   poll?: NodeJS.Timeout;
+  // «Анкета рішень» (docs/specs/2026-12-02-decision-questionnaire.md): the `ask_decisions` host
+  // call this child waits on. omp sends the call before the tool's `tool_execution_start`, and the
+  // form opens on that start (`started`), so the tool row is in the log above it.
+  questionnaire?: { callId: string; toolCallId: string; questions: DecisionQuestion[]; started: boolean };
 };
 
 // The longest message an operator trigger's pattern is run against. Operator patterns arrive
@@ -347,6 +390,11 @@ export type GithubPrSource = {
   stored: { owner: string; repo: string; number: number } | null;
   remote: () => Promise<{ owner: string; repo: string } | null>;
 };
+
+// One repository a session's pull request lives in (prRepos): its own, or a linked one of a
+// cross-repo session (docs/specs/2026-12-02-cross-repo-cards.md). `repoPath` is the bound checkout
+// (its origin and `GIT_TOKEN`), `dir` the session's worktree in it, `base` its PR's base ("" unknown).
+export type SessionPrRepo = { projectId: string; name: string; repoPath: string; dir: string; base: string; prUrl?: string; linked: boolean };
 
 // The transcript badge for a library skill: where the text the agent read comes from. A
 // library row names its owner scope, and one that replaces a Kermanych default says so too —
@@ -505,6 +553,10 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // The startup GC gives an interrupted launch its worktree back before the slot queue is
     // restored from the rows. Optional so specs construct the supervisor without it.
     @Optional() private gc?: StartupGcService,
+    // Worktree setup (docs/specs/2026-12-02-worktree-setup.md): a new worktree's `setup` runs
+    // before the agent's first prompt, and messages wait for a run in flight. Optional so specs
+    // construct the supervisor without it — then no worktree is prepared.
+    @Optional() private setup?: WorktreeSetupService,
   ) {
     this.native?.events$.subscribe((e) => {
       if (e.type === "changed") {
@@ -544,6 +596,16 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     });
     this.watchdog?.events$.subscribe((alert) => this.onMachineAlert(alert));
     this.preview?.changes$.subscribe(({ sessionId, state }) => this.events.next({ type: "preview_update", sessionId, state }));
+    // The stage follows every change; a run that ended lets what waited for it go (decision 5),
+    // and a rerun that failed under an open log says so there at once (decision 6).
+    this.setup?.changes$.subscribe(({ sessionId, ended }) => {
+      this.pushUpdate(sessionId);
+      if (!ended) return;
+      void this.showSetupFailure(sessionId).catch((err: unknown) =>
+        console.warn(`[supervisor] worktree setup notice skipped for session ${sessionId}: ${(err as Error).message}`),
+      );
+      this.drainSlots();
+    });
   }
 
   private requireNative(): NativeSessionService {
@@ -654,6 +716,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // worktree again (restoreSlotQueue skips one without), so restoring first would leave it
     // waiting until the next start.
     if (this.gc) await this.gc.ready();
+    // A setup the previous api left running runs again first (decision 11): the restored queue
+    // then waits for it like any launch.
+    if (this.setup) await this.setup.restartInterrupted();
     this.restoreSlotQueue();
   }
 
@@ -832,13 +897,19 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // `replay` until one frees up; false when parked. A session that already holds a slot (its turn
   // runs, or this is the replay that was granted one) keeps it across `op`. Sessions that take no
   // slot (countsForSlot) are never counted, and with no limit (decision `declined`) nothing waits.
-  // A background run starts only behind an empty queue and within backgroundCap.
+  // A background run starts only behind an empty queue and within backgroundCap. While the
+  // worktree's setup runs, every session waits for it the same way, slot or not
+  // (docs/specs/2026-12-02-worktree-setup.md, decision 5): drainSlots skips it until the run ends.
   private async withSlot(
     s: Session,
     op: () => Promise<unknown>,
     replay: () => Promise<unknown>,
     message?: { text: string; images?: ImageInput[] },
   ): Promise<boolean> {
+    if (this.setup?.running(s.id)) {
+      this.park(s.id, replay, message);
+      return false;
+    }
     if (!this.countsForSlot(s)) {
       await op();
       return true;
@@ -904,13 +975,15 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       const limit = this.resources?.active()?.agents ?? 0;
       const busy = this.backgroundRunning();
       added.push(
-        busy
-          ? this.noticeEntry({
-              text: `Повідомлення чекає на вільний слот: працюють ${running} з ${limit}, з них ${busy} — фонові запуски «Розкладу». «Запустити зараз» запустить його без черги.`,
-              code: "slot_wait_background",
-              params: { running, limit, background: busy },
-            })
-          : this.noticeEntry({ text: `Повідомлення чекає на вільний слот: працюють ${running} з ${limit}.`, code: "slot_wait", params: { running, limit } }),
+        this.setup?.running(id)
+          ? this.noticeEntry({ text: "Повідомлення чекає, доки завершиться підготовка worktree.", code: "worktree_setup_wait" })
+          : busy
+            ? this.noticeEntry({
+                text: `Повідомлення чекає на вільний слот: працюють ${running} з ${limit}, з них ${busy} — фонові запуски «Розкладу». «Запустити зараз» запустить його без черги.`,
+                code: "slot_wait_background",
+                params: { running, limit, background: busy },
+              })
+            : this.noticeEntry({ text: `Повідомлення чекає на вільний слот: працюють ${running} з ${limit}.`, code: "slot_wait", params: { running, limit } }),
       );
     }
     w.entries.push(...added);
@@ -941,17 +1014,25 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
 
   // Start waiting sessions, operators' first, while slots are free; background runs only up to
   // backgroundCap. Called wherever a slot can free up — a settled turn, a dead child or TUI, a
-  // stop, a delete, a finish, a start that ran no turn — and when the limit changes.
+  // stop, a delete, a finish, a start that ran no turn, a worktree setup that ended — and when the
+  // limit changes. A session whose setup still runs waits on; one that takes no slot goes at once.
   private drainSlots(): void {
     if (this.destroyed || !this.waiting.size) return;
     const limit = this.resources?.active()?.agents;
     let { running } = this.slotCounts();
     let background = this.backgroundRunning();
+    const rows = new Map(this.registry.listSessions().map((s) => [s.id, s]));
     for (const id of this.slotQueue()) {
-      if (limit !== undefined && running >= limit) break;
+      if (this.setup?.running(id)) continue;
+      const s = rows.get(id);
+      if (s && !this.countsForSlot(s)) {
+        void this.runWaiter(id);
+        continue;
+      }
+      if (limit !== undefined && running >= limit) continue;
       if (this.waiting.get(id)?.background) {
         // Every one after it is a background run too.
-        if (limit !== undefined && background >= this.backgroundCap(limit)) break;
+        if (limit !== undefined && background >= this.backgroundCap(limit)) continue;
         background++;
       }
       running++;
@@ -981,6 +1062,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   async runNow(id: string): Promise<Session> {
     if (!this.registry.listSessions().some((x) => x.id === id)) throw new Error("session not found");
     if (!this.waiting.has(id)) throw new Error("session is not waiting for a slot");
+    if (this.setup?.running(id)) throw new Error("the worktree setup is still running — the agent starts once it ends");
     await this.runWaiter(id);
     const s = this.registry.listSessions().find((x) => x.id === id);
     if (!s) throw new Error("session not found");
@@ -997,7 +1079,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     const queuedAt = this.registry.slotQueuedAt();
     const at = (s: Session) => queuedAt.get(s.id) ?? Date.parse(s.createdAt);
     const rows = this.registry.listSessions().filter((s) => {
-      if (!this.countsForSlot(s) || this.waiting.has(s.id) || this.managedClaude(s)) return false;
+      // A «Синергія» launch takes no slot, but waits here for a setup run again (decision 11).
+      if ((!this.countsForSlot(s) && s.worktreeSetup?.state !== "running") || this.waiting.has(s.id) || this.managedClaude(s)) return false;
       // A «Тестувальник» run waits with its whole opening prompt on the row (runTester parks it
       // with it); without one there is nothing to start it with.
       if (s.tester === true) return s.status === "queued" && !!s.pendingPrompt?.trim();
@@ -1036,15 +1119,19 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // (docs/specs/2026-10-23-minion-auto-run.md, decision 9), and so does a scheduled run while it
   // is in flight (docs/specs/2026-11-06-scheduled-tasks.md, «Unattended») — once it ended and the
   // operator reopened it, it is an ordinary conversation again — and a «Тестування» run, which
-  // never asks (docs/specs/2026-12-02-testing-scenarios.md, decision 10).
-  private async spawnOpts(id: string, cwd: string, skillsConfig: string | undefined): Promise<Pick<RuntimeLaunchOpts, "configPaths" | "onSpawn">> {
+  // never asks (docs/specs/2026-12-02-testing-scenarios.md, decision 10). The same rule withholds
+  // `ask_decisions` («Анкета рішень», docs/specs/2026-12-02-decision-questionnaire.md, decision 3),
+  // and so does a discussion branch: it runs with no tools at all, and its append says so.
+  private async spawnOpts(id: string, cwd: string, skillsConfig: string | undefined): Promise<Pick<RuntimeLaunchOpts, "configPaths" | "onSpawn" | "hostTools">> {
     const row = this.registry.listSessions().find((x) => x.id === id);
     const unattended = row?.minion === true || !!row?.testRun || this.scheduleRuns.has(id);
     const overlay = await this.resources?.ompOverlay(cwd);
     const noAsk = unattended ? await noAskOverlay() : undefined;
     const configPaths = [skillsConfig, overlay, noAsk].filter((p): p is string => !!p);
+    const asks = !unattended && row?.kind !== "discussion";
     return {
       ...(configPaths.length ? { configPaths } : {}),
+      ...(asks ? { hostTools: [askDecisionsTool(resolveLanguage(process.env.KERMANYCH_LANGUAGE, this.registry.getAuthSession()?.agentLanguage))] } : {}),
       onSpawn: (pid) => {
         this.resources?.renice(pid);
         // wireLive ran before start(), so this is the Live of the child just spawned.
@@ -1156,6 +1243,93 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     const project = this.project(projectId);
     if (!project.localRepoPath) throw new Error("project not bound");
     return project;
+  }
+
+  // ── Cross-repo sessions (docs/specs/2026-12-02-cross-repo-cards.md) ──────────────────────────
+
+  // The linked repositories a session works in, each with its project: the session's own, or for
+  // a discussion, review or tester the agent it forked from (`owner`). A repository whose project
+  // is no longer bound here is left out: nothing on this machine can reach it.
+  private linkedRepos(s: Session): { owner: Session; repos: { repo: SessionRepo; project: Project }[] } {
+    const owner = s.extraRepos || !s.parentSessionId ? s : (this.registry.listSessions().find((x) => x.id === s.parentSessionId) ?? s);
+    const projects = this.registry.listProjects();
+    const repos = (owner.extraRepos ?? []).flatMap((repo) => {
+      const project = projects.find((p) => p.id === repo.projectId);
+      return project?.localRepoPath ? [{ repo, project }] : [];
+    });
+    return { owner, repos };
+  }
+
+  // The repositories as the prompts name them (decision 6): the owner's own first, then every
+  // linked one whose worktree is on disk. Empty for a single-repository session, and for a
+  // finished one (its linked worktrees are gone).
+  private crossRepoEntries(s: Session): { branch: string; entries: CrossRepoEntry[] } {
+    const { owner, repos } = this.linkedRepos(s);
+    const live = repos.filter((r) => r.repo.worktreePath);
+    if (!live.length) return { branch: owner.branch, entries: [] };
+    const g = this.registry.listProjects().find((p) => p.id === owner.projectId);
+    return {
+      branch: owner.branch,
+      entries: [
+        { name: g?.name ?? "", path: owner.worktreePath || g?.localRepoPath || "", base: this.syncBaseOf(owner.baseBranch || g?.defaultBranch), platform: g?.platform, main: true },
+        ...live.map(({ repo, project }) => ({ name: project.name, path: repo.worktreePath, base: this.syncBaseOf(repo.baseBranch), platform: project.platform, main: false })),
+      ],
+    };
+  }
+
+  // What every spawn of a cross-repo session (and of its children) adds (decisions 6 and 7):
+  // `--add-dir` for each linked worktree, and the repositories' roles for the system append.
+  private crossRepoSpawn(s: Session): { addDirs?: string[]; block: string } {
+    const { branch, entries } = this.crossRepoEntries(s);
+    const linked = entries.filter((e) => !e.main);
+    return linked.length ? { addDirs: linked.map((e) => e.path), block: crossRepoBlock(branch, entries) } : { block: "" };
+  }
+
+  // The local row of a cloud project, refreshed from the cloud while we are demonstrably online
+  // (D1: the local row is the binding AND the offline config cache).
+  private cacheCloudConfig(localId: string, c: CloudProject): Project {
+    return this.registry.patchProject(localId, {
+      name: c.name,
+      color: c.color,
+      platform: c.platform ?? null,
+      carryFiles: c.carryFiles,
+      docsRequired: c.docsRequired,
+      docsPolicy: c.docsPolicy,
+      defaultBranch: c.defaultBranch,
+      defaultModel: c.defaultModel,
+      defaultEffort: c.defaultEffort,
+      conventions: c.conventions,
+    });
+  }
+
+  // The linked repositories a cross-repo card takes along (decision 3), checked against the
+  // cloud: each must still be linked to the card's project and be bound on this machine. Its local
+  // row is refreshed like the card's own project's, and its base is its own default branch, else
+  // the branch its checkout is on — the card's `branch` is the base of the card's own repository.
+  private async linkedLaunch(task: Task, own: CloudProject | undefined, cloud: CloudProject[]): Promise<{ project: Project; repo: SessionRepo }[]> {
+    const out: { project: Project; repo: SessionRepo }[] = [];
+    for (const id of new Set(task.linkedProjectIds ?? [])) {
+      if (id === task.projectId) continue;
+      const row = cloud.find((p) => p.id === id);
+      const local = this.registry.listProjects().find((p) => p.id === id);
+      const name = row?.name ?? local?.name ?? id;
+      if (!row || !own?.linkedProjectIds.includes(id))
+        throw new CodedError(
+          "linked_project_not_linked",
+          `Проєкт «${name}» більше не пов'язаний із проєктом картки — зніміть позначку в лончері.`,
+          { project: name },
+        );
+      if (!local?.localRepoPath)
+        throw new CodedError(
+          "linked_project_not_bound",
+          `Пов'язаний проєкт «${name}» не прив'язано на цій машині — прив'яжіть його теку або зніміть позначку.`,
+          { project: name },
+        );
+      const project = this.cacheCloudConfig(local.id, row);
+      const baseBranch = project.defaultBranch || (await this.worktree.currentBranch(project.localRepoPath)) || undefined;
+      out.push({ project, repo: { projectId: id, worktreePath: "", ...(baseBranch ? { baseBranch } : {}) } });
+    }
+    return out;
   }
 
   async removeProject(id: string): Promise<void> {
@@ -1385,21 +1559,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
 
     // D1: the local row is the binding AND the offline config cache. Refresh it while we
     // are demonstrably online, so the next launch of this project needs no network at all.
-    const cloudProject = (await listProjects(client)).find((p) => p.id === task.projectId);
-    const project = cloudProject
-      ? this.registry.patchProject(local.id, {
-          name: cloudProject.name,
-          color: cloudProject.color,
-          platform: cloudProject.platform ?? null,
-          carryFiles: cloudProject.carryFiles,
-          docsRequired: cloudProject.docsRequired,
-          docsPolicy: cloudProject.docsPolicy,
-          defaultBranch: cloudProject.defaultBranch,
-          defaultModel: cloudProject.defaultModel,
-          defaultEffort: cloudProject.defaultEffort,
-          conventions: cloudProject.conventions,
-        })
-      : local;
+    const cloudProjects = await listProjects(client);
+    const cloudProject = cloudProjects.find((p) => p.id === task.projectId);
+    const project = cloudProject ? this.cacheCloudConfig(local.id, cloudProject) : local;
     // The refresh may be the first to see a platform switch (decision 9; mobile decision 8).
     await this.preview?.stopUnfit(project.id, project.platform);
 
@@ -1414,6 +1576,11 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       throw new Error(`the card names an invalid «Синергія» branch: ${synergyBranch}`);
     if (synergyBranch && this.registry.listSessions().some((x) => x.projectId === project.id && x.branch === synergyBranch))
       throw new Error(`branch ${synergyBranch} is already open in another session on this machine`);
+    // A cross-repo card (docs/specs/2026-12-02-cross-repo-cards.md, decision 3): its linked
+    // repositories, checked now so a refused launch leaves no git behind. Never for a «Синергія»
+    // continuation or a scheduled run, and never native: `--add-dir` is omp's.
+    const linked = synergyBranch || schedule ? [] : await this.linkedLaunch(task, cloudProject, cloudProjects);
+    if (linked.length && native) throw nativeUnsupported();
     const prefix: BranchPrefix = synergyBranch
       ? "synergy"
       : (BRANCH_PREFIXES as readonly string[]).includes(task.prefix ?? "")
@@ -1425,7 +1592,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // survives exactly for the person who filed the card — for anybody else the card is
     // isolated, whatever it says. A minion or scheduled run is always isolated: the operator
     // works in that checkout.
-    const inPlace = !synergyBranch && !unattended && task.worktree === false && task.createdBy === userId;
+    // A cross-repo card always gets worktrees: a linked repository has no in-place slot.
+    const inPlace = !linked.length && !synergyBranch && !unattended && task.worktree === false && task.createdBy === userId;
     const worktree = !inPlace;
 
     const { branch, baseBranch } = synergyBranch
@@ -1440,6 +1608,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
           worktree,
           undefined,
           task.branch ?? project.defaultBranch,
+          linked.map((l) => l.project),
         );
     const runtime = native ?? "omp";
     // A model the omp catalog no longer offers is dropped so omp uses its own default; an
@@ -1474,6 +1643,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       // A «Глибокий аналіз» card opens with the wrapped prompt (launch → openingPrompt). The
       // minion never takes one: that agent interviews a person.
       ...(task.deepAnalysis && !unattended ? { deepAnalysis: true } : {}),
+      // A «Маркетолог» card opens with the marketer's instruction (docs/specs/2026-12-02-marketer-
+      // agent.md). Neither the minion nor a scheduled run takes one: it may interview a person.
+      ...(task.marketer && !unattended ? { marketer: true } : {}),
       ...(minion ? { minion: true } : {}),
       // A minion run of a finding card carries the kind for its opening prompt (decision 14).
       ...(minion && task.findingKind ? { findingKind: task.findingKind } : {}),
@@ -1481,6 +1653,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       // «Оцінка vs факт» compares the estimate that stood before the agent started
       // (docs/specs/2026-11-09-task-estimate.md, decision 3), so it is taken from the card now.
       ...(task.estimateMinutes ? { estimateMinutes: task.estimateMinutes } : {}),
+      ...(linked.length ? { extraRepos: linked.map((l) => l.repo) } : {}),
     });
     if (minion) this.minionRuns.set(session.id, { phase: "work", starting: true });
     if (schedule) this.scheduleRuns.set(session.id, { scheduleId: schedule.id, starting: true });
@@ -1641,6 +1814,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     worktree: boolean,
     excludeId?: string,
     requestedBase?: string,
+    linked: Project[] = [],
   ): Promise<{ branch: string; baseBranch?: string }> {
     // Belt and braces: every caller already went through boundProject, but this is the last
     // point before git side effects, and an unbound path ("") would resolve to the api's cwd.
@@ -1686,9 +1860,18 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // operator typed spends none either.
     const typed = task.branchSlug?.trim();
     const slug = typed ? slugify(typed) : ((await this.branchNames?.suggest(task)) ?? slugify(task.title));
+    // Taken: the branches of every session with a worktree in any of these repositories — its own
+    // project's, or a cross-repo session's linked one — and, for a linked repository, its local
+    // branches too: `git worktree add -b` refuses a name that exists there.
+    const ids = new Set([project.id, ...linked.map((p) => p.id)]);
     const existing = new Set(
-      this.registry.listSessions(project.id).filter((s) => s.id !== excludeId).map((s) => s.branch).filter(Boolean),
+      this.registry
+        .listSessions()
+        .filter((s) => s.id !== excludeId && (ids.has(s.projectId) || s.extraRepos?.some((r) => ids.has(r.projectId))))
+        .map((s) => s.branch)
+        .filter(Boolean),
     );
+    for (const p of linked) for (const b of await this.worktree.listBranches(p.localRepoPath)) existing.add(b);
     const branch = uniqueSlug(branchName(slug, prefix), existing);
     return { branch, baseBranch };
   }
@@ -1705,14 +1888,15 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // docs-policy line's place (docs/specs/2026-11-06-synergy.md, decision 7): the prototype writes
   // no docs, and the child starts with no opening prompt, so its role must live here to survive
   // resumes and `/compact`.
-  private systemAppendOpts(projectId: string, kind: Session["kind"], synergy?: string): { appendSystemPrompt?: string } {
+  private systemAppendOpts(projectId: string, kind: Session["kind"], synergy?: string, crossRepo?: string): { appendSystemPrompt?: string } {
     const language = languageAppendFor(this.registry.getAuthSession()?.agentLanguage);
     const projects = this.registry.listProjects();
     const project = projects.find((p) => p.id === projectId);
     const docs = synergy ? undefined : project?.docsRequired ? docsPolicyAppend(docsPolicy(project.docsPolicy)) : undefined;
     const research = kind === "chat" && project ? researchProjects(project, projects) : undefined;
-    // The machine resource paragraph (test workers, no watch mode) while limits apply.
-    const append = [language, docs, this.resources?.promptParagraph(), launchAppendFor(kind, research), synergy].filter(Boolean).join("\n\n");
+    // The machine resource paragraph (test workers, no watch mode) while limits apply; a
+    // cross-repo session's repositories and roles last (docs/specs/2026-12-02-cross-repo-cards.md).
+    const append = [language, docs, this.resources?.promptParagraph(), launchAppendFor(kind, research), synergy, crossRepo].filter(Boolean).join("\n\n");
     return append ? { appendSystemPrompt: append } : {};
   }
 
@@ -1753,6 +1937,10 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     let branchCreated = false;
     // Origin could not be asked before the fork: the transcript says the base may be stale.
     let staleFrom = "";
+    const staleRepos: { repo: string; base: string; ref: string }[] = [];
+    // A cross-repo session's linked worktrees, as they get made (docs/specs/2026-12-02-cross-repo-cards.md,
+    // decision 4): the same branch in each repository, forked from that repository's base.
+    const made: SessionRepo[] = [];
     try {
       if (worktree && opts.continueBranch) {
         // A «Синергія» card (launchTask): the prototype's branch from origin. Whatever the local
@@ -1770,6 +1958,15 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
         await this.worktree.addWorktree(project.localRepoPath, wtDir, branch, start?.ref);
         branchCreated = true;
         await copyCarryFiles(project.localRepoPath, wtDir, project.carryFiles ?? [".env"]);
+        for (const r of session.extraRepos ?? []) {
+          const linked = this.boundProject(r.projectId);
+          const dir = worktreeDir(linked.localRepoPath, branch);
+          const from = r.baseBranch ? await this.worktree.forkStart(linked.localRepoPath, r.baseBranch) : undefined;
+          if (from?.stale && r.baseBranch) staleRepos.push({ repo: linked.name, base: r.baseBranch, ref: from.ref.replace(/^refs\/remotes\//, "") });
+          await this.worktree.addWorktree(linked.localRepoPath, dir, branch, from?.ref);
+          made.push({ ...r, worktreePath: dir });
+          await copyCarryFiles(linked.localRepoPath, dir, linked.carryFiles ?? [".env"]);
+        }
       } else {
         await this.worktree.createBranchHere(project.localRepoPath, branch);
         branchCreated = true;
@@ -1777,11 +1974,20 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     } catch (err) {
       if (wtDir) await this.worktree.removeWorktree(project.localRepoPath, wtDir).catch(() => {});
       if (branchCreated) await this.worktree.removeBranch(project.localRepoPath, branch).catch(() => {});
+      await this.removeLinkedGit(made, branch);
       throw err;
     }
-    const saved = worktree ? this.registry.updateSession(id, { worktreePath: wtDir }) : session;
-    const plan = { images, fork, firstPrompt, staleFrom };
-    if (opts.direct) await this.inSlot(id, () => this.spawnLaunched(saved, project, plan, true));
+    const saved = worktree ? this.registry.updateSession(id, { worktreePath: wtDir, ...(made.length ? { extraRepos: made } : {}) }) : session;
+    const plan = { images, fork, firstPrompt, staleFrom, staleRepos };
+    // docs/specs/2026-12-02-worktree-setup.md, decision 2: the worktree's setup starts now and
+    // takes no slot; the spawn waits for it parked, like a slot wait (drainSlots starts it once
+    // the run ended and a slot is free), so the launch request does not wait minutes for it.
+    if (worktree && (await this.setup?.start(id)))
+      this.park(id, () => this.deferredLaunch(id, () => this.spawnLaunched(this.registry.listSessions().find((x) => x.id === id) ?? saved, project, plan, false)), {
+        text: firstPrompt,
+        images,
+      });
+    else if (opts.direct) await this.inSlot(id, () => this.spawnLaunched(saved, project, plan, true));
     else
       await this.withSlot(
         saved,
@@ -1800,11 +2006,11 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   private async spawnLaunched(
     saved: Session,
     project: Project,
-    opts: { images?: ImageInput[]; fork?: string; firstPrompt: string; staleFrom: string },
+    opts: { images?: ImageInput[]; fork?: string; firstPrompt: string; staleFrom: string; staleRepos?: { repo: string; base: string; ref: string }[] },
     rollback: boolean,
   ): Promise<Session> {
     const { id, worktree, baseBranch, model, effort } = saved;
-    const { images, fork, firstPrompt, staleFrom } = opts;
+    const { images, fork, firstPrompt, staleFrom, staleRepos = [] } = opts;
     const cwd = worktree ? saved.worktreePath : project.localRepoPath;
 
     // A native session gets nothing of Kermanych's: no skills, triggers, system append or
@@ -1813,7 +2019,10 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // operator chose, not Kermanych's scaffolding.
     if (saved.native) {
       try {
-        const prompt = await this.openingPrompt(saved, firstPrompt, cwd);
+        const opening = await this.openingPrompt(saved, firstPrompt, cwd);
+        // Decision 7: a failed setup's paragraph is the one more thing a native TUI receives.
+        const failure = opening.trim() ? await this.setupFailureParagraph(id) : "";
+        const prompt = failure ? `${failure}\n\n${opening}` : opening;
         await this.requireNative().start(saved, { prompt, resume: false });
       } catch (err) {
         if (rollback) await this.rollbackLaunchGit(project, saved, saved.worktreePath);
@@ -1830,7 +2039,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     const configPath = saved.synergy ? undefined : await this.ompSkills(project.id, cwd, id, fork ? id : undefined);
     const extensionPath = saved.synergy ? undefined : await this.ompTriggers(project.id, cwd, id);
     const browserMcp = this.browser?.bindingFor(id);
-    const rpc = createRuntime({ cwd, model, ...(effort ? { thinking: effort } : {}), ...(fork ? { fork } : {}), ...launchToolsFor(saved), ...(await this.spawnOpts(id, cwd, configPath)), ...(extensionPath ? { extensionPath } : {}), ...(browserMcp ? { mcp: browserMcp } : {}), ...this.systemAppendOpts(project.id, saved.kind, synergy) });
+    const cross = this.crossRepoSpawn(saved);
+    const rpc = createRuntime({ cwd, addDirs: cross.addDirs, model, ...(effort ? { thinking: effort } : {}), ...(fork ? { fork } : {}), ...launchToolsFor(saved), ...(await this.spawnOpts(id, cwd, configPath)), ...(extensionPath ? { extensionPath } : {}), ...(browserMcp ? { mcp: browserMcp } : {}), ...this.systemAppendOpts(project.id, saved.kind, synergy, cross.block) });
     const live = this.wireLive(id, rpc, "queued");
     try {
       await this.startChild(id, rpc);
@@ -1851,6 +2061,21 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
             "warn",
           ),
         );
+      for (const s of staleRepos)
+        this.appendEntry(
+          id,
+          this.noticeEntry(
+            {
+              text: `${s.repo}: не вдалося оновити origin/${s.base} — гілку створено від ${s.ref} станом на останній вдалий fetch, тож база може бути не найсвіжішою.`,
+              code: "base_fetch_failed_repo",
+              params: { repo: s.repo, base: s.base, ref: s.ref },
+            },
+            "warn",
+          ),
+        );
+      // Decision 6: a failed setup is the first thing the log says and the model reads.
+      const failure = firstPrompt.trim() ? await this.setupFailureParagraph(id) : "";
+      if (!firstPrompt.trim()) await this.showSetupFailure(id);
       if (firstPrompt.trim()) {
         // The transcript shows the operator's own ask; the directives ride only on what the
         // model receives (like a matched trigger's body). The co-author trailer credits every
@@ -1868,7 +2093,11 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
         const scheduled = this.scheduleRuns.has(id);
         const directives = scheduled ? "" : saved.taskId ? `${COAUTHOR_DIRECTIVE}\n\n${DOC_MAINTAIN_DIRECTIVE}` : COAUTHOR_DIRECTIVE;
         const modelPrompt = await this.openingPrompt(saved, helped.text, cwd);
-        rpc.prompt(directives ? `${modelPrompt}\n\n${directives}` : modelPrompt, images);
+        // A cross-repo session's opening names its repositories, their paths and roles (decision 6).
+        const withRepos = cross.block ? `${modelPrompt}\n\n${cross.block}` : modelPrompt;
+        // A failed worktree setup goes first (docs/specs/2026-12-02-worktree-setup.md, decision 6).
+        const opening = failure ? `${failure}\n\n${withRepos}` : withRepos;
+        rpc.prompt(directives ? `${opening}\n\n${directives}` : opening, images);
         // A minion run's time cap counts from this spawn to its first verdict (decision 9); a
         // scheduled run's from this spawn to its end.
         if (saved.minion) this.startMinionClock(id);
@@ -1958,6 +2187,18 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       const about = kind ? `\n\n${minionFindingLine(kind)}` : "";
       return `${renderInstruction(agentById(MINION_AGENT_ID)!, { task: card }, template)}${about}${block}\n\n${MINION_OUTCOME_CONTRACT}`;
     }
+    // A «Маркетолог» card (docs/specs/2026-12-02-marketer-agent.md, decision 12): the marketer's
+    // instruction around the card — the «ШІ-команда» override and assigned skills like every
+    // agent — then `product-analytics` and `analytics-setup`, resolved by name so a repository,
+    // project or workspace skill of that name wins. The analytics servers are read from the
+    // worktree's MCP files, the ones this session's harness gets.
+    if (session.marketer && firstPrompt.trim()) {
+      const { template, block } = await this.agentPrompt(session.projectId, MARKETER_AGENT_ID, cwd, MARKETER_SKILLS);
+      const card = firstPrompt.trim() === session.name.trim() ? session.name : `${session.name}\n\n${firstPrompt}`;
+      const platform = this.registry.listProjects().find((p) => p.id === session.projectId)?.platform;
+      const holes = marketerHoles(card, platform, analyticsServersIn(cwd));
+      return renderInstruction(agentById(MARKETER_AGENT_ID)!, holes, template) + block;
+    }
     if (!session.deepAnalysis || !firstPrompt.trim()) return firstPrompt;
     let block = "";
     try {
@@ -1968,7 +2209,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     return deepAnalysisPrompt(firstPrompt) + block;
   }
 
-  // Undo launch's git side effects: the worktree (or the in-place checkout) and the branch.
+  // Undo launch's git side effects: the worktree (or the in-place checkout) and the branch, in
+  // the session's own repository and in each linked one.
   private async rollbackLaunchGit(project: Project, session: Session, wtDir: string): Promise<void> {
     if (session.worktree) {
       await this.worktree.removeWorktree(project.localRepoPath, wtDir).catch(() => {});
@@ -1976,6 +2218,18 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       await this.worktree.checkout(project.localRepoPath, session.baseBranch, { force: true }).catch(() => {});
     }
     await this.worktree.removeBranch(project.localRepoPath, session.branch).catch(() => {});
+    await this.removeLinkedGit(session.extraRepos ?? [], session.branch);
+  }
+
+  // A cross-repo session's linked worktrees and their branch go (a rolled-back launch, a deleted
+  // session). Best effort, like the rest of the undo: a project unbound since keeps its tree.
+  private async removeLinkedGit(repos: readonly SessionRepo[], branch: string): Promise<void> {
+    for (const r of repos) {
+      const repo = this.registry.listProjects().find((p) => p.id === r.projectId)?.localRepoPath;
+      if (!repo) continue;
+      if (r.worktreePath) await this.worktree.removeWorktree(repo, r.worktreePath).catch(() => {});
+      if (branch) await this.worktree.removeBranch(repo, branch).catch(() => {});
+    }
   }
 
   // Fork a discussion child off a parent's omp conversation (tip-level). The child
@@ -2014,7 +2268,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
 
     const configPath = await this.ompSkills(s.projectId, cwd, child.id, parentId);
     const extensionPath = await this.ompTriggers(s.projectId, cwd, child.id);
-    const rpc = createRuntime({ cwd, fork: forkHandle, ...launchToolsFor({ kind: "discussion" }), ...(await this.spawnOpts(child.id, cwd, configPath)), ...(extensionPath ? { extensionPath } : {}), ...this.systemAppendOpts(s.projectId, "discussion") });
+    // A cross-repo parent's linked worktrees and roles reach the fork too (docs/specs/2026-12-02-cross-repo-cards.md).
+    const cross = this.crossRepoSpawn(s);
+    const rpc = createRuntime({ cwd, addDirs: cross.addDirs, fork: forkHandle, ...launchToolsFor({ kind: "discussion" }), ...(await this.spawnOpts(child.id, cwd, configPath)), ...(extensionPath ? { extensionPath } : {}), ...this.systemAppendOpts(s.projectId, "discussion", undefined, cross.block) });
     const childLive = this.wireLive(child.id, rpc, "queued");
     try {
       await this.startChild(child.id, rpc);
@@ -2062,9 +2318,14 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       throw new Error("wait for the agent to finish its turn before requesting a review");
 
     // The session's own base and fork point, the same as «Зміни» — not whatever branch the
-    // project checkout happens to be on.
+    // project checkout happens to be on. A cross-repo session's linked repositories follow, each
+    // under its own heading (docs/specs/2026-12-02-cross-repo-cards.md).
     const { dir: cwd, target: base, from } = await this.branchBase(s, g);
-    const diff = await this.worktree.diff(cwd, from);
+    let diff = await this.worktree.diff(cwd, from);
+    for (const r of await this.linkedBases(s)) {
+      const more = await this.worktree.diff(r.dir, r.from);
+      if (more.trim()) diff += `${diff.trim() ? "\n\n" : ""}# ${r.project.name} (${r.dir})\n\n${more}`;
+    }
     if (!diff.trim()) throw new Error("nothing to review — the branch has no changes yet");
 
     const child = this.registry.createSession({
@@ -2085,7 +2346,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
 
     const configPath = await this.ompSkills(s.projectId, cwd, child.id);
     const extensionPath = await this.ompTriggers(s.projectId, cwd, child.id);
-    const rpc = createRuntime({ cwd, ...launchToolsFor({ kind: "review" }), ...(await this.spawnOpts(child.id, cwd, configPath)), ...(extensionPath ? { extensionPath } : {}), ...this.systemAppendOpts(s.projectId, "review") });
+    const cross = this.crossRepoSpawn(s);
+    const rpc = createRuntime({ cwd, addDirs: cross.addDirs, ...launchToolsFor({ kind: "review" }), ...(await this.spawnOpts(child.id, cwd, configPath)), ...(extensionPath ? { extensionPath } : {}), ...this.systemAppendOpts(s.projectId, "review", undefined, cross.block) });
     const childLive = this.wireLive(child.id, rpc, "queued");
     try {
       await this.startChild(child.id, rpc);
@@ -2211,7 +2473,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     const configPath = await this.ompSkills(child.projectId, cwd, child.id);
     const extensionPath = await this.ompTriggers(child.projectId, cwd, child.id);
     const browserMcp = this.browser?.bindingFor(child.id);
-    const rpc = createRuntime({ cwd, ...(child.model ? { model: child.model } : {}), ...(child.effort ? { thinking: child.effort } : {}), ...launchToolsFor({ kind: "review" }), ...(await this.spawnOpts(child.id, cwd, configPath)), ...(extensionPath ? { extensionPath } : {}), ...(browserMcp ? { mcp: browserMcp } : {}), ...this.systemAppendOpts(child.projectId, "review") });
+    const cross = this.crossRepoSpawn(child);
+    const rpc = createRuntime({ cwd, addDirs: cross.addDirs, ...(child.model ? { model: child.model } : {}), ...(child.effort ? { thinking: child.effort } : {}), ...launchToolsFor({ kind: "review" }), ...(await this.spawnOpts(child.id, cwd, configPath)), ...(extensionPath ? { extensionPath } : {}), ...(browserMcp ? { mcp: browserMcp } : {}), ...this.systemAppendOpts(child.projectId, "review", undefined, cross.block) });
     const childLive = this.wireLive(child.id, rpc, "queued");
     try {
       await this.startChild(child.id, rpc);
@@ -2470,6 +2733,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   private onRpcEvent(id: string, e: RpcEvent) {
     const l = this.map.get(id);
     if (!l) return;
+    // omp's host tool frames carry no agent output: handled here, never reduced.
+    if (e.type === "host_tool_call" || e.type === "host_tool_cancel") return this.onHostToolFrame(id, l, e);
     // Subagent map: lifecycle/progress/event frames are change signals (re-snapshot the
     // registry); a finished `task` tool carries rich per-subagent details in its result.
     if (e.type === "subagent_lifecycle" || e.type === "subagent_progress" || e.type === "subagent_event") {
@@ -2549,7 +2814,10 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // GitHub/GitLab/Bitbucket PR URL surfacing in the agent's reply or in a `gh pr create`
     // tool result. `agent_end` reads this to choose `in_review` over `done`; scanning here
     // (not there) catches the URL even when the PR turn is followed by more turns.
-    if (l.prRequested === true && l.prOpened !== true) {
+    // A cross-repo session (docs/specs/2026-12-02-cross-repo-cards.md, decision 8) opens one per
+    // repository: every URL of a «Створити ПР» or «Закоміти» turn is matched to its repository.
+    if (l.repoKeys && (l.prRequested === true || l.reviewPending === true)) this.capturePrUrls(id, l, l.repoKeys, allPrUrls(reduced.entries, reduced.full));
+    else if (l.prRequested === true && l.prOpened !== true) {
       const prUrl = firstPrUrl(reduced.entries, reduced.full);
       // Once the URL surfaces, remember it durably on the row. The `in_review` status a later
       // follow-up turn overwrites is transient; the FACT that a PR exists must outlive it, so
@@ -2643,10 +2911,21 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       }
       // A settled turn frees its agent slot.
       this.drainSlots();
+      // A turn cannot end waiting on a tool: a form still held here belongs to an aborted call.
+      l.questionnaire = undefined;
     }
     if ((l.state.status === "thinking" || l.state.status === "tool") && !l.poll)
       l.poll = setInterval(() => this.refreshState(id), 2000);
     if (before !== l.state.status || e.type === "tool_execution_start" || spent) this.pushUpdate(id);
+    // The questionnaire opens once its tool row is in the log, and closes with that tool.
+    const q = l.questionnaire;
+    if (q && (e.type === "tool_execution_start" || e.type === "tool_execution_end") && "toolCallId" in e && e.toolCallId === q.toolCallId) {
+      if (e.type === "tool_execution_end") l.questionnaire = undefined;
+      else if (!q.started) {
+        q.started = true;
+        this.showQuestionnaire(id, q);
+      }
+    }
   }
 
   // What the tree says once a turn has settled (docs/specs/2026-10-14-create-pr-base-sync.md,
@@ -2665,7 +2944,12 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     const dir = s.worktreePath || (s.worktree ? "" : g.localRepoPath);
     if (!dir) return;
     const l = this.map.get(id);
-    if ((await this.worktree.unmergedFiles(dir)).length) {
+    // Any repository mid-merge holds the session at `conflict`: a cross-repo session's linked
+    // worktrees too (docs/specs/2026-12-02-cross-repo-cards.md, decision 9).
+    const linked = this.linkedRepos(s).repos.filter((r) => r.repo.worktreePath);
+    let unmerged = (await this.worktree.unmergedFiles(dir)).length > 0;
+    for (const r of linked) if (!unmerged) unmerged = (await this.worktree.unmergedFiles(r.repo.worktreePath)).length > 0;
+    if (unmerged) {
       if (s.native) return this.native?.markConflict(id, settled);
       if (l?.state.status !== settled) return;
       l.state = { status: "conflict" };
@@ -2677,6 +2961,27 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     if (this.conflictPush.has(id)) await this.afterConflictTurn(s, g, dir);
     if (!review || !l?.baseCheck) return;
     l.baseCheck = false;
+    // Each linked repository whose branch was pushed is checked against its own base; one with
+    // nothing pushed had nothing to open a PR with.
+    for (const { repo, project } of linked) {
+      const base = this.syncBaseOf(repo.baseBranch);
+      if (!base) continue;
+      await this.worktree.fetchBranch(project.localRepoPath, base);
+      if ((await this.worktree.fetchBranch(project.localRepoPath, s.branch)) !== "fetched") continue;
+      const count = await this.worktree.behindCount(repo.worktreePath, base, `refs/remotes/origin/${s.branch}`);
+      if (count > 0 && this.map.has(id))
+        this.appendEntry(
+          id,
+          this.noticeEntry(
+            {
+              text: `${project.name}: ПР бракує комітів з origin/${base}: ${count}. Агент не підтягнув базу або не запушив злиття — натисни «Закоміти» у вікні «Завершити сесію».`,
+              code: "pr_behind_base_repo",
+              params: { repo: project.name, base, count },
+            },
+            "warn",
+          ),
+        );
+    }
     const base = this.syncBase(s, g);
     if (!base) return;
     await this.worktree.fetchBranch(g.localRepoPath, base);
@@ -3005,11 +3310,24 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // the operator wrote, so the guidance is read before the request it applies to. The
     // transcript keeps the operator's own text as the visible row and the notices above say
     // what was prepended to it.
-    const prompted = fired?.body ? `${fired.body}\n\n${helped.text}` : helped.text;
+    const operatorText = fired?.body ? `${fired.body}\n\n${helped.text}` : helped.text;
+    // A failed worktree setup the model has not been told of goes in front (docs/specs/2026-12-02-worktree-setup.md, decision 6).
+    const failure = await this.setupFailureParagraph(id);
+    const prompted = failure ? `${failure}\n\n${operatorText}` : operatorText;
     // The voice note goes in front of everything, so the history re-read after a restart can
     // recognise the message by its first line and show the operator's words again
     // (messages-to-transcript.ts).
     const body = opts.voice ? voiceMessagePrompt(prompted) : prompted;
+    // The operator wrote while the questionnaire waits: the message replaces the form and reaches
+    // the agent as the tool's result (docs/specs/2026-12-02-decision-questionnaire.md, decision 7).
+    // A steer would sit in omp's queue until the form is answered.
+    const q = fromOperator ? l.questionnaire : undefined;
+    if (q) {
+      l.questionnaire = undefined;
+      const pictures: HostToolContent[] = (images ?? []).map((i) => ({ type: "image", data: i.data, mimeType: i.mimeType }));
+      l.rpc.hostToolResult(q.callId, [{ type: "text", text: decisionMessageResultText(body) }, ...pictures], { details: { message: true } });
+      return;
+    }
     // An idle child starts a turn from this write; it holds its agent slot from now (Live.turnPending).
     if (!ACTIVE_STATUSES.includes(l.live.status ?? "done")) l.turnPending = true;
     if (mode === "steer") l.rpc.steer(body, images);
@@ -3243,15 +3561,33 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     const g = this.boundProject(s.projectId);
     const dir = s.worktreePath || g.localRepoPath;
     const files = await this.worktree.unmergedFiles(dir);
-    if (!files.length) throw new Error("no merge conflict to resolve");
-    await this.sendResolve(s, dir, files);
+    // A cross-repo session's linked worktrees (docs/specs/2026-12-02-cross-repo-cards.md,
+    // decision 9): their files by absolute path, so the agent knows which repository's merge it is.
+    const linked: { path: string; files: string[] }[] = [];
+    for (const { repo } of this.linkedRepos(s).repos) {
+      if (!repo.worktreePath) continue;
+      const more = await this.worktree.unmergedFiles(repo.worktreePath);
+      if (more.length) linked.push({ path: repo.worktreePath, files: more.map((f) => join(repo.worktreePath, f)) });
+    }
+    if (!files.length && !linked.length) throw new Error("no merge conflict to resolve");
+    await this.sendResolve(s, dir, files, linked);
     return { ok: true };
   }
 
-  private async sendResolve(s: Session, dir: string, files: readonly string[]): Promise<void> {
+  private async sendResolve(
+    s: Session,
+    dir: string,
+    files: readonly string[],
+    linked: readonly { path: string; files: string[] }[] = [],
+  ): Promise<void> {
     const { template, block } = await this.agentPrompt(s.projectId, "resolve-conflict", dir);
+    const all = [...files, ...linked.flatMap((r) => r.files)];
+    const where = linked.length
+      ? `\n\nThe absolute paths above are in linked repositories of this task: resolve and commit each repository's merge in its own worktree (${linked.map((r) => `\`git -C ${r.path} …\``).join(", ")}).`
+      : "";
     const prompt =
-      renderInstruction(agentById("resolve-conflict")!, { files: files.map((f) => `- ${f}`).join("\n") }, template) +
+      renderInstruction(agentById("resolve-conflict")!, { files: all.map((f) => `- ${f}`).join("\n") }, template) +
+      where +
       block;
     await this.sendAsKermanych(s.id, prompt, "prompt");
   }
@@ -3357,8 +3693,14 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // takes it as a branch name: it goes into the agent's commands and into the api's own fetch.
   // "" means no base sync and no check.
   syncBase(s: Session, g: Project): string {
-    const base = (s.baseBranch || g.defaultBranch || "").trim();
-    return isGitBranchName(base) ? base : "";
+    return this.syncBaseOf(s.baseBranch || g.defaultBranch);
+  }
+
+  // A base name as the agent's commands and the api's own fetch may use it: a name git takes as
+  // a branch, else "" (no base sync, no check).
+  syncBaseOf(base: string | undefined): string {
+    const b = (base ?? "").trim();
+    return isGitBranchName(b) ? b : "";
   }
 
   // Open a pull request for the session's branch by delegating to its own omp agent: it already
@@ -3413,6 +3755,12 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // the same listing the «Завершити» sheet shows. A listing that fails only loses the warning:
     // it must never stop the pull request.
     const size = await this.prSizeRule(s, g);
+    // A cross-repo session opens one PR per repository with changes, cross-linked
+    // (docs/specs/2026-12-02-cross-repo-cards.md, decision 8); its URLs are matched to their
+    // repositories by `origin`, read before the send so the turn's first URL already matches.
+    const cross = this.crossRepoEntries(s).entries;
+    const repos = cross.length ? `\n\n${crossRepoPrBlock(cross)}` : "";
+    const repoKeys = cross.length ? await this.repoKeys(s) : undefined;
     // The reflection step (docs/specs/2026-11-06-skill-improvement-reflection.md) goes last, after
     // every other Kermanych block, so it still applies whatever the instruction says.
     const reflect = this.browser?.skillReflection(id) ?? "";
@@ -3425,7 +3773,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
           baseLine,
         },
         template,
-      ) + sync + title + size + block + artifacts + reflect;
+      ) + sync + repos + title + size + block + artifacts + reflect;
 
     // A send parked for an agent slot replays this whole call later, so the flags below are armed
     // for the turn that call starts, not now on a child that is not running it.
@@ -3438,7 +3786,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     const l = this.map.get(id);
     if (l) {
       l.prRequested = true;
-      l.baseCheck = base !== "";
+      l.baseCheck = base !== "" || cross.some((e) => !!e.base);
+      l.repoKeys = repoKeys;
     }
     return { ok: true };
   }
@@ -3479,6 +3828,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // The same base sync as createPullRequest: «Закоміти» is the one-click update for an open PR
     // whose base moved.
     const base = this.syncBase(s, g);
+    // Every repository of a cross-repo session (docs/specs/2026-12-02-cross-repo-cards.md, decision 8).
+    const cross = this.crossRepoEntries(s).entries;
+    const repoKeys = cross.length ? await this.repoKeys(s) : undefined;
     const prompt =
       renderInstruction(
         agentById("commit")!,
@@ -3487,7 +3839,11 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
           conventions: (g.conventions || "").trim() || PR_CONVENTIONS_FALLBACK,
         },
         template,
-      ) + (base ? `\n\n${baseSyncBlock(base)}` : "") + block + (this.browser?.skillReflection(id) ?? "");
+      ) +
+      (base ? `\n\n${baseSyncBlock(base)}` : "") +
+      (cross.length ? `\n\n${crossRepoCommitBlock(cross)}` : "") +
+      block +
+      (this.browser?.skillReflection(id) ?? "");
 
     // Parked for an agent slot: replayed whole later, flags included (see createPullRequest).
     if (!(await this.sendAsKermanych(id, prompt, "prompt", () => this.commitChanges(id)))) return { ok: true };
@@ -3498,9 +3854,58 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     const l = this.map.get(id);
     if (l) {
       l.reviewPending = true;
-      l.baseCheck = base !== "";
+      l.baseCheck = base !== "" || cross.some((e) => !!e.base);
+      l.repoKeys = repoKeys;
     }
     return { ok: true };
+  }
+
+  // A cross-repo session's repositories by `origin` (core remoteRepoKey → project id), its own
+  // included, for matching its pull request URLs (decision 8). A repository whose origin cannot be
+  // read is left out: its PR is still found by branch (prCheck, «Петля після ПР»).
+  private async repoKeys(s: Session): Promise<Map<string, string>> {
+    const keys = new Map<string, string>();
+    const g = this.registry.listProjects().find((p) => p.id === s.projectId);
+    const repos = [...(g?.localRepoPath ? [{ id: s.projectId, path: g.localRepoPath }] : []), ...this.linkedRepos(s).repos.map((r) => ({ id: r.project.id, path: r.project.localRepoPath }))];
+    for (const r of repos) {
+      const key = remoteRepoKey(await this.worktree.originUrl(r.path).catch(() => ""));
+      if (key) keys.set(key, r.id);
+    }
+    return keys;
+  }
+
+  // The PR URLs a cross-repo turn printed, each stored on its repository: `prUrl` for the
+  // session's own, the `extraRepos` row for a linked one. A repository keeps the first URL it got.
+  // A URL of no known repository still marks the session as having a PR, as for a single-repo
+  // session; it is never stored.
+  private capturePrUrls(id: string, l: Live, keys: Map<string, string>, urls: string[]): void {
+    if (!urls.length) return;
+    const row = this.registry.listSessions().find((x) => x.id === id);
+    if (!row) return;
+    let prUrl = row.prUrl;
+    const extraRepos = (row.extraRepos ?? []).map((r) => ({ ...r }));
+    for (const url of urls) {
+      const key = prRepoKey(url);
+      const owner = key ? keys.get(key) : undefined;
+      if (owner === row.projectId) prUrl ||= url;
+      else {
+        const r = extraRepos.find((x) => x.projectId === owner);
+        if (r && !r.prUrl) r.prUrl = url;
+      }
+    }
+    const stored = prUrl !== row.prUrl || extraRepos.some((r, i) => r.prUrl !== row.extraRepos?.[i]?.prUrl);
+    if (row.prOpened && !stored) return;
+    l.prOpened = true;
+    l.live.prOpened = true;
+    if (prUrl) l.live.prUrl = prUrl;
+    this.registry.updateSession(id, {
+      prOpened: true,
+      ...(prUrl ? { prUrl } : {}),
+      ...(extraRepos.length ? { extraRepos } : {}),
+      ...(row.prOpened ? {} : { prOpenedAt: new Date().toISOString() }),
+    });
+    // A linked repository's PR is news to «Петля після ПР» even when the session already had one.
+    if (stored) this.pushUpdate(id);
   }
 
   // ── «Синергія» (docs/specs/2026-11-06-synergy.md) ─────────────────────────────────────────────
@@ -3764,7 +4169,52 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
 
   answerUi(id: string, res: RpcExtensionUIResponse) {
     if (this.registry.listSessions().find((x) => x.id === id)?.native) throw nativeUnsupported();
-    this.map.get(id)?.rpc.answerUi(res);
+    const l = this.map.get(id);
+    if (!l) return;
+    if ("decisions" in res) return this.answerQuestionnaire(l, res.id, res.decisions);
+    l.rpc.answerUi(res);
+  }
+
+  // «Анкета рішень» (docs/specs/2026-12-02-decision-questionnaire.md): the form's answers become
+  // the `ask_decisions` call's result; the tool's end frame then clears the pending request.
+  private answerQuestionnaire(l: Live, requestId: string, decisions: DecisionAnswer[]) {
+    const q = l.questionnaire;
+    if (!q || q.callId !== requestId) throw new CodedError("questionnaire_closed", "Ця анкета вже закрита: агент більше на неї не чекає.");
+    if (!decisionAnswersValid(q.questions, decisions))
+      throw new CodedError("questionnaire_invalid", "Анкета заповнена не до кінця: у кожному питанні оберіть варіант або напишіть свій.");
+    l.questionnaire = undefined;
+    l.rpc.hostToolResult(q.callId, [{ type: "text", text: decisionResultText(q.questions, decisions) }], {
+      details: { answers: q.questions.map((question, i) => ({ id: question.id, ...decisions[i], recommended: decisions[i]!.option === question.recommended })) },
+    });
+  }
+
+  // omp's host tool frames: `ask_decisions` is the only host tool Kermanych registers. A call it
+  // cannot show is answered at once with the reason, so the agent fixes it instead of waiting.
+  private onHostToolFrame(id: string, l: Live, e: RpcEvent) {
+    if (e.type === "host_tool_cancel") {
+      // The turn was aborted: the tool's end frame (or agent_end) clears the request.
+      if ("targetId" in e && l.questionnaire?.callId === e.targetId) l.questionnaire = undefined;
+      return;
+    }
+    const call = e as Extract<RpcEvent, { type: "host_tool_call" }>;
+    if (call.toolName !== ASK_DECISIONS_TOOL) {
+      l.rpc.hostToolResult(call.id, [{ type: "text", text: `Kermanych has no host tool «${call.toolName}».` }], { isError: true });
+      return;
+    }
+    const read = readDecisionQuestions(call.arguments);
+    if ("error" in read) {
+      l.rpc.hostToolResult(call.id, [{ type: "text", text: `The form was not shown to the operator: ${read.error} Fix the call and ask again.` }], { isError: true });
+      return;
+    }
+    const q = { callId: call.id, toolCallId: call.toolCallId, questions: read.questions, started: l.toolStarted.has(call.toolCallId) };
+    l.questionnaire = q;
+    if (q.started) this.showQuestionnaire(id, q);
+  }
+
+  // The form enters the status reducer as an interactive UI request, so the session waits on the
+  // operator (`waiting_input` + `pendingUiRequest`) the way every other surface already reads.
+  private showQuestionnaire(id: string, q: NonNullable<Live["questionnaire"]>) {
+    this.onRpcEvent(id, { type: "extension_ui_request", id: q.callId, method: QUESTIONNAIRE_METHOD, questions: q.questions });
   }
   async stopSession(id: string) {
     // The operator's stop ends a «Посіпака» run; the result is written while the turn still runs.
@@ -3848,6 +4298,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     if (s?.ompSessionFile && !(s.native && s.kind === "agent")) await removeOmpSessionFiles(s.ompSessionFile);
     // A native session's MCP config holds its bearer, which dies with the session.
     if (s?.native) await removeMcpConfig(id);
+    // A setup in flight stops before its tree goes, and its log goes with the row.
+    await this.setup?.forget(id);
     // Only an agent has git to undo: any other kind owns no branch/worktree (its cwd is the parent's).
     if (s?.kind === "agent") {
       const g = this.registry.listProjects().find((x) => x.id === s.projectId);
@@ -3862,6 +4314,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
         }
         if (s.branch) await this.worktree.removeBranch(g.localRepoPath, s.branch);
       }
+      // A cross-repo session's linked worktrees and branch go too (docs/specs/2026-12-02-cross-repo-cards.md).
+      await this.removeLinkedGit(s.extraRepos ?? [], s.branch);
     }
     // The session's browser view and its bearer go with it (no-ops when it never had either).
     browserHost()?.close(id);
@@ -3927,6 +4381,29 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     return { dir, target, from: (await this.worktree.forkPoint(dir, target)) || target };
   }
 
+  // branchBase for each linked repository of a cross-repo session whose worktree is on disk
+  // (docs/specs/2026-12-02-cross-repo-cards.md, decision 9): its own base, else the branch its
+  // checkout is on.
+  private async linkedBases(s: Session): Promise<{ repo: SessionRepo; project: Project; dir: string; target: string; from: string }[]> {
+    const out: { repo: SessionRepo; project: Project; dir: string; target: string; from: string }[] = [];
+    for (const { repo, project } of this.linkedRepos(s).repos) {
+      if (!repo.worktreePath) continue;
+      const dir = repo.worktreePath;
+      const target = repo.baseBranch || (await this.worktree.currentBranch(project.localRepoPath));
+      out.push({ repo, project, dir, target, from: (await this.worktree.forkPoint(dir, target)) || target });
+    }
+    return out;
+  }
+
+  // The worktree of one repository of a session: its own (`repo` absent) or a linked one's
+  // (decision 9), with the same base and fork point «Зміни» lists it from.
+  private async repoBase(s: Session, g: Project, repo: string | undefined): Promise<{ dir: string; from: string }> {
+    if (!repo || repo === s.projectId) return this.branchBase(s, g);
+    const r = (await this.linkedBases(s)).find((x) => x.repo.projectId === repo);
+    if (!r) throw new Error("the session has no worktree in that repository");
+    return r;
+  }
+
   // The PR agent's size rule (core prSizeBlock), "\n\n"-prefixed, or "" when the branch is small,
   // has no base to measure from, or cannot be listed — the warning is advice, never a gate.
   private async prSizeRule(s: Session, g: Project): Promise<string> {
@@ -3961,7 +4438,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // commits the branch carries and how many of origin's base it still lacks, whether the
   // worktree has uncommitted work that would be auto-committed before it is retired, and the
   // documentation gate over the same file list.
-  async finishInfo(id: string): Promise<{ branch: string; target: string; ahead: number; behind: number; dirty: boolean; conflicts: string[]; files: ChangedFile[]; docsGate: DocsGate }> {
+  // A cross-repo session's linked repositories come in `repos`, each with the same figures
+  // (docs/specs/2026-12-02-cross-repo-cards.md, decision 9); the gate covers the session's own.
+  async finishInfo(id: string): Promise<{ branch: string; target: string; ahead: number; behind: number; dirty: boolean; conflicts: string[]; files: ChangedFile[]; docsGate: DocsGate; repos?: RepoChanges[] }> {
     const s = this.registry.listSessions().find((x) => x.id === id);
     if (!s) throw new Error("session not found");
     const g = this.boundProject(s.projectId);
@@ -3975,8 +4454,22 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     const conflicts = await this.worktree.unmergedFiles(dir);
     const files = await this.worktree.changedFiles(dir, from);
     const docsGate = await this.evaluateDocsGate(g, dir, files);
-    if (!conflicts.length) this.clearConflict(s);
-    return { branch: s.branch, target, ahead, behind, dirty, conflicts, files, docsGate };
+    const repos: RepoChanges[] = [];
+    for (const r of await this.linkedBases(s))
+      repos.push({
+        projectId: r.project.id,
+        name: r.project.name,
+        path: r.dir,
+        branch: s.branch,
+        target: r.target,
+        ahead: r.target ? await this.worktree.aheadCount(r.project.localRepoPath, r.target, s.branch) : 0,
+        behind: r.target ? await this.worktree.behindCount(r.dir, r.target) : 0,
+        dirty: await this.worktree.hasUncommitted(r.dir),
+        conflicts: await this.worktree.unmergedFiles(r.dir),
+        files: await this.worktree.changedFiles(r.dir, r.from),
+      });
+    if (!conflicts.length && repos.every((r) => !r.conflicts.length)) this.clearConflict(s);
+    return { branch: s.branch, target, ahead, behind, dirty, conflicts, files, docsGate, ...(repos.length ? { repos } : {}) };
   }
 
   // Queue this session's «Документація» / «Сесія» reports for its cloud card
@@ -4098,6 +4591,82 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     return { sent: true };
   }
 
+  // GET /sessions/:id/worktree-setup (docs/specs/2026-12-02-worktree-setup.md, decision 13).
+  async worktreeSetupInfo(id: string): Promise<WorktreeSetupInfo> {
+    if (!this.setup) throw new Error("worktree setup is not available");
+    return this.setup.info(id);
+  }
+
+  // GET /sessions/:id/worktree-setup/logs?since= (decision 4).
+  async worktreeSetupLogs(id: string, since: number): Promise<WorktreeSetupLogs> {
+    if (!this.setup) throw new Error("worktree setup is not available");
+    if (!this.registry.listSessions().some((x) => x.id === id)) throw new Error("session not found");
+    return this.setup.logLines(id, since);
+  }
+
+  // «Запустити ще раз» / «Запустити» (decision 5): only while the agent is not in a turn — a run
+  // rewrites `node_modules` under the turn's commands. A message sent meanwhile waits for it.
+  async rerunWorktreeSetup(id: string): Promise<{ ok: true }> {
+    if (!this.setup) throw new Error("worktree setup is not available");
+    const s = this.registry.listSessions().find((x) => x.id === id);
+    if (!s) throw new Error("session not found");
+    if (s.kind !== "agent" || !s.worktree || !s.worktreePath) throw new Error("only an agent session with a worktree has a worktree setup");
+    const status = this.merge(s).status;
+    if (status === "thinking" || status === "tool")
+      throw new CodedError("worktree_setup_turn_running", "Агент зараз працює — запустіть підготовку worktree, коли хід завершиться.");
+    await this.setup.start(id);
+    this.pushUpdate(id);
+    return { ok: true };
+  }
+
+  // «Налаштувати» (decision 12): like «Доручити агенту», for `.kermanych/worktree.json`, with the
+  // `worktree-config` skill inlined and the file's current validation error, if any.
+  async configureWorktreeSetup(id: string): Promise<{ sent: true }> {
+    const s = this.registry.listSessions().find((x) => x.id === id);
+    if (!s) throw new Error("session not found");
+    if (s.kind !== "agent" || !s.worktreePath) throw new Error("only an agent session with a worktree has a worktree setup");
+    const { status } = await readWorktreeConfig(s.worktreePath);
+    let block = "";
+    try {
+      block = (await this.skills.assignedForNames(this.aiScope(s.projectId), [WORKTREE_CONFIG_SKILL], s.worktreePath)).block;
+    } catch (err) {
+      console.warn(`[supervisor] no worktree-config skill for ${id}: ${(err as Error).message}`);
+    }
+    await this.sendAsKermanych(id, worktreeConfigPrompt(status.kind === "invalid" ? status.error : undefined) + block, "prompt");
+    return { sent: true };
+  }
+
+  // Decision 6: a failed run's notice in the session's open log, once. A native transcript is the
+  // harness's own and takes none — the stage says it there.
+  private async showSetupFailure(id: string): Promise<void> {
+    if (!this.setup || !this.map.has(id)) return;
+    const before = this.registry.listSessions().find((x) => x.id === id);
+    if (!before || before.native || before.worktreeSetup?.state !== "failed" || before.worktreeSetup.noticeShown) return;
+    const tail = await this.setup.tail(id, SETUP_TAIL_FOR_NOTICE);
+    // Read again after the await: a rerun may have started meanwhile.
+    const run = this.registry.listSessions().find((x) => x.id === id)?.worktreeSetup;
+    if (run?.state !== "failed" || run.noticeShown || !this.map.has(id)) return;
+    this.registry.setWorktreeSetup(id, { ...run, noticeShown: true });
+    const reason = setupFailureReason(run);
+    const text = tail.length ? `Підготовка worktree впала: ${reason}\n${tail.join("\n")}` : `Підготовка worktree впала: ${reason}`;
+    this.appendEntry(id, this.noticeEntry({ text, code: "worktree_setup_failed", params: { reason, tail: tail.join("\n") } }, "warn"));
+  }
+
+  // Decision 6: the paragraph the model's next prompt opens with, once per failed run; "" when
+  // there is nothing to tell. Shows the notice first when the log has not had it.
+  private async setupFailureParagraph(id: string): Promise<string> {
+    if (!this.setup) return "";
+    const before = this.registry.listSessions().find((x) => x.id === id)?.worktreeSetup;
+    if (before?.state !== "failed" || before.modelTold) return "";
+    await this.showSetupFailure(id);
+    const tail = await this.setup.tail(id, SETUP_TAIL_FOR_MODEL);
+    // Read again after the awaits: the notice marked the row, and a rerun may have started.
+    const run = this.registry.listSessions().find((x) => x.id === id)?.worktreeSetup;
+    if (run?.state !== "failed" || run.modelTold) return "";
+    this.registry.setWorktreeSetup(id, { ...run, modelTold: true });
+    return setupFailurePrompt(run, tail);
+  }
+
   // «Написати запит на API» / «Написати хендоф» (Документація tab): one Kermanych prompt for
   // that one document, mid-task, with its resolved skill inlined like completeDocs. Not gated
   // on the project's rules — the operator asked for it by name.
@@ -4132,12 +4701,13 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
 
   // The Зміни tab opens one of the files `finishInfo` listed. Same worktree and same fork
   // point, so the summary and the diff can never disagree about what the session changed.
-  async fileDiff(id: string, path: string): Promise<SplitDiff> {
+  // `repo`: a linked repository's project id (docs/specs/2026-12-02-cross-repo-cards.md).
+  async fileDiff(id: string, path: string, repo?: string): Promise<SplitDiff> {
     const s = this.registry.listSessions().find((x) => x.id === id);
     if (!s) throw new Error("session not found");
     const g = this.boundProject(s.projectId);
     if (s.worktree && !s.worktreePath) throw new Error("session has no worktree — reopen it to continue");
-    const { dir, from } = await this.branchBase(s, g);
+    const { dir, from } = await this.repoBase(s, g, repo);
     return this.worktree.fileDiff(dir, from, path);
   }
 
@@ -4161,13 +4731,16 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     return this.worktree.readFileContent(dir, path);
   }
 
-  // Same resolution as sessionFile; the bytes back the viewer's preview mode (PDF).
-  async sessionRaw(id: string, path: string): Promise<{ bytes: Buffer; contentType: string } | null> {
+  // Same resolution as sessionFile; the bytes back the viewer's preview mode (PDF). `repo`: a
+  // linked repository's file, as fileDiff.
+  async sessionRaw(id: string, path: string, repo?: string): Promise<{ bytes: Buffer; contentType: string } | null> {
     const s = this.registry.listSessions().find((x) => x.id === id);
     if (!s) throw new Error("session not found");
     const g = this.boundProject(s.projectId);
     if (s.worktree && !s.worktreePath) throw new Error("session has no worktree — reopen it to continue");
-    const dir = s.worktreePath || g.localRepoPath;
+    const linked = repo && repo !== s.projectId ? this.linkedRepos(s).repos.find((r) => r.repo.projectId === repo)?.repo.worktreePath : undefined;
+    if (repo && repo !== s.projectId && !linked) throw new Error("the session has no worktree in that repository");
+    const dir = linked || s.worktreePath || g.localRepoPath;
     return this.worktree.readFileBytes(dir, path);
   }
 
@@ -4210,12 +4783,16 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       if (cur !== s.branch)
         throw new Error(`project is not on ${s.branch} (on ${cur || "detached HEAD"}) - switch to it first`);
     }
+    // A cross-repo session's linked worktrees retire with it (docs/specs/2026-12-02-cross-repo-cards.md,
+    // decision 12): the same checks and the same safety commit in each.
+    const linked = this.linkedRepos(s).repos.filter((r) => r.repo.worktreePath);
+    const dirs = [dir, ...linked.map((r) => r.repo.worktreePath)];
     // A tree mid-merge (the agent folded the base in and hit conflicts) has no committable
     // state: retiring it would strand the half-done resolution. Resolve first, then finish.
-    if ((await this.worktree.unmergedFiles(dir)).length)
-      throw new Error("unresolved merge conflicts - resolve them before finishing");
-    if (await this.worktree.hasUncommitted(dir))
-      await this.worktree.commitAll(dir, `session work: ${s.name}\n\nCo-Authored-By: ${KERMANYCH_COAUTHOR}`);
+    for (const d of dirs)
+      if ((await this.worktree.unmergedFiles(d)).length) throw new Error("unresolved merge conflicts - resolve them before finishing");
+    for (const d of dirs)
+      if (await this.worktree.hasUncommitted(d)) await this.worktree.commitAll(d, `session work: ${s.name}\n\nCo-Authored-By: ${KERMANYCH_COAUTHOR}`);
 
     // The card's reports take their last listing NOW: below, the worktree is removed (or the
     // in-place checkout handed back to its base) and the Live with its transcript dropped. A
@@ -4233,14 +4810,17 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // A finished session waits for nothing: its parked calls and pending message go.
     this.unpark(id);
     // Before the worktree goes: the preview runs in it (decision 7). The device's clone goes
-    // with it (mobile decision 4).
+    // with it (mobile decision 4). So does a worktree setup still running there.
     await this.preview?.retire(id);
+    await this.setup?.stop(id);
     if (s.native) await this.native?.stop(id);
     const l = this.map.get(id);
     if (l) { l.live.status = "stopped"; this.stopPoll(l); await l.rpc.stop(); this.map.delete(id); this.toolDetails.dropSession(id); this.skillLabels.delete(id); }
+    for (const { repo, project } of linked) await this.worktree.removeWorktree(project.localRepoPath, repo.worktreePath);
+    const extraRepos = s.extraRepos?.map((r) => ({ ...r, worktreePath: "" }));
     if (s.worktree) {
       await this.worktree.removeWorktree(g.localRepoPath, s.worktreePath);
-      this.registry.updateSession(id, { status: "merged", worktreePath: "" });
+      this.registry.updateSession(id, { status: "merged", worktreePath: "", ...(extraRepos ? { extraRepos } : {}) });
     } else {
       await this.worktree.checkout(g.localRepoPath, base);
       this.registry.updateSession(id, { status: "merged" });
@@ -4258,6 +4838,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // replaced) the latest merged PR of the session's branch on its base, opened no earlier than
   // the session (decision 4). GitHub failures become states, never exceptions: the UI only
   // shows them. The token is the bound repo's `GIT_TOKEN` (decision 5) and leaves no trace.
+  // A cross-repo session (docs/specs/2026-12-02-cross-repo-cards.md, decision 10) is checked in
+  // every repository that needs a PR — one with a stored URL, or whose branch carries work past
+  // its base — and is `merged` only when all of them are; `pulls` says which are not yet.
   async prCheck(id: string): Promise<PrCheck> {
     const row = this.registry.listSessions().find((x) => x.id === id);
     if (!row) throw new Error("session not found");
@@ -4268,12 +4851,51 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       (s.worktree && !s.worktreePath) || !g?.localRepoPath
     )
       return { state: "unsupported" };
-    const dir = s.worktreePath || g.localRepoPath;
-    const src = await this.githubPrSource(s, g.localRepoPath);
+    const repos = this.prRepos(s);
+    if (repos.length === 1) return this.repoPrCheck(s, repos[0]!);
+    const pulls: RepoPull[] = [];
+    const leftover = { dirty: false, unpushed: false };
+    let own: PrCheck | undefined;
+    for (const r of repos) {
+      const c = await this.repoPrCheck(s, r);
+      if (!r.linked) own = c;
+      if ((c.state === "not_found" || c.state === "unsupported") && !r.prUrl && !(await this.hasBranchWork(r, s.branch))) continue;
+      pulls.push({ projectId: r.projectId, state: c.state, ...(c.url ? { url: c.url } : {}), ...(c.number ? { number: c.number } : {}) });
+      leftover.dirty ||= c.leftover?.dirty === true;
+      leftover.unpushed ||= c.leftover?.unpushed === true;
+    }
+    const state = crossRepoPrState(pulls);
+    return { state, ...(own?.url ? { url: own.url } : {}), ...(own?.number ? { number: own.number } : {}), ...(state === "merged" ? { leftover } : {}), pulls };
+  }
+
+  // The repositories a session's pull requests live in: its own, then each linked one whose
+  // worktree is on disk (docs/specs/2026-12-02-cross-repo-cards.md). Shared with «Петля після ПР».
+  prRepos(s: Session): SessionPrRepo[] {
+    const g = this.registry.listProjects().find((p) => p.id === s.projectId);
+    if (!g?.localRepoPath) return [];
+    return [
+      { projectId: g.id, name: g.name, repoPath: g.localRepoPath, dir: s.worktreePath || g.localRepoPath, base: s.baseBranch || g.defaultBranch || "", ...(s.prUrl ? { prUrl: s.prUrl } : {}), linked: false },
+      ...this.linkedRepos(s)
+        .repos.filter((r) => r.repo.worktreePath)
+        .map(({ repo, project }) => ({
+          projectId: project.id,
+          name: project.name,
+          repoPath: project.localRepoPath,
+          dir: repo.worktreePath,
+          base: repo.baseBranch || project.defaultBranch || "",
+          ...(repo.prUrl ? { prUrl: repo.prUrl } : {}),
+          linked: true,
+        })),
+    ];
+  }
+
+  // One repository's merged-PR check (the single-repo answer, decision 4 above).
+  private async repoPrCheck(s: Session, r: SessionPrRepo): Promise<PrCheck> {
+    const src = await this.githubPrSource(r.prUrl, r.repoPath);
     const gh = new GithubClient(src.token);
     const stored = src.stored;
     const report = (p: GithubPull, state: PrCheckState): PrCheck => ({ state, url: p.html_url, number: p.number });
-    const merged = async (p: GithubPull): Promise<PrCheck> => ({ ...report(p, "merged"), leftover: await this.prLeftover(dir, s.branch, p.head.sha) });
+    const merged = async (p: GithubPull): Promise<PrCheck> => ({ ...report(p, "merged"), leftover: await this.prLeftover(r.dir, s.branch, p.head.sha) });
     try {
       let storedPull: GithubPull | undefined;
       if (stored) {
@@ -4290,32 +4912,43 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
         if (storedPull) return report(storedPull, storedPull.state);
         throw err;
       }
-      const ours = this.sessionPulls(s, g, closed).sort(
+      const ours = this.sessionPulls(s, r.base, closed).sort(
         (a, b) => Date.parse(b.merged_at ?? b.created_at) - Date.parse(a.merged_at ?? a.created_at),
       );
       const replacement = ours.find((p) => p.merged_at);
       if (replacement) return await merged(replacement);
       if (storedPull) return report(storedPull, storedPull.state);
+      // No closed PR: an open one (the listing above holds closed ones only) is the stored URL's,
+      // or — a cross-repo repository whose URL was never matched — found by its branch.
+      if (!ours[0] && r.linked) {
+        const open = this.sessionPulls(s, r.base, await gh.pullsByHead(remote.owner, remote.repo, `${remote.owner}:${s.branch}`, "open"));
+        if (open[0]) return report(open[0], "open");
+      }
       return ours[0] ? report(ours[0], "closed") : { state: "not_found" };
     } catch (err) {
       return { state: githubFailure(err) };
     }
   }
 
-  // The GitHub side of a session's pull request, shared by the merged-PR check and «Петля після
+  // Whether a repository's branch carries anything its base lacks: commits, or uncommitted work.
+  private async hasBranchWork(r: SessionPrRepo, branch: string): Promise<boolean> {
+    if (r.base && (await this.worktree.aheadCount(r.repoPath, r.base, branch)) > 0) return true;
+    return this.worktree.hasUncommitted(r.dir);
+  }
+
+  // The GitHub side of a pull request, shared by the merged-PR check and «Петля після
   // ПР» (docs/specs/2026-11-23-pr-feedback-loop.md, decision 11): the bound repo's `GIT_TOKEN`
   // ("" without one), the stored GitHub PR URL, and the owner/repo a branch lookup reads — from
   // `origin`, read only when asked, else from the stored URL when the remote is not a GitHub one.
-  async githubPrSource(s: Session, repoPath: string): Promise<GithubPrSource> {
+  async githubPrSource(prUrl: string | undefined, repoPath: string): Promise<GithubPrSource> {
     const token = await this.gitToken(repoPath);
-    const stored = s.prUrl ? parseGithubPrUrl(s.prUrl) : null;
+    const stored = prUrl ? parseGithubPrUrl(prUrl) : null;
     return { token, stored, remote: async () => parseGithubRemote(await this.worktree.originUrl(repoPath)) ?? stored };
   }
 
-  // The session's own PRs of a branch listing: into its base (when one is known), opened since
-  // the session — an old PR from a reused branch name is somebody else's history.
-  sessionPulls(s: Session, g: Project, pulls: GithubPull[]): GithubPull[] {
-    const base = s.baseBranch || g.defaultBranch || "";
+  // The session's own PRs of a branch listing: into the repository's base (when one is known),
+  // opened since the session — an old PR from a reused branch name is somebody else's history.
+  sessionPulls(s: Session, base: string, pulls: GithubPull[]): GithubPull[] {
     const since = Date.parse(s.createdAt);
     return pulls.filter((p) => (!base || p.base.ref === base) && Date.parse(p.created_at) >= since);
   }
@@ -4368,18 +5001,38 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // tree from before removeWorktree cleaned up after itself, or one a stray process (a dev
     // server the agent started) wrote back into. `git worktree add` refuses an existing path.
     await this.worktree.removeWorktree(g.localRepoPath, wtDir);
+    // A cross-repo session's linked worktrees come back the same way, on the same branch
+    // (docs/specs/2026-12-02-cross-repo-cards.md, decision 12); a project unbound since stays out.
+    const made: { repo: SessionRepo; repoPath: string; created: boolean }[] = [];
     try {
       if (kept) await this.worktree.attachWorktree(g.localRepoPath, wtDir, branch);
       else await this.worktree.addWorktree(g.localRepoPath, wtDir, branch, baseBranch ? (await this.worktree.forkStart(g.localRepoPath, baseBranch)).ref : undefined);
       await copyCarryFiles(g.localRepoPath, wtDir, g.carryFiles ?? [".env"]);
+      for (const { repo, project } of this.linkedRepos(s).repos) {
+        const dir = worktreeDir(project.localRepoPath, branch);
+        await this.worktree.removeWorktree(project.localRepoPath, dir);
+        const has = await this.worktree.refExists(project.localRepoPath, `refs/heads/${branch}`);
+        if (has) await this.worktree.attachWorktree(project.localRepoPath, dir, branch);
+        else await this.worktree.addWorktree(project.localRepoPath, dir, branch, repo.baseBranch ? (await this.worktree.forkStart(project.localRepoPath, repo.baseBranch)).ref : undefined);
+        made.push({ repo: { ...repo, worktreePath: dir }, repoPath: project.localRepoPath, created: !has });
+        await copyCarryFiles(project.localRepoPath, dir, project.carryFiles ?? [".env"]);
+      }
     } catch (err) {
       await this.worktree.removeWorktree(g.localRepoPath, wtDir).catch(() => {});
       if (!kept) await this.worktree.removeBranch(g.localRepoPath, branch).catch(() => {});
+      for (const m of made) {
+        await this.worktree.removeWorktree(m.repoPath, m.repo.worktreePath).catch(() => {});
+        if (m.created) await this.worktree.removeBranch(m.repoPath, branch).catch(() => {});
+      }
       throw err;
     }
-    const next = this.registry.updateSession(id, { status: "done", branch, baseBranch, worktreePath: wtDir });
+    const extraRepos = s.extraRepos?.map((r) => made.find((m) => m.repo.projectId === r.projectId)?.repo ?? r);
+    const next = this.registry.updateSession(id, { status: "done", branch, baseBranch, worktreePath: wtDir, ...(extraRepos ? { extraRepos } : {}) });
+    // The new tree is prepared like a launch's (docs/specs/2026-12-02-worktree-setup.md): the next
+    // message waits for the run.
+    await this.setup?.start(id);
     this.pushUpdate(id);
-    return this.merge(next);
+    return this.merge(this.registry.listSessions().find((x) => x.id === id) ?? next);
   }
 
   // Open the session's worktree in the user's editor ($KERMANYCH_EDITOR or `code`).
@@ -4579,6 +5232,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     this.unpark(id);
     await this.queueTaskReport(id, this.map.get(id)?.transcript);
     await this.preview?.retire(id).catch(() => {});
+    await this.setup?.stop(id);
     const l = this.map.get(id);
     if (l) {
       l.live.status = "stopped";
@@ -4991,7 +5645,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // Forks (discussion/review) never get the session browser; agents, chats and a «Тестувальник»
     // run (docs/specs/2026-11-04-qa-tester-agent.md, decision 8) do.
     const browserMcp = (s.kind === "discussion" || s.kind === "review") && s.tester !== true ? undefined : this.browser?.bindingFor(id);
-    const rpc = createRuntime({ cwd: dir, ...launchToolsFor(s), ...(await this.spawnOpts(id, dir, configPath)), ...(extensionPath ? { extensionPath } : {}), ...(browserMcp ? { mcp: browserMcp } : {}), ...this.systemAppendOpts(s.projectId, s.kind, synergy) });
+    // A cross-repo session (or a fork of one) wakes with its linked worktrees and roles again.
+    const cross = this.crossRepoSpawn(s);
+    const rpc = createRuntime({ cwd: dir, addDirs: cross.addDirs, ...launchToolsFor(s), ...(await this.spawnOpts(id, dir, configPath)), ...(extensionPath ? { extensionPath } : {}), ...(browserMcp ? { mcp: browserMcp } : {}), ...this.systemAppendOpts(s.projectId, s.kind, synergy, cross.block) });
     const live = this.wireLive(id, rpc, s.status);
     try {
       await this.startChild(id, rpc);

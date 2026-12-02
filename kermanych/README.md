@@ -45,7 +45,9 @@ worktrees, the RPC bridge — is shared.
   the session-browser partitions of deleted projects; and the services agents started through
   omp's daemon (the `bash` tool's named services, `omp ps --all`) are stopped when they were
   started in a worktree Kermanych made that is no longer on disk.
-- **A removed worktree** (finishing, deleting or retiring a session, and every sweep above) takes
+- **A removed worktree** (finishing, deleting or retiring a session, and every sweep above) first
+  runs the tree's own `teardown`, if its `.kermanych/worktree.json` has one (see
+  [Worktree setup](#worktree-setup-підготовка-worktree)), and takes
   with it the services its agents started through omp's daemon: each running `proc` unit filed
   under that tree is stopped with `omp ps stop <id>` before the tree is deleted. These services
   outlive the agent by design and are in no agent's process group, so nothing else would stop
@@ -469,8 +471,9 @@ board to click.
 **«Глибокий аналіз» starts a task with a conversation instead of code.** «Нова задача» in
 «Агенти» is a split button: its main half opens the launcher exactly as before, and ▾ lists
 «Нова задача» and «Глибокий аналіз». A deep-analysis task runs the same agent, but its opening
-prompt makes it study the code first, then interview you one question at a time (each with
-the options it sees and its recommended answer) until every decision is settled, write the
+prompt makes it study the code first, then interview you in waves — the independent questions
+of one step together in one «Анкета рішень» (below), each with the options it sees and its
+recommended answer, the questions that depend on them in the next wave — until every decision is settled, write the
 task document (`docs/specs/YYYY-MM-DD-<topic>.md`, or wherever the project's documentation
 policy says), commit it, and wait for your explicit go-ahead before it writes any code. The
 choice is the launcher's «Глибокий аналіз» checkbox, and it is stored on the card
@@ -485,12 +488,50 @@ selects it, so apply it before shipping a client that knows it
 ([Applying a migration](#applying-a-migration-to-the-teams-project)). Spec:
 `docs/specs/2026-10-08-deep-analysis-task.md`.
 
+**«Анкета рішень»: an agent's questions in one form.** An agent of a «Керманич» session asks you
+to decide through its `ask_decisions` tool: 1–6 independent questions at once, each with a
+header, 2–4 options with a description, and its recommendation. The form opens at the end of
+«Лог», where the «Потрібне рішення» block appears, with every recommendation already selected
+and marked «рекомендовано», so «Надіслати» on an untouched form accepts them all. Under each
+question «Свій варіант / коментар» adds a comment to the chosen option; the last option, «Свій
+варіант», answers with that text alone. <kbd>⌘Enter</kbd> sends. The session waits as «потребує
+уваги» on «Агенти», on «Пульт» and in the voice conversation meanwhile. A message you write
+instead — in the composer, from the phone or by voice — closes the form and reaches the agent in
+its place, so you can ask what a question means; there is no «Скасувати», ■ stops the agent as
+usual. A stopped child (app quit, crash, `/minion`) takes its pending form with it and the agent
+asks again. «Посіпака», a scheduled run in flight, discussion branches and native sessions do not
+get the tool (native sessions ask through their harness's own form in the terminal). The default
+`deep-analysis` skill, the «Глибокий аналіз» prompt and the `/ask` helper tell agents to put
+independent questions into one form and to go back to one question at a time when you ask for
+it. Spec: `docs/specs/2026-12-02-decision-questionnaire.md`.
+
+**«Маркетолог» analyses how people use the product, or sets its tracking up.** It is the third
+item of the «Нова задача» ▾ menu and a checkbox in the launcher, and it is stored on the card
+(`tasks.marketer`), so any launch of the card runs it. Kermanych collects no user data itself: the
+agent reads the project's own PostHog or Google Analytics through the analytics MCP servers in the
+repository's `.mcp.json` («ШІ-команда → MCP-сервери» → «Додати сервер» → «Аналітика»). Its opening
+turn is the «Маркетолог» agent's instruction (editable in «ШІ-команда → Агенти» like every agent),
+told what the project ships and which analytics servers its MCP files define, followed by the
+default skills `product-analytics` and `analytics-setup`. With a tracking plan
+(`docs/analytics/tracking-plan.md`) and data, it analyses — aggregates only, no personal data —
+answers with a report and files each proposal as a «Знахідка»; without them it drafts the plan
+from the code, asks you about goals, audience and the tool, installs the SDK and opens a pull
+request. It does not combine with «Глибокий аналіз» or «Дозволити автовиконання» (it may ask you
+something), so «Посіпака» never takes such a card. ЦУК files and starts one too («налаштуй
+аналітику в …»), and a regular report is a «Розклад» agent task with the skill
+`product-analytics`. Marketer cards and agents carry a chart mark where deep analysis has its
+magnifier. The agent's page at project scope lists the project's analytics servers with
+«Перевірити». Migration `20261203090000_task_marketer.sql` adds the column and the mode to
+`tasks_guard()`'s list; every task read selects it, so apply it before shipping a client that
+knows it. Spec: `docs/specs/2026-12-02-marketer-agent.md`.
+
 **«Дозволити автовиконання» lets «Посіпака» take a card by itself.** The switch is in the
 launcher, in the board's create/edit form and in the findings dialog, and it is stored on the
 card (`tasks.auto_run`). Only the card's author can switch it on; anyone can switch it off; and
 when anyone but the author changes what the card asks for (title, description, project, base
-branch, branch name, model, effort, prefix, worktree, images, «Глибокий аналіз»), the database
-switches it off. It does not combine with «Глибокий аналіз», which needs a person to interview.
+branch, branch name, model, effort, prefix, worktree, images, «Глибокий аналіз», «Маркетолог»,
+linked repositories), the database switches it off. It does not combine with «Глибокий аналіз»
+or «Маркетолог», which need a person to interview.
 Such cards carry the «Посіпака» mark on «Дошка» and in «Задачі». What the minion does with them
 is described under [Cloud tasks and local sessions](#cloud-tasks-and-local-sessions) →
 «Посіпака».
@@ -1291,7 +1332,8 @@ edge to resize (the height and whether it is open are remembered).
 
 Spec: `docs/specs/2026-11-24-mobile-remote-control.md`. Your phone watches and steers the agents
 running on this computer: the list of sessions with «потребує уваги» first, the live conversation,
-a message to an agent (photos from the camera too), an answer to an agent's question, «Зупинити».
+a message to an agent (photos from the camera too), an answer to an agent's question or its whole
+«Анкета рішень», «Зупинити».
 Nothing else — no diff, PR, preview, terminal or settings — is reachable from the phone.
 
 The phone opens a web page the computer serves; there is no app to install from a store. The
@@ -1374,7 +1416,9 @@ ChatGPT app is not used. A missing binary shows `command not found` in the «Л�
   own `/model`. Model, effort, images and Хелпери are hidden in the launcher for this mode. The
   exceptions are the [session browser](#session-browser)'s tools, passed on the launch in the
   desktop app, and a «Глибокий аналіз» card's opening prompt: the TUI receives the task
-  wrapped in the deep-analysis instructions, because that is the task you chose. The
+  wrapped in the deep-analysis instructions, because that is the task you chose. A failed
+  [worktree setup](#worktree-setup-підготовка-worktree) also goes in front of the first prompt,
+  because it describes the folder the TUI starts in. The
   environment does get one thing: the variables the folder's MCP files reference, from its
   `.env` (see [MCP servers](#mcp-servers-ші-команда--mcp-сервери)).
 - **What Kermanych still tracks.** Status on the board (working, tool, waiting for you,
@@ -1446,7 +1490,9 @@ reply, see [Voice dictation](#voice-dictation-диктування) — free, lo
   has an answer.
 - **Its questions.** A «Потрібне рішення» block is read aloud with numbered options. Answer with
   a number («другий», «варіант три»), «так» / «ні», or free text for an input; an unclear answer
-  is asked again rather than guessed. The buttons keep working.
+  is asked again rather than guessed. The buttons keep working. An «Анкета рішень» is read question
+  by question with each recommendation; «надсилай» or «приймаю» sends it as it stands on screen,
+  and anything else you say goes to the agent as a message in its place.
 - **One conversation per app**, bound to the session it started in: switch pages or agents and
   it keeps talking to that session; a pill beside the settings gear shows it with 🔇 and ✕.
   Starting one elsewhere asks first. It ends on «Завершити», when the session is archived,
@@ -1495,7 +1541,9 @@ replaced the OpenAI-based `docs/specs/2026-11-03-voice-dictation.md`).
   ЦУК and «Менеджмент» words said while the assistant answers wait in the field and are sent
   after the answer, behind the same countdown. A «Потрібне рішення» block can be answered by
   voice: «другий», «варіант три», «так» / «ні» highlight the choice and send it after the same
-  countdown; for a text answer the words go into the block's own field.
+  countdown; for a text answer the words go into the block's own field. An «Анкета рішень» is
+  answered on screen: dictation writes into the composer as usual, and what it sends replaces the
+  form like a typed message.
 - **In task popups.** «Диктувати» under the description of every popup that creates or edits a
   task: «Нова задача» on «Агенти» (incl. «Глибокий аналіз»), the card editor on «Дошка»,
   «Синергія»'s «Задача →», a task from a document, a finding → task, and the Jira / Linear /
@@ -1788,6 +1836,69 @@ it and shows the screen live in the tab, in the desktop app and the web build al
   `GET /api/sessions/:id/device/screenshot`, and the `/device` socket.io namespace (`watch`,
   `unwatch`, `input`, `frame`), authenticated like `/terminal`.
 
+## Worktree setup («Підготовка worktree»)
+
+A new worktree gets the branch's files and the project's `carryFiles`, but no `node_modules`,
+generated files or built packages. A project can have Kermanych prepare each new worktree before
+the agent starts, and clean it up before it is removed (spec:
+`docs/specs/2026-12-02-worktree-setup.md`). Without the file nothing changes.
+
+- **The config is a file in the repository, `.kermanych/worktree.json`**, read from the worktree
+  itself, so it travels with the branch like `preview.json`. Kermanych's own:
+
+  ```json
+  { "setup": "cd kermanych && pnpm install" }
+  ```
+
+  - `setup` (optional) runs through `sh -c` in the worktree. It must exit 0 within
+    `timeoutMinutes` (optional, 1–60, default 10) and be idempotent: it runs again after an app
+    restart and on «Запустити ще раз».
+  - `teardown` (optional) runs before the worktree is removed, with 2 minutes. It must cope
+    with a tree that was never prepared.
+  - Both get `KERMANYCH_ROOT_PATH` (the project's main checkout), `KERMANYCH_WORKTREE_PATH`,
+    `KERMANYCH_BRANCH`, and the worktree's `.env` by the preview's rules (keys also set in
+    `.env.local` and similar files, values with `$`, and `NODE_ENV` are left out).
+- **When it runs.** Every time Kermanych creates a worktree, after `carryFiles` and before the
+  agent's first prompt: board cards, «Посіпака», «Розклад», a research promoted to an agent,
+  «Синергія», native sessions, and a reopened session (whose next message waits for it).
+  In-place sessions, «Тестувальник», discussions and reviews make no worktree and run none.
+  «Тестування»'s testing copies run no setup either: before every run the copy's preview
+  `setup` installs what it needs; their `teardown` still runs when a copy is removed.
+  The launch answers at once; the session stays «в черзі» while setup runs. Setup takes no
+  agent slot: the session keeps its place in the slot queue and starts once both the setup has
+  ended and a slot is free.
+- **Cross-repo sessions** prepare every worktree in one run, one after another: the main
+  repository's `setup`, then each linked repository's, each from its own worktree's file, in that
+  worktree, with its own checkout as `KERMANYCH_ROOT_PATH` and its own `.env` and
+  `timeoutMinutes`. A repository without `setup` is skipped. The run stops at the first failure;
+  the log heads each part `── <project> ──`, and the stage's tooltip, the notice and the agent's
+  paragraph name the repository that failed. «Налаштувати» is about the main repository.
+- **What you see.** The status line gets a «Підготовка» stage between «Задача» and «Агент»
+  (only for sessions that ran a setup): spinner with the time, ✓ with the duration, or ✗ with
+  `код N` / `тайм-аут`. A click opens its panel: the command, the duration, the exit code and the
+  live log (the last 2 000 lines, kept across restarts in `~/.kermanych/worktree-setup/`).
+  «Запустити ще раз» is in the panel and, after a failure, on the right of the line. It is
+  refused while the agent's turn runs (`thinking` / `tool`); a message sent while setup runs
+  waits for it («чекає на підготовку worktree»).
+- **A failure never stops the agent.** The log gets «Підготовка worktree впала» with the
+  output's last lines, and the agent's next prompt opens with the command, the reason and the
+  last 30 lines, asking it to fix the setup or the environment first. A native session's TUI
+  gets the same paragraph in its first prompt (the one more thing Kermanych adds there besides
+  «Глибокий аналіз»); its log takes no notice, the ✗ stage shows it. An invalid file counts as a
+  failure that names the field.
+- **Teardown** runs before every removal: «Завершити», «Закрити задачу», deleting a session,
+  a finished scheduled run, the startup cleanup, and a failed launch's rollback. A teardown that
+  fails or runs out of time is logged by the api (`[worktree] teardown of … failed`) and the
+  tree is removed anyway.
+- **«Сесія» tab.** The `WORKTREE` row says whether the worktree's file has a `setup`. Without one,
+  or with an invalid file, **Налаштувати** sends the session's agent a Kermanych prompt with the
+  default skill `worktree-config` (override it like any skill): it writes the file, tries the
+  command and commits it with its work.
+- **API.** `GET /api/sessions/:id/worktree-setup` (the file's state and the latest run),
+  `GET /api/sessions/:id/worktree-setup/logs?since=`, `POST /api/sessions/:id/worktree-setup`
+  (run again), `POST /api/sessions/:id/worktree-setup/configure`; the run rides the session
+  (`worktreeSetup`) on the socket.
+
 ## Design folders (`docs/design/`)
 
 A screen design is a **prototype built on the project's own UI kit with fixtures** plus a folder
@@ -2009,7 +2120,9 @@ developer's machine. The direction is always task → session.
    stores that path locally (it never reaches the cloud) and then runs the launch.
 4. **Run** — `POST /api/sessions/from-task` creates a git worktree under
    the project's `.worktrees/<branch>`, copies the project's `carryFiles` (`.env` by
-   default) into it, and spawns one `omp --mode rpc` child. From here on the session is an
+   default) into it, runs the worktree's `setup` when it has one (see
+   [Worktree setup](#worktree-setup-підготовка-worktree)), and spawns one `omp --mode rpc`
+   child. From here on the session is an
    ordinary local session: it appears on the Агенти board and you drive it there. The branch
    is named `<prefix>/<slug>`: the prefix is the card's (`feature` by default), picked in the
    launcher from the ▾ chip at the start of the «Гілка» field. The slug is the
@@ -2112,7 +2225,8 @@ developer's machine. The direction is always task → session.
    `docs/specs/2026-11-23-pr-feedback-loop.md`.)
 
    **Status line.** Under the session's tabs in «Агенти», on every tab, the task's stages run
-   left to right like a GitLab pipeline: `Задача → Агент → ПР → CI → Ревʼю → Злиття`. Each
+   left to right like a GitLab pipeline: `Задача → Агент → ПР → CI → Ревʼю → Злиття`, with
+   «Підготовка» between «Задача» and «Агент» when the worktree ran a setup. Each
    stage is done ✓, running (a spinner), waiting ●, failed ✗ or not reached ○, and shows only
    its name; its short note (`bash: pnpm test · тиша 12 с`, `#41`, `1 з 4 впала`,
    `2 коментарі`) is in the stage's tooltip. On the right sits the
@@ -2184,6 +2298,50 @@ phases, interactive prompts and the provider-plan spend under the account name (
 `omp usage` on this machine, never mirrored) are local-only by design — the board shows
 THAT a task waits for input, and only the person running it can answer, on their own
 machine.
+
+### Cross-repo cards («Пов'язані репозиторії»)
+
+A feature that touches both a front end and a back end is one card, one session and one branch,
+even when the two live in separate repositories (separate projects).
+
+- **Link the projects.** Settings → project → «Git Налаштування» → «Пов'язані проєкти» lists
+  the other projects of the same workspace; tick the ones this project works with and save. The
+  link is stored in the cloud (`projects.linked_project_ids`) and is symmetric: linking FE to BE
+  also links BE to FE, for every member of the workspace.
+- **Pick them on the card.** The launcher shows «Пов'язані репозиторії» for a project that has
+  links; ticked ones are stored on the card (`tasks.linked_project_ids`), so a teammate's ▶ and
+  «Посіпака» launch the same set. A linked project not bound on this machine cannot be ticked.
+  A cross-repo card always runs in a worktree and only in «Керманич» (native harnesses are
+  refused). The launch refuses a project that is no longer linked or not bound here before it
+  touches git.
+- **Run.** The launch makes a worktree on the same branch in each linked repository, forked
+  from that repository's own base (its project's default branch, else the branch its checkout is
+  on), copies that project's `carryFiles` into it, and starts omp with `--add-dir <worktree>` for
+  each. The opening prompt and the agent's system prompt name every repository: its path, whether
+  it is the working directory or a linked one, its role from the project's platform (web front
+  end, back end, mobile app) and the base its PR targets. Discussions, reviews and tester runs of
+  the session get the same directories.
+- **«Зміни» and finishing.** «Зміни» and the finish sheet show one section per repository: branch,
+  base, commits, uncommitted work, conflicts and files; a file's diff opens from its own worktree.
+  A conflict in any repository holds the session at `conflict`, and «Вирішити автоматично» names
+  the files of all of them. «Завершити» commits loose work and removes every worktree, keeping
+  the branch in each; reopening brings them all back; deleting the session removes them and their
+  branches.
+- **Pull requests.** «Створити ПР» asks the agent for one PR per repository that has changes,
+  each base-synced and pushed with that repository's own `GIT_TOKEN`, then a
+  `## Related pull requests` section in each PR linking the others. The PR URLs the agent prints
+  are matched to repositories by `origin`. After the turn, every repository's pushed branch is
+  checked against its base. «Петля після ПР» watches every PR of the session separately: the
+  status line lists each linked repository's PR with its CI, review and its own «Продовжити
+  петлю» / «Передати агенту»; a round for a linked PR tells the agent which worktree to work in.
+- **Done only when all are merged.** The merged-PR check asks GitHub about every repository
+  that needs a PR (one whose URL was captured, or whose branch carries work past its base).
+  «Сесія» lists each PR with its state, so a partly merged card shows which are still open;
+  «PR змерджено» / «Закрити задачу» appears only once all of them are merged, and only then does
+  the card move to «Завершені».
+
+The documentation gate, «Файли» and the live preview work with the card's own repository.
+(Spec: `docs/specs/2026-12-02-cross-repo-cards.md`.)
 
 ### Agent findings («Знахідки»)
 
@@ -2473,7 +2631,8 @@ what Kermanych appends that no override changes, and how it ends.
   launch gets — the project's own row, else the workspace's, else the default (the source is
   named) — and links to the workspace scope. «Посіпака»'s page also has its machine block
   (activation, cap, pause); «Тестувальник»'s page has this machine's test accounts, sign-in page
-  and notes for the project.
+  and notes for the project; «Маркетолог»'s page lists the project's analytics MCP servers
+  (PostHog, Google Analytics) with «Перевірити», or links to «MCP-сервери» when there are none.
 - **User scope:** no agent layer.
 
 ### Skills («ШІ-команда → Навички»)
@@ -2608,12 +2767,16 @@ checkout, because that is where every session's harness starts.
 - **The catalog.** «Додати сервер» opens a catalog of popular servers (spec:
   `docs/specs/2026-11-16-mcp-catalog.md`), by group: browser and tests (Playwright, Chrome
   DevTools), code and issues (GitHub, Linear, Atlassian, Sentry), docs (Context7, Notion), design
-  (Figma), backend (Supabase, Neon, Vercel, Stripe) and web search (Brave Search, Firecrawl), with
+  (Figma), backend (Supabase, Neon, Vercel, Stripe), analytics (PostHog; Google Analytics through
+  Stape's hosted server or Google's own local one) and web search (Brave Search, Firecrawl), with
   a search and «Власний сервер» for anything else. A card says how the service signs in: no key,
   a key (the form asks for it, links to where it is issued, and stores it in `.env`), or OAuth
   (sign in inside the agent after saving). A pick fills the form, which you review and save as
   usual; a name already in `.mcp.json` shows as «вже додано». Supabase is added read-only
-  (`?read_only=true`). Local (`npx`) entries name an exact package version, never `@latest`, so a
+  (`?read_only=true`); PostHog read-only and without persons or session recordings
+  (`?readonly=true&features=…`); Google's GA4 server needs `uv` (`brew install uv`), a Google Cloud
+  project with the Analytics Admin and Data APIs, and in `.env` the path to a credentials JSON and
+  the project id. Local (`npx`, `uvx`) entries name an exact package version, never `@latest`, so a
   new release reaches agents only through a reviewed bump. The entries live in
   `apps/ui/src/lib/mcp-catalog.ts`, and a test holds each of them to saving cleanly, reaching
   codex and, for a local one, being pinned.
