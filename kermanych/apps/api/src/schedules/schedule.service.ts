@@ -502,10 +502,14 @@ export class ScheduleService implements OnModuleInit, OnModuleDestroy {
       const projectId = this.registry.listSessions().find((s) => s.id === e.sessionId)?.projectId ?? t.projectId;
       const extra = { sessionId: e.sessionId, ...(projectId ? { projectId } : {}) };
       if (e.outcome === "done") {
+        // The whole answer but its notes is the slip's body, as a run without a project keeps
+        // (docs/specs/2026-12-02-board-window-and-slip-task-context.md, decision 8): «Створити
+        // задачу» seeds the task from it; the first line stays the summary.
         const { answer, notes } = splitRunNotes(e.answer ?? "");
-        const summary = firstLine(answer);
+        const body = answer.trim();
+        const summary = firstLine(body);
         if (this.finish(run, { status: "done", summary, sessionId: e.sessionId, ...(notes ? { notes } : {}) }))
-          this.slip(t, { ...run, status: "done" }, { text: summary || `«${t.name}» виконано`, late, ...extra });
+          this.slip(t, { ...run, status: "done" }, { text: summary || `«${t.name}» виконано`, late, ...(body ? { body } : {}), ...extra });
       } else {
         const reason: ScheduleRunReason = e.outcome === "timeout" ? "timeout" : "run_failed";
         if (this.finish(run, { status: "failed", reason, sessionId: e.sessionId, ...(e.detail ? { detail: e.detail } : {}) }))

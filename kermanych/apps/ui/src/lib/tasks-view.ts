@@ -158,7 +158,7 @@ export function boardTasks(tasks: Task[]): Task[] {
 // Deliberately blind to `hidden`: «приховати» takes a card off the TEAM board, and this is
 // the assignee's own list — the one place a hidden card must stay reachable from, or the
 // flag would delete work rather than quieten it.
-// It filters WITHOUT sorting, so the rows keep the order they arrive in — listTasks' own
+// It filters WITHOUT sorting, so the rows keep the order they arrive in — the board store's own
 // `created_at` ascending — which is where the inbox's ordering is decided, not here.
 export function myBacklogTasks(tasks: Task[], userId: string, scopedProjectIds: string[]): Task[] {
   if (!userId) return [];

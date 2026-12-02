@@ -145,29 +145,69 @@ export function toTaskRow(patch: TaskPatch): Record<string, unknown> {
   return row;
 }
 
-// The board's list: LIGHT rows (TASK_LIST_COLUMNS), so a task here never carries
-// `qaChecklist` or `docsReport` — read those with getTask.
-export async function listTasks(client: SupabaseClient, projectIds: string[]): Promise<Task[]> {
+// How many cards one read of the board brings: the newest first, «Завантажити ще» asks for the
+// next as many (docs/specs/2026-12-02-board-window-and-slip-task-context.md, decision 3).
+export const TASK_PAGE_SIZE = 100;
+
+// Where the previous page ended: the oldest card it held. `id` breaks a `created_at` tie, so a
+// page boundary never skips or repeats a card.
+export type TaskCursor = { createdAt: string; id: string };
+
+// `total` counts every card of the project set, whatever the page holds.
+export type TaskPage = { tasks: Task[]; total: number };
+
+// One page of the board: LIGHT rows (TASK_LIST_COLUMNS, so no `qaChecklist` / `docsReport` —
+// read those with getTask), newest first, older than `before` when given. Supabase answers at
+// most 1000 rows to any read, so the board never asks for the whole table.
+export async function listTaskPage(
+  client: SupabaseClient,
+  projectIds: string[],
+  opts: { limit?: number; before?: TaskCursor } = {},
+): Promise<TaskPage> {
   // `in.()` with an empty list is not valid postgrest syntax, and there is nothing to ask
-  // for anyway: a member of no project sees no tasks.
-  if (projectIds.length === 0) return [];
-  const { data, error } = await client
+  // for anyway: a scope of no project holds no tasks.
+  if (projectIds.length === 0) return { tasks: [], total: 0 };
+  let query = client
     .from("tasks")
-    .select(TASK_LIST_COLUMNS)
-    .in("project_id", projectIds)
-    .order("created_at", { ascending: true });
+    .select(TASK_LIST_COLUMNS, { count: "exact" })
+    .in("project_id", projectIds);
+  const before = opts.before;
+  // Quoted: a timestamp carries `:` and `.`, which the logic-tree syntax reserves.
+  if (before) query = query.or(`created_at.lt."${before.createdAt}",and(created_at.eq."${before.createdAt}",id.lt.${before.id})`);
+  const { data, error, count } = await query
+    .order("created_at", { ascending: false })
+    .order("id", { ascending: false })
+    .limit(opts.limit ?? TASK_PAGE_SIZE);
   if (error) throw new Error(error.message);
-  return (data as TaskRow[]).map(toTask);
+  const tasks = (data as TaskRow[]).map(toTask);
+  return { tasks, total: count ?? tasks.length };
 }
 
 export type TaskVersion = { id: string; updatedAt: string };
 
-// The reconcile's question: which cards exist and when each last changed. ~60 bytes a row
-// instead of a whole row, and `updated_at` is server-owned (tasks_guard sets now() on every
-// update), so a changed card always shows a changed value whatever its writer's clock says.
-export async function listTaskVersions(client: SupabaseClient, projectIds: string[]): Promise<TaskVersion[]> {
+// The reconcile's question about the cards a board holds: which still exist and when each last
+// changed. ~60 bytes a row instead of a whole row, and `updated_at` is server-owned
+// (tasks_guard sets now() on every update), so a changed card always shows a changed value
+// whatever its writer's clock says. An id this caller can no longer see is simply absent.
+export async function listTaskVersions(client: SupabaseClient, ids: readonly string[]): Promise<TaskVersion[]> {
+  const out: TaskVersion[] = [];
+  for (let i = 0; i < ids.length; i += BY_ID_CHUNK) {
+    const { data, error } = await client.from("tasks").select("id, updated_at").in("id", ids.slice(i, i + BY_ID_CHUNK));
+    if (error) throw new Error(error.message);
+    out.push(...(data as { id: string; updated_at: string }[]).map((r) => ({ id: r.id, updatedAt: r.updated_at })));
+  }
+  return out;
+}
+
+// …and the cards created after the newest one it holds, which Realtime may have missed while
+// the channel was down.
+export async function listTaskVersionsSince(client: SupabaseClient, projectIds: string[], after: string): Promise<TaskVersion[]> {
   if (projectIds.length === 0) return [];
-  const { data, error } = await client.from("tasks").select("id, updated_at").in("project_id", projectIds);
+  const { data, error } = await client
+    .from("tasks")
+    .select("id, updated_at")
+    .in("project_id", projectIds)
+    .gt("created_at", after);
   if (error) throw new Error(error.message);
   return (data as { id: string; updated_at: string }[]).map((r) => ({ id: r.id, updatedAt: r.updated_at }));
 }
@@ -528,7 +568,7 @@ export function subscribeTasks(
   // silently dropped. Never call realtime.setAuth here — supabase-js refreshes the socket
   // token itself from onAuthStateChange, and pinning it would disable that.
   //
-  // `select` restricts every payload to the list columns, the same light row listTasks returns:
+  // `select` restricts every payload to the list columns, the same light row listTaskPage returns:
   // the report blobs would otherwise ride each status push to every subscriber.
   channel.on(
     "postgres_changes",

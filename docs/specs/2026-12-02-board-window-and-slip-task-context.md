@@ -73,10 +73,12 @@ Two things went wrong:
      their workspaces' windows; 461 of 692 unarchived sessions have a card outside, all `merged`,
      so their QA tab and reports go blank.
    - Rejected: per-screen reads by id and a dedicated «Задачі» query (recommended).
-6. **«Показано N з M · Завантажити ще» sits in the heading, beside the count.** M is a
-   rows-free count of the workspace's cards (`count: 'exact', head: true`). Once everything is
-   loaded the button goes and the heading reads «M задач». The button spins while it reads.
-   (Operator.)
+6. **«Завантажено N з M · Завантажити ще» sits in the heading, beside the count.** N is the
+   cards loaded, M every card of the workspace; both include hidden and shadow cards
+   (decision 4), which is why the label says «завантажено» rather than the «показано» of the
+   interview. M rides each page read (`count: 'exact'`), so it costs no request of its own, and
+   moves as cards arrive or leave. Once everything is loaded the button goes and the heading
+   reads the visible count, as before. The button spins while it reads. (Operator.)
    - Rejected: the button at the bottom of «Завершені»; one per column.
 7. **Realtime and the reconcile are scoped to the selected workspace too.** The channel listens
    to the workspace's projects and is rebuilt when the workspace changes. A new or changed card
@@ -102,7 +104,7 @@ Two things went wrong:
      the retired run).
 10. **Findings that went into the card are marked filed on it.** When the card is created (the
     same moment the run gets «Взято в роботу»), each finding included in the seed is filed with
-    `{ kind: 'board', taskId }` (`POST /sessions/:id/findings/:findingId/file`). Their rows then
+    `{ kind: 'board', taskId }` (`POST /sessions/:id/findings/:findingId/filed`). Their rows then
     read «на дошці: …» and the slip's «⚑ N» drops. (Operator.)
     - Accepted consequence: the popup does not track edits, so a finding whose text the operator
       deleted from the description is still marked filed.
@@ -123,7 +125,7 @@ Two things went wrong:
   oldest loaded one (`created_at`, then `id` for ties), so cards arriving meanwhile do not shift
   the page.
 - **Switching the workspace replaces the window**: the store drops the previous workspace's cards,
-  shows the skeleton while the new read runs, and «Показано» starts again at 100.
+  shows the skeleton while the new read runs, and the window starts again at 100.
 - **A card opened by id (decision 11) stays in the store** while it is open, outside the window
   count, so the editor does not lose it on the next reconcile.
 - **The finding's link closes ЦТ** before routing, as the slip's «Створити задачу» does.
@@ -136,14 +138,14 @@ Two things went wrong:
 - `apps/ui`:
   - `stores/board.ts`: the selected workspace's window, `loadMore`, the total, Realtime and the
     reconcile scoped to the workspace, re-read on a workspace change, a card held by id.
-  - `pages/BoardPage.vue`: the hint without a workspace, «Показано N з M · Завантажити ще», the
+  - `pages/BoardPage.vue`: the hint without a workspace, «Завантажено N з M · Завантажити ще», the
     `?task=` route query.
   - `components/agents/SessionFindings.vue`: the link with `?task=`, the title read by id, ЦТ
     closed on click.
   - `components/assistant/ScheduleSlipView.vue`: the seed with the open findings; filing them on
     `onCreated`, which now receives the card.
   - `stores/orchestrator.ts`, `pages/AgentsPage.vue`: `onCreated(card)`.
-  - i18n `uk` / `en`: the hint, the heading's «Показано … з …», «Завантажити ще», the findings
+  - i18n `uk` / `en`: the hint, the heading's «Завантажено … з …», «Завантажити ще», the findings
     block heading inside the seed.
 - `apps/api/src/schedules/schedule.service.ts`: a project run's slip keeps `body`.
 - `kermanych/README.md`: «The shared board» (the window, the workspace scope, «Завантажити ще»),
@@ -162,6 +164,6 @@ Two things went wrong:
 - Against the real cloud, read-only, with the operator's token: the window query returns the
   100 newest rows of `Multiagent-app` and the count returns the total.
 - Live: the preview has no cloud (`KERMANYCH_PREVIEW`), so the board is checked in the
-  operator's signed-in app: card `17f3e1a0` in «Беклог» of `Multiagent-app`, «Показано 100 з …»,
+  operator's signed-in app: card `17f3e1a0` in «Беклог» of `Multiagent-app`, «Завантажено 100 з …»,
   «Завантажити ще», the finding's link opening the card; the slip flow in the preview with a
   seeded slip and findings.

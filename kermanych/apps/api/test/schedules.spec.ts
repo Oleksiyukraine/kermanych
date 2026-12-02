@@ -547,7 +547,16 @@ describe("a project run", () => {
 
     answer(child, "Усе зелене: 3 знахідки\n\nПодробиці нижче.");
     expect(registry.getScheduleRun(run.id)).toMatchObject({ status: "done", summary: "Усе зелене: 3 знахідки", sessionId: session.id });
-    expect(slips().at(-1)).toMatchObject({ kind: "run", status: "done", text: "Усе зелене: 3 знахідки", sessionId: session.id, projectId: "p1", late: false });
+    // The whole answer rides the slip too: «Створити задачу» seeds the task from it, not from one line.
+    expect(slips().at(-1)).toMatchObject({
+      kind: "run",
+      status: "done",
+      text: "Усе зелене: 3 знахідки",
+      body: "Усе зелене: 3 знахідки\n\nПодробиці нижче.",
+      sessionId: session.id,
+      projectId: "p1",
+      late: false,
+    });
     await vi.waitFor(() => expect(worktree.removeBranch).toHaveBeenCalledWith("/tmp/kmq-schedule-p1", session.branch));
     expect(worktree.removeWorktree).toHaveBeenCalledWith("/tmp/kmq-schedule-p1", session.worktreePath);
     await vi.waitFor(() => expect(registry.listSessions().find((s) => s.id === session.id)).toMatchObject({ status: "merged", worktreePath: "" }));

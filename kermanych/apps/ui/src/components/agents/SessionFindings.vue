@@ -52,7 +52,9 @@
           </template>
           <template v-else-if="f.target?.kind === 'board'">
             <span class="findings__state">{{ t('agents.findings.filedBoard') }}</span>
-            <RouterLink class="findings__link" :to="{ name: 'board' }">{{
+            <!-- Opens the card itself (docs/specs/2026-12-02-board-window-and-slip-task-context.md,
+                 decision 11), not the board in general: the card may be outside its window. -->
+            <RouterLink class="findings__link" :to="{ name: 'board', query: { task: f.target.taskId } }" @click="leaveConsole">{{
               cardTitles.get(f.target.taskId) ?? t('agents.findings.card')
             }}</RouterLink>
           </template>
@@ -193,7 +195,9 @@ import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { RouterLink } from 'vue-router';
 import { FINDING_JIRA_LABEL, renderFindingDescription, type AgentFinding, type FindingTarget, type Session } from '@kermanych/core';
-import { listJiraIntegrations, listPlaneIntegrations, type JiraIntegration, type PlaneIntegration } from '@kermanych/cloud';
+import { listJiraIntegrations, listPlaneIntegrations, listTasksByIds, type JiraIntegration, type PlaneIntegration } from '@kermanych/cloud';
+import { useAssistantOverlay } from 'stores/assistant-overlay';
+import { useNotificationCenter } from 'stores/notification-center';
 import { useOrchestrator } from 'stores/orchestrator';
 import { useProjects } from 'stores/projects';
 import { useBoard } from 'stores/board';
@@ -275,9 +279,39 @@ const dismissAction = useKeyedAction(async (findingId: string) => {
   findings.value = findings.value.map((x) => (x.id === updated.id ? updated : x));
 });
 
-// A board card is named by its title when the board store has it loaded (the current
-// workspace's cards), else by a plain word — the link goes to the board either way.
-const cardTitles = computed(() => new Map(board.tasks.map((c) => [c.id, c.title])));
+// A board card is named by its title: from the board's window when it holds the card, else read
+// by id once (the window is the newest cards of one workspace only); a plain word until then.
+const readTitles = ref(new Map<string, string>());
+const cardTitles = computed(() => {
+  const out = new Map(readTitles.value);
+  for (const c of board.tasks) out.set(c.id, c.title);
+  return out;
+});
+watch(
+  findings,
+  async (list) => {
+    if (IS_PREVIEW || !auth.user) return;
+    const missing = list.flatMap((f) =>
+      f.target?.kind === 'board' && !cardTitles.value.has(f.target.taskId) ? [f.target.taskId] : [],
+    );
+    if (!missing.length) return;
+    try {
+      const rows = await listTasksByIds(auth.client, missing);
+      readTitles.value = new Map([...readTitles.value, ...rows.map((r) => [r.id, r.title] as const)]);
+    } catch {
+      // The link still opens the card; it is only named by the plain word.
+    }
+  },
+);
+
+// The link leaves for «Дошка»: the console (ЦТ) and an open notification step aside, as the
+// slip's «Створити задачу» does. Both are no-ops when this pane sits on «Агенти».
+const overlay = useAssistantOverlay();
+const nc = useNotificationCenter();
+function leaveConsole(): void {
+  nc.close();
+  overlay.close();
+}
 
 // ── The filing dialog ────────────────────────────────────────────────────
 const dialogOpen = ref(false);
