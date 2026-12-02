@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PrLoopState, Session } from '@kermanych/core';
-import { pipelineOf, type StageKey, type StageState } from '../src/lib/status-line';
+import { conflictFix, pipelineOf, type StageKey, type StageState } from '../src/lib/status-line';
 
 // docs/specs/2026-11-25-status-line-pipeline.md, decision 2: which stage a session is on.
 const NOW = Date.parse('2026-11-25T12:00:00Z');
@@ -140,5 +140,26 @@ describe('pipelineOf', () => {
   it('a session that is not an agent shows only its work stage', () => {
     expect(shape(session({ kind: 'chat', status: 'thinking', lastEventAt: NOW - 1_000 }))).toEqual({ states: 'agent:running', current: 'agent' });
     expect(shape(session({ kind: 'discussion', status: 'done' }))).toEqual({ states: 'agent:waiting', current: 'agent' });
+  });
+});
+
+// docs/specs/2026-12-02-status-line-conflict-fix.md: which conflict «Виправити» fixes.
+describe('conflictFix', () => {
+  it('a turn that ended mid-merge is the local fix, with or without a PR', () => {
+    expect(conflictFix(session({ status: 'conflict' }), null)).toBe('local');
+    expect(conflictFix(session({ status: 'conflict', prOpened: true }), loop({ mergeable: 'conflict' }))).toBe('local');
+  });
+
+  it('an open PR GitHub calls conflicted is the PR fix, whatever the agent is doing', () => {
+    expect(conflictFix(session({ status: 'in_review', prOpened: true }), loop({ mergeable: 'conflict' }))).toBe('pr');
+    expect(conflictFix(session({ status: 'thinking', prOpened: true }), loop({ mergeable: 'conflict' }))).toBe('pr');
+  });
+
+  it('nothing to fix: a mergeable or unknown PR, a closed one, no PR, no loop data', () => {
+    expect(conflictFix(session({ status: 'in_review', prOpened: true }), loop())).toBeNull();
+    expect(conflictFix(session({ status: 'in_review', prOpened: true }), loop({ mergeable: 'unknown' }))).toBeNull();
+    expect(conflictFix(session({ status: 'in_review', prOpened: true }), loop({ mergeable: 'conflict', pr: { number: 41, url: '', state: 'closed' } }))).toBeNull();
+    expect(conflictFix(session({ status: 'done' }), loop({ mergeable: 'conflict' }))).toBeNull();
+    expect(conflictFix(session({ status: 'in_review', prOpened: true }), null)).toBeNull();
   });
 });
