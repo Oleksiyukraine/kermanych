@@ -54,7 +54,7 @@ const pushOnTop = computed(
           </h2>
           <ul class="group__rows">
             <li v-for="s in g.sessions" :key="s.id">
-              <button type="button" class="row" :class="{ 'row--attention': needsAttention(s.status) }" @click="openSession(s.id)">
+              <button type="button" class="row" :class="{ 'row--attention': needsAttention(s) }" @click="openSession(s.id)">
                 <StatusDot :status="s.status" class="row__dot" />
                 <span class="row__body">
                   <span class="row__name">{{ s.name }}</span>
@@ -64,7 +64,7 @@ const pushOnTop = computed(
                     · {{ g.name ?? t("list.otherProject") }} · {{ relativeTime(s.lastActivityAt, now) }}
                   </span>
                 </span>
-                <span v-if="needsAttention(s.status)" class="row__mark">{{ t("list.attention") }}</span>
+                <span v-if="needsAttention(s)" class="row__mark">{{ t("list.attention") }}</span>
               </button>
             </li>
           </ul>

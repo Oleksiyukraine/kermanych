@@ -57,8 +57,14 @@ Settled with the operator one question at a time.
    conversation, sending a message (photos from the camera included), answering an agent's
    question, stopping an agent. Rejected for now: starting new sessions, diff / PR / merge,
    preview, session browser, terminal.
-4. **Push notifications for `waiting_input` and `error`/`conflict`.** Not for finished work. No
-   push while the operator is at the computer (see Design → Notifications and presence).
+4. **Push notifications for `waiting_input` and `error`/`conflict`, and for a turn the agent ended
+   that awaits the operator.** No push while the operator is at the computer (see Design →
+   Notifications and presence). Amended 2026-12-02: agents mostly ask in plain text and end the
+   turn instead of calling the ask tool (no ask call in this machine's transcripts since
+   2026-11-08), so a question usually lands as `done` / `in_review`. A turn that settles from
+   `thinking`/`tool` into `done` / `in_review` therefore earns a push («закінчив хід і чекає на
+   вас») and the «needs you» mark — except in the runs nobody drives («Посіпака», «Розклад»,
+   «Тестувальник») and after a turn «Петля після ПР» started (core `awaitsOperator`).
 5. **A paired phone stays paired until it is disconnected**, and its key lapses after 30 days
    without use. Settings list «Підключені телефони»: name, paired at, last active, «Відключити».
    Why the QR at all: a tailnet can be shared with colleagues; reaching the URL is not enough, only
@@ -91,13 +97,15 @@ Settled without a question (no operator preference expected; correct them here i
 
 - **Which sessions the phone lists:** the non-archived, non-chat sessions of every project on this
   computer, grouped by project, «needs you» first — the same set the sidebar's attention mark
-  counts.
+  counts. «Needs you», highest first: a question, a failure or conflict, a turn that awaits the
+  operator (decision 4); then the working ones, then the rest.
 - **Signed out on the computer → the phone is refused** with «На комп'ютері не виконано вхід»;
   paired phones stay paired. Every action from the phone runs as the user signed in on the
   computer.
 - **Phone language** follows the phone's browser: Ukrainian for `uk`, English otherwise.
 - **Push payload** carries only the project, the session title and the kind («чекає відповіді» /
-  «помилка»), never conversation text: it travels through Apple's or Google's push service.
+  «закінчив хід і чекає на вас» / «помилка»), never conversation text: it travels through Apple's
+  or Google's push service.
 - **Presence unknown → away.** Where the desktop cannot tell idle time or a locked screen (some
   Linux sessions, Wayland), the operator counts as away and the push is sent: a spare notification
   is cheaper than a missed question.
@@ -170,7 +178,8 @@ Nothing else: no env, files, diff, git, terminal, preview, settings, cloud.
 ### Notifications and presence
 
 - Web Push with VAPID keys generated once and stored in the registry (`web-push` package in the
-  api). Sent on a transition into `waiting_input` or `error`/`conflict`.
+  api). Sent on a transition into `waiting_input` or `error`/`conflict`, and on a turn that settles
+  from `thinking`/`tool` into `done`/`in_review` in a session the operator drives (decision 4).
 - **Presence:** no push while the operator is at the computer — the desktop app reports through a
   new `bootstrap({ presence })` hook whether the system idle time is under 2 minutes and the screen
   is not locked (Electron `powerMonitor`). Where that cannot be told, and for a standalone api

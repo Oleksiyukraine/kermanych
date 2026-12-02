@@ -8,10 +8,10 @@ import { tierOf } from "../lib/list";
 const props = defineProps<{ status: SessionStatus }>();
 
 const tone = computed(() => {
-  const tier = tierOf(props.status);
+  const tier = tierOf({ status: props.status });
   if (tier === 0) return "ask";
   if (tier === 1) return "fail";
-  if (tier === 2) return "work";
+  if (tier === 3) return "work";
   return props.status === "done" || props.status === "in_review" || props.status === "merged" ? "ok" : "idle";
 });
 </script>

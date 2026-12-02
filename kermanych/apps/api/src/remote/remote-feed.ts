@@ -11,7 +11,7 @@
 // listed, its removal (from the registry, or from the list — archived, merged, its parent
 // merged), the transcript events of listed sessions, and the whole list again when a project
 // changes. Every other event (previews, git, schedules, the minion, …) is not the phone's.
-import { isTracked, toRemoteSession, type RemoteEvent, type RemoteList, type RemoteProject, type ServerEvent, type Session } from "@kermanych/core";
+import { awaitsOperator, isTracked, toRemoteSession, type RemoteEvent, type RemoteList, type RemoteProject, type ServerEvent, type Session } from "@kermanych/core";
 
 /** The listed sessions of `all`, «needs you» first, then the latest activity. */
 export function listedSessions(all: readonly Session[]): Session[] {
@@ -21,9 +21,10 @@ export function listedSessions(all: readonly Session[]): Session[] {
 }
 
 // The phone's «needs you» mark: a question, a failure, a conflict (spec → Context, the attention
-// states the desktop already ranks).
+// states the desktop already ranks), and a settled turn of a session the operator drives (core
+// awaitsOperator) — agents mostly ask in text and end the turn rather than call the ask tool.
 function needsYou(s: Session): number {
-  return s.status === "waiting_input" || s.status === "error" || s.status === "conflict" ? 1 : 0;
+  return s.status === "waiting_input" || s.status === "error" || s.status === "conflict" || awaitsOperator(s) ? 1 : 0;
 }
 
 export type RemoteFeedSource = {

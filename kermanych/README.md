@@ -1302,9 +1302,12 @@ alone. While «Пульт» is on, the bottom bar shows «Пульт · N тел
 - Android: scan the QR; Chrome pairs straight away. Adding it to the home screen is optional.
 
 Then «Увімкнути сповіщення» on the phone. A notification comes when an agent waits for your
-answer or stops with an error, and not while you are using the computer (it was used within the
-last 2 minutes and the screen is not locked; where the computer cannot tell, it notifies).
-Notifications carry only the project, the session name and what happened, never the conversation.
+answer — asked as a question, or its turn ended and the next move is yours — or stops with an
+error, and not while you are using the computer (it was used within the last 2 minutes and the
+screen is not locked; where the computer cannot tell, it notifies). Runs nobody drives
+(«Посіпака», «Розклад», «Тестувальник») notify only about errors. A session whose agent ended its
+turn and waits for you is marked «потребує уваги» and listed above the working ones. Notifications
+carry only the project, the session name and what happened, never the conversation.
 
 **Native sessions** (`omp` / `claude` / `codex` in their own terminal) are listed and readable
 and can be stopped; a message is accepted while the agent is idle. Their questions are answered

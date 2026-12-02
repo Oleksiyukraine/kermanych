@@ -381,7 +381,7 @@ export class RemoteService implements OnModuleInit, OnModuleDestroy {
     if (e.type === "session_update") {
       const prev = this.lastStatus.get(e.session.id);
       this.lastStatus.set(e.session.id, e.session.status);
-      const kind = remotePushKind(prev, e.session.status);
+      const kind = remotePushKind(prev, e.session);
       if (kind && this.feed.isListed(e.session.id)) void this.push(e.session, kind);
     }
     if (e.type === "session_removed") this.lastStatus.delete(e.sessionId);
@@ -393,7 +393,8 @@ export class RemoteService implements OnModuleInit, OnModuleDestroy {
     holdAwake("remote", this.phase === "on" && this.feed.current().some((s) => ACTIVE_STATUSES.includes(s.status)));
   }
 
-  // Decision 4: a push on a transition into a question or a failure, only while «Пульт» is on and
+  // Decision 4: a push on a transition into a question, a settled turn that awaits the operator
+  // (core awaitsOperator) or a failure, only while «Пульт» is on and
   // the operator is not at the computer (presence unknown counts as away). The payload is the
   // project, the title and the kind — never conversation text: it travels through Apple's or
   // Google's push service. A subscription the push service no longer knows (404/410) is cleared.

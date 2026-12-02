@@ -105,6 +105,8 @@ export type RemoteSession = {
   error?: string;
   /** The open question, for a non-native session waiting for the operator. */
   pendingUiRequest?: RpcExtensionUIRequest;
+  /** The agent of a session the operator drives ended its turn and waits for them (`awaitsOperator`). */
+  awaitsOperator?: true;
 };
 
 export type RemoteProject = { id: string; name: string; color?: string };
@@ -138,8 +140,11 @@ export type RemoteEvent =
   | { type: "transcript_reset"; sessionId: string; entries: TranscriptEntry[] }
   | { type: "transcript_update"; sessionId: string; id: string; status: "ok" | "error"; target?: string; stat?: ToolStat; count?: number; ms?: number; detail?: ToolDetail };
 
-/** What a push notification carries (decision: no conversation text). */
-export type RemotePush = { sessionId: string; project: string; title: string; kind: "input" | "error" };
+/**
+ * What a push notification carries (decision: no conversation text). `input` — an ask-tool
+ * question; `turn` — the agent ended its turn and waits for the operator; `error` — a failure.
+ */
+export type RemotePush = { sessionId: string; project: string; title: string; kind: "input" | "turn" | "error" };
 
 // ── Rules ───────────────────────────────────────────────────────────────────
 
@@ -156,13 +161,31 @@ export function toRemoteSession(s: Session): RemoteSession {
     ...(s.currentTool ? { currentTool: s.currentTool } : {}),
     ...(s.error ? { error: s.error } : {}),
     ...(s.pendingUiRequest && !s.native ? { pendingUiRequest: s.pendingUiRequest } : {}),
+    ...(awaitsOperator(s) ? { awaitsOperator: true as const } : {}),
   };
 }
 
-/** Which push a status transition earns, if any (decision 4): into `waiting_input`, or into `error`/`conflict`. */
-export function remotePushKind(prev: SessionStatus | undefined, next: SessionStatus): RemotePush["kind"] | undefined {
-  if (prev === next) return undefined;
-  if (next === "waiting_input") return "input";
-  if ((next === "error" || next === "conflict") && prev !== "error" && prev !== "conflict") return "error";
+/**
+ * The agent ended its turn and the next move is the operator's. Agents mostly ask in plain text
+ * and end the turn rather than call the ask tool, so a settled `done` / `in_review` is where a
+ * question usually lands. Not for the runs nobody drives — «Посіпака», «Розклад», «Тестувальник» —
+ * nor for a turn «Петля після ПР» started.
+ */
+export function awaitsOperator(s: Session): boolean {
+  if (s.status !== "done" && s.status !== "in_review") return false;
+  return !s.minion && !s.schedule && !s.tester && !s.loopTurn;
+}
+
+/**
+ * Which push a status transition earns, if any (decision 4): into `waiting_input`, into
+ * `error`/`conflict`, or a turn that settled while the agent worked (`thinking`/`tool`) into a
+ * state that awaits the operator. A fork set idle or a PR noticed on a settled session is no turn.
+ */
+export function remotePushKind(prev: SessionStatus | undefined, next: Session): RemotePush["kind"] | undefined {
+  const status = next.status;
+  if (prev === status) return undefined;
+  if (status === "waiting_input") return "input";
+  if ((status === "error" || status === "conflict") && prev !== "error" && prev !== "conflict") return "error";
+  if ((prev === "thinking" || prev === "tool") && awaitsOperator(next)) return "turn";
   return undefined;
 }
