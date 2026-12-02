@@ -5,7 +5,9 @@
 // already started when it became ready (MCP servers, workers, the Python kernel).
 //
 // Blind spot, by construction: a process that detached from its agent (`setsid`, a daemon, a
-// parent that became launchd) is in no agent tree, so the watchdog cannot see it.
+// parent that became launchd) is in no agent tree, so the watchdog cannot see it. The services an
+// agent starts through omp's daemon are such processes; they are stopped with their worktree
+// instead (runtime/omp-services.ts).
 import { Injectable, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";

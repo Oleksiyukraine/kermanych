@@ -2,10 +2,11 @@
 import { Injectable, type OnModuleInit } from "@nestjs/common";
 import { lstat, readdir, readFile, realpath, rm, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { join, relative, resolve, sep } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { worktreeDir, WORKTREE_FOLDERS } from "@kermanych/core";
 import { RegistryService } from "../registry/registry.service";
 import { WorktreeService } from "../worktree/worktree.service";
+import { ompServices } from "../runtime/omp-services";
 
 export type StartupGcOptions = {
   // Where Kermanych once kept every worktree, one `<uuid>/` folder each, before they moved into
@@ -75,6 +76,7 @@ export class StartupGcService implements OnModuleInit {
     await this.step("adopting worktrees of interrupted launches", () => this.adopt());
     await this.step("sweeping project worktrees", () => this.sweepProjects());
     await this.step(`sweeping ${this.opts.legacyRoot}`, () => this.sweepLegacy());
+    await this.step("stopping omp services of removed worktrees", () => this.stopServicesOfRemovedTrees());
     await this.step(`sweeping legacy conversations in ${this.opts.ompSessionsRoot}`, () => this.sweepLegacyConversations());
     await this.step(`sweeping ${this.opts.nativeRoot}`, () => this.sweepNativeConfigs());
   }
@@ -215,6 +217,46 @@ export class StartupGcService implements OnModuleInit {
         console.warn(`[gc] sweeping ${dir} failed: ${errText(err)}`);
       }
     }
+  }
+
+  // A tree that is gone — removed before Kermanych stopped the services in it, or deleted by hand —
+  // can still have services omp's daemon runs from it (runtime/omp-services.ts): they hold their
+  // ports and run a deleted branch's code. Only a tree Kermanych provably made counts, by
+  // sweepProjects' rule (`worktreeDir(repo, branch)` of a session row of that repository, in
+  // either folder) or a folder of the legacy root; a service of any other scope stays. A tree
+  // still on disk keeps its services: a live session may use them, and the sweeps above stopped
+  // those of every tree they removed.
+  private async stopServicesOfRemovedTrees(): Promise<void> {
+    const omp = ompServices();
+    if (!omp) return;
+    // Each tree under the repository's path as written and as resolved: omp files a scope under
+    // the cwd it was given, and a gone tree no longer resolves through a link (`/var` →
+    // `/private/var`).
+    const bases = new Map<string, Set<string>>();
+    for (const p of this.registry.listProjects()) if (p.localRepoPath) bases.set(p.id, new Set([p.localRepoPath, await canon(p.localRepoPath)]));
+    const made = new Set<string>();
+    for (const s of this.registry.listSessions()) {
+      if (!s.worktree || !s.branch) continue;
+      for (const base of bases.get(s.projectId) ?? []) {
+        for (const folder of WORKTREE_FOLDERS) {
+          try {
+            made.add(resolve(worktreeDir(base, s.branch, folder)));
+          } catch {
+            /* not a branch name worktreeDir accepts: Kermanych never made a tree for it */
+          }
+        }
+      }
+    }
+    const legacy = new Set([resolve(this.opts.legacyRoot), await canon(this.opts.legacyRoot)]);
+    // Is the Kermanych tree the scope lies in (the scope itself or one of its parents) gone?
+    const goneTree = async (scope: string): Promise<boolean> => {
+      for (let dir = resolve(scope); dir !== dirname(dir); dir = dirname(dir)) {
+        if (!made.has(dir) && !legacy.has(dirname(dir))) continue;
+        return !(await stat(dir).then(() => true, () => false));
+      }
+      return false;
+    };
+    await omp.stopWhere(goneTree, "its worktree was removed");
   }
 
   // omp keeps a legacy tree's conversations in `<sessions>/-<legacy root, home-relative>-<uuid>/`.

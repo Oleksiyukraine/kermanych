@@ -1,11 +1,12 @@
 // apps/api/src/worktree/worktree.service.ts
 import { Injectable } from "@nestjs/common";
 import { spawn } from "node:child_process";
-import { readdir, readFile, rm, rmdir, stat } from "node:fs/promises";
+import { readdir, readFile, realpath, rm, rmdir, stat } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { addedFileDiff, splitDiff, type SplitDiff } from "./split-diff";
 import { isGitBranchName, WORKTREE_FOLDERS, type TreeEntry, type FileContent, type ReleaseCommit } from "@kermanych/core";
 import { credentialEnv } from "../git/git-credentials";
+import { ompServices, within } from "../runtime/omp-services";
 
 export type ChangedFile = { path: string; added: number; removed: number };
 
@@ -215,8 +216,12 @@ export class WorktreeService {
   // registration whose tree is gone. Never a main checkout: its `.git` is a directory, where a
   // linked worktree's is a file and a leftover has none. Best effort, like the git call: it never
   // throws, and a tree that cannot be deleted surfaces as git's own error at the next add.
+  // The services the tree's agents started through omp's daemon go first: they outlive the agent,
+  // and would keep their ports and run the removed branch's code (runtime/omp-services.ts).
   async removeWorktree(repoDir: string, wtDir: string): Promise<void> {
     if (!wtDir) return;
+    const roots = [resolve(wtDir), await realpath(wtDir).catch(() => resolve(wtDir))];
+    await ompServices()?.stopWhere((dir) => roots.some((root) => within(resolve(dir), root)), "its worktree is being removed");
     await git(repoDir, ["worktree", "remove", "--force", wtDir]);
     const dotGit = await stat(join(wtDir, ".git")).catch(() => undefined);
     if (!dotGit?.isDirectory()) await rm(wtDir, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
