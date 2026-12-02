@@ -57,7 +57,7 @@
         <!-- An agent's status is its stage pipeline (KStatusLine, compact;
              docs/specs/2026-11-25-status-line-pipeline.md, decision 3); a chat, a discussion, a
              review or a backlog card has no stages and keeps the dot and its word. -->
-        <KStatusLine v-if="session?.kind === 'agent'" class="k-session-card__status" variant="compact" :session="session" :loop="loop" />
+        <KStatusLine v-if="session?.kind === 'agent'" class="k-session-card__status" variant="compact" :session="session" :loop="loop" :repo-loops="repoLoops" />
         <span v-else class="k-session-card__status">
           <KStatusDot :status="status" />
           <span v-if="statusLine" v-tip.overflow="statusTip" class="k-session-card__status-line">{{ statusLine }}</span>
@@ -110,6 +110,7 @@ import KIcon from './KIcon.vue';
 import KStatusLine from './KStatusLine.vue';
 import { tokens, usageTokens, usd } from '../../lib/format';
 import type { LaunchMode } from '../../lib/native-session';
+import type { RepoLoop } from '../../lib/status-line';
 
 // Session summary card: the agent's name + time header with its branch under it (the branch
 // heads the card only when there is no name), then ONE row: the status dot with a one-line
@@ -197,10 +198,12 @@ const props = withDefaults(
     pending?: boolean | undefined;
     // The session behind the card, for its compact status line (KStatusLine); a backlog card has none.
     session?: Session | undefined;
-    // The session's «Петля після ПР» state (stores/pr-loop.ts), for that line.
+    // The session's «Петля після ПР» state (stores/pr-loop.ts), for that line, and a cross-repo
+    // session's linked repositories' PR states (its tooltip counts the merged PRs).
     loop?: PrLoopState | null | undefined;
+    repoLoops?: readonly RepoLoop[];
   }>(),
-  { selected: false, fork: false, forkContinues: false, removable: false, browsing: false, draft: false, findings: 0, pending: false },
+  { selected: false, fork: false, forkContinues: false, removable: false, browsing: false, draft: false, findings: 0, pending: false, repoLoops: () => [] },
 );
 
 defineEmits<{ click: []; remove: [] }>();

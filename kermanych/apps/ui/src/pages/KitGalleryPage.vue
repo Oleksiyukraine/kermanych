@@ -467,11 +467,11 @@
         <template v-for="x in statusLineSamples" :key="x.label">
           <div class="kit__status-line-label mono">{{ x.label }}</div>
           <div class="kit__status-line-full">
-            <KStatusLine :session="x.session" :loop="x.loop" :loading="x.loading" />
+            <KStatusLine :session="x.session" :loop="x.loop" :repo-loops="x.repoLoops ?? []" :loading="x.loading" />
           </div>
           <KSessionCard
             :branch="x.session.branch" :title="x.session.name" :time="t('kit.gallery.sessionCard.s1Time')"
-            :status="x.session.status" :session="x.session" :loop="x.loop"
+            :status="x.session.status" :session="x.session" :loop="x.loop" :repo-loops="x.repoLoops ?? []"
           />
         </template>
       </div>
@@ -688,7 +688,7 @@ import type {
   SessionStatus, Session, TranscriptEntry, RpcExtensionUIResponse, ThinkingLevel, Usage, ModelOption, McpRailEntry,
 } from '@kermanych/core';
 import { DICTATION_SEND_MS, emptyPrLoopCi, type PrLoopState } from '@kermanych/core';
-import type { StatusLineLoading } from '../lib/status-line';
+import type { RepoLoop, StatusLineLoading } from '../lib/status-line';
 import type { ComposerDictationState } from '../composables/useComposerDictation';
 import type { VoiceMode } from '../composables/useVoicePanel';
 import { EXPAND_ALL_NONE, nextExpandAll, type ExpandAllCommand } from '../lib/expand-all';
@@ -854,7 +854,7 @@ const failedCi = {
   state: 'failure' as const, total: 4, done: 4,
   failed: [{ name: 'unit-tests', url: 'https://github.com/acme/web/actions/runs/1/job/2' }],
 };
-const statusLineSamples: { label: string; session: Session; loop?: PrLoopState; loading?: StatusLineLoading }[] = [
+const statusLineSamples: { label: string; session: Session; loop?: PrLoopState; repoLoops?: RepoLoop[]; loading?: StatusLineLoading }[] = [
   { label: 'queued', session: lineSession({ status: 'queued', slotWait: { position: 1, running: 2, limit: 2 }, lastActivityAt: minutesAgo(3) }) },
   { label: 'thinking', session: lineSession({ status: 'thinking', lastEventAt: galleryNow - 12_000 }) },
   { label: 'tool', session: lineSession({ status: 'tool', currentTool: 'bash: pnpm test', lastEventAt: galleryNow - 40_000 }) },
@@ -891,6 +891,21 @@ const statusLineSamples: { label: string; session: Session; loop?: PrLoopState; 
     loading: { loopSend: true },
   },
   { label: 'loop · ended', session: review, loop: lineLoop({ phase: 'ended', pr: { number: 41, url: 'https://github.com/acme/web/pull/41', state: 'merged' } }) },
+  {
+    // A cross-repo card: its own PR approved, the linked api repository's PR paused with a
+    // failing CI and a comment from an author without access.
+    label: 'cross-repo', session: review,
+    loop: lineLoop({ review: { decision: 'approved', pending: 0, untrusted: [] } }),
+    repoLoops: [{
+      repo: 'kit-api', name: 'acme-api',
+      state: lineLoop({
+        repo: 'kit-api', pr: { number: 17, url: 'https://github.com/acme/api/pull/17', state: 'open' }, ci: failedCi,
+        review: { decision: 'none', pending: 0, untrusted: [{ key: 'conversation:9', author: 'drive-by', url: 'https://github.com/acme/api/pull/17#issuecomment-9' }] },
+        loop: { mode: 'auto', round: 3, maxRounds: 3, phase: 'paused' },
+      }),
+    }],
+    loading: { repoLoopSend: ['kit-api'] },
+  },
   { label: 'merged', session: lineSession({ status: 'merged' }) },
 ];
 

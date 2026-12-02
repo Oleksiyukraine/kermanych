@@ -30,6 +30,10 @@ export type LauncherDraft = {
   // «Оцінка, год» as typed (docs/specs/2026-11-09-task-estimate.md). Blank or absent: «не
   // оцінено». The forms refuse a value estimateMinutesFromText calls invalid before they save.
   estimate?: string | undefined;
+  // «Пов'язані репозиторії» (docs/specs/2026-12-02-cross-repo-cards.md, decision 2): project ids
+  // of linked projects the card also works in. Only the launcher offers it; the other forms make
+  // single-repo cards and leave it absent. A cross-repo card always runs in a worktree.
+  linked?: string[] | undefined;
 };
 
 /**
@@ -89,7 +93,9 @@ export function taskInsertFromDraft(
   projectId: string,
   assigneeId: string,
 ): TaskInsert & { assigneeId: string } {
-  const base = draft.worktree ? draft.baseBranch?.trim() : undefined;
+  const linked = draft.linked ?? [];
+  const worktree = draft.worktree || linked.length > 0;
+  const base = worktree ? draft.baseBranch?.trim() : undefined;
   const estimate = estimateMinutesFromText(draft.estimate);
   return {
     projectId,
@@ -98,10 +104,11 @@ export function taskInsertFromDraft(
     ...(draft.model ? { model: draft.model } : {}),
     ...(draft.effort ? { effort: draft.effort } : {}),
     prefix: draft.prefix,
-    worktree: draft.worktree,
+    worktree,
     hidden: draft.hidden,
     deepAnalysis: draft.deepAnalysis,
     autoRun: draft.autoRun && !draft.deepAnalysis,
+    ...(linked.length ? { linkedProjectIds: [...linked] } : {}),
     ...(draft.branchSlug?.trim() ? { branchSlug: draft.branchSlug.trim() } : {}),
     ...(typeof estimate === 'number' ? { estimateMinutes: estimate } : {}),
     ...(base ? { branch: base } : {}),
@@ -117,6 +124,8 @@ export function taskInsertFromDraft(
 // `true` by a non-author — make tasks_guard() refuse the whole save.
 export function taskPatchFromDraft(draft: LauncherDraft, openedAutoRun: boolean): TaskPatch {
   const autoRun = draft.autoRun && !draft.deepAnalysis;
+  const linked = draft.linked ?? [];
+  const worktree = draft.worktree || linked.length > 0;
   const estimate = estimateMinutesFromText(draft.estimate);
   return {
     title: draft.name.trim(),
@@ -124,12 +133,14 @@ export function taskPatchFromDraft(draft: LauncherDraft, openedAutoRun: boolean)
     model: draft.model ?? '',
     effort: draft.effort ?? '',
     prefix: draft.prefix,
-    worktree: draft.worktree,
+    worktree,
     hidden: draft.hidden,
     deepAnalysis: draft.deepAnalysis,
     ...(autoRun !== openedAutoRun ? { autoRun } : {}),
-    branch: (draft.worktree ? draft.baseBranch?.trim() : '') ?? '',
+    branch: (worktree ? draft.baseBranch?.trim() : '') ?? '',
     branchSlug: draft.branchSlug?.trim() ?? '',
+    // Always sent, so unchecking every linked repository clears the card's selection.
+    linkedProjectIds: [...linked],
     // A blank field clears the estimate; a refused one (the form should not have saved) leaves it.
     ...(estimate === 'invalid' ? {} : { estimateMinutes: estimate }),
   };

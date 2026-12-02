@@ -175,6 +175,7 @@
               :pending="isSessionPending(item.session.id) || deleteAction.busyFor(item.session.id)"
               :session="item.session"
               :loop="prLoop.states[item.session.id]"
+              :repo-loops="repoLoops[item.session.id] ?? NO_REPO_LOOPS"
               :remove-title="t('agents.board.removeStranded', { name: item.session.name })"
               @click="onRowClick(item.session)"
               @remove="onDeleteStranded(item.session)"
@@ -476,6 +477,7 @@
         <KStatusLine
           :session="selectedSession"
           :loop="prLoop.states[selectedSession.id]"
+          :repo-loops="repoLoops[selectedSession.id] ?? NO_REPO_LOOPS"
           :loading="lineLoading"
           :blocked="selectedBlocked"
           @run-now="onRunNow(selectedSession)"
@@ -651,45 +653,51 @@
           <p v-else-if="changesLoading" class="agents__log-empty mono">{{ t('agents.changes.preparing') }}</p>
           <p v-else-if="changesError" class="agents__error" role="alert">{{ changesError }}</p>
           <template v-else-if="changesInfo">
-            <div class="agents__changes-summary mono">
-              <span class="agents__changes-branch">{{ changesInfo.branch }} → {{ changesInfo.target || '—' }}</span>
-              <span>{{ t('agents.changes.commits', { n: changesInfo.ahead }, changesInfo.ahead) }}</span>
-              <span v-if="changesInfo.dirty" class="agents__changes-dirty">{{ t('agents.changes.dirty') }}</span>
-            </div>
-            <ul v-if="changesInfo.conflicts.length" class="agents__conflict mono">
-              <li class="agents__conflict-head">{{ t('agents.changes.conflicts') }}</li>
-              <li v-for="f in changesInfo.conflicts" :key="f">{{ f }}</li>
-            </ul>
-            <ul v-if="changesInfo.files.length" class="agents__file-list">
-              <li v-for="f in changesInfo.files" :key="f.path" class="agents__file-item">
-                <button
-                  type="button"
-                  class="agents__file-row"
-                  :class="{ 'agents__file-row--open': openFile === f.path }"
-                  :aria-expanded="openFile === f.path"
-                  @click="toggleFile(f.path)"
-                >
-                  <span class="agents__file-path mono">{{ f.path }}</span>
-                  <span class="agents__file-stat mono">
-                    <span class="agents__diff-add">+{{ f.added }}</span>
-                    <span class="agents__diff-del">−{{ f.removed }}</span>
-                  </span>
-                </button>
-                <KDiffView
-                  v-if="openFile === f.path"
-                  class="agents__file-diff"
-                  :path="f.path"
-                  :diff="fileDiff"
-                  :loading="fileDiffLoading"
-                  :error="fileDiffError"
-                  :load="loadSessionRaw"
-                  :start-maximized="openFileMaximized"
-                  @update:maximized="onFileMaximized"
-                  @close="closeFile(true)"
-                />
-              </li>
-            </ul>
-            <p v-else class="agents__log-empty mono">{{ t('agents.changes.noFiles') }}</p>
+            <!-- One section per repository: a cross-repo session's own repository first, then
+                 each linked one, under its project's name. A single-repo session has one
+                 section and no name, as before. -->
+            <template v-for="r in changesRepos" :key="r.repo ?? ''">
+              <h3 v-if="changesRepos.length > 1" class="agents__changes-repo">{{ r.name }}</h3>
+              <div class="agents__changes-summary mono">
+                <span class="agents__changes-branch">{{ r.branch }} → {{ r.target || '—' }}</span>
+                <span>{{ t('agents.changes.commits', { n: r.ahead }, r.ahead) }}</span>
+                <span v-if="r.dirty" class="agents__changes-dirty">{{ t('agents.changes.dirty') }}</span>
+              </div>
+              <ul v-if="r.conflicts.length" class="agents__conflict mono">
+                <li class="agents__conflict-head">{{ t('agents.changes.conflicts') }}</li>
+                <li v-for="f in r.conflicts" :key="f">{{ f }}</li>
+              </ul>
+              <ul v-if="r.files.length" class="agents__file-list">
+                <li v-for="f in r.files" :key="f.path" class="agents__file-item">
+                  <button
+                    type="button"
+                    class="agents__file-row"
+                    :class="{ 'agents__file-row--open': isOpenFile(f.path, r.repo) }"
+                    :aria-expanded="isOpenFile(f.path, r.repo)"
+                    @click="toggleFile(f.path, r.repo)"
+                  >
+                    <span class="agents__file-path mono">{{ f.path }}</span>
+                    <span class="agents__file-stat mono">
+                      <span class="agents__diff-add">+{{ f.added }}</span>
+                      <span class="agents__diff-del">−{{ f.removed }}</span>
+                    </span>
+                  </button>
+                  <KDiffView
+                    v-if="isOpenFile(f.path, r.repo)"
+                    class="agents__file-diff"
+                    :path="f.path"
+                    :diff="fileDiff"
+                    :loading="fileDiffLoading"
+                    :error="fileDiffError"
+                    :load="loadSessionRaw"
+                    :start-maximized="openFileMaximized"
+                    @update:maximized="onFileMaximized"
+                    @close="closeFile(true)"
+                  />
+                </li>
+              </ul>
+              <p v-else class="agents__log-empty mono">{{ t('agents.changes.noFiles') }}</p>
+            </template>
           </template>
         </div>
         <div v-if="detailTab === 'session'" class="agents__tabpane agents__session">
@@ -749,10 +757,25 @@
               <dd class="agents__meta-value mono">{{ selectedSession.baseBranch || '—' }}</dd>
             </div>
             <!-- The PR «Створити ПР» opened and what GitHub says about it now. Checked only when
-                 the session is selected and eligible (prCheckEligible); otherwise just the link. -->
+                 the session is selected and eligible (prCheckEligible); otherwise just the link.
+                 A cross-repo session lists every repository's PR with its own state. -->
             <div v-if="selectedSession.prOpened" class="agents__meta-row">
               <dt class="agents__meta-label">{{ t('agents.pr.label') }}</dt>
-              <dd class="agents__meta-value mono">
+              <dd v-if="prPulls.length" class="agents__meta-value mono agents__pulls">
+                <span v-for="p in prPulls" :key="p.key" class="agents__pull">
+                  <span class="agents__pull-repo">{{ p.name }}</span>
+                  <a
+                    v-if="p.url"
+                    class="agents__meta-link"
+                    :href="p.url"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >{{ p.label }}</a>
+                  <span v-else>{{ p.label }}</span>
+                  <span>{{ p.state }}</span>
+                </span>
+              </dd>
+              <dd v-else class="agents__meta-value mono">
                 <a
                   v-if="prLink"
                   class="agents__meta-link"
@@ -862,8 +885,8 @@
                     <button
                       type="button"
                       class="agents__file-row"
-                      :class="{ 'agents__file-row--open': openFile === d.path }"
-                      :aria-expanded="openFile === d.path"
+                      :class="{ 'agents__file-row--open': isOpenFile(d.path) }"
+                      :aria-expanded="isOpenFile(d.path)"
                       @click="toggleFile(d.path)"
                     >
                       <span class="agents__file-path mono">{{ d.path }}</span>
@@ -891,7 +914,7 @@
                     >{{ t('agents.docs.toTask') }}</button>
                   </div>
                   <KDiffView
-                    v-if="!changedDocsListOnly && openFile === d.path"
+                    v-if="!changedDocsListOnly && isOpenFile(d.path)"
                     class="agents__file-diff"
                     :path="d.path"
                     :diff="fileDiff"
@@ -1202,23 +1225,51 @@
                 :key="opt"
                 type="button"
                 class="agents-launcher__seg-btn mono"
-                :class="{ 'agents-launcher__seg-btn--active': opt === draftMode, 'agents-launcher__seg-btn--blocked': modeBlocked(opt) }"
-                :aria-disabled="modeBlocked(opt) || undefined"
-                v-tip="modeBlocked(opt) ? t('agents.native.synergyManagedOnly') : undefined"
+                :class="{ 'agents-launcher__seg-btn--active': opt === draftMode, 'agents-launcher__seg-btn--blocked': !!modeBlockReason(opt) }"
+                :aria-disabled="!!modeBlockReason(opt) || undefined"
+                v-tip="modeBlockReason(opt)"
                 @click="pickLaunchMode(opt)"
               >{{ opt === 'managed' ? t('agents.native.modeManaged') : opt }}</button>
             </div>
             <div class="agents-launcher__hint mono">{{ t('agents.native.modeHint') }}</div>
           </div>
 
+          <!-- «Пов'язані репозиторії» (docs/specs/2026-12-02-cross-repo-cards.md, decisions 2–3): the
+               linked projects of the launch project, a card field like the rest. Only a project
+               bound here can be picked; a picked one that lost its binding or its link stays
+               uncheckable, so the card can be put right. -->
+          <div v-if="launchLinkOptions.length" class="agents-launcher__block agents-launcher__block--stack">
+            <div>
+              <div class="agents-launcher__label">{{ t('agents.launcher.linkedLabel') }}</div>
+              <div class="agents-launcher__hint mono">{{ t('agents.launcher.linkedDesc') }}</div>
+            </div>
+            <div v-for="o in launchLinkOptions" :key="o.id" class="agents-launcher__check">
+              <KCheckbox
+                :model-value="o.checked"
+                :label="o.name"
+                :disabled="!o.checked && (!o.linked || !o.bound)"
+                @update:model-value="(on: boolean) => toggleLaunchLinked(o.id, on)"
+              />
+              <p v-if="!o.linked" class="agents-launcher__check-desc">{{ t('agents.launcher.linkedUnlinked') }}</p>
+              <p v-else-if="!o.bound" class="agents-launcher__check-desc">{{ t('agents.launcher.linkedNotBound') }}</p>
+            </div>
+          </div>
+
           <div class="agents-launcher__block agents-launcher__block--stack">
             <div class="agents-launcher__check">
-              <KCheckbox v-model="draftWorktree" :label="t('agents.launcher.worktreeLabel')" />
+              <!-- Forced on while a linked repository is checked: a cross-repo card always runs in
+                   a worktree (the launch ignores «без worktree» for it). -->
+              <KCheckbox
+                :model-value="launchWorktree"
+                :disabled="draftLinked.length > 0"
+                :label="t('agents.launcher.worktreeLabel')"
+                @update:model-value="(on: boolean) => (draftWorktree = on)"
+              />
               <p class="agents-launcher__check-desc">
-                {{ t('agents.launcher.worktreeDesc') }}
+                {{ draftLinked.length ? t('agents.launcher.worktreeForced') : t('agents.launcher.worktreeDesc') }}
               </p>
             </div>
-            <div v-if="draftWorktree" class="agents-launcher__from">
+            <div v-if="launchWorktree" class="agents-launcher__from">
               <span class="agents-launcher__from-label mono">{{ t('agents.launcher.from') }}</span>
               <!-- `searchable`: `listBranches` hands over every local `refs/heads`, and in a
                    long-lived repo that is hundreds of rows sharing a handful of prefixes
@@ -1346,7 +1397,25 @@
       @update:model-value="(open: boolean) => { if (!open) prMerged = null; }"
     >
       <div v-if="prMerged" class="agents__form">
-        <i18n-t keypath="agents.pr.mergedLead" tag="p">
+        <!-- A cross-repo session: every repository's PR, all merged (the popup's rule). -->
+        <template v-if="prMerged.check.pulls?.length">
+          <p>{{ t('agents.pr.mergedLeadAll') }}</p>
+          <ul class="agents__pull-list mono">
+            <li v-for="p in pullsOf(prMerged.check)" :key="p.key" class="agents__pull">
+              <span class="agents__pull-repo">{{ p.name }}</span>
+              <a
+                v-if="p.url"
+                class="agents__meta-link"
+                :href="p.url"
+                target="_blank"
+                rel="noopener noreferrer"
+              >{{ p.label }}</a>
+              <span v-else>{{ p.label }}</span>
+              <span>{{ p.state }}</span>
+            </li>
+          </ul>
+        </template>
+        <i18n-t v-else keypath="agents.pr.mergedLead" tag="p">
           <template #pr>
             <a
               v-if="prMerged.check.url"
@@ -1398,6 +1467,7 @@ import {
   type ImageInput,
   type PrCheck,
   type PrCheckState,
+  type RepoPull,
   type Session,
   type SessionStatus,
   type TranscriptEntry,
@@ -1499,7 +1569,7 @@ import QaVerdict from 'components/agents/QaVerdict.vue';
 import KSpinner from 'components/kit/KSpinner.vue';
 import { runningTesterOf, testRunRoute } from '../lib/tester';
 import KStatusLine from 'components/kit/KStatusLine.vue';
-import type { StatusLineLoading } from '../lib/status-line';
+import type { RepoLoop, StatusLineLoading } from '../lib/status-line';
 import { usePrLoop } from 'stores/pr-loop';
 import { useOmpCheck } from 'stores/omp-check';
 import { useSessionBrowser } from 'stores/browser';
@@ -2296,7 +2366,7 @@ const detailTabs = computed(() => {
   const tabs: { value: string; label: string; count?: number; live?: boolean; status?: 'busy' | 'ok' | 'error'; closeLabel?: string }[] = [
     { value: 'log', label: t('agents.tabs.log') },
     // Counts appear once their data has: a «0» on a tab still loading would be a false answer.
-    { value: 'changes', label: t('agents.tabs.changes'), ...(changesInfo.value ? { count: changesInfo.value.files.length } : {}) },
+    { value: 'changes', label: t('agents.tabs.changes'), ...(changesInfo.value ? { count: changesFileCount.value } : {}) },
     { value: 'session', label: t('agents.tabs.session') },
     { value: 'docs', label: t('agents.tabs.docs'), ...(docsNotLoaded.value ? {} : { count: usedDocs.value.length + changedDocs.value.length }) },
     { value: 'findings', label: t('agents.tabs.findings'), count: selectedSession.value?.openFindings ?? 0 },
@@ -2652,23 +2722,52 @@ onBeforeUnmount(() => {
 // listing covers uncommitted work, so it goes stale on every edit the agent makes. A
 // non-worktree session or a git error surfaces as a message rather than throwing.
 const changesInfo = ref<Awaited<ReturnType<typeof store.finishInfo>> | null>(null);
+type ChangedFile = { path: string; added: number; removed: number };
+// One «Зміни» section per repository: the session's own, then each linked repository of a
+// cross-repo session (docs/specs/2026-12-02-cross-repo-cards.md, decision 9). `repo` is the
+// linked project's id; undefined = the session's own. A single-repo session has one section.
+type ChangesRepo = { repo: string | undefined; name: string; branch: string; target: string; ahead: number; dirty: boolean; conflicts: string[]; files: ChangedFile[] };
+const changesRepos = computed<ChangesRepo[]>(() => {
+  const info = changesInfo.value;
+  if (!info) return [];
+  const s = selectedSession.value;
+  const own: ChangesRepo = {
+    repo: undefined,
+    name: s ? projectName(s.projectId) : '',
+    branch: info.branch,
+    target: info.target,
+    ahead: info.ahead,
+    dirty: info.dirty,
+    conflicts: info.conflicts,
+    files: info.files,
+  };
+  return [own, ...(info.repos ?? []).map((r) => ({ ...r, repo: r.projectId }))];
+});
+const changesFileCount = computed(() => changesRepos.value.reduce((n, r) => n + r.files.length, 0));
+// The changed files of one repository of the listing: `repo` undefined = the session's own.
+function changedFilesOf(info: NonNullable<typeof changesInfo.value>, repo: string | undefined): ChangedFile[] {
+  return (repo ? info.repos?.find((r) => r.projectId === repo)?.files : info.files) ?? [];
+}
 const changesError = ref<string | null>(null);
 const changesLoading = ref(false);
 const docsPhase = useLoadPhase(() => docsNotLoaded.value);
 // Orders overlapping loads: a reply that lands after a newer request is discarded.
 let changesRun = 0;
 
-// One file's diff, opened by clicking its row above. The request is ordered the same way
-// the listing is: a reply that lands after a newer click, a session switch or a collapse
-// is dropped. `reset` separates opening a file (spinner) from re-reading the one already
-// open, where blanking first would flash the pane on every refresh below.
-const openFile = ref<string | null>(null);
+// One file's diff, opened by clicking its row above: its path and its repository (`repo`
+// undefined = the session's own; a linked repository's project id otherwise). The request is
+// ordered the same way the listing is: a reply that lands after a newer click, a session switch
+// or a collapse is dropped. `reset` separates opening a file (spinner) from re-reading the one
+// already open, where blanking first would flash the pane on every refresh below.
+type OpenFile = { path: string; repo: string | undefined };
+const openFile = ref<OpenFile | null>(null);
+const isOpenFile = (path: string, repo?: string): boolean => openFile.value?.path === path && openFile.value.repo === repo;
 const fileDiff = ref<FileDiff | null>(null);
 const fileDiffError = ref<string | null>(null);
 const fileDiffLoading = ref(false);
 let fileDiffRun = 0;
 
-async function loadFileDiff(id: string, path: string, reset: boolean): Promise<void> {
+async function loadFileDiff(id: string, file: OpenFile, reset: boolean): Promise<void> {
   const run = ++fileDiffRun;
   if (reset) {
     fileDiff.value = null;
@@ -2676,7 +2775,7 @@ async function loadFileDiff(id: string, path: string, reset: boolean): Promise<v
     fileDiffLoading.value = true;
   }
   try {
-    const d = await store.fileDiff(id, path);
+    const d = await store.fileDiff(id, file.path, file.repo);
     if (run !== fileDiffRun) return;
     fileDiff.value = d;
     fileDiffError.value = null;
@@ -2697,16 +2796,20 @@ function rememberOpenFile(): void {
   const id = store.selectedSessionId;
   if (!id) return;
   try {
-    if (openFile.value) localStorage.setItem(openFileKey(id), JSON.stringify({ path: openFile.value, maximized: openFileMaximized.value }));
-    else localStorage.removeItem(openFileKey(id));
+    if (openFile.value) {
+      const { path, repo } = openFile.value;
+      localStorage.setItem(openFileKey(id), JSON.stringify({ path, ...(repo ? { repo } : {}), maximized: openFileMaximized.value }));
+    } else localStorage.removeItem(openFileKey(id));
   } catch {
     /* storage unavailable: the diff is just not restored */
   }
 }
-function savedOpenFile(id: string): { path: string; maximized: boolean } | null {
+function savedOpenFile(id: string): (OpenFile & { maximized: boolean }) | null {
   try {
-    const v = JSON.parse(localStorage.getItem(openFileKey(id)) ?? 'null') as { path?: unknown; maximized?: unknown } | null;
-    return v && typeof v.path === 'string' ? { path: v.path, maximized: v.maximized === true } : null;
+    const v = JSON.parse(localStorage.getItem(openFileKey(id)) ?? 'null') as { path?: unknown; repo?: unknown; maximized?: unknown } | null;
+    return v && typeof v.path === 'string'
+      ? { path: v.path, repo: typeof v.repo === 'string' ? v.repo : undefined, maximized: v.maximized === true }
+      : null;
   } catch {
     return null;
   }
@@ -2716,14 +2819,15 @@ function onFileMaximized(on: boolean): void {
   rememberOpenFile();
 }
 // Once the agent's changed files are listed: reopen the file from last time, if it is still
-// among them.
+// among its repository's.
 function restoreOpenFile(id: string): void {
   if (store.selectedSessionId !== id || openFile.value) return;
   const saved = savedOpenFile(id);
-  if (!saved || !changesInfo.value?.files.some((f) => f.path === saved.path)) return;
+  const info = changesInfo.value;
+  if (!saved || !info || !changedFilesOf(info, saved.repo).some((f) => f.path === saved.path)) return;
   openFileMaximized.value = saved.maximized;
-  openFile.value = saved.path;
-  void loadFileDiff(id, saved.path, true);
+  openFile.value = { path: saved.path, repo: saved.repo };
+  void loadFileDiff(id, openFile.value, true);
 }
 
 // Bumping the run counter is what makes a collapse final: an in-flight reply for the file
@@ -2737,23 +2841,24 @@ function closeFile(forget = false): void {
   if (forget) rememberOpenFile();
 }
 
-// Raw bytes for the diff's preview mode (Markdown/HTML/PDF), read from the session's worktree.
+// Raw bytes for the diff's preview mode (Markdown/HTML/PDF), read from the worktree of the open
+// file's repository.
 function loadSessionRaw(path: string): Promise<Blob> {
   const id = store.selectedSessionId;
   if (!id) return Promise.reject(new Error('no session selected'));
-  return store.sessionRaw(id, path);
+  return store.sessionRaw(id, path, openFile.value?.repo);
 }
 
-function toggleFile(path: string): void {
+function toggleFile(path: string, repo?: string): void {
   const id = store.selectedSessionId;
-  if (!id || openFile.value === path) {
+  if (!id || isOpenFile(path, repo)) {
     closeFile(true);
     return;
   }
   openFileMaximized.value = false;
-  openFile.value = path;
+  openFile.value = { path, repo };
   rememberOpenFile();
-  void loadFileDiff(id, path, true);
+  void loadFileDiff(id, openFile.value, true);
 }
 
 // `reset` separates opening the tab (blank + spinner) from refreshing it in place,
@@ -2773,8 +2878,9 @@ async function loadChanges(id: string, reset: boolean): Promise<void> {
     // The open file tracks the same refresh as the listing: the agent is still editing it.
     // It can also drop out of the listing entirely (an edit reverted), and then there is no
     // diff left to show.
-    if (openFile.value && !info.files.some((f) => f.path === openFile.value)) closeFile();
-    else if (openFile.value) void loadFileDiff(id, openFile.value, false);
+    const open = openFile.value;
+    if (open && !changedFilesOf(info, open.repo).some((f) => f.path === open.path)) closeFile();
+    else if (open) void loadFileDiff(id, open, false);
   } catch (e) {
     if (run !== changesRun) return;
     changesError.value = e instanceof Error ? e.message : String(e);
@@ -2919,6 +3025,19 @@ const prStateWord = computed(() => {
   if (selectedPrCheck.value) return t(PR_STATE_KEYS[selectedPrCheck.value.state]);
   return prChecking.value ? t('agents.pr.state.checking') : undefined;
 });
+// A cross-repo session's PRs (docs/specs/2026-12-02-cross-repo-cards.md, decision 10): one per
+// repository that needs one, the session's own first, each with GitHub's word for it — so a
+// partly merged card says which PRs are still open.
+function pullsOf(check: PrCheck | undefined): { key: string; name: string; url?: string; label: string; state: string }[] {
+  return (check?.pulls ?? []).map((p: RepoPull) => ({
+    key: p.projectId,
+    name: projectName(p.projectId),
+    ...(p.url ? { url: p.url } : {}),
+    label: p.url ? prLabel(p.url, p.number) : p.number != null ? `#${p.number}` : 'PR',
+    state: t(PR_STATE_KEYS[p.state]),
+  }));
+}
+const prPulls = computed(() => pullsOf(selectedPrCheck.value));
 
 // ctx% is already 0–100 as reported by omp — render verbatim, never ×100.
 function ctxOf(s: Session): string | undefined {
@@ -3044,6 +3163,10 @@ const effortPickOptions = computed(() => {
   return EFFORT_OPTIONS.filter((o) => allowed.includes(o.value)).map((o) => ({ value: o.value, label: t(o.labelKey) }));
 });
 const draftWorktree = ref(true);
+// «Пов'язані репозиторії»: project ids of the launch project's linked projects this card also
+// works in. Any checked one forces the worktree and «Керманич» mode (`--add-dir` is omp's).
+const draftLinked = ref<string[]>([]);
+const launchWorktree = computed(() => draftWorktree.value || draftLinked.value.length > 0);
 // «Приховати з дошки». Off by default: a card is team work unless its author says
 // otherwise, and a default-hidden launcher would quietly empty the board.
 const draftHidden = ref(false);
@@ -3064,13 +3187,42 @@ const draftBaseBranch = ref('');
 // holds for this launcher only.
 const draftMode = ref<LaunchMode>('managed');
 function pickLaunchMode(mode: LaunchMode): void {
-  if (modeBlocked(mode)) {
-    explainBlocked(t('agents.native.synergyManagedOnly'));
+  const reason = modeBlockReason(mode);
+  if (reason) {
+    explainBlocked(reason);
     return;
   }
   draftMode.value = mode;
 }
 const launchNative = computed(() => draftMode.value !== 'managed');
+// The linked projects the launcher offers: the launch project's links in the cloud, plus any
+// the card names that are no longer linked (shown so they can be unchecked — the launch would
+// refuse them with `linked_project_not_linked`). A project the cloud list does not hold is left
+// out; `bound` is this machine's binding, from the LOCAL row.
+const launchLinkOptions = computed(() => {
+  const id = launchProjectId.value;
+  const linked = new Set(id ? (projects.byId.get(id)?.linkedProjectIds ?? []) : []);
+  const ids = [...linked, ...draftLinked.value.filter((x) => !linked.has(x))];
+  return ids.flatMap((pid) => {
+    const p = projects.byId.get(pid);
+    if (!p) return [];
+    return [
+      {
+        id: pid,
+        name: p.name,
+        linked: linked.has(pid),
+        checked: draftLinked.value.includes(pid),
+        bound: !!store.projects.find((x) => x.id === pid)?.localRepoPath,
+      },
+    ];
+  });
+});
+function toggleLaunchLinked(id: string, on: boolean): void {
+  const rest = draftLinked.value.filter((x) => x !== id);
+  draftLinked.value = on ? [...rest, id] : rest;
+  // A native harness gets no `--add-dir`: checking a repository takes the launch back to «Керманич».
+  if (on && launchNative.value) draftMode.value = 'managed';
+}
 // A blocked control's reason, on click — hover and focus show it through v-tip.
 function explainBlocked(reason: string): void {
   store.notify(reason, 'info');
@@ -3082,9 +3234,14 @@ const editingTaskId = ref<string | null>(null);
 const editingTask = computed<Task | undefined>(() =>
   editingTaskId.value ? board.tasks.find((t) => t.id === editingTaskId.value) : undefined,
 );
-// A card that continues a «Синергія» prototype runs only in «Керманич» (docs/specs/2026-11-09-merge-design-into-synergy.md, decision 5).
-function modeBlocked(mode: LaunchMode): boolean {
-  return mode !== 'managed' && !!editingTask.value?.synergyBranch;
+// Why a native «Режим» cannot be picked, or undefined when it can. A card that continues a
+// «Синергія» prototype runs only in «Керманич» (docs/specs/2026-11-09-merge-design-into-synergy.md,
+// decision 5), and so does a cross-repo one (docs/specs/2026-12-02-cross-repo-cards.md, decision 3).
+function modeBlockReason(mode: LaunchMode): string | undefined {
+  if (mode === 'managed') return undefined;
+  if (editingTask.value?.synergyBranch) return t('agents.native.synergyManagedOnly');
+  if (draftLinked.value.length) return t('agents.launcher.linkedManagedOnly');
+  return undefined;
 }
 // A colleague's card (one assigned to me from «Задачі») cannot be switched to auto-run by me.
 const draftAutoRunLocked = computed(() => autoRunSwitchLocked(draftAutoRun.value, editingTask.value, auth.user?.id ?? ''));
@@ -3106,7 +3263,7 @@ const branchNameHint = computed(() => {
 });
 // Right-column summary line under the branch box.
 const branchHint = computed(() =>
-  draftWorktree.value
+  launchWorktree.value
     ? t('agents.launcher.branchHintWorktree', { base: draftBaseBranch.value || launchProject.value?.defaultBranch || 'HEAD' })
     : t('agents.launcher.branchHintInplace'),
 );
@@ -3318,6 +3475,8 @@ function openLauncher(card?: Task, deepAnalysis = false): void {
     ? (card!.prefix as BranchPrefix)
     : 'feature';
   draftWorktree.value = card?.worktree ?? true;
+  // Ids the cloud list no longer holds (a deleted project) are dropped once that list is an answer.
+  draftLinked.value = (card?.linkedProjectIds ?? []).filter((x) => !projects.listRead || projects.byId.has(x));
   draftBranchSlug.value = card?.branchSlug ?? '';
   draftEstimate.value = estimateTextFromMinutes(card?.estimateMinutes);
   draftHidden.value = card?.hidden ?? false;
@@ -3331,7 +3490,9 @@ function openLauncher(card?: Task, deepAnalysis = false): void {
   nameEdited.value = !!card || draftName.value !== taskNameFromText(draftTask.value);
   launcherError.value = null;
   clearLaunchImages();
-  draftMode.value = defaultLaunchMode(auth.provider, { synergy: !!card?.synergyBranch });
+  draftMode.value = defaultLaunchMode(auth.provider, {
+    synergy: !!card?.synergyBranch || draftLinked.value.length > 0,
+  });
   launcherOpen.value = true;
   void nextTick(() => taskInput.value?.focus());
 }
@@ -3361,6 +3522,7 @@ function openTaskFromText(
   draftEffort.value = textDefault?.defaultEffort ?? '';
   draftPrefix.value = 'feature';
   draftWorktree.value = true;
+  draftLinked.value = [];
   draftHidden.value = false;
   draftBranchSlug.value = '';
   draftEstimate.value = '';
@@ -3439,6 +3601,7 @@ async function submitLauncher(asTask: boolean): Promise<void> {
     baseBranch: draftBaseBranch.value || undefined,
     branchSlug: draftBranchSlug.value,
     estimate: draftEstimate.value,
+    linked: draftLinked.value,
   };
   const images = launchImages.value.map((i) => ({ data: i.data, mimeType: i.mimeType }));
   launcherError.value = null;
@@ -3807,33 +3970,48 @@ async function onLineResolve(): Promise<void> {
 }
 
 // «Петля після ПР»: «Продовжити петлю», «Передати агенту», and «Передати» on one comment from an
-// author without access (keyed, so one row's spinner leaves the others alone).
-const loopResumeAction = useAsyncAction((s: Session) => prLoop.resume(s.id));
-const loopSendAction = useAsyncAction((s: Session) => prLoop.send(s.id));
-const loopPassAction = useKeyedAction((key: string, s: Session) => prLoop.send(s.id, [key]));
-async function onLoopResume(): Promise<void> {
+// author without access. Keyed: the first two by the PR's repository ('' for the session's own,
+// else a linked project's id), «Передати» by the comment — one row's spinner leaves the others
+// alone.
+const loopResumeAction = useKeyedAction((repo: string, s: Session) => prLoop.resume(s.id, repo || undefined));
+const loopSendAction = useKeyedAction((repo: string, s: Session) => prLoop.send(s.id, undefined, repo || undefined));
+const loopPassAction = useKeyedAction((key: string, s: Session, repo: string | undefined) => prLoop.send(s.id, [key], repo));
+async function onLoopResume(repo?: string): Promise<void> {
   const s = selectedSession.value;
-  if (s) await loopResumeAction.run(s);
+  if (s) await loopResumeAction.run(repo ?? '', s);
 }
-async function onLoopSend(): Promise<void> {
+async function onLoopSend(repo?: string): Promise<void> {
   const s = selectedSession.value;
-  if (s) await loopSendAction.run(s);
+  if (s) await loopSendAction.run(repo ?? '', s);
 }
-async function onLoopPass(key: string): Promise<void> {
+async function onLoopPass(key: string, repo?: string): Promise<void> {
   const s = selectedSession.value;
-  if (s) await loopPassAction.run(key, s);
+  if (s) await loopPassAction.run(key, s, repo);
 }
+
+// A cross-repo session's linked repositories' PRs for its status line and its card, per session
+// id, each under its project's name. Built once per change, so a card's prop keeps its identity.
+const NO_REPO_LOOPS: readonly RepoLoop[] = [];
+const repoLoops = computed<Record<string, RepoLoop[]>>(() =>
+  Object.fromEntries(
+    Object.entries(prLoop.repos).map(([id, of]) => [id, Object.entries(of).map(([repo, state]) => ({ repo, name: projectName(repo), state }))]),
+  ),
+);
 
 const lineLoading = computed<StatusLineLoading>(() => {
   const s = selectedSession.value;
+  const linked = s ? repoLoops.value[s.id] ?? NO_REPO_LOOPS : NO_REPO_LOOPS;
+  const untrusted = [s ? prLoop.states[s.id] : undefined, ...linked.map((r) => r.state)].flatMap((l) => l?.review.untrusted ?? []);
   return {
     runNow: runNowAction.busy.value,
     restart: restartAction.busy.value || selectedPending.value,
     resume: resumeNativeAction.busy.value || (!!s && refreshingId.value === s.id),
     resolve: resolveAction.busy.value,
-    loopResume: loopResumeAction.busy.value,
-    loopSend: loopSendAction.busy.value,
-    pass: (s ? prLoop.states[s.id]?.review.untrusted ?? [] : []).filter((c) => loopPassAction.busyFor(c.key)).map((c) => c.key),
+    loopResume: loopResumeAction.busyFor(''),
+    loopSend: loopSendAction.busyFor(''),
+    repoLoopResume: linked.filter((r) => loopResumeAction.busyFor(r.repo)).map((r) => r.repo),
+    repoLoopSend: linked.filter((r) => loopSendAction.busyFor(r.repo)).map((r) => r.repo),
+    pass: untrusted.filter((c) => loopPassAction.busyFor(c.key)).map((c) => c.key),
   };
 });
 
@@ -4676,6 +4854,21 @@ function openDocTask(path: string): void {
 }
 .agents__changes-branch { color: var(--k-text); }
 .agents__changes-dirty { color: var(--k-accent); }
+// A cross-repo session's repository name over its section; every one after the first is set
+// apart from the file list above it.
+.agents__changes-repo {
+  margin: 0;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--k-muted);
+  font-weight: 600;
+
+  &:not(:first-child) {
+    padding-top: 14px;
+    border-top: 1px solid var(--k-line);
+  }
+}
 
 .agents__conflict {
   margin: 0;
@@ -4885,6 +5078,27 @@ function openDocTask(path: string): void {
   text-align: right;
   overflow-wrap: anywhere;
 }
+// A cross-repo session's PRs: one line per repository — its name, the link and GitHub's word.
+.agents__pulls {
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+}
+.agents__pull-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12.5px;
+}
+.agents__pull {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.agents__pull-repo { color: var(--k-muted); }
 // The one value nobody reads and everybody copies: one click takes the whole uuid, so a
 // 36-character drag across a wrapped line can't end up short.
 .agents__meta-value--id {

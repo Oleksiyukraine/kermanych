@@ -59,6 +59,29 @@ export type DocLinkEmbedCheck = {
   status?: number;
 };
 
+// One linked repository of a cross-repo session (docs/specs/2026-12-02-cross-repo-cards.md):
+// another project of the card's workspace that the session works in beside its own, on the same
+// branch, in a worktree of its own passed to omp as `--add-dir`. `worktreePath` is "" once the
+// session was finished (like `Session.worktreePath`); `baseBranch` is the base of THIS repository
+// (its project's default, else its checkout's branch); `prUrl` is this repository's pull request
+// once one surfaced in the session's output.
+export type SessionRepo = { projectId: string; worktreePath: string; baseBranch?: string; prUrl?: string };
+
+// What «Зміни» shows for one linked repository of a cross-repo session: the same figures
+// `finishInfo` gives for the session's own repository.
+export type RepoChanges = {
+  projectId: string;
+  name: string;
+  path: string;
+  branch: string;
+  target: string;
+  ahead: number;
+  behind: number;
+  dirty: boolean;
+  conflicts: string[];
+  files: { path: string; added: number; removed: number }[];
+};
+
 export type Session = {
   id: string; projectId: string; name: string; task: string;
   // The cloud task this session executes, when it was launched from the board.
@@ -146,12 +169,16 @@ export type Session = {
   prOpened?: boolean;
   // The pull request's URL: the first PR URL that surfaced together with `prOpened`. Absent on
   // sessions that opened their PR before it was stored; the merged-PR check then looks the PR up
-  // by branch (docs/specs/2026-10-26-pr-merged-close-prompt.md, decision 4).
+  // by branch (docs/specs/2026-10-26-pr-merged-close-prompt.md, decision 4). A cross-repo session
+  // stores here only a URL of its own repository; a linked repository's goes to its `extraRepos` row.
   prUrl?: string;
   // When `prOpened` was first set (ISO), for «Аналітика»'s «PR відкрито» (docs/specs/2026-11-07-developer-analytics.md,
   // decision 5). Absent on sessions that opened their PR before it was stored and whose harness
   // file the history import could not date it from.
   prOpenedAt?: string;
+  // The linked repositories of a cross-repo card (docs/specs/2026-12-02-cross-repo-cards.md),
+  // stamped at launch. Absent for every single-repository session.
+  extraRepos?: SessionRepo[];
   // Live-only: the running (or the last settled) turn was started by «Петля після ПР»
   // (docs/specs/2026-11-23-pr-feedback-loop.md, decision 10), so its settle at `in_review` is not
   // the operator's turn. Cleared by the operator's next message.
@@ -170,7 +197,12 @@ export type Session = {
 // a session that is not eligible for the check. `leftover` is set only for `merged`: work on the
 // local branch the merged PR does not carry (uncommitted changes, commits after its head).
 export type PrCheckState = "open" | "merged" | "closed" | "not_found" | "unsupported" | "no_access" | "rate_limited" | "offline" | "error";
-export type PrCheck = { state: PrCheckState; url?: string; number?: number; leftover?: { dirty: boolean; unpushed: boolean } };
+// One repository's pull request of a cross-repo session (docs/specs/2026-12-02-cross-repo-cards.md,
+// decision 10). `projectId` is the session's own project for its own repository.
+export type RepoPull = { projectId: string; state: PrCheckState; url?: string; number?: number };
+// `pulls`: set for a cross-repo session — every repository that needs a pull request, the
+// session's own first. `state` is then `merged` only when every one of them is merged.
+export type PrCheck = { state: PrCheckState; url?: string; number?: number; leftover?: { dirty: boolean; unpushed: boolean }; pulls?: RepoPull[] };
 
 // One selectable model, as the local omp catalog reports it (`omp models --json`): only
 // providers this machine has credentials for appear, so the list is what can actually run
@@ -358,7 +390,7 @@ export type ServerEvent =
   | { type: "git_clone"; state: GitCloneState }
   // «Петля після ПР» (docs/specs/2026-11-23-pr-feedback-loop.md): a watched session's loop state
   // changed; `state: null` = it is not watched any more (session gone, retired, PR lost).
-  | { type: "pr_loop_update"; sessionId: string; state: PrLoopState | null }
+  | { type: "pr_loop_update"; sessionId: string; repo?: string; state: PrLoopState | null }
   // «Пульт» (docs/specs/2026-11-24-mobile-remote-control.md): its switch, Tailscale checks, serve
   // phase or paired phones changed. The settings section and the bottom-bar mark redraw from it.
   | { type: "remote_update"; state: RemoteState }

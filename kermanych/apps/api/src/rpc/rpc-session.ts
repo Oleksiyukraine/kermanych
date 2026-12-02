@@ -43,7 +43,7 @@ export class RpcSession implements AgentRuntime {
   // otherwise liveOrResume's fast path hands a caller the dying child and the write to its
   // already-ended stdin vanishes, the exact silent loss the resume-on-dead contract prevents.
   private stopping = false;
-  constructor(private opts: { cwd: string; model?: string; thinking?: ThinkingLevel; ompPath?: string; fork?: string; noTools?: boolean; tools?: string[]; noLsp?: boolean; appendSystemPrompt?: string; commandTimeoutMs?: number; configPaths?: string[]; extensionPath?: string; subagentSubscription?: SubagentSubscriptionLevel; mcp?: RuntimeLaunchOpts["mcp"]; env?: RuntimeLaunchOpts["env"]; onSpawn?: RuntimeLaunchOpts["onSpawn"]; hostTools?: RuntimeLaunchOpts["hostTools"] }) {}
+  constructor(private opts: { cwd: string; addDirs?: string[]; model?: string; thinking?: ThinkingLevel; ompPath?: string; fork?: string; noTools?: boolean; tools?: string[]; noLsp?: boolean; appendSystemPrompt?: string; commandTimeoutMs?: number; configPaths?: string[]; extensionPath?: string; subagentSubscription?: SubagentSubscriptionLevel; mcp?: RuntimeLaunchOpts["mcp"]; env?: RuntimeLaunchOpts["env"]; onSpawn?: RuntimeLaunchOpts["onSpawn"]; hostTools?: RuntimeLaunchOpts["hostTools"] }) {}
 
   onEvent(cb: (e: RpcEvent) => void) { this.eventCbs.push(cb); }
   onExit(cb: (code: number | null, reason: string, cause?: AuthFailureCode) => void) { this.exitCbs.push(cb); }
@@ -52,6 +52,9 @@ export class RpcSession implements AgentRuntime {
 
   async start(): Promise<void> {
     const argv = ["omp", "--mode", "rpc", "--cwd", this.opts.cwd];
+    // A cross-repo session's linked worktrees (docs/specs/2026-12-02-cross-repo-cards.md,
+    // decision 7): workspace directories beyond the cwd. Launch-time only.
+    for (const dir of this.opts.addDirs ?? []) argv.push("--add-dir", dir);
     // Config overlays, in order (omp accepts the flag repeated; later files win): the project's
     // skill library and the machine resource limits. Launch-time only: no RPC command can add
     // skills or change task.maxConcurrency for a running child.

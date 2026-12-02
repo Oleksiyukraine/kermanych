@@ -34,6 +34,9 @@ export type NoticeCode =
   // supervisor.service.ts — the base-sync notices (docs/specs/2026-10-14-create-pr-base-sync.md):
   | "base_fetch_failed" // supervisor.service.ts launch — origin/<base> could not be refreshed; forked from the last-known base (params: { base, ref })
   | "pr_behind_base" // supervisor.service.ts after a PR/commit turn — the PR head lacks commits of origin/<base> (params: { base, count })
+  // supervisor.service.ts — the same two for a linked repository of a cross-repo session (docs/specs/2026-12-02-cross-repo-cards.md):
+  | "base_fetch_failed_repo" // launch — the linked repository's origin/<base> could not be refreshed (params: { repo, base, ref })
+  | "pr_behind_base_repo" // after a PR/commit turn — the linked repository's PR head lacks commits of origin/<base> (params: { repo, base, count })
   // runtime/*-runtime.ts — a runtime child that DIED MID-SESSION, long after its launch was
   // called a success. The launch-time twins of these live in `ApiErrorCode` below: the same
   // machine fault is a thrown error when it stops a session from starting, and a transcript
@@ -147,6 +150,9 @@ export type ApiErrorCode =
   | "inplace_tree_dirty" // the project checkout has uncommitted changes (params: { count, files } — files: the first few paths, comma-joined, `…` when cut)
   | "inplace_already_active" // another in-place agent already owns the project checkout (params: none)
   | "inplace_detached_head" // the project checkout is on no branch (params: none)
+  // supervisor.service.ts launchTask — a cross-repo card refused (docs/specs/2026-12-02-cross-repo-cards.md, decision 3):
+  | "linked_project_not_bound" // a linked project the card names is not bound on this machine (params: { project })
+  | "linked_project_not_linked" // the card names a project not linked to its own any more (params: { project })
   // voice/voice.service.ts — a voice conversation that could not start, or a key check:
   | "voice_key_missing" // no OpenAI key stored and no OPENAI_API_KEY (params: none)
   | "voice_key_invalid" // OpenAI refused the key, 401 (params: none)
@@ -184,6 +190,8 @@ export const NOTICE_CODES = [
   "minion_takeover_started",
   "base_fetch_failed",
   "pr_behind_base",
+  "base_fetch_failed_repo",
+  "pr_behind_base_repo",
   "omp_not_authenticated",
   "omp_binary_missing",
   "project_dir_missing",
@@ -270,6 +278,8 @@ export const API_ERROR_CODES = [
   "inplace_tree_dirty",
   "inplace_already_active",
   "inplace_detached_head",
+  "linked_project_not_bound",
+  "linked_project_not_linked",
   "voice_key_missing",
   "voice_key_invalid",
   "voice_no_access",

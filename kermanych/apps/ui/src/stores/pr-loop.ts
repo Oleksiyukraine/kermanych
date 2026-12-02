@@ -30,26 +30,46 @@ export function prLoopEvents(before: PrLoopState, next: PrLoopState): PrLoopEven
 
 export const usePrLoop = defineStore('pr-loop', () => {
   const local = useOrchestrator();
-  // Per session id. A session absent here is not watched (or not read yet): the status line then
-  // shows the plain «На ревʼю».
+  // Per session id, the session's own repository's PR (a state without `repo`). A session absent
+  // here is not watched (or not read yet): the status line then shows the plain «На ревʼю».
   const states = ref<Record<string, PrLoopState>>({});
+  // A cross-repo session's linked repositories' PRs (docs/specs/2026-12-02-cross-repo-cards.md,
+  // decision 11): per session id, then per linked project id.
+  const repos = ref<Record<string, Record<string, PrLoopState>>>({});
 
   function put(s: PrLoopState): void {
-    states.value = { ...states.value, [s.sessionId]: s };
+    if (!s.repo) {
+      states.value = { ...states.value, [s.sessionId]: s };
+      return;
+    }
+    repos.value = { ...repos.value, [s.sessionId]: { ...repos.value[s.sessionId], [s.repo]: s } };
   }
-  function drop(id: string): void {
-    if (!(id in states.value)) return;
-    const next = { ...states.value };
-    delete next[id];
-    states.value = next;
+  function drop(id: string, repo: string | undefined): void {
+    if (!repo) {
+      if (!(id in states.value)) return;
+      const next = { ...states.value };
+      delete next[id];
+      states.value = next;
+      return;
+    }
+    const of = repos.value[id];
+    if (!of || !(repo in of)) return;
+    const rest = { ...of };
+    delete rest[repo];
+    const next = { ...repos.value };
+    if (Object.keys(rest).length) next[id] = rest;
+    else delete next[id];
+    repos.value = next;
   }
 
   // Decision 10: a toast and, while the window is unfocused, a native notification with the Dock
   // bounce — the pair «Посіпака»'s pause uses (stores/minion.ts). The bounce follows the
-  // «Підстрибувати» switch (lib/dock.ts). Both open the session.
+  // «Підстрибувати» switch (lib/dock.ts). Both open the session. A linked repository's PR is named
+  // after its project, so the operator knows which of the card's PRs it is.
   function announce(s: PrLoopState, event: PrLoopEvent): void {
     const session = local.sessions.find((x) => x.id === s.sessionId);
-    const name = session?.name ?? (s.pr ? `#${s.pr.number}` : '');
+    const repoName = s.repo ? (local.projects.find((p) => p.id === s.repo)?.name ?? s.repo) : '';
+    const name = [session?.name ?? (s.pr ? `#${s.pr.number}` : ''), repoName].filter(Boolean).join(' · ');
     const body = globalTr.t(
       `prLoop.notify.${event}`,
       { n: s.loop.maxRounds, min: s.ci.stuckMin ?? 0, pr: s.pr ? `#${s.pr.number}` : '' },
@@ -71,11 +91,12 @@ export const usePrLoop = defineStore('pr-loop', () => {
     }
   }
 
-  // An event for a session already known announces what changed. A read never does: the first one
+  // An event for a PR already known announces what changed. A read never does: the first one
   // has no «before», and a reconnect's re-read would announce what the operator may have seen.
-  function onUpdate(sessionId: string, next: PrLoopState | null): void {
-    if (!next) return drop(sessionId);
-    const before = states.value[sessionId];
+  // `repo`: the linked repository the event is about; absent = the session's own.
+  function onUpdate(sessionId: string, repo: string | undefined, next: PrLoopState | null): void {
+    if (!next) return drop(sessionId, repo);
+    const before = repo ? repos.value[sessionId]?.[repo] : states.value[sessionId];
     put(next);
     if (before) for (const event of prLoopEvents(before, next)) announce(next, event);
   }
@@ -88,7 +109,14 @@ export const usePrLoop = defineStore('pr-loop', () => {
     try {
       const list = await api.prLoop();
       if (run !== readRun) return;
-      states.value = Object.fromEntries(list.map((s) => [s.sessionId, s]));
+      const own: Record<string, PrLoopState> = {};
+      const linked: Record<string, Record<string, PrLoopState>> = {};
+      for (const s of list) {
+        if (s.repo) (linked[s.sessionId] ??= {})[s.repo] = s;
+        else own[s.sessionId] = s;
+      }
+      states.value = own;
+      repos.value = linked;
     } catch {
       // The api is down or restarting: the next snapshot reads again. The status line keeps
       // what it had; a missing state only means the plain «На ревʼю».
@@ -101,7 +129,7 @@ export const usePrLoop = defineStore('pr-loop', () => {
     if (e.type === 'snapshot') void load();
     else if (e.type === 'pr_loop_update') {
       readRun++;
-      onUpdate(e.sessionId, e.state);
+      onUpdate(e.sessionId, e.repo, e.state);
     }
   });
   // Created after the first snapshot (a hot reload): read now rather than wait for a reconnect.
@@ -109,17 +137,17 @@ export const usePrLoop = defineStore('pr-loop', () => {
 
   // The actions; the callers wrap them in useAsyncAction / useKeyedAction for the spinner and the
   // error toast. The api answers `send` with nothing to paint: the session's own turn and the next
-  // `pr_loop_update` show the result.
-  async function send(id: string, keys?: string[]): Promise<void> {
-    await api.prLoopSend(id, keys);
+  // `pr_loop_update` show the result. `repo`: a linked repository's PR; absent = the session's own.
+  async function send(id: string, keys?: string[], repo?: string): Promise<void> {
+    await api.prLoopSend(id, keys, repo);
   }
-  async function resume(id: string): Promise<void> {
+  async function resume(id: string, repo?: string): Promise<void> {
     readRun++;
-    put(await api.prLoopResume(id));
+    put(await api.prLoopResume(id, repo));
   }
   const settings = (projectId: string): Promise<PrLoopSettings> => api.prLoopSettings(projectId);
   const saveSettings = (projectId: string, patch: Partial<PrLoopSettings>): Promise<PrLoopSettings> =>
     api.setPrLoopSettings(projectId, patch);
 
-  return { states, load, send, resume, settings, saveSettings };
+  return { states, repos, load, send, resume, settings, saveSettings };
 });

@@ -2200,6 +2200,50 @@ phases, interactive prompts and the provider-plan spend under the account name (
 THAT a task waits for input, and only the person running it can answer, on their own
 machine.
 
+### Cross-repo cards («Пов'язані репозиторії»)
+
+A feature that touches both a front end and a back end is one card, one session and one branch,
+even when the two live in separate repositories (separate projects).
+
+- **Link the projects.** Settings → project → «Git Налаштування» → «Пов'язані проєкти» lists
+  the other projects of the same workspace; tick the ones this project works with and save. The
+  link is stored in the cloud (`projects.linked_project_ids`) and is symmetric: linking FE to BE
+  also links BE to FE, for every member of the workspace.
+- **Pick them on the card.** The launcher shows «Пов'язані репозиторії» for a project that has
+  links; ticked ones are stored on the card (`tasks.linked_project_ids`), so a teammate's ▶ and
+  «Посіпака» launch the same set. A linked project not bound on this machine cannot be ticked.
+  A cross-repo card always runs in a worktree and only in «Керманич» (native harnesses are
+  refused). The launch refuses a project that is no longer linked or not bound here before it
+  touches git.
+- **Run.** The launch makes a worktree on the same branch in each linked repository, forked
+  from that repository's own base (its project's default branch, else the branch its checkout is
+  on), copies that project's `carryFiles` into it, and starts omp with `--add-dir <worktree>` for
+  each. The opening prompt and the agent's system prompt name every repository: its path, whether
+  it is the working directory or a linked one, its role from the project's platform (web front
+  end, back end, mobile app) and the base its PR targets. Discussions, reviews and tester runs of
+  the session get the same directories.
+- **«Зміни» and finishing.** «Зміни» and the finish sheet show one section per repository: branch,
+  base, commits, uncommitted work, conflicts and files; a file's diff opens from its own worktree.
+  A conflict in any repository holds the session at `conflict`, and «Вирішити автоматично» names
+  the files of all of them. «Завершити» commits loose work and removes every worktree, keeping
+  the branch in each; reopening brings them all back; deleting the session removes them and their
+  branches.
+- **Pull requests.** «Створити ПР» asks the agent for one PR per repository that has changes,
+  each base-synced and pushed with that repository's own `GIT_TOKEN`, then a
+  `## Related pull requests` section in each PR linking the others. The PR URLs the agent prints
+  are matched to repositories by `origin`. After the turn, every repository's pushed branch is
+  checked against its base. «Петля після ПР» watches every PR of the session separately: the
+  status line lists each linked repository's PR with its CI, review and its own «Продовжити
+  петлю» / «Передати агенту»; a round for a linked PR tells the agent which worktree to work in.
+- **Done only when all are merged.** The merged-PR check asks GitHub about every repository
+  that needs a PR (one whose URL was captured, or whose branch carries work past its base).
+  «Сесія» lists each PR with its state, so a partly merged card shows which are still open;
+  «PR змерджено» / «Закрити задачу» appears only once all of them are merged, and only then does
+  the card move to «Завершені».
+
+The documentation gate, «Файли» and the live preview work with the card's own repository.
+(Spec: `docs/specs/2026-12-02-cross-repo-cards.md`.)
+
 ### Agent findings («Знахідки»)
 
 Agents often notice problems outside their own task. A session's agent can report one

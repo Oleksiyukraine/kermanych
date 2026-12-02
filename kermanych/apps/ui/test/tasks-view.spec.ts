@@ -108,12 +108,34 @@ describe('taskPatchFromDraft', () => {
       deepAnalysis: false,
       branch: 'develop',
       branchSlug: '',
+      linkedProjectIds: [],
       estimateMinutes: null,
     });
   });
 
   it('leaves the estimate alone when the typed one is refused', () => {
     expect(taskPatchFromDraft({ ...draft, estimate: 'soon' }, false)).not.toHaveProperty('estimateMinutes');
+  });
+});
+
+describe('linked repositories', () => {
+  // A cross-repo card always runs in a worktree (the launch ignores «без worktree» for it), so
+  // the card must not record «in place» while it names linked repositories.
+  it('sends the selection on a new card only when there is one, and forces the worktree', () => {
+    expect(taskInsertFromDraft(draft, 'p1', ME)).not.toHaveProperty('linkedProjectIds');
+    expect(taskInsertFromDraft({ ...draft, linked: [] }, 'p1', ME)).not.toHaveProperty('linkedProjectIds');
+    const insert = taskInsertFromDraft({ ...draft, worktree: false, linked: ['p2'] }, 'p1', ME);
+    expect(insert).toMatchObject({ linkedProjectIds: ['p2'], worktree: true, branch: 'develop' });
+  });
+
+  // An absent key would leave the column alone, so unchecking every repository has to travel as [].
+  it('always sends the selection on an edit, so unchecking clears it', () => {
+    expect(taskPatchFromDraft({ ...draft, linked: ['p2', 'p3'] }, false).linkedProjectIds).toEqual(['p2', 'p3']);
+    expect(taskPatchFromDraft({ ...draft, linked: [] }, false).linkedProjectIds).toEqual([]);
+    expect(taskPatchFromDraft({ ...draft, worktree: false, linked: ['p2'] }, false)).toMatchObject({
+      worktree: true,
+      branch: 'develop',
+    });
   });
 });
 
