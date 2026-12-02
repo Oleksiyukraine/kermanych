@@ -17,7 +17,7 @@ export function deepAnalysisPrompt(task: string): string {
     "This task was filed as «Глибокий аналіз» (deep analysis): discuss and document it first, and do not change any code until the operator approves the written decisions.",
     "",
     "1. Study the code and documentation the task touches. Never ask the operator what the repository can answer.",
-    "2. Interview the operator until every decision is settled: one question per message, each with the options you see and your recommended answer. Use your harness's tool for asking the user if it has one; otherwise ask in plain text and end the turn.",
+    "2. Interview the operator until every decision is settled, in waves: put the independent questions of one step into one form, each with the options you see and your recommended answer, and ask the questions that depend on those answers in the next wave. Use `ask_decisions` if you have it, else your harness's tool for asking the user with several questions in one call; otherwise ask in plain text and end the turn. Ask one question at a time only when the operator asks for it.",
     `3. Write the task document (\`${DOCS_LAYOUT.specs}/YYYY-MM-DD-<topic>.md\` unless this project's documentation policy names another place), commit it on this branch, summarise the decisions and ask for an explicit go-ahead.`,
     "4. Implement only after the operator approves, following the document.",
     "",

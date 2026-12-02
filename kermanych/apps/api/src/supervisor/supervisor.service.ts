@@ -9,10 +9,10 @@ import { RegistryService } from "../registry/registry.service";
 import { WorktreeService, type ChangedFile } from "../worktree/worktree.service";
 import { StartupGcService } from "../gc/startup-gc.service";
 import type { SplitDiff } from "../worktree/split-diff";
-import { createRuntime, type AgentRuntime, type RuntimeLaunchOpts } from "../runtime/agent-runtime";
+import { createRuntime, type AgentRuntime, type HostToolContent, type RuntimeLaunchOpts } from "../runtime/agent-runtime";
 import { BrowserMcpService } from "../browser/browser-mcp.service";
 import { browserHost } from "../browser/browser-host";
-import { languageAppendFor } from "../runtime/resolve-language";
+import { languageAppendFor, resolveLanguage } from "../runtime/resolve-language";
 import { messagesToTranscript } from "./messages-to-transcript";
 import { reduceRpcEvents, toolRowMatches, type SkillLabel, type SkillSource } from "./transcript-reducer";
 import { ToolDetailCache } from "./tool-detail-cache";
@@ -129,6 +129,15 @@ import {
   type QaChecklist,
   type QaRunScope,
   type TesterRefusal,
+  ASK_DECISIONS_TOOL,
+  QUESTIONNAIRE_METHOD,
+  askDecisionsTool,
+  decisionAnswersValid,
+  decisionMessageResultText,
+  decisionResultText,
+  readDecisionQuestions,
+  type DecisionAnswer,
+  type DecisionQuestion,
   crossRepoBlock,
   crossRepoPrBlock,
   crossRepoCommitBlock,
@@ -248,6 +257,10 @@ type Live = {
   // slip into the same slot in between. Cleared by the first status change (onRpcEvent).
   turnPending?: boolean;
   poll?: NodeJS.Timeout;
+  // «Анкета рішень» (docs/specs/2026-12-02-decision-questionnaire.md): the `ask_decisions` host
+  // call this child waits on. omp sends the call before the tool's `tool_execution_start`, and the
+  // form opens on that start (`started`), so the tool row is in the log above it.
+  questionnaire?: { callId: string; toolCallId: string; questions: DecisionQuestion[]; started: boolean };
 };
 
 // The longest message an operator trigger's pattern is run against. Operator patterns arrive
@@ -1050,15 +1063,19 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // (docs/specs/2026-10-23-minion-auto-run.md, decision 9), and so does a scheduled run while it
   // is in flight (docs/specs/2026-11-06-scheduled-tasks.md, «Unattended») — once it ended and the
   // operator reopened it, it is an ordinary conversation again — and a «Тестування» run, which
-  // never asks (docs/specs/2026-12-02-testing-scenarios.md, decision 10).
-  private async spawnOpts(id: string, cwd: string, skillsConfig: string | undefined): Promise<Pick<RuntimeLaunchOpts, "configPaths" | "onSpawn">> {
+  // never asks (docs/specs/2026-12-02-testing-scenarios.md, decision 10). The same rule withholds
+  // `ask_decisions` («Анкета рішень», docs/specs/2026-12-02-decision-questionnaire.md, decision 3),
+  // and so does a discussion branch: it runs with no tools at all, and its append says so.
+  private async spawnOpts(id: string, cwd: string, skillsConfig: string | undefined): Promise<Pick<RuntimeLaunchOpts, "configPaths" | "onSpawn" | "hostTools">> {
     const row = this.registry.listSessions().find((x) => x.id === id);
     const unattended = row?.minion === true || !!row?.testRun || this.scheduleRuns.has(id);
     const overlay = await this.resources?.ompOverlay(cwd);
     const noAsk = unattended ? await noAskOverlay() : undefined;
     const configPaths = [skillsConfig, overlay, noAsk].filter((p): p is string => !!p);
+    const asks = !unattended && row?.kind !== "discussion";
     return {
       ...(configPaths.length ? { configPaths } : {}),
+      ...(asks ? { hostTools: [askDecisionsTool(resolveLanguage(process.env.KERMANYCH_LANGUAGE, this.registry.getAuthSession()?.agentLanguage))] } : {}),
       onSpawn: (pid) => {
         this.resources?.renice(pid);
         // wireLive ran before start(), so this is the Live of the child just spawned.
@@ -2629,6 +2646,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   private onRpcEvent(id: string, e: RpcEvent) {
     const l = this.map.get(id);
     if (!l) return;
+    // omp's host tool frames carry no agent output: handled here, never reduced.
+    if (e.type === "host_tool_call" || e.type === "host_tool_cancel") return this.onHostToolFrame(id, l, e);
     // Subagent map: lifecycle/progress/event frames are change signals (re-snapshot the
     // registry); a finished `task` tool carries rich per-subagent details in its result.
     if (e.type === "subagent_lifecycle" || e.type === "subagent_progress" || e.type === "subagent_event") {
@@ -2805,10 +2824,21 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       }
       // A settled turn frees its agent slot.
       this.drainSlots();
+      // A turn cannot end waiting on a tool: a form still held here belongs to an aborted call.
+      l.questionnaire = undefined;
     }
     if ((l.state.status === "thinking" || l.state.status === "tool") && !l.poll)
       l.poll = setInterval(() => this.refreshState(id), 2000);
     if (before !== l.state.status || e.type === "tool_execution_start" || spent) this.pushUpdate(id);
+    // The questionnaire opens once its tool row is in the log, and closes with that tool.
+    const q = l.questionnaire;
+    if (q && (e.type === "tool_execution_start" || e.type === "tool_execution_end") && "toolCallId" in e && e.toolCallId === q.toolCallId) {
+      if (e.type === "tool_execution_end") l.questionnaire = undefined;
+      else if (!q.started) {
+        q.started = true;
+        this.showQuestionnaire(id, q);
+      }
+    }
   }
 
   // What the tree says once a turn has settled (docs/specs/2026-10-14-create-pr-base-sync.md,
@@ -3197,6 +3227,16 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // recognise the message by its first line and show the operator's words again
     // (messages-to-transcript.ts).
     const body = opts.voice ? voiceMessagePrompt(prompted) : prompted;
+    // The operator wrote while the questionnaire waits: the message replaces the form and reaches
+    // the agent as the tool's result (docs/specs/2026-12-02-decision-questionnaire.md, decision 7).
+    // A steer would sit in omp's queue until the form is answered.
+    const q = fromOperator ? l.questionnaire : undefined;
+    if (q) {
+      l.questionnaire = undefined;
+      const pictures: HostToolContent[] = (images ?? []).map((i) => ({ type: "image", data: i.data, mimeType: i.mimeType }));
+      l.rpc.hostToolResult(q.callId, [{ type: "text", text: decisionMessageResultText(body) }, ...pictures], { details: { message: true } });
+      return;
+    }
     // An idle child starts a turn from this write; it holds its agent slot from now (Live.turnPending).
     if (!ACTIVE_STATUSES.includes(l.live.status ?? "done")) l.turnPending = true;
     if (mode === "steer") l.rpc.steer(body, images);
@@ -3932,7 +3972,52 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
 
   answerUi(id: string, res: RpcExtensionUIResponse) {
     if (this.registry.listSessions().find((x) => x.id === id)?.native) throw nativeUnsupported();
-    this.map.get(id)?.rpc.answerUi(res);
+    const l = this.map.get(id);
+    if (!l) return;
+    if ("decisions" in res) return this.answerQuestionnaire(l, res.id, res.decisions);
+    l.rpc.answerUi(res);
+  }
+
+  // «Анкета рішень» (docs/specs/2026-12-02-decision-questionnaire.md): the form's answers become
+  // the `ask_decisions` call's result; the tool's end frame then clears the pending request.
+  private answerQuestionnaire(l: Live, requestId: string, decisions: DecisionAnswer[]) {
+    const q = l.questionnaire;
+    if (!q || q.callId !== requestId) throw new CodedError("questionnaire_closed", "Ця анкета вже закрита: агент більше на неї не чекає.");
+    if (!decisionAnswersValid(q.questions, decisions))
+      throw new CodedError("questionnaire_invalid", "Анкета заповнена не до кінця: у кожному питанні оберіть варіант або напишіть свій.");
+    l.questionnaire = undefined;
+    l.rpc.hostToolResult(q.callId, [{ type: "text", text: decisionResultText(q.questions, decisions) }], {
+      details: { answers: q.questions.map((question, i) => ({ id: question.id, ...decisions[i], recommended: decisions[i]!.option === question.recommended })) },
+    });
+  }
+
+  // omp's host tool frames: `ask_decisions` is the only host tool Kermanych registers. A call it
+  // cannot show is answered at once with the reason, so the agent fixes it instead of waiting.
+  private onHostToolFrame(id: string, l: Live, e: RpcEvent) {
+    if (e.type === "host_tool_cancel") {
+      // The turn was aborted: the tool's end frame (or agent_end) clears the request.
+      if ("targetId" in e && l.questionnaire?.callId === e.targetId) l.questionnaire = undefined;
+      return;
+    }
+    const call = e as Extract<RpcEvent, { type: "host_tool_call" }>;
+    if (call.toolName !== ASK_DECISIONS_TOOL) {
+      l.rpc.hostToolResult(call.id, [{ type: "text", text: `Kermanych has no host tool «${call.toolName}».` }], { isError: true });
+      return;
+    }
+    const read = readDecisionQuestions(call.arguments);
+    if ("error" in read) {
+      l.rpc.hostToolResult(call.id, [{ type: "text", text: `The form was not shown to the operator: ${read.error} Fix the call and ask again.` }], { isError: true });
+      return;
+    }
+    const q = { callId: call.id, toolCallId: call.toolCallId, questions: read.questions, started: l.toolStarted.has(call.toolCallId) };
+    l.questionnaire = q;
+    if (q.started) this.showQuestionnaire(id, q);
+  }
+
+  // The form enters the status reducer as an interactive UI request, so the session waits on the
+  // operator (`waiting_input` + `pendingUiRequest`) the way every other surface already reads.
+  private showQuestionnaire(id: string, q: NonNullable<Live["questionnaire"]>) {
+    this.onRpcEvent(id, { type: "extension_ui_request", id: q.callId, method: QUESTIONNAIRE_METHOD, questions: q.questions });
   }
   async stopSession(id: string) {
     // The operator's stop ends a «Посіпака» run; the result is written while the turn still runs.

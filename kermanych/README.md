@@ -469,8 +469,9 @@ board to click.
 **«Глибокий аналіз» starts a task with a conversation instead of code.** «Нова задача» in
 «Агенти» is a split button: its main half opens the launcher exactly as before, and ▾ lists
 «Нова задача» and «Глибокий аналіз». A deep-analysis task runs the same agent, but its opening
-prompt makes it study the code first, then interview you one question at a time (each with
-the options it sees and its recommended answer) until every decision is settled, write the
+prompt makes it study the code first, then interview you in waves — the independent questions
+of one step together in one «Анкета рішень» (below), each with the options it sees and its
+recommended answer, the questions that depend on them in the next wave — until every decision is settled, write the
 task document (`docs/specs/YYYY-MM-DD-<topic>.md`, or wherever the project's documentation
 policy says), commit it, and wait for your explicit go-ahead before it writes any code. The
 choice is the launcher's «Глибокий аналіз» checkbox, and it is stored on the card
@@ -484,6 +485,23 @@ keeps it. Migration `20261008100000_task_deep_analysis.sql` adds the column; eve
 selects it, so apply it before shipping a client that knows it
 ([Applying a migration](#applying-a-migration-to-the-teams-project)). Spec:
 `docs/specs/2026-10-08-deep-analysis-task.md`.
+
+**«Анкета рішень»: an agent's questions in one form.** An agent of a «Керманич» session asks you
+to decide through its `ask_decisions` tool: 1–6 independent questions at once, each with a
+header, 2–4 options with a description, and its recommendation. The form opens at the end of
+«Лог», where the «Потрібне рішення» block appears, with every recommendation already selected
+and marked «рекомендовано», so «Надіслати» on an untouched form accepts them all. Under each
+question «Свій варіант / коментар» adds a comment to the chosen option; the last option, «Свій
+варіант», answers with that text alone. <kbd>⌘Enter</kbd> sends. The session waits as «потребує
+уваги» on «Агенти», on «Пульт» and in the voice conversation meanwhile. A message you write
+instead — in the composer, from the phone or by voice — closes the form and reaches the agent in
+its place, so you can ask what a question means; there is no «Скасувати», ■ stops the agent as
+usual. A stopped child (app quit, crash, `/minion`) takes its pending form with it and the agent
+asks again. «Посіпака», a scheduled run in flight, discussion branches and native sessions do not
+get the tool (native sessions ask through their harness's own form in the terminal). The default
+`deep-analysis` skill, the «Глибокий аналіз» prompt and the `/ask` helper tell agents to put
+independent questions into one form and to go back to one question at a time when you ask for
+it. Spec: `docs/specs/2026-12-02-decision-questionnaire.md`.
 
 **«Дозволити автовиконання» lets «Посіпака» take a card by itself.** The switch is in the
 launcher, in the board's create/edit form and in the findings dialog, and it is stored on the
@@ -1291,7 +1309,8 @@ edge to resize (the height and whether it is open are remembered).
 
 Spec: `docs/specs/2026-11-24-mobile-remote-control.md`. Your phone watches and steers the agents
 running on this computer: the list of sessions with «потребує уваги» first, the live conversation,
-a message to an agent (photos from the camera too), an answer to an agent's question, «Зупинити».
+a message to an agent (photos from the camera too), an answer to an agent's question or its whole
+«Анкета рішень», «Зупинити».
 Nothing else — no diff, PR, preview, terminal or settings — is reachable from the phone.
 
 The phone opens a web page the computer serves; there is no app to install from a store. The
@@ -1446,7 +1465,9 @@ reply, see [Voice dictation](#voice-dictation-диктування) — free, lo
   has an answer.
 - **Its questions.** A «Потрібне рішення» block is read aloud with numbered options. Answer with
   a number («другий», «варіант три»), «так» / «ні», or free text for an input; an unclear answer
-  is asked again rather than guessed. The buttons keep working.
+  is asked again rather than guessed. The buttons keep working. An «Анкета рішень» is read question
+  by question with each recommendation; «надсилай» or «приймаю» sends it as it stands on screen,
+  and anything else you say goes to the agent as a message in its place.
 - **One conversation per app**, bound to the session it started in: switch pages or agents and
   it keeps talking to that session; a pill beside the settings gear shows it with 🔇 and ✕.
   Starting one elsewhere asks first. It ends on «Завершити», when the session is archived,
@@ -1495,7 +1516,9 @@ replaced the OpenAI-based `docs/specs/2026-11-03-voice-dictation.md`).
   ЦУК and «Менеджмент» words said while the assistant answers wait in the field and are sent
   after the answer, behind the same countdown. A «Потрібне рішення» block can be answered by
   voice: «другий», «варіант три», «так» / «ні» highlight the choice and send it after the same
-  countdown; for a text answer the words go into the block's own field.
+  countdown; for a text answer the words go into the block's own field. An «Анкета рішень» is
+  answered on screen: dictation writes into the composer as usual, and what it sends replaces the
+  form like a typed message.
 - **In task popups.** «Диктувати» under the description of every popup that creates or edits a
   task: «Нова задача» on «Агенти» (incl. «Глибокий аналіз»), the card editor on «Дошка»,
   «Синергія»'s «Задача →», a task from a document, a finding → task, and the Jira / Linear /

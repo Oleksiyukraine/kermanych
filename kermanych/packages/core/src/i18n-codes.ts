@@ -143,6 +143,9 @@ export type ApiErrorCode =
   // supervisor.service.ts handToMinion — /minion refused (docs/specs/2026-11-09-minion-takeover.md):
   | "minion_takeover_unsupported" // not an open agent session with a branch, or a design / «Синергія» / scheduled run (params: none)
   | "minion_takeover_running" // the session already runs as «Посіпака» on its own (params: none)
+  // supervisor.service.ts answerQuestionnaire — «Анкета рішень» (docs/specs/2026-12-02-decision-questionnaire.md):
+  | "questionnaire_closed" // the agent no longer waits on this form (answered, replaced by a message, or its child stopped) (params: none)
+  | "questionnaire_invalid" // the answers do not cover every question with an option or an own answer (params: none)
   // supervisor.service.ts resolveLaunchParams — an in-place (non-worktree) launch refused:
   | "inplace_tree_dirty" // the project checkout has uncommitted changes (params: { count, files } — files: the first few paths, comma-joined, `…` when cut)
   | "inplace_already_active" // another in-place agent already owns the project checkout (params: none)
@@ -270,6 +273,8 @@ export const API_ERROR_CODES = [
   "managed_claude_removed",
   "minion_takeover_unsupported",
   "minion_takeover_running",
+  "questionnaire_closed",
+  "questionnaire_invalid",
   "inplace_tree_dirty",
   "inplace_already_active",
   "inplace_detached_head",
