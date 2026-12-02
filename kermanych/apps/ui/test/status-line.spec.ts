@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PrLoopState, Session, WorktreeSetupRun } from '@kermanych/core';
-import { pipelineOf, type StageKey, type StageState } from '../src/lib/status-line';
+import { pipelineLoop, pipelineOf, prStagesOf, prTally, type StageKey, type StageState } from '../src/lib/status-line';
 
 // docs/specs/2026-11-25-status-line-pipeline.md, decision 2: which stage a session is on.
 const NOW = Date.parse('2026-11-25T12:00:00Z');
@@ -183,5 +183,45 @@ describe('pipelineOf · worktree setup', () => {
     expect(shape(session({ status: 'merged', prOpened: true, worktreeSetup: failed }), loop({ pr: { number: 41, url: '', state: 'merged' } })).states).toBe(
       setupStates('done', 'failed', 'done', 'done', 'done', 'done', 'done'),
     );
+  });
+});
+
+// docs/specs/2026-12-02-cross-repo-cards.md: a cross-repo session's linked repositories' PRs.
+describe('cross-repo PRs', () => {
+  // `pr: undefined` stands for a linked repository whose PR the loop has not found.
+  const api = (over: { [K in keyof PrLoopState]?: PrLoopState[K] | undefined } = {}): PrLoopState =>
+    loop({ repo: 'api', pr: { number: 7, url: 'https://github.com/acme/api/pull/7', state: 'open' }, ...over } as Partial<PrLoopState>);
+
+  it('the pipeline follows the own PR, and a linked one only when the own repository opened none', () => {
+    const own = loop();
+    expect(pipelineLoop(session({ prUrl: own.pr!.url }), own, [api()])).toBe(own);
+    // The own PR exists but is not polled yet: no data, never another repository's PR.
+    expect(pipelineLoop(session({ prUrl: own.pr!.url }), undefined, [api()])).toBeNull();
+    const linked = api();
+    expect(pipelineLoop(session({}), undefined, [api({ pr: undefined }), linked])).toBe(linked);
+    expect(pipelineLoop(session({}), null, [])).toBeNull();
+  });
+
+  it('a pipeline borrowing a linked PR shows its number and CI rather than «no data»', () => {
+    const s = session({ status: 'in_review', prOpened: true });
+    const p = pipelineOf(s, pipelineLoop(s, undefined, [api({ ci: { state: 'pending', total: 4, done: 1, failed: [] } })]), NOW);
+    expect(p.stages.find((x) => x.key === 'pr')?.note).toEqual([{ text: '#7' }]);
+    expect(p.stages.find((x) => x.key === 'ci')?.state).toBe('running');
+  });
+
+  it('a linked PR\'s own stages name its base on a conflict and settle on a merge', () => {
+    const conflict = prStagesOf(api({ mergeable: 'conflict' }), 'main');
+    expect(conflict.map((x) => `${x.key}:${x.state}`)).toEqual(['ci:done', 'review:waiting', 'merge:failed']);
+    expect(conflict[2]!.note).toEqual([{ key: 'statusLine.note.conflict', params: { base: 'main' } }]);
+    expect(prStagesOf(api({ pr: { number: 7, url: '', state: 'merged' } }), 'main').map((x) => x.state)).toEqual(['done', 'done', 'done']);
+    expect(prStagesOf(null, undefined).map((x) => x.state)).toEqual(['unknown', 'unknown', 'todo']);
+  });
+
+  it('the tally counts every PR, own included, and is absent without linked PRs', () => {
+    const merged = { number: 7, url: '', state: 'merged' as const };
+    expect(prTally(loop(), [api({ pr: merged })])).toEqual({ merged: 1, total: 2 });
+    expect(prTally(undefined, [api(), api({ pr: undefined })])).toEqual({ merged: 0, total: 1 });
+    expect(prTally(loop(), [])).toBeNull();
+    expect(prTally(loop(), [api({ pr: undefined })])).toBeNull();
   });
 });

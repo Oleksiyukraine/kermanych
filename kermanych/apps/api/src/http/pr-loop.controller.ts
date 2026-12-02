@@ -21,22 +21,23 @@ export class PrLoopController {
     return this.loop.list();
   }
 
+  // `repo`: a linked repository's PR of a cross-repo session (docs/specs/2026-12-02-cross-repo-cards.md).
   @Post("sessions/:id/pr-loop/send")
-  async send(@Param("id") id: string, @Body() b: { keys?: unknown }): Promise<{ sent: true }> {
+  async send(@Param("id") id: string, @Body() b: { keys?: unknown; repo?: unknown }): Promise<{ sent: true }> {
     const keys = b?.keys;
     if (keys !== undefined && (!Array.isArray(keys) || !keys.every((k) => typeof k === "string")))
       throw new BadRequestException("keys must be an array of strings");
     try {
-      return await this.loop.send(id, keys ?? []);
+      return await this.loop.send(id, keys ?? [], repoOf(b));
     } catch (err) {
       throw loopFailure(err);
     }
   }
 
   @Post("sessions/:id/pr-loop/resume")
-  async resume(@Param("id") id: string): Promise<PrLoopState> {
+  async resume(@Param("id") id: string, @Body() b?: { repo?: unknown }): Promise<PrLoopState> {
     try {
-      return await this.loop.resume(id);
+      return await this.loop.resume(id, repoOf(b));
     } catch (err) {
       throw loopFailure(err);
     }
@@ -63,4 +64,11 @@ export class PrLoopController {
     if (!next) throw new BadRequestException(`invalid pr loop settings ${JSON.stringify(b)}`);
     return this.loop.setSettings(id, next);
   }
+}
+
+function repoOf(b: { repo?: unknown } | undefined): string | undefined {
+  const repo = b?.repo;
+  if (repo === undefined || repo === null || repo === "") return undefined;
+  if (typeof repo !== "string") throw new BadRequestException("repo must be a project id");
+  return repo;
 }

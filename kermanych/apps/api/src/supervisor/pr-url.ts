@@ -26,3 +26,16 @@ export function firstPrUrl(entries: TranscriptEntry[], full: Map<string, ToolLin
   }
   return undefined;
 }
+
+// Every PR URL in a stretch of transcript, in order and once each: a cross-repo session opens one
+// pull request per repository (docs/specs/2026-12-02-cross-repo-cards.md, decision 8), and the
+// supervisor matches each to its repository by `origin`.
+export function allPrUrls(entries: TranscriptEntry[], full: Map<string, ToolLine[]>): string[] {
+  const re = new RegExp(PR_URL_RE.source, "gi");
+  const urls = new Set<string>();
+  for (const e of entries) {
+    if (e.kind === "assistant_text") for (const m of e.text.matchAll(re)) urls.add(m[0]);
+    if (e.kind === "tool") for (const ln of full.get(e.id) ?? []) if ("text" in ln) for (const m of ln.text.matchAll(re)) urls.add(m[0]);
+  }
+  return [...urls];
+}

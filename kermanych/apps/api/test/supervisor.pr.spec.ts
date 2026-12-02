@@ -374,3 +374,36 @@ describe("the reflection step in Kermanych's turns", () => {
     expect(prompts.at(-1)!).not.toContain("improve_skill");
   });
 });
+
+// docs/specs/2026-12-02-cross-repo-cards.md, decision 8.
+describe("a cross-repo session's pull requests", () => {
+  it("asks for one PR per repository, and stores each PR URL on the repository it belongs to", async () => {
+    const { sup, registry, worktree } = make();
+    Object.assign(worktree, { originUrl: vi.fn(async (dir: string) => (dir === "/tmp/be" ? "https://github.com/o/be.git" : "git@github.com:o/r.git")) });
+    const g = registry.upsertProject({ id: "p1", name: "FE", localRepoPath: "/tmp/proj" });
+    registry.upsertProject({ id: "p2", name: "BE", localRepoPath: "/tmp/be", platform: "backend" });
+    const s = registry.createSession({
+      projectId: g.id, name: "AAA", task: "t", worktreePath: "/tmp/wt", branch: "feature/aaa", baseBranch: "dev",
+      extraRepos: [{ projectId: "p2", worktreePath: "/tmp/be-wt", baseBranch: "main" }],
+    });
+    registry.updateSession(s.id, { status: "done" });
+
+    await sup.createPullRequest(s.id);
+
+    const p = prompts.at(-1)!;
+    expect(p).toContain("- **BE**: `/tmp/be-wt`, base `main`");
+    expect(p).toContain("## Related pull requests");
+    // The woken agent works in both worktrees.
+    expect(started.at(-1)).toMatchObject({ addDirs: ["/tmp/be-wt"] });
+
+    emitPrUrl("https://github.com/o/be/pull/12");
+    emitPrUrl("https://github.com/someone/else/pull/1");
+    emitPrUrl("https://github.com/o/r/pull/7");
+
+    expect(registry.listSessions().find((x) => x.id === s.id)).toMatchObject({
+      prOpened: true,
+      prUrl: "https://github.com/o/r/pull/7",
+      extraRepos: [{ projectId: "p2", worktreePath: "/tmp/be-wt", baseBranch: "main", prUrl: "https://github.com/o/be/pull/12" }],
+    });
+  });
+});
