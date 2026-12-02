@@ -127,6 +127,7 @@ export const uk = {
       viewAgents: 'Агенти',
       viewBoard: 'Дошка',
       viewSynergy: 'Синергія',
+      viewTesting: 'Тестування',
       viewManagement: 'Менеджмент',
       viewAiTeam: 'ШІ-команда',
       viewAnalytics: 'Аналітика',
@@ -256,6 +257,7 @@ export const uk = {
       summary: 'Саммарі',
       minion: 'Посіпака',
       tester: 'Тестувальник',
+      'scenario-tester': 'Тестування за сценарієм',
       synergy: 'Синергія',
       'synergy-implement': 'Імплементувати Синергію',
     },
@@ -1013,6 +1015,15 @@ export const uk = {
       saved: 'Налаштування тестувальника збережено',
       loadFailed: 'Не вдалося прочитати налаштування тестувальника: {error}',
       unsaved: 'Є незбережені зміни. Акаунт без назви або логіна не збережеться.',
+    },
+  },
+  // «Тестування» (docs/specs/2026-12-02-testing-scenarios.md).
+  testing: {
+    errors: {
+      preview: 'У прев’ю немає хмари команди, тож сценарії й запуски тестування доступні лише в застосунку.',
+      cycle: 'Сценарій «{title}» посилається сам на себе через інші сценарії. Приберіть одне з посилань.',
+      missing: 'Сценарію, на який посилається крок, більше немає. Приберіть цей крок.',
+      inUse: 'Цей сценарій використовують інші: {titles}. Спершу приберіть посилання на нього там.',
     },
   },
   onboarding: {
@@ -4320,6 +4331,7 @@ export const uk = {
       discussion: 'обговорення',
       review: 'рев’ю',
       tester: 'Тестувальник',
+      testing: 'Тестування',
       minion: 'Посіпака',
       design: 'дизайн',
       synergy: 'синергія',
@@ -4405,6 +4417,7 @@ export const uk = {
     nail_game_opponents_invalid: 'оберіть від 1 до {max} різних моделей-суперників',
     nail_game_model_unknown: 'модель {model} недоступна на цьому компʼютері',
     nail_game_board_invalid: 'гра надіслала зіпсований стан дошки',
+    testing_draft_unreadable: 'модель відповіла не списком кроків — спробуйте ще раз або напишіть кроки вручну',
     image: {
       unsupported: 'непідтримуваний тип: {mime} (треба PNG/JPEG/GIF/WebP)',
       unknownMime: 'невідомо',

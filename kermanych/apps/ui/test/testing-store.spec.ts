@@ -1,0 +1,99 @@
+import { describe, expect, it } from 'vitest';
+import { TestScenarioCycleError, type TestRun, type TestScenario } from '@kermanych/core';
+import { TestScenarioInUseError } from '@kermanych/cloud';
+import { scenarioErrorText, upsertRun, upsertScenario, withFilings } from '../src/lib/test-runs';
+
+// docs/specs/2026-12-02-testing-scenarios.md. What the operator would notice going wrong: a run
+// pushed by the socket landing out of order or twice in the history, a problem filed twice
+// (decision 6: a filed problem keeps its card / issue), a scenario refusal shown as raw SQL.
+
+function run(over: Partial<TestRun> = {}): TestRun {
+  return {
+    id: 'r1',
+    projectId: 'p1',
+    scenarioId: 's1',
+    scenarioTitle: 'Вхід',
+    startedBy: 'u1',
+    target: { kind: 'branch', branch: 'dev' },
+    status: 'queued',
+    plan: { main: [], cleanup: [] },
+    problems: [],
+    summary: '',
+    filings: {},
+    startedAt: '2026-12-02T10:00:00.000Z',
+    ...over,
+  };
+}
+
+function scenario(over: Partial<TestScenario> = {}): TestScenario {
+  return {
+    id: 's1',
+    projectId: 'p1',
+    title: 'Вхід',
+    description: '',
+    steps: [],
+    cleanup: [],
+    createdBy: 'u1',
+    updatedBy: null,
+    createdAt: '2026-12-02T10:00:00.000Z',
+    updatedAt: '2026-12-02T10:00:00.000Z',
+    ...over,
+  };
+}
+
+describe('upsertRun', () => {
+  it('replaces a run by id instead of adding it twice', () => {
+    const list = [run({ id: 'r2', startedAt: '2026-12-02T11:00:00.000Z' }), run()];
+    const next = upsertRun(list, run({ status: 'running' }));
+    expect(next.map((r) => [r.id, r.status])).toEqual([
+      ['r2', 'queued'],
+      ['r1', 'running'],
+    ]);
+  });
+
+  it('keeps the history newest first whatever order the updates come in', () => {
+    const older = run({ id: 'old', startedAt: '2026-12-01T09:00:00.000Z' });
+    const newer = run({ id: 'new', startedAt: '2026-12-02T12:00:00.000Z' });
+    expect(upsertRun(upsertRun([], older), newer).map((r) => r.id)).toEqual(['new', 'old']);
+    expect(upsertRun(upsertRun([], newer), older).map((r) => r.id)).toEqual(['new', 'old']);
+  });
+});
+
+describe('upsertScenario', () => {
+  it('keeps the list by title after a rename', () => {
+    const list = [scenario({ id: 'a', title: 'Авторизація' }), scenario({ id: 'b', title: 'Кошик' })];
+    expect(upsertScenario(list, scenario({ id: 'a', title: 'Оплата' })).map((s) => s.title)).toEqual(['Кошик', 'Оплата']);
+  });
+});
+
+describe('withFilings', () => {
+  it('records the new problems and keeps the first filing of one filed before', () => {
+    const first = { kind: 'jira' as const, key: 'K-1', url: 'https://j/browse/K-1' };
+    const card = { kind: 'board' as const, taskId: 't1' };
+    const next = withFilings(run({ filings: { '2': first } }), ['2', 'p1'], card);
+    expect(next.filings).toEqual({ '2': first, p1: card });
+  });
+
+  it('answers the same run when nothing new was filed', () => {
+    const r = run({ filings: { '2': { kind: 'board', taskId: 't1' } } });
+    expect(withFilings(r, ['2'], { kind: 'board', taskId: 't2' })).toBe(r);
+  });
+});
+
+describe('scenarioErrorText', () => {
+  const t = (key: string, named: Record<string, unknown> = {}) => `${key} ${JSON.stringify(named)}`;
+
+  it('names the scenario a cycle runs through, by its title', () => {
+    const text = scenarioErrorText(new TestScenarioCycleError('s1'), t, (id) => (id === 's1' ? 'Вхід' : undefined));
+    expect(text).toBe('testing.errors.cycle {"title":"Вхід"}');
+  });
+
+  it('names the scenarios that still use the one being deleted', () => {
+    const e = new TestScenarioInUseError([{ id: 'a', title: 'Оплата' }, { id: 'b', title: 'Кошик' }]);
+    expect(scenarioErrorText(e, t, () => undefined)).toBe('testing.errors.inUse {"titles":"«Оплата», «Кошик»"}');
+  });
+
+  it('passes any other refusal through as it is', () => {
+    expect(scenarioErrorText(new Error('permission denied'), t, () => undefined)).toBe('permission denied');
+  });
+});

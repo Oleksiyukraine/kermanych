@@ -37,14 +37,16 @@ export function planeFindingPriority(kind: FindingKind): 'high' | 'none' {
 /**
  * The board card a finding becomes. Like the board's own «Нова задача»: the target project's
  * default model and effort, a worktree; a bug or a vulnerability is a fix, the rest
- * is new work. `findingKind` is always set — it is how a finding-born card is counted later
- * (docs/specs/2026-10-23-minion-auto-run.md, decision 4) — and `autoRun` is the dialog's
- * «Дозволити автовиконання», off unless the operator checks it.
+ * is new work. `findingKind` is set unless `recordKind` is false — it is how a finding-born card
+ * is counted later (docs/specs/2026-10-23-minion-auto-run.md, decision 4); a card filed from a
+ * test run borrows the kind for its defaults only — and `autoRun` is the dialog's «Дозволити
+ * автовиконання», off unless the operator checks it.
  */
 export function findingTaskInsert(
   f: Pick<AgentFinding, 'kind'>,
   dest: Pick<CloudProject, 'id' | 'defaultModel' | 'defaultEffort'>,
   fields: { title: string; description: string; assigneeId: string; autoRun: boolean },
+  recordKind = true,
 ): TaskInsert {
   return {
     projectId: dest.id,
@@ -56,6 +58,6 @@ export function findingTaskInsert(
     ...(dest.defaultEffort ? { effort: dest.defaultEffort } : {}),
     ...(fields.assigneeId ? { assigneeId: fields.assigneeId } : {}),
     autoRun: fields.autoRun,
-    findingKind: f.kind,
+    ...(recordKind ? { findingKind: f.kind } : {}),
   };
 }

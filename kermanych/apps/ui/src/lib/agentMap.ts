@@ -68,9 +68,10 @@ export function isActiveSession(s: Session): boolean {
 }
 
 // The button's «N активних»: machine-wide, the same «active» the sidebar means. Chats are not
-// agents on this page, so they do not count.
+// agents on this page, so they do not count, nor a «Тестування» run's agent (`testRun`), which
+// lives on that page only (docs/specs/2026-12-02-testing-scenarios.md).
 export function activeAgentCount(sessions: readonly Session[]): number {
-  return sessions.filter((s) => s.kind !== 'chat' && isActiveSession(s)).length;
+  return sessions.filter((s) => s.kind !== 'chat' && !s.testRun && isActiveSession(s)).length;
 }
 
 // An agent that is working right now (or blocked on the operator).
@@ -104,13 +105,14 @@ function subagentChildren(sessionId: string, rows: readonly SubagentNode[]): Tre
 }
 
 // The tree for the chosen chips. Empty branches are not drawn: a project with no session on
-// the map is absent, a workspace with no such project too.
+// the map is absent, a workspace with no such project too. A «Тестування» run's agent is never
+// on the map.
 export function buildAgentTree(input: MapInput): WorkspaceNode[] {
   const byId = new Map(input.sessions.map((s) => [s.id, s]));
   const parent = (id: string) => byId.get(id);
   const chosen = new Set<Bucket>(input.buckets);
   const shown = input.sessions
-    .filter((s) => s.kind !== 'chat' && s.status !== 'backlog' && chosen.has(bucketOf(s, parent)))
+    .filter((s) => s.kind !== 'chat' && !s.testRun && s.status !== 'backlog' && chosen.has(bucketOf(s, parent)))
     .sort(byNewestLaunch);
   const shownIds = new Set(shown.map((s) => s.id));
 
