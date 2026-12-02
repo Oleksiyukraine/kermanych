@@ -2098,6 +2098,12 @@ export const en: MessageSchema = {
       claudeFullScreen: 'Full-screen layout',
       claudeFullScreenNote: 'Full screen pins the input to the bottom, but keeps only the visible screen: find in the Лог reaches only what is on it. Off, the whole history stays in the terminal and can be searched. Applies when a session next starts or resumes.',
     },
+    // docs/specs/2026-12-02-decision-questionnaire-switch.md: «Анкета рішень» on this machine.
+    questionnaire: {
+      label: '«Анкета рішень»',
+      enabled: 'Ask independent questions together in one form',
+      note: 'On, a «Керманич» agent puts the questions you have to decide into one form with its recommendations preselected, and «Глибокий аналіз» interviews you in waves. Off, agents ask one question per message in the chat and you answer in the composer, as before the form; a «Глибокий аналіз» in a native session follows it too. This machine only. Applies when a session next starts or resumes.',
+    },
     // docs/specs/2026-11-06-skill-improvement-reflection.md, decision 3: the level of the
     // improve_skill tool and of the reflection step in Kermanych's turns.
     skillImprovement: {

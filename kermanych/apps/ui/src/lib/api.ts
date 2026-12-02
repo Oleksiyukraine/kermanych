@@ -66,6 +66,7 @@ import type {
   PrLoopSettings,
   PrLoopState,
   NativeSettings,
+  QuestionnaireSettings,
   PrCheck,
   RepoChanges,
   QaRunScope,
@@ -864,6 +865,13 @@ export const api = {
 
   setNativeSettings: (s: NativeSettings): Promise<NativeSettings> =>
     put<NativeSettings>('/native/settings', s),
+
+  // «Анкета рішень» on this machine (docs/specs/2026-12-02-decision-questionnaire-switch.md) —
+  // local-only, applied at a session's next start or resume.
+  questionnaireSettings: (): Promise<QuestionnaireSettings> => get<QuestionnaireSettings>('/account/questionnaire'),
+
+  setQuestionnaireSettings: (s: QuestionnaireSettings): Promise<QuestionnaireSettings> =>
+    put<QuestionnaireSettings>('/account/questionnaire', s),
 
   // «Тестувальник» settings of a project on this machine (docs/specs/2026-11-04-qa-tester-agent.md,
   // decisions 4 and 14). Local only and passwords included: the agent never gets them, the

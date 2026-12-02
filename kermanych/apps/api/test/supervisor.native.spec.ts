@@ -166,7 +166,19 @@ describe("a native launch", () => {
     expect(s.deepAnalysis).toBe(true);
     const opts = terminal.openSession.mock.calls[0][0] as { args: string[] };
     expect(opts.args.at(-2)).toBe("--");
-    expect(opts.args.at(-1)).toBe(deepAnalysisPrompt("wire GitHub OAuth"));
+    expect(opts.args.at(-1)).toBe(deepAnalysisPrompt("wire GitHub OAuth", { questionnaire: true }));
+  });
+
+  // docs/specs/2026-12-02-decision-questionnaire-switch.md: the machine's switch reaches a native
+  // harness through the one thing it receives, the wrapped prompt.
+  it("with «Анкета рішень» off, a deep-analysis card asks the harness for one question per message", async () => {
+    const { sup, registry, terminal } = make();
+    registry.setQuestionnaireSettings({ enabled: false });
+    card({ deepAnalysis: true });
+    await sup.createSessionFromTask("task-1", USER, undefined, "omp");
+    const opts = terminal.openSession.mock.calls[0][0] as { args: string[] };
+    expect(opts.args.at(-1)).toBe(deepAnalysisPrompt("wire GitHub OAuth", { questionnaire: false }));
+    expect(opts.args.at(-1)).toContain("one question per message");
   });
 
   // docs/specs/2026-10-14-create-pr-base-sync.md, decision 6: the harness stopped with the tree
