@@ -473,6 +473,7 @@
              pipeline under the tab row, the width of the pane, on every tab — the one place this
              pane states the status. Its buttons run the same actions as the header's and the composer's. -->
         <KStatusLine
+          ref="statusLineRef"
           :session="selectedSession"
           :loop="prLoop.states[selectedSession.id]"
           :loading="lineLoading"
@@ -485,6 +486,7 @@
           @resolve="onLineResolve"
           @loop-resume="onLoopResume"
           @loop-send="onLoopSend"
+          @setup-rerun="onSetupRerun"
           @pass="onLoopPass"
         />
         <!-- Лог, and — with «Поруч із логом» on (stores/browser.ts `split`) — the session browser
@@ -741,7 +743,43 @@
             </div>
             <div class="agents__meta-row">
               <dt class="agents__meta-label">Worktree</dt>
-              <dd class="agents__meta-value mono">{{ selectedSession.worktree ? t('agents.session.worktreeYes') : t('agents.session.worktreeNo') }}</dd>
+              <!-- Worktree setup (docs/specs/2026-12-02-worktree-setup.md, decision 13): agents with
+                   a worktree only. A run opens «Підготовка»'s panel on the status line. -->
+              <dd v-if="!setupRow" class="agents__meta-value mono">{{ selectedSession.worktree ? t('agents.session.worktreeYes') : t('agents.session.worktreeNo') }}</dd>
+              <dd v-else class="agents__meta-value mono">
+                <button
+                  v-if="setupRow.kind === 'run'"
+                  type="button"
+                  class="agents__meta-copy agents__setup"
+                  :class="`agents__setup--${setupRow.state}`"
+                  aria-haspopup="dialog"
+                  v-tip="setupRow.tip"
+                  @click="statusLineRef?.openSetup()"
+                ><KSpinner v-if="setupRow.state === 'running'" :size="11" />{{ setupRow.text }}</button>
+                <template v-else-if="setupRow.kind === 'loading'">
+                  {{ t('agents.session.worktreeYes') }}
+                  <KSkeleton v-if="setupPhase === 'skeleton'" variant="line" width="120px" />
+                </template>
+                <span v-else-if="setupRow.kind === 'error'" v-tip="setupRow.tip">{{ t('agents.session.worktreeYes') }}</span>
+                <template v-else>
+                  <span v-tip="setupRow.kind === 'configure' ? setupRow.tip ?? '' : ''">{{ setupRow.text }}</span>
+                  <KBtn
+                    v-if="setupRow.kind === 'configure'"
+                    variant="ghost"
+                    :loading="configureSetupAction.busy.value"
+                    v-tip="t('agents.session.worktreeSetupConfigureTip')"
+                    @click="onConfigureSetup"
+                  >{{ t('agents.session.worktreeSetupConfigure') }}</KBtn>
+                  <KBtn
+                    v-else
+                    variant="ghost"
+                    :loading="setupRerunAction.busy.value"
+                    :disabled="selectedBlocked || setupRerunBlocked(selectedSession)"
+                    v-tip="setupRerunBlocked(selectedSession) ? t('statusLine.setup.turnRunning') : t('agents.session.worktreeSetupRunTip')"
+                    @click="onSetupRerun"
+                  >{{ t('agents.session.worktreeSetupRun') }}</KBtn>
+                </template>
+              </dd>
             </div>
             <div class="agents__meta-row">
               <dt class="agents__meta-label">{{ t('agents.session.base') }}</dt>
@@ -1402,6 +1440,7 @@ import {
   type TranscriptEntry,
   type ThinkingLevel,
   type RpcExtensionUIResponse,
+  type WorktreeSetupInfo,
 } from '@kermanych/core';
 import { createTask as cloudCreateTask, signedTaskImageUrls } from '@kermanych/cloud';
 import type { Task } from '@kermanych/cloud';
@@ -1498,7 +1537,7 @@ import QaVerdict from 'components/agents/QaVerdict.vue';
 import KSpinner from 'components/kit/KSpinner.vue';
 import { runningTesterOf } from '../lib/tester';
 import KStatusLine from 'components/kit/KStatusLine.vue';
-import type { StatusLineLoading } from '../lib/status-line';
+import { renderNote, setupRerunBlocked, setupStage, type StageState, type StatusLineLoading } from '../lib/status-line';
 import { usePrLoop } from 'stores/pr-loop';
 import { useOmpCheck } from 'stores/omp-check';
 import { useSessionBrowser } from 'stores/browser';
@@ -3827,7 +3866,86 @@ const lineLoading = computed<StatusLineLoading>(() => {
     loopResume: loopResumeAction.busy.value,
     loopSend: loopSendAction.busy.value,
     pass: (s ? prLoop.states[s.id]?.review.untrusted ?? [] : []).filter((c) => loopPassAction.busyFor(c.key)).map((c) => c.key),
+    setupRerun: setupRerunAction.busy.value,
   };
+});
+
+// ── Worktree setup (docs/specs/2026-12-02-worktree-setup.md) ────────────────────────────
+// «Запустити ще раз» (the status line's action and its «Підготовка» panel) and «Запустити» (the
+// «Сесія» tab, a configured setup that never ran) are one rerun; the api refuses it during a
+// turn (`worktree_setup_turn_running`), which the action's error toast shows. «Налаштувати» asks
+// the agent to write `.kermanych/worktree.json`, as the preview's «Доручити агенту» does.
+const statusLineRef = ref<InstanceType<typeof KStatusLine> | null>(null);
+const setupRerunAction = useAsyncAction((s: Session) => store.rerunWorktreeSetup(s.id));
+async function onSetupRerun(): Promise<void> {
+  const s = selectedSession.value;
+  if (s && !sessionBlocked(s)) await setupRerunAction.run(s);
+}
+const configureSetupAction = useAsyncAction(async (s: Session) => {
+  await store.configureWorktreeSetup(s.id);
+  store.notify(t('agents.session.worktreeSetupConfigureSent'));
+});
+async function onConfigureSetup(): Promise<void> {
+  const s = selectedSession.value;
+  if (s) await configureSetupAction.run(s);
+}
+
+// The `WORKTREE` row reads the file fresh (GET …/worktree-setup) while the «Сесія» tab shows an
+// agent with a worktree, and again whenever its run moves. A late answer for another session is
+// dropped. The row's elapsed time ticks by the second only while it is on screen.
+const setupInfo = ref<{ id: string; info: WorktreeSetupInfo } | { id: string; error: string } | null>(null);
+const setupNow = useNow(1000);
+const setupRowId = computed(() => {
+  const s = selectedSession.value;
+  return detailTab.value === 'session' && s?.kind === 'agent' && s.worktree && s.worktreePath ? s.id : null;
+});
+async function loadSetupInfo(id: string): Promise<void> {
+  try {
+    const info = await store.worktreeSetup(id);
+    if (setupRowId.value === id) setupInfo.value = { id, info };
+  } catch (e) {
+    if (setupRowId.value === id) setupInfo.value = { id, error: errorText(e) };
+  }
+}
+watch(
+  [setupRowId, () => {
+    const r = selectedSession.value?.worktreeSetup;
+    return r ? `${r.startedAt}|${r.state}` : '';
+  }],
+  ([id], [prevId]) => {
+    if (id !== prevId && setupInfo.value?.id !== id) setupInfo.value = null;
+    if (id) void loadSetupInfo(id);
+  },
+  { immediate: true },
+);
+const setupPhase = useLoadPhase(() => !!setupRowId.value && setupInfo.value?.id !== setupRowId.value);
+
+type SetupRow =
+  | { kind: 'loading' }
+  | { kind: 'error'; tip: string }
+  | { kind: 'run'; state: StageState; text: string; tip: string }
+  | { kind: 'configure'; text: string; tip?: string }
+  | { kind: 'ready'; text: string };
+const setupRow = computed<SetupRow | null>(() => {
+  const id = setupRowId.value;
+  const s = selectedSession.value;
+  if (!id || !s) return null;
+  const got = setupInfo.value?.id === id ? setupInfo.value : null;
+  // The run the socket carries is the freshest; the file's answer covers a session row without one.
+  const run = s.worktreeSetup ?? (got && 'info' in got ? got.info.run : null);
+  if (run) {
+    const stage = setupStage(run, setupNow.value);
+    const note = renderNote(t, stage.note);
+    const key = stage.state === 'running' ? 'worktreeSetupRunning' : stage.state === 'done' ? 'worktreeSetupDone' : 'worktreeSetupFailed';
+    const text = t(`agents.session.${key}`, { time: note, note });
+    return { kind: 'run', state: stage.state, text, tip: [t('agents.session.worktreeSetupOpen'), stage.tip ? renderNote(t, stage.tip) : ''].filter(Boolean).join(' · ') };
+  }
+  if (!got) return { kind: 'loading' };
+  if ('error' in got) return { kind: 'error', tip: t('agents.session.worktreeSetupReadFailed', { error: got.error }) };
+  const c = got.info.config;
+  if (c.kind === 'invalid') return { kind: 'configure', text: t('agents.session.worktreeSetupInvalid'), tip: c.error };
+  if (c.kind === 'missing' || !c.setup) return { kind: 'configure', text: t('agents.session.worktreeSetupNone') };
+  return { kind: 'ready', text: t('agents.session.worktreeSetupReady') };
 });
 
 // Physical delete (archive teardown + removal): stops the omp process, removes the
@@ -4899,6 +5017,15 @@ function openDocTask(path: string): void {
 .agents__meta-copy:hover {
   text-decoration: underline;
 }
+// The `WORKTREE` row's setup run: the copy target's plain look, with the stage's tone.
+.agents__setup {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.agents__setup--done { color: var(--k-success); }
+.agents__setup--failed { color: var(--k-danger); }
+.agents__setup--running { color: var(--k-accent); }
 // The PR link (the «PR» row and the merged-PR popup): opens in the OS browser, and like
 // the copy target it reads as plain text with a hover underline.
 .agents__meta-link {

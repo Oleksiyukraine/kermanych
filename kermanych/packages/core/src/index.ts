@@ -85,6 +85,23 @@ export {
   type PreviewLogs,
 } from "./preview";
 export {
+  WORKTREE_CONFIG_PATH,
+  WORKTREE_ROOT_VAR,
+  WORKTREE_PATH_VAR,
+  WORKTREE_BRANCH_VAR,
+  WORKTREE_SETUP_DEFAULT_MINUTES,
+  WORKTREE_SETUP_MIN_MINUTES,
+  WORKTREE_SETUP_MAX_MINUTES,
+  WORKTREE_TEARDOWN_MS,
+  parseWorktreeConfig,
+  type WorktreeConfig,
+  type WorktreeConfigRead,
+  type WorktreeConfigStatus,
+  type WorktreeSetupRun,
+  type WorktreeSetupInfo,
+  type WorktreeSetupLogs,
+} from "./worktree-setup";
+export {
   DEVICE_PLATFORMS,
   DEVICE_CLONE_PREFIX,
   DEVICE_BUTTONS,

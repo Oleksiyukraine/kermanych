@@ -46,6 +46,9 @@ export type NoticeCode =
   | "slot_wait" // supervisor.service.ts — a message is accepted but waits for an agent slot (params: { running, limit })
   | "slot_wait_background" // supervisor.service.ts — the same, while scheduled runs hold some of the running slots (params: { running, limit, background })
   | "watchdog_killed" // watchdog.service.ts — the watchdog killed an agent command at critical memory pressure (params: { command, size })
+  // supervisor.service.ts — worktree setup (docs/specs/2026-12-02-worktree-setup.md):
+  | "worktree_setup_wait" // supervisor.service.ts — a message is accepted but waits for the worktree setup to finish (params: none)
+  | "worktree_setup_failed" // supervisor.service.ts — the worktree setup failed; the agent starts anyway (params: { reason, tail } — tail: the last log lines, newline-joined)
   // transcript-reducer.ts — omp's «Tool commands: added …; removed …» notice, one entry per
   // direction: MCP/extension tools mounted or unmounted as bash commands mid-session:
   | "tool_commands_added" // transcript-reducer.ts — tools mounted as commands (params: { names, count } — comma-joined names)
@@ -160,6 +163,8 @@ export type ApiErrorCode =
   // http/nail-game.controller.ts — «Гвіздки» with AI opponents (docs/specs/2026-11-19-nail-game-ai-opponents.md):
   | "nail_game_opponents_invalid" // not 1…max distinct model ids (params: { max })
   | "nail_game_model_unknown" // a model this machine's omp does not list (params: { model })
+  // supervisor.service.ts rerunWorktreeSetup (docs/specs/2026-12-02-worktree-setup.md, decision 5):
+  | "worktree_setup_turn_running" // a rerun while the agent's turn runs (params: none)
   | "nail_game_board_invalid"; // the board snapshot is malformed (params: none)
 
 // Runtime mirrors of the unions above. MUST list every member of their type exactly once;
@@ -185,6 +190,8 @@ export const NOTICE_CODES = [
   "slot_wait",
   "slot_wait_background",
   "watchdog_killed",
+  "worktree_setup_wait",
+  "worktree_setup_failed",
   "tool_commands_added",
   "tool_commands_removed",
   "jira_issue_created",
@@ -277,6 +284,7 @@ export const API_ERROR_CODES = [
   "nail_game_opponents_invalid",
   "nail_game_model_unknown",
   "nail_game_board_invalid",
+  "worktree_setup_turn_running",
 ] as const satisfies readonly ApiErrorCode[];
 
 // Compile-time exhaustiveness (checked by `tsc` at build; test/ is not compiled). The

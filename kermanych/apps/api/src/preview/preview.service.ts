@@ -13,7 +13,6 @@
 // platform's `install`, launches the app and follows it. The device itself is DeviceApi's; this
 // service decides when it boots, shuts down and goes (decision 11).
 import { Inject, Injectable, type OnModuleDestroy, type OnModuleInit } from "@nestjs/common";
-import { spawn, type ChildProcess } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { mkdir, readdir, rm } from "node:fs/promises";
 import { connect, createServer } from "node:net";
@@ -49,7 +48,7 @@ import {
 import { RegistryService } from "../registry/registry.service";
 import { browserHost } from "../browser/browser-host";
 import { DEVICE_API, type DeviceApi } from "../device/device.contract";
-import { childLedger } from "../runtime/child-ledger";
+import { minutes, spawnShellStep, stopShellStep, stripAnsi, type ShellStep } from "../runtime/shell-step";
 import { previewDotenv } from "./preview-dotenv";
 
 // The waits of decision 3 and the stop of decision 7. Mutable so specs can shorten them; the
@@ -91,20 +90,11 @@ const ERROR_TAIL_LINES = 10;
 // How long an app action waits for the app to show the expected liveness.
 const APP_ACTION_MS = 10_000;
 
-// Colours and cursor moves of dev servers' output: CSI, OSC, and the two-byte escapes.
-const ANSI_RE = /\u001b\[[0-?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\u001b[@-Z\\-_]/g;
 // The page a dev server says it serves; it may ignore PORT (decision 3, readiness).
 const BANNER_RE = /https?:\/\/(?:localhost|127\.0\.0\.1):(\d+)/g;
 
-type Proc = {
+type Proc = ShellStep & {
   step: string;
-  child: ChildProcess;
-  exited: Promise<void>;
-  done: boolean;
-  // Why it ended, for a `failed` error: "exited with code 1", "could not start: …".
-  reason: string;
-  code: number | null;
-  signal: string | null;
   // Ports its output announced (the `open` service only).
   banner: Set<number> | null;
 };
@@ -639,61 +629,30 @@ export class PreviewService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  // `detached`: each step leads its own process group, so a stop reaches the whole tree
-  // (sh → pnpm → vite), not just the shell. `sessionId` is given for a service, whose exit
-  // after ready is a crash.
+  // Each step leads its own process group (runtime/shell-step.ts). `sessionId` is given for a
+  // service, whose exit after ready is a crash.
   private spawnStep(run: Run, step: string, command: string, cwd: string, env: Record<string, string>, open: boolean, sessionId?: string): Proc {
     run.logs.set(step, []);
-    const child = spawn("sh", ["-c", command], { cwd, env: { ...process.env, ...env }, detached: true, stdio: ["ignore", "pipe", "pipe"] });
-    // Written down while it runs: an api that dies first leaves the group (and its port) to the
-    // next api's sweep instead of to nobody.
-    const pid = child.pid;
-    if (pid !== undefined) {
-      childLedger()?.add(pid, `preview ${step}`);
-      child.once("exit", () => childLedger()?.remove(pid));
-    }
-    const { promise: exited, resolve } = Promise.withResolvers<void>();
-    const proc: Proc = { step, child, exited, done: false, reason: "", code: null, signal: null, banner: open ? new Set() : null };
+    const banner = open ? new Set<number>() : null;
+    const proc: Proc = Object.assign(
+      spawnShellStep(
+        command,
+        cwd,
+        env,
+        `preview ${step}`,
+        (line) => this.logLine(run, proc, line),
+        ({ code, signal, reason }) => {
+          if (run.halted) return;
+          if (sessionId === undefined) return; // setup: waitSetup reads the code
+          if (run.state.phase === "running") {
+            void this.halt(run);
+            this.update(sessionId, run, { phase: "crashed", step, code, signal });
+          } else run.abort(new StepFailure(step, `${reason} before the preview was running`));
+        },
+      ),
+      { step, banner },
+    );
     run.procs.push(proc);
-    for (const stream of [child.stdout, child.stderr]) {
-      if (!stream) continue;
-      stream.setEncoding("utf8");
-      let partial = "";
-      stream.on("data", (chunk: string) => {
-        const parts = (partial + chunk).split(/\r\n|\n|\r/);
-        partial = parts.pop() ?? "";
-        for (const line of parts) this.logLine(run, proc, line);
-      });
-      stream.on("end", () => {
-        if (partial) this.logLine(run, proc, partial);
-        partial = "";
-      });
-    }
-    const end = (code: number | null, signal: string | null, reason: string) => {
-      if (proc.done) return;
-      proc.done = true;
-      proc.code = code;
-      proc.signal = signal;
-      proc.reason = reason;
-      resolve();
-      if (run.halted) return;
-      if (sessionId === undefined) return; // setup: waitSetup reads the code
-      if (run.state.phase === "running") {
-        void this.halt(run);
-        this.update(sessionId, run, { phase: "crashed", step, code, signal });
-      } else run.abort(new StepFailure(step, `${reason} before the preview was running`));
-    };
-    child.once("error", (err) => end(null, null, `could not start: ${err.message}`));
-    // The last output may still be in the pipes at `exit`: wait for `close`, but not on a
-    // grandchild that keeps them open.
-    child.once("exit", (code, signal) => {
-      const settle = () => end(code, signal, code !== null ? `exited with code ${code}` : `was killed by ${signal}`);
-      const t = setTimeout(settle, 200);
-      child.once("close", () => {
-        clearTimeout(t);
-        settle();
-      });
-    });
     return proc;
   }
 
@@ -704,7 +663,7 @@ export class PreviewService implements OnModuleInit, OnModuleDestroy {
 
   // One line into `step`'s ring, without ANSI. Answers the line kept, if the step has a log.
   private log(run: Run, step: string, raw: string): string | undefined {
-    const text = raw.replace(ANSI_RE, "");
+    const text = stripAnsi(raw);
     const lines = run.logs.get(step);
     if (!lines) return undefined;
     lines.push({ seq: ++this.seq, text });
@@ -722,7 +681,7 @@ export class PreviewService implements OnModuleInit, OnModuleDestroy {
     run.abort(new Error("stopped"));
     run.ctrl.abort();
     run.stopAppLogs?.();
-    const procs = Promise.all(run.procs.map((p) => stopProc(p, graceMs))).then(() => {});
+    const procs = Promise.all(run.procs.map((p) => stopShellStep(p, graceMs))).then(() => {});
     run.stopped =
       run.mobile && !keepDevice
         ? procs.then(() =>
@@ -751,27 +710,6 @@ function readConfig(dir: string, platform: Platform | undefined): ConfigRead {
   if (platformHasDevice(platform) && !config.device) return { status: { kind: "invalid", error: 'device: a Mobile project needs a "device" block naming its app' } };
   if (!platformHasDevice(platform) && config.device) return { status: { kind: "invalid", error: "device: works only in a project whose platform is Mobile" } };
   return { status: { kind: "ok", services: config.services.map((s) => s.name), platforms: previewPlatforms(config) }, config };
-}
-
-// `signal` 0 only asks whether any member of the group is left.
-function signalGroup(child: ChildProcess, signal: NodeJS.Signals | 0): boolean {
-  if (child.pid === undefined) return false;
-  try {
-    process.kill(-child.pid, signal); // negative pid → the whole process group
-    return true;
-  } catch (err) {
-    return (err as NodeJS.ErrnoException).code === "EPERM";
-  }
-}
-
-// The whole group, not only its leader: `sh` may die of the SIGTERM while the dev server under
-// it ignores it, and an exited leader may leave workers behind.
-async function stopProc(p: Proc, graceMs: number): Promise<void> {
-  signalGroup(p.child, "SIGTERM");
-  const deadline = Date.now() + graceMs;
-  while (signalGroup(p.child, 0) && Date.now() < deadline) await sleep(50);
-  signalGroup(p.child, "SIGKILL");
-  if (!p.done) await p.exited;
 }
 
 // Distinct free ports, one per service, all known before anything starts (`PORT_<NAME>` goes to
@@ -812,6 +750,3 @@ function acceptsOn(port: number, host: string): Promise<boolean> {
   return promise;
 }
 
-function minutes(ms: number): string {
-  return ms >= 60_000 ? `${Math.round(ms / 60_000)} min` : `${Math.round(ms / 1000)} s`;
-}

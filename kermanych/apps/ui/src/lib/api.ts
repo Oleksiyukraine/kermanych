@@ -50,6 +50,8 @@ import type {
   PreviewInfo,
   PreviewLogs,
   PreviewState,
+  WorktreeSetupInfo,
+  WorktreeSetupLogs,
   DeviceChoice,
   DeviceInfo,
   DevicePick,
@@ -1091,6 +1093,17 @@ export const api = {
   // «Доручити агенту»: Kermanych asks the session's agent to write `.kermanych/preview.json`.
   configurePreview: (id: string): Promise<{ sent: true }> =>
     post<{ sent: true }>(`/sessions/${id}/preview/configure`, {}),
+
+  // Worktree setup (docs/specs/2026-12-02-worktree-setup.md): the worktree's `.kermanych/worktree.json`
+  // and the latest run, read fresh; the run's log after the cursor `since` (a changed `run` means
+  // a new run: clear); a rerun (refused with `worktree_setup_turn_running` during a turn); and
+  // «Налаштувати», which asks the agent to write the file with the `worktree-config` skill.
+  worktreeSetup: (id: string): Promise<WorktreeSetupInfo> => get<WorktreeSetupInfo>(`/sessions/${id}/worktree-setup`),
+  worktreeSetupLogs: (id: string, since: number): Promise<WorktreeSetupLogs> =>
+    get<WorktreeSetupLogs>(`/sessions/${id}/worktree-setup/logs?since=${since}`),
+  rerunWorktreeSetup: (id: string): Promise<{ ok: true }> => post<{ ok: true }>(`/sessions/${id}/worktree-setup`, {}),
+  configureWorktreeSetup: (id: string): Promise<{ sent: true }> =>
+    post<{ sent: true }>(`/sessions/${id}/worktree-setup/configure`, {}),
 
   // «Змінні»: the `.env` of the directory the session's preview runs from (its worktree).
   getSessionEnv: (id: string): Promise<EnvFileView> => get<EnvFileView>(`/sessions/${id}/env`),

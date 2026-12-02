@@ -70,11 +70,15 @@ Settled with the operator one question at a time (2026-12-02).
    launch therefore runs several setups at once, which is accepted because installs are short
    and pnpm shares its store. *Rejected:* setup inside the slot (the slot idles while the
    install runs); a separate limit on concurrent setups (one more queue to show).
+   *Implementation:* the launch parks in the slot queue at once, keeping its FIFO place, and
+   `drainSlots` skips a session whose setup still runs. «Запустити зараз» is hidden and refused
+   until the setup ends.
 3. **A «Підготовка» stage in the status line**, between «Задача» and «Агент»:
    `Задача → Підготовка → Агент → ПР → CI → Ревʼю → Злиття`. It shows only for agent sessions
-   whose worktree has a `setup`. Its states are running (spinner, `14 с`), done ✓
-   (`14 с`), failed ✗ (`код 1` / `тайм-аут`), and waiting ● when the setup is done but the slot
-   is not. The stage keeps its state for the whole session. The session itself stays `queued`
+   whose worktree ran a `setup`. Its states are running (spinner, `14 с`), done ✓
+   (`14 с`) and failed ✗ (`код 1` / `тайм-аут`). Once the setup is done and the session still
+   waits for a slot, the «черга» note sits on «Агент» (not on «Задача», which would sit behind a
+   ✓). The stage keeps its state for the whole session. The session itself stays `queued`
    while it prepares, so no status, cloud column or tracker mapping changes. The list card's
    dots get the extra dot as well. *Rejected:* a note on «Задача» (it disappears once the agent
    starts, which leaves the retry button nowhere to live); a new status `preparing` (core,
@@ -115,8 +119,11 @@ Settled with the operator one question at a time (2026-12-02).
    «Закрити задачу», delete, a retired scheduled run, the startup GC, a failed launch's rollback
    and the leftover sweep before a reopen. Kermanych reads it from the tree being removed, with
    the same environment as setup (decision 10) and a fixed 2-minute limit. A failure or timeout
-   never blocks the removal: the API log records it, and so does a transcript notice when the
-   session row still exists. The command must cope with a tree that was never prepared.
+   never blocks the removal, and the API log records it (`[worktree] teardown of … failed`).
+   *Changed during implementation:* no transcript notice. Every removal happens when the
+   session is retired or gone, its log closed (a finished session's chat closes, and its
+   transcript is read back from omp's file, which a notice never reaches), so a notice would
+   never be seen. The command must cope with a tree that was never prepared.
    *Rejected:* only «Завершити» and GC (delete and retire would leak what setup created);
    skipping the rollback and the leftover sweep (two special cases for little gain).
 10. **Environment.** The working directory is the worktree. The command gets
@@ -206,7 +213,7 @@ Settled with the operator one question at a time (2026-12-02).
   - `kermanych/README.md`: a «Worktree setup» section beside «Live preview», step 4 of «Cloud
     tasks and local sessions», the status line paragraph, the teardown line in «Processes and
     disk housekeeping», and the native exception;
-  - `CHANGELOG.md`.
+  - not `CHANGELOG.md`: its sections are written at release time (`chore(release)`).
 - **This repository:** `.kermanych/worktree.json` (decision 14).
 
 ## Verification

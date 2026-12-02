@@ -13,6 +13,7 @@ import type { QaChecklist } from "./task-actions";
 import type { ScheduledTask, ScheduleRun, ScheduleSlip } from "./schedules";
 import type { PrLoopState } from "./pr-loop";
 import type { RemoteState } from "./remote";
+import type { WorktreeSetupRun } from "./worktree-setup";
 
 // `in_review` is the PR hand-off state: the operator asked for a pull request, the agent
 // pushed it, and the work now waits on a HUMAN reviewer. It is settled (nothing moves on
@@ -114,6 +115,10 @@ export type Session = {
   // A message accepted while the session waits for a slot. Persisted, delivered when the
   // session gets one, then cleared.
   pendingPrompt?: string;
+  // The latest run of the worktree's `.kermanych/worktree.json` setup
+  // (docs/specs/2026-12-02-worktree-setup.md). Persisted; absent while none has run — a session
+  // without a worktree, a project whose file has no `setup`, a row from before the feature.
+  worktreeSetup?: WorktreeSetupRun;
   // "task" is no longer produced: a task is a cloud card and `from-task` is the only way an
   // agent is born. Rows with this kind are pre-cutover backlog leftovers whose project is
   // not in the cloud, so lib/publish-backlog.ts could not move them; AgentsPage lists them

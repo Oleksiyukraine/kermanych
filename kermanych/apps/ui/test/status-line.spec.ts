@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { PrLoopState, Session } from '@kermanych/core';
+import type { PrLoopState, Session, WorktreeSetupRun } from '@kermanych/core';
 import { pipelineOf, type StageKey, type StageState } from '../src/lib/status-line';
 
 // docs/specs/2026-11-25-status-line-pipeline.md, decision 2: which stage a session is on.
@@ -140,5 +140,48 @@ describe('pipelineOf', () => {
   it('a session that is not an agent shows only its work stage', () => {
     expect(shape(session({ kind: 'chat', status: 'thinking', lastEventAt: NOW - 1_000 }))).toEqual({ states: 'agent:running', current: 'agent' });
     expect(shape(session({ kind: 'discussion', status: 'done' }))).toEqual({ states: 'agent:waiting', current: 'agent' });
+  });
+});
+
+// docs/specs/2026-12-02-worktree-setup.md, decision 3: «Підготовка» between «Задача» and «Агент».
+describe('pipelineOf · worktree setup', () => {
+  const setupStates = (...xs: StageState[]): string =>
+    (['task', 'setup', 'agent', 'pr', 'ci', 'review', 'merge'] as const).map((k, i) => `${k}:${xs[i]}`).join(' ');
+  const run = (over: Partial<WorktreeSetupRun>): WorktreeSetupRun => ({ state: 'running', command: 'pnpm install', startedAt: ago(6_000), ...over });
+  const stage = (s: Session) => pipelineOf(s, null, NOW).stages.find((x) => x.key === 'setup');
+
+  it('without a setup run the pipeline has no «Підготовка» and is unchanged', () => {
+    expect(stage(session({ status: 'queued' }))).toBeUndefined();
+    expect(shape(session({ status: 'queued' }))).toEqual({ states: states('waiting', 'todo', 'todo', 'todo', 'todo', 'todo'), current: 'task' });
+    expect(shape(session({ kind: 'chat', status: 'done', worktreeSetup: run({}) })).states).toBe('agent:waiting');
+  });
+
+  it('a running setup is current, with its elapsed time, and the task is ✓', () => {
+    const s = session({ status: 'queued', worktreeSetup: run({}) });
+    expect(shape(s)).toEqual({ states: setupStates('done', 'running', 'todo', 'todo', 'todo', 'todo', 'todo'), current: 'setup' });
+    expect(stage(s)!.note).toEqual([{ key: 'common.time.seconds', params: { n: 6 } }]);
+  });
+
+  it('a setup done while the session waits for a slot: ✓ with its duration, the wait on «Агент»', () => {
+    const s = session({
+      status: 'queued',
+      slotWait: { position: 2, running: 2, limit: 2 },
+      worktreeSetup: run({ state: 'done', startedAt: ago(30_000), finishedAt: ago(16_000), exitCode: 0 }),
+    });
+    const p = pipelineOf(s, null, NOW);
+    expect(shape(s)).toEqual({ states: setupStates('done', 'done', 'waiting', 'todo', 'todo', 'todo', 'todo'), current: 'agent' });
+    expect(stage(s)!.note).toEqual([{ key: 'common.time.seconds', params: { n: 14 } }]);
+    expect(p.stages.find((x) => x.key === 'agent')!.note[0]).toEqual({ key: 'statusLine.note.queued' });
+  });
+
+  it('a failed setup is ✗ with the exit code or the timeout, the error as the tip, and stays so', () => {
+    const failed = run({ state: 'failed', finishedAt: ago(1_000), exitCode: 1, error: 'exit code 1' });
+    const s = session({ status: 'tool', currentTool: 'bash', lastEventAt: NOW - 1_000, worktreeSetup: failed });
+    expect(shape(s)).toEqual({ states: setupStates('done', 'failed', 'running', 'todo', 'todo', 'todo', 'todo'), current: 'agent' });
+    expect(stage(s)).toMatchObject({ note: [{ key: 'statusLine.note.setupCode', params: { code: 1 } }], tip: [{ text: 'exit code 1' }] });
+    expect(stage(session({ worktreeSetup: run({ state: 'failed', exitCode: null, timedOut: true }) }))!.note).toEqual([{ key: 'statusLine.note.setupTimeout' }]);
+    expect(shape(session({ status: 'merged', prOpened: true, worktreeSetup: failed }), loop({ pr: { number: 41, url: '', state: 'merged' } })).states).toBe(
+      setupStates('done', 'failed', 'done', 'done', 'done', 'done', 'done'),
+    );
   });
 });

@@ -129,6 +129,8 @@ import {
   type QaChecklist,
   type QaRunScope,
   type TesterRefusal,
+  type WorktreeSetupInfo,
+  type WorktreeSetupLogs,
 } from "@kermanych/core";
 import { claimTaskForLaunch, createTask, getTask, listProjects, patchQaItems, patchTask, releaseLaunchClaim, setQaChecklistIfEmpty, type CloudProject, type AiTrigger, type Task } from "@kermanych/cloud";
 import { AuthService } from "../auth/auth.service";
@@ -149,6 +151,16 @@ import { EnvFileService } from "../env/env-file.service";
 import { GithubClient, githubFailure, parseGithubPrUrl, parseGithubRemote, type GithubPull } from "../github/github-client";
 import { PreviewService } from "../preview/preview.service";
 import { PREVIEW_CONFIG_SKILL, previewConfigPrompt } from "../preview/preview-prompt";
+import { WorktreeSetupService } from "../worktree/worktree-setup.service";
+import { readWorktreeConfig } from "../worktree/worktree-config";
+import {
+  SETUP_TAIL_FOR_MODEL,
+  SETUP_TAIL_FOR_NOTICE,
+  WORKTREE_CONFIG_SKILL,
+  setupFailurePrompt,
+  setupFailureReason,
+  worktreeConfigPrompt,
+} from "../worktree/worktree-prompt";
 import { activeTesterOf } from "../tester/tester-tools";
 
 // Why «Виконати тестування» cannot start (core testerRefusal), in the words the api answers with.
@@ -492,6 +504,10 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // The startup GC gives an interrupted launch its worktree back before the slot queue is
     // restored from the rows. Optional so specs construct the supervisor without it.
     @Optional() private gc?: StartupGcService,
+    // Worktree setup (docs/specs/2026-12-02-worktree-setup.md): a new worktree's `setup` runs
+    // before the agent's first prompt, and messages wait for a run in flight. Optional so specs
+    // construct the supervisor without it — then no worktree is prepared.
+    @Optional() private setup?: WorktreeSetupService,
   ) {
     this.native?.events$.subscribe((e) => {
       if (e.type === "changed") {
@@ -531,6 +547,16 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     });
     this.watchdog?.events$.subscribe((alert) => this.onMachineAlert(alert));
     this.preview?.changes$.subscribe(({ sessionId, state }) => this.events.next({ type: "preview_update", sessionId, state }));
+    // The stage follows every change; a run that ended lets what waited for it go (decision 5),
+    // and a rerun that failed under an open log says so there at once (decision 6).
+    this.setup?.changes$.subscribe(({ sessionId, ended }) => {
+      this.pushUpdate(sessionId);
+      if (!ended) return;
+      void this.showSetupFailure(sessionId).catch((err: unknown) =>
+        console.warn(`[supervisor] worktree setup notice skipped for session ${sessionId}: ${(err as Error).message}`),
+      );
+      this.drainSlots();
+    });
   }
 
   private requireNative(): NativeSessionService {
@@ -641,6 +667,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // worktree again (restoreSlotQueue skips one without), so restoring first would leave it
     // waiting until the next start.
     if (this.gc) await this.gc.ready();
+    // A setup the previous api left running runs again first (decision 11): the restored queue
+    // then waits for it like any launch.
+    if (this.setup) await this.setup.restartInterrupted();
     this.restoreSlotQueue();
   }
 
@@ -817,13 +846,19 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // `replay` until one frees up; false when parked. A session that already holds a slot (its turn
   // runs, or this is the replay that was granted one) keeps it across `op`. Sessions that take no
   // slot (countsForSlot) are never counted, and with no limit (decision `declined`) nothing waits.
-  // A background run starts only behind an empty queue and within backgroundCap.
+  // A background run starts only behind an empty queue and within backgroundCap. While the
+  // worktree's setup runs, every session waits for it the same way, slot or not
+  // (docs/specs/2026-12-02-worktree-setup.md, decision 5): drainSlots skips it until the run ends.
   private async withSlot(
     s: Session,
     op: () => Promise<unknown>,
     replay: () => Promise<unknown>,
     message?: { text: string; images?: ImageInput[] },
   ): Promise<boolean> {
+    if (this.setup?.running(s.id)) {
+      this.park(s.id, replay, message);
+      return false;
+    }
     if (!this.countsForSlot(s)) {
       await op();
       return true;
@@ -889,13 +924,15 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       const limit = this.resources?.active()?.agents ?? 0;
       const busy = this.backgroundRunning();
       added.push(
-        busy
-          ? this.noticeEntry({
-              text: `Повідомлення чекає на вільний слот: працюють ${running} з ${limit}, з них ${busy} — фонові запуски «Розкладу». «Запустити зараз» запустить його без черги.`,
-              code: "slot_wait_background",
-              params: { running, limit, background: busy },
-            })
-          : this.noticeEntry({ text: `Повідомлення чекає на вільний слот: працюють ${running} з ${limit}.`, code: "slot_wait", params: { running, limit } }),
+        this.setup?.running(id)
+          ? this.noticeEntry({ text: "Повідомлення чекає, доки завершиться підготовка worktree.", code: "worktree_setup_wait" })
+          : busy
+            ? this.noticeEntry({
+                text: `Повідомлення чекає на вільний слот: працюють ${running} з ${limit}, з них ${busy} — фонові запуски «Розкладу». «Запустити зараз» запустить його без черги.`,
+                code: "slot_wait_background",
+                params: { running, limit, background: busy },
+              })
+            : this.noticeEntry({ text: `Повідомлення чекає на вільний слот: працюють ${running} з ${limit}.`, code: "slot_wait", params: { running, limit } }),
       );
     }
     w.entries.push(...added);
@@ -926,17 +963,25 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
 
   // Start waiting sessions, operators' first, while slots are free; background runs only up to
   // backgroundCap. Called wherever a slot can free up — a settled turn, a dead child or TUI, a
-  // stop, a delete, a finish, a start that ran no turn — and when the limit changes.
+  // stop, a delete, a finish, a start that ran no turn, a worktree setup that ended — and when the
+  // limit changes. A session whose setup still runs waits on; one that takes no slot goes at once.
   private drainSlots(): void {
     if (this.destroyed || !this.waiting.size) return;
     const limit = this.resources?.active()?.agents;
     let { running } = this.slotCounts();
     let background = this.backgroundRunning();
+    const rows = new Map(this.registry.listSessions().map((s) => [s.id, s]));
     for (const id of this.slotQueue()) {
-      if (limit !== undefined && running >= limit) break;
+      if (this.setup?.running(id)) continue;
+      const s = rows.get(id);
+      if (s && !this.countsForSlot(s)) {
+        void this.runWaiter(id);
+        continue;
+      }
+      if (limit !== undefined && running >= limit) continue;
       if (this.waiting.get(id)?.background) {
         // Every one after it is a background run too.
-        if (limit !== undefined && background >= this.backgroundCap(limit)) break;
+        if (limit !== undefined && background >= this.backgroundCap(limit)) continue;
         background++;
       }
       running++;
@@ -966,6 +1011,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   async runNow(id: string): Promise<Session> {
     if (!this.registry.listSessions().some((x) => x.id === id)) throw new Error("session not found");
     if (!this.waiting.has(id)) throw new Error("session is not waiting for a slot");
+    if (this.setup?.running(id)) throw new Error("the worktree setup is still running — the agent starts once it ends");
     await this.runWaiter(id);
     const s = this.registry.listSessions().find((x) => x.id === id);
     if (!s) throw new Error("session not found");
@@ -982,7 +1028,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     const queuedAt = this.registry.slotQueuedAt();
     const at = (s: Session) => queuedAt.get(s.id) ?? Date.parse(s.createdAt);
     const rows = this.registry.listSessions().filter((s) => {
-      if (!this.countsForSlot(s) || this.waiting.has(s.id) || this.managedClaude(s)) return false;
+      // A «Синергія» launch takes no slot, but waits here for a setup run again (decision 11).
+      if ((!this.countsForSlot(s) && s.worktreeSetup?.state !== "running") || this.waiting.has(s.id) || this.managedClaude(s)) return false;
       // A «Тестувальник» run waits with its whole opening prompt on the row (runTester parks it
       // with it); without one there is nothing to start it with.
       if (s.tester === true) return s.status === "queued" && !!s.pendingPrompt?.trim();
@@ -1757,7 +1804,15 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     }
     const saved = worktree ? this.registry.updateSession(id, { worktreePath: wtDir }) : session;
     const plan = { images, fork, firstPrompt, staleFrom };
-    if (opts.direct) await this.inSlot(id, () => this.spawnLaunched(saved, project, plan, true));
+    // docs/specs/2026-12-02-worktree-setup.md, decision 2: the worktree's setup starts now and
+    // takes no slot; the spawn waits for it parked, like a slot wait (drainSlots starts it once
+    // the run ended and a slot is free), so the launch request does not wait minutes for it.
+    if (worktree && (await this.setup?.start(id)))
+      this.park(id, () => this.deferredLaunch(id, () => this.spawnLaunched(this.registry.listSessions().find((x) => x.id === id) ?? saved, project, plan, false)), {
+        text: firstPrompt,
+        images,
+      });
+    else if (opts.direct) await this.inSlot(id, () => this.spawnLaunched(saved, project, plan, true));
     else
       await this.withSlot(
         saved,
@@ -1789,7 +1844,10 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // operator chose, not Kermanych's scaffolding.
     if (saved.native) {
       try {
-        const prompt = await this.openingPrompt(saved, firstPrompt, cwd);
+        const opening = await this.openingPrompt(saved, firstPrompt, cwd);
+        // Decision 7: a failed setup's paragraph is the one more thing a native TUI receives.
+        const failure = opening.trim() ? await this.setupFailureParagraph(id) : "";
+        const prompt = failure ? `${failure}\n\n${opening}` : opening;
         await this.requireNative().start(saved, { prompt, resume: false });
       } catch (err) {
         if (rollback) await this.rollbackLaunchGit(project, saved, saved.worktreePath);
@@ -1827,6 +1885,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
             "warn",
           ),
         );
+      // Decision 6: a failed setup is the first thing the log says and the model reads.
+      const failure = firstPrompt.trim() ? await this.setupFailureParagraph(id) : "";
+      if (!firstPrompt.trim()) await this.showSetupFailure(id);
       if (firstPrompt.trim()) {
         // The transcript shows the operator's own ask; the directives ride only on what the
         // model receives (like a matched trigger's body). The co-author trailer credits every
@@ -1844,7 +1905,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
         const scheduled = this.scheduleRuns.has(id);
         const directives = scheduled ? "" : saved.taskId ? `${COAUTHOR_DIRECTIVE}\n\n${DOC_MAINTAIN_DIRECTIVE}` : COAUTHOR_DIRECTIVE;
         const modelPrompt = await this.openingPrompt(saved, helped.text, cwd);
-        rpc.prompt(directives ? `${modelPrompt}\n\n${directives}` : modelPrompt, images);
+        const opening = failure ? `${failure}\n\n${modelPrompt}` : modelPrompt;
+        rpc.prompt(directives ? `${opening}\n\n${directives}` : opening, images);
         // A minion run's time cap counts from this spawn to its first verdict (decision 9); a
         // scheduled run's from this spawn to its end.
         if (saved.minion) this.startMinionClock(id);
@@ -2907,7 +2969,10 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // the operator wrote, so the guidance is read before the request it applies to. The
     // transcript keeps the operator's own text as the visible row and the notices above say
     // what was prepended to it.
-    const prompted = fired?.body ? `${fired.body}\n\n${helped.text}` : helped.text;
+    const operatorText = fired?.body ? `${fired.body}\n\n${helped.text}` : helped.text;
+    // A failed worktree setup the model has not been told of goes in front (docs/specs/2026-12-02-worktree-setup.md, decision 6).
+    const failure = await this.setupFailureParagraph(id);
+    const prompted = failure ? `${failure}\n\n${operatorText}` : operatorText;
     // The voice note goes in front of everything, so the history re-read after a restart can
     // recognise the message by its first line and show the operator's words again
     // (messages-to-transcript.ts).
@@ -3649,6 +3714,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     if (s?.ompSessionFile && !(s.native && s.kind === "agent")) await removeOmpSessionFiles(s.ompSessionFile);
     // A native session's MCP config holds its bearer, which dies with the session.
     if (s?.native) await removeMcpConfig(id);
+    // A setup in flight stops before its tree goes, and its log goes with the row.
+    await this.setup?.forget(id);
     // Only an agent has git to undo: any other kind owns no branch/worktree (its cwd is the parent's).
     if (s?.kind === "agent") {
       const g = this.registry.listProjects().find((x) => x.id === s.projectId);
@@ -3899,6 +3966,82 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     return { sent: true };
   }
 
+  // GET /sessions/:id/worktree-setup (docs/specs/2026-12-02-worktree-setup.md, decision 13).
+  async worktreeSetupInfo(id: string): Promise<WorktreeSetupInfo> {
+    if (!this.setup) throw new Error("worktree setup is not available");
+    return this.setup.info(id);
+  }
+
+  // GET /sessions/:id/worktree-setup/logs?since= (decision 4).
+  async worktreeSetupLogs(id: string, since: number): Promise<WorktreeSetupLogs> {
+    if (!this.setup) throw new Error("worktree setup is not available");
+    if (!this.registry.listSessions().some((x) => x.id === id)) throw new Error("session not found");
+    return this.setup.logLines(id, since);
+  }
+
+  // «Запустити ще раз» / «Запустити» (decision 5): only while the agent is not in a turn — a run
+  // rewrites `node_modules` under the turn's commands. A message sent meanwhile waits for it.
+  async rerunWorktreeSetup(id: string): Promise<{ ok: true }> {
+    if (!this.setup) throw new Error("worktree setup is not available");
+    const s = this.registry.listSessions().find((x) => x.id === id);
+    if (!s) throw new Error("session not found");
+    if (s.kind !== "agent" || !s.worktree || !s.worktreePath) throw new Error("only an agent session with a worktree has a worktree setup");
+    const status = this.merge(s).status;
+    if (status === "thinking" || status === "tool")
+      throw new CodedError("worktree_setup_turn_running", "Агент зараз працює — запустіть підготовку worktree, коли хід завершиться.");
+    await this.setup.start(id);
+    this.pushUpdate(id);
+    return { ok: true };
+  }
+
+  // «Налаштувати» (decision 12): like «Доручити агенту», for `.kermanych/worktree.json`, with the
+  // `worktree-config` skill inlined and the file's current validation error, if any.
+  async configureWorktreeSetup(id: string): Promise<{ sent: true }> {
+    const s = this.registry.listSessions().find((x) => x.id === id);
+    if (!s) throw new Error("session not found");
+    if (s.kind !== "agent" || !s.worktreePath) throw new Error("only an agent session with a worktree has a worktree setup");
+    const { status } = await readWorktreeConfig(s.worktreePath);
+    let block = "";
+    try {
+      block = (await this.skills.assignedForNames(this.aiScope(s.projectId), [WORKTREE_CONFIG_SKILL], s.worktreePath)).block;
+    } catch (err) {
+      console.warn(`[supervisor] no worktree-config skill for ${id}: ${(err as Error).message}`);
+    }
+    await this.sendAsKermanych(id, worktreeConfigPrompt(status.kind === "invalid" ? status.error : undefined) + block, "prompt");
+    return { sent: true };
+  }
+
+  // Decision 6: a failed run's notice in the session's open log, once. A native transcript is the
+  // harness's own and takes none — the stage says it there.
+  private async showSetupFailure(id: string): Promise<void> {
+    if (!this.setup || !this.map.has(id)) return;
+    const before = this.registry.listSessions().find((x) => x.id === id);
+    if (!before || before.native || before.worktreeSetup?.state !== "failed" || before.worktreeSetup.noticeShown) return;
+    const tail = await this.setup.tail(id, SETUP_TAIL_FOR_NOTICE);
+    // Read again after the await: a rerun may have started meanwhile.
+    const run = this.registry.listSessions().find((x) => x.id === id)?.worktreeSetup;
+    if (run?.state !== "failed" || run.noticeShown || !this.map.has(id)) return;
+    this.registry.setWorktreeSetup(id, { ...run, noticeShown: true });
+    const reason = setupFailureReason(run);
+    const text = tail.length ? `Підготовка worktree впала: ${reason}\n${tail.join("\n")}` : `Підготовка worktree впала: ${reason}`;
+    this.appendEntry(id, this.noticeEntry({ text, code: "worktree_setup_failed", params: { reason, tail: tail.join("\n") } }, "warn"));
+  }
+
+  // Decision 6: the paragraph the model's next prompt opens with, once per failed run; "" when
+  // there is nothing to tell. Shows the notice first when the log has not had it.
+  private async setupFailureParagraph(id: string): Promise<string> {
+    if (!this.setup) return "";
+    const before = this.registry.listSessions().find((x) => x.id === id)?.worktreeSetup;
+    if (before?.state !== "failed" || before.modelTold) return "";
+    await this.showSetupFailure(id);
+    const tail = await this.setup.tail(id, SETUP_TAIL_FOR_MODEL);
+    // Read again after the awaits: the notice marked the row, and a rerun may have started.
+    const run = this.registry.listSessions().find((x) => x.id === id)?.worktreeSetup;
+    if (run?.state !== "failed" || run.modelTold) return "";
+    this.registry.setWorktreeSetup(id, { ...run, modelTold: true });
+    return setupFailurePrompt(run, tail);
+  }
+
   // «Написати запит на API» / «Написати хендоф» (Документація tab): one Kermanych prompt for
   // that one document, mid-task, with its resolved skill inlined like completeDocs. Not gated
   // on the project's rules — the operator asked for it by name.
@@ -4034,8 +4177,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // A finished session waits for nothing: its parked calls and pending message go.
     this.unpark(id);
     // Before the worktree goes: the preview runs in it (decision 7). The device's clone goes
-    // with it (mobile decision 4).
+    // with it (mobile decision 4). So does a worktree setup still running there.
     await this.preview?.retire(id);
+    await this.setup?.stop(id);
     if (s.native) await this.native?.stop(id);
     const l = this.map.get(id);
     if (l) { l.live.status = "stopped"; this.stopPoll(l); await l.rpc.stop(); this.map.delete(id); this.toolDetails.dropSession(id); this.skillLabels.delete(id); }
@@ -4179,8 +4323,11 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       throw err;
     }
     const next = this.registry.updateSession(id, { status: "done", branch, baseBranch, worktreePath: wtDir });
+    // The new tree is prepared like a launch's (docs/specs/2026-12-02-worktree-setup.md): the next
+    // message waits for the run.
+    await this.setup?.start(id);
     this.pushUpdate(id);
-    return this.merge(next);
+    return this.merge(this.registry.listSessions().find((x) => x.id === id) ?? next);
   }
 
   // Open the session's worktree in the user's editor ($KERMANYCH_EDITOR or `code`).
@@ -4380,6 +4527,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     this.unpark(id);
     await this.queueTaskReport(id, this.map.get(id)?.transcript);
     await this.preview?.retire(id).catch(() => {});
+    await this.setup?.stop(id);
     const l = this.map.get(id);
     if (l) {
       l.live.status = "stopped";

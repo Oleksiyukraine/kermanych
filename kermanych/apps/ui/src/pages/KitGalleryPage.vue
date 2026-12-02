@@ -847,6 +847,44 @@ const failedCi = {
 };
 const statusLineSamples: { label: string; session: Session; loop?: PrLoopState; loading?: StatusLineLoading }[] = [
   { label: 'queued', session: lineSession({ status: 'queued', slotWait: { position: 1, running: 2, limit: 2 }, lastActivityAt: minutesAgo(3) }) },
+  // «Підготовка» (docs/specs/2026-12-02-worktree-setup.md): the worktree setup's stage, with its
+  // ✗ action «Запустити ще раз» — enabled after a turn, disabled while one runs.
+  {
+    label: 'setup · running',
+    session: lineSession({
+      id: 'line-setup-running', status: 'queued', lastActivityAt: minutesAgo(0),
+      worktreeSetup: { state: 'running', command: 'cd kermanych && pnpm install', startedAt: new Date(galleryNow - 6_000).toISOString() },
+    }),
+  },
+  {
+    label: 'setup · done · slot wait',
+    session: lineSession({
+      id: 'line-setup-done', status: 'queued', slotWait: { position: 2, running: 2, limit: 2 }, lastActivityAt: minutesAgo(1),
+      worktreeSetup: { state: 'done', command: 'cd kermanych && pnpm install', startedAt: minutesAgo(2), finishedAt: new Date(Date.parse(minutesAgo(2)) + 14_000).toISOString(), exitCode: 0 },
+    }),
+  },
+  {
+    label: 'setup · failed · code 1',
+    session: lineSession({
+      id: 'line-setup-failed', status: 'done',
+      worktreeSetup: { state: 'failed', command: 'cd kermanych && pnpm install', startedAt: minutesAgo(30), finishedAt: minutesAgo(29), exitCode: 1, error: 'exit code 1: ERR_PNPM_FETCH_404 GET https://registry.npmjs.org/@acme%2Fui: Not Found' },
+    }),
+  },
+  {
+    label: 'setup · failed · turn runs',
+    session: lineSession({
+      id: 'line-setup-turn', status: 'thinking', lastEventAt: galleryNow - 8_000,
+      worktreeSetup: { state: 'failed', command: 'cd kermanych && pnpm install', startedAt: minutesAgo(30), finishedAt: minutesAgo(20), exitCode: null, timedOut: true, error: 'timed out after 10 min' },
+    }),
+  },
+  {
+    label: 'setup · failed · rerun',
+    session: lineSession({
+      id: 'line-setup-rerun', status: 'stopped', archived: true, lastActivityAt: minutesAgo(12),
+      worktreeSetup: { state: 'failed', command: 'cd kermanych && pnpm install', startedAt: minutesAgo(30), finishedAt: minutesAgo(29), exitCode: null, error: 'spawn sh ENOENT' },
+    }),
+    loading: { setupRerun: true },
+  },
   { label: 'thinking', session: lineSession({ status: 'thinking', lastEventAt: galleryNow - 12_000 }) },
   { label: 'tool', session: lineSession({ status: 'tool', currentTool: 'bash: pnpm test', lastEventAt: galleryNow - 40_000 }) },
   { label: 'tool · stall', session: lineSession({ status: 'tool', currentTool: 'bash: pnpm e2e', lastEventAt: galleryNow - 4 * 60_000 }) },

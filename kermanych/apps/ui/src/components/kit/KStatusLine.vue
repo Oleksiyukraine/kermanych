@@ -48,7 +48,7 @@
           :href="prUrl"
           target="_blank"
           rel="noopener"
-          v-tip="[t('statusLine.openPr'), render(s.note)].filter(Boolean).join(' · ')"
+          v-tip="[t('statusLine.openPr'), renderNote(t, s.note)].filter(Boolean).join(' · ')"
         >
           <span class="k-sl__node">{{ NODE[s.state] }}</span>
           <span class="k-sl__name">{{ t(`statusLine.stage.${s.key}`) }}</span>
@@ -61,7 +61,8 @@
     </ol>
 
     <span class="k-sl__actions">
-      <KBtn v-if="session.status === 'queued' && session.slotWait" variant="secondary" :loading="busy.runNow" :disabled="blocked" @click="emit('runNow')">{{ t('statusLine.action.runNow') }}</KBtn>
+      <!-- Not while the worktree setup runs: the agent starts once it ends, and the api refuses a skip then. -->
+      <KBtn v-if="session.status === 'queued' && session.slotWait && session.worktreeSetup?.state !== 'running'" variant="secondary" :loading="busy.runNow" :disabled="blocked" @click="emit('runNow')">{{ t('statusLine.action.runNow') }}</KBtn>
       <KBtn v-if="stalled" variant="secondary" :loading="busy.restart" :disabled="blocked" @click="emit('restart')">{{ t('statusLine.action.restart') }}</KBtn>
       <KBtn v-if="session.status === 'waiting_input'" variant="secondary" @click="emit('answer')">{{ t('statusLine.action.answer') }}</KBtn>
       <template v-if="session.status === 'error'">
@@ -81,15 +82,35 @@
           @click="emit('loopSend')"
         >{{ t('prLoop.action.send') }}</KBtn>
       </template>
+      <!-- A failed worktree setup (decision 5), when the status asks for nothing else. -->
+      <KBtn
+        v-if="setupRetry"
+        variant="secondary"
+        :loading="busy.setupRerun"
+        :disabled="blocked || setupBlocked"
+        v-tip="setupBlocked ? t('statusLine.setup.turnRunning') : ''"
+        @click="emit('setupRerun')"
+      >{{ t('statusLine.action.setupRerun') }}</KBtn>
       <!-- Folds the line to bars (`statusLineMinimized`); the last control, so it stays put. -->
       <KIconButton :title="t('statusLine.minimize')" @click="minimized = true"><KIcon name="chevronUp" class="k-sl__fold-icon" /></KIconButton>
     </span>
 
-    <!-- The details of CI and Ревʼю (decision 4): what the merge-box rows used to say, with the
+    <!-- The details of «Підготовка» (worktree setup: command, run, live log, «Запустити ще раз»)
+         and of CI and Ревʼю (decision 4): what the merge-box rows used to say, with the
          per-comment «Передати». Under <body>, placed by useAnchoredMenu. -->
     <Teleport to="body">
       <div
-        v-if="menu.open.value && openStage && loop"
+        v-if="menu.open.value && openStage === 'setup' && session.worktreeSetup"
+        ref="menuEl"
+        class="k-sl__pop k-sl__pop--wide"
+        role="dialog"
+        :aria-label="t('statusLine.details', { stage: t('statusLine.stage.setup') })"
+      >
+        <p class="k-sl__pop-title mono">{{ t('statusLine.stage.setup') }}</p>
+        <KWorktreeSetupPanel :session="session" :run="session.worktreeSetup" :loading="busy.setupRerun" @rerun="emit('setupRerun')" />
+      </div>
+      <div
+        v-else-if="menu.open.value && openStage && loop"
         ref="menuEl"
         class="k-sl__pop"
         role="dialog"
@@ -136,7 +157,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch, type ComponentPublicInstance } from 'vue';
+import { computed, nextTick, ref, watch, type ComponentPublicInstance } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { PrLoopState, Session } from '@kermanych/core';
 // Directly from core's status module, like lib/attention.ts (see the note there).
@@ -145,16 +166,18 @@ import KBtn from './KBtn.vue';
 import KIcon from './KIcon.vue';
 import KIconButton from './KIconButton.vue';
 import KSpinner from './KSpinner.vue';
+import KWorktreeSetupPanel from './KWorktreeSetupPanel.vue';
 import { useNow } from '../../composables/useNow';
 import { useAnchoredMenu } from '../../composables/useAnchoredMenu';
-import { relativeTime, renderTime, type TimeLabel } from '../../lib/time';
+import { relativeTime, renderTime } from '../../lib/time';
 import { needsSignIn } from '../../lib/session-auth';
 import {
   pipelineOf,
+  renderNote,
+  setupRerunBlocked,
   silentMs,
   STALL_MS,
   statusLineMinimized,
-  type NotePart,
   type Stage,
   type StageKey,
   type StageState,
@@ -162,13 +185,16 @@ import {
 } from '../../lib/status-line';
 
 // The session status line as a stage pipeline, «like GitLab»
-// (docs/specs/2026-11-25-status-line-pipeline.md): `Задача → Агент → ПР → CI → Ревʼю → Злиття`,
+// (docs/specs/2026-11-25-status-line-pipeline.md): `Задача → Підготовка → Агент → ПР → CI → Ревʼю →
+// Злиття` («Підготовка» only with a worktree setup run, docs/specs/2026-12-02-worktree-setup.md),
 // each stage ✓ / spinner / ● / ✗ / ○, its short note in the stage's tooltip; which stage and what
 // state is lib/status-line.ts `pipelineOf`. Two variants: `full` sits under the session tab row
 // with the action the status asks for, and the operator can fold it to a strip of thin bars (one
 // device-wide choice, `statusLineMinimized`); `compact` is the status row of an agent's card.
 // A narrow pane keeps the current and failed stages named and shrinks the rest to their node (a
-// container query, no measuring). CI and Ревʼю open a popover with the «Петля після ПР» details.
+// container query, no measuring). CI and Ревʼю open a popover with the «Петля після ПР» details,
+// «Підготовка» one with the setup's command, run and live log (KWorktreeSetupPanel); the page
+// opens the latter itself through `openSetup` (the «Сесія» tab's `WORKTREE` row).
 //
 // Presentational like the rest of the kit: every button emits, and the page wires it to the
 // action the rest of the page runs (AgentsPage). `loading` drives each button's spinner;
@@ -203,6 +229,8 @@ const emit = defineEmits<{
   loopSend: [];
   /** «Передати» on one comment from an author without access: its key. */
   pass: [key: string];
+  /** A failed worktree setup: «Запустити ще раз» (the line's action and the panel's button). */
+  setupRerun: [];
 }>();
 
 const { t } = useI18n();
@@ -232,24 +260,27 @@ const canSend = computed(() => {
   return l.mode === 'manual' || l.phase === 'paused' || l.phase === 'manual_ready';
 });
 
-/** A note's parts, `·`-joined. A param that is itself a time label is rendered first. */
-function render(parts: readonly NotePart[]): string {
-  return parts
-    .map((p) => {
-      if ('text' in p) return p.text;
-      const params = Object.fromEntries(
-        Object.entries(p.params ?? {}).map(([name, v]) => [name, v && typeof v === 'object' && 'key' in v ? renderTime(t, v as TimeLabel) : v]),
-      );
-      const n = p.n ?? (typeof params.n === 'number' ? params.n : undefined);
-      return n === undefined ? t(p.key, params) : t(p.key, params, n);
-    })
-    .join(' · ');
-}
+// «Запустити ще раз» on the right: the setup failed and the status asks for nothing else. Disabled
+// while the agent's turn runs (the api refuses then too).
+const setupBlocked = computed(() => setupRerunBlocked(props.session));
+const setupRetry = computed(() => {
+  const s = props.session;
+  if (s.kind !== 'agent' || s.worktreeSetup?.state !== 'failed') return false;
+  const other =
+    (s.status === 'queued' && !!s.slotWait) ||
+    stalled.value ||
+    s.status === 'waiting_input' ||
+    s.status === 'error' ||
+    s.status === 'conflict' ||
+    (s.status === 'stopped' && !s.archived) ||
+    watching.value;
+  return !other;
+});
 
 /** The stage's tooltip: its name, its note in full (the line itself shows only the name) and
  *  the reason. */
 function tipOf(s: Stage): string {
-  return [t(`statusLine.stage.${s.key}`), render(s.note), s.tip ? render(s.tip) : ''].filter(Boolean).join(' · ');
+  return [t(`statusLine.stage.${s.key}`), renderNote(t, s.note), s.tip ? renderNote(t, s.tip) : ''].filter(Boolean).join(' · ');
 }
 
 const compactTip = computed(() => tipOf(currentStage.value));
@@ -257,8 +288,8 @@ const compactTip = computed(() => tipOf(currentStage.value));
 // A local alias, so the template can assign it (an imported binding is read-only there).
 const minimized = statusLineMinimized;
 
-// ── CI / Ревʼю details ──────────────────────────────────────────────────────
-const detailed = (key: StageKey): boolean => watching.value && (key === 'ci' || key === 'review');
+// ── Подробиці: Підготовка / CI / Ревʼю ─────────────────────────────────────
+const detailed = (key: StageKey): boolean => (key === 'setup' ? !!props.session.worktreeSetup : watching.value && (key === 'ci' || key === 'review'));
 const anchors = new Map<StageKey, HTMLElement>();
 function setAnchor(key: StageKey, el: Element | ComponentPublicInstance | null): void {
   if (el instanceof HTMLElement) anchors.set(key, el);
@@ -278,11 +309,20 @@ function toggleStage(key: StageKey): void {
   anchorEl.value = anchors.get(key) ?? null;
   void menu.show();
 }
-// The loop went away (PR merged, session left review), or the line folded to bars: nothing
-// left to anchor the popover to.
-watch([watching, minimized], ([w, folded]) => {
-  if (!w || folded) menu.close();
+// The open stage lost its details (PR merged, session left review), the line folded to bars, or
+// another session took the line: nothing left to anchor the popover to.
+watch([() => openStage.value && detailed(openStage.value), minimized, () => props.session.id], ([d, folded], [, , id]) => {
+  if (!d || folded || id !== props.session.id) menu.close();
 });
+
+/** Open «Підготовка»'s panel from elsewhere on the page; a folded line unfolds first. */
+async function openSetup(): Promise<void> {
+  if (!props.session.worktreeSetup || props.variant !== 'full') return;
+  minimized.value = false;
+  await nextTick();
+  if (!(menu.open.value && openStage.value === 'setup')) toggleStage('setup');
+}
+defineExpose({ openSetup });
 
 const ciText = computed(() => {
   const ci = loop.value!.ci;
@@ -554,6 +594,9 @@ const loopText = computed(() => {
 }
 
 // ── The CI / Ревʼю popover ───────────────────────────────────────────────────
+// «Підготовка»: the log needs the width of a terminal line, as far as the window allows.
+.k-sl__pop.k-sl__pop--wide { width: min(560px, calc(100vw - 2 * var(--k-sp-3))); }
+
 .k-sl__pop {
   position: fixed;
   z-index: 6500;
