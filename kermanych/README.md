@@ -45,7 +45,9 @@ worktrees, the RPC bridge — is shared.
   the session-browser partitions of deleted projects; and the services agents started through
   omp's daemon (the `bash` tool's named services, `omp ps --all`) are stopped when they were
   started in a worktree Kermanych made that is no longer on disk.
-- **A removed worktree** (finishing, deleting or retiring a session, and every sweep above) takes
+- **A removed worktree** (finishing, deleting or retiring a session, and every sweep above) first
+  runs the tree's own `teardown`, if its `.kermanych/worktree.json` has one (see
+  [Worktree setup](#worktree-setup-підготовка-worktree)), and takes
   with it the services its agents started through omp's daemon: each running `proc` unit filed
   under that tree is stopped with `omp ps stop <id>` before the tree is deleted. These services
   outlive the agent by design and are in no agent's process group, so nothing else would stop
@@ -1393,7 +1395,9 @@ ChatGPT app is not used. A missing binary shows `command not found` in the «Л�
   own `/model`. Model, effort, images and Хелпери are hidden in the launcher for this mode. The
   exceptions are the [session browser](#session-browser)'s tools, passed on the launch in the
   desktop app, and a «Глибокий аналіз» card's opening prompt: the TUI receives the task
-  wrapped in the deep-analysis instructions, because that is the task you chose. The
+  wrapped in the deep-analysis instructions, because that is the task you chose. A failed
+  [worktree setup](#worktree-setup-підготовка-worktree) also goes in front of the first prompt,
+  because it describes the folder the TUI starts in. The
   environment does get one thing: the variables the folder's MCP files reference, from its
   `.env` (see [MCP servers](#mcp-servers-ші-команда--mcp-сервери)).
 - **What Kermanych still tracks.** Status on the board (working, tool, waiting for you,
@@ -1811,6 +1815,69 @@ it and shows the screen live in the tab, in the desktop app and the web build al
   `GET /api/sessions/:id/device/screenshot`, and the `/device` socket.io namespace (`watch`,
   `unwatch`, `input`, `frame`), authenticated like `/terminal`.
 
+## Worktree setup («Підготовка worktree»)
+
+A new worktree gets the branch's files and the project's `carryFiles`, but no `node_modules`,
+generated files or built packages. A project can have Kermanych prepare each new worktree before
+the agent starts, and clean it up before it is removed (spec:
+`docs/specs/2026-12-02-worktree-setup.md`). Without the file nothing changes.
+
+- **The config is a file in the repository, `.kermanych/worktree.json`**, read from the worktree
+  itself, so it travels with the branch like `preview.json`. Kermanych's own:
+
+  ```json
+  { "setup": "cd kermanych && pnpm install" }
+  ```
+
+  - `setup` (optional) runs through `sh -c` in the worktree. It must exit 0 within
+    `timeoutMinutes` (optional, 1–60, default 10) and be idempotent: it runs again after an app
+    restart and on «Запустити ще раз».
+  - `teardown` (optional) runs before the worktree is removed, with 2 minutes. It must cope
+    with a tree that was never prepared.
+  - Both get `KERMANYCH_ROOT_PATH` (the project's main checkout), `KERMANYCH_WORKTREE_PATH`,
+    `KERMANYCH_BRANCH`, and the worktree's `.env` by the preview's rules (keys also set in
+    `.env.local` and similar files, values with `$`, and `NODE_ENV` are left out).
+- **When it runs.** Every time Kermanych creates a worktree, after `carryFiles` and before the
+  agent's first prompt: board cards, «Посіпака», «Розклад», a research promoted to an agent,
+  «Синергія», native sessions, and a reopened session (whose next message waits for it).
+  In-place sessions, «Тестувальник», discussions and reviews make no worktree and run none.
+  «Тестування»'s testing copies run no setup either: before every run the copy's preview
+  `setup` installs what it needs; their `teardown` still runs when a copy is removed.
+  The launch answers at once; the session stays «в черзі» while setup runs. Setup takes no
+  agent slot: the session keeps its place in the slot queue and starts once both the setup has
+  ended and a slot is free.
+- **Cross-repo sessions** prepare every worktree in one run, one after another: the main
+  repository's `setup`, then each linked repository's, each from its own worktree's file, in that
+  worktree, with its own checkout as `KERMANYCH_ROOT_PATH` and its own `.env` and
+  `timeoutMinutes`. A repository without `setup` is skipped. The run stops at the first failure;
+  the log heads each part `── <project> ──`, and the stage's tooltip, the notice and the agent's
+  paragraph name the repository that failed. «Налаштувати» is about the main repository.
+- **What you see.** The status line gets a «Підготовка» stage between «Задача» and «Агент»
+  (only for sessions that ran a setup): spinner with the time, ✓ with the duration, or ✗ with
+  `код N` / `тайм-аут`. A click opens its panel: the command, the duration, the exit code and the
+  live log (the last 2 000 lines, kept across restarts in `~/.kermanych/worktree-setup/`).
+  «Запустити ще раз» is in the panel and, after a failure, on the right of the line. It is
+  refused while the agent's turn runs (`thinking` / `tool`); a message sent while setup runs
+  waits for it («чекає на підготовку worktree»).
+- **A failure never stops the agent.** The log gets «Підготовка worktree впала» with the
+  output's last lines, and the agent's next prompt opens with the command, the reason and the
+  last 30 lines, asking it to fix the setup or the environment first. A native session's TUI
+  gets the same paragraph in its first prompt (the one more thing Kermanych adds there besides
+  «Глибокий аналіз»); its log takes no notice, the ✗ stage shows it. An invalid file counts as a
+  failure that names the field.
+- **Teardown** runs before every removal: «Завершити», «Закрити задачу», deleting a session,
+  a finished scheduled run, the startup cleanup, and a failed launch's rollback. A teardown that
+  fails or runs out of time is logged by the api (`[worktree] teardown of … failed`) and the
+  tree is removed anyway.
+- **«Сесія» tab.** The `WORKTREE` row says whether the worktree's file has a `setup`. Without one,
+  or with an invalid file, **Налаштувати** sends the session's agent a Kermanych prompt with the
+  default skill `worktree-config` (override it like any skill): it writes the file, tries the
+  command and commits it with its work.
+- **API.** `GET /api/sessions/:id/worktree-setup` (the file's state and the latest run),
+  `GET /api/sessions/:id/worktree-setup/logs?since=`, `POST /api/sessions/:id/worktree-setup`
+  (run again), `POST /api/sessions/:id/worktree-setup/configure`; the run rides the session
+  (`worktreeSetup`) on the socket.
+
 ## Design folders (`docs/design/`)
 
 A screen design is a **prototype built on the project's own UI kit with fixtures** plus a folder
@@ -2032,7 +2099,9 @@ developer's machine. The direction is always task → session.
    stores that path locally (it never reaches the cloud) and then runs the launch.
 4. **Run** — `POST /api/sessions/from-task` creates a git worktree under
    the project's `.worktrees/<branch>`, copies the project's `carryFiles` (`.env` by
-   default) into it, and spawns one `omp --mode rpc` child. From here on the session is an
+   default) into it, runs the worktree's `setup` when it has one (see
+   [Worktree setup](#worktree-setup-підготовка-worktree)), and spawns one `omp --mode rpc`
+   child. From here on the session is an
    ordinary local session: it appears on the Агенти board and you drive it there. The branch
    is named `<prefix>/<slug>`: the prefix is the card's (`feature` by default), picked in the
    launcher from the ▾ chip at the start of the «Гілка» field. The slug is the
@@ -2135,7 +2204,8 @@ developer's machine. The direction is always task → session.
    `docs/specs/2026-11-23-pr-feedback-loop.md`.)
 
    **Status line.** Under the session's tabs in «Агенти», on every tab, the task's stages run
-   left to right like a GitLab pipeline: `Задача → Агент → ПР → CI → Ревʼю → Злиття`. Each
+   left to right like a GitLab pipeline: `Задача → Агент → ПР → CI → Ревʼю → Злиття`, with
+   «Підготовка» between «Задача» and «Агент» when the worktree ran a setup. Each
    stage is done ✓, running (a spinner), waiting ●, failed ✗ or not reached ○, and shows only
    its name; its short note (`bash: pnpm test · тиша 12 с`, `#41`, `1 з 4 впала`,
    `2 коментарі`) is in the stage's tooltip. On the right sits the

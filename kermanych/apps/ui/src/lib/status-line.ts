@@ -5,8 +5,8 @@
 // so the mapping is testable without vue-i18n. Also the stall threshold KPanel's banner uses on
 // the surfaces that have no status line, and the device's choice to fold the line to bars.
 import type { Ref } from 'vue';
-import { isReadyToMerge, type PrLoopState, type Session } from '@kermanych/core';
-import { dur, relativeTime } from './time';
+import { isReadyToMerge, type PrLoopState, type Session, type WorktreeSetupRun } from '@kermanych/core';
+import { dur, relativeTime, renderTime, type TimeLabel } from './time';
 import { needsSignIn } from './session-auth';
 import { persisted } from './persisted';
 
@@ -46,6 +46,8 @@ export type StatusLineLoading = {
   loopResume?: boolean;
   loopSend?: boolean;
   pass?: readonly string[];
+  /** «Запустити ще раз» of a failed worktree setup (the line's action and its panel's). */
+  setupRerun?: boolean;
   /** The linked repositories (project ids) whose «Продовжити петлю» / «Передати агенту» runs. */
   repoLoopResume?: readonly string[];
   repoLoopSend?: readonly string[];
@@ -80,8 +82,19 @@ export function prTally(own: PrLoopState | null | undefined, linked: readonly Pr
 
 // ── The pipeline ───────────────────────────────────────────────────────────
 
-export const STAGES = ['task', 'agent', 'pr', 'ci', 'review', 'merge'] as const;
+/** «Підготовка» (`setup`, docs/specs/2026-12-02-worktree-setup.md decision 3) is in the line only
+ *  while the session has a worktree setup run (`Session.worktreeSetup`). */
+export const STAGES = ['task', 'setup', 'agent', 'pr', 'ci', 'review', 'merge'] as const;
 export type StageKey = (typeof STAGES)[number];
+
+/**
+ * The agent's turn runs: a worktree setup rerun is refused then (decision 5; the api is the
+ * authority and answers `worktree_setup_turn_running`). Allowed when the turn is over
+ * (`done`, `waiting_input`, `stopped`, `error`) and before the agent has started (`queued`).
+ */
+export function setupRerunBlocked(s: Pick<Session, 'status'>): boolean {
+  return s.status === 'thinking' || s.status === 'tool';
+}
 
 /** ✓ / spinner / ● / ✗ / ○, and grey «no data» for the PR stages the loop cannot read. */
 export type StageState = 'done' | 'running' | 'waiting' | 'failed' | 'todo' | 'unknown';
@@ -110,6 +123,8 @@ const k = (key: string, params?: Record<string, unknown>, n?: number): NotePart 
 export function pipelineOf(s: Session, loop: PrLoopState | null | undefined, now: number): Pipeline {
   const hasPr = !!s.prOpened || s.status === 'in_review' || s.status === 'merged';
   const work: StageKey = hasPr ? 'review' : 'agent';
+  // The worktree setup's run, for an agent only; it keeps its state for the whole session.
+  const setup = s.kind === 'agent' ? s.worktreeSetup : undefined;
   const st = new Map<StageKey, Stage>(STAGES.map((key) => [key, { key, state: 'todo', note: [] }]));
   const set = (key: StageKey, state: StageState, note: NotePart[] = [], tip?: NotePart[]): void => {
     st.set(key, tip ? { key, state, note, tip } : { key, state, note });
@@ -135,8 +150,18 @@ export function pipelineOf(s: Session, loop: PrLoopState | null | undefined, now
         : [k('statusLine.note.starting')];
       if (w && w.position > 1) note.push(k('statusLine.note.position', { position: w.position }));
       note.push(since);
-      set(hasPr ? work : 'task', 'waiting', note);
-      current = hasPr ? work : 'task';
+      // With a setup the task is ✓: the setup runs (and is current), or it is over and the wait
+      // for a slot or the spawn is the agent's. A setup running beside a slot wait shows both.
+      if (hasPr) {
+        set(work, 'waiting', note);
+        current = work;
+      } else if (setup?.state === 'running') {
+        if (w) set('agent', 'waiting', note);
+        current = 'setup';
+      } else {
+        current = setup ? 'agent' : 'task';
+        set(current, 'waiting', note);
+      }
       break;
     }
     case 'thinking':
@@ -186,20 +211,56 @@ export function pipelineOf(s: Session, loop: PrLoopState | null | undefined, now
       // `in_review`: nothing runs; the PR stages say where it is.
       current = undefined;
   }
+  // After the switch: `merged` marks every stage done, but a failed setup stays ✗.
+  if (setup) st.set('setup', setupStage(setup, now));
 
-  const all = STAGES.map((key) => st.get(key)!);
+  const all = STAGES.flatMap((key) => (key === 'setup' && !setup ? [] : [st.get(key)!]));
   if (s.kind !== 'agent') return { stages: [st.get(work)!], current: work };
   return { stages: all, current: current ?? settledCurrent(all) };
 }
 
+/** «Підготовка» from the run: running with its elapsed time, ✓ with its duration, ✗ with the
+ *  exit code, the timeout or a plain «помилка» (killed / never started), the error in full as the
+ *  tip. Also the summary of the «Сесія» tab's `WORKTREE` row. */
+export function setupStage(run: WorktreeSetupRun, now: number): Stage {
+  const took = dur(Math.max(0, (run.finishedAt ? Date.parse(run.finishedAt) : now) - Date.parse(run.startedAt)));
+  if (run.state !== 'failed') return { key: 'setup', state: run.state, note: [took] };
+  const note = run.timedOut
+    ? k('statusLine.note.setupTimeout')
+    : typeof run.exitCode === 'number'
+      ? k('statusLine.note.setupCode', { code: run.exitCode })
+      : k('statusLine.note.setupError');
+  // A cross-repo run names the repository it stopped at (worktree-setup spec, decision 16).
+  const tip = [run.repo, run.error].filter((x): x is string => !!x).map((text) => ({ text }));
+  return tip.length ? { key: 'setup', state: 'failed', note: [note], tip } : { key: 'setup', state: 'failed', note: [note] };
+}
+
+/** A vue-i18n `t`, structural so this module stays free of the composer (as lib/time.ts). */
+type Translate = (key: string, named?: Record<string, unknown>, plural?: number) => string;
+
+/** A note's parts, `·`-joined. A param that is itself a time label is rendered first. */
+export function renderNote(t: Translate, parts: readonly NotePart[]): string {
+  return parts
+    .map((p) => {
+      if ('text' in p) return p.text;
+      const params = Object.fromEntries(
+        Object.entries(p.params ?? {}).map(([name, v]) => [name, v && typeof v === 'object' && 'key' in v ? renderTime(t, v as TimeLabel) : v]),
+      );
+      const n = p.n ?? (typeof params.n === 'number' ? params.n : undefined);
+      return n === undefined ? t(p.key, params) : t(p.key, params, n);
+    })
+    .join(' · ');
+}
+
 /** On review with nothing running: the first failure, else the first stage that waits or runs,
- *  else the last one done. */
+ *  else the last one done. «Підготовка» is behind the work by then: never picked. */
 function settledCurrent(stages: Stage[]): StageKey {
+  const rest = stages.filter((x) => x.key !== 'setup');
   const pick =
-    stages.find((x) => x.state === 'failed') ??
-    stages.find((x) => x.state === 'running' || x.state === 'waiting') ??
-    [...stages].reverse().find((x) => x.state === 'done') ??
-    stages[0]!;
+    rest.find((x) => x.state === 'failed') ??
+    rest.find((x) => x.state === 'running' || x.state === 'waiting') ??
+    [...rest].reverse().find((x) => x.state === 'done') ??
+    rest[0]!;
   return pick.key;
 }
 
