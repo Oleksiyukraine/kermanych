@@ -1,8 +1,8 @@
 # «Тестування»: saved scenarios an agent runs in the live app
 
 - **Branch:** `feature/add-testing-workflow-feature`
-- **Status:** decisions agreed with the operator in the deep-analysis interview (2026-12-02); waiting
-  for approval before implementation.
+- **Status:** decisions agreed with the operator in the deep-analysis interview (2026-12-02) and
+  approved the same day; implementation on this branch (plan: `docs/plans/2026-12-02-testing-scenarios.md`).
 - **Scope:** `supabase/migrations` (scenarios, runs, screenshot bucket), `packages/cloud`,
   `packages/core` (scenario and run shapes, step expansion, the agent and its contract),
   `apps/api` (testing worktrees, run launch and queue, MCP tools, step drafting, cleanup),
@@ -221,6 +221,29 @@ Rejected: parallel runs on one preview (they disturb each other's data); a batch
   tools, in a temporary browser partition as the tester does. Notes are written in the agent
   communication language.
 
+## Implementation notes
+
+Details settled while building, within the decisions above:
+
+- **The run's agent** is a `review` child session stamped `tester: true` and `testRun: <cloud run
+  id>`. The `tester` stamp gives it the QA tester's temporary browser partition, credential tools,
+  preview of the parent and Mobile clean start unchanged; `testRun` swaps the QA tools for
+  `report_step_result` / `report_test_problem`, drops the findings tools and keeps it off the agent
+  slots. A review child has no ask tool, which is decision 10's «never asks».
+- **A testing copy is a machine-local row**, not a session: SQLite `testing_copies` (project,
+  branch, worktree path, last use), a detached worktree of `origin/<branch>`. The preview and device
+  services resolve a copy id like a session id, and a branch run's agent is the copy's child.
+- **Screenshots** are taken by Kermanych, not saved as files: the agent passes `screenshot: true`
+  and the api captures the run's page (or the device screen) and uploads it to `test-run-images`.
+- **The reference FK** is `deferrable initially deferred` rather than `restrict`: with `restrict`
+  deleting a whole project whose scenarios reference each other failed before the cascade reached
+  the referencing rows. Deleting one referenced scenario is still refused.
+- **«The project owner»** of decision 15 is the workspace owner (`is_workspace_owner`): projects no
+  longer carry an owner of their own.
+- **The page** (design: `docs/design/2026-12-02-testing/`): a finished run shows its summary and
+  issues with screenshots in the centre instead of the browser, which is gone with the run; on a
+  window narrower than 1200 px a run's view hides the scenario rail.
+
 ## Changes
 
 ### Cloud (`supabase/migrations`, `packages/cloud`)
@@ -228,9 +251,9 @@ Rejected: parallel runs on one preview (they disturb each other's data); a batch
 - `test_scenarios(id, project_id, title, description, steps jsonb, cleanup jsonb, created_by,
   updated_by, created_at, updated_at)`. A step: `{ id, kind: "action", text, expected }` or
   `{ id, kind: "scenario", scenarioId }`.
-- `test_scenario_refs(scenario_id, ref_id)` kept by a trigger from `steps` and `cleanup`, with
-  `on delete restrict` on `ref_id` (delete refused while referenced) and a cycle check in the same
-  trigger.
+- `test_scenario_refs(scenario_id, ref_id)` kept by a trigger from `steps` and `cleanup`; the
+  reference FK on `ref_id` refuses deleting a referenced scenario, and the same trigger refuses a
+  cycle, a missing scenario and one of another project.
 - `test_runs(id, scenario_id, project_id, started_by, target jsonb, status, steps jsonb,
   problems jsonb, summary, started_at, finished_at)`.
 - Bucket `test_run_images` with member policies like `task_images`.

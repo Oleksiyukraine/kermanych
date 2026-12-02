@@ -1129,6 +1129,8 @@ const VIEWS = [
   { value: 'agents', label: 'common.nav.viewAgents', route: 'agents', section: 'agents' },
   { value: 'board', label: 'common.nav.viewBoard', route: 'board', section: 'board' },
   { value: 'synergy', label: 'common.nav.viewSynergy', route: 'synergy', section: 'synergy' },
+  // Right after «Синергія» (docs/specs/2026-12-02-testing-scenarios.md): one record, no children.
+  { value: 'testing', label: 'common.nav.viewTesting', route: 'testing', section: 'testing' },
   {
     value: 'management',
     label: 'common.nav.viewManagement',
