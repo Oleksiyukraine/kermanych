@@ -11,6 +11,12 @@ export const INTERACTIVE_UI_METHODS: Record<string, true> = { select: true, conf
 // ACTIVE_STATUSES.includes(status).
 export const ACTIVE_STATUSES: readonly SessionStatus[] = ["queued", "thinking", "tool", "waiting_input"];
 
+// The work is not over: a turn runs or waits on the operator (ACTIVE_STATUSES), or the plan's
+// usage limit paused it and Kermanych continues it once the limit resets
+// (docs/specs/2026-12-03-usage-limit-pause.md). A card in one of these is still being worked on:
+// it is not launched a second time, and nothing else sends it a turn of its own.
+export const UNFINISHED_STATUSES: readonly SessionStatus[] = [...ACTIVE_STATUSES, "paused_limit"];
+
 // Statuses worth a native notification: the agent needs the operator, or it finished.
 // `in_review` is the PR half of "it finished" — the branch is pushed and a human now owes
 // it a review, which is exactly the moment the operator has to hear about.

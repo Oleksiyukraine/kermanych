@@ -491,6 +491,8 @@
           @loop-resume="onLoopResume"
           @loop-send="onLoopSend"
           @setup-rerun="onSetupRerun"
+          @limit-resume="onLimitResume"
+          @limit-cancel="onLimitCancel"
           @pass="onLoopPass"
         />
         <!-- Лог, and — with «Поруч із логом» on (stores/browser.ts `split`) — the session browser
@@ -3147,6 +3149,8 @@ function statusWord(s: Session): string {
       return t('agents.statusWord.conflict');
     case 'backlog':
       return t('agents.statusWord.backlog');
+    case 'paused_limit':
+      return t('agents.statusWord.pausedLimit');
     default:
       return s.status;
   }
@@ -4010,6 +4014,19 @@ async function onRunNow(s: Session): Promise<void> {
   await runNowAction.run(s);
 }
 
+// «Пауза на ліміті» (docs/specs/2026-12-03-usage-limit-pause.md, decision 6): «Продовжити зараз»
+// sends the continue at once; «Скасувати автопродовження» keeps the pause and drops its timer.
+const limitResumeAction = useAsyncAction((s: Session) => store.resumeAfterLimit(s.id));
+const limitCancelAction = useAsyncAction((s: Session) => store.cancelLimitResume(s.id));
+async function onLimitResume(): Promise<void> {
+  const s = selectedSession.value;
+  if (s && !sessionBlocked(s)) await limitResumeAction.run(s);
+}
+async function onLimitCancel(): Promise<void> {
+  const s = selectedSession.value;
+  if (s && !sessionBlocked(s)) await limitCancelAction.run(s);
+}
+
 // ── The status line (components/kit/KStatusLine.vue) ─────────────────────────────────────
 // Every button runs an action this page already has: «Запустити зараз» is the header's,
 // «Перезапустити» the stall restart KPanel offers elsewhere; «Відновити» / «Продовжити» wake the session as the
@@ -4099,6 +4116,8 @@ const lineLoading = computed<StatusLineLoading>(() => {
     repoLoopSend: linked.filter((r) => loopSendAction.busyFor(r.repo)).map((r) => r.repo),
     pass: untrusted.filter((c) => loopPassAction.busyFor(c.key)).map((c) => c.key),
     setupRerun: setupRerunAction.busy.value,
+    limitResume: limitResumeAction.busy.value,
+    limitCancel: limitCancelAction.busy.value,
   };
 });
 

@@ -1,4 +1,4 @@
-import { unwrapVoiceMessage, type ToolLine, type TranscriptEntry } from "@kermanych/core";
+import { limitClock, limitStopOf, unwrapVoiceMessage, type LimitStopMessage, type ToolLine, type TranscriptEntry } from "@kermanych/core";
 import { applyToolResult, hasTurnMeta, joinResultText, pendingToolEntry, toolRowMatches, turnEntry, type SkillSource, type TurnMeta } from "./transcript-reducer";
 
 // Shape of omp's converted history messages (get_messages / get_messages_page) we map from.
@@ -14,15 +14,16 @@ export type OmpPart = {
   data?: string;
   mimeType?: string;
 };
-export type OmpMessage = TurnMeta & {
-  role?: string;
-  content?: OmpPart[];
-  toolName?: string;
-  toolCallId?: string;
-  isError?: boolean;
-  details?: Record<string, unknown>;
-  timestamp?: number;
-};
+export type OmpMessage = TurnMeta &
+  LimitStopMessage & {
+    role?: string;
+    content?: OmpPart[];
+    toolName?: string;
+    toolCallId?: string;
+    isError?: boolean;
+    details?: Record<string, unknown>;
+    timestamp?: number;
+  };
 
 // Entries plus the unclamped tool lines behind them, mirroring `reduceRpcEvents`: the caller
 // feeds `full` into the detail cache so a rehydrated row can still be expanded.
@@ -88,6 +89,19 @@ export function messagesToTranscript(messages: unknown[], opts?: { skillSource?:
       // A no-op when omp's converted history carries no accounting — better a missing footer
       // number than a fabricated zero-cost turn.
       if (hasTurnMeta(m)) entries.push(turnEntry(`h${++seq}`, at, m));
+      // «Пауза на ліміті» (docs/specs/2026-12-03-usage-limit-pause.md, decision 13): the turn the
+      // plan's usage limit stopped says so, with the reset the provider named. The live log's
+      // notice is the supervisor's; a wake rebuilds the log from here.
+      const stop = limitStopOf(m, at);
+      if (stop) {
+        const time = stop.retryAfterMs === undefined ? undefined : limitClock(new Date(stop.at + stop.retryAfterMs));
+        entries.push({
+          kind: "notice", id: `h${++seq}`, at, level: "warn",
+          ...(time === undefined
+            ? { text: "Хід зупинив ліміт плану.", code: "usage_limit_reached_untimed" as const }
+            : { text: `Хід зупинив ліміт плану · скидання о ${time}.`, code: "usage_limit_reached" as const, params: { time } }),
+        });
+      }
     } else if (m.role === "toolResult") {
       const tool = m.toolName ?? "?";
       const rowId = m.toolCallId === undefined ? undefined : rowByCallId.get(m.toolCallId);

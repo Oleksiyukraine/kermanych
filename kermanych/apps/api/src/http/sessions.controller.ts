@@ -627,6 +627,26 @@ export class SessionsController {
     }
   }
 
+  // «Пауза на ліміті» (docs/specs/2026-12-03-usage-limit-pause.md, decision 6): continue a session
+  // paused on the plan's usage limit now, or keep the pause and drop its automatic continue.
+  @Post(":id/limit/resume")
+  async resumeAfterLimit(@Param("id") id: string) {
+    try {
+      return await this.sup.continueAfterLimit(id, "operator");
+    } catch (err) {
+      throw sessionFailure(err);
+    }
+  }
+
+  @Post(":id/limit/cancel")
+  cancelLimitResume(@Param("id") id: string) {
+    try {
+      return this.sup.cancelLimitResume(id);
+    } catch (err) {
+      throw sessionFailure(err);
+    }
+  }
+
   @Post(":id/reopen")
   async reopen(@Param("id") id: string) {
     try {

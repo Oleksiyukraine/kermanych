@@ -78,6 +78,11 @@
         @click="emit('resolve')"
       >{{ t('statusLine.action.resolve') }}</KBtn>
       <KBtn v-if="session.status === 'stopped' && !session.archived" variant="secondary" :loading="busy.resume" :disabled="blocked" @click="emit('resume')">{{ t('statusLine.action.continue') }}</KBtn>
+      <!-- Paused on the plan's usage limit: continue now, or keep the pause without its timer. -->
+      <template v-if="session.status === 'paused_limit'">
+        <KBtn variant="secondary" :loading="busy.limitResume" :disabled="blocked" @click="emit('limitResume')">{{ t('statusLine.action.limitResume') }}</KBtn>
+        <KBtn v-if="session.limitPause && !session.limitPause.hold" variant="ghost" :loading="busy.limitCancel" :disabled="blocked" @click="emit('limitCancel')">{{ t('statusLine.action.limitCancel') }}</KBtn>
+      </template>
       <!-- The session's own PR's loop. A pipeline that follows a linked repository's PR (the
            own repository opened none) leaves its actions to that repository's row below. -->
       <template v-if="watching && !loop!.repo">
@@ -292,6 +297,10 @@ const emit = defineEmits<{
   pass: [key: string, repo?: string];
   /** A failed worktree setup: «Запустити ще раз» (the line's action and the panel's button). */
   setupRerun: [];
+  /** `paused_limit`: «Продовжити зараз». */
+  limitResume: [];
+  /** `paused_limit` with a timer: «Скасувати автопродовження». */
+  limitCancel: [];
 }>();
 
 const { t } = useI18n();
@@ -349,6 +358,7 @@ const setupRetry = computed(() => {
     s.status === 'error' ||
     s.status === 'conflict' ||
     (s.status === 'stopped' && !s.archived) ||
+    s.status === 'paused_limit' ||
     watching.value;
   return !other;
 });
@@ -687,6 +697,11 @@ function loopText(state: PrLoopState): string {
   display: flex;
   align-items: center;
   gap: var(--k-sp-2);
+  // Two actions side by side («Продовжити зараз» + «Скасувати автопродовження») wrap onto a
+  // second row in a narrow pane instead of running past its edge.
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-width: 100%;
 
   &:empty { display: none; }
 }
