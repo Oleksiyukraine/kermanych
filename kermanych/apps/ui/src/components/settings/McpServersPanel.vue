@@ -217,6 +217,7 @@ import {
 import { api } from '../../lib/api';
 import { confirmAction } from '../../lib/confirm';
 import { mcpDefLine } from '../../lib/mcp';
+import { pullSummary } from '../../lib/git-pull';
 import { errorText, useAsyncAction, useKeyedAction } from '../../composables/useAsyncAction';
 import { useLoadPhase } from '../../composables/useLoadPhase';
 import KBtn from 'components/kit/KBtn.vue';
@@ -227,6 +228,7 @@ import KHarnessMark from 'components/kit/KHarnessMark.vue';
 import McpServerEditor from './McpServerEditor.vue';
 import McpCodexConflict from './McpCodexConflict.vue';
 import { useMcpSummary } from 'stores/mcp-summary';
+import { useOrchestrator } from 'stores/orchestrator';
 
 const props = defineProps<{ projectId: string; bound: boolean }>();
 const { t } = useI18n();
@@ -253,7 +255,8 @@ const groups = computed(() => {
 });
 
 // The names a create would refuse (the root `.mcp.json` has them): the catalog marks them added.
-const existingNames = computed(() => (view.value?.servers ?? []).filter((s) => s.editable).map((s) => s.name));
+// A base-branch server counts too: a copy written here would stop the pull that brings it.
+const existingNames = computed(() => (view.value?.servers ?? []).filter((s) => s.editable || s.onlyInBase).map((s) => s.name));
 
 /** A subfolder copy of a server the root `.mcp.json` already has: the api refuses to move it. */
 function duplicate(s: McpServerRow): boolean {
@@ -261,7 +264,8 @@ function duplicate(s: McpServerRow): boolean {
 }
 
 function filesOf(s: McpServerRow): string[] {
-  return s.location === 'subdir' ? s.files.map((f) => `${view.value!.subdir}/${f}`) : s.files;
+  if (s.location === 'subdir') return s.files.map((f) => `${view.value!.subdir}/${f}`);
+  return s.onlyInBase && view.value?.base ? s.files.map((f) => `${view.value!.base!.ref}:${f}`) : s.files;
 }
 
 function harnessTip(s: McpServerRow, h: McpHarness): string {
@@ -284,7 +288,14 @@ function notices(s: McpServerRow): Notice[] {
   if (duplicate(s)) {
     out.push({ key: 'dup', tone: 'warn', text: t('aiTeam.mcp.duplicate', { name: s.name }), action: { label: t('aiTeam.mcp.removeCopy'), run: () => remove(s) } });
   }
-  if (s.location === 'root' && !s.editable) {
+  if (s.onlyInBase) {
+    const base = view.value?.base;
+    out.push(
+      base?.pullable
+        ? { key: 'base', tone: 'info', text: t('aiTeam.mcp.onlyInBase', { ref: base.ref }), action: { label: t('aiTeam.mcp.pull'), run: pull } }
+        : { key: 'base', tone: 'info', text: t('aiTeam.mcp.onlyInBaseElsewhere', { ref: base?.ref ?? '' }) },
+    );
+  } else if (s.location === 'root' && !s.editable) {
     out.push({
       key: 'copy',
       tone: 'warn',
@@ -303,6 +314,15 @@ function notices(s: McpServerRow): Notice[] {
 function changed(next: McpProjectView): void {
   view.value = next;
   for (const k of Object.keys(checks)) delete checks[k];
+}
+
+// «Підтягнути» on a base-branch server: the footer's pull (`git pull --ff-only` of the checkout's
+// branch), then a fresh read, where the server is in the files and editable. A refusal says why.
+const orch = useOrchestrator();
+async function pull(): Promise<void> {
+  const r = await orch.pullProject(props.projectId);
+  if (!r.ok) throw new Error(`Pull: ${pullSummary(r.out) || t('common.nav.pullFailed')}`);
+  changed(await api.mcpView(props.projectId));
 }
 
 let loadRun = 0;

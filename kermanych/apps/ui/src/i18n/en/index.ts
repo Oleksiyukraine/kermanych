@@ -2672,6 +2672,9 @@ export const en: MessageSchema = {
       codexAdd: 'Add to codex',
       codexCompare: 'Compare',
       notInMcpJson: 'The server is only in {files}, so claude does not see it. Copy it to .mcp.json so every agent gets it.',
+      onlyInBase: 'The server is already on {ref}, so new sessions get it. The files of this folder do not have it yet: pull the changes to edit it here.',
+      onlyInBaseElsewhere: 'The server is already on {ref}, so new sessions get it, but the files of this folder do not have it. You can edit it here once it is in the folder.',
+      pull: 'Pull',
       duplicate: 'The root already has «{name}», so this copy has no effect.',
       varState: {
         'env-file': 'set in .env',

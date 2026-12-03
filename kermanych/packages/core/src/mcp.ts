@@ -250,6 +250,12 @@ export type McpServerRow = {
   /** Only for editable rows. */
   codex?: McpCodexState;
   vars: McpVar[];
+  /**
+   * The server is committed on the base branch new sessions fork from (`McpProjectView.base`),
+   * and the checkout's files do not have it: it was merged after the checkout was last pulled.
+   * Sessions get it; the editor does not own it until it is pulled.
+   */
+  onlyInBase?: true;
 };
 
 export type McpFileError = { file: string; error: string };
@@ -265,6 +271,12 @@ export type McpProjectView = {
   /** Whether the project's `.env` is ignored by git (a secret goes there). */
   envIgnored: boolean;
   errors: McpFileError[];
+  /**
+   * The commit new sessions fork from (`origin/<base>` when the local base branch is only behind
+   * it), the base-only servers come from. `pullable`: the checkout is on that branch, so a pull
+   * brings them into its files. Absent when the base branch does not resolve.
+   */
+  base?: { ref: string; branch: string; pullable: boolean };
 };
 
 export type McpSaveBody = {

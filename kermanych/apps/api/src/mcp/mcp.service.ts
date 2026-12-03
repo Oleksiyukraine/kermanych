@@ -33,7 +33,7 @@ import { RegistryService } from "../registry/registry.service";
 import { EnvFileService } from "../env/env-file.service";
 import { WorktreeService } from "../worktree/worktree.service";
 import { checkMcpServer } from "./mcp-check";
-import { findGitRoot, readCodexTable, readDotenv, readMcpFile, removeServer, writeCodexTable, writeJsonServer, type McpFileServer } from "./mcp-files";
+import { findGitRoot, parseMcpFile, readCodexTable, readDotenv, readMcpFile, removeServer, writeCodexTable, writeJsonServer, type McpFileServer } from "./mcp-files";
 
 /** A refusal the controller turns into 400, or 409 with the codex tables to compare. */
 export class McpError extends Error {
@@ -42,8 +42,13 @@ export class McpError extends Error {
   }
 }
 
-type Place = { repo: string; root: string; subdir: string };
+type Place = { repo: string; root: string; subdir: string; defaultBranch?: string };
 type Found = { dir: string; files: Map<McpFile, McpFileServer> };
+/**
+ * The commit a session launched now forks from (`ref`, `label` as the UI names it), the branch it
+ * is of, the branch the checkout is on, and the servers that commit's MCP files hold.
+ */
+type Base = { ref: string; label: string; branch: string; current: string; found: Map<string, Found> };
 
 @Injectable()
 export class McpService {
@@ -57,7 +62,15 @@ export class McpService {
     const p = this.registry.listProjects().find((x) => x.id === projectId);
     if (!p) throw new McpError("project not found");
     if (!p.localRepoPath) throw new McpError("project not bound");
-    return placeOf(p.localRepoPath);
+    return placeOf(p.localRepoPath, p.defaultBranch);
+  }
+
+  private static add(byName: Map<string, Found>, dir: string, file: McpFile, servers: Map<string, McpFileServer>): void {
+    for (const [name, server] of servers) {
+      const found = byName.get(name) ?? { dir, files: new Map() };
+      found.files.set(file, server);
+      byName.set(name, found);
+    }
   }
 
   // Every server of one folder, by name, with the file each definition came from.
@@ -70,13 +83,33 @@ export class McpService {
         errors.push({ file: prefix + file, error: read.error });
         continue;
       }
-      for (const [name, server] of read.servers) {
-        const found = byName.get(name) ?? { dir, files: new Map() };
-        found.files.set(file, server);
-        byName.set(name, found);
-      }
+      McpService.add(byName, dir, file, read.servers);
     }
     return byName;
+  }
+
+  /**
+   * The servers new sessions get from git: worktrees fork from the base branch (the project's, or
+   * the one the checkout is on), and from `origin/<base>` when the local branch is only behind it
+   * (WorktreeService.forkRef, over the last fetch). A server merged there through a session's pull
+   * request reaches every new session before the checkout is pulled, so the list must show it.
+   * A file that does not parse at the base is skipped: the checkout's own read reports its files.
+   */
+  private async base({ root, defaultBranch }: Place): Promise<Base | undefined> {
+    const current = await this.worktree.currentBranch(root);
+    const branch = defaultBranch || current;
+    if (!branch) return undefined;
+    const ref = await this.worktree.forkRef(root, branch);
+    if (!ref) return undefined;
+    const texts = await this.worktree.filesAt(root, ref, MCP_FILES);
+    const found = new Map<string, Found>();
+    for (const file of MCP_FILES) {
+      const text = texts.get(file);
+      if (text === undefined) continue;
+      const read = parseMcpFile(file, text);
+      if ("servers" in read) McpService.add(found, root, file, read.servers);
+    }
+    return { ref, label: ref.replace(/^refs\/remotes\//, "").replace(/^refs\/heads\//, ""), branch, current, found };
   }
 
   private codexState(def: McpServerDef, files: Map<McpFile, McpFileServer>): McpCodexState {
@@ -87,13 +120,14 @@ export class McpService {
     return { state: codexTablesEqual(codexKnown(current.raw), mapped.table) ? "mirrored" : "differs" };
   }
 
-  // Every server of the checkout: the git root's, then the bound subfolder's. Files only, no git.
-  private async servers({ repo, root, subdir }: Place, errors: McpFileError[]): Promise<McpServerRow[]> {
+  // Every server of the checkout: the git root's, then the base branch's that the root lacks,
+  // then the bound subfolder's.
+  private async servers({ repo, root, subdir }: Place, errors: McpFileError[], base: Base | undefined): Promise<McpServerRow[]> {
     const dotenv = readDotenv(repo);
-    const rows = (found: Map<string, Found>, location: McpServerRow["location"]): McpServerRow[] =>
+    const rows = (found: Map<string, Found>, location: McpServerRow["location"], onlyInBase = false): McpServerRow[] =>
       [...found].map(([name, { files }]) => {
         const def = (files.get(MCP_JSON_FILE) ?? files.values().next().value!).def;
-        const editable = location === "root" && files.has(MCP_JSON_FILE);
+        const editable = !onlyInBase && location === "root" && files.has(MCP_JSON_FILE);
         return {
           name,
           def,
@@ -106,9 +140,12 @@ export class McpService {
             ...v,
             state: dotenv[v.name] ? "env-file" : process.env[v.name] ? "process" : "unset",
           })),
+          ...(onlyInBase ? { onlyInBase: true as const } : {}),
         };
       });
-    const servers = rows(await this.scan(root, errors, ""), "root");
+    const atRoot = await this.scan(root, errors, "");
+    const servers = rows(atRoot, "root");
+    if (base) servers.push(...rows(new Map([...base.found].filter(([name]) => !atRoot.has(name))), "root", true));
     if (subdir) servers.push(...rows(await this.scan(repo, errors, `${subdir}/`), "subdir"));
     return servers;
   }
@@ -117,32 +154,45 @@ export class McpService {
     const place = this.place(projectId);
     const { repo, root, subdir } = place;
     const errors: McpFileError[] = [];
-    const servers = await this.servers(place, errors);
-
+    const base = await this.base(place);
+    const servers = await this.servers(place, errors, base);
     // `git status` lists an untracked folder as `.codex/`, not the file inside it.
     const changed = await this.worktree.uncommittedFiles(root).catch(() => [] as string[]);
     const uncommitted = [MCP_JSON_FILE, MCP_CODEX_FILE].filter((f) => changed.some((c) => c === f || (c.endsWith("/") && f.startsWith(c))));
     const envIgnored = await this.worktree.isIgnored(repo, ".env");
-    return { root, subdir, servers, uncommitted, envIgnored, errors };
+    return {
+      root,
+      subdir,
+      servers,
+      uncommitted,
+      envIgnored,
+      errors,
+      // A pull fast-forwards the branch the checkout is on: it brings the base's servers only
+      // when that branch is the base, and only when they come from origin's copy of it.
+      ...(base ? { base: { ref: base.label, branch: base.branch, pullable: base.current === base.branch && base.ref !== base.branch } } : {}),
+    };
   }
 
   /**
    * The sidebar's MCP mark for every project bound on this machine
-   * (docs/specs/2026-12-02-sidebar-mcp-mark.md). Reads the files only, so it is cheap to poll;
-   * a project whose files cannot be read reports that instead of failing the others.
+   * (docs/specs/2026-12-02-sidebar-mcp-mark.md). Reads the files and the base branch's commit
+   * (a few local git reads, no fetch), so it is cheap to poll; a project whose files cannot be
+   * read reports that instead of failing the others.
    */
   async summary(): Promise<McpSummary> {
-    const out: McpSummary = {};
-    for (const p of this.registry.listProjects()) {
-      if (!p.localRepoPath) continue;
-      const errors: McpFileError[] = [];
-      try {
-        out[p.id] = mcpRailEntry(await this.servers(placeOf(p.localRepoPath), errors), errors);
-      } catch (err) {
-        out[p.id] = { servers: [], hidden: [], errors: [(err as Error).message] };
-      }
-    }
-    return out;
+    const bound = this.registry.listProjects().filter((p) => p.localRepoPath);
+    const entries = await Promise.all(
+      bound.map(async (p): Promise<[string, McpSummary[string]]> => {
+        const errors: McpFileError[] = [];
+        try {
+          const place = placeOf(p.localRepoPath, p.defaultBranch);
+          return [p.id, mcpRailEntry(await this.servers(place, errors, await this.base(place)), errors)];
+        } catch (err) {
+          return [p.id, { servers: [], hidden: [], errors: [(err as Error).message] }];
+        }
+      }),
+    );
+    return Object.fromEntries(entries);
   }
 
   private validate(name: string, body: McpSaveBody): void {
@@ -232,18 +282,25 @@ export class McpService {
     return this.view(projectId);
   }
 
-  /** «Перевірити»: in the git root, with the api's environment plus the project's `.env`. */
+  /**
+   * «Перевірити»: in the git root, with the api's environment plus the project's `.env`. A root
+   * server the checkout's files lack is checked as the base branch defines it, as sessions get it.
+   */
   async check(projectId: string, name: string, location: McpServerRow["location"]): Promise<McpCheckResult> {
-    const { place, found } = await this.found(projectId, name, location);
+    const place = this.place(projectId);
+    const found =
+      (await this.scan(location === "root" ? place.root : place.repo, [], "")).get(name) ??
+      (location === "root" ? (await this.base(place))?.found.get(name) : undefined);
+    if (!found || (location === "subdir" && !place.subdir)) throw new McpError(`no server «${name}»`);
     const def = (found.files.get(MCP_JSON_FILE) ?? found.files.values().next().value!).def;
     const env = { ...process.env, ...readDotenv(place.repo) } as Record<string, string>;
     return checkMcpServer(expandMcpDef(def, env), found.dir, env);
   }
 }
 
-function placeOf(repo: string): Place {
+function placeOf(repo: string, defaultBranch?: string): Place {
   const root = findGitRoot(repo) ?? repo;
-  return { repo, root, subdir: relative(root, repo) };
+  return { repo, root, subdir: relative(root, repo), ...(defaultBranch ? { defaultBranch } : {}) };
 }
 
 function isStringMap(v: unknown): boolean {
