@@ -1695,7 +1695,7 @@ instead. Switching a project away from Web stops its web previews and closes its
   their file paths (under `$TMPDIR/kermanych-browser/`) and, like any helper, accepts the
   message only while idle — a refusal keeps the tray. The tray survives an app reload.
 - **Sign in as a test account.** The session browser keeps no saved passwords, so **Увійти як**
-  offers the project's «Тестувальник» accounts (ШІ-команда → Агенти → «Тестувальник», the same
+  offers the project's test accounts («Тестування» → «⚙ Налаштування тестування», the same
   list the QA runs use) as a bar of buttons above the page (spec:
   `docs/specs/2026-11-08-synergy-login-and-session-env.md`). The bar opens by itself when the page
   reaches the «Тестувальник» login path, and from the toolbar anywhere. A click types the account's
@@ -2630,8 +2630,9 @@ project, on the session's device — item by item, and records a verdict for eac
   item, its note and screenshot, then closes the run; when everything passed it just closes it.
   «Відкинути» closes it without a message. Screenshots are not committed by the tester. «Завершити» on
   the doer stops a running tester first.
-- **Settings.** The «Тестувальник» page in «ШІ-команда» → «Агенти», project scope
-  (`/ai-team/agents/tester`): test accounts (name or role,
+- **Settings.** «⚙ Налаштування тестування» at the bottom of the «Тестування» rail opens them in the
+  centre for the selected project (`/testing?settings=<projectId>`; spec:
+  `docs/specs/2026-12-03-testing-settings-on-testing-page.md`): test accounts (name or role,
   login, password, note), the sign-in page path and notes for the tester (test data, what never to
   press). They are stored on this machine only (SQLite `tester_accounts`, `tester_settings`). The agent
   sees account names, logins and notes, never a password: the `browser_type_credential` tool types it
@@ -2672,8 +2673,13 @@ and has an agent walk one in the live app (spec: `docs/specs/2026-12-02-testing-
   `test-run-images`, migration `20261202090000_testing_scenarios.sql`). Every member of the project
   reads, writes and deletes scenarios; a run's verdicts are written only by the machine of the member
   who started it; a run is deleted by its author or the workspace owner. Test accounts and passwords
-  stay on each machine (the «Тестувальник» settings page): a step names an account, each machine
-  types its own password.
+  stay on each machine («⚙ Налаштування тестування», the same settings «Тестувальник» uses): a step
+  names an account, each machine types its own password.
+- **Settings.** «⚙ Налаштування тестування», pinned at the bottom of the rail, opens the project's
+  test accounts, sign-in page, notes, model and effort on this machine in the centre (see
+  [«Тестувальник» → Settings](#тестувальник-qa-runs)). Leaving them with unsaved changes asks first,
+  as the scenario editor does. A link to them from another project («ШІ-команда», **Увійти як**)
+  switches to that project.
 - **Running.** «▶ Запустити» asks what to test:
   - **Гілка** — a testing copy of `origin/<branch>` on this machine (a detached worktree under the
     project's worktrees folder, `kermanych-testing/<branch>`) with its own live preview. Each run
@@ -2684,7 +2690,9 @@ and has an agent walk one in the live app (spec: `docs/specs/2026-12-02-testing-
   - **Сесія** — an open agent session of the project: its worktree and preview, as «Тестувальник»
     uses them. Refused while the session is mid-turn or a QA run of it is open.
   One run at a time per branch copy and per session: the next waits in «Зараз» and starts when the
-  first ends; different branches run side by side. A run takes no agent slot.
+  first ends; different branches run side by side. A run takes no agent slot. The form also warns
+  when the project has no test accounts on this machine (the agent then tests without signing in)
+  and links to the settings.
 - **The agent** («Тестування за сценарієм», instruction in «ШІ-команда → Агенти») works in its own
   temporary browser (or, in a Mobile project, on the device after a clean start), signs in with
   `browser_type_credential`, reports each step with `report_step_result` (✓ / ✗ / ⏸, a note,
@@ -2721,8 +2729,9 @@ what Kermanych appends that no override changes, and how it ends.
 - **Project scope:** the same list, and the page is read-only. It shows what this project's
   launch gets — the project's own row, else the workspace's, else the default (the source is
   named) — and links to the workspace scope. «Посіпака»'s page also has its machine block
-  (activation, cap, pause); «Тестувальник»'s page has this machine's test accounts, sign-in page
-  and notes for the project; «Маркетолог»'s page lists the project's analytics MCP servers
+  (activation, cap, pause); «Тестувальник»'s and «Тестування за сценарієм»'s pages link to
+  «Тестування» → «⚙ Налаштування тестування», where the project's test accounts, sign-in page,
+  notes and model are; «Маркетолог»'s page lists the project's analytics MCP servers
   (PostHog, Google Analytics) with «Перевірити», or links to «MCP-сервери» when there are none.
 - **User scope:** no agent layer.
 

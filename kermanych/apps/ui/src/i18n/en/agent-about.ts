@@ -79,10 +79,10 @@ export const agentAbout: typeof uk = {
     steps:
       'Opens a separate “тестування: …” session in the same worktree, with read-only tools, the browser (the doer’s device in a Mobile project) and the doer’s preview.\nClears the old verdicts of the items it will check; when there is no checklist yet, composes one first and saves it to the card.\nStarts or opens the preview in a clean browser of its own and signs in with a test account. In a Mobile project it restarts the doer’s preview with the app’s data cleared, and the doer cannot drive the device meanwhile.\nWalks the items in order, as a user would, and records a verdict after each; takes a screenshot of every failure.\nChanges no code and commits nothing.',
     inputs: {
-      loginPath: 'The sign-in page from this project’s tester settings; in a Mobile project, a deep link to the sign-in screen.',
+      loginPath: 'The sign-in page from this project’s testing settings; in a Mobile project, a deep link to the sign-in screen.',
       task: 'The task of the session under test.',
       accounts: 'The project’s test accounts on this machine: names, logins and notes — no passwords.',
-      notes: 'The notes for the tester from the project settings.',
+      notes: 'The notes for the tester from the project’s testing settings.',
       items: 'The QA checklist items to check, with their ids — or the ask to compose a checklist first.',
     },
     adds: 'The reporting rules: a verdict per item through report_qa_result, a screenshot for every failure, passwords only through browser_type_credential (device_type_credential on a device), change nothing. Speed rules: a known flow, not an investigation; an action and its check in one step. The qa-tester skill when there is no checklist yet. The run starts on Claude Sonnet 5.5 at a low effort unless the project’s tester settings choose another model.',
@@ -94,11 +94,11 @@ export const agentAbout: typeof uk = {
     steps:
       'Prepares the target: for a branch it resets the testing copy to a fresh `origin/<branch>` and restarts its preview; for a session it starts the session’s preview when it is not running.\nOpens a separate “тест: …” session, shown only on the “Testing” page, with read-only tools, the browser (the device in a Mobile project) and the preview, in a clean browser of its own.\nWalks the steps in order, as a user would, and records each outcome: passed, failed or blocked, with a note; Kermanych takes the screenshot of a failed step itself.\nWhen a nested scenario fails, Kermanych marks the rest of the main steps blocked; the “After the run” steps always run.\nChanges no code and commits nothing.',
     inputs: {
-      loginPath: 'The sign-in page from this project’s tester settings; in a Mobile project, a deep link to the sign-in screen.',
+      loginPath: 'The sign-in page from this project’s testing settings; in a Mobile project, a deep link to the sign-in screen.',
       scenario: 'The scenario’s title and description.',
       target: 'What is tested: a branch (and its commit) or an agent session with its branch.',
       accounts: 'The project’s test accounts on this machine: names, logins and notes — no passwords.',
-      notes: 'The notes for the tester from the project settings.',
+      notes: 'The notes for the tester from the project’s testing settings.',
       steps: 'The scenario’s steps with their ids: the action and the expected result; nested scenarios expanded as groups, the “After the run” block apart.',
     },
     adds: 'The reporting rules: an outcome per step through report_step_result, a screenshot for every failure, side problems (a console error, a broken layout, a slow page) through report_test_problem. The `[kermanych-test]` mark in the name of everything the agent creates, so test data is easy to find and remove. The “After the run” block always runs, also after a failure. It asks no questions and waits for no answer: whatever stops it becomes the reason of a blocked step, and it goes on. It edits no files and commits nothing; passwords only through browser_type_credential (device_type_credential on a device). The model, effort, accounts and notes come from the “Tester” settings page; without them, Claude Sonnet 5.5 at a low effort.',

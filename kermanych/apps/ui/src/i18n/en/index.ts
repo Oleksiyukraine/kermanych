@@ -627,12 +627,12 @@ export const en: MessageSchema = {
       },
       signIn: {
         open: 'Sign in as',
-        openTip: 'Sign in to the app with one of the «Тестувальник» accounts',
+        openTip: 'Sign in to the app with one of the project’s test accounts',
         label: 'Sign in as',
         empty: 'The project has no sign-in accounts.',
-        emptyLink: 'Add them in «Тестувальник»',
+        emptyLink: 'Add them in the testing settings',
         close: 'Hide',
-        noForm: 'The page has no sign-in form. Set the sign-in page in the «Тестувальник» settings, or sign out in the app.',
+        noForm: 'The page has no sign-in form. Set the sign-in page in the testing settings, or sign out in the app.',
         noPage: 'No page is open in the session browser.',
       },
       failure: {
@@ -971,7 +971,7 @@ export const en: MessageSchema = {
     },
   },
   // «Тестувальник» (docs/specs/2026-11-04-qa-tester-agent.md): the run button, its refusals, the
-  // per-item verdicts, the hand-off to the doer and the project's settings card.
+  // per-item verdicts and the hand-off to the doer. Its settings are `testing.settings`.
   tester: {
     run: {
       label: 'Run testing',
@@ -1016,9 +1016,23 @@ export const en: MessageSchema = {
       hint: 'The doer gets one message with every failed and blocked item of this run — with notes and screenshots. When everything passed, the tester’s session just closes and nothing is sent.',
       action: '⤴ Hand over',
     },
-    panel: {
-      title: 'On this machine: test accounts, notes and the model',
-      lead: 'For this project, on this machine only — never sent to the cloud. The agent never sees passwords: Kermanych types them into the field itself.',
+  },
+  // «Тестування» (docs/specs/2026-12-02-testing-scenarios.md).
+  testing: {
+    errors: {
+      preview: 'The preview has no team cloud, so test scenarios and runs are available only in the app.',
+      cycle: 'Scenario «{title}» references itself through other scenarios. Remove one of the references.',
+      missing: 'A scenario a step references no longer exists. Remove that step.',
+      inUse: 'Other scenarios use this one: {titles}. Remove the references to it there first.',
+    },
+    title: 'Testing',
+    newScenario: '+ New test',
+    // «⚙ Testing settings» (docs/specs/2026-12-03-testing-settings-on-testing-page.md): this
+    // machine's test accounts, sign-in page, notes, model and effort of the project.
+    settings: {
+      rail: '⚙ Testing settings',
+      title: 'Testing settings',
+      lead: 'This project’s test accounts, sign-in page, notes and model — for «Tester», «Scenario tester» and «Sign in as». On this machine only: never sent to the cloud. The agent never sees passwords — Kermanych types them into the field itself.',
       accounts: 'Accounts',
       noAccounts: 'None — the tester will check without signing in.',
       add: '+ Add account',
@@ -1045,22 +1059,13 @@ export const en: MessageSchema = {
       defaultOption: 'Default — {name}',
       runHint: 'A run walks a known flow in many short steps, so its speed is the model’s speed. The default is a fast model at a low effort; pick a stronger one when the checks need more reasoning.',
       save: 'Save',
-      cancel: 'Cancel',
-      saved: 'Tester settings saved',
-      loadFailed: 'Could not read the tester settings: {error}',
+      cancel: 'Discard changes',
+      close: 'Close',
+      saved: 'Testing settings saved',
+      loadFailed: 'Could not read the testing settings: {error}',
       unsaved: 'There are unsaved changes. An account without a name or login is not saved.',
+      discardMessage: 'The unsaved changes to the testing settings will be lost.',
     },
-  },
-  // «Тестування» (docs/specs/2026-12-02-testing-scenarios.md).
-  testing: {
-    errors: {
-      preview: 'The preview has no team cloud, so test scenarios and runs are available only in the app.',
-      cycle: 'Scenario «{title}» references itself through other scenarios. Remove one of the references.',
-      missing: 'A scenario a step references no longer exists. Remove that step.',
-      inUse: 'Other scenarios use this one: {titles}. Remove the references to it there first.',
-    },
-    title: 'Testing',
-    newScenario: '+ New test',
     search: 'Search scenarios',
     now: 'Now',
     scenarios: 'Scenarios',
@@ -1185,7 +1190,10 @@ export const en: MessageSchema = {
       copyBusy: 'A run is using the copy now.',
       sessionHint: 'The run works in this session’s working copy and preview, in a temporary browser of its own.',
       noSessions: 'The project has no open agent sessions.',
-      settingsHint: 'The model and the accounts come from the project’s «Tester» settings. Everything the agent creates gets the mark [kermanych-test].',
+      settingsHint: 'Everything the agent creates gets the mark [kermanych-test].',
+      settingsLink: 'Accounts, sign-in page and model are in the testing settings',
+      noAccounts: 'No accounts on this machine — the agent will test without signing in.',
+      settingsFailed: 'Could not read the testing settings: {error}',
       cancel: 'Cancel',
       submit: '▶ Run',
     },
@@ -2882,6 +2890,10 @@ export const en: MessageSchema = {
         auto: 'No instruction of their own',
       },
       back: 'Agents',
+      // «Tester» and «Scenario tester» in a project: their settings live on «Testing»
+      // (docs/specs/2026-12-03-testing-settings-on-testing-page.md, decision 1).
+      testingSettings: 'Accounts, sign-in page, notes and model are on «Testing» →',
+      testingSettingsLink: 'Testing settings',
       overridden: 'rewritten',
       skillCount: '{n} skill | {n} skills',
       loadFailed: 'Could not read the agent settings: {error}',
