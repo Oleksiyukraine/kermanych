@@ -29,7 +29,11 @@ dashed buttons) is deleted; the differences of the built page are listed in
 
 - **Rail** — «+ Нове тестування», search, «Зараз» (running and queued runs of this machine), then
   the project's scenarios with the last run's mark, when and on what, the step count and how many
-  scenarios it references (↳).
+  scenarios it references (↳); «⚙ Налаштування тестування» pinned at the bottom.
+- **Налаштування тестування** (`?settings=<projectId>`) — the project's test accounts, sign-in page,
+  notes, model and effort on this machine, in the centre; moved here from «ШІ-команда →
+  Тестувальник» by `docs/specs/2026-12-03-testing-settings-on-testing-page.md` (screens of that
+  change: `docs/design/2026-12-03-testing-settings/screens/`).
 - **Scenario** — the bar (title, who changed it, «▶ Запустити», «Редагувати», ⋯ with «Видалити»),
   tabs «Кроки» (the description, the steps with referenced scenarios expanded as a group, «Після
   запуску», where it is used) and «Запуски» (every run of the team, newest first).
