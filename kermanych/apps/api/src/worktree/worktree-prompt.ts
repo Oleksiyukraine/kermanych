@@ -1,7 +1,7 @@
 // apps/api/src/worktree/worktree-prompt.ts
 // What the model and the operator are told about the worktree's setup
 // (docs/specs/2026-12-02-worktree-setup.md, decisions 6 and 12).
-import { WORKTREE_CONFIG_PATH, type WorktreeSetupRun } from "@kermanych/core";
+import { WORKTREE_CONFIG_PATH, parseWorktreeConfig, type WorktreeSetupRun } from "@kermanych/core";
 
 // The default skill (packages/core/src/skills.ts) «Налаштувати» inlines.
 export const WORKTREE_CONFIG_SKILL = "worktree-config";
@@ -43,4 +43,28 @@ export function worktreeConfigPrompt(error?: string): string {
     "",
     `${error ? "Fix" : "Write"} the file by the skill below: read how this repository installs its dependencies and generates its files (lockfiles, package scripts, README, CI config) rather than guessing. Run the setup command yourself in this worktree until it exits 0. Commit the file on this branch. The task continues after this.`,
   ].join("\n");
+}
+
+// The project's setup card (docs/specs/2026-12-03-project-worktree-setup.md, decisions 2 and 5):
+// what its agent is told, from the files its worktree — forked from the base — holds. The launch
+// appends the resolved `worktree-config` skill block. `text`: the file as it is, absent when there
+// is none; `previewSetup`: the preview's `setup`, the starting point when there is one.
+export function projectWorktreeConfigPrompt(input: { text?: string; previewSetup?: string }): string {
+  const parsed = input.text === undefined ? undefined : parseWorktreeConfig(input.text);
+  const state =
+    parsed === undefined || (parsed.ok && !parsed.config.setup)
+      ? `The base branch has no \`${WORKTREE_CONFIG_PATH}\` with a \`setup\` yet, so every new worktree of this project starts without its dependencies installed: agents install them themselves or borrow \`node_modules\` from the main checkout, which runs their tests on another branch's dependencies.`
+      : !parsed.ok
+        ? `The base branch's \`${WORKTREE_CONFIG_PATH}\` is invalid: ${parsed.error}. Every new worktree of this project starts with a failed setup.`
+        : `The base branch's \`${WORKTREE_CONFIG_PATH}\` is:\n\`\`\`json\n${input.text!.trim()}\n\`\`\`\nThe operator wants to change it. Ask them what to change before you edit the file.`;
+  return [
+    `You are setting up how Kermanych prepares this repository's worktrees. This session has one job: \`${WORKTREE_CONFIG_PATH}\` on this branch, for a pull request that carries nothing else.`,
+    state,
+    ...(input.previewSetup
+      ? [
+          `The live preview's \`.kermanych/preview.json\` already prepares this repository with its \`setup\`: \`${input.previewSetup}\`. Start from it, but keep only what a fresh worktree needs before an agent works in it (installing dependencies, quick code generation); leave out what only the preview needs (building the app, dev servers, watchers).`,
+        ]
+      : []),
+    `Write the file by the skill below: read how this repository installs its dependencies and generates its files (lockfiles, package scripts, README, CI config) rather than guessing. Run the setup command yourself in this worktree, with the variables the skill names, until it exits 0. Commit only \`${WORKTREE_CONFIG_PATH}\` on this branch, no other file. Do not push and do not open the pull request: the operator reviews the command and opens it.`,
+  ].join("\n\n");
 }

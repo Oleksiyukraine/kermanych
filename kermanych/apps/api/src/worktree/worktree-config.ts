@@ -7,12 +7,15 @@ import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
+  PREVIEW_CONFIG_PATH,
   WORKTREE_BRANCH_VAR,
   WORKTREE_CONFIG_PATH,
   WORKTREE_PATH_VAR,
   WORKTREE_ROOT_VAR,
   WORKTREE_TEARDOWN_MS,
+  parsePreviewConfig,
   parseWorktreeConfig,
+  type ProjectWorktreeConfig,
   type WorktreeConfig,
   type WorktreeConfigStatus,
 } from "@kermanych/core";
@@ -32,6 +35,28 @@ export async function readWorktreeConfig(dir: string): Promise<WorktreeConfigFil
   const parsed = parseWorktreeConfig(text);
   if (!parsed.ok) return { status: { kind: "invalid", error: parsed.error } };
   return { status: { kind: "ok", setup: !!parsed.config.setup, teardown: !!parsed.config.teardown }, config: parsed.config };
+}
+
+// The file's text as the project's state (docs/specs/2026-12-03-project-worktree-setup.md,
+// decision 4): `undefined` text is a missing file.
+export function projectWorktreeConfig(text: string | undefined): ProjectWorktreeConfig {
+  if (text === undefined) return { kind: "missing" };
+  const parsed = parseWorktreeConfig(text);
+  return parsed.ok ? { kind: "ok", ...parsed.config } : { kind: "invalid", error: parsed.error };
+}
+
+// Decision 5: the preview's `setup`, the agent's starting point, when its file parses.
+export function previewSetupOf(text: string | undefined): string | undefined {
+  if (text === undefined) return undefined;
+  const parsed = parsePreviewConfig(text);
+  return parsed.ok ? parsed.config.setup?.trim() || undefined : undefined;
+}
+
+// Both files as a worktree holds them, for the setup card's opening prompt.
+export async function readProjectSetupFiles(dir: string): Promise<{ text?: string; previewSetup?: string }> {
+  const [text, preview] = await Promise.all([WORKTREE_CONFIG_PATH, PREVIEW_CONFIG_PATH].map((path) => readFile(join(dir, path), "utf8").catch(() => undefined)));
+  const previewSetup = previewSetupOf(preview);
+  return { ...(text !== undefined ? { text } : {}), ...(previewSetup ? { previewSetup } : {}) };
 }
 
 // Decision 10: the worktree's `.env` by the preview's rules, under Kermanych's three names.

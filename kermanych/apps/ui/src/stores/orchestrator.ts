@@ -748,6 +748,18 @@ export const useOrchestrator = defineStore('orchestrator', () => {
     return api.configureWorktreeSetup(id);
   }
 
+  function projectWorktreeSetup(projectId: string) {
+    return api.projectWorktreeSetup(projectId);
+  }
+
+  // The launched session is applied at once, as its `session_update` will be, so opening it right
+  // after (cuk.openSession reads `sessions`) finds the row.
+  async function configureProjectWorktreeSetup(projectId: string): Promise<Session> {
+    const session = await api.configureProjectWorktreeSetup(projectId);
+    reduce({ type: 'session_update', session });
+    return session;
+  }
+
   function listBranches(id: string) {
     return api.listBranches(id);
   }
@@ -951,6 +963,8 @@ export const useOrchestrator = defineStore('orchestrator', () => {
     worktreeSetupLogs,
     rerunWorktreeSetup,
     configureWorktreeSetup,
+    projectWorktreeSetup,
+    configureProjectWorktreeSetup,
     launchPreviewApp,
     setProjectBinding,
     syncProjects,

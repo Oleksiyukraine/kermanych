@@ -775,14 +775,36 @@
                 </template>
                 <span v-else-if="setupRow.kind === 'error'" v-tip="setupRow.tip">{{ t('agents.session.worktreeYes') }}</span>
                 <template v-else>
-                  <span v-tip="setupRow.kind === 'configure' ? setupRow.tip ?? '' : ''">{{ setupRow.text }}</span>
-                  <KBtn
-                    v-if="setupRow.kind === 'configure'"
-                    variant="ghost"
-                    :loading="configureSetupAction.busy.value"
-                    v-tip="t('agents.session.worktreeSetupConfigureTip')"
-                    @click="onConfigureSetup"
-                  >{{ t('agents.session.worktreeSetupConfigure') }}</KBtn>
+                  <span v-if="projectSetupRow.kind === 'base'">{{ t('agents.session.worktreeSetupBaseReady', { base: projectSetupRow.base }) }}</span>
+                  <span v-else v-tip="setupRow.kind === 'configure' ? setupRow.tip ?? '' : ''">{{ setupRow.text }}</span>
+                  <!-- The project-level setup (docs/specs/2026-12-03-project-worktree-setup.md,
+                       decision 7): «Налаштувати для проєкту» beside the session's own «У цій сесії»,
+                       a link to the setup already running, or nothing when the base has it. -->
+                  <template v-if="setupRow.kind === 'configure'">
+                    <KSkeleton v-if="projectSetupRow.kind === 'loading'" v-show="projectSetupPhase === 'skeleton'" variant="line" width="120px" />
+                    <KBtn
+                      v-else-if="projectSetupRow.kind === 'card'"
+                      variant="ghost"
+                      :loading="openSetupCardAction.busy.value"
+                      @click="openSetupCardAction.run(projectSetupRow.card)"
+                    >{{ projectSetupRow.card.sessionId ? t('agents.session.worktreeSetupSession') : t('agents.session.worktreeSetupCard') }}</KBtn>
+                    <template v-else-if="projectSetupRow.kind !== 'base'">
+                      <KBtn
+                        v-if="projectSetupRow.kind === 'buttons'"
+                        variant="ghost"
+                        :loading="configureProjectSetupAction.busy.value"
+                        :disabled="!projectSetupRow.cloud"
+                        :title="projectSetupRow.cloud ? t('agents.session.worktreeSetupProjectTip') : t('settings.worktreeSetup.cloudOff')"
+                        @click="configureProjectSetupAction.run(selectedSession.projectId)"
+                      ><KAiMark />{{ t('agents.session.worktreeSetupProject') }}</KBtn>
+                      <KBtn
+                        variant="ghost"
+                        :loading="configureSetupAction.busy.value"
+                        v-tip="t('agents.session.worktreeSetupConfigureTip')"
+                        @click="onConfigureSetup"
+                      >{{ t('agents.session.worktreeSetupConfigure') }}</KBtn>
+                    </template>
+                  </template>
                   <KBtn
                     v-else
                     variant="ghost"
@@ -793,6 +815,23 @@
                   >{{ t('agents.session.worktreeSetupRun') }}</KBtn>
                 </template>
               </dd>
+            </div>
+            <!-- Decisions 7–8: the agent installed the dependencies itself (or borrowed the main
+                 checkout's node_modules) — the first time, with the command's ordinal and time. -->
+            <div v-if="selectedSession.worktree && selectedSession.selfInstall" class="agents__self-install mono">
+              ⚠
+              <i18n-t
+                v-if="selectedSession.selfInstall.kind === 'install'"
+                keypath="agents.session.worktreeSelfInstall"
+                tag="span"
+              >
+                <template #command><strong v-tip="selectedSession.selfInstall.command">{{ selectedSession.selfInstall.command }}</strong></template>
+                <template #nth>{{ selectedSession.selfInstall.nth }}</template>
+                <template #time>{{ clockTime(selectedSession.selfInstall.at) }}</template>
+              </i18n-t>
+              <span v-else v-tip="selectedSession.selfInstall.command">{{
+                t('agents.session.worktreeSelfBorrow', { nth: selectedSession.selfInstall.nth, time: clockTime(selectedSession.selfInstall.at) })
+              }}</span>
             </div>
             <div class="agents__meta-row">
               <dt class="agents__meta-label">{{ t('agents.session.base') }}</dt>
@@ -1536,11 +1575,14 @@ import {
   type ThinkingLevel,
   type RpcExtensionUIResponse,
   type WorktreeSetupInfo,
+  type ProjectWorktreeSetup,
+  type ProjectWorktreeSetupCard,
 } from '@kermanych/core';
 import { createTask as cloudCreateTask, signedTaskImageUrls } from '@kermanych/cloud';
 import type { Task } from '@kermanych/cloud';
 import { useOrchestrator } from 'stores/orchestrator';
 import { useRouter } from 'vue-router';
+import { useCukChat } from 'stores/cuk-chat';
 import { useProjects } from 'stores/projects';
 import { useBoard } from 'stores/board';
 import { useAuth } from 'stores/auth';
@@ -1599,6 +1641,7 @@ import KIcon, { type KIconName } from 'components/kit/KIcon.vue';
 import KSubNav from 'components/kit/KSubNav.vue';
 import KTabs from 'components/kit/KTabs.vue';
 import KDiffView from 'components/kit/KDiffView.vue';
+import KAiMark from 'components/kit/KAiMark.vue';
 import KBtn from 'components/kit/KBtn.vue';
 import KKbd from 'components/kit/KKbd.vue';
 import KIconButton from 'components/kit/KIconButton.vue';
@@ -1662,7 +1705,7 @@ import { useOnboarding } from 'stores/onboarding';
 const store = useOrchestrator();
 const prLoop = usePrLoop();
 const ompCheck = useOmpCheck();
-const { t } = useI18n();
+const { t, locale } = useI18n();
 // Sessions waiting for the server to report an action's result (stopped, deleted, forked…).
 const pending = usePending();
 
@@ -4199,6 +4242,78 @@ const setupRow = computed<SetupRow | null>(() => {
   return { kind: 'ready', text: t('agents.session.worktreeSetupReady') };
 });
 
+// The project-level setup for the `configure` row (docs/specs/2026-12-03-project-worktree-setup.md,
+// decision 7): GET /projects/:id/worktree-setup, read once per project while the «Сесія» tab is
+// open (it fetches origin) and again after «Налаштувати для проєкту». The setup session itself
+// (`worktreeConfig`) keeps today's row.
+const projectSetups = ref<Record<string, { value: ProjectWorktreeSetup } | { error: string }>>({});
+const projectSetupId = computed(() => {
+  const s = selectedSession.value;
+  return setupRow.value?.kind === 'configure' && s && !s.worktreeConfig ? s.projectId : null;
+});
+async function loadProjectSetup(projectId: string): Promise<void> {
+  let got: { value: ProjectWorktreeSetup } | { error: string };
+  try {
+    got = { value: await store.projectWorktreeSetup(projectId) };
+  } catch (e) {
+    got = { error: errorText(e) };
+  }
+  if (detailTab.value === 'session') projectSetups.value = { ...projectSetups.value, [projectId]: got };
+}
+watch(
+  projectSetupId,
+  (id) => {
+    if (id && !(id in projectSetups.value)) void loadProjectSetup(id);
+  },
+  { immediate: true },
+);
+watch(
+  () => detailTab.value === 'session',
+  (open) => {
+    if (!open) projectSetups.value = {};
+  },
+);
+const projectSetupPhase = useLoadPhase(() => !!projectSetupId.value && !(projectSetupId.value in projectSetups.value));
+
+// `buttons`: «Налаштувати для проєкту» + «У цій сесії» (an unread status leaves both — a refused
+// launch says why); `card`: a setup is already running elsewhere; `base`: the base has a setup
+// this branch forked before; `own`: today's row.
+type ProjectSetupRow =
+  | { kind: 'own' }
+  | { kind: 'loading' }
+  | { kind: 'buttons'; cloud: boolean }
+  | { kind: 'card'; card: ProjectWorktreeSetupCard }
+  | { kind: 'base'; base: string };
+const projectSetupRow = computed<ProjectSetupRow>(() => {
+  const s = selectedSession.value;
+  const id = projectSetupId.value;
+  if (!s || !id) return { kind: 'own' };
+  const got = projectSetups.value[id];
+  if (!got) return { kind: 'loading' };
+  if ('error' in got) return { kind: 'buttons', cloud: true };
+  const { config, card, base, cloud } = got.value;
+  if (config.kind === 'ok' && config.setup) return { kind: 'base', base };
+  if (card?.sessionId === s.id) return { kind: 'own' };
+  if (card) return { kind: 'card', card };
+  return { kind: 'buttons', cloud };
+});
+const cuk = useCukChat();
+const configureProjectSetupAction = useAsyncAction(async (projectId: string) => {
+  const session = await store.configureProjectWorktreeSetup(projectId);
+  store.notify(t('settings.worktreeSetup.started'));
+  void loadProjectSetup(projectId);
+  await cuk.openSession(session.id);
+});
+// «Сесія налаштування ↗» opens this machine's setup session; «Картка налаштування ↗» the card on
+// the board, when the session runs on another machine or has not started.
+const openSetupCardAction = useAsyncAction(async (card: ProjectWorktreeSetupCard) => {
+  if (card.sessionId) await cuk.openSession(card.sessionId);
+  else await router.push({ name: 'board', query: { task: card.taskId } });
+});
+function clockTime(at: string): string {
+  return new Date(at).toLocaleTimeString(locale.value, { hour: '2-digit', minute: '2-digit' });
+}
+
 // Physical delete (archive teardown + removal): stops the omp process, removes the
 // worktree/branch and the registry row, cascading to child branches. Works on any
 // status, unlike archive which refuses active agents.
@@ -5313,6 +5428,15 @@ function openDocTask(path: string): void {
 .agents__setup--done { color: var(--k-success); }
 .agents__setup--failed { color: var(--k-danger); }
 .agents__setup--running { color: var(--k-accent); }
+// Under the `WORKTREE` row: the agent installed dependencies itself — a warning, right-aligned
+// with the row's value, the command in bold.
+.agents__self-install {
+  margin-top: -4px;
+  font-size: 11.5px;
+  color: var(--k-warning);
+  text-align: right;
+  overflow-wrap: anywhere;
+}
 // The PR link (the «PR» row and the merged-PR popup): opens in the OS browser, and like
 // the copy target it reads as plain text with a hover underline.
 .agents__meta-link {

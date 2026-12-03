@@ -13,7 +13,7 @@ import type { QaChecklist } from "./task-actions";
 import type { ScheduledTask, ScheduleRun, ScheduleSlip } from "./schedules";
 import type { PrLoopState } from "./pr-loop";
 import type { RemoteState } from "./remote";
-import type { WorktreeSetupRun } from "./worktree-setup";
+import type { SelfInstall, WorktreeSetupRun } from "./worktree-setup";
 import type { TestRun } from "./testing";
 import type { LimitPause } from "./usage-limit";
 
@@ -107,6 +107,11 @@ export type Session = {
   // opening turn is the marketer's instruction with the `product-analytics` and `analytics-setup`
   // skills. Stamped from the card when the session is created and never changed.
   marketer?: boolean;
+  // Launched from the project's «Налаштувати підготовку worktree» card
+  // (docs/specs/2026-12-03-project-worktree-setup.md, decision 2): the opening turn asks for
+  // `.kermanych/worktree.json` alone, with the `worktree-config` skill. Stamped from the card when
+  // the session is created and never changed.
+  worktreeConfig?: boolean;
   // Run by «Посіпака» (docs/specs/2026-10-23-minion-auto-run.md): the minion took the card and
   // runs it with nobody watching — no ask tool, a `report_outcome` verdict, a PR at the end.
   // Stamped when the session is created, or set later when the operator hands the session to
@@ -157,6 +162,10 @@ export type Session = {
   // (docs/specs/2026-12-02-worktree-setup.md). Persisted; absent while none has run — a session
   // without a worktree, a project whose file has no `setup`, a row from before the feature.
   worktreeSetup?: WorktreeSetupRun;
+  // The first time the agent installed dependencies itself, or borrowed `node_modules` from the
+  // main checkout, in a worktree that ran no setup (docs/specs/2026-12-03-project-worktree-setup.md,
+  // decisions 7–9). Written once; absent otherwise and on rows from before the feature.
+  selfInstall?: SelfInstall;
   // «Пауза на ліміті» (docs/specs/2026-12-03-usage-limit-pause.md): set while the status is
   // `paused_limit` — when the limit resets and whether Kermanych continues the session itself.
   // Persisted. `limitResumes`: the automatic continues it got in a row since a human last wrote

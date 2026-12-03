@@ -55,6 +55,15 @@
       <div class="kit__caption mono">
         primary · secondary · ghost · disabled · loading · icon
       </div>
+      <!-- AI — KAiMark before the label of a button that hands the work to an agent (a session
+           starts and does it), in the button's own ink. -->
+      <div class="kit__row" style="margin-top: var(--k-sp-3)">
+        <KBtn variant="primary"><KAiMark />{{ t('kit.gallery.btn.configure') }}</KBtn>
+        <KBtn variant="secondary"><KAiMark />{{ t('kit.gallery.btn.configure') }}</KBtn>
+        <KBtn variant="ghost"><KAiMark />{{ t('kit.gallery.btn.configure') }}</KBtn>
+        <KBtn variant="primary" loading><KAiMark />{{ t('kit.gallery.btn.configure') }}</KBtn>
+      </div>
+      <div class="kit__caption mono">{{ t('kit.gallery.cap.aiMark') }}</div>
       <!-- SPLIT — the default action on the main half, the alternatives under ▾, each with a
            caption (the «Нова задача» button on «Агенти»). -->
       <div class="kit__row" style="margin-top: var(--k-sp-3)">
@@ -692,6 +701,7 @@ import type { RepoLoop, StatusLineLoading } from '../lib/status-line';
 import type { ComposerDictationState } from '../composables/useComposerDictation';
 import type { VoiceMode } from '../composables/useVoicePanel';
 import { EXPAND_ALL_NONE, nextExpandAll, type ExpandAllCommand } from '../lib/expand-all';
+import KAiMark from 'components/kit/KAiMark.vue';
 import KBtn from 'components/kit/KBtn.vue';
 import KIconButton from 'components/kit/KIconButton.vue';
 import KKbd from 'components/kit/KKbd.vue';

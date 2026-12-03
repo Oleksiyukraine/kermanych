@@ -187,6 +187,8 @@ export type ApiErrorCode =
   | "nail_game_model_unknown" // a model this machine's omp does not list (params: { model })
   // supervisor.service.ts rerunWorktreeSetup (docs/specs/2026-12-02-worktree-setup.md, decision 5):
   | "worktree_setup_turn_running" // a rerun while the agent's turn runs (params: none)
+  // supervisor.service.ts configureProjectWorktreeSetup (docs/specs/2026-12-03-project-worktree-setup.md):
+  | "worktree_setup_card_open" // the project's setup card is still open (params: none)
   | "nail_game_board_invalid" // the board snapshot is malformed (params: none)
   // testing/testing.service.ts — «Тестування» step drafting (docs/specs/2026-12-02-testing-scenarios.md, decision 3):
   | "testing_draft_unreadable" // the model's answer held no steps in the asked-for JSON (params: none)
@@ -333,6 +335,7 @@ export const API_ERROR_CODES = [
   "nail_game_model_unknown",
   "nail_game_board_invalid",
   "worktree_setup_turn_running",
+  "worktree_setup_card_open",
   "testing_draft_unreadable",
   "pr_conflict_busy",
   "pr_conflict_dirty",
