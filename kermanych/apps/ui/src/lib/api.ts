@@ -52,6 +52,7 @@ import type {
   PreviewState,
   WorktreeSetupInfo,
   WorktreeSetupLogs,
+  ProjectWorktreeSetup,
   DeviceChoice,
   DeviceInfo,
   DevicePick,
@@ -1167,6 +1168,15 @@ export const api = {
   rerunWorktreeSetup: (id: string): Promise<{ ok: true }> => post<{ ok: true }>(`/sessions/${id}/worktree-setup`, {}),
   configureWorktreeSetup: (id: string): Promise<{ sent: true }> =>
     post<{ sent: true }>(`/sessions/${id}/worktree-setup/configure`, {}),
+
+  // Per project (docs/specs/2026-12-03-project-worktree-setup.md): what `origin/<base>` holds and
+  // the open setup card (fetches origin first, so it can take a few seconds); and the project's
+  // «Налаштувати», which files the `worktree-setup` card and launches it — answers with the
+  // session (refused with `worktree_setup_card_open` while a card is open).
+  projectWorktreeSetup: (projectId: string): Promise<ProjectWorktreeSetup> =>
+    get<ProjectWorktreeSetup>(`/projects/${projectId}/worktree-setup`),
+  configureProjectWorktreeSetup: (projectId: string): Promise<Session> =>
+    post<Session>(`/projects/${projectId}/worktree-setup/configure`, {}),
 
   // «Змінні»: the `.env` of the directory the session's preview runs from (its worktree).
   getSessionEnv: (id: string): Promise<EnvFileView> => get<EnvFileView>(`/sessions/${id}/env`),

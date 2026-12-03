@@ -162,8 +162,13 @@ import {
   type TestScenario,
   type WorktreeSetupInfo,
   type WorktreeSetupLogs,
+  WORKTREE_CONFIG_PATH,
+  WORKTREE_SETUP_BRANCH_SLUG,
+  WORKTREE_SETUP_CARD_KIND,
+  detectSelfInstall,
+  type ProjectWorktreeSetup,
 } from "@kermanych/core";
-import { claimTaskForLaunch, createTask, getTask, listProjects, patchQaItems, patchTask, releaseLaunchClaim, setQaChecklistIfEmpty, type CloudProject, type AiTrigger, type Task } from "@kermanych/cloud";
+import { claimTaskForLaunch, createTask, deleteTask, findOpenTaskOfKind, getTask, listProjects, patchQaItems, patchTask, releaseLaunchClaim, setQaChecklistIfEmpty, type CloudProject, type AiTrigger, type Task } from "@kermanych/cloud";
 import { AuthService } from "../auth/auth.service";
 import { ModelsService } from "../models/models.service";
 import { NativeSessionService, nativeUnsupported } from "../native/native-session.service";
@@ -185,11 +190,13 @@ import { scrubToken } from "../git/git-credentials";
 import { PreviewService } from "../preview/preview.service";
 import { PREVIEW_CONFIG_SKILL, previewConfigPrompt } from "../preview/preview-prompt";
 import { WorktreeSetupService } from "../worktree/worktree-setup.service";
-import { readWorktreeConfig } from "../worktree/worktree-config";
+import { previewSetupOf, projectWorktreeConfig, readProjectSetupFiles, readWorktreeConfig } from "../worktree/worktree-config";
+import { recordSelfInstall, selfInstallEligible } from "../worktree/self-install";
 import {
   SETUP_TAIL_FOR_MODEL,
   SETUP_TAIL_FOR_NOTICE,
   WORKTREE_CONFIG_SKILL,
+  projectWorktreeConfigPrompt,
   setupFailurePrompt,
   setupFailureReason,
   worktreeConfigPrompt,
@@ -1656,6 +1663,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       // A «Маркетолог» card opens with the marketer's instruction (docs/specs/2026-12-02-marketer-
       // agent.md). Neither the minion nor a scheduled run takes one: it may interview a person.
       ...(task.marketer && !unattended ? { marketer: true } : {}),
+      // The project's worktree setup card (docs/specs/2026-12-03-project-worktree-setup.md, decision
+      // 2) opens with its own instruction. Never unattended: «Посіпака» does not take it.
+      ...(task.kind === WORKTREE_SETUP_CARD_KIND && !unattended ? { worktreeConfig: true } : {}),
       ...(minion ? { minion: true } : {}),
       // A minion run of a finding card carries the kind for its opening prompt (decision 14).
       ...(minion && task.findingKind ? { findingKind: task.findingKind } : {}),
@@ -2213,6 +2223,19 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       const platform = this.registry.listProjects().find((p) => p.id === session.projectId)?.platform;
       const holes = marketerHoles(card, platform, analyticsServersIn(cwd));
       return renderInstruction(agentById(MARKETER_AGENT_ID)!, holes, template) + block;
+    }
+    // The project's worktree setup card (docs/specs/2026-12-03-project-worktree-setup.md, decisions
+    // 2 and 5): its instruction instead of the card's summary, built from the files the worktree —
+    // forked from the base — holds, then the resolved `worktree-config` skill (a repository's own
+    // skill of that name wins).
+    if (session.worktreeConfig && firstPrompt.trim()) {
+      let block = "";
+      try {
+        block = (await this.skills.assignedForNames(this.aiScope(session.projectId), [WORKTREE_CONFIG_SKILL], cwd)).block;
+      } catch (err) {
+        console.warn(`[supervisor] no worktree-config skill for ${session.id}: ${(err as Error).message}`);
+      }
+      return projectWorktreeConfigPrompt(await readProjectSetupFiles(cwd)) + block;
     }
     if (!session.deepAnalysis || !firstPrompt.trim()) return firstPrompt;
     let block = "";
@@ -2801,6 +2824,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       // full output under the id of the row it actually patched.
       if (entry.kind === "tool" && entry.status !== "pending") this.finishTool(id, entry, reduced.full.get(entry.id));
       else this.appendEntry(id, entry);
+      // docs/specs/2026-12-03-project-worktree-setup.md, decision 8: each finished shell command of
+      // a session whose worktree ran no setup is checked for a self-made install.
+      if (entry.kind === "tool" && entry.status !== "pending" && entry.tool === "bash" && entry.target) this.noteSelfInstall(id, l, entry.target, entry.at);
       // A finished turn is the only frame carrying accounting; fold it into the session's
       // lifetime total. LIVE turns only — rehydrate() replays omp's history into the
       // transcript on every resume AND on every fork, so counting there would both double
@@ -4757,6 +4783,76 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     if (repo && repo !== s.projectId && !linked) throw new Error("the session has no worktree in that repository");
     const dir = linked || s.worktreePath || g.localRepoPath;
     return this.worktree.readFileBytes(dir, path);
+  }
+
+  // Decisions 7–8: the first install the agent made itself, or `node_modules` it borrowed, on
+  // the row. `nth`: its place among the session's shell commands in the transcript.
+  private noteSelfInstall(id: string, l: Live, command: string, at: number): void {
+    const s = this.registry.listSessions().find((x) => x.id === id);
+    if (!s || !selfInstallEligible(s)) return;
+    const nth = l.transcript.filter((x) => x.kind === "tool" && x.tool === "bash").length;
+    if (recordSelfInstall(this.registry, s, [{ command, at, nth }])) this.pushUpdate(id);
+  }
+
+  // Settings → Проєкт → «Файли сесії» (docs/specs/2026-12-03-project-worktree-setup.md, decision 4):
+  // `.kermanych/worktree.json` as a new worktree would get it — read from the ref a launch forks
+  // from, after the same bounded fetch — with the preview's `setup` beside it and the open setup
+  // card. A cloud that does not answer leaves the card unknown, never the file.
+  async projectWorktreeSetup(projectId: string): Promise<ProjectWorktreeSetup> {
+    const project = this.boundProject(projectId);
+    const base = project.defaultBranch || (await this.worktree.currentBranch(project.localRepoPath)) || "HEAD";
+    const { ref, stale } = await this.worktree.forkStart(project.localRepoPath, base);
+    const [text, preview] = await Promise.all([WORKTREE_CONFIG_PATH, PREVIEW_CONFIG_PATH].map((path) => this.worktree.showFile(project.localRepoPath, ref, path)));
+    const previewSetup = previewSetupOf(preview);
+    let card: Task | undefined;
+    let cloud = true;
+    try {
+      card = await findOpenTaskOfKind(this.auth.cloudClient(), projectId, WORKTREE_SETUP_CARD_KIND);
+    } catch (err) {
+      cloud = false;
+      console.warn(`[supervisor] no worktree setup card lookup for ${projectId}: ${(err as Error).message}`);
+    }
+    const here = card ? this.registry.listSessions(projectId).findLast((s) => s.taskId === card.id) : undefined;
+    return {
+      base,
+      ref: ref.replace(/^refs\/(remotes|heads)\//, ""),
+      stale,
+      config: projectWorktreeConfig(text),
+      ...(previewSetup ? { previewSetup } : {}),
+      ...(card ? { card: { taskId: card.id, status: card.status, ...(here ? { sessionId: here.id, branch: here.branch, ...(here.prUrl ? { prUrl: here.prUrl } : {}) } : {}) } } : {}),
+      cloud,
+    };
+  }
+
+  // «Налаштувати» there (decisions 2–3): a visible `chore` card of its own, claimed and launched at
+  // once like a ▶. Refused while the project's setup card is open; a launch that fails deletes the
+  // card again, so a failed start leaves nothing that blocks the next one.
+  async configureProjectWorktreeSetup(projectId: string, userId: string): Promise<Session> {
+    const project = this.boundProject(projectId);
+    const client = this.auth.cloudClient();
+    if (await findOpenTaskOfKind(client, projectId, WORKTREE_SETUP_CARD_KIND))
+      throw new CodedError("worktree_setup_card_open", "Налаштування підготовки worktree для цього проєкту вже йде — відкрийте його картку.");
+    const card = await createTask(client, {
+      projectId,
+      title: "Налаштувати підготовку worktree",
+      description:
+        "Записати `.kermanych/worktree.json`: команду, яка готує кожен новий worktree проєкту (залежності, генерація) до першого промпту агента. PR — лише з цим файлом. Запущено з Налаштування → Проєкт → «Файли сесії».",
+      kind: WORKTREE_SETUP_CARD_KIND,
+      prefix: "chore",
+      branchSlug: WORKTREE_SETUP_BRANCH_SLUG,
+      worktree: true,
+      autoRun: false,
+      assigneeId: userId,
+      createdBy: userId,
+      ...(project.defaultModel ? { model: project.defaultModel } : {}),
+      ...(project.defaultEffort ? { effort: project.defaultEffort } : {}),
+    });
+    try {
+      return await this.createSessionFromTask(card.id, userId);
+    } catch (err) {
+      await deleteTask(client, card.id).catch((e: unknown) => console.warn(`[supervisor] could not delete the setup card ${card.id}: ${(e as Error).message}`));
+      throw err;
+    }
   }
 
   // The file-manager dock with no session selected: the project's own checkout on this

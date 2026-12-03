@@ -1,11 +1,12 @@
 // apps/api/src/http/projects.controller.ts
-import { BadRequestException, Body, Controller, Get, Logger, NotFoundException, Param, Patch, Post, Put, Query, StreamableFile } from "@nestjs/common";
+import { BadRequestException, Body, Controller, Get, Logger, NotFoundException, Param, Patch, Post, Put, Query, Req, StreamableFile } from "@nestjs/common";
 import type { CloudProject } from "@kermanych/cloud";
 import type { DocsPolicy, ThinkingLevel } from "@kermanych/core";
 import { SupervisorService } from "../supervisor/supervisor.service";
 import { RegistryService } from "../registry/registry.service";
 import { EnvFileService } from "../env/env-file.service";
 import { DocIndexService } from "../docs/doc-index.service";
+import { sessionFailure } from "./session-failure";
 
 // LOCAL project rows only: the cloud `projects` table is written by the UI under the
 // user's JWT (RLS), and these routes cache it, bind it to a local repo, and serve the
@@ -140,6 +141,27 @@ export class ProjectsController {
     }
     if (!file) throw new NotFoundException("file not found");
     return new StreamableFile(file.bytes, { type: file.contentType, length: file.bytes.length });
+  }
+
+  // Worktree setup per project (docs/specs/2026-12-03-project-worktree-setup.md): the base
+  // branch's `.kermanych/worktree.json`, the preview's `setup` and the open setup card; and
+  // «Налаштувати», which files that card and launches it. Who runs it comes from the guard's token.
+  @Get(":id/worktree-setup")
+  async worktreeSetup(@Param("id") id: string) {
+    try {
+      return await this.sup.projectWorktreeSetup(id);
+    } catch (err) {
+      throw sessionFailure(err);
+    }
+  }
+
+  @Post(":id/worktree-setup/configure")
+  async configureWorktreeSetup(@Param("id") id: string, @Req() req: { user: { id: string } }) {
+    try {
+      return await this.sup.configureProjectWorktreeSetup(id, req.user.id);
+    } catch (err) {
+      throw sessionFailure(err);
+    }
   }
 
   // The file-manager dock with no session selected: one level of the bound checkout, and one

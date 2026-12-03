@@ -4,7 +4,7 @@
 // are the authorization surface; refusals surface as thrown postgrest messages.
 import type { RealtimeChannel, SupabaseClient } from "@supabase/supabase-js";
 import type { Task, TaskInsert, TaskPatch, TaskStatus } from "./types";
-import { isFindingKind, readDocsReport, readSessionReport, type QaChecklist } from "@kermanych/core";
+import { WORKTREE_SETUP_CARD_KIND, isFindingKind, readDocsReport, readSessionReport, type QaChecklist } from "@kermanych/core";
 
 // The board's list shape: every column except the two report blobs. `qa_checklist` and
 // `docs_report` are most of a row's bytes (hundreds of kB per workspace) and only an opened
@@ -248,6 +248,23 @@ export async function getTask(client: SupabaseClient, id: string): Promise<Task 
   return data ? toTask(data as TaskRow) : undefined;
 }
 
+// The project's newest card of `kind` still open — any status but `merged` and `stopped`
+// (docs/specs/2026-12-03-project-worktree-setup.md, «Settled»: the setup card blocks a second
+// one until it merges or is closed). `undefined` when there is none.
+export async function findOpenTaskOfKind(client: SupabaseClient, projectId: string, kind: string): Promise<Task | undefined> {
+  const { data, error } = await client
+    .from("tasks")
+    .select(TASK_LIST_COLUMNS)
+    .eq("project_id", projectId)
+    .eq("kind", kind)
+    .not("status", "in", "(merged,stopped)")
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  return data ? toTask(data as TaskRow) : undefined;
+}
+
 export async function createTask(
   client: SupabaseClient,
   input: TaskInsert & { createdBy: string },
@@ -455,6 +472,8 @@ export async function listMinionCandidates(
     .eq("deep_analysis", false)
     // A marketer card may need a person (docs/specs/2026-12-02-marketer-agent.md, decision 10).
     .eq("marketer", false)
+    // The project's worktree setup card is the operator's to watch (docs/specs/2026-12-03-project-worktree-setup.md).
+    .or(`kind.is.null,kind.neq.${WORKTREE_SETUP_CARD_KIND}`)
     // A prototype is continued with a person at hand; nobody watches a minion run.
     .is("synergy_branch", null)
     .is("jira_key", null)
@@ -481,6 +500,7 @@ export async function claimMinionTask(client: SupabaseClient, id: string, userId
     .eq("deep_analysis", false)
     // A marketer card may need a person (docs/specs/2026-12-02-marketer-agent.md, decision 10).
     .eq("marketer", false)
+    .or(`kind.is.null,kind.neq.${WORKTREE_SETUP_CARD_KIND}`)
     .is("synergy_branch", null)
     .is("jira_key", null)
     .is("linear_key", null)

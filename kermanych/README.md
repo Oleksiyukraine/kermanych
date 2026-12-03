@@ -1898,14 +1898,37 @@ the agent starts, and clean it up before it is removed (spec:
   a finished scheduled run, the startup cleanup, and a failed launch's rollback. A teardown that
   fails or runs out of time is logged by the api (`[worktree] teardown of … failed`) and the
   tree is removed anyway.
+- **Per project: Settings → Проєкт → «Файли сесії»** (spec:
+  `docs/specs/2026-12-03-project-worktree-setup.md`). The «Підготовка worktree» block shows the
+  file as a new worktree would get it: read with `git show` from the ref a launch forks from
+  (`origin/<default branch>` after the same bounded fetch, or the local branch when it already
+  holds origin's; the last fetch's state when origin does not answer). It reads «не налаштовано»
+  (with the preview's `setup` as «Основа з preview.json», when `.kermanych/preview.json` has
+  one), «налаштовується» (the open setup card, its session and PR), «з помилкою» (the field) or
+  the `setup` command. **Налаштувати** / **Виправити** / **Змінити** (marked «ШІ») file a visible
+  `chore` card «Налаштувати підготовку worktree» (`tasks.kind = worktree-setup`, branch
+  `chore/worktree-setup`) and launch it at once. Its agent gets its own instruction instead of the
+  card text: the base's state, the preview's `setup` as a starting point, the `worktree-config`
+  skill, and the rule to commit only `.kermanych/worktree.json` and leave the PR to the operator
+  («Створити ПР»). While that card is open (any status but merged or stopped) a second launch is
+  refused; «Посіпака» never takes it.
 - **«Сесія» tab.** The `WORKTREE` row says whether the worktree's file has a `setup`. Without one,
-  or with an invalid file, **Налаштувати** sends the session's agent a Kermanych prompt with the
-  default skill `worktree-config` (override it like any skill): it writes the file, tries the
-  command and commits it with its work.
+  or with an invalid file, **Налаштувати для проєкту** launches the project-level card above, and
+  **У цій сесії** sends the session's agent a Kermanych prompt with the default skill
+  `worktree-config` (override it like any skill): it writes the file, tries the command and
+  commits it with its work. While the project's setup card is open the row links to it instead;
+  when the base already has a `setup` this branch forked before, the row says to merge the base.
+  When the agent of a worktree that ran no setup installs the dependencies itself (`npm ci`,
+  `pnpm install`, `yarn`, `bun install`, `pip install -r`, `uv sync`, `poetry install`,
+  `bundle install`, `composer install`) or borrows `node_modules` from the main checkout, the
+  first such command shows under the row with its ordinal and time (`Session.selfInstall`; managed
+  and native sessions alike, from the update on).
 - **API.** `GET /api/sessions/:id/worktree-setup` (the file's state and the latest run),
   `GET /api/sessions/:id/worktree-setup/logs?since=`, `POST /api/sessions/:id/worktree-setup`
   (run again), `POST /api/sessions/:id/worktree-setup/configure`; the run rides the session
-  (`worktreeSetup`) on the socket.
+  (`worktreeSetup`) on the socket. Per project: `GET /api/projects/:id/worktree-setup`
+  (`ProjectWorktreeSetup`) and `POST /api/projects/:id/worktree-setup/configure` (the launched
+  session; `worktree_setup_card_open` while the card is open).
 
 ## Design folders (`docs/design/`)
 

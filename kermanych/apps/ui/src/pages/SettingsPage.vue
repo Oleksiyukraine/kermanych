@@ -355,6 +355,71 @@
           </div>
 
           <p v-if="cloudLocked" class="set__note">{{ noCloudRowHint }}</p>
+
+          <!-- «Підготовка worktree» (docs/specs/2026-12-03-project-worktree-setup.md, decision 4):
+               what `origin/<base>` holds, read when the section opens. Read-only apart from the
+               launch: it never joins the draft or «Зберегти». -->
+          <div class="set__rule"></div>
+          <div class="set__group">
+            <span class="set__label">
+              {{ t('settings.worktreeSetup.label') }}
+              <span v-if="wtSetupValue" class="set__local mono">
+                · {{ t('settings.worktreeSetup.source', { path: WORKTREE_CONFIG_PATH, ref: wtSetupValue.ref }) }}<template v-if="wtSetupValue.stale"> · {{ t('settings.worktreeSetup.stale') }}</template>
+              </span>
+            </span>
+            <p v-if="!isBound" class="set__note">{{ t('settings.worktreeSetup.unbound') }}</p>
+            <KSkeleton v-else-if="wtSetupPhase === 'skeleton'" variant="lines" :rows="2" />
+            <p v-else-if="wtSetupError" class="set__error" role="alert">{{ t('settings.worktreeSetup.readFailed', { error: wtSetupError }) }}</p>
+            <div v-else-if="wtSetupValue && wtSetupView" class="set__wt" :class="`set__wt--${wtSetupView.kind}`">
+              <div class="set__wt-text">
+                <template v-if="wtSetupView.kind === 'missing'">
+                  <span>⚠ {{ t('settings.worktreeSetup.missing') }}</span>
+                  <i18n-t v-if="wtSetupValue.previewSetup" keypath="settings.worktreeSetup.previewBase" tag="span" class="set__wt-sub">
+                    <template #command><span class="mono">{{ wtSetupValue.previewSetup }}</span></template>
+                  </i18n-t>
+                </template>
+                <span v-else-if="wtSetupView.kind === 'progress'">
+                  ○ {{ wtSetupView.card.branch ? t('settings.worktreeSetup.progressSession', { branch: wtSetupView.card.branch }) : t('settings.worktreeSetup.progressCard') }}
+                  · {{ t(`agents.statusWord.${STATUS_WORD[wtSetupView.card.status]}`) }}<template v-if="wtSetupView.card.prUrl">
+                    · <a class="set__link" :href="wtSetupView.card.prUrl" target="_blank" rel="noopener">{{ t('settings.worktreeSetup.pr', { number: prNumber(wtSetupView.card.prUrl) }) }}</a></template>
+                </span>
+                <i18n-t v-else-if="wtSetupView.kind === 'invalid'" keypath="settings.worktreeSetup.invalid" tag="span">
+                  <template #error><span class="mono">{{ wtSetupView.error }}</span></template>
+                </i18n-t>
+                <template v-else>
+                  <i18n-t keypath="settings.worktreeSetup.ready" tag="span">
+                    <template #command><span class="mono">{{ wtSetupView.setup }}</span></template>
+                  </i18n-t>
+                  <span class="set__wt-sub">
+                    {{ wtSetupView.teardown ? t('settings.worktreeSetup.teardownYes') : t('settings.worktreeSetup.teardownNo') }}
+                    · {{ t('settings.worktreeSetup.timeout', { n: wtSetupView.timeout }) }}
+                  </span>
+                </template>
+              </div>
+              <template v-if="wtSetupView.kind === 'progress'">
+                <KBtn
+                  v-if="wtSetupView.card.sessionId"
+                  variant="secondary"
+                  :loading="wtOpenSession.busy.value"
+                  @click="wtOpenSession.run(wtSetupView.card.sessionId)"
+                >{{ t('settings.worktreeSetup.openSession') }}</KBtn>
+                <KBtn
+                  v-else
+                  variant="secondary"
+                  :loading="wtOpenCard.busy.value"
+                  @click="wtOpenCard.run(wtSetupView.card.taskId)"
+                >{{ t('settings.worktreeSetup.openCard') }}</KBtn>
+              </template>
+              <KBtn
+                v-else
+                :variant="wtSetupView.kind === 'ready' ? 'secondary' : 'primary'"
+                :loading="wtLaunch.busy.value"
+                :disabled="!wtSetupValue.cloud"
+                :title="wtSetupValue.cloud ? t('settings.worktreeSetup.launchTip') : t('settings.worktreeSetup.cloudOff')"
+                @click="wtLaunch.run()"
+              ><KAiMark />{{ t(`settings.worktreeSetup.${WT_LAUNCH_LABEL[wtSetupView.kind]}`) }}</KBtn>
+            </div>
+          </div>
         </div>
 
         <!-- ── PROJECT · ЗАПУСК ЗАДАЧ ───────────────────────────────────────── -->
@@ -1111,7 +1176,7 @@ import { computed, effectScope, onBeforeUnmount, onMounted, reactive, ref, watch
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import { confirmAction } from '../lib/confirm';
-import type { EnvFileView, ThinkingLevel, AgentLanguage, DocsPolicyKey, DocsRule, MachineResources, NativeSettings, Platform, PrLoopSettings, QuestionnaireSettings, SkillImprovementLevel } from '@kermanych/core';
+import type { EnvFileView, ThinkingLevel, AgentLanguage, DocsPolicyKey, DocsRule, MachineResources, NativeSettings, Platform, PrLoopSettings, ProjectWorktreeSetup, ProjectWorktreeSetupCard, QuestionnaireSettings, SessionStatus, SkillImprovementLevel } from '@kermanych/core';
 import {
   AGENT_LANGUAGES,
   AGENT_LANGUAGE_LABELS,
@@ -1123,6 +1188,8 @@ import {
   PR_LOOP_DEFAULTS,
   PR_LOOP_MAX_ROUNDS_MAX,
   PR_LOOP_MAX_ROUNDS_MIN,
+  WORKTREE_CONFIG_PATH,
+  WORKTREE_SETUP_DEFAULT_MINUTES,
   VOICE_IDS,
   isAgentProvider,
   isSkillImprovementLevel,
@@ -1132,6 +1199,7 @@ import type { AssignableRole, WorkspaceMember, WorkspaceRole } from '@kermanych/
 import type { KTheme } from '@kermanych/tokens';
 import { useOrchestrator } from 'stores/orchestrator';
 import { usePrLoop } from 'stores/pr-loop';
+import { useCukChat } from 'stores/cuk-chat';
 import { useProjects } from 'stores/projects';
 import { modelOptions, effortOptions } from '../lib/models';
 import { EFFORT_OPTIONS } from '../lib/effort';
@@ -1181,6 +1249,7 @@ import KColorPicker from 'components/kit/KColorPicker.vue';
 import KEmojiPicker from 'components/kit/KEmojiPicker.vue';
 import KEnvEditor from 'components/kit/KEnvEditor.vue';
 import KDirPicker from 'components/kit/KDirPicker.vue';
+import KAiMark from 'components/kit/KAiMark.vue';
 import KBtn from 'components/kit/KBtn.vue';
 import KCheckbox from 'components/kit/KCheckbox.vue';
 import KIconButton from 'components/kit/KIconButton.vue';
@@ -2138,6 +2207,83 @@ watch(
   { immediate: true },
 );
 
+// «Підготовка worktree» in «Файли сесії» (docs/specs/2026-12-03-project-worktree-setup.md): read
+// when the section opens for a bound project — the api fetches origin first, so a few seconds.
+// Held with the project it was read for: a project switch shows the skeleton at once and a late
+// reply for the previous project is dropped; a reread after a launch keeps the block on screen.
+const wtSetup = ref<{ projectId: string; value: ProjectWorktreeSetup } | { projectId: string; error: string } | null>(null);
+const wtSetupFor = computed(() => (wtSetup.value?.projectId === projectId.value ? wtSetup.value : null));
+const wtSetupValue = computed(() => (wtSetupFor.value && 'value' in wtSetupFor.value ? wtSetupFor.value.value : null));
+const wtSetupError = computed(() => (wtSetupFor.value && 'error' in wtSetupFor.value ? wtSetupFor.value.error : ''));
+const wtSetupPhase = useLoadPhase(() => section.value.key === 'project-files' && isBound.value && !wtSetupFor.value);
+async function loadWtSetup(id: string): Promise<void> {
+  try {
+    const value = await store.projectWorktreeSetup(id);
+    if (projectId.value === id) wtSetup.value = { projectId: id, value };
+  } catch (e) {
+    if (projectId.value === id) wtSetup.value = { projectId: id, error: errorText(e) };
+  }
+}
+watch(
+  [() => section.value.key, projectId, isBound],
+  ([key, id, bound]) => {
+    if (key === 'project-files' && id && bound) void loadWtSetup(id);
+  },
+  { immediate: true },
+);
+
+// Decision 4's four states. A valid file with `setup` wins over an open card (its PR merged);
+// otherwise an open card is the setup in progress, whatever the file says.
+type WtSetupView =
+  | { kind: 'missing' }
+  | { kind: 'progress'; card: ProjectWorktreeSetupCard }
+  | { kind: 'invalid'; error: string }
+  | { kind: 'ready'; setup: string; teardown: boolean; timeout: number };
+const wtSetupView = computed<WtSetupView | null>(() => {
+  const v = wtSetupValue.value;
+  if (!v) return null;
+  const c = v.config;
+  if (c.kind === 'ok' && c.setup) {
+    return { kind: 'ready', setup: c.setup, teardown: !!c.teardown, timeout: c.timeoutMinutes ?? WORKTREE_SETUP_DEFAULT_MINUTES };
+  }
+  if (v.card) return { kind: 'progress', card: v.card };
+  if (c.kind === 'invalid') return { kind: 'invalid', error: c.error };
+  return { kind: 'missing' };
+});
+const WT_LAUNCH_LABEL = { missing: 'configure', invalid: 'fix', ready: 'change' } as const;
+// The card's status in the words the session list uses (`agents.statusWord`).
+const STATUS_WORD: Record<SessionStatus, string> = {
+  backlog: 'backlog',
+  queued: 'queued',
+  thinking: 'thinking',
+  tool: 'tool',
+  waiting_input: 'waiting',
+  done: 'done',
+  in_review: 'review',
+  error: 'error',
+  stopped: 'stopped',
+  merged: 'merged',
+  conflict: 'conflict',
+};
+function prNumber(url: string): string {
+  const n = /\/pull\/(\d+)/.exec(url)?.[1];
+  return n ? `#${n}` : '';
+}
+
+// «Налаштувати» / «Виправити» / «Змінити»: one launch of the project's setup card (decision 2);
+// the api builds the prompt from what the base holds. The new session opens at once.
+const cuk = useCukChat();
+const wtLaunch = useAsyncAction(async () => {
+  const id = projectId.value;
+  if (!id) return;
+  const session = await store.configureProjectWorktreeSetup(id);
+  store.notify(t('settings.worktreeSetup.started'));
+  void loadWtSetup(id);
+  await cuk.openSession(session.id);
+});
+const wtOpenSession = useAsyncAction((id: string) => cuk.openSession(id));
+const wtOpenCard = useAsyncAction((taskId: string) => router.push({ name: 'board', query: { task: taskId } }));
+
 // Endonym labels come from core so the picker reads the same in every app locale. The list is
 // the frozen AGENT_LANGUAGES tuple; there is no '' row, so a pick always sets a real language.
 const LANGUAGE_OPTIONS = computed<readonly KSelectOption[]>(() =>
@@ -2751,6 +2897,37 @@ const badges = computed<Record<string, number | undefined>>(() => ({
   color: var(--k-accent);
   text-decoration: underline;
   text-underline-offset: 2px;
+}
+
+// «Підготовка worktree»: one framed row — the state on the left (a second muted line for the
+// preview hint or the teardown and limit), its action on the right.
+.set__wt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--k-sp-3);
+  padding: var(--k-sp-2) var(--k-sp-3);
+  border: var(--k-rule-thin) solid var(--k-line);
+  border-radius: var(--k-r);
+  font-size: var(--k-fs-sm);
+  line-height: 1.5;
+  color: var(--k-text);
+}
+
+.set__wt--invalid .set__wt-text > :first-child {
+  color: var(--k-danger);
+}
+
+.set__wt-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.set__wt-sub {
+  color: var(--k-muted);
 }
 
 .set__error {

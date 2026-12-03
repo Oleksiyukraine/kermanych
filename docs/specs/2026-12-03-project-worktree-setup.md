@@ -9,8 +9,10 @@
 - **Builds on:** `docs/specs/2026-12-02-worktree-setup.md` (the file, the run, the
   `worktree-config` skill, the session's «Налаштувати»).
 - **Origin:** the «Аналіз фічі проєкту» scheduled run of 2026-12-03 (finding `49233b99`).
-- **Mockups:** `docs/design/2026-12-03-project-worktree-setup/screens/`
-  (`settings-files-proposed@1280.png`, `session-worktree-row-proposed@1280.png`).
+- **Screens:** `docs/design/2026-12-03-project-worktree-setup/screens/`, taken from the
+  implementation in the preview (`settings-missing`, `settings-invalid`, `settings-ready`,
+  `session-worktree-row`, all `@1280.png`). They replaced the proposal mockups the interview
+  used.
 
 ## Goal
 
@@ -81,7 +83,7 @@ Settled with the operator in three waves of questions (2026-12-03).
    from launching it. *Rejected:* a hidden card like «Розклад» (a colleague would press the
    button again); no card like «Синергія» (no cross-machine guard and no board status).
 4. **The status lives in Settings → Проєкт → «Файли сесії»**, as a block «Підготовка worktree»
-   under the carry list (mockup `settings-files-proposed@1280.png`). The section's subtitle
+   under the carry list (`settings-missing@1280.png` and its siblings). The section's subtitle
    becomes «що копіюється й запускається в робочій теці». The block's states:
    1. **Не налаштовано:** no file on `origin/<base>`, or a file without `setup`. Text
       «Сесії стартують без встановлених залежностей», plus the `preview.json` hint
@@ -110,8 +112,8 @@ Settled with the operator in three waves of questions (2026-12-03).
    preview's `setup` without an agent (the command goes unchecked, and preview builds come
    with it); a separate unattended-agent button beside «Налаштувати» (two buttons with nearly
    the same action).
-7. **The `WORKTREE` row when the worktree has no `setup`** (mockup
-   `session-worktree-row-proposed@1280.png`):
+7. **The `WORKTREE` row when the worktree has no `setup`**
+   (`session-worktree-row@1280.png`):
    - The text stays «так · підготовка не налаштована». The main button «Налаштувати для
      проєкту» runs the decision 2 launch. The existing button, renamed «У цій сесії», keeps
      today's prompt for edits in the middle of a task.
@@ -142,13 +144,16 @@ Settled with the operator in three waves of questions (2026-12-03).
 
 ### Settled without a question
 
-- **Which branch the status reads.** `GET` fetches the project's default branch with the
-  existing bounded `fetchBranch` (one remote operation per repository, as launches do), then
-  reads `git show refs/remotes/origin/<base>:.kermanych/worktree.json` (and `preview.json`) and
-  validates it with `parseWorktreeConfig` / `parsePreviewConfig`. When the fetch fails or
-  there is no `origin`, it reads the last-known ref and says «за станом на останній fetch». With
-  no remote-tracking ref at all, it reads the local `<base>`. The block shows a `KSkeleton` while
-  loading (`useLoadPhase`).
+- **Which branch the status reads.** `GET` asks `WorktreeService.forkStart` for the ref a new
+  worktree would fork from. That is the existing bounded `fetchBranch` of the default branch,
+  then `origin/<base>`, or the local `<base>` when it already holds origin's. It reads
+  `git show <ref>:.kermanych/worktree.json` (and `preview.json`) and validates them with
+  `parseWorktreeConfig` / `parsePreviewConfig`. When the fetch fails, the ref is the
+  last-known one and the block says «за станом на останній fetch». Without an `origin`, it is
+  the local `<base>`. The block shows a `KSkeleton` while loading (`useLoadPhase`).
+  *Changed during implementation:* the first draft read `refs/remotes/origin/<base>` every time.
+  `forkStart` gives the same answer except when the local branch is ahead, and then it matches
+  what the next session actually gets.
 - **The section is read-only apart from the launch.** The block does not join the section's
   draft or its «Зберегти»: nothing it shows is saved in the cloud.
 - **When a setup card counts as open.** It is the newest card of the project with
@@ -190,16 +195,20 @@ Settled with the operator in three waves of questions (2026-12-03).
 ## Changes
 
 - **`packages/core`:**
-  - `worktree-setup.ts`: `ProjectWorktreeSetup` (the `GET` shape: `base`, `fetched`, `config`
-    status with its fields, `previewSetup?`, `card?: { taskId, status, branch?, sessionId?,
-    prUrl? }`), `WORKTREE_SETUP_CARD_KIND`, `SelfInstall`, and `detectSelfInstall(command,
-    { rootPath, worktreePath })`, a pure function;
-  - `Session.selfInstall?`.
-- **`packages/cloud`:** `findOpenWorktreeSetupCard(client, projectId)`, the newest card with
-  that `kind` and a status other than `merged` / `stopped`.
+  - `worktree-setup.ts`: `ProjectWorktreeSetup` (the `GET` shape: `base`, `ref`, `stale`,
+    `config` with its fields, `previewSetup?`, `card?: { taskId, status, branch?, sessionId?,
+    prUrl? }`, `cloud`), `WORKTREE_SETUP_CARD_KIND`, `SelfInstall`, and
+    `detectSelfInstall(command, { rootPath, worktreePath })`, a pure function;
+  - `Session.selfInstall?` and `Session.worktreeConfig?` (the setup card's session, stamped at
+    creation from `task.kind` so its opening prompt survives a relaunch).
+- **`packages/cloud`:** `findOpenTaskOfKind(client, projectId, kind)`, the newest card of that
+  `kind` with a status other than `merged` / `stopped`; the minion's candidate and claim queries
+  skip `kind = worktree-setup`.
 - **`apps/api`:**
-  - `worktree-config.ts`: `readWorktreeConfigAt(repo, ref)` and the preview's `setup` via
-    `git show`;
+  - `WorktreeService.showFile(repo, ref, path)` (`git show`); `worktree-config.ts`:
+    `projectWorktreeConfig`, `previewSetupOf`, `readProjectSetupFiles`;
+    `worktree/self-install.ts`: the eligibility rule, recording, and the native file's shell
+    commands;
   - `GET /api/projects/:id/worktree-setup` and `POST /api/projects/:id/worktree-setup/configure`.
     The `POST` creates the card, claims it and launches it through `launchTask`, and answers
     with the session. It is refused with a coded error when a card is open, the project is
@@ -207,7 +216,7 @@ Settled with the operator in three waves of questions (2026-12-03).
   - `openingPrompt`: the `worktree-setup` card's prompt (decision 2, «Settled»);
     `worktree-prompt.ts`: `projectWorktreeConfigPrompt`;
   - self-install recording in the managed event stream (tool entries with `tool: "bash"`) and
-    in `NativeSessionService`'s file read; the `self_install` column.
+    in `NativeSessionService`'s file read; the `self_install` and `worktree_config` columns.
 - **`apps/ui`:**
   - `SettingsPage.vue`, «Файли сесії»: the «Підготовка worktree» block with four states.
     `useLoadPhase` + `KSkeleton` for the read, `useAsyncAction` for the launch. «Відкрити

@@ -180,6 +180,7 @@ export {
   listTaskVersionsSince,
   listTasksByIds,
   getTask,
+  findOpenTaskOfKind,
   createTask,
   patchTask,
   patchQaItems,

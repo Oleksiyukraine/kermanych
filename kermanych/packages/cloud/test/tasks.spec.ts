@@ -5,6 +5,7 @@ import {
   claimTaskForLaunch,
   createTask,
   deleteTask,
+  findOpenTaskOfKind,
   forceStopTask,
   getTask,
   listMinionCandidates,
@@ -38,7 +39,7 @@ function fakeClient(...results: Result[]) {
       const builder: Record<string, unknown> = {
         then: (resolve: (v: Result) => unknown) => Promise.resolve(result).then(resolve),
       };
-      for (const op of ["select", "insert", "update", "delete", "eq", "in", "is", "or", "gt", "order", "limit", "single", "maybeSingle"]) {
+      for (const op of ["select", "insert", "update", "delete", "eq", "in", "is", "not", "or", "gt", "order", "limit", "single", "maybeSingle"]) {
         builder[op] = (...args: unknown[]) => {
           q.ops.push([op, ...args]);
           return builder;
@@ -564,14 +565,15 @@ describe("releaseLaunchClaim", () => {
 
 describe("minion candidates and claim", () => {
   // Every condition is part of the trust rule: only the caller's own backlog cards that allow
-  // auto-run, never a deep analysis, a «Маркетолог», a «Синергія» prototype, a Jira/Linear/Plane
-  // shadow card, or a colleague's assignment.
+  // auto-run, never a deep analysis, a «Маркетолог», the project's worktree setup card, a
+  // «Синергія» prototype, a Jira/Linear/Plane shadow card, or a colleague's assignment.
   const predicate = (ops: Op[]) => [
     ["eq", "status", "backlog"],
     ["eq", "auto_run", true],
     ["eq", "created_by", "u1"],
     ["eq", "deep_analysis", false],
     ["eq", "marketer", false],
+    ["or", "kind.is.null,kind.neq.worktree-setup"],
     ["is", "synergy_branch", null],
     ["is", "jira_key", null],
     ["is", "linear_key", null],
@@ -602,6 +604,22 @@ describe("minion candidates and claim", () => {
 
     const lost = fakeClient({ data: null, error: null });
     await expect(claimMinionTask(lost.client, "t1", "u1")).resolves.toBeUndefined();
+  });
+});
+
+describe("findOpenTaskOfKind", () => {
+  it("asks for the project's newest card of the kind that is neither merged nor stopped", async () => {
+    const { client, queries } = fakeClient({ data: { ...taskRow, kind: "worktree-setup", status: "in_review" }, error: null });
+    expect(await findOpenTaskOfKind(client, "p1", "worktree-setup")).toMatchObject({ id: "t1", kind: "worktree-setup", status: "in_review" });
+    expect(queries[0]!.ops).toEqual(
+      expect.arrayContaining([
+        ["eq", "project_id", "p1"],
+        ["eq", "kind", "worktree-setup"],
+        ["not", "status", "in", "(merged,stopped)"],
+        ["order", "created_at", { ascending: false }],
+        ["limit", 1],
+      ]),
+    );
   });
 });
 

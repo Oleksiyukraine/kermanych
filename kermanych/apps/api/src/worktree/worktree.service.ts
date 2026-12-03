@@ -723,6 +723,14 @@ export class WorktreeService {
     return r.ok ? r.out.trim() : "";
   }
 
+  // A file as `ref` holds it, without a checkout; undefined when the tree has no such file (or
+  // the ref does not resolve). The project's worktree setup is read from the base this way
+  // (docs/specs/2026-12-03-project-worktree-setup.md). Stdout only: it is content.
+  async showFile(repoDir: string, ref: string, path: string): Promise<string | undefined> {
+    const r = await gitStdout(repoDir, ["show", `${ref}:${path}`]);
+    return r.ok ? r.out : undefined;
+  }
+
   // The `origin` remote's URL, or "" without one. Stdout only: a stderr warning must not be
   // parsed as part of the URL the merged-PR check reads the GitHub owner and repo from.
   async originUrl(repoDir: string): Promise<string> {

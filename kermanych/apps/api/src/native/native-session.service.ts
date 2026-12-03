@@ -20,6 +20,7 @@ import { CodedError } from "../management/coded-error";
 import { claudeHistoryToOmp } from "../runtime/claude-history";
 import { messagesToTranscript, type OmpMessage, type Rehydrated } from "../supervisor/messages-to-transcript";
 import { firstPrUrl } from "../supervisor/pr-url";
+import { recordSelfInstall, selfInstallEligible, shellCommandsIn } from "../worktree/self-install";
 import { claudeMcpConfigPath, claudeSettingsPath, codexConfigArgs, codexHookPath, NATIVE_TOKEN_ENV, NATIVE_URL_ENV, ompExtensionPath } from "./native-hooks";
 import { BrowserMcpService } from "../browser/browser-mcp.service";
 import { MCP_TOKEN_ENV, MCP_URL_ENV, ompMcpBridgePath } from "../runtime/omp-mcp-bridge";
@@ -860,6 +861,9 @@ export class NativeSessionService implements OnModuleInit, OnModuleDestroy {
       }
     }
     const messages = await this.history(session).catch(() => [] as OmpMessage[]);
+    // docs/specs/2026-12-03-project-worktree-setup.md, decision 9: the harness file's shell commands
+    // are checked for a self-made install like the managed stream's; the `changed` below carries it.
+    if (selfInstallEligible(session)) recordSelfInstall(this.registry, session, shellCommandsIn(messages));
     const transcript = messagesToTranscript(messages);
     const prUrl = run?.prRequested && !session.prOpened ? this.prUrlIn(messages.slice(run.prFrom ?? 0)) : undefined;
     if (run && prUrl) {

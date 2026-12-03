@@ -13,7 +13,7 @@ import type { QaChecklist } from "./task-actions";
 import type { ScheduledTask, ScheduleRun, ScheduleSlip } from "./schedules";
 import type { PrLoopState } from "./pr-loop";
 import type { RemoteState } from "./remote";
-import type { WorktreeSetupRun } from "./worktree-setup";
+import type { SelfInstall, WorktreeSetupRun } from "./worktree-setup";
 import type { TestRun } from "./testing";
 
 // `in_review` is the PR hand-off state: the operator asked for a pull request, the agent
@@ -103,6 +103,11 @@ export type Session = {
   // opening turn is the marketer's instruction with the `product-analytics` and `analytics-setup`
   // skills. Stamped from the card when the session is created and never changed.
   marketer?: boolean;
+  // Launched from the project's «Налаштувати підготовку worktree» card
+  // (docs/specs/2026-12-03-project-worktree-setup.md, decision 2): the opening turn asks for
+  // `.kermanych/worktree.json` alone, with the `worktree-config` skill. Stamped from the card when
+  // the session is created and never changed.
+  worktreeConfig?: boolean;
   // Run by «Посіпака» (docs/specs/2026-10-23-minion-auto-run.md): the minion took the card and
   // runs it with nobody watching — no ask tool, a `report_outcome` verdict, a PR at the end.
   // Stamped when the session is created, or set later when the operator hands the session to
@@ -153,6 +158,10 @@ export type Session = {
   // (docs/specs/2026-12-02-worktree-setup.md). Persisted; absent while none has run — a session
   // without a worktree, a project whose file has no `setup`, a row from before the feature.
   worktreeSetup?: WorktreeSetupRun;
+  // The first time the agent installed dependencies itself, or borrowed `node_modules` from the
+  // main checkout, in a worktree that ran no setup (docs/specs/2026-12-03-project-worktree-setup.md,
+  // decisions 7–9). Written once; absent otherwise and on rows from before the feature.
+  selfInstall?: SelfInstall;
   // "task" is no longer produced: a task is a cloud card and `from-task` is the only way an
   // agent is born. Rows with this kind are pre-cutover backlog leftovers whose project is
   // not in the cloud, so lib/publish-backlog.ts could not move them; AgentsPage lists them
