@@ -15,12 +15,16 @@ import type { PrLoopState } from "./pr-loop";
 import type { RemoteState } from "./remote";
 import type { WorktreeSetupRun } from "./worktree-setup";
 import type { TestRun } from "./testing";
+import type { LimitPause } from "./usage-limit";
 
 // `in_review` is the PR hand-off state: the operator asked for a pull request, the agent
 // pushed it, and the work now waits on a HUMAN reviewer. It is settled (nothing moves on
 // its own) but not closed — `merged` is still ahead of it.
+// `paused_limit` («Пауза на ліміті», docs/specs/2026-12-03-usage-limit-pause.md): the plan's
+// usage limit cut the turn. Settled — no turn runs, no agent slot is held — but not finished:
+// `Session.limitPause` says when Kermanych continues it.
 export type SessionStatus =
-  | "backlog" | "queued" | "thinking" | "tool" | "waiting_input" | "done" | "in_review" | "error" | "stopped" | "merged" | "conflict";
+  | "backlog" | "queued" | "thinking" | "tool" | "waiting_input" | "done" | "in_review" | "error" | "stopped" | "merged" | "conflict" | "paused_limit";
 
 export type TodoTask = { id: string; content: string; status: "pending" | "in_progress" | "completed" | string };
 export type TodoPhase = { id: string; name: string; tasks: TodoTask[] };
@@ -153,6 +157,12 @@ export type Session = {
   // (docs/specs/2026-12-02-worktree-setup.md). Persisted; absent while none has run — a session
   // without a worktree, a project whose file has no `setup`, a row from before the feature.
   worktreeSetup?: WorktreeSetupRun;
+  // «Пауза на ліміті» (docs/specs/2026-12-03-usage-limit-pause.md): set while the status is
+  // `paused_limit` — when the limit resets and whether Kermanych continues the session itself.
+  // Persisted. `limitResumes`: the automatic continues it got in a row since a human last wrote
+  // to it (LIMIT_AUTO_RESUME_MAX caps them); absent means none.
+  limitPause?: LimitPause;
+  limitResumes?: number;
   // "task" is no longer produced: a task is a cloud card and `from-task` is the only way an
   // agent is born. Rows with this kind are pre-cutover backlog leftovers whose project is
   // not in the cloud, so lib/publish-backlog.ts could not move them; AgentsPage lists them
@@ -322,6 +332,9 @@ export type RpcEvent =
       type: "message_end";
       message?: {
         role?: string; model?: string; provider?: string; duration?: number; ttft?: number; stopReason?: string;
+        // A turn omp could not finish (`stopReason: "error"`): the provider's error, its HTTP
+        // status, and — on an attempt omp retried itself — how that retry went.
+        errorMessage?: string; errorStatus?: number; timestamp?: number; retryRecovery?: { status?: string };
         toolCallId?: string; toolName?: string; content?: unknown[];
         usage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number; cost?: { total?: number } };
       };
@@ -500,3 +513,9 @@ export type NativeSettings = { claudeFullScreen: boolean };
 // managed session gets `ask_decisions`, and the prompts ask in waves of independent questions.
 // Off: no tool, and every agent asks one question per message, as before the questionnaire.
 export type QuestionnaireSettings = { enabled: boolean };
+
+// «Пауза на ліміті» on this machine (machine-local, never synced;
+// docs/specs/2026-12-03-usage-limit-pause.md). `autoResume` (the default): a session the plan's
+// usage limit stopped is continued by Kermanych once the limit resets. Off: it still pauses, and
+// waits for the operator.
+export type LimitPauseSettings = { autoResume: boolean };

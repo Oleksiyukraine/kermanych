@@ -1,0 +1,26 @@
+-- «Пауза на ліміті» becomes a task status.
+--
+-- docs/specs/2026-12-03-usage-limit-pause.md. When the plan's usage limit cuts an agent's turn, the
+-- session no longer settles at `done` — the work is not finished, the provider stopped it — but at
+-- `paused_limit`, and Kermanych continues it once the limit resets. The card mirrors the session
+-- (packages/cloud/src/status.ts passes the status through), so the enum needs the label; the board
+-- shows it in the «В роботі» lane.
+--
+-- Where it sits in the lifecycle:
+--
+--   backlog → queued → thinking/tool → waiting_input ─┬─→ done …
+--                                     paused_limit ←──┘   (and back to thinking when it continues)
+--
+-- so the label is added AFTER 'waiting_input'. Enum position is sort order, never identity.
+--
+-- `tasks_guard()` is deliberately NOT touched: its `active_statuses` are the statuses in which an
+-- omp process is mid-work. Nothing runs during a pause, so a paused card stays reassignable and
+-- deletable, like `in_review` (20260904120000). The machine that paused it refuses to launch the
+-- card a second time itself (SupervisorService.createSessionFromTask reads `paused_limit` as
+-- still being worked on).
+--
+-- Postgres ≥ 12 permits ADD VALUE inside a transaction block as long as the new label is not USED
+-- in the same transaction; nothing below uses it, and no existing row changes. Apply it before
+-- shipping a build that writes the status: until then that push is refused, CloudSyncService
+-- retries it with backoff, and the card shows the last status that landed.
+alter type task_status add value if not exists 'paused_limit' after 'waiting_input';

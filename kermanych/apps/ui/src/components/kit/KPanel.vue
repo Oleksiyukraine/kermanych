@@ -262,7 +262,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import KDecisionForm from './KDecisionForm.vue';
-import { isQuestionnaire, type Session, type RpcExtensionUIResponse, type ImageInput, type ModelOption, type ThinkingLevel } from '@kermanych/core';
+import { isQuestionnaire, limitClock, type Session, type RpcExtensionUIResponse, type ImageInput, type ModelOption, type ThinkingLevel } from '@kermanych/core';
 import KStatusDot from './KStatusDot.vue';
 import KTag from './KTag.vue';
 import KBtn from './KBtn.vue';
@@ -662,6 +662,8 @@ const statusLabel = computed(() => {
       return t('kit.panel.status.merged');
     case 'conflict':
       return t('kit.panel.status.conflict');
+    case 'paused_limit':
+      return t('kit.panel.status.pausedLimit');
     default:
       return props.session.status;
   }
@@ -678,6 +680,10 @@ const liveActivity = computed(() => {
       return t('kit.panel.live.thinking');
     case 'tool':
       return props.session.currentTool ? t('kit.panel.live.runningTool', { tool: props.session.currentTool }) : t('kit.panel.live.running');
+    case 'paused_limit': {
+      const p = props.session.limitPause;
+      return p && !p.hold ? t('kit.panel.live.pausedLimit', { time: limitClock(new Date(p.resumeAt)) }) : t('kit.panel.live.pausedLimitHeld');
+    }
     default:
       return '';
   }

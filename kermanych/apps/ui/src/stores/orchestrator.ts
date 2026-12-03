@@ -665,6 +665,19 @@ export const useOrchestrator = defineStore('orchestrator', () => {
     sessions.value = [...sessions.value.filter((x) => x.id !== s.id), s];
   }
 
+  // A session paused on the plan's usage limit (docs/specs/2026-12-03-usage-limit-pause.md,
+  // decision 6): «Продовжити зараз» and «Скасувати автопродовження». Each returns the row, which
+  // also arrives as `session_update`.
+  async function resumeAfterLimit(id: string) {
+    const s = await api.resumeAfterLimit(id);
+    sessions.value = [...sessions.value.filter((x) => x.id !== s.id), s];
+  }
+
+  async function cancelLimitResume(id: string) {
+    const s = await api.cancelLimitResume(id);
+    sessions.value = [...sessions.value.filter((x) => x.id !== s.id), s];
+  }
+
   // The answer of a start/stop comes first; the state change it causes arrives as
   // `preview_update`. Each resolves once the store shows that change (or after the pending
   // cap), so the ▶ / ◼ keeps spinning until the row can show the result.
@@ -925,6 +938,8 @@ export const useOrchestrator = defineStore('orchestrator', () => {
     subagents,
     resumeSession,
     runSessionNow,
+    resumeAfterLimit,
+    cancelLimitResume,
     previews,
     synergyStepsRev,
     startPreview,

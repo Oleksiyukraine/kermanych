@@ -26,6 +26,7 @@ import { claimTaskForLaunch, createTask, deleteTask } from "@kermanych/cloud";
 import {
   dueOccurrence,
   formatZonedWall,
+  limitStopOf,
   MINION_TIME_CAP_MS,
   nextOccurrences,
   SCHEDULE_TICK_MS,
@@ -39,12 +40,13 @@ import {
   type ScheduleRunReaction,
   type ScheduleRunReason,
   type ScheduleRunStatus,
+  type RpcEvent,
   type ScheduleSlip,
   type ScheduleSpec,
   type ScheduleTrayState,
 } from "@kermanych/core";
 import { RegistryService, type ScheduleRow } from "../registry/registry.service";
-import { SupervisorService, type ScheduleRunEnd } from "../supervisor/supervisor.service";
+import { SupervisorService, type ScheduleRunEnd, type ScheduleRunPause } from "../supervisor/supervisor.service";
 import { AuthService } from "../auth/auth.service";
 import { SkillsService, type AiScopeSet } from "../skills/skills.service";
 import { MachineResourcesService } from "../machine/machine-resources.service";
@@ -119,6 +121,8 @@ function reasonText(reason: ScheduleRunReason, detail?: string): string {
       return `Запуск завершився з помилкою${detail ? `: ${detail}` : ""}`;
     case "timeout":
       return "Не виконано: вичерпано час на запуск";
+    case "usage_limit":
+      return "Пропущено: вичерпано ліміт плану";
   }
 }
 
@@ -150,6 +154,7 @@ export class ScheduleService implements OnModuleInit, OnModuleDestroy {
       ...(resources ? { resources } : {}),
     });
     this.supervisor.scheduleRunEnd$.subscribe((e) => void this.onProjectRunEnd(e));
+    this.supervisor.scheduleRunPause$.subscribe((e) => void this.onProjectRunPaused(e));
   }
 
   onModuleInit(): void {
@@ -519,6 +524,23 @@ export class ScheduleService implements OnModuleInit, OnModuleDestroy {
     if (!e.byOperator) await this.supervisor.retireScheduledRun(e.sessionId).catch((err: unknown) => console.warn(`[schedules] retiring ${e.sessionId}: ${(err as Error).message}`));
   }
 
+  // The plan's usage limit paused a project run (docs/specs/2026-12-03-usage-limit-pause.md,
+  // decision 9). It goes on when Kermanych continues it before the task's next occurrence;
+  // otherwise — or when nothing will continue it — it is skipped as `usage_limit` and retired, so
+  // the next occurrence runs fresh instead of being skipped as an overlap.
+  private async onProjectRunPaused(e: ScheduleRunPause): Promise<void> {
+    if (this.destroyed) return;
+    const t = this.registry.getSchedule(e.scheduleId);
+    const run = this.registry.listRunningScheduleRuns().find((r) => r.sessionId === e.sessionId);
+    if (!t || !run) return;
+    const next = nextOccurrences(t.schedule, t.timeZone, new Date(), 1)[0];
+    if (e.auto && (!next || next.getTime() > Date.parse(e.resumeAt))) return;
+    const projectId = this.registry.listSessions().find((s) => s.id === e.sessionId)?.projectId ?? t.projectId;
+    if (this.finish(run, { status: "skipped", reason: "usage_limit", sessionId: e.sessionId }))
+      this.slip(t, { ...run, status: "skipped", reason: "usage_limit" }, { text: reasonText("usage_limit"), late: run.trigger === "catch-up", sessionId: e.sessionId, ...(projectId ? { projectId } : {}) });
+    await this.supervisor.retireScheduledRun(e.sessionId).catch((err: unknown) => console.warn(`[schedules] retiring ${e.sessionId}: ${(err as Error).message}`));
+  }
+
   // ── A run without a project (decision 9) ───────────────────────────────────────────────────
 
   // One child in the task's own folder with read-only file tools, web search and page reading,
@@ -544,6 +566,13 @@ export class ScheduleService implements OnModuleInit, OnModuleDestroy {
       }));
       const memoryBlock = runMemoryBlock(t, this.registry.listScheduleRuns(t.id), []);
       const { events, notices } = await this.pool.drive(key, live, scheduledRunPrompt({ name: t.name, prompt: t.prompt, skillsBlock: block, memoryBlock, project: false }), []);
+      // A turn the plan's usage limit cut has no answer, and the one-shot queue cannot hold it for
+      // hours until the reset (docs/specs/2026-12-03-usage-limit-pause.md, decision 9).
+      const last = events.findLast((e): e is Extract<RpcEvent, { type: "message_end" }> => e.type === "message_end" && (e as Extract<RpcEvent, { type: "message_end" }>).message?.role === "assistant");
+      if (limitStopOf(last?.message)) {
+        if (this.finish(run, { status: "skipped", reason: "usage_limit" })) this.slip(t, { ...run, status: "skipped", reason: "usage_limit" }, { text: reasonText("usage_limit"), late });
+        return;
+      }
       const { answer, notes } = splitRunNotes(readTurn(events, notices, startedAt).raw);
       const body = answer.trim();
       const summary = firstLine(body);

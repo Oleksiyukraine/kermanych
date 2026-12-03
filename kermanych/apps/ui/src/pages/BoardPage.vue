@@ -603,9 +603,13 @@ function goToAgents(): void {
   void router.push({ name: 'agents' });
 }
 
-// Eleven task statuses, five columns: `thinking` and `tool` are one human state («агент
-// працює»), and the five end states are all «не рухається». Eleven lanes would be eleven
+// Twelve task statuses, five columns: `thinking` and `tool` are one human state («агент
+// працює»), and the five end states are all «не рухається». Twelve lanes would be twelve
 // mostly-empty columns.
+//
+// `paused_limit` (the plan's usage limit stopped the turn, Kermanych continues it itself after the
+// reset — docs/specs/2026-12-03-usage-limit-pause.md, decision 12) sits with the running work: it
+// is not finished and owes nobody anything.
 //
 // `queued` has no lane: it is the local session's transient start status (INITIAL_STATUS)
 // that is never mirrored to the cloud before it flips to `thinking` — the first status
@@ -617,7 +621,7 @@ function goToAgents(): void {
 type Column = { key: string; labelKey: string; statuses: TaskStatus[] };
 const COLUMNS: Column[] = [
   { key: 'backlog', labelKey: 'board.column.backlog', statuses: ['backlog'] },
-  { key: 'running', labelKey: 'board.column.running', statuses: ['thinking', 'tool'] },
+  { key: 'running', labelKey: 'board.column.running', statuses: ['thinking', 'tool', 'paused_limit'] },
   { key: 'waiting', labelKey: 'board.column.waiting', statuses: ['waiting_input'] },
   { key: 'review', labelKey: 'board.column.review', statuses: ['in_review'] },
   { key: 'closed', labelKey: 'board.column.closed', statuses: ['done', 'merged', 'stopped', 'error', 'conflict'] },

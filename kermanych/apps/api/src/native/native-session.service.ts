@@ -572,7 +572,8 @@ export class NativeSessionService implements OnModuleInit, OnModuleDestroy {
     const harness: NativeHarness = session.runtime ?? "omp";
     switch (harness) {
       case "claude-code": {
-        const settings = await claudeSettingsPath();
+        // The same «Пауза на ліміті» switch as a managed session's (docs/specs/2026-12-03-usage-limit-pause.md, decision 14).
+        const settings = await claudeSettingsPath(this.registry.getLimitPauseSettings().autoResume);
         const mcpArgs = mcp ? ["--mcp-config", await claudeMcpConfigPath(session.id, mcp)] : [];
         if (resume && session.ompSessionId)
           return { file: "claude", args: ["--resume", session.ompSessionId, "--settings", settings, ...mcpArgs, ...tail] };

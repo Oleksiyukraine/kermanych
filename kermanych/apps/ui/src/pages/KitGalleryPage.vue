@@ -898,6 +898,16 @@ const statusLineSamples: { label: string; session: Session; loop?: PrLoopState; 
   { label: 'tool', session: lineSession({ status: 'tool', currentTool: 'bash: pnpm test', lastEventAt: galleryNow - 40_000 }) },
   { label: 'tool · stall', session: lineSession({ status: 'tool', currentTool: 'bash: pnpm e2e', lastEventAt: galleryNow - 4 * 60_000 }) },
   { label: 'waiting_input', session: lineSession({ status: 'waiting_input', lastActivityAt: minutesAgo(5) }) },
+  // «Пауза на ліміті» (docs/specs/2026-12-03-usage-limit-pause.md): with its timer, both actions;
+  // held (three automatic continues in a row ran out), «Продовжити зараз» only.
+  {
+    label: 'paused_limit',
+    session: lineSession({ id: 'line-paused', status: 'paused_limit', limitPause: { resumeAt: new Date(galleryNow + 95 * 60_000).toISOString(), pausedAt: minutesAgo(2) } }),
+  },
+  {
+    label: 'paused_limit · cap',
+    session: lineSession({ id: 'line-paused-cap', status: 'paused_limit', limitPause: { resumeAt: new Date(galleryNow + 40 * 60_000).toISOString(), pausedAt: minutesAgo(1), hold: 'cap' }, limitResumes: 3 }),
+  },
   { label: 'error', session: lineSession({ status: 'error', error: 'omp exited with code 1' }) },
   { label: 'error · sign-in', session: lineSession({ status: 'error', errorCode: 'omp_not_authenticated' }) },
   { label: 'conflict', session: lineSession({ status: 'conflict' }) },
@@ -978,6 +988,7 @@ const statusSamples: { status: SessionStatus; name: string }[] = [
   { status: 'thinking', name: t('kit.gallery.status.working') },
   { status: 'waiting_input', name: t('kit.gallery.status.waiting') },
   { status: 'done', name: t('kit.gallery.status.done') },
+  { status: 'paused_limit', name: t('kit.gallery.status.paused') },
   { status: 'queued', name: t('kit.gallery.status.cold') },
 ];
 

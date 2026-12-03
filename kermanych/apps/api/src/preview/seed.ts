@@ -33,6 +33,8 @@ type Demo = {
   // them: no worktree, no branch of their own, and a name carrying the parent's. Seeded so
   // the board's one-level tree — the fork cards and their elbow — has something to draw.
   forks?: Fork[];
+  // «Пауза на ліміті»: the pause of a `paused_limit` row, the reset this many minutes from now.
+  limitPauseInMin?: number;
 };
 
 type Fork = {
@@ -66,6 +68,8 @@ export function seedDemo(registry: RegistryService): void {
       ...(d.synergy ? { synergy: d.synergy } : {}),
     });
     if (d.archived) registry.updateSession(s.id, { archived: true });
+    if (d.limitPauseInMin !== undefined)
+      registry.setLimitPause(s.id, { resumeAt: new Date(Date.now() + d.limitPauseInMin * 60_000).toISOString(), pausedAt: new Date().toISOString() });
     if (d.usage) registry.addUsage(s.id, d.usage);
     // A session that was counted a turn is one omp/claude actually ran, so it would carry a
     // provider-side session id (persisted from the first turn's get_state). Seed one for those
@@ -101,6 +105,7 @@ export function seedDemo(registry: RegistryService): void {
     { name: "Темна тема", branch: "feature/dark-theme", status: "done", model: "sonnet-4.5", usage: { input: 3_200, output: 1_900, cacheRead: 96_000, cacheWrite: 8_400, cost: 0.28 }, forks: [{ kind: "discussion", status: "thinking", model: "haiku", usage: { input: 410, output: 180, cacheRead: 6_200, cacheWrite: 0, cost: 0.004 } }, { kind: "review", status: "done", model: "opus-5", usage: { input: 7_400, output: 2_900, cacheRead: 132_000, cacheWrite: 9_600, cost: 0.88 } }] },
     { name: "Пагінація списку", branch: "feature/pagination", status: "in_review", model: "sonnet-4.5", usage: { input: 4_700, output: 2_200, cacheRead: 118_000, cacheWrite: 6_900, cost: 0.34 } },
     { name: "Аналітика онбордингу", branch: "feature/onboarding-analytics", status: "waiting_input", model: "opus-5", marketer: true, usage: { input: 5_200, output: 2_300, cacheRead: 140_000, cacheWrite: 9_000, cost: 0.52 } },
+    { name: "Звіт по продажах", branch: "feature/sales-report", status: "paused_limit", limitPauseInMin: 47, model: "opus-5", usage: { input: 8_300, output: 3_900, cacheRead: 410_000, cacheWrite: 22_000, cost: 1.12 } },
     { name: "Кеш API", branch: "feature/api-cache", status: "error", model: "haiku", usage: { input: 740, output: 210, cacheRead: 12_000, cacheWrite: 0, cost: 0.003 } },
     { name: "Хотфікс продакшена", branch: "fix/prod-hotfix", status: "stopped", worktree: false, baseBranch: "main", model: "sonnet-4.5", usage: { input: 1_100, output: 520, cacheRead: 34_000, cacheWrite: 2_100, cost: 0.11 } },
     { name: "Міграція БД", branch: "feature/db-migration", status: "conflict", model: "opus-5", usage: { input: 12_600, output: 5_800, cacheRead: 720_000, cacheWrite: 41_000, cost: 2.07 } },

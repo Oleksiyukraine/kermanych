@@ -6,14 +6,14 @@
 import { computed } from 'vue';
 import type { SessionStatus } from '@kermanych/core';
 
-// 7x7 status square. Colour carries only "running" and "waiting"; terminal and
+// 7x7 status square. Colour carries only "running", "waiting" and "paused"; terminal and
 // cold states stay grey (design-system section 03).
 //
 // No tooltip on purpose: the dot is decoration that always sits beside the
 // spelled-out status (board status cell, panel header, gallery row), so a bubble
 // would only repeat the neighbouring word — in raw enum form at that.
 const props = defineProps<{ status: SessionStatus }>();
-type Kind = 'running' | 'waiting' | 'done' | 'error' | 'cold';
+type Kind = 'running' | 'waiting' | 'paused' | 'done' | 'error' | 'cold';
 
 const kind = computed<Kind>(() => {
   switch (props.status) {
@@ -26,6 +26,10 @@ const kind = computed<Kind>(() => {
     case 'in_review':
     case 'conflict':
       return 'waiting';
+    // Stopped by the plan's usage limit: unfinished, but Kermanych continues it itself, so it
+    // owes the operator nothing — warning, half-filled, unlike `waiting`'s empty frame.
+    case 'paused_limit':
+      return 'paused';
     case 'done':
     case 'merged':
       return 'done';
@@ -60,6 +64,12 @@ const kind = computed<Kind>(() => {
 // waiting — empty square framed in warning.
 .k-dot--waiting {
   background: transparent;
+  border-color: var(--k-warning);
+}
+
+// paused — warning frame, lower half filled: part-way, picks up on its own.
+.k-dot--paused {
+  background: linear-gradient(to top, var(--k-warning) 50%, transparent 50%);
   border-color: var(--k-warning);
 }
 

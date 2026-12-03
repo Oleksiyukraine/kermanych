@@ -463,6 +463,7 @@ export const en: MessageSchema = {
       merged: 'finished',
       conflict: 'conflict',
       backlog: 'backlog',
+      pausedLimit: 'paused on limit',
     },
     sessionStatus: {
       waiting_input: 'response needed',
@@ -2275,6 +2276,12 @@ export const en: MessageSchema = {
       enabled: 'Ask independent questions together in one form',
       note: 'On, a «Керманич» agent puts the questions you have to decide into one form with its recommendations preselected, and «Глибокий аналіз» interviews you in waves. Off, agents ask one question per message in the chat and you answer in the composer, as before the form; a «Глибокий аналіз» in a native session follows it too. This machine only. Applies when a session next starts or resumes.',
     },
+    // docs/specs/2026-12-03-usage-limit-pause.md, decision 7.
+    limitPause: {
+      label: '«Пауза на ліміті»',
+      enabled: 'Continue agents’ work as soon as the plan’s limit resets',
+      note: 'A session stopped by the plan’s usage limit pauses and frees its slot. Once the limit resets, Kermanych tells it to continue itself — in the order the sessions stopped, within the slots — at most 3 times in a row without you. Off, the session pauses and waits for you. This machine only. Native Claude Code sessions get the same switch when they next start.',
+    },
     // docs/specs/2026-11-06-skill-improvement-reflection.md, decision 3: the level of the
     // improve_skill tool and of the reflection step in Kermanych's turns.
     skillImprovement: {
@@ -3544,6 +3551,11 @@ export const en: MessageSchema = {
       conflict: 'conflict with {base}',
       conflictPlain: 'conflict with the base branch',
       turnDone: 'replied · your turn',
+      pausedLimit: 'paused on limit · continues at {time}',
+      pausedLimitPlain: 'paused on limit',
+      pausedLimitSetting: 'paused on limit · resets at {time} · auto-continue is off — write to the agent',
+      pausedLimitCap: 'paused on limit · resets at {time} · {max} auto-continues in a row — over to you',
+      pausedLimitCancelled: 'paused on limit · auto-continue cancelled — write to the agent',
       noData: 'no data',
       notPolled: 'the loop has not checked this PR yet',
       ciFailed: '{n} of {total} failed',
@@ -3569,6 +3581,8 @@ export const en: MessageSchema = {
       resolve: 'Fix',
       continue: 'Continue',
       setupRerun: 'Run again',
+      limitResume: 'Continue now',
+      limitCancel: 'Cancel auto-continue',
     },
     // «Setup»'s panel (components/kit/KWorktreeSetupPanel.vue).
     setup: {
@@ -3782,12 +3796,15 @@ export const en: MessageSchema = {
         stopped: 'stopped',
         merged: 'finished',
         conflict: 'conflict',
+        pausedLimit: 'paused on limit',
       },
       live: {
         launching: 'Launching…',
         thinking: 'Thinking…',
         runningTool: 'Running: {tool}…',
         running: 'Running…',
+        pausedLimit: 'Paused on limit · continuing at {time}',
+        pausedLimitHeld: 'Paused on limit · waiting for you',
       },
       unit: {
         min: '{n} min',
@@ -4191,6 +4208,7 @@ export const en: MessageSchema = {
         working: 'working',
         waiting: 'waiting',
         done: 'done',
+        paused: 'paused on limit',
         cold: 'cold',
       },
       request: {
@@ -4757,6 +4775,15 @@ export const en: MessageSchema = {
   },
   notices: {
     slot_wait: 'sent, waiting for a slot · {running} of {limit} running',
+    usage_limit_paused: 'the plan’s usage limit stopped the turn · Kermanych continues at {time}',
+    usage_limit_paused_cap:
+      'the plan’s usage limit stopped the turn · resets at {time} · that is {max} automatic continues in a row already, so continuing is up to you: write to the agent or press «Continue now»',
+    usage_limit_paused_off: 'the plan’s usage limit stopped the turn · resets at {time} · automatic continue is off in Settings — write to the agent to continue',
+    usage_limit_reached: 'the plan’s usage limit stopped the turn · resets at {time}',
+    usage_limit_reached_untimed: 'the plan’s usage limit stopped the turn',
+    usage_limit_resumed: 'the limit reset — Kermanych continued the work ({n} of {max} automatic continues)',
+    usage_limit_resumed_now: 'usage limit: continued on your command',
+    usage_limit_cancelled: 'automatic continue cancelled — write to the agent when you want to continue',
     worktree_setup_wait: 'sent, waiting for the worktree setup to finish',
     worktree_setup_failed: 'Worktree setup failed: {reason}\n{tail}',
     slot_wait_background: 'sent, waiting for a slot · {running} of {limit} running, {background} of them background schedule runs · «Run now» starts it without waiting',
@@ -5106,6 +5133,7 @@ export const en: MessageSchema = {
         launch_failed: 'Did not run: the agent could not be launched.',
         run_failed: 'The run ended with an error.',
         timeout: 'The run went over its time limit and was stopped.',
+        usage_limit: 'Skipped: the plan’s usage limit ran out.',
       },
       detail: {
         gone: 'This task is no longer in the schedule.',
