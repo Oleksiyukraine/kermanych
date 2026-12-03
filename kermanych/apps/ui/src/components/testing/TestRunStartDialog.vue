@@ -1,0 +1,230 @@
+<template>
+  <!-- «▶ Запустити»: what the run tests — a fresh testing copy of a branch, or an open agent
+       session of the project (decision 1). -->
+  <KModal v-model="open" :title="t('testing.start.title', { title: scenario.title })" width="560px" :persistent="starting">
+    <div class="trs">
+      <KToggle v-model="modeLabel" :options="[branchLabel, sessionLabel]" :disabled="starting" />
+      <template v-if="mode === 'branch'">
+        <KSelect
+          v-model="branch"
+          :label="t('testing.start.branch')"
+          :options="branchOptions"
+          :loading="branchesPhase !== 'ready' && !branchesError"
+          searchable
+        />
+        <p v-if="branchesError" class="trs__error mono">{{ t('testing.start.branchesFailed', { error: branchesError }) }}</p>
+        <p class="trs__hint mono">{{ t('testing.start.branchHint', { branch: branch || '…' }) }}</p>
+        <div v-if="copy" class="trs__copy mono">
+          <span>{{ t('testing.start.copy', { when: renderTime(t, relativeTime(copy.lastUsedAt, now)) }) }}</span>
+          <KBtn
+            variant="ghost"
+            class="trs__clean"
+            :loading="cleaning"
+            :disabled="copy.busy || starting"
+            :title="copy.busy ? t('testing.start.copyBusy') : t('testing.start.cleanTip')"
+            @click="clean(copy)"
+          >{{ t('testing.start.clean') }}</KBtn>
+        </div>
+      </template>
+      <template v-else>
+        <KSelect
+          v-if="sessionOptions.length"
+          v-model="sessionId"
+          :label="t('testing.start.session')"
+          :options="sessionOptions"
+        />
+        <p v-else class="trs__hint mono">{{ t('testing.start.noSessions') }}</p>
+        <p class="trs__hint mono">{{ t('testing.start.sessionHint') }}</p>
+      </template>
+      <p class="trs__hint mono">{{ t('testing.start.settingsHint') }}</p>
+      <p v-if="refusalText" class="trs__error mono" role="alert">{{ refusalText }}</p>
+      <p v-if="error" class="trs__error" role="alert">{{ error }}</p>
+    </div>
+    <template #controls>
+      <KBtn variant="ghost" :disabled="starting" @click="open = false">{{ t('testing.start.cancel') }}</KBtn>
+      <KBtn variant="primary" :loading="starting" :disabled="!canStart" @click="start">{{ t('testing.start.submit') }}</KBtn>
+    </template>
+  </KModal>
+</template>
+
+<script setup lang="ts">
+// The start form of a «Тестування» run (docs/specs/2026-12-02-testing-scenarios.md, decisions 1,
+// 7, 12, 16). The branch list and the project's testing copies are read on every open; a session
+// is picked from this machine's open agent sessions of the project. The api's refusal shows in
+// the form, which stays open; a started run is handed to the page, which opens it.
+import { computed, ref, watch } from 'vue';
+import { useI18n } from 'vue-i18n';
+import { testRunRefusal, type Platform, type TestRun, type TestScenario } from '@kermanych/core';
+import { useOrchestrator } from 'stores/orchestrator';
+import { useTesting } from 'stores/testing';
+import { useSessionBrowser } from 'stores/browser';
+import { api, TestRunRefusedError, type TestingCopy } from '../../lib/api';
+import { relativeTime, renderTime } from '../../lib/time';
+import { errorText, useAsyncAction } from '../../composables/useAsyncAction';
+import { useLoadPhase } from '../../composables/useLoadPhase';
+import { useNow } from '../../composables/useNow';
+import KModal from 'components/kit/KModal.vue';
+import KToggle from 'components/kit/KToggle.vue';
+import KSelect, { type KSelectOption } from 'components/kit/KSelect.vue';
+import KBtn from 'components/kit/KBtn.vue';
+
+const props = defineProps<{ modelValue: boolean; scenario: TestScenario; platform: Platform | null | undefined; bound: boolean }>();
+const emit = defineEmits<{ 'update:modelValue': [open: boolean]; started: [run: TestRun] }>();
+const { t } = useI18n();
+const store = useOrchestrator();
+const testing = useTesting();
+const sessionBrowser = useSessionBrowser();
+const now = useNow();
+
+const open = computed({
+  get: () => props.modelValue,
+  set: (v: boolean) => emit('update:modelValue', v),
+});
+
+const branchLabel = computed(() => t('testing.start.branch'));
+const sessionLabel = computed(() => t('testing.start.session'));
+const mode = ref<'branch' | 'session'>('branch');
+const modeLabel = computed({
+  get: () => (mode.value === 'branch' ? branchLabel.value : sessionLabel.value),
+  set: (v: string) => (mode.value = v === sessionLabel.value ? 'session' : 'branch'),
+});
+
+const branches = ref<string[] | null>(null);
+const branchesError = ref<string | null>(null);
+const branch = ref('');
+const branchesPhase = useLoadPhase(() => open.value && branches.value === null && !branchesError.value);
+const branchOptions = computed<string[]>(() => branches.value ?? []);
+const copies = ref<TestingCopy[]>([]);
+const copy = computed(() => copies.value.find((c) => c.branch === branch.value));
+const sessionId = ref('');
+const error = ref<string | null>(null);
+// A reopened form's reads supersede the previous open's late answers.
+let openGen = 0;
+
+// This machine's open agent sessions of the project: a finished one has nothing to test.
+const sessions = computed(() =>
+  store.sessions.filter(
+    (s) => s.kind === 'agent' && s.projectId === props.scenario.projectId && !s.archived && s.status !== 'merged' && !(s.worktree && !s.worktreePath),
+  ),
+);
+const sessionOptions = computed<KSelectOption[]>(() => sessions.value.map((s) => ({ value: s.id, label: `${s.name} · ${s.branch}` })));
+const session = computed(() => sessions.value.find((s) => s.id === sessionId.value));
+
+async function readCopies(projectId: string, gen: number): Promise<void> {
+  try {
+    const list = await api.testingCopies(projectId);
+    if (gen === openGen) copies.value = list;
+  } catch {
+    // No copy line: «Очистити» is offered only for a copy the api listed.
+  }
+}
+
+watch(
+  open,
+  async (isOpen) => {
+    if (!isOpen) return;
+    const gen = ++openGen;
+    const projectId = props.scenario.projectId;
+    error.value = null;
+    branches.value = null;
+    branchesError.value = null;
+    copies.value = [];
+    if (!sessions.value.some((s) => s.id === sessionId.value)) sessionId.value = sessions.value[0]?.id ?? '';
+    void readCopies(projectId, gen);
+    try {
+      const res = await api.listBranches(projectId);
+      if (gen !== openGen) return;
+      branches.value = res.branches;
+      if (!res.branches.includes(branch.value)) branch.value = res.default ?? res.current ?? res.branches[0] ?? '';
+    } catch (e) {
+      if (gen === openGen) branchesError.value = errorText(e);
+    }
+  },
+  { immediate: true },
+);
+
+// A QA-checklist run of the session holds it (the api's own rule); a «Тестування» run of it only
+// queues this one.
+const testerOpen = computed(() =>
+  store.sessions.some((s) => s.parentSessionId === sessionId.value && s.tester === true && !s.testRun && s.status !== 'merged'),
+);
+const refusal = computed(() =>
+  testRunRefusal({
+    platform: props.platform,
+    browserHost: sessionBrowser.available,
+    bound: props.bound,
+    ...(mode.value === 'session' && session.value
+      ? {
+          session: {
+            kind: session.value.kind,
+            status: session.value.status,
+            worktree: session.value.worktree,
+            worktreePath: session.value.worktreePath,
+            testerOpen: testerOpen.value,
+          },
+        }
+      : {}),
+  }),
+);
+const refusalText = computed(() => (refusal.value ? t(`testing.refusal.${refusal.value}`) : ''));
+const canStart = computed(
+  () => !refusal.value && (mode.value === 'branch' ? !!branch.value : !!session.value),
+);
+
+const { run: start, busy: starting } = useAsyncAction(
+  async () => {
+    error.value = null;
+    const run = await testing.startRun(
+      props.scenario.projectId,
+      props.scenario.id,
+      mode.value === 'branch' ? { kind: 'branch', branch: branch.value } : { kind: 'session', sessionId: sessionId.value },
+    );
+    open.value = false;
+    emit('started', run);
+  },
+  { onError: (e) => (error.value = e instanceof TestRunRefusedError ? t(`testing.refusal.${e.refusal}`) : errorText(e)) },
+);
+
+// «Очистити»: the copy's preview, worktree and row go; the next run on the branch makes a new one.
+const { run: clean, busy: cleaning } = useAsyncAction(
+  async (c: TestingCopy) => {
+    await api.testingRemoveCopy(c.id);
+    copies.value = copies.value.filter((x) => x.id !== c.id);
+  },
+  { onError: (e) => (error.value = errorText(e)) },
+);
+</script>
+
+<style scoped lang="scss">
+.trs {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.trs__hint {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--k-muted);
+}
+
+.trs__copy {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--k-muted);
+}
+
+.trs__clean {
+  padding: 4px 8px;
+}
+
+.trs__error {
+  margin: 0;
+  font-size: var(--k-fs-sm);
+  color: var(--k-danger);
+  line-height: 1.5;
+}
+</style>
