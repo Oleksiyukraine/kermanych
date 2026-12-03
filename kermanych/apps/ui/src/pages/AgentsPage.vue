@@ -378,11 +378,6 @@
                     <KKbd tone="muted" class="agents__menu-kbd">⌘E</KKbd>
                   </button>
                   <div class="agents__menu-sep" role="separator"></div>
-                  <button v-if="runningSelected" type="button" class="agents__menu-item agents__menu-item--danger" role="menuitem" :disabled="selectedBlocked" @click="menuStop">
-                    <span class="agents__menu-mark" aria-hidden="true">■</span>
-                    <span class="agents__menu-label">{{ t('agents.detail.menu.stop') }}</span>
-                    <KKbd tone="muted" class="agents__menu-kbd">⌘.</KKbd>
-                  </button>
                   <button type="button" class="agents__menu-item agents__menu-item--danger" role="menuitem" :disabled="selectedBlocked" @click="menuDiscard">
                     <span class="agents__menu-mark" aria-hidden="true">✕</span>
                     <span class="agents__menu-label">{{ selectedSession.kind === 'review' ? t('agents.actions.discardReview') : t('agents.actions.discardBranch') }}</span>
@@ -428,7 +423,10 @@
                     <KKbd tone="muted" class="agents__menu-kbd">⌘E</KKbd>
                   </button>
                   <div class="agents__menu-sep" role="separator"></div>
-                  <button v-if="selectedSession.kind === 'agent'" type="button" class="agents__menu-item agents__menu-item--danger" role="menuitem" :disabled="selectedBlocked" @click="menuStop">
+                  <!-- A managed agent is stopped from the chat: the composer's send FAB turns «■»
+                       while it runs (KPanel `composer-stop`). A native one has no composer — its Лог
+                       is the harness's own terminal — so its stop stays here. -->
+                  <button v-if="selectedSession.kind === 'agent' && selectedSession.native" type="button" class="agents__menu-item agents__menu-item--danger" role="menuitem" :disabled="selectedBlocked" @click="menuStop">
                     <span class="agents__menu-mark" aria-hidden="true">■</span>
                     <span class="agents__menu-label">{{ t('agents.detail.menu.stop') }}</span>
                     <KKbd tone="muted" class="agents__menu-kbd">⌘.</KKbd>
@@ -538,6 +536,7 @@
               :models="store.models"
               :branching="branchAction.busy.value"
               :stopping="stopAction.busy.value"
+              :composer-stop="true"
               :restarting="restartAction.busy.value || selectedPending"
               :answering="answering"
               :summarizing="summaryAction.busy.value"
