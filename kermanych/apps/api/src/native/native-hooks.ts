@@ -35,10 +35,16 @@ export const CLAUDE_HOOK_COMMAND =
   `curl -sS -m 3 -o /dev/null -H "Authorization: Bearer $${NATIVE_TOKEN_ENV}" -H "Content-Type: application/json" ` +
   `--data-binary @- "$${NATIVE_URL_ENV}/claude" || true`;
 
-export function claudeSettings(): { hooks: Record<string, { hooks: { type: "command"; command: string; timeout: number }[] }[]> } {
+// `autoContinueAtUsageLimit` (Claude Code ≥ 2.1.234, read from `--settings` too): claude waits for
+// the plan's usage limit to reset and continues its turn itself — the «Пауза на ліміті» switch
+// (docs/specs/2026-12-03-usage-limit-pause.md, decision 14). An older claude ignores the key.
+export function claudeSettings(autoContinue: boolean): {
+  hooks: Record<string, { hooks: { type: "command"; command: string; timeout: number }[] }[]>;
+  autoContinueAtUsageLimit: boolean;
+} {
   const hooks: Record<string, { hooks: { type: "command"; command: string; timeout: number }[] }[]> = {};
   for (const event of CLAUDE_HOOK_EVENTS) hooks[event] = [{ hooks: [{ type: "command", command: CLAUDE_HOOK_COMMAND, timeout: 5 }] }];
-  return { hooks };
+  return { hooks, autoContinueAtUsageLimit: autoContinue };
 }
 
 // Plain ESM JavaScript: omp loads it with no build step. Inert unless both env vars are set
@@ -118,8 +124,8 @@ async function writeHookFile(name: string, content: string, mode?: number): Prom
   return path;
 }
 
-export function claudeSettingsPath(): Promise<string> {
-  return writeHookFile("claude-settings.json", JSON.stringify(claudeSettings(), null, 2));
+export function claudeSettingsPath(autoContinue: boolean): Promise<string> {
+  return writeHookFile("claude-settings.json", JSON.stringify(claudeSettings(autoContinue), null, 2));
 }
 
 export function ompExtensionPath(): Promise<string> {

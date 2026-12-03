@@ -54,6 +54,7 @@ const SESSION_STATUS: Record<SessionStatus, true> = {
   stopped: true,
   merged: true,
   conflict: true,
+  paused_limit: true,
 };
 
 function isStatus(v: unknown): v is SessionStatus {

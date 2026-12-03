@@ -67,6 +67,7 @@ import type {
   PrLoopState,
   NativeSettings,
   QuestionnaireSettings,
+  LimitPauseSettings,
   PrCheck,
   RepoChanges,
   QaRunScope,
@@ -873,6 +874,13 @@ export const api = {
   setQuestionnaireSettings: (s: QuestionnaireSettings): Promise<QuestionnaireSettings> =>
     put<QuestionnaireSettings>('/account/questionnaire', s),
 
+  // «Пауза на ліміті» (docs/specs/2026-12-03-usage-limit-pause.md, decision 7): whether a session
+  // paused by the plan's usage limit is continued automatically; local-only, read when a turn pauses.
+  limitPauseSettings: (): Promise<LimitPauseSettings> => get<LimitPauseSettings>('/account/limit-pause'),
+
+  setLimitPauseSettings: (s: LimitPauseSettings): Promise<LimitPauseSettings> =>
+    put<LimitPauseSettings>('/account/limit-pause', s),
+
   // «Тестувальник» settings of a project on this machine (docs/specs/2026-11-04-qa-tester-agent.md,
   // decisions 4 and 14). Local only and passwords included: the agent never gets them, the
   // operator's own settings form does. The PUT answers with what the api stored (trimmed, ids).
@@ -1345,6 +1353,14 @@ export const api = {
   // Starts a session waiting for an agent slot past the limit, for that one session only.
   runSessionNow: (id: string): Promise<Session> =>
     post<Session>(`/sessions/${id}/run-now`, {}),
+
+  // A session paused on the plan's usage limit: «Продовжити зараз» sends the continue at once,
+  // «Скасувати автопродовження» keeps the pause and drops its timer.
+  resumeAfterLimit: (id: string): Promise<Session> =>
+    post<Session>(`/sessions/${id}/limit/resume`, {}),
+
+  cancelLimitResume: (id: string): Promise<Session> =>
+    post<Session>(`/sessions/${id}/limit/cancel`, {}),
 
   reopenSession: (id: string): Promise<Session> =>
     post<Session>(`/sessions/${id}/reopen`, {}),

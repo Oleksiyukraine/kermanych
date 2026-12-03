@@ -1,5 +1,5 @@
 import { BadRequestException, Body, Controller, Get, Post, Put } from "@nestjs/common";
-import { isAgentLanguage, isSkillImprovementLevel, SKILL_IMPROVEMENT_LEVELS, type AgentLanguage, type QuestionnaireSettings, type SkillImprovementLevel } from "@kermanych/core";
+import { isAgentLanguage, isSkillImprovementLevel, SKILL_IMPROVEMENT_LEVELS, type AgentLanguage, type LimitPauseSettings, type QuestionnaireSettings, type SkillImprovementLevel } from "@kermanych/core";
 import { RegistryService } from "../registry/registry.service";
 import { RuntimeCheckService, type RuntimeCheck } from "../runtime/runtime-check.service";
 
@@ -65,5 +65,20 @@ export class AccountController {
     if (typeof b?.enabled !== "boolean") throw new BadRequestException("enabled must be a boolean");
     this.registry.setQuestionnaireSettings({ enabled: b.enabled });
     return this.registry.getQuestionnaireSettings();
+  }
+
+  // «Пауза на ліміті» on this machine (docs/specs/2026-12-03-usage-limit-pause.md, decision 7):
+  // machine-local like the questionnaire's, read when a turn pauses on the plan's usage limit and
+  // when a native claude starts.
+  @Get("limit-pause")
+  getLimitPause(): LimitPauseSettings {
+    return this.registry.getLimitPauseSettings();
+  }
+
+  @Put("limit-pause")
+  setLimitPause(@Body() b: { autoResume?: unknown }): LimitPauseSettings {
+    if (typeof b?.autoResume !== "boolean") throw new BadRequestException("autoResume must be a boolean");
+    this.registry.setLimitPauseSettings({ autoResume: b.autoResume });
+    return this.registry.getLimitPauseSettings();
   }
 }

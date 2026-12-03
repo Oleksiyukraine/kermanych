@@ -18,6 +18,7 @@ import { reduceRpcEvents, toolRowMatches, type SkillLabel, type SkillSource } fr
 import { ToolDetailCache } from "./tool-detail-cache";
 import { HandedSkills, SkillsService, skillsRoot, type AiScopeSet } from "../skills/skills.service";
 import { copyCarryFiles } from "../env/carry-files";
+import { UsageService } from "../usage/usage.service";
 import {
   PR_CONVENTIONS_FALLBACK,
   COAUTHOR_DIRECTIVE,
@@ -50,6 +51,16 @@ import {
   INITIAL_STATUS,
   reduceStatus,
   ACTIVE_STATUSES,
+  UNFINISHED_STATUSES,
+  limitStopOf,
+  limitClock,
+  LIMIT_AUTO_RESUME_MAX,
+  LIMIT_RESUME_GRACE_MS,
+  LIMIT_RESUME_FALLBACK_MS,
+  LIMIT_RESUME_PROMPT,
+  type LimitHold,
+  type LimitPause,
+  type LimitStop,
   slugify,
   taskNameFromText,
   branchName,
@@ -279,6 +290,9 @@ type Live = {
   // call this child waits on. omp sends the call before the tool's `tool_execution_start`, and the
   // form opens on that start (`started`), so the tool row is in the log above it.
   questionnaire?: { callId: string; toolCallId: string; questions: DecisionQuestion[]; started: boolean };
+  // «Пауза на ліміті» (docs/specs/2026-12-03-usage-limit-pause.md): the plan's usage limit cut the
+  // turn's last assistant message. Read and cleared by the terminal `agent_end`.
+  limitStop?: LimitStop;
 };
 
 // The longest message an operator trigger's pattern is run against. Operator patterns arrive
@@ -346,6 +360,11 @@ type MinionRun = {
   takeover?: boolean;
   capTimer?: NodeJS.Timeout;
   graceTimer?: NodeJS.Timeout;
+  // When each timer fires (ms), and — while the plan's usage limit pauses the run — what was left
+  // of them (docs/specs/2026-12-03-usage-limit-pause.md, decision 10).
+  capDeadline?: number;
+  graceDeadline?: number;
+  frozen?: { cap?: number; grace?: number };
 };
 
 // A minion run's result as MinionService counts it toward the pause (decision 9).
@@ -369,6 +388,9 @@ type ScheduledRun = {
   // ScheduleService records from the launch's own throw.
   starting?: boolean;
   capTimer?: NodeJS.Timeout;
+  // When the cap fires (ms), and what was left of it while the plan's usage limit pauses the run.
+  capDeadline?: number;
+  capLeft?: number;
 };
 
 // How a scheduled run ended, told once on scheduleRunEnd$. `done`: its first turn settled, and
@@ -384,6 +406,11 @@ export type ScheduleRunEnd = {
   detail?: string;
   byOperator?: boolean;
 };
+
+// A scheduled run's turn paused on the plan's usage limit (docs/specs/2026-12-03-usage-limit-pause.md,
+// decision 9), told on scheduleRunPause$ once its reset time is known. `auto`: Kermanych continues
+// it at `resumeAt`; false when nothing will.
+export type ScheduleRunPause = { sessionId: string; scheduleId: string; resumeAt: string; auto: boolean };
 
 // Where a session's pull request lives on GitHub (githubPrSource). `remote` reads `origin`.
 export type GithubPrSource = {
@@ -481,6 +508,13 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   private scheduleRuns = new Map<string, ScheduledRun>();
   private scheduleEnds = new Subject<ScheduleRunEnd>();
   readonly scheduleRunEnd$: Observable<ScheduleRunEnd> = this.scheduleEnds.asObservable();
+  // «Пауза на ліміті» (docs/specs/2026-12-03-usage-limit-pause.md). `scheduleRunPause$`: a
+  // scheduled run paused, for ScheduleService to keep or skip. `limitResuming`: the sessions whose
+  // continue is being delivered, so the tick does not send a second. `limitTimer`: the tick.
+  private scheduleRunPauses = new Subject<ScheduleRunPause>();
+  readonly scheduleRunPause$: Observable<ScheduleRunPause> = this.scheduleRunPauses.asObservable();
+  private limitResuming = new Set<string>();
+  private limitTimer?: NodeJS.Timeout;
   // «Петля після ПР» (docs/specs/2026-11-23-pr-feedback-loop.md, decisions 8 and 10). `loopTurns`:
   // the sessions whose running or last settled turn the loop started — `Session.loopTurn` on the
   // merged row, managed and native alike; live-only. `operatorPrompt$`: the id of every session the
@@ -558,6 +592,10 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // before the agent's first prompt, and messages wait for a run in flight. Optional so specs
     // construct the supervisor without it — then no worktree is prepared.
     @Optional() private setup?: WorktreeSetupService,
+    // The plan windows' reset times, for a usage-limit pause whose error named no wait
+    // (docs/specs/2026-12-03-usage-limit-pause.md, decision 3). Optional so specs construct the
+    // supervisor without it — then such a pause waits LIMIT_RESUME_FALLBACK_MS.
+    @Optional() private usage?: UsageService,
   ) {
     this.native?.events$.subscribe((e) => {
       if (e.type === "changed") {
@@ -713,6 +751,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // on-use sweep never reaches, so this one rides a timer.
     this.reaper = setInterval(() => this.reapIdleChildren(), 60_000);
     this.reaper.unref();
+    // «Пауза на ліміті»: due paused sessions are continued within half a minute of their time.
+    this.limitTimer = setInterval(() => this.limitTick(), 30_000);
+    this.limitTimer.unref();
     // From rows the GC has repaired: a `queued` launch is replayed only once its row names its
     // worktree again (restoreSlotQueue skips one without), so restoring first would leave it
     // waiting until the next start.
@@ -729,6 +770,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   async onModuleDestroy(): Promise<void> {
     this.destroyed = true;
     clearInterval(this.reaper);
+    clearInterval(this.limitTimer);
     for (const run of this.minionRuns.values()) this.clearMinionClock(run);
     for (const run of this.scheduleRuns.values()) clearTimeout(run.capTimer);
     await Promise.allSettled(
@@ -739,21 +781,22 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     );
   }
 
-  // Stop the resident omp child of every SETTLED session ("done" or "in_review") that has been
-  // silent past CHILD_IDLE_TTL_MS. The Live stays, so getTranscript still serves the rendered
-  // history with no rehydrate; the next send respawns through liveOrResume, exactly as a dormant
-  // session does. Only these two: the isAlive guard already skips stopped/merged/most errored
-  // children (their child is gone), and stopping a still-live conflict/error child would make
-  // wireLive's onExit wrongly flip the row to "error" — which is also why `in_review` is named
-  // in that guard. "done" is the state a big finished run rests at and "in_review" is where a
-  // pushed PR rests, so both are the memory target, and a session waiting on a human reviewer
-  // is by definition idle for as long as the review takes. Idempotent (a reaped child reads
-  // !isAlive) and never mid-resume.
+  // Stop the resident omp child of every SETTLED session ("done", "in_review" or "paused_limit")
+  // that has been silent past CHILD_IDLE_TTL_MS. The Live stays, so getTranscript still serves the
+  // rendered history with no rehydrate; the next send respawns through liveOrResume, exactly as a
+  // dormant session does. Only these three: the isAlive guard already skips stopped/merged/most
+  // errored children (their child is gone), and stopping a still-live conflict/error child would
+  // make wireLive's onExit wrongly flip the row to "error" — which is also why `in_review` and
+  // `paused_limit` are named in that guard. "done" is the state a big finished run rests at and
+  // "in_review" is where a pushed PR rests, so both are the memory target, and a session waiting
+  // on a human reviewer is by definition idle for as long as the review takes — as is one waiting
+  // hours for the plan's usage limit to reset. Idempotent (a reaped child reads !isAlive) and never
+  // mid-resume.
   private reapIdleChildren(now = Date.now()): void {
     const cutoff = now - SupervisorService.CHILD_IDLE_TTL_MS;
     for (const [id, l] of this.map) {
       if (!l.rpc.isAlive()) continue;
-      if (l.live.status !== "done" && l.live.status !== "in_review") continue;
+      if (l.live.status !== "done" && l.live.status !== "in_review" && l.live.status !== "paused_limit") continue;
       if (this.resuming.has(id)) continue;
       if ((l.live.lastEventAt ?? now) > cutoff) continue;
       this.stopPoll(l);
@@ -854,19 +897,19 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   }
 
   // The minion runs whose turn runs now — starting, mid-turn, or just sent a message the child
-  // has not answered yet — or which are between a turn and the docs or PR turn it leads to: the
-  // count the minion's cap is measured against.
+  // has not answered yet — or which are between a turn and the docs or PR turn it leads to, or
+  // paused on the plan's usage limit: the count the minion's cap is measured against.
   minionRunning(): number {
     let n = 0;
     for (const s of this.registry.listSessions())
-      if (s.minion && (ACTIVE_STATUSES.includes(this.merge(s).status) || this.holdsSlot(s) || this.minionRuns.get(s.id)?.advancing)) n++;
+      if (s.minion && (UNFINISHED_STATUSES.includes(this.merge(s).status) || this.holdsSlot(s) || this.minionRuns.get(s.id)?.advancing)) n++;
     return n;
   }
 
-  // Whether a session of THIS machine runs the card now. The cloud status says the same for the
-  // other machines, but this machine's own push may not have landed yet.
+  // Whether a session of THIS machine runs the card now — a paused one included. The cloud status
+  // says the same for the other machines, but this machine's own push may not have landed yet.
   runsTask(taskId: string): boolean {
-    return this.registry.listSessions().some((s) => s.taskId === taskId && ACTIVE_STATUSES.includes(this.merge(s).status));
+    return this.registry.listSessions().some((s) => s.taskId === taskId && UNFINISHED_STATUSES.includes(this.merge(s).status));
   }
 
   // An event of another service on the same stream the socket forwards (MinionService's state).
@@ -1506,8 +1549,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // flap between them. Two checks, because neither alone is enough: the cloud status
     // covers a session running on ANOTHER machine, the local scan covers THIS one, whose
     // status push may not have landed yet. Terminal and backlog cards stay launchable —
-    // retrying an errored or stopped task is the point of the board.
-    if (ACTIVE_STATUSES.includes(task.status)) throw new Error("task is already running");
+    // retrying an errored or stopped task is the point of the board. A card paused on the plan's
+    // usage limit is still being worked on (docs/specs/2026-12-03-usage-limit-pause.md).
+    if (UNFINISHED_STATUSES.includes(task.status)) throw new Error("task is already running");
     if (this.runsTask(taskId)) throw new Error("task is already running");
     // The launch claim (docs/specs/2026-10-23-minion-auto-run.md, decision 7): `queued` and the
     // assignee in one UPDATE guarded by the status just read, so a ▶ here and «Посіпака» on
@@ -1516,7 +1560,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     const won = await claimTaskForLaunch(client, taskId, userId, task.status);
     if (!won) {
       const now = await getTask(client, taskId).catch(() => undefined);
-      throw new Error(now && ACTIVE_STATUSES.includes(now.status) ? "task is already running" : "task already claimed");
+      throw new Error(now && UNFINISHED_STATUSES.includes(now.status) ? "task is already running" : "task already claimed");
     }
     try {
       return await this.launchTask(task, userId, { images, native });
@@ -2783,6 +2827,11 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     l.state = reduceStatus(l.state, e);
     // The child reported on the turn it was sent: its status alone says whether it holds a slot.
     if (l.state.status !== before) l.turnPending = false;
+    // «Пауза на ліміті»: whether the plan's usage limit cut the turn is told by its last assistant message.
+    if (e.type === "message_end") {
+      const m = (e as Extract<RpcEvent, { type: "message_end" }>).message;
+      if (m?.role === "assistant") l.limitStop = limitStopOf(m);
+    }
     // One reducer for the live stream and for rehydrated history, so a session that
     // streamed and the same session after a reload produce identical entries.
     const reduced = reduceRpcEvents([e], {
@@ -2872,54 +2921,70 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       // The turn's reads, skills and doc changes go to the card while the transcript that
       // proves them is still in memory (docs/specs/2026-10-12-docs-tab-survives-restart.md).
       void this.queueTaskReport(id, l.transcript);
-      // A turn the operator opened with «Створити ПР» settles at `in_review` once the branch
-      // actually has a pull request — a PR URL has surfaced in this session's output. The
-      // request stays armed across turns until then, so an interrupted PR flow (the agent
-      // stops to ask for a token, the operator answers, the agent resumes and opens the PR)
-      // still lands the session on review rather than on the intermediate turn's `done`.
-      // Written over the reducer's verdict rather than taught to `reduceStatus` on purpose —
-      // the reducer sees only the event stream, and «why this turn was started» is Kermanych's
-      // own knowledge. Both the live entry and the row are set, or `merge()` would keep
-      // shadowing the row with `done`.
-      // A turn settles on review instead of `done` whenever this branch already has a pull
-      // request — the durable `prOpened` row flag set the moment the URL surfaced, which the
-      // scan above has just persisted for a PR-opening turn — or a «Закоміти» flow is landing
-      // more work onto that PR (reviewPending). Reading the durable flag (not the transient
-      // live one, cleared on the previous settle) is what keeps EVERY follow-up turn on review
-      // rather than dropping the card to `done` after the first PR turn.
       const row = this.registry.listSessions().find((x) => x.id === id);
-      const hasPr = row?.prOpened === true;
-      // A «Посіпака» run decides from its verdict whether this turn waits on a person (decided
-      // before the settle, so the row, the session_update and the card all read `in_review`).
-      const minionStep = row?.minion ? this.onMinionTurnEnd(id, hasPr) : undefined;
-      const review = hasPr || l.reviewPending === true || minionStep?.review === true;
-      // A minion run that goes on with its docs or PR turn holds `queued` instead (onMinionTurnEnd).
-      const settled: Session["status"] = review ? "in_review" : minionStep?.hold ? "queued" : "done";
-      if (review) {
-        l.prRequested = false;
-        l.prOpened = false;
-        l.reviewPending = false;
+      // «Пауза на ліміті» (docs/specs/2026-12-03-usage-limit-pause.md): a turn the plan's usage limit
+      // cut is not over. It rests at `paused_limit` — no `done`, no minion verdict consumed, no
+      // scheduled run's answer — and the PR flags stay armed for the turn that continues it.
+      const limit = l.limitStop;
+      l.limitStop = undefined;
+      const paused = limit !== undefined && row !== undefined;
+      let settled: Session["status"] = "paused_limit";
+      let review = false;
+      if (paused) this.pauseOnLimit(id, l, row, limit);
+      else {
+        // A turn the operator opened with «Створити ПР» settles at `in_review` once the branch
+        // actually has a pull request — a PR URL has surfaced in this session's output. The
+        // request stays armed across turns until then, so an interrupted PR flow (the agent
+        // stops to ask for a token, the operator answers, the agent resumes and opens the PR)
+        // still lands the session on review rather than on the intermediate turn's `done`.
+        // Written over the reducer's verdict rather than taught to `reduceStatus` on purpose —
+        // the reducer sees only the event stream, and «why this turn was started» is Kermanych's
+        // own knowledge. Both the live entry and the row are set, or `merge()` would keep
+        // shadowing the row with `done`.
+        // A turn settles on review instead of `done` whenever this branch already has a pull
+        // request — the durable `prOpened` row flag set the moment the URL surfaced, which the
+        // scan above has just persisted for a PR-opening turn — or a «Закоміти» flow is landing
+        // more work onto that PR (reviewPending). Reading the durable flag (not the transient
+        // live one, cleared on the previous settle) is what keeps EVERY follow-up turn on review
+        // rather than dropping the card to `done` after the first PR turn.
+        const hasPr = row?.prOpened === true;
+        // A «Посіпака» run decides from its verdict whether this turn waits on a person (decided
+        // before the settle, so the row, the session_update and the card all read `in_review`).
+        const minionStep = row?.minion ? this.onMinionTurnEnd(id, hasPr) : undefined;
+        review = hasPr || l.reviewPending === true || minionStep?.review === true;
+        // A minion run that goes on with its docs or PR turn holds `queued` instead (onMinionTurnEnd).
+        settled = review ? "in_review" : minionStep?.hold ? "queued" : "done";
+        if (review) {
+          l.prRequested = false;
+          l.prOpened = false;
+          l.reviewPending = false;
+        }
+        l.state = { status: settled };
+        l.live.status = settled;
+        this.registry.updateSession(id, { status: settled });
+        // …and then records the result, or sends the docs or PR turn the verdict leads to.
+        minionStep?.after();
+        // A scheduled run ends with its turn: what it answered is the run's result.
+        if (row?.schedule) this.onScheduleTurnEnd(id, l.transcript);
       }
-      l.state = { status: settled };
-      l.live.status = settled;
-      this.registry.updateSession(id, { status: settled });
-      // …and then records the result, or sends the docs or PR turn the verdict leads to.
-      minionStep?.after();
-      // A scheduled run ends with its turn: what it answered is the run's result.
-      if (row?.schedule) this.onScheduleTurnEnd(id, l.transcript);
       this.refreshState(id);
       this.stopPoll(l);
       // A turn cannot end with a tool still running, so anything left here belongs to a call
       // that was aborted and will never send its end frame. Without this the maps only shrink.
       l.toolStarted.clear();
       l.toolArgs.clear();
-      void this.checkTurnEnd(id, settled, review).catch((err: unknown) =>
-        console.warn(`[supervisor] turn-end check skipped for session ${id}: ${(err as Error).message}`),
-      );
+      // A paused turn only follows a renamed branch: the conflict and base checks belong to the
+      // turn that ends the work, and a `conflict` written now would lose the pause.
+      if (paused) void this.syncBranch(id).catch(() => {});
+      else
+        void this.checkTurnEnd(id, settled, review).catch((err: unknown) =>
+          console.warn(`[supervisor] turn-end check skipped for session ${id}: ${(err as Error).message}`),
+        );
       // «Синергія»: what the turn changed becomes one checkpoint (docs/specs/2026-11-06-synergy.md,
       // decision 4). Its requests are taken now, so a message that starts the next turn while
-      // git runs lands in the next checkpoint.
-      if (row?.synergy) {
+      // git runs lands in the next checkpoint. A paused turn keeps its requests for the turn that
+      // continues it.
+      if (row?.synergy && !paused) {
         const asks = this.synergyAsks.get(id) ?? [];
         this.synergyAsks.delete(id);
         void this.synergySerial(id, () => this.checkpointSynergy(id, asks)).catch((err: unknown) => this.synergyCheckpointFailed(id, asks, err));
@@ -3126,6 +3191,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // `sendAsKermanych`, which is the same delivery with the operator's own affordances off.
   // `voice`: said in a voice conversation (docs/specs/2026-11-02-voice-conversation.md, decision 6).
   async sendMessage(id: string, text: string, mode: "prompt" | "follow_up" | "steer", images?: ImageInput[], opts: { voice?: boolean } = {}) {
+    // A human wrote: the automatic continues after the plan's usage limit count from zero again
+    // (docs/specs/2026-12-03-usage-limit-pause.md, decision 5).
+    if (this.registry.listSessions().find((x) => x.id === id)?.limitResumes) this.registry.setLimitResumes(id, 0);
     // `/minion` hands the session to «Посіпака» instead of taking it back: it must not attend the
     // run first. A voice transcript is never a command (deliverNow).
     const cmd = opts.voice ? null : parseCommand(text);
@@ -3249,6 +3317,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // follow-up into a running turn always goes through. The parked call is `replay` when the
   // caller has more to do after the send (createPullRequest arms its flags then), else this very
   // delivery — sent as a follow-up if an earlier parked call started a turn meanwhile.
+  // `opts.notice`: a row the log shows right above the message, once the child is up (a wake
+  // rebuilds the log from omp's history, so a row appended before it would be lost).
   private async deliver(
     id: string,
     text: string,
@@ -3256,7 +3326,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     images: ImageInput[] | undefined,
     fromOperator: boolean,
     replay?: () => Promise<unknown>,
-    opts: { voice?: boolean } = {},
+    opts: { voice?: boolean; notice?: Notice } = {},
   ): Promise<boolean> {
     const row = this.registry.listSessions().find((x) => x.id === id);
     if (!row) throw new Error("session not found");
@@ -3275,7 +3345,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     mode: "prompt" | "follow_up" | "steer",
     images: ImageInput[] | undefined,
     fromOperator: boolean,
-    opts: { voice?: boolean } = {},
+    opts: { voice?: boolean; notice?: Notice } = {},
   ): Promise<void> {
     const id = row.id;
     if (row.native) return this.deliverNative(id, text, images, fromOperator);
@@ -3302,6 +3372,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // A chat's opening message IS the ask. Record it once, so promoting the chat can name the
     // agent and its branch after the thing being built, and so review/PR prompts have a task.
     if (text.trim() && s?.kind === "chat" && !s.task.trim()) this.registry.updateSession(id, { task: text.trim() });
+    if (opts.notice) this.appendEntry(id, this.noticeEntry(opts.notice));
     if (text.trim() || images?.length) this.appendEntry(id, this.userEntry(text, images, opts.voice));
     // «Синергія» (docs/specs/2026-11-06-synergy.md, decision 4): the operator's words — without
     // the page/picks block the UI appends — name the checkpoint this turn will end with.
@@ -3343,6 +3414,10 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       l.rpc.hostToolResult(q.callId, [{ type: "text", text: decisionMessageResultText(body) }, ...pictures], { details: { message: true } });
       return;
     }
+    // A turn goes in, so a pause on the plan's usage limit is over: the clocks it froze run again
+    // (docs/specs/2026-12-03-usage-limit-pause.md).
+    if (s?.limitPause) this.registry.setLimitPause(id, undefined);
+    this.thawClocks(id);
     // An idle child starts a turn from this write; it holds its agent slot from now (Live.turnPending).
     if (!ACTIVE_STATUSES.includes(l.live.status ?? "done")) l.turnPending = true;
     if (mode === "steer") l.rpc.steer(body, images);
@@ -4236,11 +4311,14 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     await this.endMinionRun(id);
     // …and a scheduled run in flight ends failed; the session is the operator's from here.
     this.endScheduleRun(id, { outcome: "failed", detail: "stopped by the operator", byOperator: true });
+    // …and so does a pause on the plan's usage limit: nothing continues it any more.
+    const paused = this.dropLimitPause(id);
     // A session waiting for a slot has nothing running: stopping it takes it off the queue and
-    // drops its pending message. A parked launch never got a child, so its row rests `stopped`.
+    // drops its pending message. A parked launch never got a child, so its row rests `stopped`,
+    // like a paused session whose continue was waiting.
     if (this.unpark(id)) {
       const row = this.registry.listSessions().find((x) => x.id === id);
-      if (row?.status === "queued" && !this.map.has(id) && !this.native?.isRunning(id)) this.registry.updateSession(id, { status: "stopped" });
+      if (paused || (row?.status === "queued" && !this.map.has(id) && !this.native?.isRunning(id))) this.settleStopped(id);
       this.pushUpdate(id);
       this.drainSlots();
       return;
@@ -4252,12 +4330,29 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       return;
     }
     const l = this.map.get(id);
-    if (!l) return;
+    if (!l) {
+      // A paused session woken by nothing since a restart has no child: the stop only settles it.
+      if (paused) {
+        this.settleStopped(id);
+        this.pushUpdate(id);
+      }
+      return;
+    }
     l.live.status = "stopped";
     this.stopPoll(l);
     await l.rpc.stop();
     this.registry.updateSession(id, { status: "stopped" });
     this.pushUpdate(id);
+  }
+
+  // The row and its Live (when there is one) rest `stopped`.
+  private settleStopped(id: string): void {
+    const l = this.map.get(id);
+    if (l) {
+      l.state = { status: "stopped" };
+      l.live.status = "stopped";
+    }
+    this.registry.updateSession(id, { status: "stopped" });
   }
 
   // Recover a wedged/stuck agent: kill the (possibly unresponsive) omp child and respawn it,
@@ -4355,6 +4450,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     if (archived && ACTIVE_STATUSES.includes(this.merge(s).status)) {
       throw new Error("cannot archive an active agent");
     }
+    // An archived session leaves the board: a pause on the plan's usage limit waits for the
+    // operator from here instead of continuing out of sight.
+    if (archived && s.limitPause && !s.limitPause.hold) this.holdLimitPause(id, s.limitPause);
     const l = archived ? this.map.get(id) : undefined;
     if (l) {
       // Off the map first, so nothing hands this child out while it stops; its exit reads as a
@@ -4816,6 +4914,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // A «Посіпака» run still in flight ends `stopped`; one that already ended keeps its result.
     await this.endMinionRun(id);
     this.endScheduleRun(id, { outcome: "failed", detail: "finished by the operator", byOperator: true });
+    this.dropLimitPause(id);
     // A «Тестувальник» run of this session stops before the worktree it tests in goes
     // (docs/specs/2026-11-04-qa-tester-agent.md, decision 13). closeMerged finishes through here.
     for (const t of this.registry.listSessions().filter((x) => x.parentSessionId === id && x.tester === true && x.status !== "merged"))
@@ -5199,6 +5298,208 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  // ── «Пауза на ліміті» (docs/specs/2026-12-03-usage-limit-pause.md) ───────────────────────────
+  //
+  // A turn the plan's usage limit cut rests at `paused_limit`: it holds no slot, ends no minion or
+  // scheduled run, and keeps its PR flags. limitTick continues every due session with
+  // LIMIT_RESUME_PROMPT through deliver, in the order they paused, so the slot queue grants them in
+  // that order; any delivery into the session ends its pause (deliverNow).
+
+  // The terminal turn of `row` stopped on the limit: settle it paused, freeze its clocks, and say
+  // when it goes on. `hold` (decisions 5 and 7): the switch is off, or LIMIT_AUTO_RESUME_MAX
+  // automatic continues ran in a row.
+  private pauseOnLimit(id: string, l: Live, row: Session, stop: LimitStop): void {
+    const now = Date.now();
+    const hold: LimitHold | undefined = !this.registry.getLimitPauseSettings().autoResume
+      ? "setting"
+      : (row.limitResumes ?? 0) >= LIMIT_AUTO_RESUME_MAX
+        ? "cap"
+        : undefined;
+    const resumeAt = stop.retryAfterMs === undefined ? now + LIMIT_RESUME_FALLBACK_MS : Math.max(now, stop.at + stop.retryAfterMs);
+    const pause: LimitPause = { resumeAt: new Date(resumeAt).toISOString(), pausedAt: new Date(now).toISOString(), ...(hold ? { hold } : {}) };
+    l.state = { status: "paused_limit" };
+    l.live.status = "paused_limit";
+    this.registry.updateSession(id, { status: "paused_limit" });
+    this.registry.setLimitPause(id, pause);
+    this.freezeClocks(id);
+    void this.announceLimitPause(id, pause, stop.retryAfterMs === undefined).catch((err: unknown) =>
+      console.warn(`[supervisor] usage-limit pause of session ${id} not announced: ${(err as Error).message}`),
+    );
+  }
+
+  // Without the provider's own wait, the plan's windows say when the limit resets (decision 3).
+  // Then the log and a scheduled run hear the time — once, when it is final.
+  private async announceLimitPause(id: string, first: LimitPause, refine: boolean): Promise<void> {
+    let pause = first;
+    if (refine) {
+      const at = await this.planResetAt();
+      const row = this.registry.listSessions().find((x) => x.id === id);
+      // A message or a stop meanwhile ended this pause.
+      if (!row?.limitPause || row.limitPause.pausedAt !== first.pausedAt) return;
+      pause = row.limitPause;
+      if (at !== undefined) {
+        pause = { ...pause, resumeAt: new Date(at).toISOString() };
+        this.registry.setLimitPause(id, pause);
+        this.pushUpdate(id);
+      }
+    }
+    if (this.map.has(id)) this.appendEntry(id, this.limitNotice(pause));
+    const run = this.scheduleRuns.get(id);
+    if (run && !run.starting) this.scheduleRunPauses.next({ sessionId: id, scheduleId: run.scheduleId, resumeAt: pause.resumeAt, auto: !pause.hold });
+  }
+
+  // The latest reset among the plan windows `omp usage` reports as used up (≥ 99 %): the limit
+  // lifts only once all of them have reset.
+  private async planResetAt(): Promise<number | undefined> {
+    const plan = await this.usage?.subscription();
+    const now = Date.now();
+    let latest: number | undefined;
+    for (const p of plan?.providers ?? [])
+      for (const w of p.windows) {
+        const at = w.resetsAt ? Date.parse(w.resetsAt) : Number.NaN;
+        if (w.usedPercent >= 99 && at > now && (latest === undefined || at > latest)) latest = at;
+      }
+    return latest;
+  }
+
+  private limitNotice(pause: LimitPause): TranscriptEntry {
+    const time = limitClock(new Date(pause.resumeAt));
+    if (pause.hold === "cap")
+      return this.noticeEntry(
+        {
+          text: `Хід зупинив ліміт плану (скидання о ${time}). Автопродовжень уже було ${LIMIT_AUTO_RESUME_MAX} поспіль — далі продовж сам: напиши агенту або натисни «Продовжити зараз».`,
+          code: "usage_limit_paused_cap",
+          params: { time, max: LIMIT_AUTO_RESUME_MAX },
+        },
+        "warn",
+      );
+    if (pause.hold === "setting")
+      return this.noticeEntry(
+        { text: `Хід зупинив ліміт плану (скидання о ${time}). Автопродовження вимкнено в налаштуваннях — напиши агенту, щоб продовжити.`, code: "usage_limit_paused_off", params: { time } },
+        "warn",
+      );
+    return this.noticeEntry({ text: `Хід зупинив ліміт плану. Агент сам продовжить роботу о ${time}.`, code: "usage_limit_paused", params: { time } }, "warn");
+  }
+
+  // Continue a paused session: limitTick's (`auto`) or the operator's «Продовжити зараз», a human's
+  // action, after which the automatic continues count from zero (decisions 4-6). Kermanych's own
+  // prompt through deliver, not sendAsKermanych: a «Петля після ПР» turn the limit cut stays the
+  // loop's, and a «Посіпака» run stays unattended.
+  async continueAfterLimit(id: string, by: "auto" | "operator"): Promise<Session> {
+    const row = this.registry.listSessions().find((x) => x.id === id);
+    if (!row) throw new Error("session not found");
+    if (row.status !== "paused_limit" || !row.limitPause || this.waiting.has(id) || this.limitResuming.has(id))
+      throw new Error("session is not paused on the usage limit");
+    this.limitResuming.add(id);
+    try {
+      const n = by === "auto" ? (row.limitResumes ?? 0) + 1 : 0;
+      this.registry.setLimitResumes(id, n);
+      const notice: Notice =
+        by === "auto"
+          ? { text: `Ліміт плану скинувся — Керманич продовжує роботу (${n} з ${LIMIT_AUTO_RESUME_MAX} автопродовжень поспіль).`, code: "usage_limit_resumed", params: { n, max: LIMIT_AUTO_RESUME_MAX } }
+          : { text: "Продовжено на твою команду.", code: "usage_limit_resumed_now" };
+      await this.deliver(id, LIMIT_RESUME_PROMPT, "prompt", undefined, false, undefined, { notice });
+    } finally {
+      this.limitResuming.delete(id);
+    }
+    const s = this.registry.listSessions().find((x) => x.id === id);
+    if (!s) throw new Error("session not found");
+    return this.merge(s);
+  }
+
+  // «Скасувати автопродовження» (decision 6): the session stays paused and waits for the operator;
+  // a continue already waiting for a slot is taken off the queue.
+  cancelLimitResume(id: string): Session {
+    const row = this.registry.listSessions().find((x) => x.id === id);
+    if (!row) throw new Error("session not found");
+    if (row.status !== "paused_limit" || !row.limitPause) throw new Error("session is not paused on the usage limit");
+    this.unpark(id);
+    if (!row.limitPause.hold) this.holdLimitPause(id, row.limitPause);
+    this.drainSlots();
+    const s = this.registry.listSessions().find((x) => x.id === id);
+    if (!s) throw new Error("session not found");
+    return this.merge(s);
+  }
+
+  private holdLimitPause(id: string, pause: LimitPause): void {
+    this.registry.setLimitPause(id, { ...pause, hold: "cancelled" });
+    if (this.map.has(id))
+      this.appendEntry(id, this.noticeEntry({ text: "Автопродовження скасовано — напиши агенту, коли захочеш продовжити.", code: "usage_limit_cancelled" }));
+    // A scheduled run nothing will continue is skipped now (decision 9).
+    const run = this.scheduleRuns.get(id);
+    if (run && !run.starting) this.scheduleRunPauses.next({ sessionId: id, scheduleId: run.scheduleId, resumeAt: pause.resumeAt, auto: false });
+    this.pushUpdate(id);
+  }
+
+  // Every paused session whose limit has reset, continued in the order they paused (decision 4).
+  // Each continue claims its slot synchronously, so the queue keeps that order.
+  private limitTick(now = Date.now()): void {
+    if (this.destroyed) return;
+    const due = this.registry.listSessions().flatMap((s) =>
+      s.status === "paused_limit" &&
+      s.limitPause &&
+      !s.limitPause.hold &&
+      Date.parse(s.limitPause.resumeAt) + LIMIT_RESUME_GRACE_MS <= now &&
+      !this.waiting.has(s.id) &&
+      !this.limitResuming.has(s.id)
+        ? [{ id: s.id, pausedAt: s.limitPause.pausedAt }]
+        : [],
+    );
+    for (const { id } of due.sort((a, b) => a.pausedAt.localeCompare(b.pausedAt)))
+      void this.continueAfterLimit(id, "auto").catch((err: unknown) =>
+        console.warn(`[supervisor] could not continue session ${id} after the usage limit: ${(err as Error).message}`),
+      );
+  }
+
+  // The session ends while paused (stop, finish, retirement): nothing continues it, and the clocks
+  // it froze are gone with it. True when it was paused.
+  private dropLimitPause(id: string): boolean {
+    const row = this.registry.listSessions().find((x) => x.id === id);
+    if (row?.limitPause) this.registry.setLimitPause(id, undefined);
+    const minion = this.minionRuns.get(id);
+    if (minion) minion.frozen = undefined;
+    const scheduled = this.scheduleRuns.get(id);
+    if (scheduled) scheduled.capLeft = undefined;
+    return row?.status === "paused_limit";
+  }
+
+  // The time caps of a minion or scheduled run stand still while the plan's limit holds the turn
+  // (decisions 9-10): what is left of them is kept, and thawClocks arms it again.
+  private freezeClocks(id: string): void {
+    const now = Date.now();
+    const minion = this.minionRuns.get(id);
+    if (minion && (minion.capTimer || minion.graceTimer)) {
+      const frozen = {
+        ...(minion.capTimer && minion.capDeadline !== undefined ? { cap: Math.max(0, minion.capDeadline - now) } : {}),
+        ...(minion.graceTimer && minion.graceDeadline !== undefined ? { grace: Math.max(0, minion.graceDeadline - now) } : {}),
+      };
+      this.clearMinionClock(minion);
+      minion.frozen = frozen;
+    }
+    const scheduled = this.scheduleRuns.get(id);
+    if (scheduled?.capTimer && scheduled.capDeadline !== undefined) {
+      scheduled.capLeft = Math.max(0, scheduled.capDeadline - now);
+      clearTimeout(scheduled.capTimer);
+      scheduled.capTimer = undefined;
+    }
+  }
+
+  private thawClocks(id: string): void {
+    const minion = this.minionRuns.get(id);
+    if (minion?.frozen) {
+      const { cap, grace } = minion.frozen;
+      minion.frozen = undefined;
+      if (cap !== undefined) this.startMinionClock(id, cap);
+      if (grace !== undefined && !minion.attended) this.startMinionGrace(id, minion, grace);
+    }
+    const scheduled = this.scheduleRuns.get(id);
+    if (scheduled?.capLeft !== undefined) {
+      const left = scheduled.capLeft;
+      scheduled.capLeft = undefined;
+      this.startScheduleClock(id, left);
+    }
+  }
+
   // ── Scheduled runs (docs/specs/2026-11-06-scheduled-tasks.md) ───────────────────────────────
   //
   // A scheduled run in a project analyses and answers in one turn (decision 2). Its end — the
@@ -5227,12 +5528,13 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   }
 
   // «Посіпака»'s time cap, from the spawn: past it the run has failed, and its retirement stops
-  // the child.
-  private startScheduleClock(id: string): void {
+  // the child. `ms`: what is left of it after a pause on the plan's usage limit.
+  private startScheduleClock(id: string, ms = MINION_TIME_CAP_MS): void {
     const run = this.scheduleRuns.get(id);
     if (!run) return;
     clearTimeout(run.capTimer);
-    run.capTimer = setTimeout(() => this.endScheduleRun(id, { outcome: "timeout" }), MINION_TIME_CAP_MS);
+    run.capDeadline = Date.now() + ms;
+    run.capTimer = setTimeout(() => this.endScheduleRun(id, { outcome: "timeout" }), ms);
     run.capTimer.unref();
   }
 
@@ -5244,6 +5546,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     const s = this.registry.listSessions().find((x) => x.id === id);
     if (!s) return;
     this.forgetScheduleRun(id);
+    this.dropLimitPause(id);
     this.unpark(id);
     await this.queueTaskReport(id, this.map.get(id)?.transcript);
     await this.preview?.retire(id).catch(() => {});
@@ -5299,6 +5602,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     clearTimeout(run.graceTimer);
     run.capTimer = undefined;
     run.graceTimer = undefined;
+    run.frozen = undefined;
   }
 
   // report_outcome accepted a verdict: it waits for the end of the turn, and the clock stops —
@@ -5310,12 +5614,20 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     this.clearMinionClock(run);
   }
 
-  private startMinionClock(id: string): void {
+  // `ms`: what is left of the cap after a pause on the plan's usage limit.
+  private startMinionClock(id: string, ms = MINION_TIME_CAP_MS): void {
     const run = this.minionRuns.get(id);
     if (!run || run.attended) return;
     this.clearMinionClock(run);
-    run.capTimer = setTimeout(() => void this.minionTimeCap(id), MINION_TIME_CAP_MS);
+    run.capDeadline = Date.now() + ms;
+    run.capTimer = setTimeout(() => void this.minionTimeCap(id), ms);
     run.capTimer.unref();
+  }
+
+  private startMinionGrace(id: string, run: MinionRun, ms = MINION_GRACE_MS): void {
+    run.graceDeadline = Date.now() + ms;
+    run.graceTimer = setTimeout(() => void this.minionAbort(id), ms);
+    run.graceTimer.unref();
   }
 
   // The cap: tell the run to stop and report where it stands, the way the watchdog tells a
@@ -5327,8 +5639,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     const s = this.registry.listSessions().find((x) => x.id === id);
     if (!s || run.attended || run.verdict || run.phase !== "work") return;
     run.capped = true;
-    run.graceTimer = setTimeout(() => void this.minionAbort(id), MINION_GRACE_MS);
-    run.graceTimer.unref();
+    this.startMinionGrace(id, run);
     await this.sendAsKermanych(id, MINION_TIME_CAP_PROMPT, this.turnRunning(s) ? "steer" : "prompt").catch((err: unknown) =>
       console.warn(`[supervisor] could not tell minion session ${id} its time is up: ${(err as Error).message}`),
     );
@@ -5596,8 +5907,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       const launchFailure = this.minionRuns.get(sessionId)?.starting === true || this.scheduleRuns.get(sessionId)?.starting === true;
       // `in_review` counts as ended cleanly: the PR turn finished, and the reaper stops that
       // child on purpose (a review takes as long as a human takes). Without it here, every
-      // reaped review session would flip to `error` on its own child's exit.
-      const settled = live.live.status === "stopped" || live.live.status === "done" || live.live.status === "in_review";
+      // reaped review session would flip to `error` on its own child's exit. `paused_limit` too:
+      // a session waiting hours for the plan's usage limit is reaped the same way.
+      const settled = live.live.status === "stopped" || live.live.status === "done" || live.live.status === "in_review" || live.live.status === "paused_limit";
       if (!launchFailure && live.live.status !== "stopped" && (signedOut || !settled)) {
         live.live.status = "error";
         live.live.error = reason;
@@ -5694,11 +6006,12 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // A wake settles transient in-flight states (a run that crashed mid-turn must not stay
     // «thinking» forever), but a session that came to rest on review keeps that: resuming to
     // read its transcript or hand it a follow-up must not demote a pushed PR back to `done`.
+    // A pause on the plan's usage limit keeps too: opening the session must not end it.
     // The reducer state rests too, not just the displayed status: onRpcEvent copies
     // `state.status` over `live.status` on every frame, and omp sends one (a `setWidget` UI
     // request) while shutting down. Left at wireLive's INITIAL `queued`, a reaped resumed child
     // would flip to `queued` mid-stop and onExit would mark the finished session `error`.
-    const rested: Session["status"] = s.status === "in_review" ? "in_review" : "done";
+    const rested: Session["status"] = s.status === "in_review" || s.status === "paused_limit" ? s.status : "done";
     live.state = { status: rested };
     live.live.status = rested;
     this.registry.updateSession(id, { status: rested });
