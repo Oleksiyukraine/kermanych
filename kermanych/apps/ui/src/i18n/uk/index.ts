@@ -3693,6 +3693,7 @@ export const uk = {
       effort: 'Рівень роздумів',
       worktree: 'Працює в окремому worktree',
       send: 'Надіслати',
+      stop: 'Зупинити агента',
       placeholder: 'напиши наступний крок…',
       contextPct: 'контекст {pc}%',
       tokens: '{count} токенів',

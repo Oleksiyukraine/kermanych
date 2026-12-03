@@ -214,12 +214,16 @@
         :voice-modes="voiceModes"
         :voice-mode="voiceMode"
         :dictation="dictation"
+        :stoppable="composerStop && (running || stopping)"
+        :stopping="stopping"
+        :stop-disabled="pending"
         @send="(text, images) => emit('send', text, images)"
         @effort="(level) => emit('effort', level)"
         @set-model="(p) => emit('setModel', p)"
         @voice="voice ? emit('voiceEnd') : emit('voiceStart')"
         @voice-mode="(mode) => emit('voiceMode', mode)"
         @dictate="emit('dictate')"
+        @stop="emit('stop')"
       >
         <template #actions>
           <KIconButton
@@ -296,6 +300,9 @@ const props = withDefaults(
     branching?: boolean;
     // A stop is in flight — ■; stays until the status is no longer running.
     stopping?: boolean;
+    // The host stops the agent from the composer: while it runs, the composer's send FAB is «■»
+    // whenever there is nothing to send (KComposer `stoppable`), emitting `stop`.
+    composerStop?: boolean;
     // A stalled agent is being restarted — the stall banner's «Перезапустити».
     restarting?: boolean;
     // The host page shows this session's status line (KStatusLine) itself, with the silence and
@@ -343,6 +350,7 @@ const props = withDefaults(
     refreshing: false,
     branching: false,
     stopping: false,
+    composerStop: false,
     restarting: false,
     statusLine: false,
     answering: false,

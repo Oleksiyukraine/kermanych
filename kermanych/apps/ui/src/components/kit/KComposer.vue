@@ -148,7 +148,24 @@
         <span class="k-composer__spacer"></span>
         <span v-if="stats" class="k-composer__stats mono">{{ stats }}</span>
         <slot name="actions" />
+        <!-- While the host's agent runs and nothing is typed, the FAB that would sit there
+             blocked is «■» instead: it stops the agent. Anything typed (or attached) brings the
+             send back, so a message can still reach the agent mid-turn. -->
         <button
+          v-if="showStop"
+          type="button"
+          class="k-composer__send k-composer__send--stop"
+          v-tip="t('kit.composer.stop')"
+          :aria-label="t('kit.composer.stop')"
+          :aria-busy="stopping || undefined"
+          :disabled="stopping || stopDisabled"
+          @click="emit('stop')"
+        >
+          <KSpinner v-if="stopping" :size="12" />
+          <span v-else aria-hidden="true">■</span>
+        </button>
+        <button
+          v-else
           type="submit"
           class="k-composer__send"
           :class="{ 'k-composer__send--due': dictation?.countdown }"
@@ -279,6 +296,13 @@ const props = withDefaults(
     voiceMode?: VoiceMode | undefined;
     // Dictation into this composer while it runs (composables/useComposerDictation), else null.
     dictation?: ComposerDictationState | null | undefined;
+    // The host's agent is running and the host can stop it: with nothing to send, the send FAB
+    // is «■», which emits `stop`.
+    stoppable?: boolean | undefined;
+    // The stop request is on its way: «■» spins and is locked.
+    stopping?: boolean | undefined;
+    // «■» is shown but locked (the session is pending another action's result).
+    stopDisabled?: boolean | undefined;
   }>(),
   {
     disabled: false,
@@ -291,6 +315,9 @@ const props = withDefaults(
     voiceModes: false,
     voiceMode: 'dictation',
     dictation: null,
+    stoppable: false,
+    stopping: false,
+    stopDisabled: false,
   },
 );
 
@@ -305,6 +332,8 @@ const emit = defineEmits<{
   voiceMode: [mode: VoiceMode];
   // ⌥D in the field: toggles dictation whatever the mode (decision 13).
   dictate: [];
+  // «■» in place of the send FAB (`stoppable`).
+  stop: [];
 }>();
 
 // ── 🎤 ────────────────────────────────────────────────────────────────────────
@@ -475,6 +504,9 @@ function restoreImages(list: readonly ImageInput[]): void {
 defineExpose({ restoreImages, submit, field: () => fieldEl.value });
 
 const canSend = computed(() => props.modelValue.trim().length > 0 || attachImages.value.length > 0);
+// «■» takes the FAB's place only while there is nothing to send — the send FAB would be blocked
+// there anyway; an image still being read is a send on its way, not a stop.
+const showStop = computed(() => props.stoppable && !canSend.value && reading.value === 0);
 
 // The session's numbers, one readout at the end of the row:
 // `контекст 14% · 6.2M токенів · $5.09`. Every piece is either true or absent, and each is
@@ -689,6 +721,17 @@ function submit(): void {
   &:disabled {
     opacity: 0.4;
     cursor: default;
+  }
+}
+
+// «■» is a smaller glyph than «↑» at the same size; the disc stays the same. A stop on its way
+// spins at full strength rather than fading like a blocked button.
+.k-composer__send--stop {
+  font-size: 13px;
+
+  &[aria-busy='true'] {
+    opacity: 1;
+    cursor: progress;
   }
 }
 
