@@ -505,6 +505,14 @@ get the tool (native sessions ask through their harness's own form in the termin
 independent questions into one form and to go back to one question at a time when you ask for
 it. Spec: `docs/specs/2026-12-02-decision-questionnaire.md`.
 
+**Switching «Анкета рішень» off.** «Налаштування → ШІ-провайдер → «Анкета рішень»» (on by default,
+this machine only) brings back the way agents asked before the form: with it off, no session gets
+`ask_decisions`, an operator's «Керманич» session is told to ask one question per message and
+end its turn — over the `deep-analysis` skill (your library copy included) and the `/ask` helper —
+and the «Глибокий аналіз» prompt asks one question per message in native sessions too. It applies
+when a session next starts or resumes; a form already open stays until you answer it. Spec:
+`docs/specs/2026-12-02-decision-questionnaire-switch.md`.
+
 **«Маркетолог» analyses how people use the product, or sets its tracking up.** It is the third
 item of the «Нова задача» ▾ menu and a checkbox in the launcher, and it is stored on the card
 (`tasks.marketer`), so any launch of the card runs it. Kermanych collects no user data itself: the

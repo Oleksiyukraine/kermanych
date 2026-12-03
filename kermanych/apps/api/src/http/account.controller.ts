@@ -1,5 +1,5 @@
-import { BadRequestException, Body, Controller, Get, Post } from "@nestjs/common";
-import { isAgentLanguage, isSkillImprovementLevel, SKILL_IMPROVEMENT_LEVELS, type AgentLanguage, type SkillImprovementLevel } from "@kermanych/core";
+import { BadRequestException, Body, Controller, Get, Post, Put } from "@nestjs/common";
+import { isAgentLanguage, isSkillImprovementLevel, SKILL_IMPROVEMENT_LEVELS, type AgentLanguage, type QuestionnaireSettings, type SkillImprovementLevel } from "@kermanych/core";
 import { RegistryService } from "../registry/registry.service";
 import { RuntimeCheckService, type RuntimeCheck } from "../runtime/runtime-check.service";
 
@@ -50,5 +50,20 @@ export class AccountController {
     if (!cur) throw new BadRequestException("not signed in");
     this.registry.setAuthSession({ ...cur, skillImprovementLevel: b.level });
     return { level: b.level };
+  }
+
+  // «Анкета рішень» on this machine (docs/specs/2026-12-02-decision-questionnaire-switch.md):
+  // machine-local, unlike the two above, and read fresh by every spawn, so the switch applies
+  // from a session's next start or resume.
+  @Get("questionnaire")
+  getQuestionnaire(): QuestionnaireSettings {
+    return this.registry.getQuestionnaireSettings();
+  }
+
+  @Put("questionnaire")
+  setQuestionnaire(@Body() b: { enabled?: unknown }): QuestionnaireSettings {
+    if (typeof b?.enabled !== "boolean") throw new BadRequestException("enabled must be a boolean");
+    this.registry.setQuestionnaireSettings({ enabled: b.enabled });
+    return this.registry.getQuestionnaireSettings();
   }
 }

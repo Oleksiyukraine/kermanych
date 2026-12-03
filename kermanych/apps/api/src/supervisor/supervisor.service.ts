@@ -133,6 +133,7 @@ import {
   type QaRunScope,
   type TesterRefusal,
   ASK_DECISIONS_TOOL,
+  ONE_QUESTION_APPEND,
   QUESTIONNAIRE_METHOD,
   askDecisionsTool,
   decisionAnswersValid,
@@ -1121,14 +1122,17 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // operator reopened it, it is an ordinary conversation again — and a «Тестування» run, which
   // never asks (docs/specs/2026-12-02-testing-scenarios.md, decision 10). The same rule withholds
   // `ask_decisions` («Анкета рішень», docs/specs/2026-12-02-decision-questionnaire.md, decision 3),
-  // and so does a discussion branch: it runs with no tools at all, and its append says so.
+  // and so does a discussion branch: it runs with no tools at all, and its append says so. The
+  // operator's machine-local switch withholds it from every session
+  // (docs/specs/2026-12-02-decision-questionnaire-switch.md); systemAppendOpts then asks one
+  // question per message.
   private async spawnOpts(id: string, cwd: string, skillsConfig: string | undefined): Promise<Pick<RuntimeLaunchOpts, "configPaths" | "onSpawn" | "hostTools">> {
     const row = this.registry.listSessions().find((x) => x.id === id);
-    const unattended = row?.minion === true || !!row?.testRun || this.scheduleRuns.has(id);
+    const unattended = this.unattended(id);
     const overlay = await this.resources?.ompOverlay(cwd);
     const noAsk = unattended ? await noAskOverlay() : undefined;
     const configPaths = [skillsConfig, overlay, noAsk].filter((p): p is string => !!p);
-    const asks = !unattended && row?.kind !== "discussion";
+    const asks = !unattended && row?.kind !== "discussion" && this.registry.getQuestionnaireSettings().enabled;
     return {
       ...(configPaths.length ? { configPaths } : {}),
       ...(asks ? { hostTools: [askDecisionsTool(resolveLanguage(process.env.KERMANYCH_LANGUAGE, this.registry.getAuthSession()?.agentLanguage))] } : {}),
@@ -1139,6 +1143,12 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
         if (l) l.pid = pid;
       },
     };
+  }
+
+  // A run no operator answers while it is in flight: «Посіпака», «Тестування», a scheduled run.
+  private unattended(id: string): boolean {
+    const row = this.registry.listSessions().find((x) => x.id === id);
+    return row?.minion === true || !!row?.testRun || this.scheduleRuns.has(id);
   }
 
   // A row the removed managed claude-code backend ran: it cannot be continued in «Керманич».
@@ -1694,7 +1704,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     const configPath = await this.ompSkills(project.id, project.localRepoPath, session.id);
     const extensionPath = await this.ompTriggers(project.id, project.localRepoPath, session.id);
     const browserMcp = this.browser?.bindingFor(session.id);
-    const rpc = createRuntime({ cwd: project.localRepoPath, ...launchToolsFor({ kind: "chat" }), ...(await this.spawnOpts(session.id, project.localRepoPath, configPath)), ...(extensionPath ? { extensionPath } : {}), ...(browserMcp ? { mcp: browserMcp } : {}), ...this.systemAppendOpts(project.id, "chat") });
+    const rpc = createRuntime({ cwd: project.localRepoPath, ...launchToolsFor({ kind: "chat" }), ...(await this.spawnOpts(session.id, project.localRepoPath, configPath)), ...(extensionPath ? { extensionPath } : {}), ...(browserMcp ? { mcp: browserMcp } : {}), ...this.systemAppendOpts(session.id, project.id, "chat") });
     const live = this.wireLive(session.id, rpc, "queued");
     try {
       await this.startChild(session.id, rpc);
@@ -1887,16 +1897,21 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // `synergy`: a «Синергія» child's rendered instruction (synergyInstruction), which takes the
   // docs-policy line's place (docs/specs/2026-11-06-synergy.md, decision 7): the prototype writes
   // no docs, and the child starts with no opening prompt, so its role must live here to survive
-  // resumes and `/compact`.
-  private systemAppendOpts(projectId: string, kind: Session["kind"], synergy?: string, crossRepo?: string): { appendSystemPrompt?: string } {
+  // resumes and `/compact`. With «Анкета рішень» switched off on this machine, an operator's
+  // session (not an unattended run, not a tool-less discussion branch) is told to ask one
+  // question per message over the skills and helpers that say «in waves»
+  // (docs/specs/2026-12-02-decision-questionnaire-switch.md).
+  private systemAppendOpts(id: string, projectId: string, kind: Session["kind"], synergy?: string, crossRepo?: string): { appendSystemPrompt?: string } {
     const language = languageAppendFor(this.registry.getAuthSession()?.agentLanguage);
     const projects = this.registry.listProjects();
     const project = projects.find((p) => p.id === projectId);
     const docs = synergy ? undefined : project?.docsRequired ? docsPolicyAppend(docsPolicy(project.docsPolicy)) : undefined;
     const research = kind === "chat" && project ? researchProjects(project, projects) : undefined;
+    const oneQuestion =
+      kind !== "discussion" && !this.registry.getQuestionnaireSettings().enabled && !this.unattended(id) ? ONE_QUESTION_APPEND : undefined;
     // The machine resource paragraph (test workers, no watch mode) while limits apply; a
     // cross-repo session's repositories and roles last (docs/specs/2026-12-02-cross-repo-cards.md).
-    const append = [language, docs, this.resources?.promptParagraph(), launchAppendFor(kind, research), synergy, crossRepo].filter(Boolean).join("\n\n");
+    const append = [language, docs, oneQuestion, this.resources?.promptParagraph(), launchAppendFor(kind, research), synergy, crossRepo].filter(Boolean).join("\n\n");
     return append ? { appendSystemPrompt: append } : {};
   }
 
@@ -2040,7 +2055,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     const extensionPath = saved.synergy ? undefined : await this.ompTriggers(project.id, cwd, id);
     const browserMcp = this.browser?.bindingFor(id);
     const cross = this.crossRepoSpawn(saved);
-    const rpc = createRuntime({ cwd, addDirs: cross.addDirs, model, ...(effort ? { thinking: effort } : {}), ...(fork ? { fork } : {}), ...launchToolsFor(saved), ...(await this.spawnOpts(id, cwd, configPath)), ...(extensionPath ? { extensionPath } : {}), ...(browserMcp ? { mcp: browserMcp } : {}), ...this.systemAppendOpts(project.id, saved.kind, synergy, cross.block) });
+    const rpc = createRuntime({ cwd, addDirs: cross.addDirs, model, ...(effort ? { thinking: effort } : {}), ...(fork ? { fork } : {}), ...launchToolsFor(saved), ...(await this.spawnOpts(id, cwd, configPath)), ...(extensionPath ? { extensionPath } : {}), ...(browserMcp ? { mcp: browserMcp } : {}), ...this.systemAppendOpts(id, project.id, saved.kind, synergy, cross.block) });
     const live = this.wireLive(id, rpc, "queued");
     try {
       await this.startChild(id, rpc);
@@ -2206,7 +2221,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     } catch (err) {
       console.warn(`[supervisor] no deep-analysis skill for ${session.id}: ${(err as Error).message}`);
     }
-    return deepAnalysisPrompt(firstPrompt) + block;
+    return deepAnalysisPrompt(firstPrompt, { questionnaire: this.registry.getQuestionnaireSettings().enabled }) + block;
   }
 
   // Undo launch's git side effects: the worktree (or the in-place checkout) and the branch, in
@@ -2270,7 +2285,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     const extensionPath = await this.ompTriggers(s.projectId, cwd, child.id);
     // A cross-repo parent's linked worktrees and roles reach the fork too (docs/specs/2026-12-02-cross-repo-cards.md).
     const cross = this.crossRepoSpawn(s);
-    const rpc = createRuntime({ cwd, addDirs: cross.addDirs, fork: forkHandle, ...launchToolsFor({ kind: "discussion" }), ...(await this.spawnOpts(child.id, cwd, configPath)), ...(extensionPath ? { extensionPath } : {}), ...this.systemAppendOpts(s.projectId, "discussion", undefined, cross.block) });
+    const rpc = createRuntime({ cwd, addDirs: cross.addDirs, fork: forkHandle, ...launchToolsFor({ kind: "discussion" }), ...(await this.spawnOpts(child.id, cwd, configPath)), ...(extensionPath ? { extensionPath } : {}), ...this.systemAppendOpts(child.id, s.projectId, "discussion", undefined, cross.block) });
     const childLive = this.wireLive(child.id, rpc, "queued");
     try {
       await this.startChild(child.id, rpc);
@@ -2347,7 +2362,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     const configPath = await this.ompSkills(s.projectId, cwd, child.id);
     const extensionPath = await this.ompTriggers(s.projectId, cwd, child.id);
     const cross = this.crossRepoSpawn(s);
-    const rpc = createRuntime({ cwd, addDirs: cross.addDirs, ...launchToolsFor({ kind: "review" }), ...(await this.spawnOpts(child.id, cwd, configPath)), ...(extensionPath ? { extensionPath } : {}), ...this.systemAppendOpts(s.projectId, "review", undefined, cross.block) });
+    const rpc = createRuntime({ cwd, addDirs: cross.addDirs, ...launchToolsFor({ kind: "review" }), ...(await this.spawnOpts(child.id, cwd, configPath)), ...(extensionPath ? { extensionPath } : {}), ...this.systemAppendOpts(child.id, s.projectId, "review", undefined, cross.block) });
     const childLive = this.wireLive(child.id, rpc, "queued");
     try {
       await this.startChild(child.id, rpc);
@@ -2474,7 +2489,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     const extensionPath = await this.ompTriggers(child.projectId, cwd, child.id);
     const browserMcp = this.browser?.bindingFor(child.id);
     const cross = this.crossRepoSpawn(child);
-    const rpc = createRuntime({ cwd, addDirs: cross.addDirs, ...(child.model ? { model: child.model } : {}), ...(child.effort ? { thinking: child.effort } : {}), ...launchToolsFor({ kind: "review" }), ...(await this.spawnOpts(child.id, cwd, configPath)), ...(extensionPath ? { extensionPath } : {}), ...(browserMcp ? { mcp: browserMcp } : {}), ...this.systemAppendOpts(child.projectId, "review", undefined, cross.block) });
+    const rpc = createRuntime({ cwd, addDirs: cross.addDirs, ...(child.model ? { model: child.model } : {}), ...(child.effort ? { thinking: child.effort } : {}), ...launchToolsFor({ kind: "review" }), ...(await this.spawnOpts(child.id, cwd, configPath)), ...(extensionPath ? { extensionPath } : {}), ...(browserMcp ? { mcp: browserMcp } : {}), ...this.systemAppendOpts(child.id, child.projectId, "review", undefined, cross.block) });
     const childLive = this.wireLive(child.id, rpc, "queued");
     try {
       await this.startChild(child.id, rpc);
@@ -5647,7 +5662,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     const browserMcp = (s.kind === "discussion" || s.kind === "review") && s.tester !== true ? undefined : this.browser?.bindingFor(id);
     // A cross-repo session (or a fork of one) wakes with its linked worktrees and roles again.
     const cross = this.crossRepoSpawn(s);
-    const rpc = createRuntime({ cwd: dir, addDirs: cross.addDirs, ...launchToolsFor(s), ...(await this.spawnOpts(id, dir, configPath)), ...(extensionPath ? { extensionPath } : {}), ...(browserMcp ? { mcp: browserMcp } : {}), ...this.systemAppendOpts(s.projectId, s.kind, synergy, cross.block) });
+    const rpc = createRuntime({ cwd: dir, addDirs: cross.addDirs, ...launchToolsFor(s), ...(await this.spawnOpts(id, dir, configPath)), ...(extensionPath ? { extensionPath } : {}), ...(browserMcp ? { mcp: browserMcp } : {}), ...this.systemAppendOpts(id, s.projectId, s.kind, synergy, cross.block) });
     const live = this.wireLive(id, rpc, s.status);
     try {
       await this.startChild(id, rpc);
