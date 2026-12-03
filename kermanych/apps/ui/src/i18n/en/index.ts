@@ -3684,6 +3684,7 @@ export const en: MessageSchema = {
       effort: 'Reasoning effort',
       worktree: 'Runs in a separate worktree',
       send: 'Send',
+      stop: 'Stop the agent',
       placeholder: 'write the next step…',
       contextPct: 'context {pc}%',
       tokens: '{count} tokens',
