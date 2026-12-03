@@ -2309,6 +2309,7 @@ const STATUS_WORD: Record<SessionStatus, string> = {
   stopped: 'stopped',
   merged: 'merged',
   conflict: 'conflict',
+  paused_limit: 'pausedLimit',
 };
 function prNumber(url: string): string {
   const n = /\/pull\/(\d+)/.exec(url)?.[1];
