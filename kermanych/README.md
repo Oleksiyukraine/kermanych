@@ -1263,10 +1263,13 @@ pnpm build:app    # build the dmg + zip (macOS) or AppImage (Linux) under apps/u
 ```
 
 On macOS `pnpm dev:app` runs the stock `Electron.app` from `node_modules`. Before the launch it
-writes `Kermanych` into that bundle's `Info.plist` (`CFBundleName`, `CFBundleDisplayName`) and
-re-registers it with LaunchServices, so the Dock and the application menu say «Kermanych»
-rather than «Electron» (`brandDevElectron` in `apps/ui/quasar.config.ts`). An Electron
-reinstall restores the stock plist; the next `pnpm dev:app` writes it again.
+writes `Kermanych` into that bundle's `Info.plist` (`CFBundleName`) and into every
+`<lang>.lproj/InfoPlist.strings` (`CFBundleDisplayName`, with `LSHasLocalizedDisplayName` set),
+then re-registers it with LaunchServices, so the application menu and the Dock tooltip say
+«Kermanych» rather than «Electron» (`brandDevElectron` in `apps/ui/quasar.config.ts`). The
+`Info.plist` `CFBundleDisplayName` stays `Electron`: macOS shows the localized name only while it
+matches the bundle's file name. An Electron reinstall restores the stock bundle; the next
+`pnpm dev:app` writes it again. A running dev app picks the name up on its next launch.
 
 A local build is signed only when a **Developer ID Application** identity is in your login
 keychain: electron-builder finds it by itself, and macOS asks once whether `codesign` may use the
