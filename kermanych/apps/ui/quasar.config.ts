@@ -5,7 +5,7 @@ import { defineConfig } from '#q-app/wrappers';
 import { execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 // The one version of the app: electron-builder stamps it into the bundle (app.getVersion(),
@@ -25,10 +25,13 @@ const WHISPER_BUILD_SCRIPT = join(appDir, 'scripts', 'build-whisper-server.sh');
 const WHISPER_SERVER = join(appDir, '..', '..', '.whisper-build', 'bin', 'whisper-server');
 
 // `pnpm dev:app` runs the stock Electron.app from node_modules, so the Dock and the application
-// menu name it «Electron»: macOS takes the name from the bundle's Info.plist, and app.setName()
-// does not reach the Dock. Write our product name into that Info.plist before the dev launch.
-// The stock bundle is ad-hoc signed with its Info.plist unbound, so the edit breaks no
-// signature. LaunchServices caches bundle names per path, so a changed bundle is re-registered.
+// menu name it «Electron»: app.setName() reaches neither. The menu takes CFBundleName from the
+// bundle's Info.plist. The Dock tooltip is the bundle's display name, which is its file name
+// («Electron») unless the bundle localizes it: Info.plist sets LSHasLocalizedDisplayName, keeps
+// CFBundleDisplayName equal to the file name (otherwise macOS takes the bundle for one the user
+// renamed and shows the file name), and every <lang>.lproj/InfoPlist.strings names the product.
+// The stock bundle is ad-hoc signed with its Info.plist and resources unbound, so the edits break
+// no signature. LaunchServices caches bundle names per path, so a changed bundle is re-registered.
 const PRODUCT_NAME = 'Kermanych';
 const LSREGISTER =
   '/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister';
@@ -37,11 +40,30 @@ function brandDevElectron() {
   const electronBinary = createRequire(import.meta.url)('electron') as string;
   const bundle = resolve(dirname(electronBinary), '..', '..');
   const plist = join(bundle, 'Contents', 'Info.plist');
+  const plistValues: [key: string, type: string, value: string][] = [
+    ['CFBundleName', '-string', PRODUCT_NAME],
+    ['CFBundleDisplayName', '-string', basename(bundle, '.app')],
+    ['LSHasLocalizedDisplayName', '-bool', 'true'],
+  ];
   let changed = false;
-  for (const key of ['CFBundleName', 'CFBundleDisplayName']) {
-    const current = execFileSync('plutil', ['-extract', key, 'raw', plist], { encoding: 'utf8' }).trim();
-    if (current === PRODUCT_NAME) continue;
-    execFileSync('plutil', ['-replace', key, '-string', PRODUCT_NAME, plist]);
+  for (const [key, type, value] of plistValues) {
+    let current: string | undefined;
+    try {
+      current = execFileSync('plutil', ['-extract', key, 'raw', plist], { encoding: 'utf8', stdio: 'pipe' }).trim();
+    } catch {
+      current = undefined; // the stock plist has no LSHasLocalizedDisplayName
+    }
+    if (current === value) continue;
+    execFileSync('plutil', ['-replace', key, type, value, plist]);
+    changed = true;
+  }
+  const strings = `CFBundleName = "${PRODUCT_NAME}";\nCFBundleDisplayName = "${PRODUCT_NAME}";\n`;
+  const resources = join(bundle, 'Contents', 'Resources');
+  for (const entry of readdirSync(resources)) {
+    if (!entry.endsWith('.lproj')) continue;
+    const file = join(resources, entry, 'InfoPlist.strings');
+    if (existsSync(file) && readFileSync(file, 'utf8') === strings) continue;
+    writeFileSync(file, strings);
     changed = true;
   }
   if (changed) execFileSync(LSREGISTER, ['-f', bundle]);
