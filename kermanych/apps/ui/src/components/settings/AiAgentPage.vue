@@ -42,9 +42,13 @@
     <!-- «Посіпака» in a project: switching it on for this project on this machine, and the
          machine's cap and pause. -->
     <MinionMachineBlock v-if="def.id === MINION_AGENT_ID && owner.scope === 'project'" :project-id="owner.id" />
-    <!-- «Тестувальник» in a project: this machine's test accounts, sign-in page and notes
-         (docs/specs/2026-11-04-qa-tester-agent.md, decision 14). -->
-    <TesterPanel v-if="def.id === TESTER_AGENT_ID && owner.scope === 'project'" :project-id="owner.id" />
+    <!-- «Тестувальник» and «Тестування за сценарієм» in a project: their accounts, sign-in page,
+         notes and model are edited on «Тестування» (docs/specs/2026-12-03-testing-settings-on-testing-page.md,
+         decision 1); this line leads there. -->
+    <p v-if="(def.id === TESTER_AGENT_ID || def.id === SCENARIO_TESTER_AGENT_ID) && owner.scope === 'project'" class="agp__note">
+      {{ t('aiTeam.agents.testingSettings') }}
+      <RouterLink :to="testingSettingsRoute(owner.id)">{{ t('aiTeam.agents.testingSettingsLink') }}</RouterLink>
+    </p>
     <!-- «Маркетолог» in a project: the analytics its agents can read
          (docs/specs/2026-12-02-marketer-agent.md, decision 16). -->
     <MarketerAnalyticsBlock v-if="def.id === MARKETER_AGENT_ID && owner.scope === 'project'" :project-id="owner.id" />
@@ -71,13 +75,13 @@
 // at the workspace scope and a read-only resolution at the project scope (decision 1).
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { MARKETER_AGENT_ID, MINION_AGENT_ID, TESTER_AGENT_ID, type AgentDef } from '@kermanych/core';
+import { MARKETER_AGENT_ID, MINION_AGENT_ID, SCENARIO_TESTER_AGENT_ID, TESTER_AGENT_ID, type AgentDef } from '@kermanych/core';
 import type { AiOwner } from '@kermanych/cloud';
 import AiAgentEditor from './AiAgentEditor.vue';
 import AiAgentReadonly from './AiAgentReadonly.vue';
 import MinionMachineBlock from './MinionMachineBlock.vue';
 import MarketerAnalyticsBlock from './MarketerAnalyticsBlock.vue';
-import TesterPanel from './TesterPanel.vue';
+import { testingSettingsRoute } from '../../lib/tester';
 
 const props = defineProps<{ def: AgentDef; owner: AiOwner; workspaceId: string | undefined; workspaceName: string | undefined }>();
 const emit = defineEmits<{ 'open-workspace': [] }>();

@@ -16,7 +16,7 @@
       >{{ a.name }}</KBtn>
       <span v-if="!accounts.length" class="k-sign-in__empty">
         {{ t('agents.browser.signIn.empty') }}
-        <RouterLink :to="{ name: 'ai-team', params: { section: 'agents', item: TESTER_AGENT_ID } }">{{ t('agents.browser.signIn.emptyLink') }}</RouterLink>
+        <RouterLink :to="testingSettingsRoute(session.projectId)">{{ t('agents.browser.signIn.emptyLink') }}</RouterLink>
       </span>
     </template>
     <KIconButton class="k-sign-in__close" :title="t('agents.browser.signIn.close')" @click="emit('update:open', false)">✕</KIconButton>
@@ -34,7 +34,7 @@
 // account into the page's form and submits it; a page with no form first goes to the login path.
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { TESTER_AGENT_ID, type Session, type TesterSettings } from '@kermanych/core';
+import type { Session, TesterSettings } from '@kermanych/core';
 import KBtn from './KBtn.vue';
 import KIconButton from './KIconButton.vue';
 import KSkeleton from './KSkeleton.vue';
@@ -42,6 +42,7 @@ import { useOrchestrator } from 'stores/orchestrator';
 import { errorText, useKeyedAction } from '../../composables/useAsyncAction';
 import { useLoadPhase } from '../../composables/useLoadPhase';
 import { isLoginPage, loginUrlFor } from '../../lib/sign-in';
+import { testingSettingsRoute } from '../../lib/tester';
 
 const props = defineProps<{ session: Session; url: string | null; open: boolean }>();
 const emit = defineEmits<{ 'update:open': [open: boolean] }>();
@@ -55,7 +56,7 @@ const settings = ref<TesterSettings | undefined>();
 const phase = useLoadPhase(() => settings.value === undefined);
 const accounts = computed(() => settings.value?.accounts ?? []);
 
-// Read again on every opening, so an account added in «Тестувальник» a minute ago is offered.
+// Read again on every opening, so an account added in the testing settings a minute ago is offered.
 async function load(): Promise<void> {
   const projectId = props.session.projectId;
   try {

@@ -1,8 +1,8 @@
 # «Тестування»: test accounts and settings on the testing page
 
 - **Branch:** `feature/move-test-credentials-to-testing`
-- **Status:** decisions agreed with the operator in the deep-analysis interview (2026-12-03); waiting
-  for the go-ahead.
+- **Status:** decisions agreed with the operator in the deep-analysis interview (2026-12-03) and
+  approved the same day; implemented on this branch.
 - **Scope:** `apps/ui` only (the «Тестування» page, the «ШІ-команда» agent pages, «Увійти як», the
   run start dialog), i18n `uk` / `en`, `kermanych/README.md`, the «Тестування» design README. No api,
   database or cloud change.
@@ -60,7 +60,8 @@ Rejected: an icon-only ⚙ next to the rail title (easy to miss — the very com
 
 The centre shows the settings; the URL carries `?settings=<projectId>`; the rail stays. Leaving with
 unsaved changes (another scenario, a run, «+ Нове тестування», another tab) asks first, exactly as the
-editor does.
+editor does. The bar has «Закрити» (back to the remembered scenario), «Скасувати зміни» (the form
+returns to what is saved) and «Зберегти».
 
 Rejected: a modal (cramped for the account list, and it hides the scenarios whose steps name the
 accounts).
@@ -125,10 +126,22 @@ Rejected: links only, without the warning (a run without accounts is found out m
 
 ## Verification
 
-- `pnpm exec vue-tsc --noEmit` in `apps/ui`.
-- `vitest run --maxWorkers=4` on the i18n completeness / plural specs and the specs touching the
-  changed files (`testing-view`, `tester-view`).
-- Live preview, 1280 wide: the rail row opens the settings; add an account, save, reload — it is there;
-  edit and click a scenario — the leave prompt; the link on «ШІ-команда → Тестувальник» and «Тестування
-  за сценарієм» opens the settings for that project; the start dialog with zero accounts shows the
-  warning and with one does not; the skeleton while loading.
+- `pnpm exec vue-tsc --noEmit` in `apps/ui` — clean.
+- `vitest run --maxWorkers=4 test/i18n-completeness.spec.ts test/i18n-plural.spec.ts test/sign-in.spec.ts
+  test/tester-view.spec.ts test/testing-store.spec.ts test/testing-view.spec.ts` — 63 tests pass.
+- Live preview (`.kermanych/preview.json`), 1280 wide; screens in
+  `docs/design/2026-12-03-testing-settings/screens/`:
+  - no project → «⚙ Налаштування тестування» disabled;
+  - «ШІ-команда → Агенти → Тестувальник» (project scope) shows the link line instead of the form
+    (`ai-team-tester-link@1280.png`);
+  - `?settings=<Acme Web>` opened with «Kermanych» selected switches to «Acme Web» and shows its
+    settings (`testing-settings@1280.png`); picking «Kermanych» in the sidebar afterwards closes
+    them and does not switch back;
+  - an account added → «+ Нове тестування» asks «Відкинути зміни?» with the settings' text;
+    «Скасувати» keeps the form; «Зберегти», reload — the account is there;
+  - with a scenario put into the store from the console (the preview has no cloud) and the start
+    dialog opened from the console (the web build disables «▶ Запустити»): with one account no
+    warning; its link closes the dialog and opens the settings; with the account removed the
+    warning shows (`start-no-accounts@1280.png`); «Закрити» returns to the remembered scenario.
+- Not verified here: the «Увійти як» empty-state link — the session browser exists only in the
+  desktop app; it uses the same `testingSettingsRoute` as the checked links.

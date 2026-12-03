@@ -36,7 +36,14 @@
         <p v-else class="trs__hint mono">{{ t('testing.start.noSessions') }}</p>
         <p class="trs__hint mono">{{ t('testing.start.sessionHint') }}</p>
       </template>
-      <p class="trs__hint mono">{{ t('testing.start.settingsHint') }}</p>
+      <!-- The project's testing settings on this machine (docs/specs/2026-12-03-testing-settings-on-testing-page.md,
+           decision 5): nothing while they are read, a warning when there is no account. -->
+      <p v-if="settingsError" class="trs__error mono">{{ t('testing.start.settingsFailed', { error: settingsError }) }}</p>
+      <p v-else-if="accountCount === 0" class="trs__warn mono">{{ t('testing.start.noAccounts') }}</p>
+      <p class="trs__hint mono">
+        <button type="button" class="trs__link" :disabled="starting" @click="openSettings">{{ t('testing.start.settingsLink') }}</button>
+        · {{ t('testing.start.settingsHint') }}
+      </p>
       <p v-if="refusalText" class="trs__error mono" role="alert">{{ refusalText }}</p>
       <p v-if="error" class="trs__error" role="alert">{{ error }}</p>
     </div>
@@ -53,6 +60,7 @@
 // is picked from this machine's open agent sessions of the project. The api's refusal shows in
 // the form, which stays open; a started run is handed to the page, which opens it.
 import { computed, ref, watch } from 'vue';
+import { useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import { testRunRefusal, type Platform, type TestRun, type TestScenario } from '@kermanych/core';
 import { useOrchestrator } from 'stores/orchestrator';
@@ -60,6 +68,7 @@ import { useTesting } from 'stores/testing';
 import { useSessionBrowser } from 'stores/browser';
 import { api, TestRunRefusedError, type TestingCopy } from '../../lib/api';
 import { relativeTime, renderTime } from '../../lib/time';
+import { testingSettingsRoute } from '../../lib/tester';
 import { errorText, useAsyncAction } from '../../composables/useAsyncAction';
 import { useLoadPhase } from '../../composables/useLoadPhase';
 import { useNow } from '../../composables/useNow';
@@ -75,6 +84,7 @@ const store = useOrchestrator();
 const testing = useTesting();
 const sessionBrowser = useSessionBrowser();
 const now = useNow();
+const router = useRouter();
 
 const open = computed({
   get: () => props.modelValue,
@@ -119,6 +129,23 @@ async function readCopies(projectId: string, gen: number): Promise<void> {
   }
 }
 
+// How many test accounts the project has on this machine: null until the read answers.
+const accountCount = ref<number | null>(null);
+const settingsError = ref<string | null>(null);
+async function readSettings(projectId: string, gen: number): Promise<void> {
+  try {
+    const res = await store.getTesterSettings(projectId);
+    if (gen === openGen) accountCount.value = res.accounts.length;
+  } catch (e) {
+    if (gen === openGen) settingsError.value = errorText(e);
+  }
+}
+
+function openSettings(): void {
+  open.value = false;
+  void router.push(testingSettingsRoute(props.scenario.projectId));
+}
+
 watch(
   open,
   async (isOpen) => {
@@ -129,8 +156,11 @@ watch(
     branches.value = null;
     branchesError.value = null;
     copies.value = [];
+    accountCount.value = null;
+    settingsError.value = null;
     if (!sessions.value.some((s) => s.id === sessionId.value)) sessionId.value = sessions.value[0]?.id ?? '';
     void readCopies(projectId, gen);
+    void readSettings(projectId, gen);
     try {
       const res = await api.listBranches(projectId);
       if (gen !== openGen) return;
@@ -219,6 +249,22 @@ const { run: clean, busy: cleaning } = useAsyncAction(
 
 .trs__clean {
   padding: 4px 8px;
+}
+
+.trs__warn {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--k-warning);
+}
+
+.trs__link {
+  padding: 0;
+  font: inherit;
+  color: var(--k-accent);
+  background: none;
+  border: 0;
+  cursor: pointer;
 }
 
 .trs__error {

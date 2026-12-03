@@ -50,7 +50,7 @@
               <button
                 type="button"
                 class="tst__card"
-                :class="{ 'tst__card--on': s.id === scenario?.id && mode !== 'new' }"
+                :class="{ 'tst__card--on': s.id === scenario?.id && mode !== 'new' && mode !== 'settings' }"
                 @click="openScenario(s.id)"
               >
                 <span class="tst__card-title">{{ s.title }}</span>
@@ -73,10 +73,26 @@
             <p class="mono">{{ t('testing.emptyHint') }}</p>
           </div>
         </template>
+
+        <!-- The project's testing settings on this machine, pinned under the list
+             (docs/specs/2026-12-03-testing-settings-on-testing-page.md, decision 2). -->
+        <button
+          type="button"
+          class="tst__settings"
+          :class="{ 'tst__settings--on': mode === 'settings' }"
+          :disabled="!projectId"
+          @click="openSettings"
+        >{{ t('testing.settings.rail') }}</button>
       </section>
 
       <!-- CENTRE -->
       <div v-if="!projectId" class="tst__blank mono">{{ t('testing.noProject') }}</div>
+      <TestingSettings
+        v-else-if="mode === 'settings'"
+        :project-id="projectId"
+        @close="closeSettings"
+        @dirty="editorDirty = $event"
+      />
       <section v-else-if="phase !== 'ready' && !loadError" class="tst__detail tst__body">
         <template v-if="phase === 'skeleton'">
           <KSkeleton variant="line" width="45%" />
@@ -221,6 +237,7 @@ import KSpinner from 'components/kit/KSpinner.vue';
 import KTabs from 'components/kit/KTabs.vue';
 import TestPlanList from 'components/testing/TestPlanList.vue';
 import TestScenarioEditor from 'components/testing/TestScenarioEditor.vue';
+import TestingSettings from 'components/testing/TestingSettings.vue';
 import TestRunView from 'components/testing/TestRunView.vue';
 import TestRunStartDialog from 'components/testing/TestRunStartDialog.vue';
 
@@ -289,7 +306,11 @@ function queryParam(key: string): string | undefined {
   return typeof v === 'string' && v ? v : undefined;
 }
 const runId = computed(() => queryParam('run'));
-const mode = computed<'new' | 'edit' | undefined>(() => (queryParam('new') ? 'new' : queryParam('edit') ? 'edit' : undefined));
+// `?settings=<projectId>`: the testing settings (docs/specs/2026-12-03-testing-settings-on-testing-page.md).
+const settingsFor = computed(() => queryParam('settings'));
+const mode = computed<'new' | 'edit' | 'settings' | undefined>(() =>
+  queryParam('new') ? 'new' : queryParam('edit') ? 'edit' : settingsFor.value ? 'settings' : undefined,
+);
 const run = computed(() => (runId.value ? runs.value?.find((r) => r.id === runId.value) : undefined));
 const scenario = computed(() => {
   const id = run.value?.scenarioId ?? queryParam('scenario');
@@ -315,13 +336,13 @@ watch(scenario, (s) => {
   }
 });
 
-// The editor's unsaved changes are asked about before anything else opens.
+// The editor's and the settings' unsaved changes are asked about before anything else opens.
 const editorDirty = ref(false);
 async function leaveEditor(): Promise<boolean> {
   if (!mode.value || !editorDirty.value) return true;
   const ok = await confirmAction({
     title: t('testing.editor.discardTitle'),
-    message: t('testing.editor.discardMessage'),
+    message: t(mode.value === 'settings' ? 'testing.settings.discardMessage' : 'testing.editor.discardMessage'),
     confirmLabel: t('testing.editor.discardConfirm'),
   });
   if (ok) editorDirty.value = false;
@@ -347,6 +368,12 @@ function openEdit(): void {
 }
 function cancelEdit(): void {
   void go(scenario.value && mode.value === 'edit' ? { scenario: scenario.value.id } : {});
+}
+function openSettings(): void {
+  if (projectId.value) void go({ settings: projectId.value });
+}
+function closeSettings(): void {
+  void go({});
 }
 function onSaved(saved: TestScenario): void {
   editorDirty.value = false;
@@ -394,11 +421,22 @@ watch(
   { immediate: true },
 );
 
+// A settings link for another project («ШІ-команда», «Увійти як»): that project opens once. A
+// project picked afterwards closes the settings (below), so it is never switched back.
+watch(
+  [settingsFor, () => store.projects.length],
+  ([pid]) => {
+    if (pid && pid !== projectId.value && store.projects.some((p) => p.id === pid)) store.selectProject(pid);
+  },
+  { immediate: true },
+);
+
 // Another project picked in the sidebar: what was open belongs to the old one.
 watch(projectId, (next, prev) => {
   if (!prev || next === prev) return;
   editorDirty.value = false;
   if (runId.value && testing.runs[next ?? '']?.some((r) => r.id === runId.value)) return;
+  if (settingsFor.value && settingsFor.value === next) return;
   followRun.value = undefined;
   // An empty query stays: the selection watcher above has already picked for the new project.
   if (Object.keys(route.query).length) void router.replace({ query: {} });
@@ -568,6 +606,37 @@ const { run: removeScenario, busy: deleting } = useAsyncAction(async (s: TestSce
 
 .tst__card--on,
 .tst__run-card--on {
+  border-color: var(--k-accent);
+}
+
+// Pinned to the bottom of the rail: pushed down when the list is short, held in view (sticky)
+// when it scrolls.
+.tst__settings {
+  margin-top: auto;
+  position: sticky;
+  bottom: 0;
+  width: 100%;
+  text-align: left;
+  padding: 10px;
+  border: 1px solid var(--k-line);
+  border-radius: var(--k-r);
+  background: var(--k-bg);
+  color: var(--k-text);
+  font-family: var(--k-font-ui);
+  font-size: var(--k-fs-sm);
+  cursor: pointer;
+
+  &:hover:not(:disabled) {
+    background: var(--k-surface);
+  }
+
+  &:disabled {
+    color: var(--k-faint);
+    cursor: default;
+  }
+}
+
+.tst__settings--on {
   border-color: var(--k-accent);
 }
 

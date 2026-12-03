@@ -40,6 +40,15 @@ export function testRunRoute(runId: string): { name: 'testing'; query: { run: st
   return { name: 'testing', query: { run: runId } };
 }
 
+/**
+ * «Налаштування тестування» of a project on «Тестування» (docs/specs/2026-12-03-testing-settings-on-testing-page.md):
+ * the machine's test accounts, sign-in page, notes, model and effort. The page selects the named
+ * project when the sidebar has another one.
+ */
+export function testingSettingsRoute(projectId: string): { name: 'testing'; query: { settings: string } } {
+  return { name: 'testing', query: { settings: projectId } };
+}
+
 export type QaRunState =
   /**
    * A tester of this session runs: the button reads «Тестування триває» and opens it — the
