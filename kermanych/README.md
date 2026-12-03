@@ -2746,7 +2746,10 @@ change applies at once, and you can roll it back.
 The project's MCP servers live in its repository, and Kermanych shows and edits them there (spec:
 `docs/specs/2026-11-14-project-mcp-servers.md`). It keeps no copy of its own and commits nothing.
 The section exists at project scope only and reads the files at the git root of the bound
-checkout, because that is where every session's harness starts.
+checkout, because that is where every session's harness starts. It also reads the same files in
+the commit new sessions fork from — the base branch, or `origin/<base>` when the local branch is
+only behind it, as of the last fetch — because a server merged there through a session's pull
+request reaches every new session before the checkout is pulled.
 
 | File | omp | claude | codex |
 | --- | --- | --- | --- |
@@ -2763,7 +2766,11 @@ checkout, because that is where every session's harness starts.
   («Задати», Enter saves, Escape cancels). The toolbar above the list holds the repository path
   and «Додати сервер». «не закомічено» marks `.mcp.json` or `.codex/config.toml` that
   `git status` lists: new sessions fork from the base branch, so they get a change once it is
-  committed and pushed. Running sessions get it after a restart.
+  committed and pushed. Running sessions get it after a restart. A server the base branch has
+  and the checkout's files do not shows in «Підключені» too, with its files named as
+  `origin/<base>:.mcp.json`, and is read-only: «Перевірити» runs it as the base defines it, and
+  when the checkout is on the base branch «Підтягнути» pulls it in (the footer's
+  `git pull --ff-only`), after which it is edited as usual.
 - **Problems come with their fix** on the card:
   - codex has no table for the server → «Додати в codex» (the same definition saved again, which
     writes the table);
@@ -2816,9 +2823,11 @@ checkout, because that is where every session's harness starts.
   (`subdir` removes the server from the bound subfolder's MCP files), `POST …/:name/copy`,
   `POST …/:name/move-to-root` (writes answer `{ view }`, or `{ conflict: { current, next } }` when
   a codex table differs; send again with `replaceCodex: true`), and
-  `POST …/:name/check?location=root|subdir`. `GET /api/mcp/summary` answers the sidebar's MCP
-  mark for every bound project at once (`{ [projectId]: { servers, hidden, errors } }`), from the
-  files alone, without git.
+  `POST …/:name/check?location=root|subdir`. The view's `base` (`{ ref, branch, pullable }`)
+  names the commit the base-branch servers (`onlyInBase: true`) come from. `GET /api/mcp/summary`
+  answers the sidebar's MCP mark for every bound project at once
+  (`{ [projectId]: { servers, hidden, errors } }`), from the files and the base branch's commit
+  (local git reads, no fetch).
 
 ### Project documentation
 
