@@ -500,8 +500,9 @@ function restoreImages(list: readonly ImageInput[]): void {
   ];
 }
 // `submit` and `field`: composer dictation (KPanel's dictation host) sends the dictated message
-// the same way Enter does and inserts each phrase at the caret.
-defineExpose({ restoreImages, submit, field: () => fieldEl.value });
+// the same way Enter does and inserts each phrase at the caret. `addFiles`: a screen capture
+// lands here as a paste would (docs/specs/2026-12-03-screenshot-to-session.md).
+defineExpose({ restoreImages, submit, field: () => fieldEl.value, addFiles: addImageFiles });
 
 const canSend = computed(() => props.modelValue.trim().length > 0 || attachImages.value.length > 0);
 // «■» takes the FAB's place only while there is nothing to send — the send FAB would be blocked

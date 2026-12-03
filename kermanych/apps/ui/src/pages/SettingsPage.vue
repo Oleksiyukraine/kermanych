@@ -636,6 +636,11 @@
             <KCheckbox v-model="assistantGesture" :label="t('settings.appGeneral.assistantGesture')" />
             <p class="set__note">{{ t('settings.appGeneral.assistantGestureNote') }}</p>
           </div>
+          <!-- «Знімок у сесію» (docs/specs/2026-12-03-screenshot-to-session.md): beside the other
+               gesture; the desktop app only. -->
+          <div v-if="hasCapture" class="set__group">
+            <ScreenCaptureSection />
+          </div>
           <!-- The app's version. It used to sit beside the logo; the header gave that room to
                the project switcher, and «what am I running» is a settings-page question. -->
           <div class="set__group">
@@ -1277,6 +1282,7 @@ import KLangToggle from 'components/kit/KLangToggle.vue';
 import KSkeleton from 'components/kit/KSkeleton.vue';
 import SteGuide from 'components/settings/SteGuide.vue';
 import RemoteSection from 'components/settings/RemoteSection.vue';
+import ScreenCaptureSection from 'components/settings/ScreenCaptureSection.vue';
 import { APP_VERSION, useAppUpdate } from 'stores/app-update';
 import { useFeedback } from 'stores/feedback';
 import { useOnboarding } from 'stores/onboarding';
@@ -2360,9 +2366,10 @@ const skillImprovementPick = reactive(
   ),
 );
 
-// Every binding the app actually listens to, and the file that owns it. A
-// read-only sheet is the honest shape: none of these is stored anywhere, so there
-// is nothing a remap could write to.
+const hasCapture = typeof window !== 'undefined' && !!window.kermanych?.capture;
+// Every binding the app actually listens to, and the file that owns it. A read-only sheet: the
+// only stored one, the screen capture's global shortcut, is changed in «Загальне» and listed here
+// with its default — and only in the desktop app, the one place it exists.
 const KEYMAP: readonly { act: string; keys: string; where: string }[] = [
   { act: 'settings.keymap.acts.sendMsg', keys: '⏎', where: 'settings.keymap.where.composer' },
   { act: 'settings.keymap.acts.newLine', keys: '⇧⏎', where: 'settings.keymap.where.composer' },
@@ -2375,6 +2382,12 @@ const KEYMAP: readonly { act: string; keys: string; where: string }[] = [
   { act: 'settings.keymap.acts.focusMode', keys: '⌘\\', where: 'settings.keymap.where.everywhere' },
   { act: 'settings.keymap.acts.assistant', keys: '⌘K', where: 'settings.keymap.where.everywhere' },
   { act: 'settings.keymap.acts.assistantGesture', keys: '↺', where: 'settings.keymap.where.everywhere' },
+  ...(hasCapture
+    ? [
+        { act: 'settings.keymap.acts.capture', keys: '⇧⌘2', where: 'settings.keymap.where.anyApp' },
+        { act: 'settings.keymap.acts.captureGesture', keys: '⌥ ↗', where: 'settings.keymap.where.anyApp' },
+      ]
+    : []),
   { act: 'settings.keymap.acts.saveSettings', keys: '⌘S', where: 'settings.keymap.where.thisScreen' },
   { act: 'settings.keymap.acts.closeWindow', keys: '⎋', where: 'settings.keymap.where.everywhere' },
 ];

@@ -635,6 +635,7 @@ import { useMinion } from 'stores/minion';
 import { useMcpSummary } from 'stores/mcp-summary';
 import { useRemote } from 'stores/remote';
 import { usePrLoop } from 'stores/pr-loop';
+import { useAssistantOverlay } from 'stores/assistant-overlay';
 import { IS_PREVIEW } from '../lib/preview';
 import { api } from '../lib/api';
 import { pullSummary } from '../lib/git-pull';
@@ -1015,6 +1016,30 @@ onMounted(async () => {
 // idempotent — BoardPage no longer owns this.
 onMounted(() => void board.subscribe());
 onUnmounted(() => board.unsubscribe());
+
+// «Знімок у сесію» (docs/specs/2026-12-03-screenshot-to-session.md, decision 5): main has put the
+// shot in the clipboard and brought the window back. It goes on to the agent session opened last,
+// on «Агенти», where AgentsPage attaches it; with no such session it stays in the clipboard. The
+// avatar's window steps aside, as for any «show me» — the composer is behind it.
+const assistantOverlay = useAssistantOverlay();
+function onCaptureShot(shot: KermanychCaptureShot): void {
+  if (!shot.ok) {
+    store.notify(t('capture.noTool', { tools: shot.tools.join(', ') }), 'error', 15_000);
+    return;
+  }
+  const s = store.sessions.find((x) => x.id === store.captureSessionId);
+  if (!s) {
+    store.notify(t('capture.clipboardOnly'), 'info');
+    return;
+  }
+  assistantOverlay.close();
+  store.revealSession(s);
+  store.captureRequest = { sessionId: s.id, path: shot.path, file: new File([shot.bytes], shot.path.split(/[\\/]/).pop() ?? 'shot.png', { type: 'image/png' }) };
+  void router.push({ name: 'agents' });
+}
+let offCaptureShot: (() => void) | undefined;
+onMounted(() => (offCaptureShot = window.kermanych?.capture?.onShot(onCaptureShot)));
+onUnmounted(() => offCaptureShot?.());
 
 // Global file-manager toggle. ⌘B / Ctrl+B opens or collapses the worktree dock on whichever
 // side it last lived (store.fileManagerSide) — the VS Code binding operators reach for. On

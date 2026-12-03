@@ -432,7 +432,17 @@ const dictationHost: ComposerDictationHost = {
   blockText: decisionText,
   blockField: () => decisionFieldEl.value,
 };
-defineExpose({ restoreDraft, dictationHost });
+// A screen capture for this session (docs/specs/2026-12-03-screenshot-to-session.md): attached as
+// a paste would, the caret in the field to type the comment. False on a merged session, which has
+// no composer.
+function attachImages(files: File[]): boolean {
+  const composer = composerEl.value;
+  if (!composer) return false;
+  void composer.addFiles(files);
+  composer.field()?.focus();
+  return true;
+}
+defineExpose({ restoreDraft, dictationHost, attachImages });
 // The option or button a dictated phrase picked, lit until the countdown answers with it.
 const picked = computed(() => props.dictation?.highlight ?? null);
 

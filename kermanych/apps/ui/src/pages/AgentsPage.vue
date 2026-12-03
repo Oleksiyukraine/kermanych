@@ -1590,6 +1590,7 @@ import { api, type FileDiff, type MessageMode } from '../lib/api';
 import { EXPAND_ALL_NONE, nextExpandAll, type ExpandAllCommand } from '../lib/expand-all';
 import { sessionScopedProjectIds } from '../lib/scope';
 import { BUCKETS } from '../lib/buckets';
+import { terminalPath } from '../lib/screen-capture';
 import { bucketOf, type Bucket } from '@kermanych/core';
 import { activeAgentCount, projectNodeId, sessionNodeId, workspaceNodeId } from '../lib/agentMap';
 import { changedDocsView, ownReports, unionInOrder } from '../lib/session-reports';
@@ -4095,6 +4096,30 @@ function onLineAnswer(): void {
     else (host?.request() ? host.blockField() : host?.field())?.focus();
   });
 }
+
+// «Знімок у сесію» (docs/specs/2026-12-03-screenshot-to-session.md, decision 5): MainLayout put
+// the capture's session on screen and left the shot here. It lands once that session's Лог is
+// mounted: a managed session's composer gets the image, a native one's terminal the file's path.
+// A merged session (no composer) or a stopped native one (no terminal) keeps it in the clipboard.
+watch(
+  [() => store.captureRequest, () => selectedSession.value?.id, panelRef, logTermRef],
+  () => {
+    const req = store.captureRequest;
+    const s = selectedSession.value;
+    if (!req || s?.id !== req.sessionId) return;
+    detailTab.value = 'log';
+    const term = logTermRef.value;
+    if (s.native ? s.terminalId && !term : !panelRef.value) return;
+    store.captureRequest = undefined;
+    if (s.native && term) {
+      term.paste(terminalPath(req.path));
+      term.focus();
+    } else if (s.native || !panelRef.value?.attachImages([req.file])) {
+      store.notify(t('capture.clipboardOnly'), 'info');
+    }
+  },
+  { immediate: true, flush: 'post' },
+);
 
 // «Виправити» (docs/specs/2026-12-02-status-line-conflict-fix.md): a turn that ended mid-merge goes to
 // «Вирішувач конфліктів» as the finish sheet's «Вирішити автоматично» does, and the line spins until

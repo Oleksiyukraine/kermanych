@@ -16,6 +16,7 @@ import { readWindowState, trackWindowState } from './window-state';
 import { SessionBrowsers } from './session-browser';
 import { adoptLoginShellPath } from './login-shell-path';
 import { attachUpdaterWindow, startUpdater } from './updater';
+import { ScreenCapture } from './screen-capture';
 import { ScheduleTray } from './schedule-tray';
 
 const currentDir = fileURLToPath(new URL('.', import.meta.url));
@@ -300,6 +301,17 @@ function bringBack(): void {
 ipcMain.on('kermanych:focus', bringBack);
 app.on('activate', bringBack);
 
+// «Знімок у сесію» (docs/specs/2026-12-03-screenshot-to-session.md): the trigger fires while
+// another app is in front, so the window takes the focus from it before it comes back.
+const screenCapture = new ScreenCapture({
+  file: path.join(app.getPath('userData'), 'screen-capture.json'),
+  window: () => mainWindow,
+  show: () => {
+    if (process.platform === 'darwin') app.focus({ steal: true });
+    bringBack();
+  },
+});
+
 // The Dock icon (docs/specs/2026-11-01-dock-attention.md): the renderer counts the agents whose
 // turn it is and spots the moment another one's turn comes; main only draws. Unlike a pop-up, the
 // badge and the bounce need no signed app (probed on Electron 43 / macOS 27). 0 hides the badge.
@@ -361,6 +373,8 @@ void app.whenReady().then(async () => {
     // bootstrap() listens on 127.0.0.1:<port> and serves under /api, so the api base is known
     // before it finishes and the window need not wait for it.
     const port = await freePort(4317);
+    // Before the window: the settings page asks for its state as soon as it mounts.
+    screenCapture.start();
     // A restart into an update must get past the background-mode close guard: Electron closes
     // the windows BEFORE it emits `before-quit` when quitAndInstall() starts the quit.
     startUpdater({ beforeInstall: () => { quitting = true; } });
@@ -379,6 +393,9 @@ void app.whenReady().then(async () => {
 app.on('window-all-closed', () => {
   if (quitting || !scheduleTray.keepsRunning) app.quit();
 });
+
+// The global shortcut and the input hook are the app's hold on the whole desktop: let go of both.
+app.on('will-quit', () => screenCapture.stop());
 
 app.on('before-quit', (e) => {
   quitting = true;

@@ -137,6 +137,38 @@ declare global {
     changelog: (version: string) => Promise<string | null>;
     onState: (cb: (state: KermanychUpdateState) => void) => () => void;
   }
+  // «Знімок у сесію» (docs/specs/2026-12-03-screenshot-to-session.md): the global shortcut and the
+  // ⌥-flick, and what stands in their way on this machine.
+  interface KermanychCaptureState {
+    platform: 'mac' | 'linux' | 'other';
+    // An Electron accelerator (`CommandOrControl+Shift+2`); null = no shortcut.
+    shortcut: string | null;
+    // The shortcut could not be registered: another app holds it, or it is not a valid one.
+    shortcutError: boolean;
+    gesture: boolean;
+    // Why the gesture, switched on, does not work: no Accessibility (macOS), a Wayland session,
+    // the input hook failed, or a platform without one. null while it works or is off.
+    gestureBlock: 'accessibility' | 'wayland' | 'hook' | 'unsupported' | null;
+    // macOS only (null elsewhere): the two permissions the feature needs.
+    accessibility: 'granted' | 'missing' | null;
+    screen: 'granted' | 'denied' | 'not-determined' | 'restricted' | 'unknown' | null;
+    // The program that draws the selection; null when none is installed (Linux).
+    tool: string | null;
+    // Linux: the programs Kermanych looks for, in order (the «install one of» hint).
+    tools: string[];
+  }
+  // A finished capture: the PNG on disk (in the clipboard too) — or none, because Linux has no
+  // capture program installed. A cancelled selection sends nothing.
+  type KermanychCaptureShot =
+    | { ok: true; path: string; bytes: Uint8Array<ArrayBuffer> }
+    | { ok: false; reason: 'no-tool'; tools: string[] };
+  interface KermanychCaptureBridge {
+    state: () => Promise<KermanychCaptureState>;
+    set: (patch: { shortcut?: string | null; gesture?: boolean }) => Promise<KermanychCaptureState>;
+    // «Дозволити»: the system prompt where there is one, else the Privacy pane.
+    request: (permission: 'accessibility' | 'screen') => Promise<KermanychCaptureState>;
+    onShot: (cb: (shot: KermanychCaptureShot) => void) => () => void;
+  }
   // Start-up progress main reports to the splash: the local api is starting, then it listens.
   type KermanychBootStatus = 'backend' | 'ready';
   interface Window {
@@ -176,6 +208,9 @@ declare global {
       browser?: KermanychBrowserBridge;
       // Electron only; absent in the browser, where nothing updates.
       updates?: KermanychUpdatesBridge;
+      // Electron only, optional for the same stale-preload reason; the «Знімок екрана» settings
+      // block is hidden without it.
+      capture?: KermanychCaptureBridge;
     };
   }
 }

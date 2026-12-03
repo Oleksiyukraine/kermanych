@@ -95,4 +95,12 @@ contextBridge.exposeInMainWorld('kermanych', {
     changelog: (version) => ipcRenderer.invoke('kermanych:update:changelog', version),
     onState: (cb) => subscribe<[KermanychUpdateState]>('kermanych:update:state-changed', cb),
   } satisfies KermanychUpdatesBridge,
+  // «Знімок у сесію» (docs/specs/2026-12-03-screenshot-to-session.md): main captures, the renderer
+  // puts the image into the last opened session.
+  capture: {
+    state: () => ipcRenderer.invoke('kermanych:capture:state'),
+    set: (patch) => ipcRenderer.invoke('kermanych:capture:set', patch),
+    request: (permission) => ipcRenderer.invoke('kermanych:capture:request', permission),
+    onShot: (cb) => subscribe<[KermanychCaptureShot]>('kermanych:capture:shot', cb),
+  } satisfies KermanychCaptureBridge,
 });

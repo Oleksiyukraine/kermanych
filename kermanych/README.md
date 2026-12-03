@@ -1134,6 +1134,32 @@ a page that refuses — GitHub, or a private Google Doc that redirects to Google
 which the app's window is not signed in to — gets **Відкрити в браузері** instead of a
 blank frame. That button always opens the stored URL in your default browser.
 
+### Capture into the session («Знімок у сесію»)
+
+From any app, <kbd>⇧</kbd><kbd>⌘</kbd><kbd>2</kbd> (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>2</kbd> on
+Linux), or a quick flick of the mouse up and to the right with <kbd>⌥</kbd> held (the capture starts
+when you release <kbd>⌥</kbd>), opens the system's area selection — the same crosshair as
+<kbd>⇧</kbd><kbd>⌘</kbd><kbd>4</kbd>; <kbd>Esc</kbd> cancels. The image goes to the clipboard, and
+Kermanych comes to the front on the agent session you opened last, with the image attached to its
+composer: type a comment and send. A native session gets the PNG's path typed at its prompt instead
+(no Enter). With no session to open, or a merged one, the image only stays in the clipboard. Spec:
+`docs/specs/2026-12-03-screenshot-to-session.md`.
+
+**Налаштування → Загальне → Знімок у сесію** changes or removes the shortcut, switches the gesture
+(on by default) and shows what this machine still needs:
+
+- **macOS** asks for two permissions, only when you press «Дозволити» there: **Screen Recording**
+  (without it the capture holds only the wallpaper) and **Accessibility** (the gesture reads ⌥ and
+  the mouse over other apps through `uiohook-napi`; until it is granted the gesture does nothing).
+  Both belong to the app's signature: `pnpm dev:app` (the stock `Electron.app`) asks for its own,
+  and macOS gives the request to whatever launched it — your terminal when you run it there.
+- **Linux** uses the first installed of `gnome-screenshot`, `spectacle`, `flameshot`, `grim` +
+  `slurp` (Wayland) and `maim` (X11), the desktop's own tool first. The gesture works on X11 only;
+  under Wayland the shortcut goes through the desktop's GlobalShortcuts portal.
+
+Shots are PNGs in `<tmpdir>/kermanych-shots/`, removed a week later at the app's start. The settings
+live in `screen-capture.json` in Electron's `userData`. The web build has none of this.
+
 ### Installing a release
 
 People who only use Kermanych install it from
