@@ -56,6 +56,15 @@ export type NoticeCode =
   // supervisor.service.ts — worktree setup (docs/specs/2026-12-02-worktree-setup.md):
   | "worktree_setup_wait" // supervisor.service.ts — a message is accepted but waits for the worktree setup to finish (params: none)
   | "worktree_setup_failed" // supervisor.service.ts — the worktree setup failed; the agent starts anyway (params: { reason, tail } — tail: the last log lines, newline-joined)
+  // supervisor.service.ts / messages-to-transcript.ts — «Пауза на ліміті» (docs/specs/2026-12-03-usage-limit-pause.md):
+  | "usage_limit_paused" // supervisor.service.ts — the plan's limit stopped the turn; Kermanych continues it at {time} (params: { time })
+  | "usage_limit_paused_cap" // supervisor.service.ts — the same, but the automatic continues in a row ran out (params: { time, max })
+  | "usage_limit_paused_off" // supervisor.service.ts — the same, with the switch in Settings off (params: { time })
+  | "usage_limit_reached" // messages-to-transcript.ts — a reloaded history's limit stop, the limit resetting at {time} (params: { time })
+  | "usage_limit_reached_untimed" // messages-to-transcript.ts — the same, the provider naming no reset (params: none)
+  | "usage_limit_resumed" // supervisor.service.ts — Kermanych continued the session after the reset (params: { n, max })
+  | "usage_limit_resumed_now" // supervisor.service.ts — the operator pressed «Продовжити зараз» (params: none)
+  | "usage_limit_cancelled" // supervisor.service.ts — the operator cancelled the automatic continue (params: none)
   // transcript-reducer.ts — omp's «Tool commands: added …; removed …» notice, one entry per
   // direction: MCP/extension tools mounted or unmounted as bash commands mid-session:
   | "tool_commands_added" // transcript-reducer.ts — tools mounted as commands (params: { names, count } — comma-joined names)
@@ -221,6 +230,14 @@ export const NOTICE_CODES = [
   "watchdog_killed",
   "worktree_setup_wait",
   "worktree_setup_failed",
+  "usage_limit_paused",
+  "usage_limit_paused_cap",
+  "usage_limit_paused_off",
+  "usage_limit_reached",
+  "usage_limit_reached_untimed",
+  "usage_limit_resumed",
+  "usage_limit_resumed_now",
+  "usage_limit_cancelled",
   "tool_commands_added",
   "tool_commands_removed",
   "jira_issue_created",

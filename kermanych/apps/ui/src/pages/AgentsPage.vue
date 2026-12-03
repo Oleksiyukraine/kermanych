@@ -378,11 +378,6 @@
                     <KKbd tone="muted" class="agents__menu-kbd">⌘E</KKbd>
                   </button>
                   <div class="agents__menu-sep" role="separator"></div>
-                  <button v-if="runningSelected" type="button" class="agents__menu-item agents__menu-item--danger" role="menuitem" :disabled="selectedBlocked" @click="menuStop">
-                    <span class="agents__menu-mark" aria-hidden="true">■</span>
-                    <span class="agents__menu-label">{{ t('agents.detail.menu.stop') }}</span>
-                    <KKbd tone="muted" class="agents__menu-kbd">⌘.</KKbd>
-                  </button>
                   <button type="button" class="agents__menu-item agents__menu-item--danger" role="menuitem" :disabled="selectedBlocked" @click="menuDiscard">
                     <span class="agents__menu-mark" aria-hidden="true">✕</span>
                     <span class="agents__menu-label">{{ selectedSession.kind === 'review' ? t('agents.actions.discardReview') : t('agents.actions.discardBranch') }}</span>
@@ -428,7 +423,10 @@
                     <KKbd tone="muted" class="agents__menu-kbd">⌘E</KKbd>
                   </button>
                   <div class="agents__menu-sep" role="separator"></div>
-                  <button v-if="selectedSession.kind === 'agent'" type="button" class="agents__menu-item agents__menu-item--danger" role="menuitem" :disabled="selectedBlocked" @click="menuStop">
+                  <!-- A managed agent is stopped from the chat: the composer's send FAB turns «■»
+                       while it runs (KPanel `composer-stop`). A native one has no composer — its Лог
+                       is the harness's own terminal — so its stop stays here. -->
+                  <button v-if="selectedSession.kind === 'agent' && selectedSession.native" type="button" class="agents__menu-item agents__menu-item--danger" role="menuitem" :disabled="selectedBlocked" @click="menuStop">
                     <span class="agents__menu-mark" aria-hidden="true">■</span>
                     <span class="agents__menu-label">{{ t('agents.detail.menu.stop') }}</span>
                     <KKbd tone="muted" class="agents__menu-kbd">⌘.</KKbd>
@@ -493,6 +491,8 @@
           @loop-resume="onLoopResume"
           @loop-send="onLoopSend"
           @setup-rerun="onSetupRerun"
+          @limit-resume="onLimitResume"
+          @limit-cancel="onLimitCancel"
           @pass="onLoopPass"
         />
         <!-- Лог, and — with «Поруч із логом» on (stores/browser.ts `split`) — the session browser
@@ -538,6 +538,7 @@
               :models="store.models"
               :branching="branchAction.busy.value"
               :stopping="stopAction.busy.value"
+              :composer-stop="true"
               :restarting="restartAction.busy.value || selectedPending"
               :answering="answering"
               :summarizing="summaryAction.busy.value"
@@ -3191,6 +3192,8 @@ function statusWord(s: Session): string {
       return t('agents.statusWord.conflict');
     case 'backlog':
       return t('agents.statusWord.backlog');
+    case 'paused_limit':
+      return t('agents.statusWord.pausedLimit');
     default:
       return s.status;
   }
@@ -4054,6 +4057,19 @@ async function onRunNow(s: Session): Promise<void> {
   await runNowAction.run(s);
 }
 
+// «Пауза на ліміті» (docs/specs/2026-12-03-usage-limit-pause.md, decision 6): «Продовжити зараз»
+// sends the continue at once; «Скасувати автопродовження» keeps the pause and drops its timer.
+const limitResumeAction = useAsyncAction((s: Session) => store.resumeAfterLimit(s.id));
+const limitCancelAction = useAsyncAction((s: Session) => store.cancelLimitResume(s.id));
+async function onLimitResume(): Promise<void> {
+  const s = selectedSession.value;
+  if (s && !sessionBlocked(s)) await limitResumeAction.run(s);
+}
+async function onLimitCancel(): Promise<void> {
+  const s = selectedSession.value;
+  if (s && !sessionBlocked(s)) await limitCancelAction.run(s);
+}
+
 // ── The status line (components/kit/KStatusLine.vue) ─────────────────────────────────────
 // Every button runs an action this page already has: «Запустити зараз» is the header's,
 // «Перезапустити» the stall restart KPanel offers elsewhere; «Відновити» / «Продовжити» wake the session as the
@@ -4143,6 +4159,8 @@ const lineLoading = computed<StatusLineLoading>(() => {
     repoLoopSend: linked.filter((r) => loopSendAction.busyFor(r.repo)).map((r) => r.repo),
     pass: untrusted.filter((c) => loopPassAction.busyFor(c.key)).map((c) => c.key),
     setupRerun: setupRerunAction.busy.value,
+    limitResume: limitResumeAction.busy.value,
+    limitCancel: limitCancelAction.busy.value,
   };
 });
 

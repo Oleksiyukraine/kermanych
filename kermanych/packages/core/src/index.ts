@@ -38,9 +38,22 @@ export {
   INITIAL_STATUS,
   INTERACTIVE_UI_METHODS,
   ACTIVE_STATUSES,
+  UNFINISHED_STATUSES,
   NOTIFY_STATUSES,
   type StatusState,
 } from "./status";
+export {
+  limitStopOf,
+  limitClock,
+  LIMIT_AUTO_RESUME_MAX,
+  LIMIT_RESUME_GRACE_MS,
+  LIMIT_RESUME_FALLBACK_MS,
+  LIMIT_RESUME_PROMPT,
+  type LimitHold,
+  type LimitPause,
+  type LimitStop,
+  type LimitStopMessage,
+} from "./usage-limit";
 export {
   slugify,
   taskNameFromText,

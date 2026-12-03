@@ -18,13 +18,13 @@ test("seedDemo populates an empty registry across every status, both modes, and 
   expect(ids.size).toBe(2);
   expect(reg.listSessions().every((s) => ids.has(s.projectId))).toBe(true);
   const sessions = reg.listSessions();
-  expect(sessions.length).toBe(17);
+  expect(sessions.length).toBe(19);
   // The «Синергія» page lists its sessions only; one is seeded so it has an entry.
   expect(sessions.some((s) => s.kind === "agent" && s.synergy && s.branch.startsWith("synergy/"))).toBe(true);
 
   // Every SessionStatus the board can render is present, so no status dot is left untested.
   const ALL: SessionStatus[] = [
-    "queued", "thinking", "tool", "waiting_input", "done", "in_review", "error", "stopped", "merged", "conflict",
+    "queued", "thinking", "tool", "waiting_input", "done", "in_review", "error", "stopped", "merged", "conflict", "paused_limit",
   ];
   const seen = new Set(sessions.map((s) => s.status));
   for (const st of ALL) expect(seen.has(st)).toBe(true);

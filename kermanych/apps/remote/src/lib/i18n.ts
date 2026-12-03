@@ -63,6 +63,7 @@ const uk = {
   "status.stopped": "зупинено",
   "status.merged": "завершено",
   "status.conflict": "конфлікт",
+  "status.paused_limit": "пауза на ліміті",
   // Relative time
   "time.now": "щойно",
   "time.min": "{n} хв тому",
@@ -167,6 +168,7 @@ const en: Record<TextKey, string> = {
   "status.stopped": "stopped",
   "status.merged": "finished",
   "status.conflict": "conflict",
+  "status.paused_limit": "paused on limit",
   "time.now": "just now",
   "time.min": "{n} min ago",
   "time.hour": "{n} h ago",

@@ -743,6 +743,24 @@
 
           <div class="set__rule"></div>
 
+          <!-- docs/specs/2026-12-03-usage-limit-pause.md, decision 7: machine-local (api
+               limit_pause_settings), read when a turn pauses on the plan's usage limit. -->
+          <div class="set__group">
+            <span class="set__label">{{ t('settings.limitPause.label') }}</span>
+            <KSkeleton v-if="limitPausePhase === 'skeleton'" variant="line" width="60%" />
+            <p v-else-if="limitPauseError" class="set__note" role="alert">{{ limitPauseError }}</p>
+            <KCheckbox
+              v-else-if="limitPausePhase === 'ready'"
+              :model-value="limitPausePick.value"
+              :loading="limitPausePick.pending"
+              :label="t('settings.limitPause.enabled')"
+              @update:model-value="limitPausePick.set"
+            />
+            <p class="set__note">{{ t('settings.limitPause.note') }}</p>
+          </div>
+
+          <div class="set__rule"></div>
+
           <div class="set__group">
             <span class="set__label">{{ t('settings.language.label') }}</span>
             <!-- Applies on selection: the language is written to the cloud immediately and
@@ -1176,7 +1194,7 @@ import { computed, effectScope, onBeforeUnmount, onMounted, reactive, ref, watch
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import { confirmAction } from '../lib/confirm';
-import type { EnvFileView, ThinkingLevel, AgentLanguage, DocsPolicyKey, DocsRule, MachineResources, NativeSettings, Platform, PrLoopSettings, ProjectWorktreeSetup, ProjectWorktreeSetupCard, QuestionnaireSettings, SessionStatus, SkillImprovementLevel } from '@kermanych/core';
+import type { EnvFileView, ThinkingLevel, AgentLanguage, DocsPolicyKey, DocsRule, LimitPauseSettings, MachineResources, NativeSettings, Platform, PrLoopSettings, ProjectWorktreeSetup, ProjectWorktreeSetupCard, QuestionnaireSettings, SessionStatus, SkillImprovementLevel } from '@kermanych/core';
 import {
   AGENT_LANGUAGES,
   AGENT_LANGUAGE_LABELS,
@@ -2151,6 +2169,33 @@ watch(
       questionnaireSettings.value = await api.questionnaireSettings();
     } catch (e) {
       questionnaireError.value = errorText(e);
+    }
+  },
+  { immediate: true },
+);
+
+// «Пауза на ліміті» on this machine (api limit_pause_settings,
+// docs/specs/2026-12-03-usage-limit-pause.md, decision 7), read on entering this section.
+const limitPauseSettings = ref<LimitPauseSettings | null>(null);
+const limitPauseError = ref('');
+const limitPausePhase = useLoadPhase(() => limitPauseSettings.value === null && !limitPauseError.value);
+const limitPausePick = reactive(
+  useOptimisticValue<boolean>(
+    () => limitPauseSettings.value?.autoResume ?? true,
+    async (next) => {
+      limitPauseSettings.value = await api.setLimitPauseSettings({ autoResume: next });
+    },
+  ),
+);
+watch(
+  () => section.value.key,
+  async (key) => {
+    if (key !== 'app-runtime') return;
+    limitPauseError.value = '';
+    try {
+      limitPauseSettings.value = await api.limitPauseSettings();
+    } catch (e) {
+      limitPauseError.value = errorText(e);
     }
   },
   { immediate: true },

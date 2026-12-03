@@ -64,6 +64,18 @@ describe('pipelineOf', () => {
     expect(p.stages.find((x) => x.key === 'agent')!.note[0]).toEqual({ key: 'statusLine.note.turnDone' });
   });
 
+  it('a pause on the plan\'s usage limit waits on «Агент» and says when it continues, or why it waits for the operator', () => {
+    const pause = { resumeAt: new Date(NOW + 40 * 60_000).toISOString(), pausedAt: ago(60_000) };
+    const note = (s: Session) => pipelineOf(s, null, NOW).stages.find((x) => x.key === 'agent')!.note;
+    const paused = session({ status: 'paused_limit', limitPause: pause });
+    expect(shape(paused)).toEqual({ states: states('done', 'waiting', 'todo', 'todo', 'todo', 'todo'), current: 'agent' });
+    expect(note(paused)).toEqual([{ key: 'statusLine.note.pausedLimit', params: { time: expect.stringMatching(/^\d\d:\d\d$/) } }]);
+    expect(note(session({ status: 'paused_limit', limitPause: { ...pause, hold: 'cap' } }))).toEqual([
+      { key: 'statusLine.note.pausedLimitCap', params: { time: expect.any(String), max: 3 } },
+    ]);
+    expect(note(session({ status: 'paused_limit', limitPause: { ...pause, hold: 'cancelled' } }))).toEqual([{ key: 'statusLine.note.pausedLimitCancelled' }]);
+  });
+
   it('a conflict fails «Агент» before the PR and «Злиття» after it', () => {
     expect(shape(session({ status: 'conflict' }))).toEqual({ states: states('done', 'failed', 'todo', 'todo', 'todo', 'todo'), current: 'agent' });
     expect(shape(session({ status: 'conflict', prOpened: true }), loop()).current).toBe('merge');

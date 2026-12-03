@@ -71,7 +71,15 @@ export function readMcpFile(dir: string, file: McpFile): McpFileRead | null {
   const path = join(dir, file);
   if (!existsSync(path) || !statSync(path).isFile()) return null;
   try {
-    const text = readFileSync(path, "utf8");
+    return parseMcpFile(file, readFileSync(path, "utf8"));
+  } catch (err) {
+    return { error: (err as Error).message };
+  }
+}
+
+/** One file's servers from its text (a working-tree read, or a commit's blob); an error when it does not parse. */
+export function parseMcpFile(file: McpFile, text: string): McpFileRead {
+  try {
     const toml = file === MCP_CODEX_FILE;
     const raws = toml ? codexServers(text) : parseJsonDoc(text).servers;
     const servers = new Map<string, McpFileServer>();

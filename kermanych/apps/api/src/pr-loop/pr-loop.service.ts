@@ -20,6 +20,7 @@
 import { Injectable, type OnModuleDestroy, type OnModuleInit } from "@nestjs/common";
 import {
   ACTIVE_STATUSES,
+  UNFINISHED_STATUSES,
   baseSyncBlock,
   checkRunState,
   ciSummary,
@@ -404,7 +405,9 @@ export class PrLoopService implements OnModuleInit, OnModuleDestroy {
 
     const seen = this.registry.listPrLoopSeen(u.key);
     const fresh = snap.comments.filter((c) => c.trusted && !seen.has(c.key));
-    const busy = ACTIVE_STATUSES.includes(s.status) || !!s.slotWait || !!s.pendingPrompt;
+    // A session paused on the plan's usage limit is busy too: Kermanych continues its own turn first
+    // (docs/specs/2026-12-03-usage-limit-pause.md, decision 11).
+    const busy = UNFINISHED_STATUSES.includes(s.status) || !!s.slotWait || !!s.pendingPrompt;
     const plan = planRound({
       now: this.now(),
       prState: snap.pr.state,

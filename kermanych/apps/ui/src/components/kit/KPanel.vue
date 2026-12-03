@@ -214,12 +214,16 @@
         :voice-modes="voiceModes"
         :voice-mode="voiceMode"
         :dictation="dictation"
+        :stoppable="composerStop && (running || stopping)"
+        :stopping="stopping"
+        :stop-disabled="pending"
         @send="(text, images) => emit('send', text, images)"
         @effort="(level) => emit('effort', level)"
         @set-model="(p) => emit('setModel', p)"
         @voice="voice ? emit('voiceEnd') : emit('voiceStart')"
         @voice-mode="(mode) => emit('voiceMode', mode)"
         @dictate="emit('dictate')"
+        @stop="emit('stop')"
       >
         <template #actions>
           <KIconButton
@@ -258,7 +262,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import KDecisionForm from './KDecisionForm.vue';
-import { isQuestionnaire, type Session, type RpcExtensionUIResponse, type ImageInput, type ModelOption, type ThinkingLevel } from '@kermanych/core';
+import { isQuestionnaire, limitClock, type Session, type RpcExtensionUIResponse, type ImageInput, type ModelOption, type ThinkingLevel } from '@kermanych/core';
 import KStatusDot from './KStatusDot.vue';
 import KTag from './KTag.vue';
 import KBtn from './KBtn.vue';
@@ -296,6 +300,9 @@ const props = withDefaults(
     branching?: boolean;
     // A stop is in flight — ■; stays until the status is no longer running.
     stopping?: boolean;
+    // The host stops the agent from the composer: while it runs, the composer's send FAB is «■»
+    // whenever there is nothing to send (KComposer `stoppable`), emitting `stop`.
+    composerStop?: boolean;
     // A stalled agent is being restarted — the stall banner's «Перезапустити».
     restarting?: boolean;
     // The host page shows this session's status line (KStatusLine) itself, with the silence and
@@ -343,6 +350,7 @@ const props = withDefaults(
     refreshing: false,
     branching: false,
     stopping: false,
+    composerStop: false,
     restarting: false,
     statusLine: false,
     answering: false,
@@ -654,6 +662,8 @@ const statusLabel = computed(() => {
       return t('kit.panel.status.merged');
     case 'conflict':
       return t('kit.panel.status.conflict');
+    case 'paused_limit':
+      return t('kit.panel.status.pausedLimit');
     default:
       return props.session.status;
   }
@@ -670,6 +680,10 @@ const liveActivity = computed(() => {
       return t('kit.panel.live.thinking');
     case 'tool':
       return props.session.currentTool ? t('kit.panel.live.runningTool', { tool: props.session.currentTool }) : t('kit.panel.live.running');
+    case 'paused_limit': {
+      const p = props.session.limitPause;
+      return p && !p.hold ? t('kit.panel.live.pausedLimit', { time: limitClock(new Date(p.resumeAt)) }) : t('kit.panel.live.pausedLimitHeld');
+    }
     default:
       return '';
   }

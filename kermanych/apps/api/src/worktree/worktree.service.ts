@@ -787,13 +787,36 @@ export class WorktreeService {
   async forkStart(repoDir: string, base: string): Promise<{ ref: string; stale: boolean }> {
     const fetched = await this.fetchBranch(repoDir, base);
     if (fetched === "skipped" || fetched === "absent") return { ref: base, stale: false };
-    const stale = fetched === "failed";
+    return { ref: (await this.forkRef(repoDir, base)) ?? base, stale: fetched === "failed" };
+  }
+
+  // forkStart's pick over the refs as the last fetch left them, without asking origin: the
+  // commit a session launched now would fork from (decision 4 above), as a ref git takes. The
+  // MCP section reads the servers sessions get from it. Undefined when neither branch exists.
+  async forkRef(repoDir: string, base: string): Promise<string | undefined> {
+    if (!isGitBranchName(base)) return undefined;
     const local = `refs/heads/${base}`;
     const remote = `refs/remotes/origin/${base}`;
-    if (!(await this.refExists(repoDir, remote))) return { ref: base, stale };
-    if (!(await this.refExists(repoDir, local))) return { ref: remote, stale };
-    if (await this.isAncestor(repoDir, remote, local)) return { ref: base, stale };
-    return { ref: (await this.isAncestor(repoDir, local, remote)) ? remote : base, stale };
+    const [hasLocal, hasRemote] = await Promise.all([this.refExists(repoDir, local), this.refExists(repoDir, remote)]);
+    if (!hasRemote) return hasLocal ? base : undefined;
+    if (!hasLocal) return remote;
+    if (await this.isAncestor(repoDir, remote, local)) return base;
+    return (await this.isAncestor(repoDir, local, remote)) ? remote : base;
+  }
+
+  // The text of each of `paths` (relative to the repository root) in the commit `ref` names; a
+  // path the commit does not hold as a file is absent. One `ls-tree` and a `cat-file` per file found.
+  async filesAt(repoDir: string, ref: string, paths: readonly string[]): Promise<Map<string, string>> {
+    const out = new Map<string, string>();
+    const tree = await gitStdout(repoDir, [...LITERAL_PATHS, "ls-tree", "-z", "--full-tree", `${ref}^{commit}`, "--", ...paths]);
+    if (!tree.ok) return out;
+    for (const entry of tree.out.split("\0")) {
+      const m = /^\d+ blob ([0-9a-f]+)\t(.+)$/s.exec(entry);
+      if (!m) continue;
+      const blob = await gitStdout(repoDir, ["cat-file", "blob", m[1]!]);
+      if (blob.ok) out.set(m[2]!, blob.out);
+    }
+    return out;
   }
 }
 

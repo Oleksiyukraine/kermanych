@@ -16,6 +16,7 @@ import type { Task, TaskInsert } from "@kermanych/cloud";
 import {
   ASSIGNED_BLOCK_HEADER,
   MINION_TIME_CAP_MS,
+  LIMIT_RESUME_PROMPT,
   SCHEDULE_TICK_MS,
   type RpcEvent,
   type ScheduleDraft,
@@ -237,6 +238,18 @@ function answer(child: FakeChild, text: string) {
   child.emit({ type: "agent_start" } as RpcEvent);
   child.emit({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: text } } as unknown as RpcEvent);
   child.emit({ type: "message_end", message: { role: "assistant" } } as unknown as RpcEvent);
+  child.emit({ type: "agent_end", isTerminal: true } as unknown as RpcEvent);
+}
+
+// A turn the plan's usage limit cut, as omp ends it (docs/specs/2026-12-03-usage-limit-pause.md):
+// some text, then an assistant message with the 429 and the provider's wait.
+function limitStop(child: FakeChild, retryAfterMs: number) {
+  child.emit({ type: "agent_start" } as RpcEvent);
+  child.emit({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "Половина відповіді" } } as unknown as RpcEvent);
+  child.emit({
+    type: "message_end",
+    message: { role: "assistant", stopReason: "error", errorStatus: 429, errorMessage: `429 {"type":"error","error":{"type":"rate_limit_error"}} retry-after-ms=${retryAfterMs}`, timestamp: Date.now() },
+  } as unknown as RpcEvent);
   child.emit({ type: "agent_end", isTerminal: true } as unknown as RpcEvent);
 }
 
@@ -617,6 +630,54 @@ describe("a project run", () => {
     await vi.waitFor(() => expect(worktree.removeWorktree).toHaveBeenCalled());
   });
 
+  it("pauses on the plan's usage limit with its time cap frozen, and continues to an answer after the reset", async () => {
+    vi.useRealTimers();
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    const { svc, sup, registry, bindProject, slips } = make();
+    // The 30-second tick runs from onModuleInit, which the spec does not start: it is driven here.
+    const ticking = sup as unknown as { limitTick(): void };
+    bindProject("p1");
+    at("2026-11-06T19:30:00Z");
+    const task = await svc.create(agentDraft({ skills: [] }));
+    const run = await svc.runNow(task.id);
+    await vi.waitFor(() => expect(registry.getScheduleRun(run.id)?.sessionId).toBeDefined());
+    const session = registry.listSessions().find((s) => s.schedule?.id === task.id)!;
+    const { child } = spawns.find((s) => s.opts.cwd === session.worktreePath)!;
+
+    // Resets at 21:30, before tomorrow's 19:00: the run waits for it.
+    limitStop(child, 2 * 3_600_000);
+    await vi.waitFor(() => expect(registry.listSessions().find((s) => s.id === session.id)?.status).toBe("paused_limit"));
+    expect(registry.getScheduleRun(run.id)).toMatchObject({ status: "running" });
+    vi.advanceTimersByTime(MINION_TIME_CAP_MS);
+    expect(registry.getScheduleRun(run.id)).toMatchObject({ status: "running" });
+
+    at("2026-11-06T21:32:00Z");
+    ticking.limitTick();
+    await vi.waitFor(() => expect(child.prompts.at(-1)).toBe(LIMIT_RESUME_PROMPT));
+    answer(child, "Звіт готовий");
+    await vi.waitFor(() => expect(registry.getScheduleRun(run.id)).toMatchObject({ status: "done", summary: "Звіт готовий" }));
+    expect(slips().map((s) => s.status)).toEqual(["done"]);
+  });
+
+  it("is skipped as usage_limit and retired when the limit resets only after the next occurrence", async () => {
+    const { svc, registry, bindProject, worktree, slips } = make();
+    bindProject("p1");
+    at("2026-11-06T19:30:00Z");
+    const task = await svc.create(agentDraft({ skills: [] }));
+    const run = await svc.runNow(task.id);
+    await vi.waitFor(() => expect(registry.getScheduleRun(run.id)?.sessionId).toBeDefined());
+    const session = registry.listSessions().find((s) => s.schedule?.id === task.id)!;
+    const { child } = spawns.find((s) => s.opts.cwd === session.worktreePath)!;
+
+    // Resets tomorrow at 19:30, after tomorrow's 19:00.
+    limitStop(child, 24 * 3_600_000);
+    await vi.waitFor(() => expect(registry.getScheduleRun(run.id)).toMatchObject({ status: "skipped", reason: "usage_limit", sessionId: session.id }));
+    expect(slips().at(-1)).toMatchObject({ kind: "run", status: "skipped", reason: "usage_limit", sessionId: session.id });
+    await vi.waitFor(() => expect(registry.listSessions().find((s) => s.id === session.id)).toMatchObject({ status: "merged", worktreePath: "" }));
+    expect(registry.listSessions().find((s) => s.id === session.id)?.limitPause).toBeUndefined();
+    expect(worktree.removeWorktree).toHaveBeenCalledWith("/tmp/kmq-schedule-p1", session.worktreePath);
+  });
+
   it("tells the next run what the earlier runs concluded, and not what failed", async () => {
     const { svc, registry, bindProject } = make();
     bindProject("p1");
@@ -821,6 +882,18 @@ describe("a run without a project", () => {
     // The child goes with its run, and no session row was made.
     await vi.waitFor(() => expect(child.stopped).toBe(true));
     expect(registry.listSessions()).toEqual([]);
+  });
+
+  it("is skipped as usage_limit, not done with half an answer, when the plan's limit cuts it", async () => {
+    const { svc, registry, slips } = make();
+    at("2026-11-06T08:00:00Z");
+    const task = await svc.create(draft({ kind: "agent", name: "Новини", prompt: "Збери новини про TypeScript", skills: [] }));
+    const run = await svc.runNow(task.id);
+    await vi.waitFor(() => expect(childIn(scheduleDir(task.id))?.prompts).toHaveLength(1));
+    limitStop(spawns[0]!.child, 3_600_000);
+    await vi.waitFor(() => expect(registry.getScheduleRun(run.id)).toMatchObject({ status: "skipped", reason: "usage_limit" }));
+    expect(registry.getScheduleRun(run.id)?.summary).toBeUndefined();
+    expect(slips().at(-1)).toMatchObject({ kind: "run", status: "skipped", reason: "usage_limit" });
   });
 
   it("refuses a skill that does not resolve before anything starts", async () => {

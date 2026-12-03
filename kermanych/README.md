@@ -181,6 +181,38 @@ places:
 Native sessions (the harness's own TUI) show the CLI's own login screen in their terminal;
 only omp is checked.
 
+#### Plan usage limit («Пауза на ліміті»)
+
+When the subscription's rate-limit window runs out (Anthropic answers `429 rate_limit_error` with a
+`retry-after`; omp itself retries waits of up to 5 minutes and gives up on longer ones), a managed
+session's turn no longer settles at «готово» (spec: `docs/specs/2026-12-03-usage-limit-pause.md`):
+
+- **It pauses.** The session rests at `paused_limit` («пауза на ліміті»), its card in «В роботі».
+  It holds no agent slot, so other work can start. The log says when it continues; the status line
+  says it too and offers «Продовжити зараз» and «Скасувати автопродовження».
+- **It continues by itself.** The reset is the provider's `retry-after`; without one, the latest
+  `resetsAt` of the plan windows `omp usage` reports as used up; without either, 30 minutes. A
+  minute after it Kermanych sends the session «The plan's usage limit has reset. Continue the work
+  from where you stopped.» — the sessions in the order they paused, each through the agent slots
+  like any message. The pause survives a restart of the app.
+- **At most 3 times in a row** without you. The fourth limit stop in a row waits for you, and so
+  does every stop while Settings → Застосунок → ШІ-провайдер → «Пауза на ліміті» is off (on by
+  default, this machine only). Any message you write, or «Продовжити зараз», starts the count over.
+  «Скасувати автопродовження» keeps the pause without its timer; ■ ends it.
+- **Unattended work.** A «Посіпака» run that pauses is not a failed run and its 2-hour cap stands
+  still for the pause. A «Розклад» run with a project waits and continues the same way, its cap
+  frozen too; when the limit resets only after the task's next occurrence, the run is recorded
+  «пропущено» (`usage_limit`) and retired so that occurrence runs fresh. A one-shot «Розклад» run
+  (no project) is recorded «пропущено» at once. «Петля після ПР» sends nothing into a paused session.
+- **Native sessions.** Native Claude Code gets the same switch as `autoContinueAtUsageLimit` in
+  the `--settings` file Kermanych passes (Claude Code 2.1.234+), applied at its next start; it then
+  waits inside its own terminal. Native omp and Codex sessions are not paused.
+- **The card.** The cloud `task_status` needs migration
+  `supabase/migrations/20261203120000_task_status_paused_limit.sql` (see
+  [Applying a migration](#applying-a-migration-to-the-teams-project)) before a build that writes it.
+- **API.** `GET`/`PUT /api/account/limit-pause` (`{ autoResume }`); `POST /api/sessions/:id/limit/resume`
+  and `POST /api/sessions/:id/limit/cancel`.
+
 ### Agent communication language
 
 The language the agent talks back in is a per-user choice too: «Мова спілкування агента» in
@@ -2492,7 +2524,9 @@ request with nobody watching.
   overrides it, and switching it off drops it.
 - **When it pauses.** Two failed runs in a row pause it on this machine: a launch that fails,
   a crash, a turn that ends without a verdict, a `ready` with no changes or without a PR, a
-  `not_needed` that left changes, or a card that runs past 2 hours. A signed-out AI provider
+  `not_needed` that left changes, or a card that runs past 2 hours. A turn the plan's usage limit
+  cut is none of these: the session waits for the reset and continues
+  ([«Пауза на ліміті»](#plan-usage-limit-пауза-на-ліміті)). A signed-out AI provider
   pauses it at once, before it takes a card. «Продовжити» on the «Посіпака» card or ▶ on «Карта
   агентів» resumes it. Stopping a minion session yourself is not a failure, and the minion does
   not take that card again.
@@ -2769,7 +2803,10 @@ change applies at once, and you can roll it back.
 The project's MCP servers live in its repository, and Kermanych shows and edits them there (spec:
 `docs/specs/2026-11-14-project-mcp-servers.md`). It keeps no copy of its own and commits nothing.
 The section exists at project scope only and reads the files at the git root of the bound
-checkout, because that is where every session's harness starts.
+checkout, because that is where every session's harness starts. It also reads the same files in
+the commit new sessions fork from — the base branch, or `origin/<base>` when the local branch is
+only behind it, as of the last fetch — because a server merged there through a session's pull
+request reaches every new session before the checkout is pulled.
 
 | File | omp | claude | codex |
 | --- | --- | --- | --- |
@@ -2786,7 +2823,11 @@ checkout, because that is where every session's harness starts.
   («Задати», Enter saves, Escape cancels). The toolbar above the list holds the repository path
   and «Додати сервер». «не закомічено» marks `.mcp.json` or `.codex/config.toml` that
   `git status` lists: new sessions fork from the base branch, so they get a change once it is
-  committed and pushed. Running sessions get it after a restart.
+  committed and pushed. Running sessions get it after a restart. A server the base branch has
+  and the checkout's files do not shows in «Підключені» too, with its files named as
+  `origin/<base>:.mcp.json`, and is read-only: «Перевірити» runs it as the base defines it, and
+  when the checkout is on the base branch «Підтягнути» pulls it in (the footer's
+  `git pull --ff-only`), after which it is edited as usual.
 - **Problems come with their fix** on the card:
   - codex has no table for the server → «Додати в codex» (the same definition saved again, which
     writes the table);
@@ -2839,9 +2880,11 @@ checkout, because that is where every session's harness starts.
   (`subdir` removes the server from the bound subfolder's MCP files), `POST …/:name/copy`,
   `POST …/:name/move-to-root` (writes answer `{ view }`, or `{ conflict: { current, next } }` when
   a codex table differs; send again with `replaceCodex: true`), and
-  `POST …/:name/check?location=root|subdir`. `GET /api/mcp/summary` answers the sidebar's MCP
-  mark for every bound project at once (`{ [projectId]: { servers, hidden, errors } }`), from the
-  files alone, without git.
+  `POST …/:name/check?location=root|subdir`. The view's `base` (`{ ref, branch, pullable }`)
+  names the commit the base-branch servers (`onlyInBase: true`) come from. `GET /api/mcp/summary`
+  answers the sidebar's MCP mark for every bound project at once
+  (`{ [projectId]: { servers, hidden, errors } }`), from the files and the base branch's commit
+  (local git reads, no fetch).
 
 ### Project documentation
 
@@ -3191,7 +3234,9 @@ else sees them and nothing is written to the cloud apart from a run's hidden boa
     skills, web search and page reading; its whole answer is stored in the slip, and «Обговорити в
     ЦУК» puts it into the console.
 - **A scheduled agent only analyses.** It reads, runs tests and the preview and reports; it never
-  commits or opens a pull request, cannot ask you anything, and stops at «Посіпака»'s time cap.
+  commits or opens a pull request, cannot ask you anything, and stops at «Посіпака»'s time cap. A
+  run the plan's usage limit stops waits for the reset, or is skipped when the next occurrence comes
+  first ([«Пауза на ліміті»](#plan-usage-limit-пауза-на-ліміті)).
   The first line of its answer is the slip's summary; ideas and bugs arrive as findings. Each run
   starts in a fresh context but carries the task's memory
   (`docs/specs/2026-11-23-scheduled-task-run-memory.md`), so it neither repeats itself nor starts

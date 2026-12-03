@@ -145,6 +145,53 @@ test("the sidebar summary counts what sessions see, names subfolder-only servers
   });
 });
 
+// docs/specs/2026-12-03-mcp-servers-from-base-branch.md: a server merged on origin/<base> after the
+// checkout was last pulled reaches every new session, so the list shows it before the pull.
+test("a server merged on origin/<base> shows before the checkout pulls it, and «Перевірити» runs it", async () => {
+  const gitIn = (...args: string[]) => execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { encoding: "utf8" }).trim();
+  write(".mcp.json", JSON.stringify({ mcpServers: { "dev-db": DEV_DB } }));
+  gitIn("add", ".");
+  gitIn("commit", "-qm", "dev-db");
+  const branch = gitIn("symbolic-ref", "--short", "HEAD");
+  write("server.cjs", SERVER, dir);
+  const pidFile = join(dir, "child.pid");
+  const probe = { command: process.execPath, args: [join(dir, "server.cjs")], env: { PID_FILE: pidFile } };
+  write(".mcp.json", JSON.stringify({ mcpServers: { "dev-db": DEV_DB, cloudwatch: probe } }));
+  write(".codex/config.toml", `[mcp_servers.cloudwatch]\ncommand = "x"\n`);
+  gitIn("add", ".");
+  gitIn("commit", "-qm", "cloudwatch");
+  gitIn("update-ref", `refs/remotes/origin/${branch}`, "HEAD");
+  gitIn("reset", "-q", "--hard", "HEAD~1");
+
+  const project = (defaultBranch?: string) => {
+    const worktree = new WorktreeService();
+    const registry = { listProjects: () => [{ id: "p1", localRepoPath: repo, defaultBranch }] } as unknown as RegistryService;
+    return new McpService(registry, new EnvFileService(worktree), worktree);
+  };
+  const view = await project().view("p1");
+  expect(view.base).toEqual({ ref: `origin/${branch}`, branch, pullable: true });
+  expect(view.servers.map((s) => [s.name, s.editable, s.onlyInBase])).toEqual([
+    ["dev-db", true, undefined],
+    ["cloudwatch", false, true],
+  ]);
+  expect(view.servers[1]).toMatchObject({ location: "root", files: [".mcp.json", ".codex/config.toml"], seenBy: ["omp", "claude", "codex"] });
+  expect(view.servers[1]!.codex).toBeUndefined();
+  expect((await project().summary()).p1!.servers.map((s) => s.name)).toEqual(["dev-db", "cloudwatch"]);
+  expect(await project().check("p1", "cloudwatch", "root")).toMatchObject({ ok: true, tools: [{ name: "echo" }] });
+
+  // On another branch the pull would not bring it; the base still names it.
+  gitIn("checkout", "-qb", "feature");
+  expect((await project(branch).view("p1")).base).toEqual({ ref: `origin/${branch}`, branch, pullable: false });
+  // The pull: the checkout's files have it, and the editor owns it again.
+  gitIn("checkout", "-q", branch);
+  gitIn("merge", "-q", "--ff-only", `origin/${branch}`);
+  const pulled = await project().view("p1");
+  expect(pulled.servers.map((s) => [s.name, s.editable, s.onlyInBase])).toEqual([
+    ["dev-db", true, undefined],
+    ["cloudwatch", true, undefined],
+  ]);
+});
+
 test("mcpLaunchEnv hands over only the referenced .env keys", async () => {
   expect(mcpLaunchEnv(repo)).toEqual({});
   write(".mcp.json", JSON.stringify({ mcpServers: { "dev-db": DEV_DB } }));

@@ -5,7 +5,7 @@
 // so the mapping is testable without vue-i18n. Also the stall threshold KPanel's banner uses on
 // the surfaces that have no status line, and the device's choice to fold the line to bars.
 import type { Ref } from 'vue';
-import { isReadyToMerge, type PrLoopState, type Session, type WorktreeSetupRun } from '@kermanych/core';
+import { isReadyToMerge, limitClock, LIMIT_AUTO_RESUME_MAX, type PrLoopState, type Session, type WorktreeSetupRun } from '@kermanych/core';
 import { dur, relativeTime, renderTime, type TimeLabel } from './time';
 import { needsSignIn } from './session-auth';
 import { persisted } from './persisted';
@@ -51,6 +51,9 @@ export type StatusLineLoading = {
   /** The linked repositories (project ids) whose «Продовжити петлю» / «Передати агенту» runs. */
   repoLoopResume?: readonly string[];
   repoLoopSend?: readonly string[];
+  /** «Продовжити зараз» / «Скасувати автопродовження» of a session paused on the plan's limit. */
+  limitResume?: boolean;
+  limitCancel?: boolean;
 };
 
 /**
@@ -193,6 +196,11 @@ export function pipelineOf(s: Session, loop: PrLoopState | null | undefined, now
     case 'stopped':
       set(work, 'todo', [k('statusLine.note.stopped'), relativeTime(s.lastActivityAt, now)]);
       break;
+    case 'paused_limit':
+      // Stopped by the plan's usage limit (docs/specs/2026-12-03-usage-limit-pause.md): settled,
+      // unfinished, on the work stage like a running turn — when it continues, or why it will not.
+      set(work, 'waiting', limitPauseNote(s, now));
+      break;
     case 'conflict': {
       const note = [s.baseBranch ? k('statusLine.note.conflict', { base: s.baseBranch }) : k('statusLine.note.conflictPlain')];
       current = hasPr ? 'merge' : 'agent';
@@ -228,6 +236,17 @@ export function pipelineOf(s: Session, loop: PrLoopState | null | undefined, now
   const all = STAGES.flatMap((key) => (key === 'setup' && !setup ? [] : [st.get(key)!]));
   if (s.kind !== 'agent') return { stages: [st.get(work)!], current: work };
   return { stages: all, current: current ?? settledCurrent(all) };
+}
+
+/** A `paused_limit` session's note: when Kermanych continues it, or — with a `hold` — why it
+ *  waits for the operator instead. */
+function limitPauseNote(s: Session, now: number): NotePart[] {
+  const p = s.limitPause;
+  if (!p) return [k('statusLine.note.pausedLimitPlain')];
+  const time = limitClock(new Date(p.resumeAt), new Date(now));
+  if (p.hold === 'cancelled') return [k('statusLine.note.pausedLimitCancelled')];
+  if (p.hold === 'cap') return [k('statusLine.note.pausedLimitCap', { time, max: LIMIT_AUTO_RESUME_MAX })];
+  return [k(p.hold === 'setting' ? 'statusLine.note.pausedLimitSetting' : 'statusLine.note.pausedLimit', { time })];
 }
 
 /** «Підготовка» from the run: running with its elapsed time, ✓ with its duration, ✗ with the

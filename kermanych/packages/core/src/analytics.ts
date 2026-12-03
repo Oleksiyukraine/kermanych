@@ -387,6 +387,7 @@ function outcomeOf(s: AnalyticsSessionRow): AnalyticsOutcome {
     case "waiting_input":
     case "done":
     case "backlog":
+    case "paused_limit":
       return "active";
     case "stopped":
       return "stopped";
