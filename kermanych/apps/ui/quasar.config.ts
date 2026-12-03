@@ -187,12 +187,15 @@ export default defineConfig((ctx) => {
         // the release builds each platform on its own runner (.github/workflows/release.yml), so
         // the AppImage gets sherpa-onnx-linux-x64 and the `.dmg` an unused sherpa-onnx-darwin-arm64
         // that the signing step signs like better-sqlite3's prebuild.
+        // uiohook-napi (the capture gesture, docs/specs/2026-12-03-screenshot-to-session.md) loads
+        // its N-API prebuild from disk through node-gyp-build.
         asarUnpack: [
           '**/node_modules/better-sqlite3/**',
           '**/node_modules/node-pty/**',
           '**/node_modules/serve-sim/**',
           '**/node_modules/ws/**',
           '**/node_modules/sherpa-onnx-*/**',
+          '**/node_modules/uiohook-napi/**',
         ],
         npmRebuild: false,
       },

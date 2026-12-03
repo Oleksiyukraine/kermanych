@@ -111,27 +111,29 @@ into the session.
 
 ## Changes
 
-- `apps/ui/src-electron/screen-capture.ts` (new): one capture at a time; spawn the platform tool
-  into a fresh PNG; exit without a file = cancelled; write the image to the clipboard
-  (`clipboard.writeImage`), bring the window back (existing `bringBack`), send
-  `kermanych:capture` `{ path, data, mimeType }` to the renderer. Linux tool detection as a pure
-  function. Temp-folder cleanup at start.
-- `apps/ui/src-electron/capture-triggers.ts` (new): `globalShortcut` registration from the saved
-  accelerator; the `uiohook-napi` listener (started only when the gesture is on, the platform allows
-  it and Accessibility is granted; stopped when switched off); a pure flick recogniser with tests.
+- `apps/ui/src-electron/screen-capture/` (new): `index.ts` — the `ScreenCapture` class: settings,
+  `globalShortcut` registration from the saved accelerator, the `uiohook-napi` listener (loaded on
+  first use; started only when the gesture is on, the platform allows it and Accessibility is
+  granted; stopped when switched off; re-checked when the app becomes active), one capture at a
+  time (spawn the platform tool into a fresh PNG; no file = cancelled), `clipboard.writeImage`,
+  bringing the window back (`app.focus({ steal: true })` + `bringBack`), `kermanych:capture:shot`
+  `{ path, bytes }` to the renderer, temp-folder cleanup at start. `flick.ts` — the pure flick
+  recogniser; `tools.ts` — the pure capture-tool picker.
 - Settings that main needs before the renderer loads (accelerator, gesture on/off) live in
   `screen-capture.json` in `userData`, like `window-theme.json`; the renderer reads and writes them
   through the bridge.
-- `electron-preload.ts`, `types/kermanych-bridge.d.ts`: `capture` bridge — settings get/set,
-  permission state and requests, `onCapture`. Optional, like the other bridges, for a stale preload.
-- Renderer: a capture handler (in the main layout) that selects the session, routes to «Агенти» and
-  hands the image to the session's composer (a pending-image hand-off `KComposer` consumes) or the
-  path to the native terminal; the toast otherwise. «Знімок екрана» block in «Загальне»; two rows in
-  `KEYMAP`; uk/en strings.
-- Packaging: `uiohook-napi` in the desktop build's production dependencies, unpacked from the asar
-  (`asarUnpack`), provisioned in `beforePackaging` like `better-sqlite3`.
-- Docs: README «Desktop app» gets a «Знімок у сесію» subsection (triggers, permissions, Linux tools);
-  CHANGELOG entry at release time.
+- `electron-preload.ts`, `types/kermanych-bridge.d.ts`: `capture` bridge — `state`, `set`,
+  `request` (permissions), `onShot`. Optional, like the other bridges, for a stale preload.
+- Renderer: `MainLayout` receives the shot, calls `orchestrator.revealSession` (extracted from
+  `cuk-chat.openSession`, which now uses it) for `captureSessionId` (the last opened agent session,
+  persisted) and leaves `captureRequest`; `AgentsPage` delivers it to `KPanel.attachImages` or
+  `KTerminalView.paste` (`lib/screen-capture.ts` `terminalPath`). «Знімок у сесію» block
+  (`components/settings/ScreenCaptureSection.vue`) in «Загальне»; two rows in `KEYMAP` (desktop
+  only); uk/en strings.
+- Packaging: `uiohook-napi` in `@kermanych/ui` dependencies (deployed by `beforePackaging`'s
+  `pnpm deploy`), unpacked from the asar (`asarUnpack`).
+- Docs: README «Desktop app» gets a «Capture into the session» subsection (triggers, permissions,
+  Linux tools); CHANGELOG entry at release time.
 
 ## Verification
 
@@ -147,6 +149,22 @@ into the session.
 - Measured during implementation: whether codex and omp TUIs turn a typed PNG path into an image
   (if not, the spec gets updated with what they do), and whether macOS re-asks Screen Recording.
 - Linux: not verified live (stated in the PR).
+
+### Results (2026-12-03)
+
+- 20 unit cases in `apps/ui/test/screen-capture.spec.ts` pass; `vue-tsc` is clean; the i18n,
+  settings, buckets and orchestrator specs pass.
+- `uiohook-napi` loads under Electron 43's Node (N-API prebuild, no rebuild).
+- Live, `pnpm dev:app` on macOS 27: ⇧⌘2 is registered (`globalShortcut.isRegistered`) and the
+  operator confirmed it end to end — selection, Kermanych in front, image in the composer.
+- The gesture was not confirmed live. A dev Electron launched by an agent process (omp) is not its
+  own TCC client: macOS attributes its Accessibility request to the launching process, so Electron
+  never appeared in the Accessibility list. A probe Electron started with `open` registered itself,
+  got Accessibility and started the hook, but no flick was recorded before the operator chose to
+  open the PR. Open item: confirm the ⌥-flick in the release build, where the request goes to
+  Kermanych itself.
+- Not measured: whether codex and omp TUIs turn a typed PNG path into an image; whether macOS
+  re-asks Screen Recording.
 
 ## Documentation impact
 

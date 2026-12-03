@@ -140,7 +140,9 @@ function toggleFind(): void {
   else void openFind();
 }
 // `focus` puts the keyboard in the terminal: the status line's «Відповісти» on a native session.
-defineExpose({ toggleFind, findOpen, focus: () => term?.focus() });
+// `paste` types text at the prompt as a paste would (bracketed when the program asked for it):
+// a capture's path into a native session (docs/specs/2026-12-03-screenshot-to-session.md).
+defineExpose({ toggleFind, findOpen, focus: () => term?.focus(), paste: (text: string) => term?.paste(text) });
 
 // ⌘F / Ctrl+F from the shell's keyboard: stopped here, so the session browser beside the Лог
 // does not open its own find bar as well. By key code, so a Ukrainian layout works too.

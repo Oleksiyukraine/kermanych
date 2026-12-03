@@ -50,7 +50,6 @@ import { StreamedAnswer, type AssistantTurnEntry } from '../lib/streamed-answer'
 import { handleOf } from '../lib/members';
 import { todoPlainText } from '../lib/home-todo';
 import { SETTINGS_CATEGORIES } from '../lib/settings';
-import { bucketOf } from '@kermanych/core';
 import { nextMode } from '../lib/message-mode';
 import { defaultLaunchMode, nativeRuntimeFor } from '../lib/native-session';
 import { taskInsertFromDraft } from '../lib/tasks-view';
@@ -509,20 +508,9 @@ export const useCukChat = defineStore('cuk-chat', () => {
   async function openSession(id: string): Promise<void> {
     const s = store.sessions.find((x) => x.id === id);
     if (!s) return;
-    // The pages show the scope picked at the top, and with none picked «Агенти» shows no agents
-    // at all: a session outside that scope moves the scope to its project first — «Аналітика»
-    // opens sessions from every project. A workspace that already holds the project stays.
-    const inScope =
-      store.selectedProjectId === s.projectId ||
-      (!store.selectedProjectId && !!store.selectedWorkspaceId && store.projectWorkspace[s.projectId] === store.selectedWorkspaceId);
-    if (!inScope) store.selectProject(s.projectId);
-    if (s.synergy) {
-      await go({ name: 'synergy', query: { session: s.id } });
-      return;
-    }
-    store.setBucket(bucketOf(s, (pid) => store.sessions.find((x) => x.id === pid)));
-    store.selectSession(s.id);
-    await go({ name: 'agents' });
+    // «Аналітика» opens sessions from every project: the scope follows (orchestrator.revealSession).
+    store.revealSession(s);
+    await go(s.synergy ? { name: 'synergy', query: { session: s.id } } : { name: 'agents' });
   }
 
   // «Нова задача» from words: the card first, as the launcher does, so a failed launch loses

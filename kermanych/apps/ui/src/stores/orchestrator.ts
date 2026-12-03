@@ -28,6 +28,8 @@ import { machineAlertView } from '../lib/machine-alert';
 import { globalTr } from '../boot/i18n';
 import { localizeNotice } from '../lib/i18n-coded';
 import { readBucket } from '../lib/buckets';
+import { persisted } from '../lib/persisted';
+import { bucketOf } from '@kermanych/core';
 import type { Bucket } from '@kermanych/core';
 import { unsettledOutgoing, type OutgoingMessage } from '../lib/outgoing';
 import { PENDING_TIMEOUT_MS } from './pending';
@@ -202,6 +204,18 @@ export const useOrchestrator = defineStore('orchestrator', () => {
   function requestNewTask(req: NewTaskRequest): void {
     newTaskRequest.value = req;
   }
+  // «Знімок у сесію» (docs/specs/2026-12-03-screenshot-to-session.md, decision 5): a capture goes to
+  // the agent session opened last — remembered apart from the selection, which a project switch
+  // clears, and across restarts. A research (`chat`) and a «Синергія» session live on other
+  // screens and are never the target.
+  const captureSessionId = persisted<string | undefined>('kermanych.capture.session', undefined, (raw) => raw || null, (id) => id ?? '');
+  watch(selectedSessionId, (id) => {
+    const s = id ? sessions.value.find((x) => x.id === id) : undefined;
+    if (s && s.kind !== 'chat' && !s.synergy) captureSessionId.value = s.id;
+  });
+  // A finished capture waiting for AgentsPage: the image goes to that session's composer, or its
+  // path to a native session's terminal; the page clears the request once it has delivered it.
+  const captureRequest = ref<{ sessionId: string; file: File; path: string } | undefined>();
 
   let socket: Socket | undefined;
 
@@ -499,6 +513,21 @@ export const useOrchestrator = defineStore('orchestrator', () => {
 
   function selectSession(id?: string): void {
     selectedSessionId.value = id;
+  }
+
+  // Show a session where it lives. The pages list the scope picked at the top, and with none
+  // picked «Агенти» shows no agents at all: a session outside that scope moves the scope to its
+  // project first; a workspace that already holds the project stays. A «Синергія» session is
+  // only scoped — its page opens it from the route — any other one gets its «Агенти» tab and is
+  // selected. The caller routes.
+  function revealSession(s: Session): void {
+    const inScope =
+      selectedProjectId.value === s.projectId ||
+      (!selectedProjectId.value && !!selectedWorkspaceId.value && projectWorkspace.value[s.projectId] === selectedWorkspaceId.value);
+    if (!inScope) selectProject(s.projectId);
+    if (s.synergy) return;
+    setBucket(bucketOf(s, (pid) => sessions.value.find((x) => x.id === pid)));
+    selectSession(s.id);
   }
 
   function setProjectBinding(id: string, localRepoPath: string) {
@@ -927,6 +956,9 @@ export const useOrchestrator = defineStore('orchestrator', () => {
     onServerEvent,
     selectProject,
     selectSession,
+    revealSession,
+    captureSessionId,
+    captureRequest,
     createChat,
     promoteChat,
     sendMessage,
