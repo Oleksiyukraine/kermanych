@@ -4,6 +4,12 @@ import {
   finalizePlan,
   finishedRunStatus,
   parseDraftedSteps,
+  parseRefinedSteps,
+  applyStepChanges,
+  draftStepsPrompt,
+  refineRunFor,
+  repeatedScenarios,
+  scenarioRunActions,
   renderTestRunTask,
   runIssues,
   scenarioTesterContract,
@@ -12,6 +18,7 @@ import {
   testScenarioError,
   TestScenarioCycleError,
   withStepResult,
+  type TestRun,
   type TestRunPlan,
   type TestScenario,
   type TestStep,
@@ -141,15 +148,91 @@ describe("prompt pieces", () => {
 
   test("drafted steps: JSON with prose around it is read; unknown scenario references are dropped", () => {
     let n = 0;
-    const steps = parseDraftedSteps(
+    const drafted = parseDraftedSteps(
       'Ось: [{"kind":"scenario","scenarioId":"login"},{"kind":"scenario","scenarioId":"ghost"},{"kind":"action","text":"Створити товар","expected":"Є в списку"}]',
       new Set(["login"]),
       () => `s${++n}`,
     );
-    expect(steps).toEqual([
-      { id: "s1", kind: "scenario", scenarioId: "login" },
-      { id: "s2", kind: "action", text: "Створити товар", expected: "Є в списку" },
-    ]);
+    expect(drafted).toEqual({
+      steps: [
+        { id: "s1", kind: "scenario", scenarioId: "login" },
+        { id: "s2", kind: "action", text: "Створити товар", expected: "Є в списку" },
+      ],
+      warnings: [],
+    });
     expect(parseDraftedSteps("не JSON", new Set(), () => "x")).toBeUndefined();
+  });
+
+  test("drafted steps: the object answer keeps its warnings; a single-step array is still an array", () => {
+    const drafted = parseDraftedSteps(
+      '{"steps":[{"kind":"action","text":"Увійти як owner","expected":"Дашборд"}],"warnings":["Немає акаунта з роллю owner", 3, "  "]}',
+      new Set(),
+      () => "x",
+    );
+    expect(drafted).toEqual({ steps: [{ id: "x", kind: "action", text: "Увійти як owner", expected: "Дашборд" }], warnings: ["Немає акаунта з роллю owner"] });
+    expect(parseDraftedSteps('[{"kind":"action","text":"Відкрити /","expected":""}]', new Set(), () => "y")?.steps).toHaveLength(1);
+  });
+
+  test("the draft prompt names the accounts by name and note only, and what each scenario already includes", () => {
+    const create = scenario("create", "Створити товар", [ref("x", "login"), act("y", "Створити")]);
+    const prompt = draftStepsPrompt("увійти як owner → видалити товар", [login, create], {
+      accounts: [{ name: "admin", note: "повні права" }],
+      loginPath: "/sign-in",
+      notes: "Не видаляти чужі товари",
+      platform: "web",
+      code: true,
+    });
+    expect(prompt).toContain("- «admin» — повні права");
+    expect(prompt).toContain("Sign-in page: /sign-in");
+    expect(prompt).toContain("Не видаляти чужі товари");
+    expect(prompt).toContain("`create`: Створити товар (already includes: «Залогінитись»)");
+    expect(prompt).toContain("read, grep and glob");
+    expect(draftStepsPrompt("x", [], { accounts: [], loginPath: "", notes: "", platform: "web", code: false })).toContain("You cannot see the app");
+  });
+});
+
+describe("a scenario walked twice", () => {
+  test("a direct reference and the same one inside another reference are counted; a single one is not", () => {
+    const create = scenario("create", "Створити товар", [ref("x", "login"), act("y", "Створити")]);
+    const all = new Map([login, create].map((s) => [s.id, s] as const));
+    expect(repeatedScenarios({ steps: [ref("1", "login"), ref("2", "create")], cleanup: [] }, all)).toEqual([{ scenarioId: "login", title: "Залогінитись", times: 2 }]);
+    expect(repeatedScenarios({ id: "del", steps: [ref("2", "create"), act("3", "Видалити")], cleanup: [] }, all)).toEqual([]);
+  });
+});
+
+describe("refining steps from a run", () => {
+  const run = (scenarioId: string, plan: TestRunPlan, status: TestRun["status"] = "failed") => ({ scenarioId, plan, status });
+  const reported = (plan: TestRunPlan, id: string, status: "passed" | "failed" | "blocked", note = "") => withStepResult(plan, id, { status, note, at: AT });
+
+  test("a run's own top-level actions belong to its scenario; a referenced scenario's are its group's", () => {
+    const plan = expandScenario(product, byId);
+    expect(scenarioRunActions(run("product", plan), "product")?.map((a) => a.text)).toEqual(["Створити товар", "Деактивувати товар", "Видалити товар"]);
+    expect(scenarioRunActions(run("product", plan), "login")?.map((a) => a.text)).toEqual(["Відкрити /login", "Увійти як «адмін»"]);
+    expect(scenarioRunActions(run("product", plan), "ghost")).toBeUndefined();
+  });
+
+  test("the run to learn from is the newest ended one where the agent reported one of the scenario's steps", () => {
+    const plan = expandScenario(product, byId);
+    const onlyLogin = finalizePlan(reported(plan, "1", "failed", "немає акаунта owner"), AT);
+    const active = run("product", reported(plan, "3", "passed"), "running");
+    const older = run("product", reported(plan, "3", "failed", "кнопки немає"));
+    // `onlyLogin` reported nothing of «Товар»'s own steps: the rest were closed by Kermanych.
+    expect(refineRunFor([active, run("product", onlyLogin), older], "product")).toBe(older);
+    expect(refineRunFor([active, run("product", onlyLogin), older], "login")?.plan).toBe(onlyLogin);
+  });
+
+  test("only changed action steps of the scenario come back, and apply to the steps by id", () => {
+    const steps = [ref("c", "login"), act("d", "Створити товар", "Товар у списку"), act("e", "Видалити в рядку списку", "Рядок зник")];
+    const refined = parseRefinedSteps(
+      '{"changes":[{"stepId":"e","text":"Відкрити товар і натиснути Delete","expected":"Товару немає в списку","reason":"Delete є лише на сторінці товару"},' +
+        '{"stepId":"d","text":"Створити товар","expected":"Товар у списку"},{"stepId":"c","text":"x"},{"stepId":"ghost","text":"y"}],"warnings":["Роль owner відсутня"]}',
+      steps,
+    );
+    expect(refined).toEqual({
+      changes: [{ stepId: "e", text: "Відкрити товар і натиснути Delete", expected: "Товару немає в списку", reason: "Delete є лише на сторінці товару" }],
+      warnings: ["Роль owner відсутня"],
+    });
+    expect(applyStepChanges(steps, refined!.changes)[2]).toEqual(act("e", "Відкрити товар і натиснути Delete", "Товару немає в списку"));
+    expect(parseRefinedSteps("[]", steps)).toBeUndefined();
   });
 });

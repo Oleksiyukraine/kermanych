@@ -83,9 +83,11 @@ import type {
   GitInspect,
   GithubRepo,
   GitCloneState,
+  DraftedSteps,
+  RefinedSteps,
   TestRun,
   TestRunRefusal,
-  TestStep,
+  TestScenarioInput,
 } from '@kermanych/core';
 import { LineSplitter } from '@kermanych/core';
 import type {
@@ -982,9 +984,13 @@ export const api = {
   testingStopRun: (id: string): Promise<{ ok: true }> =>
     post<{ ok: true }>(`/testing/runs/${encodeURIComponent(id)}/stop`, {}),
 
-  // «Чернетка кроків»: a free-text description → steps (one tool-less model turn).
-  testingDraftSteps: (projectId: string, text: string): Promise<{ steps: TestStep[] }> =>
-    post<{ steps: TestStep[] }>('/testing/draft-steps', { projectId, text }),
+  // «Розбити на кроки»: a free-text description → steps and the warnings about them (one model
+  // turn that reads the app's code and the tester's accounts).
+  testingDraftSteps: (projectId: string, text: string): Promise<DraftedSteps> => post<DraftedSteps>('/testing/draft-steps', { projectId, text }),
+
+  // «Уточнити кроки за запуском»: the scenario as the editor holds it → the changes the run suggests.
+  testingRefineSteps: (input: { projectId: string; runId: string; scenarioId: string } & TestScenarioInput): Promise<RefinedSteps> =>
+    post<RefinedSteps>('/testing/refine-steps', input),
 
   testingCopies: (projectId: string): Promise<TestingCopy[]> =>
     get<TestingCopy[]>(`/testing/projects/${encodeURIComponent(projectId)}/copies`),

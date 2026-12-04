@@ -9,7 +9,7 @@
 // so the history keeps its meaning after a scenario is edited.
 
 import { platformHasDevice, type Platform } from "./platform";
-import { CREDENTIAL_TOOL, DEVICE_CREDENTIAL_TOOL } from "./tester";
+import { CREDENTIAL_TOOL, DEVICE_CREDENTIAL_TOOL, type TesterAccount } from "./tester";
 import type { FindingTarget } from "./findings";
 
 // ── names shared by the api, the UI and the model ───────────────────────────────────────────
@@ -541,8 +541,11 @@ export function scenarioTesterContract(platform: Platform | null | undefined, ma
     "with its `stepId`, a `status` and a `note`. `passed` — the app did what the step expects. `failed` — it did not: the ",
     "note says what you did, what you expected and what you saw, and you pass `screenshot: true` so Kermanych attaches ",
     "the current screen. `blocked` — you could not perform the step (no account with the needed role, a sign-in you ",
-    "cannot pass, missing data, the preview does not start): the note says what stopped you. Never report a result you ",
-    "did not observe.\n",
+    "cannot pass, missing data, the preview does not start): the note says what stopped you. A step that names an account ",
+    "or a role is performed with that account: when the test accounts have none of that name or role, the step is ",
+    "`blocked` — never `passed` with another account. When you could perform a step only in a way it does not describe ",
+    "(the control is elsewhere, a direct URL instead of the navigation it names), say what differs in the note: the ",
+    "operator corrects the step from it. Never report a result you did not observe.\n",
     "- A «Scenario» entry is another scenario whose steps are listed under it. When one of its steps fails or is ",
     "blocked, stop the steps before «After the run»: do not try the rest, Kermanych marks them blocked. Then go on with ",
     "«After the run».\n",
@@ -570,47 +573,289 @@ export function scenarioTesterContract(platform: Platform | null | undefined, ma
 
 // ── drafting steps from free text (decision 3) ──────────────────────────────────────────────
 
-/** The one-turn prompt that turns the operator's free text into steps; the answer is JSON only. */
-export function draftStepsPrompt(text: string, scenarios: readonly Pick<TestScenario, "id" | "title">[]): string {
+/**
+ * What the drafting and refining prompts know about where the steps run
+ * (docs/specs/2026-12-04-ground-step-drafts.md): the test accounts by name and note — never a
+ * login or a password —, the sign-in page, the testers' notes, and whether the model reads the
+ * app's code in the project's checkout.
+ */
+export type StepDraftContext = {
+  accounts: readonly Pick<TesterAccount, "name" | "note">[];
+  loginPath: string;
+  notes: string;
+  platform: Platform | null | undefined;
+  code: boolean;
+};
+
+// The most warnings one answer keeps (a few things to act on, not a review), and the longest one.
+const TEST_DRAFT_WARNINGS_MAX = 5;
+const TEST_DRAFT_WARNING_MAX = 500;
+
+type ScenarioShape = Pick<TestScenario, "id" | "title" | "steps" | "cleanup">;
+
+// The titles of every scenario `s` reaches through references, any depth, in walk order.
+function includedTitles(s: Pick<TestScenario, "steps" | "cleanup">, byId: ReadonlyMap<string, ScenarioShape>): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  const stack = [...scenarioRefs(s)].reverse();
+  while (stack.length) {
+    const id = stack.pop()!;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const ref = byId.get(id);
+    if (!ref) continue;
+    out.push(ref.title);
+    stack.push(...[...scenarioRefs(ref)].reverse());
+  }
+  return out;
+}
+
+function contextBlock(c: StepDraftContext): string {
+  const accounts = c.accounts.length
+    ? c.accounts.map((a) => `- «${a.name}»${a.note.trim() ? ` — ${a.note.trim()}` : ""}`).join("\n")
+    : "(none on this machine)";
+  const where = platformHasDevice(c.platform) ? "screen" : "page";
+  return [
+    `Test accounts the tester signs in with — by name; Kermanych types their logins and passwords:\n${accounts}\n\n`,
+    `Sign-in ${where}: ${c.loginPath.trim() || "not set"}\n\n`,
+    `Notes for testers of this project:\n${c.notes.trim() || "None."}\n\n`,
+  ].join("");
+}
+
+// The rules both prompts share: accounts by name, what the steps may claim about the app.
+function groundingRules(c: StepDraftContext): string {
+  return [
+    "- A step that signs in names the account from the test accounts in guillemets, as it is written there (sign in as ",
+    "«admin»). Never name an account or a role that list does not have. When the flow needs a role no account has (the ",
+    "description says owner, the list has only «admin»), do not swap in another account and do not invent one: name the ",
+    "role as the description does and add a warning that names the missing role, so the operator adds that account in ",
+    "the testing settings or rewrites the description. When the list is empty and the flow needs a signed-in user, add a ",
+    "warning that the test accounts are to be added in the testing settings.\n",
+    c.code
+      ? "- You are in the app's repository with read, grep and glob. Before you answer, look up the screens this flow " +
+        "passes through — routes, components, button and menu labels, also in translation files — so each step names a " +
+        "control the way the UI shows it and expects only what the app really shows. Keep it short: a few targeted " +
+        "searches, no other tools, no reading of whole large files. Never describe a control, a menu item or a message " +
+        "you did not find: when you cannot find where something is, describe the goal («open the product's page») " +
+        "rather than a control, and add a warning that names what you could not confirm.\n"
+      : "- You cannot see the app: describe goals («open the product's page») rather than controls whose names you do " +
+        "not know, and never invent a label, a menu item or a message.\n",
+    "- `warnings` are short sentences in the language of the description, only about what the operator has to act on; ",
+    `at most ${TEST_DRAFT_WARNINGS_MAX}, an empty array when there is nothing.\n`,
+  ].join("");
+}
+
+/**
+ * The one-turn prompt that turns the operator's free text into steps; the answer is JSON only:
+ * the steps and the warnings the editor shows above them.
+ */
+export function draftStepsPrompt(text: string, scenarios: readonly ScenarioShape[], context: StepDraftContext): string {
+  const byId = new Map(scenarios.map((s) => [s.id, s] as const));
   const known = scenarios.length
-    ? scenarios.map((s) => `- \`${s.id}\`: ${s.title}`).join("\n")
+    ? scenarios
+        .map((s) => {
+          const inner = includedTitles(s, byId);
+          return `- \`${s.id}\`: ${s.title}${inner.length ? ` (already includes: ${inner.map((x) => `«${x}»`).join(", ")})` : ""}`;
+        })
+        .join("\n")
     : "(none)";
   return [
     "Turn this description of a user flow into test steps for a tester who will perform them in the running app.\n\n",
-    "Answer with JSON only, no prose and no code fence: an array whose items are either ",
+    'Answer with JSON only, no prose and no code fence: {"steps":[…],"warnings":["…"]}. Each item of `steps` is either ',
     '{"kind":"action","text":"<what to do>","expected":"<what the app must show or do>"} or ',
     '{"kind":"scenario","scenarioId":"<id>"} — the latter only when a part of the flow is exactly one of the existing ',
     "scenarios below (for example signing in), which is then reused instead of repeating its steps.\n\n",
-    "Rules: one user action per step; `expected` is observable in the app; keep the language of the description; at most ",
-    `${TEST_STEPS_MAX} steps.\n\n`,
+    "Rules:\n",
+    "- One user action per step; `expected` is observable in the app; keep the language of the description; at most ",
+    `${TEST_STEPS_MAX} steps.\n`,
+    "- The tester stays signed in for the whole run: sign in once. Do not reference a scenario that another referenced ",
+    "scenario already includes, and do not repeat a sign-in, unless the flow itself signs out and must sign in again.\n",
+    groundingRules(context),
+    "\n",
+    contextBlock(context),
     `Existing scenarios of the project:\n${known}\n\n`,
     `Description:\n${text.trim()}`,
   ].join("");
 }
 
-/**
- * The model's answer → steps with fresh ids, or undefined when it is not the asked-for JSON.
- * References to scenarios outside `known` are dropped. `newId` mints step ids.
- */
-export function parseDraftedSteps(raw: string, known: ReadonlySet<string>, newId: () => string): TestStep[] | undefined {
-  const start = raw.indexOf("[");
-  const end = raw.lastIndexOf("]");
+// The first JSON value of the answer that opens with `open` and closes with `close`, prose around it allowed.
+function jsonIn(raw: string, open: string, close: string): unknown {
+  const start = raw.indexOf(open);
+  const end = raw.lastIndexOf(close);
   if (start < 0 || end <= start) return undefined;
-  let parsed: unknown;
   try {
-    parsed = JSON.parse(raw.slice(start, end + 1));
+    return JSON.parse(raw.slice(start, end + 1));
   } catch {
     return undefined;
   }
+}
+
+function answerObject(raw: string): Record<string, unknown> | undefined {
+  const v = jsonIn(raw, "{", "}");
+  return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined;
+}
+
+function readWarnings(v: unknown): string[] {
+  if (!Array.isArray(v)) return [];
+  return v
+    .filter(isStr)
+    .map((w) => w.trim().slice(0, TEST_DRAFT_WARNING_MAX))
+    .filter(Boolean)
+    .slice(0, TEST_DRAFT_WARNINGS_MAX);
+}
+
+export type DraftedSteps = { steps: TestStep[]; warnings: string[] };
+
+/**
+ * The model's answer → steps with fresh ids and its warnings, or undefined when it is not the
+ * asked-for JSON. A bare array of steps is read too (no warnings). References to scenarios outside
+ * `known` are dropped. `newId` mints step ids.
+ */
+export function parseDraftedSteps(raw: string, known: ReadonlySet<string>, newId: () => string): DraftedSteps | undefined {
+  const obj = answerObject(raw);
+  const parsed = Array.isArray(obj?.steps) ? obj.steps : jsonIn(raw, "[", "]");
   if (!Array.isArray(parsed)) return undefined;
-  const out: TestStep[] = [];
+  const steps: TestStep[] = [];
   for (const item of parsed) {
     if (typeof item !== "object" || item === null) continue;
     const s = item as Record<string, unknown>;
-    if (s.kind === "scenario" && isStr(s.scenarioId) && known.has(s.scenarioId)) out.push({ id: newId(), kind: "scenario", scenarioId: s.scenarioId });
+    if (s.kind === "scenario" && isStr(s.scenarioId) && known.has(s.scenarioId)) steps.push({ id: newId(), kind: "scenario", scenarioId: s.scenarioId });
     else if (isStr(s.text) && s.text.trim())
-      out.push({ id: newId(), kind: "action", text: s.text.trim().slice(0, TEST_STEP_TEXT_MAX), expected: isStr(s.expected) ? s.expected.trim().slice(0, TEST_STEP_TEXT_MAX) : "" });
-    if (out.length >= TEST_STEPS_MAX) break;
+      steps.push({ id: newId(), kind: "action", text: s.text.trim().slice(0, TEST_STEP_TEXT_MAX), expected: isStr(s.expected) ? s.expected.trim().slice(0, TEST_STEP_TEXT_MAX) : "" });
+    if (steps.length >= TEST_STEPS_MAX) break;
   }
-  return out.length ? out : undefined;
+  return steps.length ? { steps, warnings: readWarnings(obj?.warnings) } : undefined;
+}
+
+// ── a scenario run twice in one run ─────────────────────────────────────────────────────────
+
+/**
+ * The scenarios a run of `root` would walk more than once — «Логін» referenced directly and again
+ * inside another referenced scenario — with how many times, in first-walk order. The editor warns
+ * about them; a run still walks them as written (a flow may sign out and sign in again).
+ */
+export function repeatedScenarios(root: Pick<TestScenario, "steps" | "cleanup"> & { id?: string | undefined }, byId: ReadonlyMap<string, ScenarioShape>): { scenarioId: string; title: string; times: number }[] {
+  const times = new Map<string, number>();
+  const walk = (steps: readonly TestStep[], chain: readonly string[]) => {
+    for (const s of steps) {
+      if (s.kind !== "scenario" || chain.includes(s.scenarioId) || chain.length >= TEST_NESTING_MAX) continue;
+      const ref = byId.get(s.scenarioId);
+      if (!ref) continue;
+      times.set(ref.id, (times.get(ref.id) ?? 0) + 1);
+      walk([...ref.steps, ...ref.cleanup], [...chain, ref.id]);
+    }
+  };
+  walk([...root.steps, ...root.cleanup], root.id ? [root.id] : []);
+  return [...times].filter(([, n]) => n > 1).map(([id, n]) => ({ scenarioId: id, title: byId.get(id)!.title, times: n }));
+}
+
+// ── refining steps from a run (docs/specs/2026-12-04-ground-step-drafts.md) ──────────────────
+
+/**
+ * The run's actions that walked `scenarioId`'s own steps (main, then cleanup): the run's top level
+ * when the run is of that scenario, else the direct actions of the first group of it. Undefined
+ * when the run did not walk it.
+ */
+export function scenarioRunActions(run: Pick<TestRun, "scenarioId" | "plan">, scenarioId: string): TestRunAction[] | undefined {
+  const own = (nodes: readonly TestRunNode[]) => nodes.filter((n): n is TestRunAction => n.kind === "action");
+  if (run.scenarioId === scenarioId) return own([...run.plan.main, ...run.plan.cleanup]);
+  const group = planGroups(run.plan).find((g) => g.scenarioId === scenarioId);
+  return group ? own(group.children) : undefined;
+}
+
+/**
+ * The run «Уточнити кроки за запуском» learns from: the newest finished one (`runs` newest first)
+ * in which the agent reported at least one of the scenario's own steps.
+ */
+export function refineRunFor<T extends Pick<TestRun, "scenarioId" | "plan" | "status">>(runs: readonly T[], scenarioId: string): T | undefined {
+  return runs.find((r) => !isTestRunActive(r.status) && !!scenarioRunActions(r, scenarioId)?.some((a) => a.result && a.result.status !== "skipped" && !a.result.blockedBy));
+}
+
+/** A rewrite of one action step the refining model proposes, with why. */
+export type TestStepChange = { stepId: string; text: string; expected: string; reason: string };
+export type RefinedSteps = { changes: TestStepChange[]; warnings: string[] };
+
+const RESULT_MARK: Record<TestStepStatus, string> = { passed: "passed", failed: "FAILED", blocked: "BLOCKED", skipped: "not reached" };
+
+function editableLine(s: TestStep, titles: ReadonlyMap<string, string>): string {
+  if (s.kind === "scenario") return `- reference to the scenario «${titles.get(s.scenarioId) ?? "?"}» (not editable here)`;
+  const expected = s.expected.trim() ? ` — expected: ${s.expected.trim()}` : "";
+  return `- \`${s.id}\`: ${s.text.trim()}${expected}`;
+}
+
+function observedLine(a: TestRunAction): string {
+  const expected = a.expected.trim() ? ` — expected: ${a.expected.trim()}` : "";
+  const r = a.result;
+  const verdict = !r ? "no verdict" : r.blockedBy ? "blocked by an earlier failure" : RESULT_MARK[r.status];
+  const note = r?.note.trim() ? `\n  agent's note: ${r.note.trim()}` : "";
+  return `- ${a.text.trim()}${expected}\n  verdict: ${verdict}${note}`;
+}
+
+/**
+ * The one-turn prompt that rewrites a scenario's steps from what a run of it observed: the
+ * operator's current steps (with ids), the run's verdicts and notes for them, and the agent's
+ * summary. The answer is JSON only: the changed steps and the warnings.
+ */
+export function refineStepsPrompt(input: {
+  scenario: Pick<TestScenario, "title" | "description" | "steps" | "cleanup">;
+  titles: ReadonlyMap<string, string>;
+  run: Pick<TestRun, "scenarioTitle" | "summary">;
+  observed: readonly TestRunAction[];
+  context: StepDraftContext;
+}): string {
+  const { scenario, titles, run, observed, context } = input;
+  const steps = [...scenario.steps.map((s) => editableLine(s, titles)), ...(scenario.cleanup.length ? ["After the run:", ...scenario.cleanup.map((s) => editableLine(s, titles))] : [])].join("\n");
+  return [
+    `A tester agent walked the test scenario «${scenario.title}» in the running app${run.scenarioTitle !== scenario.title ? ` (inside the scenario «${run.scenarioTitle}»)` : ""}. `,
+    "Some steps may describe the app wrongly: a control that is elsewhere, an account or a role that does not exist, an ",
+    "expected result the app never shows. Correct those steps from what the run observed.\n\n",
+    'Answer with JSON only, no prose and no code fence: {"changes":[{"stepId":"<id>","text":"<what to do>",',
+    '"expected":"<what the app must show or do>","reason":"<why, one sentence>"}],"warnings":["…"]}.\n\n',
+    "Rules:\n",
+    "- Change a step only when the run shows that its wording, not the app, is wrong: the agent's note says the control ",
+    "is elsewhere, the step names an account that does not exist, the agent could pass it only in a way it does not ",
+    "describe. A step that failed because the app is broken stays as it is — that is a defect the run caught.\n",
+    "- `stepId` is one of the ids of the current steps below; leave out every step you do not change. `reason` and the ",
+    "texts keep the language of the steps.\n",
+    "- The run's steps are the scenario's steps as they were at the run; the operator may have edited them since, so match ",
+    "them by meaning, not by position.\n",
+    groundingRules(context),
+    "\n",
+    contextBlock(context),
+    `Description of the flow:\n${scenario.description.trim() || "(none)"}\n\n`,
+    `Current steps:\n${steps}\n\n`,
+    `What the run observed for these steps:\n${observed.map(observedLine).join("\n") || "(nothing)"}\n\n`,
+    `The agent's summary of the run:\n${run.summary.trim() || "(none)"}`,
+  ].join("");
+}
+
+/**
+ * The refining model's answer → the changes to steps of `steps` that are actions and really
+ * change, or undefined when it is not the asked-for JSON.
+ */
+export function parseRefinedSteps(raw: string, steps: readonly TestStep[]): RefinedSteps | undefined {
+  const obj = answerObject(raw);
+  if (!obj || !Array.isArray(obj.changes)) return undefined;
+  const byId = new Map(steps.filter((s): s is TestActionStep => s.kind === "action").map((s) => [s.id, s] as const));
+  const changes: TestStepChange[] = [];
+  for (const item of obj.changes) {
+    if (typeof item !== "object" || item === null) continue;
+    const c = item as Record<string, unknown>;
+    const cur = isStr(c.stepId) ? byId.get(c.stepId) : undefined;
+    if (!cur || changes.some((x) => x.stepId === cur.id)) continue;
+    const text = isStr(c.text) && c.text.trim() ? c.text.trim().slice(0, TEST_STEP_TEXT_MAX) : cur.text;
+    const expected = isStr(c.expected) ? c.expected.trim().slice(0, TEST_STEP_TEXT_MAX) : cur.expected;
+    if (text === cur.text && expected === cur.expected) continue;
+    changes.push({ stepId: cur.id, text, expected, reason: isStr(c.reason) ? c.reason.trim().slice(0, TEST_DRAFT_WARNING_MAX) : "" });
+  }
+  return { changes, warnings: readWarnings(obj.warnings) };
+}
+
+/** The steps with the changes applied; a change for a step no longer there is ignored. */
+export function applyStepChanges(steps: readonly TestStep[], changes: readonly TestStepChange[]): TestStep[] {
+  const byId = new Map(changes.map((c) => [c.stepId, c] as const));
+  return steps.map((s) => {
+    const c = s.kind === "action" ? byId.get(s.id) : undefined;
+    return c ? { ...s, text: c.text, expected: c.expected } : s;
+  });
 }

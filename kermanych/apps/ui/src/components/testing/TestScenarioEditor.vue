@@ -1,12 +1,13 @@
 <template>
-  <!-- EDIT / NEW — the title, the flow in words, «✦ Розбити на кроки», the steps with references,
-       «Після запуску». Nothing reaches the cloud before «Зберегти». -->
+  <!-- EDIT / NEW — the title, the flow in words, «✦ Розбити на кроки», the warnings about the
+       steps, «✦ Уточнити кроки за запуском» with its proposal, the steps with references, «Після
+       запуску». Nothing reaches the cloud before «Зберегти». -->
   <section class="tse-ed">
     <div class="tse-ed__bar">
       <span class="tse-ed__name">{{ scenario ? scenario.title : t('testing.editor.newTitle') }}</span>
       <div class="tse-ed__actions">
         <KBtn variant="ghost" :disabled="saving" @click="emit('cancel')">{{ t('testing.editor.cancel') }}</KBtn>
-        <KBtn variant="primary" :loading="saving" :disabled="drafting" @click="save">{{ t('testing.editor.save') }}</KBtn>
+        <KBtn variant="primary" :loading="saving" :disabled="drafting || refining" @click="save">{{ t('testing.editor.save') }}</KBtn>
       </div>
     </div>
 
@@ -21,10 +22,47 @@
           :placeholder="t('testing.editor.descriptionPlaceholder')"
         />
         <div class="tse-ed__row">
-          <KBtn variant="secondary" :loading="drafting" :disabled="saving || !description.trim()" @click="draft">{{ t('testing.editor.draft') }}</KBtn>
+          <KBtn variant="secondary" :loading="drafting" :disabled="saving || refining || !description.trim()" @click="draft">{{ t('testing.editor.draft') }}</KBtn>
           <span class="tse-ed__hint mono">{{ t('testing.editor.draftHint') }}</span>
         </div>
       </div>
+
+      <div v-if="refineRun" class="tse-ed__row">
+        <KBtn variant="secondary" :loading="refining" :disabled="saving || drafting" @click="refine">{{ t('testing.editor.refine') }}</KBtn>
+        <span class="tse-ed__hint mono">{{ t('testing.editor.refineHint', { when: when(refineRun.startedAt), counts: refineCounts }) }}</span>
+      </div>
+
+      <section v-if="proposal" class="tse-ed__box" aria-live="polite">
+        <div class="tse-ed__box-head mono">{{ t('testing.editor.refineTitle', { when: when(proposal.at) }) }}</div>
+        <p v-if="!proposal.changes.length" class="tse-ed__box-line">{{ t('testing.editor.refineNone') }}</p>
+        <ul v-else class="tse-ed__changes">
+          <li v-for="c in proposal.changes" :key="c.stepId" class="tse-ed__change">
+            <span class="tse-ed__change-n mono">{{ t('testing.editor.refineStep', { n: stepNumber(c.stepId) }) }}</span>
+            <span class="tse-ed__change-tag mono">{{ t('testing.editor.refineWas') }}</span>
+            <span class="tse-ed__change-old">{{ stepLine(actionOf(c.stepId)) }}</span>
+            <span class="tse-ed__change-tag mono">{{ t('testing.editor.refineBecomes') }}</span>
+            <span>{{ stepLine(c) }}</span>
+            <span v-if="c.reason" class="tse-ed__change-why">{{ c.reason }}</span>
+          </li>
+        </ul>
+        <div class="tse-ed__row">
+          <KBtn v-if="proposal.changes.length" variant="primary" @click="applyProposal">{{ t('testing.editor.refineApply') }}</KBtn>
+          <KBtn variant="ghost" @click="proposal = null">{{ t('testing.editor.refineDismiss') }}</KBtn>
+        </div>
+      </section>
+
+      <section v-if="warnings.length || repeated.length" class="tse-ed__box tse-ed__box--warn" role="status">
+        <div class="tse-ed__box-head mono">
+          <span>{{ t('testing.editor.warnings') }}</span>
+          <button v-if="warnings.length" type="button" class="tse-ed__box-hide mono" @click="warnings = []">{{ t('testing.editor.hideWarnings') }}</button>
+        </div>
+        <ul class="tse-ed__box-list">
+          <li v-for="(w, i) in warnings" :key="`w${i}`">{{ w }}</li>
+          <li v-for="r in repeated" :key="r.scenarioId">
+            {{ t('testing.editor.repeated', { title: r.title, times: t('testing.editor.times', { n: r.times }, r.times) }) }}
+          </li>
+        </ul>
+      </section>
 
       <div class="tse-ed__label mono">{{ t('testing.editor.steps') }}</div>
       <TestStepEditor
@@ -80,12 +118,28 @@
 // The scenario editor of «Тестування» (docs/specs/2026-12-02-testing-scenarios.md, decisions 3, 4,
 // 8). The steps are drafted from the words by one model call or written by hand; the save is
 // checked here first (core `testScenarioError`, the database's own checks and the cycle rule),
-// and what the cloud refuses is shown under the form.
-import { computed, nextTick, ref, watch } from 'vue';
+// and what the cloud refuses is shown under the form. Above the steps: the draft's warnings (a
+// role no test account has, a control the model could not find), a scenario a run would walk
+// twice, and the rewrite a finished run suggests (docs/specs/2026-12-04-ground-step-drafts.md),
+// which changes the form only once applied.
+import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { testScenarioError, type TestScenario, type TestScenarioError, type TestStep } from '@kermanych/core';
+import {
+  applyStepChanges,
+  isTestRunActive,
+  refineRunFor,
+  repeatedScenarios,
+  scenarioRunActions,
+  testScenarioError,
+  type TestActionStep,
+  type TestRun,
+  type TestScenario,
+  type TestScenarioError,
+  type TestStep,
+  type TestStepChange,
+} from '@kermanych/core';
 import { useTesting } from 'stores/testing';
-import { referableScenarios } from '../../lib/testing-view';
+import { referableScenarios, runCountsText } from '../../lib/testing-view';
 import { confirmAction } from '../../lib/confirm';
 import { errorText, useAsyncAction } from '../../composables/useAsyncAction';
 import KBtn from 'components/kit/KBtn.vue';
@@ -99,6 +153,12 @@ const props = defineProps<{
   scenario?: TestScenario | undefined;
   /** The project's scenarios: reference titles, the picker, the cycle check. */
   scenarios: readonly TestScenario[];
+  /** The project's runs, newest first: the one «Уточнити кроки за запуском» learns from. */
+  runs: readonly TestRun[];
+  /** A run to refine from at once (`?refine=`: «✦ Уточнити кроки» on a run). */
+  refineRunId?: string | undefined;
+  /** A date and time in the operator's locale. */
+  when: (iso: string) => string;
 }>();
 const emit = defineEmits<{ saved: [scenario: TestScenario]; cancel: []; dirty: [dirty: boolean] }>();
 const { t } = useI18n();
@@ -110,6 +170,10 @@ const steps = ref<TestStep[]>(props.scenario ? [...props.scenario.steps] : []);
 const cleanup = ref<TestStep[]>(props.scenario ? [...props.scenario.cleanup] : []);
 const error = ref<string | null>(null);
 const errorStepId = ref<string | undefined>(undefined);
+// What the last draft or refinement warned about; hidden by the operator or replaced by the next.
+const warnings = ref<string[]>([]);
+// The rewrite a run suggests, shown until it is applied or dismissed.
+const proposal = ref<{ at: string; changes: TestStepChange[] } | null>(null);
 const mainEl = ref<InstanceType<typeof TestStepEditor> | null>(null);
 const cleanupEl = ref<InstanceType<typeof TestStepEditor> | null>(null);
 
@@ -157,8 +221,61 @@ const { run: draft, busy: drafting } = useAsyncAction(async () => {
     });
     if (!ok) return;
   }
-  steps.value = await testing.draftSteps(props.projectId, text);
+  const drafted = await testing.draftSteps(props.projectId, text);
+  steps.value = drafted.steps;
+  warnings.value = drafted.warnings;
+  proposal.value = null;
 });
+
+// A scenario the run would walk twice: «Логін» directly and again inside another reference.
+const repeated = computed(() =>
+  repeatedScenarios({ id: props.scenario?.id, steps: steps.value, cleanup: cleanup.value }, new Map(props.scenarios.map((s) => [s.id, s] as const))),
+);
+
+// The run to learn from: the one `?refine=` names, else the newest that walked this scenario's
+// own steps. A new scenario has none.
+const refineRun = computed(() => {
+  const id = props.scenario?.id;
+  if (!id) return undefined;
+  const asked = props.refineRunId ? props.runs.find((r) => r.id === props.refineRunId) : undefined;
+  if (asked && !isTestRunActive(asked.status) && scenarioRunActions(asked, id)?.length) return asked;
+  return refineRunFor(props.runs, id);
+});
+const refineCounts = computed(() => {
+  const run = refineRun.value;
+  const id = props.scenario?.id;
+  return run && id ? runCountsText(t, { main: scenarioRunActions(run, id) ?? [], cleanup: [] }) : '';
+});
+
+const { run: refine, busy: refining } = useAsyncAction(async () => {
+  const run = refineRun.value;
+  if (!run || !props.scenario) return;
+  const refined = await testing.refineSteps(props.projectId, run.id, props.scenario.id, input.value);
+  proposal.value = { at: run.startedAt, changes: refined.changes };
+  warnings.value = refined.warnings;
+});
+onMounted(() => {
+  if (props.refineRunId && refineRun.value?.id === props.refineRunId) void refine();
+});
+
+function actionOf(id: string): TestActionStep | undefined {
+  return [...steps.value, ...cleanup.value].find((s): s is TestActionStep => s.kind === 'action' && s.id === id);
+}
+function stepNumber(id: string): number {
+  return [...steps.value, ...cleanup.value].findIndex((s) => s.id === id) + 1;
+}
+function stepLine(s: Pick<TestActionStep, 'text' | 'expected'> | undefined): string {
+  if (!s) return '—';
+  return s.expected.trim() ? `${s.text} → ${s.expected}` : s.text;
+}
+
+// The rewrite lands in the form only; «Зберегти» still saves it.
+function applyProposal(): void {
+  if (!proposal.value) return;
+  steps.value = applyStepChanges(steps.value, proposal.value.changes);
+  cleanup.value = applyStepChanges(cleanup.value, proposal.value.changes);
+  proposal.value = null;
+}
 
 function errorMessage(e: TestScenarioError): string {
   if (e.kind === 'cycle') return t('testing.editor.errors.cycle', { title: titles.value.get(e.via) ?? '—' });
@@ -267,5 +384,97 @@ const { run: save, busy: saving } = useAsyncAction(
   margin: 0;
   font-size: var(--k-fs-sm);
   color: var(--k-danger);
+}
+
+.tse-ed__box {
+  border: 1px solid var(--k-line-strong);
+  border-radius: var(--k-r);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: var(--k-fs-sm);
+  color: var(--k-text);
+}
+
+.tse-ed__box--warn {
+  border-color: color-mix(in srgb, var(--k-warning) 45%, transparent);
+  background: color-mix(in srgb, var(--k-warning) 8%, transparent);
+}
+
+.tse-ed__box-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--k-fs-xs);
+  letter-spacing: 0.04em;
+  color: var(--k-faint);
+}
+
+.tse-ed__box--warn .tse-ed__box-head {
+  color: var(--k-warning);
+}
+
+.tse-ed__box-hide {
+  border: 0;
+  background: none;
+  padding: 0;
+  font-size: var(--k-fs-xs);
+  color: var(--k-muted);
+  cursor: pointer;
+}
+
+.tse-ed__box-hide:hover {
+  color: var(--k-text);
+}
+
+.tse-ed__box-line {
+  margin: 0;
+}
+
+.tse-ed__box-list,
+.tse-ed__changes {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  line-height: 1.5;
+}
+
+.tse-ed__changes {
+  list-style: none;
+  padding-left: 0;
+  gap: 10px;
+}
+
+.tse-ed__change {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  column-gap: 10px;
+  row-gap: 2px;
+}
+
+.tse-ed__change-n {
+  grid-column: 1 / -1;
+  font-size: var(--k-fs-xs);
+  color: var(--k-faint);
+}
+
+.tse-ed__change-tag {
+  font-size: var(--k-fs-xs);
+  color: var(--k-muted);
+}
+
+.tse-ed__change-old {
+  color: var(--k-muted);
+  text-decoration: line-through;
+}
+
+.tse-ed__change-why {
+  grid-column: 2;
+  font-size: var(--k-fs-xs);
+  color: var(--k-muted);
 }
 </style>

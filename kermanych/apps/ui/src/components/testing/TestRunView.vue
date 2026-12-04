@@ -17,6 +17,7 @@
         <template v-else-if="!active">
           <KBtn v-if="unfiled.length" variant="primary" @click="openFiling(unfiled.map((i) => i.ref))">{{ t('testing.run.fileAll') }}</KBtn>
           <KBtn variant="ghost" :loading="rerunning" :disabled="!!rerunRefusal" :title="rerunRefusal ?? ''" @click="rerun">{{ t('testing.run.rerun') }}</KBtn>
+          <KBtn v-if="refinable" variant="ghost" :title="t('testing.run.refineTip')" @click="emit('refine', run)">{{ t('testing.run.refine') }}</KBtn>
           <KBtn v-if="mine" variant="ghost" :loading="deleting" @click="remove">{{ t('testing.run.delete') }}</KBtn>
         </template>
       </div>
@@ -168,6 +169,7 @@ import {
   platformHasBrowser,
   platformHasDevice,
   renderTestRunTask,
+  refineRunFor,
   runCounts,
   runIssues,
   testRunRefusal,
@@ -216,7 +218,7 @@ const props = defineProps<{
   /** A date and time in the operator's locale. */
   when: (iso: string) => string;
 }>();
-const emit = defineEmits<{ back: []; openScenario: [id: string]; openRun: [run: TestRun]; deleted: [] }>();
+const emit = defineEmits<{ back: []; openScenario: [id: string]; openRun: [run: TestRun]; refine: [run: TestRun]; deleted: [] }>();
 
 const TESTING_LABEL = 'kermanych-testing';
 const { t } = useI18n();
@@ -233,6 +235,8 @@ const current = computed(() => currentStepId(props.run));
 const groups = computed(() => groupTitles(props.run.plan));
 const numbers = computed(() => planNumbers(props.run.plan));
 const issues = computed(() => runIssues(props.run));
+// «✦ Уточнити кроки»: the run ended and the agent reported some of the scenario's own steps.
+const refinable = computed(() => !!refineRunFor([props.run], props.run.scenarioId));
 const unfiled = computed(() => issues.value.filter((i) => !i.filed));
 
 // The run's agent session — on this machine only; a teammate's run has none here.

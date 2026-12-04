@@ -32,11 +32,18 @@ import {
   isGitBranchName,
   isTestRunActive,
   parseDraftedSteps,
+  parseRefinedSteps,
   platformHasDevice,
+  refineStepsPrompt,
+  scenarioRunActions,
   testRunRefusal,
   worktreeDir,
+  type DraftedSteps,
   type Project,
+  type RefinedSteps,
   type Session,
+  type StepDraftContext,
+  type TesterSettings,
   type TestRun,
   type TestRunPlan,
   type TestRunRefusal,
@@ -54,6 +61,7 @@ import { PreviewService } from "../preview/preview.service";
 import { ModelsService } from "../models/models.service";
 import { MachineResourcesService } from "../machine/machine-resources.service";
 import { RpcChatPool, readTurn } from "../assistant/rpc-chat-pool";
+import { CHAT_TOOLS } from "../supervisor/chat-tools";
 import { CodedError } from "../management/coded-error";
 import { browserHost } from "../browser/browser-host";
 import { isTesterSession } from "../tester/tester-tools";
@@ -85,8 +93,9 @@ const HOUSEKEEPING_MS = 6 * 60 * 60_000;
 const PREVIEW_FAILURE_LINES = 20;
 // A preview wait is cut into slices so a «Зупинити» does not wait out the whole start.
 const PREVIEW_SLICE_MS = 5_000;
-// Drafting is one tool-less answer; past this the child is wedged.
-const DRAFT_TIMEOUT_MS = 120_000;
+// Drafting and refining read the app's code a little and then answer once; past this the child is
+// wedged.
+const DRAFT_TIMEOUT_MS = 5 * 60_000;
 
 // One run this machine drives, from its insert to its end.
 type Driven = {
@@ -121,6 +130,12 @@ function lastAssistantText(entries: readonly TranscriptEntry[]): string {
 
 function errText(err: unknown): string {
   return (err as Error)?.message ?? String(err);
+}
+
+// What the drafting and refining prompts know of the project: the tester's accounts by name and
+// note (no login, no password), its sign-in page and notes, and whether the model reads the code.
+function draftContext(project: Project, settings: TesterSettings, code: boolean): StepDraftContext {
+  return { accounts: settings.accounts.map((a) => ({ name: a.name, note: a.note })), loginPath: settings.loginPath, notes: settings.notes, platform: project.platform, code };
 }
 
 @Injectable()
@@ -518,29 +533,76 @@ export class TestingService implements OnModuleInit, OnModuleDestroy {
     return this.sweeping;
   }
 
-  // ── drafting steps (decision 3) ──────────────────────────────────────────────────────────
+  // ── drafting and refining steps (decision 3; docs/specs/2026-12-04-ground-step-drafts.md) ──
 
-  /** «Розбити на кроки»: one tool-less turn on the project's tester model, its answer parsed. */
-  async draftSteps(projectId: string, text: string): Promise<{ steps: TestStep[] }> {
-    const project = this.registry.listProjects().find((p) => p.id === projectId);
-    if (!project) throw new NotFoundException("project not found");
+  /** «Розбити на кроки»: one turn on the project's tester model, grounded in the app; its answer parsed. */
+  async draftSteps(projectId: string, text: string): Promise<DraftedSteps> {
+    const project = this.projectOf(projectId);
     const description = text.trim();
     if (!description) throw new BadRequestException("describe the flow first");
     if (description.length > TEST_SCENARIO_DESCRIPTION_MAX) throw new BadRequestException(`the description is longer than ${TEST_SCENARIO_DESCRIPTION_MAX} characters`);
     const scenarios = await listTestScenarios(this.auth.cloudClient(), projectId);
-    const settings = this.registry.getTesterSettings(projectId);
+    const cwd = this.draftCwd(project);
+    const settings = this.registry.getTesterSettings(project.id);
+    const raw = await this.askOnce(project, settings, cwd, draftStepsPrompt(description, scenarios, draftContext(project, settings, !!cwd)));
+    const drafted = parseDraftedSteps(raw, new Set(scenarios.map((s) => s.id)), () => randomUUID());
+    if (!drafted) throw new CodedError("testing_draft_unreadable", "модель не повернула кроки — спробуйте ще раз або запишіть їх вручну");
+    return drafted;
+  }
+
+  /**
+   * «Уточнити кроки за запуском»: the steps as the editor holds them, rewritten from what run
+   * `runId` observed for scenario `scenarioId`'s own steps. Nothing is saved: the editor shows the
+   * changes and the operator applies them.
+   */
+  async refineSteps(input: { projectId: string; runId: string; scenarioId: string; title: string; description: string; steps: TestStep[]; cleanup: TestStep[] }): Promise<RefinedSteps> {
+    const project = this.projectOf(input.projectId);
+    if (![...input.steps, ...input.cleanup].some((s) => s.kind === "action")) throw new BadRequestException("the scenario has no steps of its own to refine");
+    const client = this.auth.cloudClient();
+    const run = await getTestRun(client, input.runId);
+    if (!run || run.projectId !== project.id) throw new NotFoundException("run not found");
+    if (isTestRunActive(run.status)) throw new BadRequestException("the run has not ended yet");
+    const observed = scenarioRunActions(run, input.scenarioId);
+    if (!observed?.length) throw new BadRequestException("this run did not walk the scenario's steps");
+    const scenarios = await listTestScenarios(client, project.id);
+    const cwd = this.draftCwd(project);
+    const settings = this.registry.getTesterSettings(project.id);
+    const prompt = refineStepsPrompt({
+      scenario: { title: input.title, description: input.description, steps: input.steps, cleanup: input.cleanup },
+      titles: new Map(scenarios.map((s) => [s.id, s.title] as const)),
+      run,
+      observed,
+      context: draftContext(project, settings, !!cwd),
+    });
+    const refined = parseRefinedSteps(await this.askOnce(project, settings, cwd, prompt), [...input.steps, ...input.cleanup]);
+    if (!refined) throw new CodedError("testing_refine_unreadable", "модель не повернула змін до кроків — спробуйте ще раз");
+    return refined;
+  }
+
+  private projectOf(projectId: string): Project {
+    const project = this.registry.listProjects().find((p) => p.id === projectId);
+    if (!project) throw new NotFoundException("project not found");
+    return project;
+  }
+
+  // Where the model reads the app: the project's checkout on this machine; none when it is not
+  // bound here, and the turn then has no tools.
+  private draftCwd(project: Project): string | undefined {
+    return project.localRepoPath && existsSync(project.localRepoPath) ? project.localRepoPath : undefined;
+  }
+
+  // One turn on the tester's model: read-only tools in `cwd`, or none in the home folder.
+  private async askOnce(project: Project, settings: TesterSettings, cwd: string | undefined, prompt: string): Promise<string> {
     const model = (await this.models.validModel(settings.model || TESTER_DEFAULT_MODEL)) ?? (await this.models.validModel(project.defaultModel));
     const key = `testing-draft:${randomUUID()}`;
     const startedAt = Date.now();
     try {
-      const raw = await this.pool.enqueue(key, async () => {
-        const live = await this.pool.child(key, () => ({ opts: { cwd: homedir(), noTools: true, thinking: "low", ...(model ? { model } : {}) } }));
-        const { events, notices } = await this.pool.drive(key, live, draftStepsPrompt(description, scenarios), []);
+      return await this.pool.enqueue(key, async () => {
+        const where = cwd ? { cwd, tools: [...CHAT_TOOLS] } : { cwd: homedir(), noTools: true };
+        const live = await this.pool.child(key, () => ({ opts: { ...where, thinking: "low", ...(model ? { model } : {}) } }));
+        const { events, notices } = await this.pool.drive(key, live, prompt, []);
         return readTurn(events, notices, startedAt).raw;
       });
-      const steps = parseDraftedSteps(raw, new Set(scenarios.map((s) => s.id)), () => randomUUID());
-      if (!steps) throw new CodedError("testing_draft_unreadable", "модель не повернула кроки — спробуйте ще раз або запишіть їх вручну");
-      return { steps };
     } finally {
       await this.pool.reset(key);
     }

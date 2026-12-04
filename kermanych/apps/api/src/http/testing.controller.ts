@@ -1,5 +1,5 @@
 import { BadRequestException, Body, Controller, Delete, Get, HttpException, Param, Post } from "@nestjs/common";
-import type { TestRun, TestStep } from "@kermanych/core";
+import { readTestSteps, type DraftedSteps, type RefinedSteps, type TestRun } from "@kermanych/core";
 import { TestingService, type TestRunStart, type TestingCopyView } from "../testing/testing.service";
 import { relay } from "../management/coded-error";
 
@@ -21,9 +21,26 @@ export class TestingController {
   }
 
   @Post("draft-steps")
-  draft(@Body() b: unknown): Promise<{ steps: TestStep[] }> {
+  draft(@Body() b: unknown): Promise<DraftedSteps> {
     const body = object(b);
     return guard(() => this.testing.draftSteps(str(body.projectId, "projectId"), str(body.text, "text")));
+  }
+
+  // «Уточнити кроки за запуском»: the scenario as the editor holds it, unsaved edits included.
+  @Post("refine-steps")
+  refine(@Body() b: unknown): Promise<RefinedSteps> {
+    const body = object(b);
+    return guard(() =>
+      this.testing.refineSteps({
+        projectId: str(body.projectId, "projectId"),
+        runId: str(body.runId, "runId"),
+        scenarioId: str(body.scenarioId, "scenarioId"),
+        title: typeof body.title === "string" ? body.title : "",
+        description: typeof body.description === "string" ? body.description : "",
+        steps: readTestSteps(body.steps),
+        cleanup: readTestSteps(body.cleanup),
+      }),
+    );
   }
 
   @Get("projects/:id/copies")
