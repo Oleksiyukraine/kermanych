@@ -469,8 +469,11 @@ const submitAction = useAsyncAction(submit, {
 });
 const busy = submitAction.busy;
 
+// Whether the form can be filed. Not `busy`: `submit` re-checks this from inside the running
+// action, where `busy` is already true — the button's `loading` and `run`'s own guard cover
+// the press during a create.
 const canCreate = computed(() => {
-  if (!title.value.trim() || busy.value) return false;
+  if (!title.value.trim()) return false;
   if (target.value === 'board') return projects.byId.has(project.value);
   if (target.value === 'jira') return !!jiraBoards.value.find((b) => b.id === jiraBoard.value) && !!issueType.value;
   // The type is optional in Plane, but a create before the project's options answer would
