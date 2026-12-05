@@ -105,6 +105,9 @@
         :project-id="projectId"
         :scenario="mode === 'edit' ? scenario : undefined"
         :scenarios="scenarios ?? []"
+        :runs="runs ?? []"
+        :refine-run-id="refineRunId"
+        :when="dateTime"
         @saved="onSaved"
         @cancel="cancelEdit"
         @dirty="editorDirty = $event"
@@ -122,6 +125,7 @@
         @back="openScenario(run.scenarioId)"
         @open-scenario="openScenario"
         @open-run="openRun"
+        @refine="openRefine"
         @deleted="openScenario(run.scenarioId)"
       />
       <div v-else-if="runId" class="tst__blank mono">{{ t('testing.runMissing') }}</div>
@@ -306,6 +310,8 @@ function queryParam(key: string): string | undefined {
   return typeof v === 'string' && v ? v : undefined;
 }
 const runId = computed(() => queryParam('run'));
+// `?refine=<runId>` beside `?edit=1`: the editor rewrites the steps from that run at once.
+const refineRunId = computed(() => queryParam('refine'));
 // `?settings=<projectId>`: the testing settings (docs/specs/2026-12-03-testing-settings-on-testing-page.md).
 const settingsFor = computed(() => queryParam('settings'));
 const mode = computed<'new' | 'edit' | 'settings' | undefined>(() =>
@@ -365,6 +371,9 @@ function openNew(): void {
 }
 function openEdit(): void {
   if (scenario.value) void go({ scenario: scenario.value.id, edit: '1' });
+}
+function openRefine(r: TestRun): void {
+  void go({ scenario: r.scenarioId, edit: '1', refine: r.id });
 }
 function cancelEdit(): void {
   void go(scenario.value && mode.value === 'edit' ? { scenario: scenario.value.id } : {});

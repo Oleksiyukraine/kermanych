@@ -21,7 +21,7 @@ import { fakeDevice } from "./fake-device";
 
 type FakeChild = { opts: Record<string, unknown>; prompts: string[]; alive: boolean; stopped: boolean; emit: (e: RpcEvent) => void };
 const instances: FakeChild[] = [];
-// What a tool-less drafting child answers to its one prompt.
+// What a drafting or refining child (no MCP, read-only tools or none) answers to its one prompt.
 let draftAnswer = "";
 
 vi.mock("../src/rpc/rpc-session", () => {
@@ -61,7 +61,7 @@ vi.mock("../src/rpc/rpc-session", () => {
     abort() {}
     prompt(text: string) {
       this.prompts.push(text);
-      if (this.opts.noTools)
+      if (!this.opts.mcp && (this.opts.noTools || this.opts.tools))
         setImmediate(() => {
           this.emit({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: draftAnswer } } as RpcEvent);
           this.emit({ type: "message_end", message: { role: "assistant" } } as RpcEvent);
@@ -519,21 +519,91 @@ describe("a run on an open session", () => {
 });
 
 describe("step drafting", () => {
-  it("turns the model's answer into steps on the tester's fast model, dropping unknown references", async () => {
-    const { testing } = make();
+  it("drafts in the project's checkout with read-only tools, on the tester's fast model, knowing the accounts by name only", async () => {
+    const { testing, registry } = make();
+    registry.setTesterSettings("p1", {
+      loginPath: "/sign-in",
+      notes: "Не чіпати чужі товари",
+      accounts: [{ id: "acc1", name: "admin", login: "admin@shop.test", password: "s3cret-pass", note: "повні права" }],
+      model: "",
+      effort: "",
+    });
     draftAnswer =
-      'Here are the steps:\n[{"kind":"scenario","scenarioId":"s-login"},{"kind":"action","text":"Створити товар","expected":"Товар у списку"},{"kind":"scenario","scenarioId":"nope"}]';
-    const { steps } = await testing.draftSteps("p1", "залогінитись → створити товар");
-    expect(steps).toMatchObject([
+      'Here are the steps:\n{"steps":[{"kind":"scenario","scenarioId":"s-login"},{"kind":"action","text":"Створити товар","expected":"Товар у списку"},{"kind":"scenario","scenarioId":"nope"}],"warnings":["Акаунта з роллю owner немає"]}';
+    const drafted = await testing.draftSteps("p1", "залогінитись як owner → створити товар");
+    expect(drafted.steps).toMatchObject([
       { kind: "scenario", scenarioId: "s-login" },
       { kind: "action", text: "Створити товар", expected: "Товар у списку" },
     ]);
-    const child = instances.find((c) => c.opts.noTools)!;
-    expect(child.opts).toMatchObject({ noTools: true, thinking: "low", model: "claude-sonnet-5-5" });
-    expect(child.prompts[0]).toContain("`s-login`: Залогінитись");
+    expect(drafted.warnings).toEqual(["Акаунта з роллю owner немає"]);
+    const child = instances.find((c) => !c.opts.mcp)!;
+    expect(child.opts).toMatchObject({ cwd: repo, tools: ["read", "grep", "glob"], thinking: "low", model: "claude-sonnet-5-5" });
+    expect(child.opts.noTools).toBeUndefined();
+    const prompt = child.prompts[0]!;
+    expect(prompt).toContain("`s-login`: Залогінитись");
+    expect(prompt).toContain("- «admin» — повні права");
+    expect(prompt).toContain("Sign-in page: /sign-in");
+    expect(prompt).toContain("Не чіпати чужі товари");
+    expect(prompt).not.toContain("admin@shop.test");
+    expect(prompt).not.toContain("s3cret-pass");
     expect(child.stopped).toBe(true);
 
     draftAnswer = "I cannot help with that.";
     await expect(testing.draftSteps("p1", "щось")).rejects.toMatchObject({ code: "testing_draft_unreadable" });
+  });
+
+  it("drafts without tools in the home folder when the project has no checkout on this machine", async () => {
+    const { testing, registry } = make();
+    registry.upsertProject({ id: "p1", name: "shop", localRepoPath: join(root, "gone"), platform: "web", defaultModel: "claude-opus-5-5" });
+    draftAnswer = '{"steps":[{"kind":"action","text":"Відкрити магазин","expected":"Головна"}],"warnings":[]}';
+    await testing.draftSteps("p1", "відкрити магазин");
+    const child = instances.find((c) => !c.opts.mcp)!;
+    expect(child.opts).toMatchObject({ noTools: true });
+    expect(child.prompts[0]).toContain("You cannot see the app");
+  });
+});
+
+describe("refining steps from a run", () => {
+  it("asks with the run's verdicts and notes for the scenario's own steps and returns only real changes", async () => {
+    const { testing } = make();
+    const at = "2026-12-03T12:00:00Z";
+    store.runs.set("run-done", {
+      id: "run-done",
+      projectId: "p1",
+      scenarioId: "s-product",
+      scenarioTitle: "Товар",
+      startedBy: "u1",
+      target: { kind: "branch", branch: "main" },
+      status: "failed",
+      plan: {
+        main: [
+          { kind: "group", id: "g1", scenarioId: "s-login", title: "Залогінитись", children: [{ kind: "action", id: "1", text: "Open /login", expected: "The form", result: { status: "passed", note: "ok", at } }] },
+          { kind: "action", id: "2", text: "Create a product", expected: "It is listed", result: { status: "failed", note: "There is no Create button in the list: it is under «+ Новий товар»", at } },
+        ],
+        cleanup: [],
+      },
+      problems: [],
+      summary: "1 passed, 1 failed",
+      filings: {},
+      startedAt: at,
+      finishedAt: at,
+    });
+    const scenario = store.scenarios.find((s) => s.id === "s-product")!;
+    draftAnswer =
+      '{"changes":[{"stepId":"d","text":"Press «+ Новий товар» and save a product","expected":"It is listed","reason":"The button is named «+ Новий товар»"},{"stepId":"e","text":"Delete the product","expected":"It is gone"}],"warnings":[]}';
+    const refined = await testing.refineSteps({ projectId: "p1", runId: "run-done", scenarioId: "s-product", title: scenario.title, description: scenario.description, steps: scenario.steps, cleanup: scenario.cleanup });
+    expect(refined).toEqual({
+      changes: [{ stepId: "d", text: "Press «+ Новий товар» and save a product", expected: "It is listed", reason: "The button is named «+ Новий товар»" }],
+      warnings: [],
+    });
+    const prompt = instances.find((c) => !c.opts.mcp)!.prompts[0]!;
+    expect(prompt).toContain("- `d`: Create a product — expected: It is listed");
+    expect(prompt).toContain("verdict: FAILED\n  agent's note: There is no Create button in the list");
+    expect(prompt).not.toContain("Open /login — expected");
+    expect(prompt).toContain("1 passed, 1 failed");
+
+    await expect(testing.refineSteps({ projectId: "p1", runId: "run-done", scenarioId: "s-other", title: "", description: "", steps: scenario.steps, cleanup: [] })).rejects.toThrow(
+      "this run did not walk the scenario's steps",
+    );
   });
 });

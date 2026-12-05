@@ -11,7 +11,7 @@
 // refused with a sentence the screen shows.
 import { defineStore } from 'pinia';
 import { ref, watch } from 'vue';
-import type { FindingTarget, TestRun, TestScenario, TestScenarioInput, TestStep } from '@kermanych/core';
+import type { DraftedSteps, FindingTarget, RefinedSteps, TestRun, TestScenario, TestScenarioInput } from '@kermanych/core';
 import {
   createTestScenario as cloudCreateScenario,
   deleteTestRun as cloudDeleteRun,
@@ -169,10 +169,16 @@ export const useTesting = defineStore('testing', () => {
     if (projectRuns) runs.value = { ...runs.value, [scenario.projectId]: projectRuns.filter((r) => r.scenarioId !== scenario.id) };
   }
 
-  /** «Чернетка кроків»: the operator's text → steps; the editor shows them before anything is saved. */
-  async function draftSteps(projectId: string, text: string): Promise<TestStep[]> {
+  /** «Розбити на кроки»: the operator's text → steps and warnings; the editor shows them before anything is saved. */
+  async function draftSteps(projectId: string, text: string): Promise<DraftedSteps> {
     if (IS_PREVIEW) throw refused();
-    return (await api.testingDraftSteps(projectId, text)).steps;
+    return api.testingDraftSteps(projectId, text);
+  }
+
+  /** «Уточнити кроки за запуском»: the changes run `runId` suggests to the scenario as edited; nothing is saved. */
+  async function refineSteps(projectId: string, runId: string, scenarioId: string, input: TestScenarioInput): Promise<RefinedSteps> {
+    if (IS_PREVIEW) throw refused();
+    return api.testingRefineSteps({ projectId, runId, scenarioId, ...input });
   }
 
   // ── Runs ───────────────────────────────────────────────────────────────
@@ -243,6 +249,7 @@ export const useTesting = defineStore('testing', () => {
     updateScenario,
     deleteScenario,
     draftSteps,
+    refineSteps,
     startRun,
     stopRun,
     deleteRun,

@@ -2665,12 +2665,18 @@ and has an agent walk one in the live app (spec: `docs/specs/2026-12-02-testing-
 
 - **A scenario** is a title, the flow in your own words («залогінитись → створити товар →
   активувати/деактивувати») and a list of steps, each an action with its expected result.
-  «✦ Розбити на кроки» turns the words into steps with one short model call (the «Тестувальник»
-  model of the project, Claude Sonnet 5.5 by default); edit the list or write the steps by hand. A
-  step can also be another scenario of the project («↳ Залогінитись»): a run takes its current
-  steps, any depth, and shows them as a group. A reference that leads back to the scenario itself
-  is refused, and so is deleting a scenario another one uses. «Після запуску» holds clean-up steps
-  that run always, also after a failure.
+  «✦ Розбити на кроки» turns the words into steps with one model call (the «Тестувальник» model of
+  the project, Claude Sonnet 5.5 by default) that reads the app's code in the project's checkout
+  (`read`, `grep`, `glob`; no tools when the project has no checkout on this machine) and knows the
+  test accounts by name and note, the sign-in page and the notes from the testing settings — never a
+  login or a password (spec: `docs/specs/2026-12-04-ground-step-drafts.md`). A sign-in step names the
+  account («увійдіть як «admin»»). What the operator has to act on — a role no test account has, a
+  control the model could not find in the code — shows as a warning above the steps; edit the list or
+  write the steps by hand. A step can also be another scenario of the project («↳ Залогінитись»): a
+  run takes its current steps, any depth, and shows them as a group. A reference that leads back to
+  the scenario itself is refused, and so is deleting a scenario another one uses; a scenario a run
+  would walk more than once («Логін» directly and again inside another reference) is warned about in
+  the editor. «Після запуску» holds clean-up steps that run always, also after a failure.
 - **Shared with the team.** Scenarios, runs, verdicts and screenshots are in the cloud (tables
   `test_scenarios`, `test_scenario_refs`, `test_runs`, `test_run_filings`, private bucket
   `test-run-images`, migration `20261202090000_testing_scenarios.sql`). Every member of the project
@@ -2700,20 +2706,31 @@ and has an agent walk one in the live app (spec: `docs/specs/2026-12-02-testing-
   temporary browser (or, in a Mobile project, on the device after a clean start), signs in with
   `browser_type_credential`, reports each step with `report_step_result` (✓ / ✗ / ⏸, a note,
   a screenshot Kermanych takes for a failure) and anything else it notices with
-  `report_test_problem`. It puts `[kermanych-test] <date time>` into the name of everything it
-  creates. When a referenced scenario fails, the rest of the main steps are marked blocked and the
-  clean-up still runs. It never asks: you can write to it during the run («я сам увійшов через
-  Google»), and it goes on without waiting for an answer. «■ Зупинити» ends a run at once.
+  `report_test_problem`. A step that names an account or a role is done with that account; with no
+  such account it is blocked, never passed with another one, and a step done differently from how it
+  is written says what differs in its note. It puts `[kermanych-test] <date time>` into the name of
+  everything it creates. When a referenced scenario fails, the rest of the main steps are marked
+  blocked and the clean-up still runs. It never asks: you can write to it during the run («я сам
+  увійшов через Google»), and it goes on without waiting for an answer. «■ Зупинити» ends a run at once.
 - **After a run.** The centre shows the agent's summary and every failed or blocked step and noticed
   problem with its screenshot. «Створити задачу» files one card / Jira issue / Plane work item for the
   issues you tick; «Створити задачу →» files one issue (the same dialog as for «Знахідки»). A filed
   issue shows its card or key and cannot be filed again.
+- **Refining the steps.** Once a run has verdicts for a scenario's own steps, its editor offers
+  «✦ Уточнити кроки за запуском» (also «✦ Уточнити кроки» on the run): the model rereads the code and
+  rewrites the steps whose wording the run showed wrong — a control that is elsewhere, an account that
+  does not exist, a step passed only in another way — from the agent's notes and summary. A step that
+  failed because the app is broken stays. The editor lists each change («Було / Стане» and why);
+  «Застосувати» changes the form and «Зберегти» saves it. A referenced scenario («Логін») learns from
+  the newest run that walked it inside another scenario.
 - **Limits.** As «Тестувальник»: a project with a browser runs in the desktop app only, a Mobile one
   in either build, a back-end project not at all — scenarios and history stay viewable and editable
   there. A run interrupted by quitting Kermanych ends as an error.
 - **Routes.** `POST /api/testing/runs` (`{ projectId, scenarioId, target: { kind: "branch", branch }
   | { kind: "session", sessionId } }`), `POST /api/testing/runs/:id/stop`,
-  `POST /api/testing/draft-steps` (`{ projectId, text }`), `GET /api/testing/projects/:id/copies`,
+  `POST /api/testing/draft-steps` (`{ projectId, text }` → `{ steps, warnings }`),
+  `POST /api/testing/refine-steps` (`{ projectId, runId, scenarioId, title, description, steps,
+  cleanup }` → `{ changes, warnings }`), `GET /api/testing/projects/:id/copies`,
   `DELETE /api/testing/copies/:id`; the socket event `test_run_update`.
 
 ### Agents («ШІ-команда → Агенти»)
