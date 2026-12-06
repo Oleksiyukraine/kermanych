@@ -2,7 +2,7 @@
 // docs/specs/2026-12-05-multi-repo-tasks.md: which repository a pull request URL belongs to, the
 // merged-PR answer over several PRs, and what the agent is told about the repositories.
 import { describe, expect, it } from "vitest";
-import { crossRepoCommitBlock, crossRepoPrBlock, crossRepoPrState, docsWriteRepo, previewProjectId, prRepoKey, readReposBlock, remoteRepoKey, repoAddedNotice, repoScopeNote, reposBlock, type RepoPull } from "../src";
+import { crossRepoCommitBlock, crossRepoPrBlock, crossRepoPrState, docsWriteRepo, previewProjectId, prRepoKey, readReposBlock, remoteRepoKey, repoAddedNotice, repoScopeNote, reposBlock, taskSourceBlock, type RepoPull } from "../src";
 
 describe("matching a PR URL to its repository", () => {
   it("names the same repository for every remote form and every forge's PR URL", () => {
@@ -86,6 +86,24 @@ describe("the prompts", () => {
     expect(text).toContain("git -C <copy> show origin/<branch>:<file>");
     expect(text).toContain("add the repository to this task");
     expect(readReposBlock([])).toBe("");
+  });
+
+  it("a card filed from a document is told where the document and its code are now", () => {
+    const src = { project: "Platinum OS - BE", branch: "feature/orders", doc: "docs/handoffs/orders.md", sha: "abc1234" };
+    const copy = "/code/plat-back-end/.worktrees/kermanych-read";
+    const onOrigin = taskSourceBlock({ ...src, dir: copy, state: "fetched" });
+    expect(onOrigin).toContain("`docs/handoffs/orders.md` of the project **Platinum OS - BE**, written on the branch `feature/orders` (commit `abc1234`)");
+    expect(onOrigin).toContain(`\`git -C ${copy} show origin/feature/orders:docs/handoffs/orders.md\``);
+    expect(onOrigin).toContain("without checking the branch out");
+
+    const gone = taskSourceBlock({ ...src, dir: copy, state: "absent" });
+    expect(gone).toContain("no longer on origin: it was merged or deleted");
+    expect(gone).not.toContain("show origin/");
+
+    // A design implemented where it was drawn: the branch is in the task's own repository.
+    expect(taskSourceBlock({ ...src, sha: undefined, dir: "", state: "fetched" })).toContain("`git show origin/feature/orders:docs/handoffs/orders.md`");
+    expect(taskSourceBlock({ ...src, dir: copy, state: "unknown" })).toContain(`\`git -C ${copy} fetch origin feature/orders\``);
+    expect(taskSourceBlock({ ...src, dir: undefined, state: "unknown" })).toContain("not on this machine");
   });
 
   it("the PR step opens one PR per repository with changes and links them to each other", () => {

@@ -34,6 +34,7 @@ import type {
   RpcExtensionUIResponse,
   TreeEntry,
   FileContent,
+  SessionDoc,
   DocLinkEmbedCheck,
   ModelOption,
   NailGameBoard,
@@ -1252,6 +1253,12 @@ export const api = {
   // `repo`: one repository of a multi-repo session, by project id; absent = a «Файли» path.
   sessionFile: (id: string, path: string, repo?: string): Promise<FileContent> =>
     get<FileContent>(`/sessions/${id}/file?path=${encodeURIComponent(path)}${repoQuery(repo)}`),
+
+  // «Задача →»: the document with its repository's project and the commit it is at; read from the
+  // session's branch once its worktree is retired. Without `repo`, a multi-repo session's path
+  // starts with the repository's folder, as its card lists it.
+  sessionDoc: (id: string, path: string, repo?: string): Promise<SessionDoc> =>
+    get<SessionDoc>(`/sessions/${id}/doc?path=${encodeURIComponent(path)}${repoQuery(repo)}`),
 
   // Raw bytes for the viewer's preview mode — a PDF has no text body for sessionFile to carry.
   sessionRaw: (id: string, path: string, repo?: string): Promise<Blob> =>

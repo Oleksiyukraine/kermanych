@@ -112,6 +112,7 @@ function make(branchNames?: BranchNameService) {
     listBranches: vi.fn().mockResolvedValue([]),
     moveWorktree: vi.fn().mockResolvedValue(undefined),
     readCopy: vi.fn(async (repo: string) => ({ path: `${repo}/.worktrees/kermanych-read`, sha: "abc1234567", stale: false })),
+    fetchBranch: vi.fn().mockResolvedValue("fetched"),
   };
   // The launch path only forwards this client to @kermanych/cloud, which is mocked above.
   const auth = {
@@ -912,6 +913,53 @@ describe("multi-repo cards", () => {
       await sup.createSessionFromTask("task-1", USER);
 
       expect(worktree.readCopy).not.toHaveBeenCalled();
+    });
+  });
+
+  // Decision 14: a card filed from a document with «Задача →» knows where it came from.
+  describe("a card filed from a document", () => {
+    const WS = "00000000-0000-4000-8000-000000000ws1";
+    const source = { projectId: BE, branch: "feature/orders", doc: "docs/handoffs/orders.md", sha: "abc1234" };
+
+    function filed(registry: RegistryService): void {
+      bind(registry);
+      registry.upsertProject({ id: PROJECT, name: "kermanych", workspaceId: WS, createdAt: NOW });
+      registry.upsertProject({ id: BE, name: "Platinum BE", localRepoPath: "/tmp/be", workspaceId: WS, platform: "backend", defaultBranch: "dev", createdAt: NOW });
+      task({ assigneeId: USER, description: "the handoff text", source });
+    }
+
+    it("asks origin for the source branch and ends the opening prompt with where to read the document in the read-only copy", async () => {
+      const { sup, registry, worktree } = make();
+      filed(registry);
+
+      await sup.createSessionFromTask("task-1", USER);
+
+      expect(worktree.fetchBranch).toHaveBeenCalledWith("/tmp/be", "feature/orders");
+      const opening = prompts[0]![0] as string;
+      expect(opening).toContain("the handoff text");
+      expect(opening).toContain("of the project **Platinum BE**, written on the branch `feature/orders` (commit `abc1234`)");
+      expect(opening).toContain("`git -C /tmp/be/.worktrees/kermanych-read show origin/feature/orders:docs/handoffs/orders.md`");
+    });
+
+    it("says the branch was merged or deleted when origin no longer has it", async () => {
+      const { sup, registry, worktree } = make();
+      filed(registry);
+      worktree.fetchBranch.mockResolvedValue("absent");
+
+      await sup.createSessionFromTask("task-1", USER);
+
+      expect(prompts[0]![0]).toContain("no longer on origin: it was merged or deleted");
+    });
+
+    it("launches a card whose source project is not on this machine, and says so", async () => {
+      const { sup, registry, worktree } = make();
+      bind(registry);
+      task({ assigneeId: USER, description: "the handoff text", source });
+
+      await sup.createSessionFromTask("task-1", USER);
+
+      expect(worktree.fetchBranch).not.toHaveBeenCalled();
+      expect(prompts[0]![0]).toContain("That repository is not on this machine");
     });
   });
 });

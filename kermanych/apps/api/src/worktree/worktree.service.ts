@@ -800,6 +800,19 @@ export class WorktreeService {
     return r.ok ? r.out : undefined;
   }
 
+  // The commit a file is at, abbreviated: the last one of `ref` that touched it. Without `ref`
+  // it is asked of a worktree, and the answer is "" while the file there differs from HEAD —
+  // edited, staged or never committed — since that commit would not name the text being read.
+  // "" as well when no commit holds the file.
+  async fileCommit(dir: string, path: string, ref?: string): Promise<string> {
+    if (!ref) {
+      const st = await gitStdout(dir, [...LITERAL_PATHS, "status", "--porcelain", "--", path]);
+      if (!st.ok || st.out.trim()) return "";
+    }
+    const r = await gitStdout(dir, [...LITERAL_PATHS, "log", "-1", "--format=%h", ref ?? "HEAD", "--", path]);
+    return r.ok ? r.out.trim() : "";
+  }
+
   // The `origin` remote's URL, or "" without one. Stdout only: a stderr warning must not be
   // parsed as part of the URL the merged-PR check reads the GitHub owner and repo from.
   async originUrl(repoDir: string): Promise<string> {

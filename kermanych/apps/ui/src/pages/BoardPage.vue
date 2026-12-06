@@ -230,6 +230,8 @@
             @update:values="onEditorRepos"
           />
           <p class="board__field-note mono">{{ editorReposLocked ?? (draftRepos.length > 1 ? t('repos.hintMulti') : t('repos.hint')) }}</p>
+          <!-- «Джерело»: the document the card was filed from with «Задача →» (decision 14). -->
+          <p v-if="editingTask?.source" class="board__field-note mono">{{ t('board.editor.source', { source: taskSourceLabel(editingTask.source, projectName) }) }}</p>
         </div>
         <KField v-model="draftTitle" :label="t('board.editor.title')" :placeholder="t('board.editor.titlePlaceholder')" />
         <!-- Хелпери, the same panel as the chat composer's: `/` on an empty description or the
@@ -509,6 +511,7 @@ import { cardDecisionReason, cardNotNeededReason } from '../lib/minion';
 import { defaultLaunchMode, nativeRuntimeFor } from '../lib/native-session';
 import { newTaskDraftKey, taskDraftKey, useDraft } from '../lib/drafts';
 import { repoNames, repoOptions, taskRepoIds } from '../lib/task-repos';
+import { taskSourceLabel } from '../lib/doc-task';
 import JiraBoardView from 'components/jira/JiraBoardView.vue';
 import LinearBoardView from 'components/linear/LinearBoardView.vue';
 import PlaneBoardView from 'components/plane/PlaneBoardView.vue';

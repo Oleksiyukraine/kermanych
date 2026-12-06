@@ -52,6 +52,12 @@ export type TreeEntry = { name: string; type: "file" | "dir" };
 // oversized or binary blob reports a flag instead of a body, never a partial one.
 export type FileContent = { path: string; content: string; binary: boolean; truncated: boolean };
 
+// A session's document as «Задача →» hands it over (GET /sessions/:id/doc): its text, from the
+// worktree or — once «Завершити» retired it — from the session's branch; the project of the
+// repository it is in; and the commit it is at (abbreviated). No `sha` while the worktree's copy
+// is edited or was never committed.
+export type SessionDoc = FileContent & { projectId: string; sha?: string };
+
 // Whether a Project Documentation link's page may be drawn inside the app (GET
 // /docs/embed-check). A site opts out of being framed with X-Frame-Options or a CSP
 // `frame-ancestors` directive, and an iframe it refuses renders blank — so the screen asks

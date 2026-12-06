@@ -106,6 +106,32 @@ export function readReposBlock(repos: readonly ReadRepoEntry[]): string {
   ].join("");
 }
 
+/**
+ * Ends the opening prompt of a card filed from a document with «Задача →» (decision 14): where
+ * the document came from, and where it and the code it describes are now. `state`: what origin
+ * said about the source branch at launch. `dir`: where to read it — a read-only copy, "" for a
+ * repository the task itself works in, undefined when that repository is not on this machine.
+ */
+export function taskSourceBlock(src: {
+  project: string;
+  branch: string;
+  doc: string;
+  sha?: string | undefined;
+  dir: string | undefined;
+  state: "fetched" | "absent" | "unknown";
+}): string {
+  const head = `This task was filed from the document \`${src.doc}\` of the project **${src.project}**, written on the branch \`${src.branch}\`${src.sha ? ` (commit \`${src.sha}\`)` : ""}. The text above is that document as it was then.`;
+  if (src.dir === undefined) return `${head} That repository is not on this machine, so the text above is all there is of it here.`;
+  const git = src.dir ? `git -C ${src.dir}` : "git";
+  const where = src.dir ? `the read-only copy \`${src.dir}\`` : "this task's own worktree of that repository";
+  if (src.state === "absent")
+    return `${head} That branch is no longer on origin: it was merged or deleted. Look for the document and the code it describes on the repository's default branch, in ${where}.`;
+  const read = `read them in ${where} with \`${git} show origin/${src.branch}:${src.doc}\` and \`${git} diff HEAD...origin/${src.branch} --stat\`, without checking the branch out`;
+  if (src.state === "fetched")
+    return `${head} The branch is on origin and may not be merged yet, so the document may have changed since and the code it describes may not be on the default branch: ${read}.`;
+  return `${head} Kermanych could not ask origin about that branch now. \`${git} fetch origin ${src.branch}\` tells whether it still exists; if it does, ${read}.`;
+}
+
 function repoTargets(repos: readonly CrossRepoEntry[]): string {
   return repos.map((r) => `- **${r.name}**: \`${r.path}\`${r.base ? `, base \`${r.base}\`` : ""}\n`).join("");
 }

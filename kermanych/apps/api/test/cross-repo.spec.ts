@@ -154,6 +154,35 @@ describe("the session's life across repositories", () => {
   });
 });
 
+// Decision 13: «Задача →» hands a document over mid-task and after «Завершити».
+describe("a document for «Задача →»", () => {
+  const DOC = "docs/handoffs/orders.md";
+
+  it("is read from the worktree with the commit it is at, without one while it is edited, and from the branch once the session is finished", async () => {
+    const { id, beWt } = await seed();
+    write(beWt, DOC, "# Orders\n");
+    // Never committed: the text goes, no commit names it.
+    expect(await sup.sessionDoc(id, DOC, BE)).toEqual({ path: DOC, content: "# Orders\n", binary: false, truncated: false, projectId: BE });
+
+    git(beWt, "add", "-A");
+    git(beWt, "commit", "-q", "-m", "handoff");
+    const sha = git(beWt, "rev-parse", "--short", "HEAD");
+    expect(await sup.sessionDoc(id, DOC, BE)).toMatchObject({ content: "# Orders\n", projectId: BE, sha });
+    write(beWt, DOC, "# Orders v2\n");
+    expect(await sup.sessionDoc(id, DOC, BE)).not.toHaveProperty("sha");
+
+    // «Завершити» commits the edit and retires the worktrees: the card lists the document by its
+    // repository's folder, and the branch still has it.
+    await sup.finishSession(id);
+    const finished = await sup.sessionDoc(id, `be/${DOC}`);
+    expect(finished).toMatchObject({ path: DOC, content: "# Orders v2\n", projectId: BE });
+    expect(finished.sha).toBe(git(be, "rev-parse", "--short", BRANCH));
+    expect(await sup.sessionDoc(id, DOC, BE)).toEqual(finished);
+    await expect(sup.sessionDoc(id, "be/docs/handoffs/none.md")).rejects.toThrow(`the branch ${BRANCH} has no docs/handoffs/none.md`);
+    await expect(sup.sessionDoc(id, DOC)).rejects.toThrow("names no repository");
+  });
+});
+
 // Decision 7: each repository answers to its own project's documentation policy.
 describe("the documentation gate per repository", () => {
   const SPEC = "docs/specs/2026-01-01-task.md";

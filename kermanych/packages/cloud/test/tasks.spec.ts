@@ -369,6 +369,33 @@ describe("deepAnalysis on a task", () => {
   });
 });
 
+// «Задача →» from a document (docs/specs/2026-12-05-multi-repo-tasks.md, decision 14): where the
+// card came from, written by the insert alone. Lost on the way back, the launch could not tell the
+// agent which branch holds the document and the code it describes.
+describe("source on a task", () => {
+  const source = { projectId: "p2", branch: "feature/orders", doc: "docs/handoffs/2026-12-05-orders.md", taskId: "t0", sha: "abc1234" };
+
+  it("is selected, mapped when it names a project, a branch and a document, and absent otherwise", async () => {
+    const rows = [{ ...taskRow, source }, { ...taskRow, id: "t2", source: null }, { ...taskRow, id: "t3", source: { branch: "feature/orders" } }];
+    const { client, queries } = fakeClient({ data: rows, error: null });
+    const [filed, plain, broken] = (await listTaskPage(client, ["p1"])).tasks;
+    const [, columns] = queries[0]!.ops[0] as [string, string];
+    expect(columns.split(", ")).toContain("source");
+    expect(filed!.source).toEqual(source);
+    expect(plain).not.toHaveProperty("source");
+    expect(broken).not.toHaveProperty("source");
+  });
+
+  it("is sent on create and never by a patch", async () => {
+    const { client, queries } = fakeClient({ data: taskRow, error: null });
+    await createTask(client, { projectId: "p1", title: "T", source, createdBy: "u1" });
+    expect(queries[0]!.ops[0]).toEqual(["insert", { project_id: "p1", created_by: "u1", title: "T", source }]);
+    const patched = fakeClient({ data: taskRow, error: null });
+    await patchTask(patched.client, "t1", { title: "T2", ...{ source } });
+    expect(patched.queries[0]!.ops[0]).toEqual(["update", { title: "T2" }]);
+  });
+});
+
 // «Задача →» from «Синергія»: the prototype's branch, set on insert only. A card read back without
 // it would relaunch as an ordinary agent forking a fresh branch, without the prototype's code.
 describe("synergyBranch on a task", () => {

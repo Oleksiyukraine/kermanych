@@ -445,6 +445,17 @@ export class SessionsController {
     }
   }
 
+  // «Задача →»: the document with the commit it is at, read from the session's branch once its
+  // worktree is retired (docs/specs/2026-12-05-multi-repo-tasks.md, decision 13).
+  @Get(":id/doc")
+  async doc(@Param("id") id: string, @Query("path") path?: string, @Query("repo") repo?: string) {
+    try {
+      return await this.sup.sessionDoc(id, path ?? "", repo || undefined);
+    } catch (err) {
+      throw sessionFailure(err);
+    }
+  }
+
   // Raw bytes for the viewer's preview mode (a PDF has no text body). StreamableFile for the
   // same reason as /projects/:id/docs/raw: a bare Buffer would be JSON-serialized.
   @Get(":id/raw")

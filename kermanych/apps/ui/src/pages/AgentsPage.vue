@@ -849,6 +849,11 @@
               <dt class="agents__meta-label">{{ t('agents.session.base') }}</dt>
               <dd class="agents__meta-value mono">{{ selectedSession.baseBranch || '—' }}</dd>
             </div>
+            <!-- «Джерело»: the document this task was filed from with «Задача →» (decision 14). -->
+            <div v-if="linkedTask?.source" class="agents__meta-row">
+              <dt v-tip="t('agents.session.sourceHint')" class="agents__meta-label">{{ t('agents.session.source') }}</dt>
+              <dd class="agents__meta-value mono">{{ taskSourceLabel(linkedTask.source, projectName) }}</dd>
+            </div>
             <!-- The PR «Створити ПР» opened and what GitHub says about it now. Checked only when
                  the session is selected and eligible (prCheckEligible); otherwise just the link.
                  A cross-repo session lists every repository's PR with its own state. -->
@@ -951,7 +956,8 @@
             <section v-if="changedDocs.length" class="agents__docs-group">
               <h3 class="agents__docs-title">{{ t('agents.docs.changedTitle') }}</h3>
               <!-- A finished session's rows are the card's copy: no worktree behind them, so no
-                   diff and no «Задача →» — only the way back to both. -->
+                   diff — only the way back to it. «Задача →» still works: the document is read
+                   from the session's branch (decision 13), which «Завершити» keeps. -->
               <p v-if="changedDocsListOnly" class="agents__hint mono">{{ t('agents.docs.finishedHint') }}</p>
               <ul class="agents__file-list">
                 <li v-for="d in changedDocs" :key="d.path" class="agents__file-item">
@@ -973,6 +979,13 @@
                       :aria-label="t('agents.docs.copyPath')"
                       @click="copyDocPath(d.path)"
                     ><KIcon name="copy" /></button>
+                    <button
+                      v-if="canTaskFromDoc(docFile(d)) && selectedSession.status !== 'merged'"
+                      v-tip="t(isDesignReadme(docFile(d)) ? 'agents.docs.toTaskHintDesign' : 'agents.docs.toTaskHint')"
+                      type="button"
+                      class="agents__docs-handover mono"
+                      @click="openDocTask(d)"
+                    >{{ t('agents.docs.toTask') }}</button>
                   </div>
                   <div v-else class="agents__docs-row">
                     <button
@@ -1640,7 +1653,7 @@ import SessionFindings from 'components/agents/SessionFindings.vue';
 import KAnalysisMark from 'components/kit/KAnalysisMark.vue';
 import KMarketerMark from 'components/kit/KMarketerMark.vue';
 import DocTaskDialog from 'components/docs/DocTaskDialog.vue';
-import { canTaskFromDoc, isDesignReadme } from '../lib/doc-task';
+import { canTaskFromDoc, isDesignReadme, taskSourceLabel } from '../lib/doc-task';
 import KMinionMark from 'components/kit/KMinionMark.vue';
 import KScheduleMark from 'components/kit/KScheduleMark.vue';
 import KDecisionMark from 'components/kit/KDecisionMark.vue';
@@ -4563,16 +4576,17 @@ async function writeDoc(kind: DocsWriteKind): Promise<void> {
 
 // «Задача з документа» (components/docs/DocTaskDialog.vue): the dialog reads the document from
 // the session it is opened on, which stays fixed while the operator switches agents behind it.
-// `docTaskRepo`: the repository of a multi-repo session the document is in.
+// `docTaskRepo`: the repository of a multi-repo session the document is in — its folder, and its
+// project while the worktrees stand (a finished session's card lists documents by folder only).
 const docTaskOpen = ref(false);
 const docTaskSession = ref<Session | null>(null);
 const docTaskPath = ref('');
-const docTaskRepo = ref<{ id: string; folder: string } | undefined>(undefined);
+const docTaskRepo = ref<{ id?: string | undefined; folder: string } | undefined>(undefined);
 
 function openDocTask(d: DocRow): void {
   docTaskSession.value = selectedSession.value ?? null;
   docTaskPath.value = docFile(d);
-  docTaskRepo.value = d.repo ? { id: d.repo, folder: d.path.slice(0, d.path.indexOf('/')) } : undefined;
+  docTaskRepo.value = ownRepo.value ? { id: d.repo, folder: d.path.slice(0, d.path.indexOf('/')) } : undefined;
   docTaskOpen.value = true;
 }
 </script>

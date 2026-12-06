@@ -6,7 +6,7 @@ import { readdir, rm, rmdir, unlink } from "node:fs/promises";
 import { basename, dirname, join, posix } from "node:path";
 import { Observable, Subject } from "rxjs";
 import { RegistryService } from "../registry/registry.service";
-import { WorktreeService, type ChangedFile } from "../worktree/worktree.service";
+import { READ_COPY_FOLDER, WorktreeService, type ChangedFile } from "../worktree/worktree.service";
 import { StartupGcService } from "../gc/startup-gc.service";
 import type { SplitDiff } from "../worktree/split-diff";
 import { createRuntime, type AgentRuntime, type HostToolContent, type RuntimeLaunchOpts } from "../runtime/agent-runtime";
@@ -103,6 +103,8 @@ import {
   type Session,
   type TreeEntry,
   type FileContent,
+  type SessionDoc,
+  taskSourceBlock,
   type ThinkingLevel,
   type ToolLine,
   type TranscriptEntry,
@@ -189,7 +191,7 @@ import {
   detectSelfInstall,
   type ProjectWorktreeSetup,
 } from "@kermanych/core";
-import { claimTaskForLaunch, createTask, deleteTask, findOpenTaskOfKind, getTask, listProjects, patchQaItems, patchTask, releaseLaunchClaim, setQaChecklistIfEmpty, type CloudProject, type AiTrigger, type Task } from "@kermanych/cloud";
+import { claimTaskForLaunch, createTask, deleteTask, findOpenTaskOfKind, getTask, listProjects, patchQaItems, patchTask, releaseLaunchClaim, setQaChecklistIfEmpty, type CloudProject, type AiTrigger, type Task, type TaskSource } from "@kermanych/cloud";
 import { AuthService } from "../auth/auth.service";
 import { ModelsService } from "../models/models.service";
 import { NativeSessionService, nativeUnsupported } from "../native/native-session.service";
@@ -1778,6 +1780,12 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       const brief = task.description?.trim() || task.title;
       firstPrompt = renderInstruction(agentById(SYNERGY_IMPLEMENT_AGENT_ID)!, { branch, base: baseBranch ?? "HEAD", brief }, template).trimEnd() + block;
     }
+    // A card filed from a document (docs/specs/2026-12-05-multi-repo-tasks.md, decision 14): where
+    // that document and the code it describes are now ends the opening prompt. Part of the
+    // prompt itself, so a launch parked for a slot replays it. Not for a native harness, which
+    // gets no read-only copies to look in.
+    else if (task.source && !native)
+      firstPrompt = `${task.description ?? task.title}\n\n${await this.taskSourceNote(task.source, [project, ...linked.map((l) => l.project)])}`;
     const session = this.registry.createSession({
       projectId: project.id,
       taskId: task.id,
@@ -1817,7 +1825,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       const launched = await this.launch(session, project, {
         images,
         ...(minion ? { direct: true } : {}),
-        ...(synergyBranch ? { continueBranch: true, firstPrompt } : {}),
+        ...(synergyBranch ? { continueBranch: true } : {}),
+        ...(firstPrompt ? { firstPrompt } : {}),
       });
       const run = this.minionRuns.get(session.id);
       if (run) run.starting = false;
@@ -5131,12 +5140,14 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // A «Файли» path of a multi-repo session is relative to its session folder
   // (docs/specs/2026-12-05-multi-repo-tasks.md, decision 7): its first segment is a repository's
   // folder. The repository and the path inside it; undefined when the path names no repository.
+  // A finished session's worktrees are gone, and its card still lists its documents by those
+  // folders: they are told from the layout a launch of the same repositories gives (sessionLayout).
   private folderPath(s: Session, path: string): { repo: string; path: string } | undefined {
     const [head, ...rest] = path.trim().split("/");
-    const hit = [{ id: s.projectId, dir: s.worktreePath }, ...this.linkedRepos(s).repos.map((r) => ({ id: r.repo.projectId, dir: r.repo.worktreePath }))].find(
-      (r) => r.dir && basename(r.dir) === head,
-    );
-    return hit && { repo: hit.id, path: rest.join("/") };
+    const repos = [{ project: this.boundProject(s.projectId), dir: s.worktreePath }, ...this.linkedRepos(s).repos.map((r) => ({ project: r.project, dir: r.repo.worktreePath }))];
+    const dirs = repos.every((r) => r.dir) ? repos.map((r) => r.dir) : sessionLayout(repos.map((r) => r.project), s.branch).dirs;
+    const hit = repos[dirs.findIndex((dir) => basename(dir) === head)];
+    return hit && { repo: hit.project.id, path: rest.join("/") };
   }
 
   // Where the paths of a session's files start. `repo` names one repository's worktree: the
@@ -5179,6 +5190,51 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     const s = this.registry.listSessions().find((x) => x.id === id);
     if (!s) throw new Error("session not found");
     return this.worktree.readFileContent(this.sessionDir(s, this.boundProject(s.projectId), repo), path);
+  }
+
+  // «Задача →» (docs/specs/2026-12-05-multi-repo-tasks.md, decision 13): a document of the session
+  // as its card will carry it, the repository it is in and the commit it is at. Read from the
+  // worktree while there is one — an uncommitted document can be handed over too, without a
+  // commit — and from the session's branch once «Завершити» retired the worktree. `repo`: the
+  // repository's project id, for a multi-repo session; without it such a session's path starts
+  // with the repository's folder, as its card lists it.
+  async sessionDoc(id: string, path: string, repo?: string): Promise<SessionDoc> {
+    const s = this.registry.listSessions().find((x) => x.id === id);
+    if (!s) throw new Error("session not found");
+    const g = this.boundProject(s.projectId);
+    const at = !repo && s.extraRepos?.length ? this.folderPath(s, path) : undefined;
+    if (!repo && s.extraRepos?.length && !at) throw new Error("the path names no repository of the session");
+    const projectId = at?.repo ?? repo ?? s.projectId;
+    const rel = (at?.path ?? path).trim();
+    if (!s.worktree || s.worktreePath) {
+      const dir = this.sessionDir(s, g, s.extraRepos?.length ? projectId : repo);
+      const file = await this.worktree.readFileContent(dir, rel);
+      const sha = await this.worktree.fileCommit(dir, file.path);
+      return { ...file, projectId, ...(sha ? { sha } : {}) };
+    }
+    const project = projectId === s.projectId ? g : this.linkedRepos(s).repos.find((r) => r.repo.projectId === projectId)?.project;
+    if (!project) throw new Error("the session has no branch in that repository");
+    const content = await this.worktree.showFile(project.localRepoPath, s.branch, rel);
+    if (content === undefined) throw new Error(`the branch ${s.branch} has no ${rel}`);
+    const sha = await this.worktree.fileCommit(project.localRepoPath, rel, s.branch);
+    return { path: rel, content, binary: false, truncated: false, projectId, ...(sha ? { sha } : {}) };
+  }
+
+  // What a card filed from a document is told about its origin (decision 14): the source branch
+  // is asked of origin now, in the source project's repository (a bounded fetch that answers
+  // «failed» rather than throwing), and the answer names where to read it — the task's own
+  // worktree when the task works in that repository (`repos`), else that repository's read-only
+  // copy.
+  private async taskSourceNote(source: TaskSource, repos: readonly Project[]): Promise<string> {
+    const from = this.registry.listProjects().find((p) => p.id === source.projectId);
+    const about = { project: from?.name ?? "another project of the workspace", branch: source.branch, doc: source.doc, sha: source.sha };
+    if (!from?.localRepoPath) return taskSourceBlock({ ...about, dir: undefined, state: "unknown" });
+    const fetched = await this.worktree.fetchBranch(from.localRepoPath, source.branch);
+    return taskSourceBlock({
+      ...about,
+      dir: repos.some((p) => p.localRepoPath === from.localRepoPath) ? "" : worktreeDir(from.localRepoPath, READ_COPY_FOLDER),
+      state: fetched === "fetched" || fetched === "absent" ? fetched : "unknown",
+    });
   }
 
   // Same resolution as sessionFile; the bytes back the viewer's preview mode (PDF).

@@ -3091,19 +3091,41 @@ that document, with its skill inlined. The prompt goes out whatever the project'
 kind is, because the operator asked by name. The agent writes and commits the document,
 changes no code in that turn, and the task goes on. Every changed `docs/api-requests/` or
 `docs/handoffs/` document in that tab has «Задача →». It opens a dialog that creates a card in
-another project of the same workspace: by default the first one, and you pick the backend for
-a request or the frontend for a handoff. The card's title is the document's first heading. Its
-description is the document text, read from the worktree so an uncommitted document works too,
-headed by the project, branch and path it came from, then a paragraph for the agent on the
-other side: for a request, that the requirements bind and the contract and its assumptions are
-a proposal to check against the backend's architecture; for a handoff, that the contract is
-built and the client suggestions are not binding. The paragraph is in the description field,
-so you can edit it before creating the card. «Глибокий аналіз» in the same dialog is ticked
-for a request (the backend agent interviews you and writes the decisions before code) and clear
-for a handoff. The assignee is optional, as on the board, and model and effort are the target
-project's defaults. That side's agent starts from the card while this session keeps working.
-«Копіювати текст» copies the same text for pasting into a session that is already running.
-A design README's card gets neither the paragraph nor the checkbox.
+another project of the same workspace. The projects of the opposite role come first, so the
+default is usually right: a handoff describes what a back end built and goes to a web or mobile
+project, an API request is what a client needs and goes to a back end (the role is the
+project's platform); any other project of the workspace can be picked. The card's title is the
+document's first heading. Its description is the document text, read from the worktree so an
+uncommitted document works too. Its first line says where the document is — the project, the
+branch, the path, the commit it is at and the pull request, when there are any — and whether
+work on that branch is still going. Then comes a paragraph for the agent on the other side:
+for a request, that the requirements bind and the contract and its assumptions are a proposal
+to check against the backend's architecture; for a handoff, that the contract is built and the
+client suggestions are not binding. The paragraph is in the description field, so you can edit
+it before creating the card. «Глибокий аналіз» in the same dialog is ticked for a request (the
+backend agent interviews you and writes the decisions before code) and clear for a handoff.
+The assignee is optional, as on the board, and model and effort are the target project's
+defaults. «Створити задачу» files the card, and that side's agent starts from it whenever it is
+launched; «Створити й запустити» also starts it at once, in your default launch mode — offered
+when the target project is bound on this machine and the card is not assigned to somebody
+else. This session keeps working either way. «Копіювати текст» copies the same text for
+pasting into a session that is already running. A design README's card gets neither the
+paragraph nor the checkbox.
+
+«Задача →» also works after «Завершити»: the worktree is gone, so the document is read from
+the session's branch, which finishing keeps (`GET /sessions/:id/doc`), and the first line says
+the session on that branch is finished. A merged session's rows have no «Задача →».
+
+The card remembers where it came from (`tasks.source`: the project, the branch, the document,
+the commit and the card of the session that wrote it), set once when the card is filed.
+«Сесія» and the board's card editor show it as «Джерело». When such a card is launched,
+Kermanych asks origin for the source branch and ends the opening prompt with where the
+document and the code it describes are now: on `origin/<branch>`, to be read in that
+repository's read-only copy without checking it out, or — when origin no longer has the
+branch — merged or deleted, so on the default branch. The column comes with migration
+`20261205090000_task_source.sql`, which must be applied to the cloud before a client that
+knows it is shipped: the client selects the column by name. Cards filed before it keep no
+source.
 
 The instructions for each document are the default skills `task-spec`, `task-plan`,
 `frontend-handoff` and `api-request`. Like any default skill, a project, workspace or

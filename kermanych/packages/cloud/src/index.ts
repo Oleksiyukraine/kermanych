@@ -15,6 +15,7 @@ export type {
   Task,
   TaskInsert,
   TaskPatch,
+  TaskSource,
   AiScope,
   AiOwner,
   AiSkill,

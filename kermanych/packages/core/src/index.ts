@@ -807,6 +807,7 @@ export {
   reposBlock,
   repoAddedNotice,
   readReposBlock,
+  taskSourceBlock,
   repoScopeNote,
   docsWriteRepo,
   previewProjectId,

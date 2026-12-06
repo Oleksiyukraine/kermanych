@@ -70,18 +70,29 @@
       <KBtn variant="ghost" :disabled="busy" @click="emit('update:modelValue', false)">{{ t('agents.finish.close') }}</KBtn>
       <KBtn variant="secondary" :disabled="!description.trim()" @click="copy">{{ t('agents.docTask.copy') }}</KBtn>
       <KBtn
-        variant="primary"
-        :loading="busy"
-        :disabled="!title.trim() || !projects.byId.has(project) || screensLoading"
-        @click="submit"
+        :variant="runnable ? 'secondary' : 'primary'"
+        :loading="createAction.busy.value"
+        :disabled="!ready || runAction.busy.value"
+        @click="createAction.run()"
       >{{ t('agents.docTask.create') }}</KBtn>
+      <!-- «Створити й запустити» (docs/specs/2026-12-05-multi-repo-tasks.md, decision 13): the
+           target project is bound on this machine, and the card is nobody else's. -->
+      <KBtn
+        v-if="runnable"
+        variant="primary"
+        :loading="runAction.busy.value"
+        :disabled="!ready || createAction.busy.value"
+        @click="runAction.run()"
+      >{{ t('agents.docTask.createRun') }}</KBtn>
     </template>
   </KModal>
 </template>
 
 <script setup lang="ts">
-// «Задача з документа»: a document of a running session becomes a card on the board, read from
-// the worktree so an uncommitted document can go too.
+// «Задача з документа»: a document of a session becomes a card on the board. It is read from
+// the worktree, so an uncommitted document can go too — and from the session's branch once
+// «Завершити» retired the worktree (docs/specs/2026-12-05-multi-repo-tasks.md, decision 13). The
+// card remembers where it came from (`source`, decision 14).
 // - An API request or a handoff goes to ANOTHER project of the same workspace, so the other
 //   side's agent starts from it while this session keeps working.
 // - A design README (docs/specs/2026-10-29-design-tab.md, «From design to implementation») goes
@@ -91,14 +102,17 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { designDirOf, type Session } from '@kermanych/core';
+import type { TaskSource } from '@kermanych/cloud';
 import { useOrchestrator } from 'stores/orchestrator';
 import { useProjects } from 'stores/projects';
 import { useBoard } from 'stores/board';
+import { useAuth } from 'stores/auth';
 import { api } from '../../lib/api';
+import { defaultLaunchMode, nativeRuntimeFor } from '../../lib/native-session';
 import { handleOf } from '../../lib/members';
 import { docTaskDeepAnalysis, docTaskFraming, docTaskScreensDir, docTaskTargets, docTaskTitle } from '../../lib/doc-task';
 import { readDesignScreens } from '../../lib/design-screens';
-import { errorText } from '../../composables/useAsyncAction';
+import { errorText, useAsyncAction } from '../../composables/useAsyncAction';
 import { useDictationField } from '../../composables/useDictationField';
 import { useLoadPhase } from '../../composables/useLoadPhase';
 import { useDraft } from '../../lib/drafts';
@@ -110,16 +124,18 @@ import KBtn from 'components/kit/KBtn.vue';
 import KCheckbox from 'components/kit/KCheckbox.vue';
 import KSkeleton from 'components/kit/KSkeleton.vue';
 
-// `repo`: the repository of a multi-repo session the document is in — its project's id and its
-// folder in the session folder (docs/specs/2026-12-05-multi-repo-tasks.md, decision 7). The card
-// is then filed from that project, and `path` is the document's path inside that repository.
-const props = defineProps<{ modelValue: boolean; session: Session | null; path: string; repo?: { id: string; folder: string } | undefined }>();
+// `repo`: the repository of a multi-repo session the document is in — its folder in the session
+// folder and its project's id (docs/specs/2026-12-05-multi-repo-tasks.md, decision 7). The card
+// is then filed from that project, and `path` is the document's path inside that repository. A
+// finished session's card lists its documents by folder only: the api tells the project then.
+const props = defineProps<{ modelValue: boolean; session: Session | null; path: string; repo?: { id?: string | undefined; folder: string } | undefined }>();
 const emit = defineEmits<{ 'update:modelValue': [value: boolean] }>();
 
 const { t } = useI18n();
 const store = useOrchestrator();
 const projects = useProjects();
 const board = useBoard();
+const auth = useAuth();
 
 const project = ref('');
 const title = ref('');
@@ -127,7 +143,10 @@ const assignee = ref('');
 const description = ref('');
 const deepAnalysis = ref(false);
 const error = ref<string | null>(null);
-const busy = ref(false);
+// The repository the document is in, and what the card will remember of its origin: both known
+// for certain once the document is read (api sessionDoc).
+const repoId = ref<string | undefined>(undefined);
+const source = ref<TaskSource | undefined>(undefined);
 const descriptionField = ref<InstanceType<typeof KField> | null>(null);
 // Диктування: the description is said rather than typed; closing the dialog drops the phrase.
 const dictation = useDictationField({ el: () => descriptionField.value?.el(), value: description });
@@ -155,7 +174,7 @@ const screensError = ref<string | null>(null);
 const readPhase = useLoadPhase(() => reading.value || cloudReading.value);
 const screensPhase = useLoadPhase(() => screensLoading.value);
 
-const home = computed(() => projects.byId.get(props.repo?.id ?? props.session?.projectId ?? ''));
+const home = computed(() => projects.byId.get(repoId.value ?? props.session?.projectId ?? ''));
 const screensDir = computed(() => docTaskScreensDir(props.path));
 const deepOffered = computed(() => docTaskDeepAnalysis(props.path) !== undefined);
 const projectOptions = computed<KSelectOption[]>(() =>
@@ -191,6 +210,8 @@ onBeforeUnmount(() => {
 async function load(gen: number): Promise<void> {
   const s = props.session;
   const path = props.path;
+  repoId.value = props.repo?.id;
+  source.value = undefined;
   if (s && !home.value && !projects.listRead) {
     cloudReading.value = true;
     try {
@@ -213,7 +234,6 @@ async function load(gen: number): Promise<void> {
   description.value = '';
   deepAnalysis.value = docTaskDeepAnalysis(path) ?? false;
   error.value = null;
-  busy.value = false;
   dropScreens();
   screensError.value = null;
   // A reply dropped for an earlier open never cleared its flag; this open owns them now.
@@ -230,23 +250,33 @@ async function load(gen: number): Promise<void> {
   if (screensDir.value) void loadScreens(gen, s.id, `${props.repo ? `${props.repo.folder}/` : ''}${designDirOf(path)!}`);
   reading.value = true;
   try {
-    const file = await api.sessionFile(s.id, path, props.repo?.id);
+    const doc = await api.sessionDoc(s.id, props.repo && !props.repo.id ? `${props.repo.folder}/${path}` : path, props.repo?.id);
     if (gen !== generation) return;
-    if (file.binary || file.truncated) {
+    if (doc.binary || doc.truncated) {
       error.value = t('agents.docTask.unreadable');
       return;
     }
-    title.value = docTaskTitle(path, file.content);
-    // The other side's agent reads the description as its task: the framing says what in the
-    // document binds it and what is only a proposal
-    // (docs/specs/2026-11-07-cross-agent-request-handoff-framing.md, decision 3).
+    // The document's own repository decides who the other side is.
+    repoId.value = doc.projectId;
+    const from = home.value ?? h;
+    if (!projectOptions.value.some((o) => o.value === project.value)) project.value = projectOptions.value[0]?.value ?? '';
+    title.value = docTaskTitle(path, doc.content);
+    // The other side's agent reads the description as its task. Its first line says where the
+    // document is — the commit it is at and the pull request, when there are any — and whether
+    // that branch is still being worked on; the framing says what in the document binds it and
+    // what is only a proposal (docs/specs/2026-11-07-cross-agent-request-handoff-framing.md,
+    // decision 3).
+    const pr = doc.projectId === s.projectId ? s.prUrl : s.extraRepos?.find((r) => r.projectId === doc.projectId)?.prUrl;
+    const origin = [
+      t('agents.docTask.origin', { project: from.name, branch: s.branch, path, commit: doc.sha ? t('agents.docTask.originCommit', { sha: doc.sha }) : '' }),
+      ...(pr ? [t('agents.docTask.originPr', { url: pr })] : []),
+      t(s.worktree && !s.worktreePath ? 'agents.docTask.originFinished' : 'agents.docTask.originOpen'),
+    ].join(' ');
     const framing = docTaskFraming(path);
-    const head = [
-      t('agents.docTask.origin', { project: h.name, branch: s.branch, path }),
-      ...(framing ? [t(`agents.docTask.framing.${framing}`)] : []),
-    ].join('\n\n');
-    description.value = `${head}\n\n${file.content.trim()}\n`;
-    docDraft.bind(`doc-task:${s.id}:${path}`);
+    const head = [origin, ...(framing ? [t(`agents.docTask.framing.${framing}`)] : [])].join('\n\n');
+    description.value = `${head}\n\n${doc.content.trim()}\n`;
+    source.value = { projectId: from.id, branch: s.branch, doc: path, ...(s.taskId ? { taskId: s.taskId } : {}), ...(doc.sha ? { sha: doc.sha } : {}) };
+    docDraft.bind(`doc-task:${s.id}:${props.repo ? `${props.repo.folder}/` : ''}${path}`);
   } catch (e) {
     if (gen === generation) error.value = errorText(e);
   } finally {
@@ -278,37 +308,53 @@ async function copy(): Promise<void> {
   }
 }
 
+// «Створити й запустити» is offered when the agent can start here and now: the target project is
+// bound on this machine, and the card is not assigned to somebody else.
+const ready = computed(() => !!title.value.trim() && projects.byId.has(project.value) && !screensLoading.value);
+const runnable = computed(
+  () => !!store.projects.find((p) => p.id === project.value)?.localRepoPath && (!assignee.value || assignee.value === auth.user?.id),
+);
+const createAction = useAsyncAction(() => submit(false));
+const runAction = useAsyncAction(() => submit(true));
+const busy = computed(() => createAction.busy.value || runAction.busy.value);
+
 // A card like the board's own «Нова задача»: the target project's default model and effort,
-// unassigned unless picked.
-async function submit(): Promise<void> {
+// unassigned unless picked. `run`: its agent starts at once, in the operator's default mode, as
+// the board's ▶ would; the card stays if the launch is refused, and the toast says why.
+async function submit(run: boolean): Promise<void> {
   const target = projects.byId.get(project.value);
   const name = title.value.trim();
-  if (!target || !name || busy.value) return;
-  busy.value = true;
+  if (!target || !name) return;
   error.value = null;
-  try {
-    // The phrase being spoken belongs to the description: it lands before the card is written.
-    await dictation.beforeSubmit();
-    const card = await board.createTask(
-      {
-        projectId: target.id,
-        title: name,
-        description: description.value,
-        prefix: 'feature',
-        worktree: true,
-        ...(target.defaultModel ? { model: target.defaultModel } : {}),
-        ...(target.defaultEffort ? { effort: target.defaultEffort } : {}),
-        ...(assignee.value ? { assigneeId: assignee.value } : {}),
-        ...(deepOffered.value && deepAnalysis.value ? { deepAnalysis: true } : {}),
-      },
-      (screens.value ?? []).map((s) => s.file),
-    );
-    if (!card) return; // the store has already said why
-    docDraft.discard();
-    emit('update:modelValue', false);
+  // The phrase being spoken belongs to the description: it lands before the card is written.
+  await dictation.beforeSubmit();
+  const card = await board.createTask(
+    {
+      projectId: target.id,
+      title: name,
+      description: description.value,
+      prefix: 'feature',
+      worktree: true,
+      ...(target.defaultModel ? { model: target.defaultModel } : {}),
+      ...(target.defaultEffort ? { effort: target.defaultEffort } : {}),
+      ...(assignee.value ? { assigneeId: assignee.value } : {}),
+      ...(deepOffered.value && deepAnalysis.value ? { deepAnalysis: true } : {}),
+      ...(source.value ? { source: source.value } : {}),
+    },
+    (screens.value ?? []).map((s) => s.file),
+  );
+  if (!card) return; // the store has already said why
+  docDraft.discard();
+  emit('update:modelValue', false);
+  if (!run) {
     store.notify(t('agents.docTask.created', { title: name, project: target.name }), 'info');
-  } finally {
-    busy.value = false;
+    return;
+  }
+  try {
+    await api.createSessionFromTask(card.id, undefined, nativeRuntimeFor(defaultLaunchMode(auth.provider)));
+    store.notify(t('agents.docTask.started', { title: name, project: target.name }), 'info');
+  } catch (e) {
+    store.notify(t('agents.docTask.startFailed', { title: name, error: errorText(e) }), 'error');
   }
 }
 </script>
