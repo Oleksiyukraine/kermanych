@@ -32,6 +32,9 @@ export function askDecisionsTool(language: AgentLanguage | undefined): HostToolD
       "Use it whenever the operator has to choose, instead of asking in plain text and ending your turn. " +
       `Put every question whose answer does not depend on another open question into the same call (${DECISION_QUESTIONS_MIN}–${DECISION_QUESTIONS_MAX} questions); ask the questions that depend on these answers in the next call. ` +
       `Each question has a short header, the question itself, ${DECISION_OPTIONS_MIN}–${DECISION_OPTIONS_MAX} options with a one-line description of what choosing each means, and \`recommended\`: the index of the option you recommend. ` +
+      "The operator sees a list of the decisions, each row a header beside the label of the chosen option, and opens one question at a time: the header names the decision, and the label reads as its answer. " +
+      "The form numbers the options itself: put no number or letter into a label, even when a skill or a prompt tells you to number options (that rule is for questions asked in plain text). " +
+      "`question` and `description` are shown as Markdown with their line breaks: use backticks for code, and give a long context as short paragraphs or a list, not as one block. " +
       "The form opens with your recommended option already selected, so the operator accepts it by leaving the question as it is: recommend the option you would choose yourself and say why in its description. " +
       "The operator may pick another option, add a comment to the chosen one, or answer in their own words. " +
       "The operator may also write you a message instead of filling in the form: the result then says so and carries the message — answer it, and ask again if a decision is still open. " +
@@ -50,8 +53,8 @@ export function askDecisionsTool(language: AgentLanguage | undefined): HostToolD
             type: "object",
             properties: {
               id: { type: "string", description: "A short stable key of the question, e.g. `transport`." },
-              header: { type: "string", maxLength: DECISION_HEADER_MAX, description: `The topic in a few words, at most ${DECISION_HEADER_MAX} characters.` },
-              question: { type: "string", description: "The question, with the context the operator needs to answer it." },
+              header: { type: "string", maxLength: DECISION_HEADER_MAX, description: `The decision in a few words, at most ${DECISION_HEADER_MAX} characters: the question's title and its row in the form's list of decisions.` },
+              question: { type: "string", description: "The question, with the context the operator needs to answer it. Shown as Markdown." },
               options: {
                 type: "array",
                 minItems: DECISION_OPTIONS_MIN,
@@ -59,8 +62,8 @@ export function askDecisionsTool(language: AgentLanguage | undefined): HostToolD
                 items: {
                   type: "object",
                   properties: {
-                    label: { type: "string", description: "The option in a few words." },
-                    description: { type: "string", description: "What choosing it means: its effect, cost or risk." },
+                    label: { type: "string", description: "The option in a few words, with no number or letter of its own." },
+                    description: { type: "string", description: "What choosing it means: its effect, cost or risk. Shown as Markdown." },
                   },
                   required: ["label", "description"],
                   additionalProperties: false,

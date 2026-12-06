@@ -1,11 +1,13 @@
 <template>
   <!-- RUN — its bar; live: the run's browser (or the device), finished: the agent's summary and
-       every issue with its screenshot; on the right the steps with verdicts and the log. -->
+       every issue with its screenshot; on the right the steps with verdicts and the log. An
+       exploratory run (docs/specs/2026-12-06-exploratory-testing.md) has no scenario: its steps
+       appear as the agent records them, and when it ends the flow it built is saved as one. -->
   <section class="trv__stage">
     <div class="trv__bar">
       <div class="trv__id">
-        <button type="button" class="trv__back mono" @click="emit('back')">← {{ scenarioTitle }}</button>
-        <span class="trv__name">{{ t('testing.run.title', { when: whenText }) }}</span>
+        <button type="button" class="trv__back mono" @click="emit('back')">← {{ exploring ? t('testing.title') : scenarioTitle }}</button>
+        <span class="trv__name">{{ t(exploring ? 'testing.explore.runTitle' : 'testing.run.title', { when: whenText }) }}</span>
         <KTag>⑂ {{ run.target.branch }}<template v-if="run.target.kind === 'session'"> · {{ run.target.sessionName }}</template><template v-if="run.target.commit"> · {{ run.target.commit.slice(0, 7) }}</template></KTag>
         <span class="trv__status mono" :class="`trv__status--${run.status}`">
           <KSpinner v-if="run.status === 'running' || run.status === 'preparing'" :size="10" />
@@ -15,8 +17,12 @@
       <div class="trv__actions">
         <KBtn v-if="active && mine" variant="secondary" :loading="stopping || stopPending" @click="stop">{{ t('testing.run.stop') }}</KBtn>
         <template v-else-if="!active">
-          <KBtn v-if="unfiled.length" variant="primary" @click="openFiling(unfiled.map((i) => i.ref))">{{ t('testing.run.fileAll') }}</KBtn>
-          <KBtn variant="ghost" :loading="rerunning" :disabled="!!rerunRefusal" :title="rerunRefusal ?? ''" @click="rerun">{{ t('testing.run.rerun') }}</KBtn>
+          <template v-if="exploring">
+            <KBtn v-if="savedAs" variant="secondary" @click="emit('openScenario', savedAs.id)">{{ t('testing.explore.openSaved') }}</KBtn>
+            <KBtn v-else-if="flowSteps" variant="primary" @click="emit('saveScenario', run)">{{ t('testing.explore.save') }}</KBtn>
+          </template>
+          <KBtn v-if="unfiled.length" :variant="canSave ? 'secondary' : 'primary'" @click="openFiling(unfiled.map((i) => i.ref))">{{ t('testing.run.fileAll') }}</KBtn>
+          <KBtn variant="ghost" :loading="rerunning" :disabled="!!rerunRefusal" :title="rerunRefusal ?? ''" @click="rerun">{{ exploring ? t('testing.explore.again') : t('testing.run.rerun') }}</KBtn>
           <KBtn v-if="refinable" variant="ghost" :title="t('testing.run.refineTip')" @click="emit('refine', run)">{{ t('testing.run.refine') }}</KBtn>
           <KBtn v-if="mine" variant="ghost" :loading="deleting" @click="remove">{{ t('testing.run.delete') }}</KBtn>
         </template>
@@ -43,6 +49,21 @@
       </template>
       <div class="trv__label mono">{{ t('testing.run.summary') }}</div>
       <p class="trv__summary">{{ run.summary.trim() || t('testing.run.noSummary') }}</p>
+      <!-- The flow an exploratory run built: what «Зберегти як сценарій» turns into a scenario. -->
+      <template v-if="run.exploration">
+        <div class="trv__label mono">{{ t('testing.explore.flow') }}</div>
+        <p v-if="run.exploration.hint" class="trv__muted">{{ t('testing.explore.hintWas') }} {{ run.exploration.hint }}</p>
+        <div v-if="flowSteps" class="trv__flow">
+          <span class="trv__issue-title">{{ run.scenarioTitle || t('testing.explore.unnamedFlow') }}</span>
+          <p v-if="run.exploration.description" class="trv__summary">{{ run.exploration.description }}</p>
+          <span class="trv__flow-meta mono">{{ flowMeta }}</span>
+          <p v-if="savedAs" class="trv__filed mono">
+            <button type="button" class="trv__link" @click="emit('openScenario', savedAs.id)">{{ t('testing.explore.savedAsLong', { title: savedAs.title }) }}</button>
+          </p>
+          <p v-else class="trv__muted">{{ t('testing.explore.saveHint') }}</p>
+        </div>
+        <p v-else class="trv__muted">{{ t('testing.explore.noFlow') }}</p>
+      </template>
       <div class="trv__label mono">{{ t('testing.run.issues', { n: issues.length }) }}</div>
       <p v-if="!issues.length" class="trv__muted">{{ t('testing.run.noIssues') }}</p>
       <ul v-else class="trv__issues">
@@ -76,6 +97,7 @@
   <aside class="trv__side">
     <KTabs v-model="sideTab" :tabs="sideTabs" class="trv__side-tabs" />
     <div v-if="sideTab === 'steps'" class="trv__side-body">
+      <p v-if="exploring && !flowSteps" class="trv__muted trv__side-note">{{ active ? t('testing.explore.looking') : t('testing.explore.noFlow') }}</p>
       <TestPlanList
         :nodes="run.plan.main"
         :verdicts="true"
@@ -162,6 +184,8 @@
 // One run of «Тестування» (docs/specs/2026-12-02-testing-scenarios.md, decisions 6, 10, 11): its
 // verdicts arrive live (`test_run_update` through stores/testing.ts); its agent session exists
 // only on the machine that started it, so the browser, the device and the log are shown there.
+// An exploratory run (docs/specs/2026-12-06-exploratory-testing.md) is shown the same way; its
+// steps are the ones its agent recorded, and its bar offers «Зберегти як сценарій».
 import { computed, ref, watch, type ComponentPublicInstance } from 'vue';
 import { useI18n } from 'vue-i18n';
 import {
@@ -179,6 +203,7 @@ import {
   type Platform,
   type TestRun,
   type TestRunIssue,
+  type TestScenario,
 } from '@kermanych/core';
 import { useOrchestrator } from 'stores/orchestrator';
 import { useTesting } from 'stores/testing';
@@ -208,8 +233,10 @@ import TestPlanList from './TestPlanList.vue';
 
 const props = defineProps<{
   run: TestRun;
-  /** The scenario's current title (the run keeps the one it started with). */
+  /** The scenario's current title (the run keeps the one it started with); unused for an exploratory run. */
   scenarioTitle: string;
+  /** The scenario saved from this exploratory run, when there is one. */
+  savedAs?: TestScenario | undefined;
   projectName: string;
   platform: Platform | null | undefined;
   bound: boolean;
@@ -218,7 +245,7 @@ const props = defineProps<{
   /** A date and time in the operator's locale. */
   when: (iso: string) => string;
 }>();
-const emit = defineEmits<{ back: []; openScenario: [id: string]; openRun: [run: TestRun]; refine: [run: TestRun]; deleted: [] }>();
+const emit = defineEmits<{ back: []; openScenario: [id: string]; openRun: [run: TestRun]; refine: [run: TestRun]; saveScenario: [run: TestRun]; deleted: [] }>();
 
 const TESTING_LABEL = 'kermanych-testing';
 const { t } = useI18n();
@@ -236,7 +263,17 @@ const groups = computed(() => groupTitles(props.run.plan));
 const numbers = computed(() => planNumbers(props.run.plan));
 const issues = computed(() => runIssues(props.run));
 // «✦ Уточнити кроки»: the run ended and the agent reported some of the scenario's own steps.
-const refinable = computed(() => !!refineRunFor([props.run], props.run.scenarioId));
+const refinable = computed(() => !!props.run.scenarioId && !!refineRunFor([props.run], props.run.scenarioId));
+// An exploratory run: how many steps of its flow are recorded, and whether «Зберегти як сценарій»
+// is the bar's main action (a flow not saved yet).
+const exploring = computed(() => !!props.run.exploration);
+const flowSteps = computed(() => (exploring.value ? runCounts(props.run.plan).total : 0));
+const canSave = computed(() => flowSteps.value > 0 && !props.savedAs);
+const flowMeta = computed(() => {
+  const steps = t('testing.card.steps', { n: flowSteps.value }, flowSteps.value);
+  const after = props.run.plan.cleanup.length;
+  return after ? `${steps} · ${t('testing.explore.flowCleanup', { n: after })}` : steps;
+});
 const unfiled = computed(() => issues.value.filter((i) => !i.filed));
 
 // The run's agent session — on this machine only; a teammate's run has none here.
@@ -255,6 +292,7 @@ const statusLine = computed(() => {
   const status = t(`testing.status.${props.run.status}`);
   if (active.value) {
     if (props.run.status !== 'running') return status;
+    if (exploring.value) return `${status} · ${t('testing.explore.recorded', { n: flowSteps.value }, flowSteps.value)}`;
     const c = runCounts(props.run.plan);
     return `${status} · ${t('testing.stepOf', { n: c.total - c.pending, total: c.total })}`;
   }
@@ -299,13 +337,13 @@ const rerunRefusal = computed(() => {
   const code = testRunRefusal({ platform: props.platform, browserHost: sessionBrowser.available, bound: props.bound });
   return code ? t(`testing.refusal.${code}`) : null;
 });
+// «↻»: the same target again; an exploratory run explores again with the same hint.
 const { run: rerun, busy: rerunning } = useAsyncAction(async () => {
-  const target = props.run.target;
-  const run = await testing.startRun(
-    props.run.projectId,
-    props.run.scenarioId,
-    target.kind === 'branch' ? { kind: 'branch', branch: target.branch } : { kind: 'session', sessionId: target.sessionId },
-  );
+  const from = props.run.target;
+  const target = from.kind === 'branch' ? ({ kind: 'branch', branch: from.branch } as const) : ({ kind: 'session', sessionId: from.sessionId } as const);
+  const run = props.run.scenarioId
+    ? await testing.startRun(props.run.projectId, props.run.scenarioId, target)
+    : await testing.startExploration(props.run.projectId, target, props.run.exploration?.hint ?? '');
   emit('openRun', run);
 });
 
@@ -397,6 +435,7 @@ const prefill = computed(() =>
     scenario: props.run.scenarioTitle,
     target: testRunTargetLabel(props.run.target),
     startedAt: props.run.startedAt,
+    ...(exploring.value ? { exploration: true } : {}),
   }),
 );
 
@@ -566,6 +605,34 @@ async function record(target: FindingTarget): Promise<void> {
   white-space: pre-wrap;
 }
 
+.trv__flow {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border: 1px solid var(--k-line);
+  border-radius: var(--k-r);
+}
+
+.trv__flow-meta {
+  font-size: var(--k-fs-xs);
+  color: var(--k-muted);
+}
+
+.trv__link {
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+
+  &:hover {
+    text-decoration: underline;
+  }
+}
+
 .trv__error {
   margin: 0;
   font-size: var(--k-fs-xs);
@@ -691,6 +758,12 @@ async function record(target: FindingTarget): Promise<void> {
 .trv__log-none {
   padding: 16px;
   font-size: var(--k-fs-xs);
+}
+
+.trv__side-note {
+  padding: 6px 8px;
+  font-size: var(--k-fs-xs);
+  line-height: 1.5;
 }
 
 .trv__problems {

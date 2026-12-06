@@ -1,7 +1,8 @@
 <template>
   <!-- EDIT / NEW — the title, the flow in words, «✦ Розбити на кроки», the warnings about the
        steps, «✦ Уточнити кроки за запуском» with its proposal, the steps with references, «Після
-       запуску». Nothing reaches the cloud before «Зберегти». -->
+       запуску». A new scenario saved from an exploratory run opens filled with the flow its agent
+       built. Nothing reaches the cloud before «Зберегти». -->
   <section class="tse-ed">
     <div class="tse-ed__bar">
       <span class="tse-ed__name">{{ scenario ? scenario.title : t('testing.editor.newTitle') }}</span>
@@ -12,6 +13,7 @@
     </div>
 
     <div class="tse-ed__body">
+      <p v-if="explored" class="tse-ed__from mono">✦ {{ t('testing.editor.fromExploration', { when: when(explored.startedAt) }) }}</p>
       <KField v-model="title" :label="t('testing.editor.title')" :placeholder="t('testing.editor.titlePlaceholder')" />
       <div>
         <KField
@@ -121,11 +123,14 @@
 // and what the cloud refuses is shown under the form. Above the steps: the draft's warnings (a
 // role no test account has, a control the model could not find), a scenario a run would walk
 // twice, and the rewrite a finished run suggests (docs/specs/2026-12-04-ground-step-drafts.md),
-// which changes the form only once applied.
+// which changes the form only once applied. «Зберегти як сценарій» of an exploratory run
+// (docs/specs/2026-12-06-exploratory-testing.md) opens it as a new scenario already filled with
+// that run's flow: the operator edits and saves as usual, and the scenario remembers the run.
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import {
   applyStepChanges,
+  explorationScenarioInput,
   isTestRunActive,
   refineRunFor,
   repeatedScenarios,
@@ -151,6 +156,8 @@ const props = defineProps<{
   projectId: string;
   /** The scenario being edited; absent for a new one. */
   scenario?: TestScenario | undefined;
+  /** The exploratory run a new scenario is saved from: its flow fills the form. */
+  explored?: TestRun | undefined;
   /** The project's scenarios: reference titles, the picker, the cycle check. */
   scenarios: readonly TestScenario[];
   /** The project's runs, newest first: the one «Уточнити кроки за запуском» learns from. */
@@ -164,10 +171,13 @@ const emit = defineEmits<{ saved: [scenario: TestScenario]; cancel: []; dirty: [
 const { t } = useI18n();
 const testing = useTesting();
 
-const title = ref(props.scenario?.title ?? '');
-const description = ref(props.scenario?.description ?? '');
-const steps = ref<TestStep[]>(props.scenario ? [...props.scenario.steps] : []);
-const cleanup = ref<TestStep[]>(props.scenario ? [...props.scenario.cleanup] : []);
+// What the form opens with: the scenario being edited, the flow of the exploratory run a new one
+// is saved from, or nothing.
+const flow = !props.scenario && props.explored ? explorationScenarioInput(props.explored, () => crypto.randomUUID()) : undefined;
+const title = ref(props.scenario?.title ?? flow?.title ?? '');
+const description = ref(props.scenario?.description ?? flow?.description ?? '');
+const steps = ref<TestStep[]>(props.scenario ? [...props.scenario.steps] : (flow?.steps ?? []));
+const cleanup = ref<TestStep[]>(props.scenario ? [...props.scenario.cleanup] : (flow?.cleanup ?? []));
 const error = ref<string | null>(null);
 const errorStepId = ref<string | undefined>(undefined);
 // What the last draft or refinement warned about; hidden by the operator or replaced by the next.
@@ -295,7 +305,7 @@ const { run: save, busy: saving } = useAsyncAction(
     }
     const saved = props.scenario
       ? await testing.updateScenario(props.scenario.id, input.value)
-      : await testing.createScenario(props.projectId, input.value);
+      : await testing.createScenario(props.projectId, input.value, props.explored?.id);
     emit('saved', saved);
   },
   { onError: (e) => (error.value = errorText(e)) },
@@ -359,6 +369,13 @@ const { run: save, busy: saving } = useAsyncAction(
 .tse-ed__hint {
   margin: 0;
   font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--k-muted);
+}
+
+.tse-ed__from {
+  margin: 0;
+  font-size: var(--k-fs-xs);
   line-height: 1.5;
   color: var(--k-muted);
 }

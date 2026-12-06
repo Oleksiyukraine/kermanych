@@ -523,19 +523,29 @@ selects it, so apply it before shipping a client that knows it
 **«Анкета рішень»: an agent's questions in one form.** An agent of a «Керманич» session asks you
 to decide through its `ask_decisions` tool: 1–6 independent questions at once, each with a
 header, 2–4 options with a description, and its recommendation. The form opens at the end of
-«Лог», where the «Потрібне рішення» block appears, with every recommendation already selected
-and marked «рекомендовано», so «Надіслати» on an untouched form accepts them all. Under each
-question «Свій варіант / коментар» adds a comment to the chosen option; the last option, «Свій
-варіант», answers with that text alone. <kbd>⌘Enter</kbd> sends. The session waits as «потребує
-уваги» on «Агенти», on «Пульт» and in the voice conversation meanwhile. A message you write
-instead — in the composer, from the phone or by voice — closes the form and reaches the agent in
-its place, so you can ask what a question means; there is no «Скасувати», ■ stops the agent as
-usual. A stopped child (app quit, crash, `/minion`) takes its pending form with it and the agent
-asks again. «Посіпака», a scheduled run in flight, discussion branches and native sessions do not
-get the tool (native sessions ask through their harness's own form in the terminal). The default
-`deep-analysis` skill, the «Глибокий аналіз» prompt and the `/ask` helper tell agents to put
-independent questions into one form and to go back to one question at a time when you ask for
-it. Spec: `docs/specs/2026-12-02-decision-questionnaire.md`.
+«Лог», where the «Потрібне рішення» block appears, and «Лог» shows it from its first line. It is
+a list of the decisions — a row per question: its header and the chosen option, which is the
+agent's recommendation («рек.») until you change it — and one open question: its text (Markdown,
+like the agent's messages), the options with «рекомендовано» on the agent's pick, «Свій варіант»
+and «+ коментар». The question stands beside the list when the form is at least 840 px wide and
+under it otherwise; a form of one question has no list. «Надіслати» sends the form as it stands,
+so on an untouched form it accepts every recommendation, and «Далі» opens the next question;
+both stay at the bottom of «Лог» while the form is in view. Once the focus is in the form (click
+an option, or «Відповісти» in the status line) <kbd>1</kbd>–<kbd>4</kbd> pick an option, the next
+digit picks «Свій варіант», <kbd>Enter</kbd> opens the next question and <kbd>⌘Enter</kbd> sends.
+«+ коментар» adds a comment to the chosen option; «Свій варіант» answers with your text alone.
+The session waits as «потребує уваги» on «Агенти», on «Пульт» and in the voice conversation
+meanwhile. A message you write instead — in the composer, from the phone or by voice — closes
+the form and reaches the agent in its place, so you can ask what a question means; there is no
+«Скасувати», ■ stops the agent as usual. A stopped child (app quit, crash, `/minion`) takes its
+pending form with it and the agent asks again. «Посіпака», a scheduled run in flight, discussion
+branches and native sessions do not get the tool (native sessions ask through their harness's
+own form in the terminal). The default `deep-analysis` skill, the «Глибокий аналіз» prompt and
+the `/ask` helper tell agents to put independent questions into one form and to go back to one
+question at a time when you ask for it; the tool's own description tells them how the form shows
+what they write (no numbers in the labels: the form numbers the options; Markdown in the
+question and the descriptions). Specs: `docs/specs/2026-12-02-decision-questionnaire.md`,
+`docs/specs/2026-12-05-decision-form-layout.md` (the form's layout).
 
 **Switching «Анкета рішень» off.** «Налаштування → ШІ-провайдер → «Анкета рішень»» (on by default,
 this machine only) brings back the way agents asked before the form: with it off, no session gets
@@ -2751,7 +2761,8 @@ and has an agent walk one in the live app (spec: `docs/specs/2026-12-02-testing-
   the editor. «Після запуску» holds clean-up steps that run always, also after a failure.
 - **Shared with the team.** Scenarios, runs, verdicts and screenshots are in the cloud (tables
   `test_scenarios`, `test_scenario_refs`, `test_runs`, `test_run_filings`, private bucket
-  `test-run-images`, migration `20261202090000_testing_scenarios.sql`). Every member of the project
+  `test-run-images`, migrations `20261202090000_testing_scenarios.sql` and
+  `20261206090000_testing_explorations.sql`). Every member of the project
   reads, writes and deletes scenarios; a run's verdicts are written only by the machine of the member
   who started it; a run is deleted by its author or the workspace owner. Test accounts and passwords
   stay on each machine («⚙ Налаштування тестування», the same settings «Тестувальник» uses): a step
@@ -2795,11 +2806,36 @@ and has an agent walk one in the live app (spec: `docs/specs/2026-12-02-testing-
   failed because the app is broken stays. The editor lists each change («Було / Стане» and why);
   «Застосувати» changes the form and «Зберегти» saves it. A referenced scenario («Логін») learns from
   the newest run that walked it inside another scenario.
+- **Exploring instead of writing a scenario.** «✦ Дослідити застосунок», under «+ Нове тестування»,
+  starts a run with no scenario (spec: `docs/specs/2026-12-06-exploratory-testing.md`). The form asks
+  for the same target (branch or session) and, optionally, «На що звернути увагу». The agent
+  («Дослідницьке тестування», instruction in «ШІ-команда → Агенти») behaves like a person who sees
+  the product for the first time: it follows the menus and buttons it sees, with no direct addresses
+  and without reading the code to find its way, looks around, picks one user flow and walks it. It
+  is told the project's saved scenarios and the flows earlier explorations built, and picks one they
+  do not cover; your hint decides otherwise. Each step it performs is recorded at once with
+  `record_flow_step` (the action, what the app showed, ✓ / ✗ / ⏸, a screenshot for a failure), so the
+  «Кроки» column fills in live; `describe_flow` names the flow, and `report_test_problem` records
+  what a newcomer would stumble over (an unclear label, a dead end, a control that is hard to find).
+  One exploration builds one flow of at most 40 steps. It marks what it creates with
+  `[kermanych-test]`, deletes or changes only what this run created, sends nothing to real people,
+  leaves the account it signed in with alone, and records the steps that clean up after it apart:
+  they become «Після запуску». The run queues, prepares and shows like a scenario run and takes no
+  agent slot; the model is the testing settings' one, and the effort, when none is chosen there, is
+  «Середній» rather than «Низький». Finished explorations of the whole team are listed in the rail
+  under «Дослідження». «Зберегти як сценарій» opens the editor of a new scenario filled with the
+  flow's title, description, steps and «Після запуску»; nothing is saved until you press «Зберегти».
+  The saved scenario links back to its exploration (`test_scenarios.source_run_id`), and the
+  exploration shows «Відкрити сценарій» instead. Failed steps and problems are filed as tasks like
+  any run's. «↻ Дослідити ще раз» explores again with the same target and hint; a stopped
+  exploration keeps the steps recorded so far, and one that ends without a single step ends as an
+  error.
 - **Limits.** As «Тестувальник»: a project with a browser runs in the desktop app only, a Mobile one
   in either build, a back-end project not at all — scenarios and history stay viewable and editable
   there. A run interrupted by quitting Kermanych ends as an error.
 - **Routes.** `POST /api/testing/runs` (`{ projectId, scenarioId, target: { kind: "branch", branch }
-  | { kind: "session", sessionId } }`), `POST /api/testing/runs/:id/stop`,
+  | { kind: "session", sessionId } }`; an exploratory run sends `exploration: { hint }` instead of
+  `scenarioId`), `POST /api/testing/runs/:id/stop`,
   `POST /api/testing/draft-steps` (`{ projectId, text }` → `{ steps, warnings }`),
   `POST /api/testing/refine-steps` (`{ projectId, runId, scenarioId, title, description, steps,
   cleanup }` → `{ changes, warnings }`), `GET /api/testing/projects/:id/copies`,
@@ -2821,7 +2857,8 @@ what Kermanych appends that no override changes, and how it ends.
 - **Project scope:** the same list, and the page is read-only. It shows what this project's
   launch gets — the project's own row, else the workspace's, else the default (the source is
   named) — and links to the workspace scope. «Посіпака»'s page also has its machine block
-  (activation, cap, pause); «Тестувальник»'s and «Тестування за сценарієм»'s pages link to
+  (activation, cap, pause); the pages of «Тестувальник», «Тестування за сценарієм» and
+  «Дослідницьке тестування» link to
   «Тестування» → «⚙ Налаштування тестування», where the project's test accounts, sign-in page,
   notes and model are; «Маркетолог»'s page lists the project's analytics MCP servers
   (PostHog, Google Analytics) with «Перевірити», or links to «MCP-сервери» when there are none.

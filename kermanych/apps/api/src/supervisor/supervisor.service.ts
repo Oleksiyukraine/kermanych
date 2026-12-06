@@ -177,6 +177,11 @@ import {
   type RepoPull,
   SCENARIO_TESTER_AGENT_ID,
   scenarioTesterContract,
+  EXPLORATORY_TESTER_AGENT_ID,
+  EXPLORATION_DEFAULT_EFFORT,
+  explorationFocusBlock,
+  explorationFlowsBlock,
+  exploratoryTesterContract,
   testDataMark,
   testRunStepsBlock,
   testRunTargetLine,
@@ -2725,11 +2730,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     this.drainSlots();
   }
 
-  // «Тестування» (docs/specs/2026-12-02-testing-scenarios.md, decisions 1, 9, 13): a FRESH `review`
-  // child stamped `tester` — the QA tester's temporary browser, credential tools, the parent's
-  // preview, the Mobile clean start — and `testRun`, which swaps the QA tools for the run's and
-  // takes it off the agent slots: it starts at once. The parent is the tested session or a
-  // testing copy, `cwd` its worktree; TestingService has resolved both and owns the run's life.
+  // «Тестування» (docs/specs/2026-12-02-testing-scenarios.md, decisions 1, 9, 13): the agent that
+  // walks a saved scenario. The parent is the tested session or a testing copy, `cwd` its worktree;
+  // TestingService has resolved both and owns the run's life.
   async runTestScenario(input: {
     projectId: string;
     parentId: string;
@@ -2758,24 +2761,72 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       ) +
       `\n\n${scenarioTesterContract(g.platform, testDataMark(new Date()))}` +
       block;
-    // The QA tester's model and effort (decision 13), with the same fallbacks as runTester.
-    const model = (await this.models.validModel(settings.model || TESTER_DEFAULT_MODEL)) ?? (await this.models.validModel(g.defaultModel));
+    return this.launchTestRun(g, input, { name: `тест: ${input.scenario.title}`, task: input.scenario.title, prompt, model: settings.model, effort: settings.effort || TESTER_DEFAULT_EFFORT });
+  }
+
+  // «Дослідницьке тестування» (docs/specs/2026-12-06-exploratory-testing.md): the agent of a run
+  // that walks no scenario — it explores the app as a new user and records the flow it builds.
+  // `scenarios` and `explored` are what the project's scenarios and earlier explorations already
+  // cover, so it builds something new. The effort the tester settings leave unset is a notch above
+  // a scenario run's: here the agent decides where to go (decision 10).
+  async runTestExploration(input: {
+    projectId: string;
+    parentId: string;
+    cwd: string;
+    runId: string;
+    target: TestRunTarget;
+    hint: string;
+    scenarios: readonly Pick<TestScenario, "title" | "description" | "steps">[];
+    explored: readonly string[];
+  }): Promise<Session> {
+    const g = this.boundProject(input.projectId);
+    const settings = this.registry.getTesterSettings(input.projectId);
+    const { template, block } = await this.agentPrompt(input.projectId, EXPLORATORY_TESTER_AGENT_ID, input.cwd);
+    const prompt =
+      renderInstruction(
+        agentById(EXPLORATORY_TESTER_AGENT_ID)!,
+        {
+          loginPath: testerLoginPathLine(settings.loginPath, g.platform),
+          target: testRunTargetLine(input.target),
+          focus: explorationFocusBlock(input.hint),
+          accounts: testerAccountsBlock(settings.accounts),
+          notes: testerNotesBlock(settings.notes),
+          flows: explorationFlowsBlock(input.scenarios, input.explored),
+        },
+        template,
+      ) +
+      `\n\n${exploratoryTesterContract(g.platform, testDataMark(new Date()))}` +
+      block;
+    return this.launchTestRun(g, input, { name: `дослідження: ${input.target.branch}`, task: "Дослідницьке тестування", prompt, model: settings.model, effort: settings.effort || EXPLORATION_DEFAULT_EFFORT });
+  }
+
+  // The agent of a «Тестування» run, of a scenario or exploratory: a FRESH `review` child stamped
+  // `tester` — the QA tester's temporary browser, credential tools, the parent's preview, the
+  // Mobile clean start — and `testRun`, which swaps the QA tools for the run's and takes it off the
+  // agent slots: it starts at once. `as.model` is the tester settings' choice (decision 13), with
+  // the same fallbacks as runTester.
+  private async launchTestRun(
+    g: Project,
+    at: { parentId: string; cwd: string; runId: string },
+    as: { name: string; task: string; prompt: string; model: string; effort: ThinkingLevel },
+  ): Promise<Session> {
+    const model = (await this.models.validModel(as.model || TESTER_DEFAULT_MODEL)) ?? (await this.models.validModel(g.defaultModel));
     const child = this.registry.createSession({
-      projectId: input.projectId,
-      name: `тест: ${input.scenario.title}`,
-      task: input.scenario.title,
+      projectId: g.id,
+      name: as.name,
+      task: as.task,
       worktreePath: "",
       branch: "",
       worktree: false,
       kind: "review",
-      parentSessionId: input.parentId,
+      parentSessionId: at.parentId,
       runtime: "omp",
       tester: true,
-      testRun: input.runId,
+      testRun: at.runId,
       model,
-      effort: settings.effort || TESTER_DEFAULT_EFFORT,
+      effort: as.effort,
     });
-    await this.startTester(child, input.cwd, prompt);
+    await this.startTester(child, at.cwd, as.prompt);
     this.pushUpdate(child.id);
     return this.merge(child);
   }
@@ -6448,10 +6499,13 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
         // The fork is a new omp session: the row names its file at once, not on the next poll.
         if (fork) await this.refreshState(id);
       }
-      // Re-assert the chosen effort AFTER switch_session: the reloaded session file carries its
-      // own thinking level, so setting it at spawn (`--thinking`) would be overwritten here.
-      // Best-effort — an agent that woke at the wrong effort is a nuisance, a resume that failed
-      // because of it would cost the operator the whole session.
+      // Re-assert the chosen model and effort AFTER switch_session: the reloaded session file
+      // carries its own model and thinking level, so a pick made while the session was dormant
+      // (only the row was written) would be undone here — the agent would run the old model
+      // under the new label. Setting them at spawn (`--model`/`--thinking`) would be overwritten
+      // the same way. Best-effort — an agent that woke on the wrong model or effort is a
+      // nuisance, a resume that failed because of it would cost the operator the whole session.
+      if (s.model) await this.restoreModel(id, rpc, s.model);
       if (s.effort)
         await rpc
           .setThinkingLevel(s.effort)
@@ -6484,5 +6538,20 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     this.events.next({ type: "transcript_reset", sessionId: id, entries: live.transcript });
     this.pushUpdate(id);
     return live;
+  }
+
+  // The row's model onto a freshly woken child. The row keeps the id alone, so the provider
+  // `set_model` is addressed by comes from the catalogue; a row id it does not list (an
+  // operator alias from launch) keeps whatever the session file restored. A child already on
+  // the model is left alone, so a plain wake does not append a model change to its file.
+  private async restoreModel(id: string, rpc: AgentRuntime, model: string): Promise<void> {
+    try {
+      if ((await rpc.getState()).model?.id === model) return;
+      const provider = await this.models.provider(model);
+      if (!provider) throw new Error("its provider is not in the model catalogue");
+      await rpc.setModel(provider, model);
+    } catch (e) {
+      console.warn(`[supervisor] could not restore model ${model} on ${id}: ${(e as Error).message}`);
+    }
   }
 }

@@ -38,6 +38,7 @@ test('only instruction-bearing agents can be assigned to', () => {
     'synergy-implement',
     'tester',
     'scenario-tester',
+    'exploratory-tester',
   ]);
 });
 

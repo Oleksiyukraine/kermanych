@@ -23,6 +23,7 @@
 import {
   AGENTS,
   DEFAULT_SKILLS,
+  EXPLORATORY_TESTER_AGENT_ID,
   MARKETER_AGENT_ID,
   MINION_AGENT_ID,
   SCENARIO_TESTER_AGENT_ID,
@@ -88,7 +89,7 @@ export const AI_TEAM_AGENT_GROUPS: readonly { key: AiTeamAgentGroup; agents: rea
   { key: 'work', agents: [MINION_AGENT_ID, MARKETER_AGENT_ID, 'promote'] },
   // «Синергія» (docs/specs/2026-11-06-synergy.md): the prototyping role and its handoff.
   { key: 'synergy', agents: [SYNERGY_AGENT_ID, SYNERGY_IMPLEMENT_AGENT_ID] },
-  { key: 'ship', agents: ['review', TESTER_AGENT_ID, SCENARIO_TESTER_AGENT_ID, 'pull-request', 'commit', 'resolve-conflict'] },
+  { key: 'ship', agents: ['review', TESTER_AGENT_ID, SCENARIO_TESTER_AGENT_ID, EXPLORATORY_TESTER_AGENT_ID, 'pull-request', 'commit', 'resolve-conflict'] },
   { key: 'auto', agents: ['finish', 'summary'] },
 ];
 
@@ -101,6 +102,7 @@ export const AGENT_ICONS: Readonly<Record<string, KIconName>> = {
   review: 'agentReview',
   [TESTER_AGENT_ID]: 'agentTester',
   [SCENARIO_TESTER_AGENT_ID]: 'agentScenarioTester',
+  [EXPLORATORY_TESTER_AGENT_ID]: 'agentExploratoryTester',
   'pull-request': 'agentPullRequest',
   commit: 'agentCommit',
   'resolve-conflict': 'agentResolveConflict',

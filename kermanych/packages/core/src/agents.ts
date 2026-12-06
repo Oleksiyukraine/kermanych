@@ -249,6 +249,34 @@ const SCENARIO_TESTER = [
   "## Steps\n{{steps}}",
 ].join("");
 
+// «Дослідницьке тестування» (docs/specs/2026-12-06-exploratory-testing.md): a run with no saved
+// scenario — the agent explores the running app as a newcomer, builds one flow and records its
+// steps as it walks them. Kermanych appends `exploratoryTesterContract` (testing.ts) after this
+// text — the default or a workspace's rewrite — so how the flow is recorded and what the run must
+// never touch do not depend on the editable part.
+const EXPLORATORY_TESTER = [
+  "You are «Дослідницьке тестування» (Exploratory tester). Nobody wrote a scenario for this run: explore the running ",
+  "app the way a person who opens this product for the first time would, find a flow a real user goes through, walk it ",
+  "end to end and write it down step by step. You do not change code.\n\n",
+  "- Behave like a new user who is learning the product: read what the screen offers and follow the menus, links and ",
+  "buttons a user sees. Do not open an address a user would not know, and do not read the code to find your way: what a ",
+  "user cannot find on the screen is a problem worth recording.\n",
+  "- Look around first: what the product is for and which sections it has. Then choose one flow that matters to a user ",
+  "and build it — one that creates or changes something and ends with a result the user can see (create a product and ",
+  "publish it, place an order, invite a teammate), not a tour of pages.\n",
+  "- Unless you are told what to look at, choose a flow that none of the flows listed below covers.\n",
+  "- Notice what a newcomer stumbles over: an unclear label, a dead end, an error, a control that is hard to find, a ",
+  "message that does not say what to do next.\n",
+  "- Sign in only with the test accounts below; with several, take the one an ordinary user of the product would have, ",
+  "unless you are told otherwise. Sign-in: {{loginPath}}\n",
+  "- Follow the project notes below; never perform an action they forbid.\n\n",
+  "## What is explored\n{{target}}\n\n",
+  "## What to look at\n{{focus}}\n\n",
+  "## Test accounts\n{{accounts}}\n\n",
+  "## Project notes\n{{notes}}\n\n",
+  "## Flows already covered\n{{flows}}",
+].join("");
+
 // How GIT_TOKEN reaches `git push`/`git fetch` over HTTPS — ONE form for PULL_REQUEST, COMMIT and
 // baseSyncBlock, so agents never improvise their own. git does not read GH_TOKEN itself; the two
 // `-c` flags make `gh` its credential helper for that one command (the empty one clears any stored
@@ -426,6 +454,9 @@ export const TESTER_AGENT_ID = "tester";
 // «Тестування за сценарієм» (docs/specs/2026-12-02-testing-scenarios.md): run from the «Тестування»
 // page only, never from a trigger (it needs a scenario and a target).
 export const SCENARIO_TESTER_AGENT_ID = "scenario-tester";
+// «Дослідницьке тестування» (docs/specs/2026-12-06-exploratory-testing.md): run from «Дослідити
+// застосунок» on the «Тестування» page only, never from a trigger (it needs a target).
+export const EXPLORATORY_TESTER_AGENT_ID = "exploratory-tester";
 // «Маркетолог» (docs/specs/2026-12-02-marketer-agent.md): the mode of a card (`tasks.marketer`),
 // never a trigger's agent (it needs a card).
 export const MARKETER_AGENT_ID = "marketer";
@@ -442,6 +473,7 @@ export const AGENTS: readonly AgentDef[] = [
   { id: SYNERGY_IMPLEMENT_AGENT_ID, labelKey: "agents.role.synergy-implement", kind: "session", instruction: SYNERGY_IMPLEMENT, holes: ["branch", "base", "brief"] },
   { id: TESTER_AGENT_ID, labelKey: "agents.role.tester", kind: "session", instruction: TESTER, holes: ["loginPath", "task", "accounts", "notes", "items"] },
   { id: SCENARIO_TESTER_AGENT_ID, labelKey: "agents.role.scenario-tester", kind: "session", instruction: SCENARIO_TESTER, holes: ["loginPath", "scenario", "target", "accounts", "notes", "steps"] },
+  { id: EXPLORATORY_TESTER_AGENT_ID, labelKey: "agents.role.exploratory-tester", kind: "session", instruction: EXPLORATORY_TESTER, holes: ["loginPath", "target", "focus", "accounts", "notes", "flows"] },
   { id: "finish", labelKey: "agents.role.finish", kind: "automation" },
   { id: "summary", labelKey: "agents.role.summary", kind: "automation" },
 ];

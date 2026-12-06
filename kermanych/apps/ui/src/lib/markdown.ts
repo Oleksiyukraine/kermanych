@@ -25,6 +25,32 @@ export function renderReleaseNotes(src: string): string {
   return notesMd.render(src);
 }
 
+// «Анкета рішень» (docs/specs/2026-12-05-decision-form-layout.md, decision 5): an agent's
+// `question` and option `description` read like its prose in the log, with three differences.
+// Only an explicit http(s) URL becomes a link: the log renderer's fuzzy match turns `deploy.sh`
+// into `http://deploy.sh`, and a relative link would need the log's file handling
+// (lib/log-links.ts) or it navigates the app. A link opens outside the app (`_blank`: the
+// default browser in Electron, a new tab on the web). Images are off: the form is a control,
+// not a page.
+const decisionMd = new MarkdownIt({ html: false, linkify: true, breaks: true, typographer: false }).disable('image');
+decisionMd.linkify.set({ fuzzyLink: false, fuzzyEmail: false });
+decisionMd.validateLink = (url) => /^https?:\/\//i.test(url);
+decisionMd.renderer.rules.link_open = (tokens, idx, options, _env, self) => {
+  tokens[idx]!.attrSet('target', '_blank');
+  tokens[idx]!.attrSet('rel', 'noopener noreferrer');
+  return self.renderToken(tokens, idx, options);
+};
+
+/** The `question` of an «Анкета рішень»: paragraphs, lists, code. */
+export function renderDecisionText(src: string): string {
+  return decisionMd.render(src);
+}
+
+/** An option's `description`: one inline run, no paragraph around it. */
+export function renderDecisionInline(src: string): string {
+  return decisionMd.renderInline(src);
+}
+
 // Resolve a relative link/image target against `dir` (the current file's folder, relative to
 // the doc-folder root). Returns a folder-relative POSIX path, or null when the target is
 // absolute, external, a bare anchor, or escapes above the folder root — those are left for
