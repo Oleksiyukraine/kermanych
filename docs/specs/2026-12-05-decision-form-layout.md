@@ -82,15 +82,15 @@ with the six-question form from the operator's screenshot put on a session of «
    - the list alone on arrival, nothing open: every reason is behind a click, and beside a wide
      list the question pane would open empty.
 3. **One markup, two arrangements by the form's own width** (a container query, as `KStatusLine`
-   and `KBrowserPane` do): from 860 px the list stands left (230–300 px) and the question right;
-   narrower, the list stands above the question; under 460 px a row puts the answer on a second
-   line. No script knows which arrangement is on.
+   and `KBrowserPane` do): from 840 px the list stands left (260 px) and the question right, which
+   leaves the question about 540 px; narrower, the list stands above the question; under 460 px a
+   row puts the answer on a second line. No script knows which arrangement is on.
    Prototype over the same 24 multi-question forms, the tallest question of each open: 673 / 792 /
    850 px at 643 px and 495 / 556 / 623 px at 1100 px.
 4. **What a row tells.** The number's circle is hollow for a question not opened yet, filled for
    an opened one, accent for the open one. The answer is muted with «рек.» while it is the
    agent's recommendation; a changed pick reads in the text colour with «змінено», an own answer
-   shows its text with «свій», a comment adds «коментар». So the operator's own edits stand out
+   shows its text with «свій», a comment adds «+ коментар». So the operator's own edits stand out
    of six rows of recommendations.
 5. **The open question reads like the agent's prose in the log.** Title 15 px semibold; the
    `question` rendered as Markdown; each option with its number in a key badge in place of the
@@ -126,7 +126,10 @@ with the six-question form from the operator's screenshot put on a session of «
    <kbd>Enter</kbd> goes on too and <kbd>Shift+Enter</kbd> breaks the line, as in the composer;
    <kbd>⌘Enter</kbd> / <kbd>Ctrl+Enter</kbd> sends, as before. Opening a question puts the focus
    on its chosen option.
-   The form does **not** take the focus when it appears.
+   The form does **not** take the focus when it appears. The way in is a click on the form or
+   «Відповісти» in the status line, which now opens the form's question and puts the focus on
+   its chosen option (before, it looked for the decision block's text field and did nothing for
+   a form).
    *Rejected:* focus on arrival — 7 of 44 forms were answered with a composer message, and the
    first keys of such a message would land in the form; moving on by itself after a pick — it
    leaves no moment for a comment.
@@ -136,12 +139,17 @@ with the six-question form from the operator's screenshot put on a session of «
    end on its own; opening a question brings that question's first line into view.
    *Rejected:* following the end as now — a form taller than the log opens on its last line.
 10. **«Пульт» gets the same structure,** stacked: the rows, one open question, the same single
-    line for «Свій варіант» and the comment, the action bar stuck to the bottom of its box.
+    line for «Свій варіант» and the comment, the action bar stuck to the bottom of its box. One
+    difference, found on the phone's screen: a form of several questions opens on the list alone
+    and «Далі» opens the first question. Six rows fill the box (`55dvh`), so a question opened
+    under them would count as read without having been on screen.
 11. **The tool's description says how the form shows the fields,** and nothing about how much to
     write: the form numbers the options itself, so labels carry no number of their own (a skill's
     «number the options» is for questions asked in plain text); the header names the decision and
     stands in the list beside the chosen label; `question` and `description` are shown as
-    Markdown with their line breaks.
+    Markdown with their line breaks, a long context as short paragraphs or a list.
+    A child that runs keeps the description it started with, so until it restarts its forms may
+    show the agent's own number beside the form's.
     *Rejected:* stripping a leading «1 ·» from labels in the form — it hides the two instructions
     disagreeing instead of settling them.
 12. **Where the form stands in the draft.** Which question is open and which were opened live
@@ -152,21 +160,73 @@ with the six-question form from the operator's screenshot put on a session of «
 
 ## Changes
 
-- **core** `decision-questionnaire.ts`: `decisionSummary(question, answer)` (how a row reads) and
-  `decisionInvalidIndex(questions, answers)` (the first question that cannot be sent), shared by
-  the desktop form and «Пульт». `decision-tool.ts`: the description and the `header` / `label` /
-  `question` field notes of decision 11.
+- **core** `decision-questionnaire.ts`: `decisionRow(question, answer)` (how a row of the list
+  reads: its state, text and marks) and `decisionInvalidIndex(questions, answers)` (the first
+  question that cannot be sent), shared by the desktop form and «Пульт». `decision-tool.ts`: the
+  description and the field notes of decision 11.
 - **ui**
-  - `KDecisionForm.vue`: the list, the open question, the action bar, the keyboard.
-  - `stores/decision-drafts.ts`: the open question and the opened ones per request.
-  - `lib/decision-form.ts`: what a key does in the form.
-  - `lib/markdown.ts`: the form's renderer (decision 5).
-  - `KPanel.vue`: decision 9.
-  - `i18n/{uk,en}`: the form's strings; the «Kit» gallery's sample becomes a long form.
-- **remote** `QuestionForm.vue`, `lib/i18n.ts`: decision 10.
+  - `KDecisionForm.vue`: the list, the open question, the action bar, the keys; emits `open`.
+  - `stores/decision-drafts.ts`: `place(req)` / `open(req, index)` — the open question and the
+    opened ones per request.
+  - `lib/decision-form.ts`: `decisionKey` — what a key does in the form.
+  - `lib/markdown.ts`: `renderDecisionText` / `renderDecisionInline` (decision 5); links open
+    in a new window (`target="_blank"`: the default browser in Electron).
+  - `KPanel.vue`: decision 9 (`scrollToEnd`, the follow paused while a form waits, `showQuestion`
+    on the form's `open`); `focusForm()` for «Відповісти»; the form is keyed by its request; the
+    log's bottom padding is named (`--k-panel-log-end`) so the form's sticky bar sits on the log's
+    edge. `AgentsPage.vue`: «Відповісти» calls `focusForm()` first.
+  - `i18n/{uk,en}`: the form's strings (`field` and `sendHint` are gone); the «Kit» gallery
+    shows a five-question form with Markdown and a long description, narrow and wide, and a form
+    of one question.
+- **remote** new `DecisionForm.vue` (decision 10), mounted by `QuestionForm.vue`; `lib/i18n.ts`.
 - **docs** `kermanych/README.md`: the «Анкета рішень» paragraph.
+
+## Verification
+
+- core `test/decision-questionnaire.spec.ts` (20 tests, two new: the first unsendable question;
+  a row's state, text and marks): passed.
+- ui `test/decision-form.spec.ts` (the place in the form and its forgetting; the keys: digits,
+  the digit after the last option, the field, a button, ⌘Enter, modifiers and IME),
+  `test/markdown-decision.spec.ts` (code, lists, an explicit link in a new window, `deploy.sh`
+  and `a@b.co` left as text, a relative / `file:` / `javascript:` / `mailto:` link left as text,
+  raw HTML and images never markup), with `i18n-completeness`, `i18n-plural`, `voice-store`:
+  5 files, 62 tests passed. remote `vitest run`: 38 passed (its dictionaries keep the same keys
+  and params). api `test/questionnaire.spec.ts`, `test/rpc-session.host-tools.spec.ts`: passed.
+- `vue-tsc --noEmit` in `apps/ui` and `apps/remote`: clean.
+- **Live preview, «Агенти»**, a seeded session given the six-question form of the operator's
+  screenshot through the store (the labels without the agents' own numbers, as decision 11 asks):
+  - 1280×800, log 643×439 px: the form is 803 px tall where it was 2916 px, and opens on its
+    first line with the whole list in view
+    (`docs/design/2026-12-05-decision-form-layout/screens/after-arrival@1280.png`); «Далі»
+    brings the next question's first line to the top of the log (`after-question@1280.png`), a
+    question that fits ends at the log's bottom; the bar stays on the log's bottom edge.
+  - 1728×1000, log 1091 px (the width of the operator's screenshot): the list beside the
+    question, the form 545 px tall (`after-wide@1728.png`); the replica of the old CSS gives
+    2252 px for this form at this width (the replica reads about 5% low: 2767 against the
+    measured 2916 px at 619 px).
+  - Leaving the session and coming back shows the form from its first line on the same question.
+    With the log scrolled up by hand a new form does not pull it down. After the form is gone
+    the log follows its end again. «Відповісти» brings the open question into view with the focus
+    on its chosen option.
+- **Live preview, «Kit»**: a row click, <kbd>Enter</kbd>, a digit, the digit after the last
+  option (the field takes the caret, the row reads «без тексту» and «Надіслати» is off until
+  text is typed), <kbd>Shift+Enter</kbd> in the field, <kbd>Enter</kbd> on the last question
+  (the focus moves to «Надіслати») and <kbd>⌘Enter</kbd> from the field sent the expected
+  `decisions`; the arrow keys walk the radios without leaving them, a pointer click on «Свій
+  варіант» puts the caret in its field; the form of one question has no list; the light theme.
+- **«Пульт»** in a throwaway page that mounted `QuestionForm` at 390×844 (Chromium): the list on
+  arrival, a question opened from «Далі» and from a row at the top of the box, the bar stuck to
+  the box's bottom, a form of one question (`remote-list@390.png`, `remote-question@390.png`).
+- **Decision 11, live:** omp 19.4.4 with `anthropic/claude-haiku-4-5` through `omp --mode rpc`,
+  the new `ask_decisions` registered with `set_host_tools`, and a prompt carrying the operator's
+  «Number the options (1, 2, 3)» sentence. One call: three and two options, no label numbered,
+  the first `question` written as a sentence and three short paragraphs with `code`.
+- Not verified: the form on a real phone (iOS Safari's sticky bar and keyboard), the voice
+  conversation (unchanged code), a whole turn of a real session in the preview (its sessions are
+  seeded rows without a child), and whether other models follow decision 11 as haiku did.
 
 ## Documentation impact
 
 `kermanych/README.md`, «Анкета рішень»: how the form looks and is answered (the list, one open
-question, the keys, «Далі»).
+question, the two arrangements, «Далі», the keys, «Відповісти», what the tool's description tells
+the agent).
