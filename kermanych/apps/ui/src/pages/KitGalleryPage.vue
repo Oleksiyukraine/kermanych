@@ -422,6 +422,16 @@
       </div>
       <div class="kit__caption mono">{{ t('kit.gallery.cap.sessionRemove') }}</div>
 
+      <!-- SEVERAL REPOSITORIES — a task that works in more than one names them under its branch
+           (docs/specs/2026-12-05-multi-repo-tasks.md, decision 4). -->
+      <div class="kit__cards">
+        <KSessionCard
+          branch="feature/order-status" repos="shop-api · shop-web" :time="t('kit.gallery.sessionCard.s1Time')" status="tool"
+          :status-line="t('kit.gallery.sessionCard.s1Status')" model="opus-5"
+        />
+      </div>
+      <div class="kit__caption mono">{{ t('kit.gallery.cap.sessionRepos') }}</div>
+
       <!-- FINDINGS — the agent reported problems outside its task; ⚑ counts the open ones,
            waiting for the operator to file or dismiss them. -->
       <div class="kit__cards">

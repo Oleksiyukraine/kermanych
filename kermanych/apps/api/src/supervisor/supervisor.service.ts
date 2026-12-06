@@ -1669,7 +1669,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
           prefix,
           worktree,
           undefined,
-          task.branch ?? project.defaultBranch,
+          // The card's `branch` is the base of ONE repository: each repository of a multi-repo
+          // card forks from its own default branch (decision 3).
+          linked.length ? project.defaultBranch : (task.branch ?? project.defaultBranch),
           linked.map((l) => l.project),
         );
     const runtime = native ?? "omp";

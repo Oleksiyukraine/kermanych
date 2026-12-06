@@ -133,7 +133,6 @@ export {
   createProject,
   patchProject,
   deleteProject,
-  setProjectLinks,
 } from "./projects";
 
 export type {

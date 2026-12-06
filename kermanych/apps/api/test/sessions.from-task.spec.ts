@@ -158,7 +158,6 @@ function bind(registry: RegistryService, localRepoPath = "/tmp/proj"): void {
     docFolders: [],
     docsRequired: false,
     docsPolicy: DEFAULT_DOCS_POLICY,
-    linkedProjectIds: [],
     defaultBranch: "main",
     workspaceId: "00000000-0000-4000-8000-000000000ws1",
     createdAt: NOW,
@@ -640,7 +639,6 @@ describe("multi-repo cards", () => {
       docsRequired: false,
       docsPolicy: DEFAULT_DOCS_POLICY,
       defaultBranch: "dev",
-      linkedProjectIds: [],
       workspaceId: opts.workspaceId ?? "00000000-0000-4000-8000-000000000ws1",
       createdAt: NOW,
     });
@@ -673,6 +671,21 @@ describe("multi-repo cards", () => {
     expect(opening).toContain(`Your working directory \`${folder}\` is the session folder`);
     expect(opening).toContain("**kermanych** (web front end): `proj/` — pull requests target `main`");
     expect(opening).toContain("**Platinum BE** (back end): `be/` — pull requests target `dev`");
+  });
+
+  // «Базова гілка» is one repository's: a card that still carries one (filed before it named a
+  // second repository) forks every repository from that repository's own default branch.
+  it("forks each repository from its own default branch, whatever base the card carries", async () => {
+    const { sup, registry, worktree } = make();
+    bind(registry);
+    bindBe(registry);
+    task({ assigneeId: USER, branch: "release/1", linkedProjectIds: [BE] });
+
+    await sup.createSessionFromTask("task-1", USER);
+
+    const bases = (worktree.addWorktree.mock.calls as [string, string, string, string][]).map((c) => c[3]);
+    expect(bases).toEqual(["main", "dev"]);
+    expect(registry.listSessions()[0]!.baseBranch).toBe("main");
   });
 
   it("keeps the session folder under Kermanych's home, by workspace, when the repositories sit in different folders", async () => {

@@ -1936,12 +1936,12 @@ the agent starts, and clean it up before it is removed (spec:
   The launch answers at once; the session stays «в черзі» while setup runs. Setup takes no
   agent slot: the session keeps its place in the slot queue and starts once both the setup has
   ended and a slot is free.
-- **Cross-repo sessions** prepare every worktree in one run, one after another: the main
-  repository's `setup`, then each linked repository's, each from its own worktree's file, in that
+- **Multi-repo sessions** prepare every worktree in one run, one after another, in the order of
+  the card's repositories: each repository's `setup` from its own worktree's file, in that
   worktree, with its own checkout as `KERMANYCH_ROOT_PATH` and its own `.env` and
   `timeoutMinutes`. A repository without `setup` is skipped. The run stops at the first failure;
   the log heads each part `── <project> ──`, and the stage's tooltip, the notice and the agent's
-  paragraph name the repository that failed. «Налаштувати» is about the main repository.
+  paragraph name the repository that failed. «Налаштувати» is about the card's first repository.
 - **What you see.** The status line gets a «Підготовка» stage between «Задача» and «Агент»
   (only for sessions that ran a setup): spinner with the time, ✓ with the duration, or ✗ with
   `код N` / `тайм-аут`. A click opens its panel: the command, the duration, the exit code and the
@@ -2156,7 +2156,8 @@ keeps it, and it comes back when the same target opens again. Sending or saving 
 Spec: `docs/specs/2026-11-14-persist-input-drafts.md`.
 
 - **What keeps a draft:** each agent's or research's composer (per session), «Нова задача» on
-  «Агенти» and on «Дошка» (one draft per project, shared by both forms), the form of a card
+  «Агенти» and on «Дошка» (one draft per project, shared by both forms; per workspace when the
+  launcher opens under a workspace scope with no repository picked), the form of a card
   being edited (per card), the ЦУК and Менеджмент assistants (Менеджмент per workspace), the
   Jira / Linear / Plane issue editors, comments and work-log notes (per issue), the «Задача з
   документа», «Синергія» handoff and finding forms, and «Надіслати відгук».
@@ -2391,49 +2392,64 @@ phases, interactive prompts and the provider-plan spend under the account name (
 THAT a task waits for input, and only the person running it can answer, on their own
 machine.
 
-### Cross-repo cards («Пов'язані репозиторії»)
+### Tasks in several repositories («Репозиторії»)
 
 A feature that touches both a front end and a back end is one card, one session and one branch,
-even when the two live in separate repositories (separate projects).
+even when the two live in separate repositories (separate projects of one workspace).
 
-- **Link the projects.** Settings → project → «Git Налаштування» → «Пов'язані проєкти» lists
-  the other projects of the same workspace; tick the ones this project works with and save. The
-  link is stored in the cloud (`projects.linked_project_ids`) and is symmetric: linking FE to BE
-  also links BE to FE, for every member of the workspace.
-- **Pick them on the card.** The launcher shows «Пов'язані репозиторії» for a project that has
-  links; ticked ones are stored on the card (`tasks.linked_project_ids`), so a teammate's ▶ and
-  «Посіпака» launch the same set. A linked project not bound on this machine cannot be ticked.
-  A cross-repo card always runs in a worktree and only in «Керманич» (native harnesses are
-  refused). The launch refuses a project that is no longer linked or not bound here before it
-  touches git.
-- **Run.** The launch makes a worktree on the same branch in each linked repository, forked
-  from that repository's own base (its project's default branch, else the branch its checkout is
-  on), copies that project's `carryFiles` into it, and starts omp with `--add-dir <worktree>` for
-  each. The opening prompt and the agent's system prompt name every repository: its path, whether
-  it is the working directory or a linked one, its role from the project's platform (web front
-  end, back end, mobile app) and the base its PR targets. Discussions, reviews and tester runs of
-  the session get the same directories.
+- **Pick the repositories on the card.** The launcher and the board's card editor have a
+  «Репозиторії» field: the projects of the workspace, any number of them. One is an ordinary
+  task; several make one agent work in all of them, and none of them is the main one. The
+  projects need no set-up to be picked together: being in one workspace is enough. Under a
+  project scope «Нова задача» opens with that project picked, under a workspace scope with
+  nothing picked. The set is stored on the card (`tasks.project_id`, the first pick, which the
+  row is filed under, and `tasks.linked_project_ids`), so a teammate's ▶ and «Посіпака» launch
+  the same set, and it can be changed while the card is in the backlog. A project not bound on
+  this machine can be picked, so the card can be filed for a teammate to run; «Запустити» is
+  refused until every picked repository is bound here. A multi-repo card always runs in
+  worktrees, forks each repository from its own default branch, and only in «Керманич» (native
+  harnesses are refused). The launch refuses a project of another workspace or one not bound
+  here before it touches git.
+- **Where it shows.** The card and its session are listed under each of their repositories: the
+  board's project filter, «Задачі», the «Агенти» list and the marks beside a project in the
+  sidebar. The card names its repositories («FE · BE»).
+- **The session folder.** The launch makes a worktree on the same branch in every repository
+  and puts them side by side in one folder, the session folder, each under its repository's own
+  folder name. Repositories that sit in one parent folder get `<parent>/.worktrees/<branch>/`
+  (`shop/shop-api` and `shop/shop-web` give `shop/.worktrees/<branch>/{shop-api,shop-web}`);
+  others get `~/.kermanych/multi-repo/<workspace id>/.worktrees/<branch>/`. The agent starts in
+  that folder, so a relative path, a search and `git -C <repository>` reach every repository the
+  same way, and an `AGENTS.md` kept in the parent folder still applies. Each worktree gets its
+  project's `carryFiles`, and omp gets `--add-dir <worktree>` for each, which loads that
+  repository's own `AGENTS.md`. The opening prompt and the agent's system prompt list the
+  repositories: the folder, the role from the project's platform (web front end, back end,
+  mobile app) and the base its PR targets. Discussions, reviews and tester runs of the session
+  start in the same folder with the same directories.
+- **«Файли».** A multi-repo session's file tree is its session folder: one folder per
+  repository.
 - **«Зміни» and finishing.** «Зміни» and the finish sheet show one section per repository: branch,
   base, commits, uncommitted work, conflicts and files; a file's diff opens from its own worktree.
   A conflict in any repository holds the session at `conflict`, and «Вирішити автоматично» names
-  the files of all of them. «Завершити» commits loose work and removes every worktree, keeping
-  the branch in each; reopening brings them all back; deleting the session removes them and their
-  branches.
+  the files of all of them. «Завершити» commits loose work and removes every worktree and the
+  session folder, keeping the branch in each repository; reopening brings them all back; deleting
+  the session removes them and their branches.
 - **Pull requests.** «Створити ПР» asks the agent for one PR per repository that has changes,
   each base-synced and pushed with that repository's own `GIT_TOKEN`, then a
   `## Related pull requests` section in each PR linking the others. The PR URLs the agent prints
   are matched to repositories by `origin`. After the turn, every repository's pushed branch is
   checked against its base. «Петля після ПР» watches every PR of the session separately: the
-  status line lists each linked repository's PR with its CI, review and its own «Продовжити
-  петлю» / «Передати агенту»; a round for a linked PR tells the agent which worktree to work in.
+  status line lists each other repository's PR with its CI, review and its own «Продовжити
+  петлю» / «Передати агенту»; a round for one of them tells the agent which repository to work
+  in.
 - **Done only when all are merged.** The merged-PR check asks GitHub about every repository
   that needs a PR (one whose URL was captured, or whose branch carries work past its base).
   «Сесія» lists each PR with its state, so a partly merged card shows which are still open;
   «PR змерджено» / «Закрити задачу» appears only once all of them are merged, and only then does
   the card move to «Завершені».
 
-The documentation gate, «Файли» and the live preview work with the card's own repository.
-(Spec: `docs/specs/2026-12-02-cross-repo-cards.md`.)
+The documentation gate and the live preview work with the card's first repository.
+(Spec: `docs/specs/2026-12-05-multi-repo-tasks.md`, which replaces
+`docs/specs/2026-12-02-cross-repo-cards.md` and keeps its PR, loop and finish decisions.)
 
 ### Agent findings («Знахідки»)
 

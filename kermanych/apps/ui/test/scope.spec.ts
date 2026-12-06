@@ -26,7 +26,6 @@ function proj(id: string, workspaceId: string, name = id): CloudProject {
     docFolders: [],
     docsRequired: false,
     docsPolicy: { ...DEFAULT_DOCS_POLICY },
-    linkedProjectIds: [],
     createdAt: '2026-01-01T00:00:00.000Z',
   };
 }
@@ -222,6 +221,15 @@ describe('filterTasks', () => {
   it('applies the project filter on top of the scope', () => {
     const out = filterTasks(tasks, { scopedProjectIds: ['p1', 'p2'], projectFilter: 'p2' });
     expect(out.map((t) => t.id)).toEqual(['t3']);
+  });
+
+  // docs/specs/2026-12-05-multi-repo-tasks.md, decision 4: a card of several repositories is
+  // listed under each of them, and filed in the scope of the one its row belongs to.
+  it('matches the project filter on any repository of a multi-repo card', () => {
+    const both = [...tasks, task('t5', 'p1', { linkedProjectIds: ['p2'] })];
+    expect(filterTasks(both, { scopedProjectIds: ['p1', 'p2'], projectFilter: 'p2' }).map((t) => t.id)).toEqual(['t3', 't5']);
+    expect(filterTasks(both, { scopedProjectIds: ['p1', 'p2'], projectFilter: 'p1' }).map((t) => t.id)).toEqual(['t1', 't2', 't5']);
+    expect(filterTasks(both, { scopedProjectIds: ['p2'], projectFilter: 'p2' }).map((t) => t.id)).toEqual(['t3']);
   });
 
   it('filters by assignee', () => {

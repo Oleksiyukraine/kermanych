@@ -54,10 +54,6 @@ export type CloudProject = {
   // DEFAULT_DOCS_POLICY.
   docsPolicy: DocsPolicy;
   color?: string;
-  // Other projects of the same workspace this one is linked to — an FE↔BE pair whose cards may
-  // span both repositories (docs/specs/2026-12-02-cross-repo-cards.md, decision 1). Symmetric:
-  // `set_project_links` keeps both rows in step. Empty when the project is linked to nothing.
-  linkedProjectIds: string[];
   // The group that owns this project AND supplies its member list. `not null` in
   // Postgres: there are no workspace-less projects in the cloud.
   workspaceId: string;
@@ -135,9 +131,10 @@ export type Task = {
   // «Оцінка, год» in the forms, or a Jira/Plane time estimate on a shadow card. Absent means
   // «не оцінено». The launch stamps it on the local session for «Оцінка vs факт».
   estimateMinutes?: number;
-  // The linked projects the launcher picked for this card (docs/specs/2026-12-02-cross-repo-cards.md,
-  // decision 2): the launch adds a worktree of each on the same branch. Absent means a card of
-  // its own repository only.
+  // The card's other repositories (docs/specs/2026-12-05-multi-repo-tasks.md, decision 1):
+  // projects of the same workspace. `projectId` and these together are the card's repositories,
+  // all equal; the launch makes a worktree of each on the same branch. Absent means a card of
+  // one repository.
   linkedProjectIds?: string[];
   // Storage object paths in the `task-images` bucket (private). The board mints signed
   // URLs from these on demand; the row never carries a URL. Absent when the task has none.
@@ -195,6 +192,10 @@ export type TaskInsert = {
 };
 
 export type TaskPatch = {
+  // Another project of the same workspace (docs/specs/2026-12-05-multi-repo-tasks.md, decision 1):
+  // the card's repositories are `projectId` plus `linkedProjectIds`, and editing the set may
+  // replace the first one. RLS wants membership of both projects, which one workspace gives.
+  projectId?: string;
   title?: string;
   description?: string;
   assigneeId?: string | null; // null clears the assignee
@@ -211,7 +212,7 @@ export type TaskPatch = {
   branch?: string;
   branchSlug?: string; // "" clears the column: the launch names the branch again
   estimateMinutes?: number | null; // null clears the column: «не оцінено»
-  linkedProjectIds?: string[]; // [] clears the selection (the column is `not null default '{}'`)
+  linkedProjectIds?: string[]; // the card's other repositories; [] clears them (the column is `not null default '{}'`)
   imagePaths?: string[];
   jiraKey?: string;
   linearKey?: string;

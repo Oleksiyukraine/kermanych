@@ -506,6 +506,15 @@ describe("patchTask", () => {
     expect(queries[0]!.ops[0]).toEqual(["update", { assignee_id: null }]);
   });
 
+  // docs/specs/2026-12-05-multi-repo-tasks.md, decision 1: the repositories of a card that has
+  // not started yet can be replaced whole, its first one included.
+  it("moves the card to another project and replaces its other repositories", async () => {
+    const { client, queries } = fakeClient({ data: { ...taskRow, project_id: "p2", linked_project_ids: ["p3"] }, error: null });
+    const t = await patchTask(client, "t1", { projectId: "p2", linkedProjectIds: ["p3"] });
+    expect(queries[0]!.ops[0]).toEqual(["update", { project_id: "p2", linked_project_ids: ["p3"] }]);
+    expect(t).toMatchObject({ projectId: "p2", linkedProjectIds: ["p3"] });
+  });
+
   it("surfaces the tasks_guard refusal verbatim", async () => {
     const { client } = fakeClient({ data: null, error: { message: "task is active" } });
     await expect(patchTask(client, "t1", { assigneeId: "u2" })).rejects.toThrow(/task is active/);

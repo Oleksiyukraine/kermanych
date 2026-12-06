@@ -522,13 +522,6 @@ export const en: MessageSchema = {
       typeLabel: 'Branch type',
       worktreeLabel: 'Isolate in a worktree',
       worktreeDesc: 'A separate folder, a separate checkout. The agent won’t touch your working state.',
-      // A cross-repo card (2026-12-02-cross-repo-cards spec, decisions 2–3).
-      linkedLabel: 'Linked repositories',
-      linkedDesc: 'The agent also works in the checked repositories: the same branch, a worktree in each, one PR per repository.',
-      linkedNotBound: 'not bound on this machine',
-      linkedUnlinked: 'no longer linked — uncheck it',
-      worktreeForced: 'A task with linked repositories always runs in a worktree.',
-      linkedManagedOnly: 'A task with linked repositories launches only in Kermanych mode.',
       hiddenLabel: 'Hide from the board',
       hiddenDesc: 'The task stays in Tasks and launches like any other — it just won’t take a column slot on the team board.',
       deepLabel: 'Deep analysis',
@@ -561,7 +554,6 @@ export const en: MessageSchema = {
     hints: {
       bind: 'Bind the local repository folder',
       publishFirst: 'This project lives only on this machine — publish it to a workspace and the task becomes visible to the team.',
-      pickProject: 'A new task belongs to one project — pick a project in the switcher at the top.',
     },
     merge: {
       reviewTitle: 'Hand the reviewer’s conclusion to the doer',
@@ -969,6 +961,22 @@ export const en: MessageSchema = {
       loadFailed: 'Could not read the Minion’s state: {error}',
       findingsSkill: 'Cards from «Findings» also get the {name} skill — rules for bug, security, tech-debt and docs; «Library» can override or switch it off.',
     },
+  },
+  // Multi-repo tasks (docs/specs/2026-12-05-multi-repo-tasks.md): the “Repositories” field of
+  // the launcher and of the board's card editor.
+  repos: {
+    label: 'Repositories',
+    hint: 'The workspace’s projects this task works in. Pick several and one agent works in all of them.',
+    hintMulti: 'One agent works in all of them: the same branch and a worktree in each, one PR per repository with changes.',
+    pickOne: 'Pick at least one repository',
+    min: 'A task works in at least one repository: to replace it, tick another one first.',
+    notBound: '{project} — not bound on this machine',
+    bindOne: 'The repository “{project}” is not bound on this machine: the task can go to the backlog, it cannot launch here.',
+    started: 'The task has started: its repositories change only in its session.',
+    worktreeForced: 'A task of several repositories always runs in worktrees — one per repository.',
+    managedOnly: 'A task of several repositories launches only in Kermanych mode.',
+    branchHint: 'the same branch in every repository, off its own default branch',
+    filesMulti: 'In a task of several repositories, write a file’s path from its repository’s folder.',
   },
   // «Тестувальник» (docs/specs/2026-11-04-qa-tester-agent.md): the run button, its refusals, the
   // per-item verdicts and the hand-off to the doer. Its settings are `testing.settings`.
@@ -1598,8 +1606,6 @@ export const en: MessageSchema = {
       createTitle: 'New task',
       editTitle: 'Edit task',
       esc: 'Esc — close',
-      project: 'Project',
-      projectPlaceholder: 'choose a project',
       title: 'Task title',
       titlePlaceholder: 'what exactly needs doing',
       description: 'Description',
@@ -1940,7 +1946,7 @@ export const en: MessageSchema = {
       },
       'project-git': {
         label: 'Git settings',
-        sub: 'base, PRs, commits, linked projects, token',
+        sub: 'base, PRs, commits, token',
         blurb: 'Where the agent branches from, the rules it follows when writing commits and PRs, and the token it uses for git.',
       },
       'project-files': {
@@ -2080,10 +2086,6 @@ export const en: MessageSchema = {
       tokenBindHint: 'Bind a local repository folder — the token is stored in its {env}.',
       tokenReveal: 'Show',
       tokenHide: 'Hide',
-      linked: 'Linked projects',
-      linkedNone: 'This workspace has no other projects to link this one to.',
-      linkedNote:
-        'Cards of this project can then also work in the linked projects’ repositories — they are checked in the task launcher. A link goes both ways and every workspace member sees it.',
     },
     docs: {
       folders: 'Documentation folders',
@@ -3738,7 +3740,7 @@ export const en: MessageSchema = {
       send: 'Pass to the agent',
     },
     repos: {
-      label: 'Linked repositories’ PRs',
+      label: 'The task’s other repositories’ PRs',
       noPr: 'no PR',
       details: '{stage} in {repo}: details',
       tally: 'PRs merged: {merged} of {total}',
@@ -4079,6 +4081,7 @@ export const en: MessageSchema = {
       browsing: 'The agent is working in the browser',
       findings: 'Open findings: {n}',
       draft: 'Draft: unsent text waits here',
+      repos: 'The task’s repositories',
     },
     analysisMark: {
       label: 'analysis',
@@ -4268,6 +4271,7 @@ export const en: MessageSchema = {
         viewMode: 'Header controls of the diff and file viewers. ± turns the diff off to show the whole current file (not offered for binary or deleted files). Source · split · preview appear for .md, .markdown, .html, .htm and .pdf only; a PDF never opens on source. Both choices are remembered per device across files. In split, the divider drags (KSplitPanes; arrows nudge it, double-click resets to half and half).',
         sessionFork: 'fork: a branch and a review under the parent agent',
         sessionRemove: 'removed in place: ✕ on card hover',
+        sessionRepos: 'a task of several repositories: their names under the branch — the card is listed under each of those projects',
         sessionFindings: 'findings: ⚑ with the open count — the agent noticed problems outside its task, and they await a decision',
         sessionDeep: 'deep analysis: the «analysis» mark — the agent asks and documents first, and codes once approved',
         sessionMinion: 'minion: the «minion» mark — the Minion runs the session by itself; «decision needed» — it stopped on a choice that is yours (the reason is in the tooltip); «not needed» — nothing to change, the card is closed (the evidence is in the tooltip)',

@@ -119,6 +119,7 @@ export function toTask(row: TaskRow): Task {
 // `assigneeId: null` is the "unassign" signal and must survive as a real null.
 export function toTaskRow(patch: TaskPatch): Record<string, unknown> {
   const row: Record<string, unknown> = {};
+  if (patch.projectId !== undefined) row.project_id = patch.projectId;
   if (patch.title !== undefined) row.title = patch.title.trim();
   if (patch.description !== undefined) row.description = patch.description.trim() || null;
   if (patch.assigneeId !== undefined) row.assignee_id = patch.assigneeId;
@@ -136,7 +137,7 @@ export function toTaskRow(patch: TaskPatch): Record<string, unknown> {
   if (patch.branchSlug !== undefined) row.branch_slug = patch.branchSlug.trim() || null;
   // A number, so no trim step: `null` is the explicit «не оцінено».
   if (patch.estimateMinutes !== undefined) row.estimate_minutes = patch.estimateMinutes;
-  // Sent verbatim like image_paths: `[]` is «no linked repositories», never a clear-to-null.
+  // Sent verbatim like image_paths: `[]` is «no other repositories», never a clear-to-null.
   if (patch.linkedProjectIds !== undefined) row.linked_project_ids = patch.linkedProjectIds;
   if (patch.jiraKey !== undefined) row.jira_key = patch.jiraKey.trim() || null;
   if (patch.linearKey !== undefined) row.linear_key = patch.linearKey.trim() || null;
