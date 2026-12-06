@@ -11,6 +11,11 @@ let modelsSet: Array<{ provider: string; modelId: string }> = [];
 let levelsSet: ThinkingLevel[] = [];
 // Whether the child rejects the model (omp refuses a provider it holds no credentials for).
 let refuseModel = false;
+// The model omp reports on get_state — on a resumed child, the one its session file restored.
+let reportedModel: { provider: string; id: string } | undefined;
+// The order switch_session and set_model reached a resumed child: a model set BEFORE the
+// switch would be silently undone by the session file the switch loads.
+let resumeOrder: string[] = [];
 
 vi.mock("../src/rpc/rpc-session", () => {
   class FakeRpc {
@@ -23,14 +28,17 @@ vi.mock("../src/rpc/rpc-session", () => {
       return true;
     }
     async getState() {
-      return { sessionId: "omp-1", sessionFile: "/tmp/s.jsonl" };
+      return { sessionId: "omp-1", sessionFile: "/tmp/s.jsonl", ...(reportedModel ? { model: reportedModel } : {}) };
     }
     async getAllMessages() {
       return [];
     }
-    async switchSession() {}
+    async switchSession() {
+      resumeOrder.push("switch_session");
+    }
     async setModel(provider: string, modelId: string) {
       if (refuseModel) throw new Error("model not supported by provider");
+      resumeOrder.push("set_model");
       modelsSet.push({ provider, modelId });
     }
     async setThinkingLevel(level: ThinkingLevel) {
@@ -76,8 +84,8 @@ function make() {
 
 // A live child without a cloud round-trip, mirroring the effort spec: resuming a retired row
 // spawns the very child the composer's model chip talks to. The row starts on "opus-5" (not in
-// the stub catalogue) and effort-free, so the resume adds nothing to modelsSet/levelsSet before
-// setSessionModel runs — the model settles from the session file, not a set_model on resume.
+// the stub catalogue, so the wake has no provider to re-assert it with) and effort-free, so the
+// resume adds nothing to modelsSet/levelsSet before setSessionModel runs.
 async function liveSession(sup: SupervisorService, registry: RegistryService, projectId: string) {
   const s = registry.createSession({ projectId, name: "AAA", task: "t", worktreePath: "/tmp/wt", branch: "feature/aaa", model: "opus-5" });
   registry.updateSession(s.id, { ompSessionFile: "/tmp/s.jsonl", status: "done" });
@@ -90,6 +98,8 @@ beforeEach(() => {
   modelsSet = [];
   levelsSet = [];
   refuseModel = false;
+  reportedModel = undefined;
+  resumeOrder = [];
 });
 
 describe("session model", () => {
@@ -173,5 +183,54 @@ describe("session model", () => {
     expect(levelsSet).toEqual(["high"]);
     expect(out.model).toBe("claude-fable-5");
     expect(out.effort).toBe("high");
+  });
+
+  // A pick on a dormant session writes only the row; omp's switch_session then restores the
+  // model the session FILE last recorded. Unless the wake re-asserts the row's model after the
+  // switch, the agent keeps running the old model while the composer names the new one.
+  it("puts a woken child on the model picked while it was dormant, after switch_session", async () => {
+    const { sup, registry } = make();
+    const g = registry.upsertProject({ id: "p1", name: "g", localRepoPath: "/tmp/proj" });
+    const s = registry.createSession({ projectId: g.id, name: "AAA", task: "t", worktreePath: "/tmp/wt", branch: "feature/aaa", model: "claude-opus-4-8" });
+    registry.updateSession(s.id, { ompSessionFile: "/tmp/s.jsonl", status: "done" });
+    reportedModel = { provider: "anthropic", id: "claude-opus-4-8" };
+
+    await sup.setSessionModel(s.id, { model: "claude-fable-5", provider: "anthropic" });
+    expect(modelsSet).toEqual([]);
+    await sup.sendMessage(s.id, "go", "follow_up");
+
+    expect(resumeOrder).toEqual(["switch_session", "set_model"]);
+    expect(modelsSet).toEqual([{ provider: "anthropic", modelId: "claude-fable-5" }]);
+  });
+
+  // A wake onto the model the session file already restored sends nothing: every set_model
+  // appends a model change to omp's session file.
+  it("leaves a woken child alone when it already runs the row's model", async () => {
+    const { sup, registry } = make();
+    const g = registry.upsertProject({ id: "p1", name: "g", localRepoPath: "/tmp/proj" });
+    const s = registry.createSession({ projectId: g.id, name: "AAA", task: "t", worktreePath: "/tmp/wt", branch: "feature/aaa", model: "claude-fable-5" });
+    registry.updateSession(s.id, { ompSessionFile: "/tmp/s.jsonl", status: "done" });
+    reportedModel = { provider: "anthropic", id: "claude-fable-5" };
+
+    await sup.sendMessage(s.id, "go", "follow_up");
+
+    expect(modelsSet).toEqual([]);
+  });
+
+  // A model the child refuses on wake must not cost the operator the session: it wakes on the
+  // model its file restored, and the message still goes through.
+  it("still wakes the session when the child refuses the row's model", async () => {
+    const { sup, registry } = make();
+    const g = registry.upsertProject({ id: "p1", name: "g", localRepoPath: "/tmp/proj" });
+    const s = registry.createSession({ projectId: g.id, name: "AAA", task: "t", worktreePath: "/tmp/wt", branch: "feature/aaa", model: "claude-fable-5" });
+    registry.updateSession(s.id, { ompSessionFile: "/tmp/s.jsonl", status: "done" });
+    refuseModel = true;
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    await sup.sendMessage(s.id, "go", "follow_up");
+
+    expect(registry.listSessions().find((x) => x.id === s.id)?.status).not.toBe("error");
+    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/could not restore model claude-fable-5/));
+    warn.mockRestore();
   });
 });

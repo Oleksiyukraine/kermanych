@@ -6129,10 +6129,13 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
         await rpc.switchSession(resumeHandle);
         this.rehydrate(live, id, await rpc.getAllMessages());
       }
-      // Re-assert the chosen effort AFTER switch_session: the reloaded session file carries its
-      // own thinking level, so setting it at spawn (`--thinking`) would be overwritten here.
-      // Best-effort — an agent that woke at the wrong effort is a nuisance, a resume that failed
-      // because of it would cost the operator the whole session.
+      // Re-assert the chosen model and effort AFTER switch_session: the reloaded session file
+      // carries its own model and thinking level, so a pick made while the session was dormant
+      // (only the row was written) would be undone here — the agent would run the old model
+      // under the new label. Setting them at spawn (`--model`/`--thinking`) would be overwritten
+      // the same way. Best-effort — an agent that woke on the wrong model or effort is a
+      // nuisance, a resume that failed because of it would cost the operator the whole session.
+      if (s.model) await this.restoreModel(id, rpc, s.model);
       if (s.effort)
         await rpc
           .setThinkingLevel(s.effort)
@@ -6165,5 +6168,20 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     this.events.next({ type: "transcript_reset", sessionId: id, entries: live.transcript });
     this.pushUpdate(id);
     return live;
+  }
+
+  // The row's model onto a freshly woken child. The row keeps the id alone, so the provider
+  // `set_model` is addressed by comes from the catalogue; a row id it does not list (an
+  // operator alias from launch) keeps whatever the session file restored. A child already on
+  // the model is left alone, so a plain wake does not append a model change to its file.
+  private async restoreModel(id: string, rpc: AgentRuntime, model: string): Promise<void> {
+    try {
+      if ((await rpc.getState()).model?.id === model) return;
+      const provider = await this.models.provider(model);
+      if (!provider) throw new Error("its provider is not in the model catalogue");
+      await rpc.setModel(provider, model);
+    } catch (e) {
+      console.warn(`[supervisor] could not restore model ${model} on ${id}: ${(e as Error).message}`);
+    }
   }
 }
