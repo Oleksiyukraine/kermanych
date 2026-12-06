@@ -9,11 +9,13 @@
 // share one instance.
 import { computed, ref, watch, type Ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { PREVIEW_DEVICE_STEP, type PreviewConfigStatus, type PreviewState, type Session } from '@kermanych/core';
+import { PREVIEW_DEVICE_STEP, platformHasPreview, type PreviewConfigStatus, type PreviewState, type Session } from '@kermanych/core';
 import { useOrchestrator } from '../stores/orchestrator';
 import { errorText, useAsyncAction } from './useAsyncAction';
 import { useLoadPhase } from './useLoadPhase';
+import { useOptimisticValue } from './useOptimisticValue';
 import { previewStatusView } from '../lib/preview-view';
+import { previewProjectOf, sessionRepoIds } from '../lib/task-repos';
 
 const BUSY_STATUSES: Session['status'][] = ['thinking', 'tool'];
 
@@ -70,6 +72,29 @@ export function useSessionPreview(session: () => Session, opts: SessionPreviewOp
   );
   watch(state, () => void loadConfig());
   void loadConfig();
+
+  // ── «Репозиторій» ────────────────────────────────────────────────────────
+  // A multi-repo session previews one of its repositories at a time
+  // (docs/specs/2026-12-05-multi-repo-tasks.md, decision 7): the ones whose project has a
+  // preview, the one it runs from (core previewProjectId), and the pick — the api stops the
+  // running preview, and the file is another repository's from then on. `repos` is empty for a
+  // single-repository session.
+  const repos = computed(() => {
+    const s = session();
+    if (!s.extraRepos?.length) return [];
+    return sessionRepoIds(s).flatMap((id) => {
+      const p = store.projects.find((x) => x.id === id);
+      return p && platformHasPreview(p.platform) ? [{ value: p.id, label: p.name }] : [];
+    });
+  });
+  const repoPick = useOptimisticValue(
+    () => previewProjectOf(session(), store.sessions, store.projects)?.id ?? '',
+    async (projectId: string) => {
+      await store.setPreviewRepo(sessionId(), projectId);
+      config.value = undefined;
+      await loadConfig();
+    },
+  );
 
   // ── Bottom panel: «Логи» or «Змінні» ─────────────────────────────────────
   // One panel under the page, showing either view (docs/specs/2026-11-04-session-env-and-tester-
@@ -184,6 +209,10 @@ export function useSessionPreview(session: () => Session, opts: SessionPreviewOp
     appExited,
     config,
     configError,
+    repos,
+    repo: repoPick.value,
+    repoPending: repoPick.pending,
+    pickRepo: repoPick.set,
     configPhase,
     configOk,
     status,

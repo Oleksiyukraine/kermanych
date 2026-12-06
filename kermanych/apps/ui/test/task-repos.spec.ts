@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { repoNames, repoOptions, sessionRepoIds, taskRepoIds, type RepoChoice } from '../src/lib/task-repos';
+import type { Project, Session } from '@kermanych/core';
+import { previewProjectOf, repoNames, repoOptions, sessionRepoIds, taskRepoIds, type RepoChoice } from '../src/lib/task-repos';
 
 // docs/specs/2026-12-05-multi-repo-tasks.md, decisions 1, 3 and 4.
 
@@ -23,6 +24,16 @@ describe('the repositories of a card and of a session', () => {
 
   it('names them as equals', () => {
     expect(repoNames(['fe', 'be'], nameOf)).toBe('shop-web · shop-api');
+  });
+
+  // Decision 7: the «Браузер» tab, the device and the tester follow the previewed repository.
+  it('gives a multi-repo session, and its tester, the project of the repository its preview runs from', () => {
+    const rows = [{ id: 'be', name: 'shop-api', platform: 'backend' }, { id: 'fe', name: 'shop-web', platform: 'web' }] as Project[];
+    const agent = { id: 's1', projectId: 'be', extraRepos: [{ projectId: 'fe', worktreePath: '/w/fe' }] } as Session;
+    const tester = { id: 't1', projectId: 'be', parentSessionId: 's1' } as Session;
+    expect(previewProjectOf(agent, [agent, tester], rows)?.id).toBe('fe');
+    expect(previewProjectOf(tester, [agent, tester], rows)?.id).toBe('fe');
+    expect(previewProjectOf({ id: 's2', projectId: 'be' } as Session, [], rows)?.id).toBe('be');
   });
 });
 

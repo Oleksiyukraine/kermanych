@@ -761,6 +761,11 @@ export const useOrchestrator = defineStore('orchestrator', () => {
     return api.configurePreview(id);
   }
 
+  // «Репозиторій» of the preview row (multi-repo decision 7); the pick arrives as `session_update`.
+  function setPreviewRepo(id: string, projectId: string) {
+    return api.setPreviewRepo(id, projectId);
+  }
+
   function worktreeSetup(id: string) {
     return api.worktreeSetup(id);
   }
@@ -991,6 +996,7 @@ export const useOrchestrator = defineStore('orchestrator', () => {
     previewInfo,
     previewLogs,
     configurePreview,
+    setPreviewRepo,
     worktreeSetup,
     worktreeSetupLogs,
     rerunWorktreeSetup,

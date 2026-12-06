@@ -2,7 +2,7 @@
 // docs/specs/2026-12-05-multi-repo-tasks.md: which repository a pull request URL belongs to, the
 // merged-PR answer over several PRs, and what the agent is told about the repositories.
 import { describe, expect, it } from "vitest";
-import { crossRepoPrBlock, crossRepoPrState, prRepoKey, remoteRepoKey, repoAddedNotice, reposBlock, type RepoPull } from "../src";
+import { crossRepoCommitBlock, crossRepoPrBlock, crossRepoPrState, docsWriteRepo, previewProjectId, prRepoKey, remoteRepoKey, repoAddedNotice, repoScopeNote, reposBlock, type RepoPull } from "../src";
 
 describe("matching a PR URL to its repository", () => {
   it("names the same repository for every remote form and every forge's PR URL", () => {
@@ -80,5 +80,42 @@ describe("the prompts", () => {
     expect(text).toContain(`\`${folder}/plat-back-end\`, base \`main\``);
     expect(text).toContain("## Related pull requests");
     expect(text).toContain("never open an empty pull request");
+  });
+
+  // The instruction above the block carries one set of conventions: the first repository's.
+  it("the PR and commit steps spell out each repository's conventions only when they differ", () => {
+    const same = repos.map((r) => ({ ...r, conventions: "Conventional commits." }));
+    expect(crossRepoPrBlock(same)).not.toContain("do not share one set of conventions");
+    const own = [{ ...repos[0]!, conventions: "Conventional commits." }, { ...repos[1]!, conventions: "Jira key first." }];
+    for (const text of [crossRepoPrBlock(own), crossRepoCommitBlock(own)]) {
+      expect(text).toContain("**Platinum OS - FE**:\nConventional commits.");
+      expect(text).toContain("**Platinum OS - BE**:\nJira key first.");
+    }
+  });
+
+  it("a prompt about one repository's files says which repository and where its paths start", () => {
+    expect(repoScopeNote(repos[1]!)).toContain("**Platinum OS - BE**: the paths below are relative to its folder `plat-back-end/`");
+  });
+});
+
+describe("which repository", () => {
+  const repos = [{ id: "admin" }, { id: "api", platform: "backend" as const }, { id: "web", platform: "web" as const }];
+
+  it("a handoff is written in the back end and an API request in a client, else in the first repository", () => {
+    expect(docsWriteRepo("handoff", repos)?.id).toBe("api");
+    expect(docsWriteRepo("apiRequest", repos)?.id).toBe("web");
+    expect(docsWriteRepo("handoff", [repos[0]!, repos[2]!])?.id).toBe("admin");
+    expect(docsWriteRepo("apiRequest", [])).toBeUndefined();
+  });
+
+  it("the preview runs from the first repository that has one, or from the one picked", () => {
+    const platformOf = (id: string) => repos.find((r) => r.id === id)?.platform;
+    const web = { projectId: "web", worktreePath: "/w/web" };
+    // A back end has no preview; a project that names no platform previews like a web one.
+    expect(previewProjectId({ projectId: "api", extraRepos: [{ projectId: "admin", worktreePath: "/w/admin" }, web] }, platformOf)).toBe("admin");
+    expect(previewProjectId({ projectId: "api", extraRepos: [{ projectId: "admin", worktreePath: "/w/admin" }, { ...web, preview: true }] }, platformOf)).toBe("web");
+    // A pick that lost its preview (the project became a back end) is not followed.
+    expect(previewProjectId({ projectId: "web", extraRepos: [{ projectId: "api", worktreePath: "/w/api", preview: true }] }, platformOf)).toBe("web");
+    expect(previewProjectId({ projectId: "api" }, platformOf)).toBe("api");
   });
 });

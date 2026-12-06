@@ -3,6 +3,7 @@
 // first one (`projectId`, which RLS and every per-project query key on) and names the others in
 // `linkedProjectIds`; a session keeps its own project and `extraRepos`. Nothing the operator sees
 // calls one of them the main one — these helpers are where the two shapes become one list.
+import { previewProjectId, type Project, type Session } from '@kermanych/core';
 
 type Translate = (key: string, params?: Record<string, unknown>) => string;
 
@@ -21,6 +22,17 @@ export function sessionRepoIds(s: { projectId: string; extraRepos?: readonly { p
 /** «FE · BE»: the names of a card's or a session's repositories, as its label. */
 export function repoNames(ids: readonly string[], nameOf: (id: string) => string): string {
   return ids.map(nameOf).filter(Boolean).join(' · ');
+}
+
+/**
+ * The project a session's browser, device, live preview and tester follow (core
+ * previewProjectId): its own, or for a multi-repo session — and a discussion, review or tester
+ * of one — the repository its preview runs from (decision 7).
+ */
+export function previewProjectOf(s: Session, sessions: readonly Session[], projects: readonly Project[]): Project | undefined {
+  const owner = s.extraRepos || !s.parentSessionId ? s : (sessions.find((x) => x.id === s.parentSessionId) ?? s);
+  const id = previewProjectId(owner, (projectId) => projects.find((p) => p.id === projectId)?.platform);
+  return projects.find((p) => p.id === id);
 }
 
 /**

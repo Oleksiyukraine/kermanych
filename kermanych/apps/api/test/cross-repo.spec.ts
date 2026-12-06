@@ -154,6 +154,53 @@ describe("the session's life across repositories", () => {
   });
 });
 
+// Decision 7: each repository answers to its own project's documentation policy.
+describe("the documentation gate per repository", () => {
+  const SPEC = "docs/specs/2026-01-01-task.md";
+  const NO_IMPACT = "# Task\n\n## Documentation impact\n\nNone: nothing about the service changes.\n";
+
+  it("fails for the repository whose project requires documents, names it, and is not satisfied by another repository's document", async () => {
+    reg.patchProject(BE, { docsRequired: true });
+    const { id, feWt, beWt } = await seed();
+    write(feWt, "src/page.ts", "export const page = 1;\n");
+    write(beWt, "src/api.ts", "export const api = 1;\n");
+    const failing = { enabled: true, failures: ["task-spec", "docs-impact"], repos: [{ projectId: BE, name: "BE", folder: "be", failures: ["task-spec", "docs-impact"] }] };
+
+    expect((await sup.finishInfo(id)).docsGate).toEqual(failing);
+    await expect(sup.finishSession(id)).rejects.toThrow(/^documentation required: BE: task-spec, docs-impact/);
+    // The front end's task document is the front end's: the back end still has none.
+    write(feWt, SPEC, NO_IMPACT);
+    expect(await sup.docsGate(id)).toEqual(failing);
+
+    write(beWt, SPEC, NO_IMPACT);
+    expect(await sup.docsGate(id)).toEqual({ enabled: true, failures: [] });
+  });
+
+  it("is off when no repository's project requires documents, and asks nothing of a repository the task did not change", async () => {
+    const { id, feWt } = await seed();
+    write(feWt, "src/page.ts", "export const page = 1;\n");
+    expect(await sup.docsGate(id)).toEqual({ enabled: false, failures: [] });
+
+    reg.patchProject(BE, { docsRequired: true });
+    expect(await sup.docsGate(id)).toEqual({ enabled: true, failures: [] });
+  });
+});
+
+describe("the preview's repository", () => {
+  it("marks the picked repository, clears the mark for the first one, and refuses a back end or a stranger", async () => {
+    const { id } = await seed();
+    await expect(sup.setPreviewRepo(id, BE)).rejects.toThrow("backend project has no live preview");
+    await expect(sup.setPreviewRepo(id, "33333333-cccc-4ccc-8ccc-333333333333")).rejects.toThrow("no worktree in that repository");
+
+    reg.patchProject(BE, { platform: "web" });
+    await sup.setPreviewRepo(id, BE);
+    expect(reg.listSessions()[0]!.extraRepos![0]!.preview).toBe(true);
+    // The first repository with a preview is the default: picking it leaves no mark.
+    await sup.setPreviewRepo(id, FE);
+    expect(reg.listSessions()[0]!.extraRepos![0]).not.toHaveProperty("preview");
+  });
+});
+
 describe("prCheck over every PR", () => {
   const later = new Date(Date.now() + 60_000).toISOString();
   const pull = (repo: string, number: number, merged: boolean) => ({

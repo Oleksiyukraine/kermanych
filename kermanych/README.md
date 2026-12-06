@@ -2427,6 +2427,30 @@ even when the two live in separate repositories (separate projects of one worksp
   start in the same folder with the same directories.
 - **«Файли».** A multi-repo session's file tree is its session folder: one folder per
   repository.
+- **Skills.** The session's skill library is the libraries of its projects merged (the first
+  repository's project wins a name two of them define, under the user's and above the
+  workspace's), laid out in a directory of its own. omp discovers skill directories only in its
+  working directory, so the launch names each repository's own skill directories (`.omp/skills`,
+  `.claude/skills` and the rest) in the config overlay: a repository's skill still wins its name.
+- **Documentation.** Each repository answers to its own project's documentation policy. The
+  system prompt carries one policy section per repository whose project has the switch on,
+  naming the repository and the folder its paths start in. The gate is evaluated per repository
+  over that repository's changes: a document in one repository does not satisfy another, and a
+  repository the task did not change needs nothing. «Завершити», «Створити ПР» and «Закоміти»
+  are refused while any repository lacks a required document; the finish sheet lists what is
+  missing under each repository's name, and «Доповнити документацію» asks for each repository's
+  own. «Документація» lists the documents of every repository under their folders
+  (`shop-api/docs/specs/…`); «Задача →» files the card from the project the document is in.
+  «Написати хендоф» is written in the back-end repository and «Написати запит на API» in a web or
+  mobile one (else in the first), and the prompt names it.
+- **Live preview and «Тестувальник».** A session has one preview at a time, run from one of its
+  repositories: the first whose project has a preview (not a back end), or the one picked in
+  the preview row's «Репозиторій» switch, which stops the running preview. The «Браузер» or
+  «Пристрій» tab, the preview and device tools, «Змінні», «Доручити агенту» and a tester run
+  (its platform, accounts and sign-in page) follow that repository's project. A screenshot path
+  starts with the repository's folder (`shop-web/docs/qa/…`).
+- **PR and commit conventions.** When the repositories' projects do not share one text, the PR
+  and commit prompts spell out each repository's own.
 - **«Зміни» and finishing.** «Зміни» and the finish sheet show one section per repository: branch,
   base, commits, uncommitted work, conflicts and files; a file's diff opens from its own worktree.
   A conflict in any repository holds the session at `conflict`, and «Вирішити автоматично» names
@@ -2447,7 +2471,6 @@ even when the two live in separate repositories (separate projects of one worksp
   «PR змерджено» / «Закрити задачу» appears only once all of them are merged, and only then does
   the card move to «Завершені».
 
-The documentation gate and the live preview work with the card's first repository.
 (Spec: `docs/specs/2026-12-05-multi-repo-tasks.md`, which replaces
 `docs/specs/2026-12-02-cross-repo-cards.md` and keeps its PR, loop and finish decisions.)
 

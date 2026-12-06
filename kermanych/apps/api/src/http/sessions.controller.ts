@@ -320,6 +320,18 @@ export class SessionsController {
     }
   }
 
+  // «Репозиторій» of the preview row: which repository of a multi-repo session its preview runs
+  // from (docs/specs/2026-12-05-multi-repo-tasks.md, decision 7). Stops the running preview.
+  @Put(":id/preview/repo")
+  async setPreviewRepo(@Param("id") id: string, @Body() b: { projectId?: unknown } = {}) {
+    if (typeof b.projectId !== "string" || !b.projectId) throw new BadRequestException("projectId is required");
+    try {
+      return await this.sup.setPreviewRepo(id, b.projectId);
+    } catch (err) {
+      throw sessionFailure(err);
+    }
+  }
+
   // Worktree setup (docs/specs/2026-12-02-worktree-setup.md): the file and the latest run, the
   // run's log, «Запустити ще раз» (refused with a code during a turn) and «Налаштувати».
   @Get(":id/worktree-setup")

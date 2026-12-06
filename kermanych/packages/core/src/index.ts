@@ -291,6 +291,8 @@ export {
   type DocsGateFailure,
   type DocsGateInput,
   type DocsGate,
+  type DocsGateRepo,
+  type DocsRepo,
 } from "./doc-policy";
 export { chunkMarkdown, type DocChunk } from "./doc-chunk";
 export {
@@ -804,6 +806,9 @@ export {
   repoRole,
   reposBlock,
   repoAddedNotice,
+  repoScopeNote,
+  docsWriteRepo,
+  previewProjectId,
   crossRepoPrBlock,
   crossRepoCommitBlock,
   prRepoKey,

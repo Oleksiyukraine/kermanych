@@ -938,8 +938,8 @@
                   <div v-if="changedDocsListOnly" class="agents__docs-row">
                     <div class="agents__file-row agents__file-row--static">
                       <span class="agents__file-path mono">{{ d.path }}</span>
-                      <KTag v-if="docsLayoutKind(d.path)" class="agents__docs-kind">
-                        {{ t(`agents.docs.kind.${docsLayoutKind(d.path)}`) }}
+                      <KTag v-if="docsLayoutKind(docFile(d))" class="agents__docs-kind">
+                        {{ t(`agents.docs.kind.${docsLayoutKind(docFile(d))}`) }}
                       </KTag>
                       <span class="agents__file-stat mono">
                         <span class="agents__diff-add">+{{ d.added }}</span>
@@ -958,13 +958,13 @@
                     <button
                       type="button"
                       class="agents__file-row"
-                      :class="{ 'agents__file-row--open': isOpenFile(d.path) }"
-                      :aria-expanded="isOpenFile(d.path)"
-                      @click="toggleFile(d.path)"
+                      :class="{ 'agents__file-row--open': isOpenFile(docFile(d), d.repo) }"
+                      :aria-expanded="isOpenFile(docFile(d), d.repo)"
+                      @click="toggleFile(docFile(d), d.repo)"
                     >
                       <span class="agents__file-path mono">{{ d.path }}</span>
-                      <KTag v-if="docsLayoutKind(d.path)" class="agents__docs-kind">
-                        {{ t(`agents.docs.kind.${docsLayoutKind(d.path)}`) }}
+                      <KTag v-if="docsLayoutKind(docFile(d))" class="agents__docs-kind">
+                        {{ t(`agents.docs.kind.${docsLayoutKind(docFile(d))}`) }}
                       </KTag>
                       <span class="agents__file-stat mono">
                         <span class="agents__diff-add">+{{ d.added }}</span>
@@ -979,17 +979,17 @@
                       @click="copyDocPath(d.path)"
                     ><KIcon name="copy" /></button>
                     <button
-                      v-if="canTaskFromDoc(d.path)"
-                      v-tip="t(isDesignReadme(d.path) ? 'agents.docs.toTaskHintDesign' : 'agents.docs.toTaskHint')"
+                      v-if="canTaskFromDoc(docFile(d))"
+                      v-tip="t(isDesignReadme(docFile(d)) ? 'agents.docs.toTaskHintDesign' : 'agents.docs.toTaskHint')"
                       type="button"
                       class="agents__docs-handover mono"
-                      @click="openDocTask(d.path)"
+                      @click="openDocTask(d)"
                     >{{ t('agents.docs.toTask') }}</button>
                   </div>
                   <KDiffView
-                    v-if="!changedDocsListOnly && isOpenFile(d.path)"
+                    v-if="!changedDocsListOnly && isOpenFile(docFile(d), d.repo)"
                     class="agents__file-diff"
-                    :path="d.path"
+                    :path="docFile(d)"
                     :diff="fileDiff"
                     :loading="fileDiffLoading"
                     :error="fileDiffError"
@@ -1535,7 +1535,7 @@
       </template>
     </KModal>
 
-    <DocTaskDialog v-model="docTaskOpen" :session="docTaskSession" :path="docTaskPath" />
+    <DocTaskDialog v-model="docTaskOpen" :session="docTaskSession" :path="docTaskPath" :repo="docTaskRepo" />
   </main>
 </template>
 
@@ -1552,6 +1552,7 @@ import {
   docsRead,
   isDocPath,
   docsLayoutKind,
+  type DocChange,
   type DocsWriteKind,
   type ImageInput,
   type PrCheck,
@@ -1626,7 +1627,7 @@ import KDecisionMark from 'components/kit/KDecisionMark.vue';
 import KNotNeededMark from 'components/kit/KNotNeededMark.vue';
 import { cardDecisionReason, cardNotNeededReason, sessionDecisionReason, sessionNotNeededReason } from '../lib/minion';
 import KSplitButton from 'components/kit/KSplitButton.vue';
-import { repoNames, repoOptions, sessionRepoIds, taskRepoIds } from '../lib/task-repos';
+import { previewProjectOf, repoNames, repoOptions, sessionRepoIds, taskRepoIds } from '../lib/task-repos';
 import KIcon, { type KIconName } from 'components/kit/KIcon.vue';
 import KSubNav from 'components/kit/KSubNav.vue';
 import KTabs from 'components/kit/KTabs.vue';
@@ -2380,14 +2381,30 @@ watch(
 // behind a row any more. A doc read and then edited legitimately appears in both. Only real
 // documentation paths qualify (isDocPath), so source files never leak in.
 const usedDocs = computed(() => unionInOrder(cardReports.value.docs?.read, docsRead(entries.value)));
+// A row of «Створено або оновлено». A multi-repo session lists every repository's documentation,
+// each under its repository's folder — the path the agent, «Файли» and the card's copy use
+// (docs/specs/2026-12-05-multi-repo-tasks.md, decision 7) — while the diff and «Задача →» go by
+// the repository (`repo`) and the file's path in it (`file`). A single-repository session's row,
+// and the card's copy, is the path alone.
+type DocRow = DocChange & { repo?: string | undefined; file?: string | undefined };
+const liveDocs = computed<DocRow[] | null>(() => {
+  if (!changesInfo.value) return null;
+  if (!ownRepo.value) return changesInfo.value.files;
+  return changesRepos.value.flatMap((r) => r.files.map((f) => ({ ...f, path: `${r.folder}/${f.path}`, repo: r.repo, file: f.path })));
+});
 const changedDocsState = computed(() =>
   changedDocsView({
     finished: selectedSession.value?.status === 'merged' || worktreeGone.value,
-    liveFiles: changesInfo.value?.files ?? null,
+    liveFiles: liveDocs.value,
     card: cardReports.value.docs?.changed,
   }),
 );
-const changedDocs = computed(() => changedDocsState.value.docs);
+const changedDocs = computed<DocRow[]>(() => changedDocsState.value.docs);
+// The path of a row's file inside its repository: what names its kind, opens its diff and is
+// handed over. The card's copy of a multi-repo session has only the path under the folder.
+function docFile(d: DocRow): string {
+  return d.file ?? (ownRepo.value ? d.path.slice(d.path.indexOf('/') + 1) : d.path);
+}
 const changedDocsListOnly = computed(() => changedDocsState.value.listOnly);
 const docsUsedHint = computed(() => t('agents.docs.usedHint'));
 
@@ -2433,9 +2450,11 @@ function onQaToggle(itemId: string, checked: boolean): void {
 // per session (localStorage `kermanych.agents.tab.<id>`) so reopening an agent lands where the
 // operator left it; a fresh session defaults to the log.
 const sessionBrowser = useSessionBrowser();
+// The platform the tabs follow: the session's project's, or for a multi-repo session — and a
+// child of one — the previewed repository's (lib/task-repos.ts previewProjectOf).
 const selectedPlatform = computed(() => {
   const s = selectedSession.value;
-  return s ? store.projects.find((p) => p.id === s.projectId)?.platform : undefined;
+  return s ? previewProjectOf(s, store.sessions, store.projects)?.platform : undefined;
 });
 // Whether the selected session has a Браузер tab (docs/specs/2026-11-03-session-browser-
 // preview.md, decisions 8–9): never in a back-end or mobile project; in the desktop app for
@@ -2836,8 +2855,8 @@ const changesInfo = ref<Awaited<ReturnType<typeof store.finishInfo>> | null>(nul
 type ChangedFile = { path: string; added: number; removed: number };
 // One «Зміни» section per repository of the session (docs/specs/2026-12-05-multi-repo-tasks.md,
 // decision 7). `repo` is the repository's project id; undefined only for a single-repository
-// session, which has one section.
-type ChangesRepo = { repo: string | undefined; name: string; branch: string; target: string; ahead: number; dirty: boolean; conflicts: string[]; files: ChangedFile[] };
+// session, which has one section. `folder`: the repository's folder in the session folder.
+type ChangesRepo = { repo: string | undefined; name: string; folder: string; branch: string; target: string; ahead: number; dirty: boolean; conflicts: string[]; files: ChangedFile[] };
 // A multi-repo session's agent and «Файли» work from its session folder, so a file of ONE
 // repository always travels with that repository's project id — the session's own project's
 // included. Undefined for a single-repository session: its paths are its worktree's.
@@ -2849,6 +2868,7 @@ const changesRepos = computed<ChangesRepo[]>(() => {
   const own: ChangesRepo = {
     repo: ownRepo.value,
     name: s ? projectName(s.projectId) : '',
+    folder: s?.worktreePath.split('/').pop() ?? '',
     branch: info.branch,
     target: info.target,
     ahead: info.ahead,
@@ -2856,7 +2876,7 @@ const changesRepos = computed<ChangesRepo[]>(() => {
     conflicts: info.conflicts,
     files: info.files,
   };
-  return [own, ...(info.repos ?? []).map((r) => ({ ...r, repo: r.projectId }))];
+  return [own, ...(info.repos ?? []).map((r) => ({ ...r, repo: r.projectId, folder: r.path.split('/').pop() ?? '' }))];
 });
 const changesFileCount = computed(() => changesRepos.value.reduce((n, r) => n + r.files.length, 0));
 // The changed files of one repository of the listing.
@@ -4499,15 +4519,17 @@ async function writeDoc(kind: DocsWriteKind): Promise<void> {
 
 // «Задача з документа» (components/docs/DocTaskDialog.vue): the dialog reads the document from
 // the session it is opened on, which stays fixed while the operator switches agents behind it.
+// `docTaskRepo`: the repository of a multi-repo session the document is in.
 const docTaskOpen = ref(false);
 const docTaskSession = ref<Session | null>(null);
 const docTaskPath = ref('');
+const docTaskRepo = ref<{ id: string; folder: string } | undefined>(undefined);
 
-function openDocTask(path: string): void {
+function openDocTask(d: DocRow): void {
   docTaskSession.value = selectedSession.value ?? null;
-  docTaskPath.value = path;
+  docTaskPath.value = docFile(d);
+  docTaskRepo.value = d.repo ? { id: d.repo, folder: d.path.slice(0, d.path.indexOf('/')) } : undefined;
   docTaskOpen.value = true;
-
 }
 </script>
 

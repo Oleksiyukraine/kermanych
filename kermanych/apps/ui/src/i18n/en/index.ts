@@ -668,6 +668,7 @@ export const en: MessageSchema = {
         readFailed: 'Couldn’t read the preview settings: {error}',
       },
       rowAria: 'Branch preview',
+      repo: 'Preview repository: a task of several repositories previews one of them at a time',
       start: 'Start preview',
       stop: 'Stop preview',
       restart: 'Restart preview',

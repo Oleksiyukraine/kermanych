@@ -70,8 +70,10 @@ export type DocLinkEmbedCheck = {
 // worktree sits in the session folder (`sessionFolderOf`). `worktreePath` is "" once the session
 // was finished (like `Session.worktreePath`); `baseBranch` is the base of THIS repository (its
 // project's default, else its checkout's branch); `prUrl` is this repository's pull request once
-// one surfaced in the session's output.
-export type SessionRepo = { projectId: string; worktreePath: string; baseBranch?: string; prUrl?: string };
+// one surfaced in the session's output. `preview`: the operator picked this repository for the
+// session's live preview (core previewProjectId); at most one row carries it, and none means the
+// first repository that has a preview.
+export type SessionRepo = { projectId: string; worktreePath: string; baseBranch?: string; prUrl?: string; preview?: boolean };
 
 // What «Зміни» shows for one linked repository of a cross-repo session: the same figures
 // `finishInfo` gives for the session's own repository.

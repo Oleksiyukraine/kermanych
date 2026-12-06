@@ -1172,6 +1172,11 @@ export const api = {
   configurePreview: (id: string): Promise<{ sent: true }> =>
     post<{ sent: true }>(`/sessions/${id}/preview/configure`, {}),
 
+  // «Репозиторій» of the preview row: the repository of a multi-repo session its preview runs
+  // from (docs/specs/2026-12-05-multi-repo-tasks.md, decision 7). The running preview stops.
+  setPreviewRepo: (id: string, projectId: string): Promise<Session> =>
+    put<Session>(`/sessions/${id}/preview/repo`, { projectId }),
+
   // Worktree setup (docs/specs/2026-12-02-worktree-setup.md): the worktree's `.kermanych/worktree.json`
   // and the latest run, read fresh; the run's log after the cursor `since` (a changed `run` means
   // a new run: clear); a rerun (refused with `worktree_setup_turn_running` during a turn); and

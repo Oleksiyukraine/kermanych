@@ -5,8 +5,9 @@
 // git, no fs.
 
 import { KERMANYCH_COAUTHOR } from "./agents";
-import type { Platform } from "./platform";
-import type { PrCheckState, RepoPull } from "./types";
+import type { DocsWriteKind } from "./doc-policy";
+import { platformHasPreview, type Platform } from "./platform";
+import type { PrCheckState, RepoPull, Session } from "./types";
 
 /** One repository of a multi-repo session, as the prompts name it. */
 export type CrossRepoEntry = {
@@ -19,6 +20,8 @@ export type CrossRepoEntry = {
   /** The branch its pull request targets, when one is known. */
   base?: string;
   platform?: Platform;
+  /** The PR and commit conventions its commits follow: its project's own, else Kermanych's fallback. */
+  conventions?: string;
 };
 
 /** What the repository is for, from its project's platform; "" when the project does not say. */
@@ -72,12 +75,56 @@ function repoTargets(repos: readonly CrossRepoEntry[]): string {
   return repos.map((r) => `- **${r.name}**: \`${r.path}\`${r.base ? `, base \`${r.base}\`` : ""}\n`).join("");
 }
 
+// The instruction above these blocks carries one set of PR and commit conventions — the first
+// repository's. When the repositories do not all share it, each one's is spelled out; "" when
+// they do, so a task whose projects agree reads as before.
+function repoConventions(repos: readonly CrossRepoEntry[]): string {
+  if (repos.every((r) => r.conventions === repos[0]?.conventions)) return "";
+  return [
+    "The repositories do not share one set of conventions. In place of the conventions named above, the ",
+    "commits and the pull request of each repository follow that repository's own:",
+    ...repos.map((r) => `\n\n**${r.name}**:\n${r.conventions ?? "(none of its own: follow what its `AGENTS.md` / `CLAUDE.md` says)"}`),
+  ].join("");
+}
+
+/**
+ * Leads a Kermanych prompt that names repository-relative files (a document, a `.kermanych/*.json`)
+ * in a multi-repo session, whose working directory is none of the repositories.
+ */
+export function repoScopeNote(repo: Pick<CrossRepoEntry, "name" | "folder">): string {
+  return `This is about the repository **${repo.name}**: the paths below are relative to its folder \`${repo.folder}/\`, and what you commit for it is committed in that repository.`;
+}
+
+/**
+ * The repository of a multi-repo session a mid-task document is written in (decision 7): a
+ * frontend handoff describes what the back end built, an API request what a client needs — so
+ * the first repository of that role, else the session's first.
+ */
+export function docsWriteRepo<T extends { platform?: Platform | undefined }>(kind: DocsWriteKind, repos: readonly T[]): T | undefined {
+  const writes = (p: Platform | undefined) => (kind === "handoff" ? p === "backend" : p === "web" || p === "mobile");
+  return repos.find((r) => writes(r.platform)) ?? repos[0];
+}
+
+/**
+ * The project a session's live preview runs from — and with it what its browser, its device and
+ * its tester follow (decision 7). A multi-repo session previews one repository at a time: the one
+ * the operator picked in the tab (`preview` on its `extraRepos` row), else the first whose
+ * project's platform has a preview. A single-repository session's own project, and a multi-repo
+ * one's when none of its repositories has a preview.
+ */
+export function previewProjectId(s: Pick<Session, "projectId" | "extraRepos">, platformOf: (projectId: string) => Platform | null | undefined): string {
+  const repos = s.extraRepos ?? [];
+  const fits = (id: string) => platformHasPreview(platformOf(id));
+  return repos.find((r) => r.preview && fits(r.projectId))?.projectId ?? [s.projectId, ...repos.map((r) => r.projectId)].find(fits) ?? s.projectId;
+}
+
 /**
  * Kermanych's own step for «Створити ПР» of a multi-repo session: one pull request per repository
  * with changes, each base-synced and pushed from its own worktree, then linked to the others.
  * Appended after the base-sync block, which it extends to every repository.
  */
 export function crossRepoPrBlock(repos: readonly CrossRepoEntry[]): string {
+  const conventions = repoConventions(repos);
   return [
     "This session works in several repositories and your working directory is none of them, so the steps above ",
     "apply to EACH repository below that has commits or uncommitted changes against its base, with ITS base in ",
@@ -87,6 +134,7 @@ export function crossRepoPrBlock(repos: readonly CrossRepoEntry[]): string {
     "bring its own base in exactly as described above (with its base, not another repository's), push the branch ",
     "and open one pull request into its base. Skip a repository with nothing to push and say so — never open an ",
     "empty pull request.\n",
+    conventions && `\n${conventions}\n\n`,
     "Once every pull request is open, edit the description of each one so that it ends with a ",
     "`## Related pull requests` section linking every OTHER pull request of this task (e.g. ",
     "`GH_TOKEN=\"$TOKEN\" gh pr edit <number> --body-file <file>`), so a reviewer of one sees the rest. ",
@@ -99,6 +147,7 @@ export function crossRepoPrBlock(repos: readonly CrossRepoEntry[]): string {
  * that has changes but no pull request yet gets one, linked as above.
  */
 export function crossRepoCommitBlock(repos: readonly CrossRepoEntry[]): string {
+  const conventions = repoConventions(repos);
   return [
     "This session works in several repositories and your working directory is none of them, so the steps above ",
     "apply to EACH repository below that has commits or uncommitted changes, with ITS base in place of any base ",
@@ -109,6 +158,7 @@ export function crossRepoCommitBlock(repos: readonly CrossRepoEntry[]): string {
     "and push. A repository that has changes but no pull request yet gets one into its base; then add it to the ",
     "`## Related pull requests` section of every other pull request of this task, and link them in its own. ",
     "List every pull request URL you opened or pushed to in your final reply.",
+    conventions && `\n\n${conventions}`,
   ].join("");
 }
 

@@ -1,6 +1,18 @@
 <template>
   <div class="k-preview-row" role="group" :aria-label="t('agents.preview.rowAria')">
     <div class="k-preview-row__main">
+      <!-- A multi-repo session previews one repository at a time: which one, and the switch
+           when more than one of them has a preview. -->
+      <KSelect
+        v-if="repos.length > 1"
+        inline
+        :label="t('agents.preview.repo')"
+        :model-value="repo"
+        :options="repos"
+        :loading="repoPending"
+        @update:model-value="pickRepo"
+      />
+      <span v-else-if="repos.length" class="k-preview-row__chip" v-tip="t('agents.preview.repo')">{{ repos[0]!.label }}</span>
       <template v-if="status">
         <KSpinner v-if="status.tone === 'busy'" class="k-preview-row__mark" :size="10" />
         <span v-else class="k-preview-row__dot" :class="`k-preview-row__dot--${status.tone}`" aria-hidden="true"></span>
@@ -86,6 +98,7 @@ import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import KBtn from './KBtn.vue';
 import KIconButton from './KIconButton.vue';
+import KSelect from './KSelect.vue';
 import KSkeleton from './KSkeleton.vue';
 import KSpinner from './KSpinner.vue';
 import type { SessionPreview } from '../../composables/useSessionPreview';
@@ -103,6 +116,10 @@ const {
   launchAppAction,
   config,
   configError,
+  repos,
+  repo,
+  repoPending,
+  pickRepo,
   configPhase,
   configOk,
   logsOpen,

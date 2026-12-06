@@ -110,7 +110,10 @@ import KBtn from 'components/kit/KBtn.vue';
 import KCheckbox from 'components/kit/KCheckbox.vue';
 import KSkeleton from 'components/kit/KSkeleton.vue';
 
-const props = defineProps<{ modelValue: boolean; session: Session | null; path: string }>();
+// `repo`: the repository of a multi-repo session the document is in — its project's id and its
+// folder in the session folder (docs/specs/2026-12-05-multi-repo-tasks.md, decision 7). The card
+// is then filed from that project, and `path` is the document's path inside that repository.
+const props = defineProps<{ modelValue: boolean; session: Session | null; path: string; repo?: { id: string; folder: string } | undefined }>();
 const emit = defineEmits<{ 'update:modelValue': [value: boolean] }>();
 
 const { t } = useI18n();
@@ -152,7 +155,7 @@ const screensError = ref<string | null>(null);
 const readPhase = useLoadPhase(() => reading.value || cloudReading.value);
 const screensPhase = useLoadPhase(() => screensLoading.value);
 
-const home = computed(() => projects.byId.get(props.session?.projectId ?? ''));
+const home = computed(() => projects.byId.get(props.repo?.id ?? props.session?.projectId ?? ''));
 const screensDir = computed(() => docTaskScreensDir(props.path));
 const deepOffered = computed(() => docTaskDeepAnalysis(props.path) !== undefined);
 const projectOptions = computed<KSelectOption[]>(() =>
@@ -223,11 +226,11 @@ async function load(gen: number): Promise<void> {
       .catch(() => undefined)
       .finally(() => { membersLoading.value = false; });
   }
-  if (screensDir.value) void loadScreens(gen, s.id, designDirOf(path)!);
+  // «Файли» paths of a multi-repo session start with the repository's folder.
+  if (screensDir.value) void loadScreens(gen, s.id, `${props.repo ? `${props.repo.folder}/` : ''}${designDirOf(path)!}`);
   reading.value = true;
   try {
-    // A multi-repo session's document is its own repository's file, named by project id.
-    const file = await api.sessionFile(s.id, path, s.extraRepos?.length ? s.projectId : undefined);
+    const file = await api.sessionFile(s.id, path, props.repo?.id);
     if (gen !== generation) return;
     if (file.binary || file.truncated) {
       error.value = t('agents.docTask.unreadable');
