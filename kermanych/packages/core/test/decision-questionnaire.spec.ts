@@ -3,8 +3,10 @@ import type { DecisionQuestion, RpcExtensionUIRequest } from "../src/types";
 import {
   decisionAnswersValid,
   decisionDefaults,
+  decisionInvalidIndex,
   decisionPayload,
   decisionResultText,
+  decisionRow,
   decisionWithOption,
   decisionWithText,
   readDecisionQuestions,
@@ -79,6 +81,23 @@ describe("decision answers", () => {
     const written = decisionWithText(own, "обидва");
     expect(decisionPayload([written])).toEqual([{ text: "обидва" }]);
     expect(decisionAnswersValid(qs, decisionPayload([{ option: 1 }, written]))).toBe(true);
+  });
+
+  // docs/specs/2026-12-05-decision-form-layout.md: the form's list of decisions and its hint.
+  it("names the first question that cannot be sent yet", () => {
+    expect(decisionInvalidIndex(qs, [{ option: 1 }, { option: 0, text: "але без міграції" }])).toBe(-1);
+    expect(decisionInvalidIndex(qs, [{ option: 1 }, { text: " " }])).toBe(1);
+    expect(decisionInvalidIndex(qs, [{ text: "" }, { text: "" }])).toBe(0);
+  });
+
+  it("reads a row as the recommendation until the operator changes it", () => {
+    const [store, wave] = qs as [DecisionQuestion, DecisionQuestion];
+    expect(decisionRow(store, { option: 1 })).toEqual({ state: "rec", text: "Пам'ять", tags: ["rec"] });
+    expect(decisionRow(store, { option: 1, text: " але без міграції " })).toEqual({ state: "rec", text: "Пам'ять", tags: ["rec", "comment"] });
+    expect(decisionRow(wave, { option: 2 })).toEqual({ state: "changed", text: "Три", tags: ["changed"] });
+    expect(decisionRow(wave, { text: " по одному " })).toEqual({ state: "own", text: "по одному", tags: ["own"] });
+    // «Свій варіант» with no text yet: nothing to show, and the form cannot be sent.
+    expect(decisionRow(wave, { text: "  " })).toEqual({ state: "missing", text: "", tags: ["own"] });
   });
 });
 

@@ -195,6 +195,15 @@
           <KLogBlock v-for="(e, i) in waitingLog" :key="i" :entry="e" session-id="kit-demo" :expand-all="galleryExpandAll" />
         </KPanel>
         <KPanel
+          :session="questionnaireOneSession"
+          @send="onSend"
+          @answer="onAnswer"
+          @stop="onStop"
+          @expand-all="onGalleryExpandAll"
+        >
+          <KLogBlock v-for="(e, i) in waitingLog" :key="i" :entry="e" session-id="kit-demo" :expand-all="galleryExpandAll" />
+        </KPanel>
+        <KPanel
           :session="stalledSession"
           @send="onSend"
           @restart="onRestart"
@@ -205,6 +214,19 @@
         </KPanel>
       </div>
       <div class="kit__caption mono">{{ t('kit.gallery.cap.lastAction', { action: lastAction || '—' }) }}</div>
+      <!-- «Анкета рішень» wide enough to stand its list beside the open question -->
+      <div class="kit__panels kit__panels--wide">
+        <KPanel
+          :session="questionnaireWideSession"
+          @send="onSend"
+          @answer="onAnswer"
+          @stop="onStop"
+          @expand-all="onGalleryExpandAll"
+        >
+          <KLogBlock v-for="(e, i) in waitingLog" :key="i" :entry="e" session-id="kit-demo" :expand-all="galleryExpandAll" />
+        </KPanel>
+      </div>
+      <div class="kit__caption mono">{{ t('kit.gallery.cap.questionnaire') }}</div>
     </section>
 
     <!-- 06 — log blocks -->
@@ -1027,34 +1049,36 @@ const waitingSession = mkSession({
     options: [t('kit.gallery.request.optMerge'), t('kit.gallery.request.optKeep')],
   },
 });
-// «Анкета рішень»: three questions, one of them with a long option description.
+// «Анкета рішень»: five questions, the first with a long Markdown text, three options and a
+// long description — the same form narrow (the list above the question) and wide (beside it) —
+// and a form of one question, which has no list.
+const galleryQuestion = (id: string, recommended: number, options: string[]) => ({
+  id,
+  header: t(`kit.gallery.questionnaire.${id}Header`),
+  question: t(`kit.gallery.questionnaire.${id}Question`),
+  recommended,
+  options: options.map((o) => ({ label: t(`kit.gallery.questionnaire.${o}`), description: t(`kit.gallery.questionnaire.${o}Desc`) })),
+});
+const galleryQuestions = [
+  galleryQuestion('storage', 0, ['storageMemory', 'storageDisk', 'storageFile']),
+  galleryQuestion('scope', 0, ['scopeUi', 'scopeAll']),
+  galleryQuestion('tests', 1, ['testsUnit', 'testsE2e']),
+  galleryQuestion('phone', 0, ['phoneFull', 'phoneNotice']),
+  galleryQuestion('voice', 0, ['voiceRead', 'voiceAnnounce']),
+];
 const questionnaireSession = mkSession({
   id: 's4', status: 'waiting_input', branch: 'feat/questionnaire',
+  pendingUiRequest: { type: 'extension_ui_request', id: 'req-q', method: 'questionnaire', questions: galleryQuestions },
+});
+const questionnaireWideSession = mkSession({
+  id: 's4w', status: 'waiting_input', branch: 'feat/questionnaire-wide',
+  pendingUiRequest: { type: 'extension_ui_request', id: 'req-q-wide', method: 'questionnaire', questions: galleryQuestions },
+});
+const questionnaireOneSession = mkSession({
+  id: 's4o', status: 'waiting_input', branch: 'feat/go-ahead',
   pendingUiRequest: {
-    type: 'extension_ui_request', id: 'req-q', method: 'questionnaire',
-    questions: [
-      {
-        id: 'storage', header: t('kit.gallery.questionnaire.storageHeader'), question: t('kit.gallery.questionnaire.storageQuestion'), recommended: 0,
-        options: [
-          { label: t('kit.gallery.questionnaire.storageMemory'), description: t('kit.gallery.questionnaire.storageMemoryDesc') },
-          { label: t('kit.gallery.questionnaire.storageDisk'), description: t('kit.gallery.questionnaire.storageDiskDesc') },
-        ],
-      },
-      {
-        id: 'scope', header: t('kit.gallery.questionnaire.scopeHeader'), question: t('kit.gallery.questionnaire.scopeQuestion'), recommended: 0,
-        options: [
-          { label: t('kit.gallery.questionnaire.scopeUi'), description: t('kit.gallery.questionnaire.scopeUiDesc') },
-          { label: t('kit.gallery.questionnaire.scopeAll'), description: t('kit.gallery.questionnaire.scopeAllDesc') },
-        ],
-      },
-      {
-        id: 'tests', header: t('kit.gallery.questionnaire.testsHeader'), question: t('kit.gallery.questionnaire.testsQuestion'), recommended: 1,
-        options: [
-          { label: t('kit.gallery.questionnaire.testsUnit'), description: t('kit.gallery.questionnaire.testsUnitDesc') },
-          { label: t('kit.gallery.questionnaire.testsE2e'), description: t('kit.gallery.questionnaire.testsE2eDesc') },
-        ],
-      },
-    ],
+    type: 'extension_ui_request', id: 'req-q-one', method: 'questionnaire',
+    questions: [galleryQuestion('go', 0, ['goYes', 'goNo'])],
   },
 });
 const agentColumns: KTableColumn[] = [
@@ -1496,6 +1520,12 @@ const analyticsRhythm = Array.from({ length: 7 }, (_, d) =>
 
 .kit__panels > * + * {
   margin-top: -1px; // dock panels on a shared 2px rule
+}
+
+// «Анкета рішень» stands its list beside the open question from 840px of its own width.
+.kit__panels--wide {
+  max-width: 1100px;
+  margin-top: 16px;
 }
 
 .kit__logblocks {
