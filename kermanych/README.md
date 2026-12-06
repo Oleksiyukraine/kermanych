@@ -561,11 +561,13 @@ a list of the decisions — a row per question: its header and the chosen option
 agent's recommendation («рек.») until you change it — and one open question: its text (Markdown,
 like the agent's messages), the options with «рекомендовано» on the agent's pick, «Свій варіант»
 and «+ коментар». The question stands beside the list when the form is at least 840 px wide and
-under it otherwise; a form of one question has no list. «Надіслати» sends the form as it stands,
-so on an untouched form it accepts every recommendation, and «Далі» opens the next question;
-both stay at the bottom of «Лог» while the form is in view. Once the focus is in the form (click
-an option, or «Відповісти» in the status line) <kbd>1</kbd>–<kbd>4</kbd> pick an option, the next
-digit picks «Свій варіант», <kbd>Enter</kbd> opens the next question and <kbd>⌘Enter</kbd> sends.
+under it otherwise; a form of one question has no list. The question's space is as tall as the
+form's longest question, so opening another one does not move the list, the buttons or «Лог».
+«Надіслати» sends the form as it stands, so on an untouched form it accepts every recommendation,
+and «Далі» opens the next question; both stay at the bottom of «Лог» while the form is in view.
+Once the focus is in the form (click an option, or «Відповісти» in the status line)
+<kbd>1</kbd>–<kbd>4</kbd> pick an option, the next digit picks «Свій варіант», <kbd>Enter</kbd>
+opens the next question and <kbd>⌘Enter</kbd> sends.
 «+ коментар» adds a comment to the chosen option; «Свій варіант» answers with your text alone.
 The session waits as «потребує уваги» on «Агенти», on «Пульт» and in the voice conversation
 meanwhile. A message you write instead — in the composer, from the phone or by voice — closes
