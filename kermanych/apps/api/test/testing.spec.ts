@@ -2,8 +2,9 @@
 // «Тестування» (docs/specs/2026-12-02-testing-scenarios.md): a run's MCP tools, its place outside the
 // agent slots, the reports it writes, the testing copy of a branch (a real temporary repository
 // with an origin behind the real WorktreeService), the chain of runs on one target, the end of a
-// run, «Зупинити» of a queued run, the copies' housekeeping, the restart rule and step drafting.
-// The omp child is a FakeRpc the test drives; the cloud is an in-memory store.
+// run, «Зупинити» of a queued run, the copies' housekeeping, the restart rule and step drafting;
+// and an exploratory run (docs/specs/2026-12-06-exploratory-testing.md), whose agent records the
+// flow it builds. The omp child is a FakeRpc the test drives; the cloud is an in-memory store.
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -12,7 +13,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { Subject } from "rxjs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HttpAdapterHost } from "@nestjs/core";
-import type { PreviewState, RpcEvent, ServerEvent, TestRun, TestScenario } from "@kermanych/core";
+import { TEST_EXPLORATION_STEPS_MAX, type PreviewState, type RpcEvent, type ServerEvent, type TestRun, type TestScenario } from "@kermanych/core";
 import type { AuthService } from "../src/auth/auth.service";
 import type { PreviewService } from "../src/preview/preview.service";
 import type { ModelsService } from "../src/models/models.service";
@@ -82,11 +83,18 @@ vi.mock("../src/rpc/rpc-session", () => {
 const store = { scenarios: [] as TestScenario[], runs: new Map<string, TestRun>(), uploads: [] as string[], seq: 0 };
 vi.mock("@kermanych/cloud", () => ({
   listTestScenarios: async (_c: unknown, projectId: string) => store.scenarios.filter((s) => s.projectId === projectId),
-  insertTestRun: async (_c: unknown, r: Pick<TestRun, "projectId" | "scenarioId" | "scenarioTitle" | "target" | "status" | "plan" | "error">) => {
+  // Newest first, as the cloud lists them.
+  listTestRuns: async (_c: unknown, projectId: string, opts: { limit?: number } = {}) =>
+    [...store.runs.values()]
+      .filter((r) => r.projectId === projectId)
+      .reverse()
+      .slice(0, opts.limit),
+  insertTestRun: async (_c: unknown, r: Pick<TestRun, "projectId" | "scenarioId" | "scenarioTitle" | "target" | "status" | "plan" | "error" | "exploration">) => {
     const run: TestRun = {
       id: `run-${++store.seq}`,
       projectId: r.projectId,
-      scenarioId: r.scenarioId,
+      ...(r.scenarioId ? { scenarioId: r.scenarioId } : {}),
+      ...(r.exploration ? { exploration: r.exploration } : {}),
       scenarioTitle: r.scenarioTitle,
       startedBy: "u1",
       target: r.target,
@@ -344,6 +352,130 @@ describe("a run's agent", () => {
     expect(problem.content[0]!.text).toContain("p1");
     expect(runOf(run.id).problems).toMatchObject([{ id: "p1", title: "Console error", details: "TypeError on /login" }]);
     expect((await call(browser, child.id, "browser_screenshot", { path: "docs/x.png" })).isError).toBe(true);
+    // A run of a saved scenario has its steps: it does not record a flow of its own.
+    const flow = await call(browser, child.id, "record_flow_step", { action: "Open the shop", expected: "The shop" });
+    expect(flow.isError).toBe(true);
+    expect(flow.content[0]!.text).toContain("only for exploratory runs");
+  });
+});
+
+// docs/specs/2026-12-06-exploratory-testing.md: a run with no scenario — its agent explores the
+// app, builds one flow and records the steps itself.
+describe("an exploratory run", () => {
+  const explore = (t: TestingService, hint = "") => t.start({ projectId: "p1", target: { kind: "branch", branch: "main" }, exploration: { hint } });
+
+  it("starts with no steps; its agent is told the hint and what is covered already, and is listed the flow tools", async () => {
+    const { registry, browser, testing } = make();
+    // An earlier exploration built a flow nobody saved as a scenario.
+    store.runs.set("run-old", {
+      id: "run-old",
+      projectId: "p1",
+      scenarioTitle: "Замовлення: оформити",
+      startedBy: "u1",
+      target: { kind: "branch", branch: "main" },
+      status: "passed",
+      plan: { main: [], cleanup: [] },
+      problems: [],
+      summary: "",
+      filings: {},
+      startedAt: "2026-12-05T10:00:00Z",
+      exploration: { hint: "", description: "" },
+    });
+    const run = await explore(testing, "  розділ Товари  ");
+    expect(run).toMatchObject({ status: "queued", scenarioTitle: "", exploration: { hint: "розділ Товари", description: "" }, plan: { main: [], cleanup: [] } });
+    expect(run).not.toHaveProperty("scenarioId");
+    await running(run.id);
+
+    const { session, rpc } = childOf(browser, registry, run.id);
+    expect(session).toMatchObject({ kind: "review", tester: true, testRun: run.id, name: "дослідження: main" });
+    // The tester's model; a notch more effort than a walk through known steps.
+    expect(rpc.opts).toMatchObject({ cwd: copyDir(), model: "claude-sonnet-5-5", thinking: "medium" });
+    const prompt = rpc.prompts[0]!;
+    expect(prompt).toContain("розділ Товари");
+    expect(prompt).toContain("- «Залогінитись» — Open /login → Sign in as адмін");
+    expect(prompt).toContain("- «Товар» — Create a product and remove it.");
+    expect(prompt).toContain("- «Замовлення: оформити»");
+    expect(prompt).toContain("record_flow_step");
+    expect(prompt).toContain("[kermanych-test]");
+
+    const t = await list(browser, session.id);
+    expect(t).toEqual(expect.arrayContaining(["browser_navigate", "browser_type_credential", "preview_start", "record_flow_step", "describe_flow", "report_test_problem"]));
+    expect(t.some((n) => n === "report_step_result" || n === "report_finding" || n === "report_qa_result")).toBe(false);
+    const given = await call(browser, session.id, "report_step_result", { stepId: "1", status: "passed", note: "x" });
+    expect(given.isError).toBe(true);
+    expect(given.content[0]!.text).toContain("record_flow_step");
+  });
+
+  it("records the flow step by step, names it, and ends by the verdicts of its steps", async () => {
+    const { registry, browser, testing, host, events } = make();
+    const run = await explore(testing);
+    await running(run.id);
+    const { session, rpc } = childOf(browser, registry, run.id);
+
+    expect((await call(browser, session.id, "record_flow_step", { action: " ", expected: "x" })).isError).toBe(true);
+    const noNote = await call(browser, session.id, "record_flow_step", { action: "Зберегти товар", expected: "Товар у списку", status: "failed" });
+    expect(noNote.isError).toBe(true);
+    expect(noNote.content[0]!.text).toContain("`note` is required");
+    expect(runOf(run.id).plan.main).toEqual([]);
+
+    await call(browser, session.id, "record_flow_step", { action: "Увійти як «admin»", expected: "Видно дашборд" });
+    const failed = await call(browser, session.id, "record_flow_step", { action: "Зберегти товар", expected: "Товар у списку", status: "failed", note: "Помилка 500", screenshot: true });
+    expect(failed.content[0]!.text).toContain("Recorded step 2 as failed");
+    expect(host.screenshot).toHaveBeenCalledWith({ sessionId: session.id, projectId: "p1", ephemeral: true }, { fullPage: false });
+    await call(browser, session.id, "record_flow_step", { action: "Видалити товар", expected: "Товару немає", cleanup: true });
+    await call(browser, session.id, "report_test_problem", { title: "Кнопку «Зберегти» не видно", details: "Вона під складкою" });
+    await call(browser, session.id, "describe_flow", { title: "Товар: створити", description: "Увійти й створити товар." });
+    expect(events.some((e) => e.type === "test_run_update" && e.run.id === run.id && e.run.scenarioTitle === "Товар: створити")).toBe(true);
+
+    endTurn(rpc, "Збудовано сценарій із 3 кроків; збереження падає.");
+    const done = await finished(run.id);
+    expect(done).toMatchObject({
+      status: "failed",
+      scenarioTitle: "Товар: створити",
+      exploration: { hint: "", description: "Увійти й створити товар." },
+      summary: "Збудовано сценарій із 3 кроків; збереження падає.",
+      problems: [{ id: "p1", title: "Кнопку «Зберегти» не видно" }],
+    });
+    expect(done.plan.main).toMatchObject([
+      { id: "1", text: "Увійти як «admin»", expected: "Видно дашборд", result: { status: "passed" } },
+      { id: "2", text: "Зберегти товар", result: { status: "failed", note: "Помилка 500", screenshot: store.uploads[0] } },
+    ]);
+    expect(done.plan.cleanup).toMatchObject([{ id: "3", text: "Видалити товар", result: { status: "passed" } }]);
+    expect(registry.listSessions().find((s) => s.id === session.id)?.status).toBe("merged");
+  });
+
+  it("stops recording at the step limit, and «Зупинити» keeps what is recorded", async () => {
+    const { registry, browser, testing } = make();
+    const run = await explore(testing);
+    await running(run.id);
+    const { session } = childOf(browser, registry, run.id);
+    for (let i = 1; i <= TEST_EXPLORATION_STEPS_MAX; i++) await call(browser, session.id, "record_flow_step", { action: `Крок ${i}`, expected: "ok" });
+    const over = await call(browser, session.id, "record_flow_step", { action: "Ще один", expected: "ok" });
+    expect(over.isError).toBe(true);
+    expect(over.content[0]!.text).toContain("describe_flow");
+
+    await testing.stop(run.id);
+    expect(runOf(run.id).status).toBe("stopped");
+    expect(runOf(run.id).plan.main).toHaveLength(TEST_EXPLORATION_STEPS_MAX);
+  });
+
+  it("ends as an error when its agent recorded no step", async () => {
+    const { registry, browser, testing } = make();
+    const run = await explore(testing);
+    await running(run.id);
+    endTurn(childOf(browser, registry, run.id).rpc, "Не вдалося відкрити застосунок.");
+    expect(await finished(run.id)).toMatchObject({ status: "error", error: "Агент завершив дослідження, не записавши жодного кроку", summary: "Не вдалося відкрити застосунок." });
+  });
+
+  it("holds its target's chain like any run", async () => {
+    const { testing } = make();
+    const first = await explore(testing);
+    const second = await branchRun(testing);
+    expect(second).toMatchObject({ status: "queued", error: 'Чекає: на гілці main іде "дослідження застосунку"' });
+    await running(first.id);
+    await testing.stop(first.id);
+    await running(second.id);
+    await testing.stop(second.id);
   });
 });
 

@@ -119,6 +119,11 @@ describe("toTestScenario", () => {
       updatedAt: "2026-12-02T10:00:00.000Z",
     });
   });
+
+  it("names the exploratory run it was saved from, when there is one", () => {
+    expect(toTestScenario({ ...scenarioRow, source_run_id: "r7" }).sourceRunId).toBe("r7");
+    expect(toTestScenario({ ...scenarioRow, source_run_id: null })).not.toHaveProperty("sourceRunId");
+  });
 });
 
 describe("toTestRun", () => {
@@ -151,6 +156,15 @@ describe("toTestRun", () => {
     expect(run).not.toHaveProperty("finishedAt");
     expect(run.filings).toEqual({});
   });
+
+  // docs/specs/2026-12-06-exploratory-testing.md: a run with no scenario carries `exploration`.
+  it("reads an exploratory run: no scenario, the operator's hint and the flow's description", () => {
+    const run = toTestRun({ ...runRow, scenario_id: null, scenario_title: "Товар: створити", exploration: { hint: "розділ Товари", description: 7 } });
+    expect(run).not.toHaveProperty("scenarioId");
+    expect(run.scenarioTitle).toBe("Товар: створити");
+    expect(run.exploration).toEqual({ hint: "розділ Товари", description: "" });
+    expect(toTestRun({ ...runRow, exploration: null })).not.toHaveProperty("exploration");
+  });
 });
 
 describe("toTestRunRow", () => {
@@ -158,6 +172,10 @@ describe("toTestRunRow", () => {
     expect(toTestRunRow({ status: "running", sessionId: "s", error: undefined })).toEqual({ status: "running", session_id: "s", error: null });
     expect(toTestRunRow({ finishedAt: "2026-12-02T10:06:00.000Z", summary: "" })).toEqual({ finished_at: "2026-12-02T10:06:00.000Z", summary: "" });
     expect(toTestRunRow({})).toEqual({});
+    expect(toTestRunRow({ scenarioTitle: "Товар: створити", exploration: { hint: "", description: "Створити товар." } })).toEqual({
+      scenario_title: "Товар: створити",
+      exploration: { hint: "", description: "Створити товар." },
+    });
   });
 });
 
@@ -168,6 +186,20 @@ describe("scenario writes", () => {
     const { client, queries } = fakeClient([{ data: scenarioRow, error: null }]);
     await createTestScenario(client, "p1", input);
     expect(queries[0]?.ops[0]).toEqual(["insert", { project_id: "p1", title: "Логін", description: "", steps: input.steps, cleanup: [] }]);
+  });
+
+  it("names the exploratory run a scenario is saved from, and saves without it when that run is gone", async () => {
+    const saved = fakeClient([{ data: scenarioRow, error: null }]);
+    await createTestScenario(saved.client, "p1", input, "r7");
+    expect(saved.queries[0]?.ops[0]).toEqual(["insert", { project_id: "p1", title: "Логін", description: "", steps: input.steps, cleanup: [], source_run_id: "r7" }]);
+
+    const gone = fakeClient([
+      { data: null, error: { message: 'insert or update on table "test_scenarios" violates foreign key constraint "test_scenarios_source_run_fkey"', code: "23503" } },
+      { data: scenarioRow, error: null },
+    ]);
+    await createTestScenario(gone.client, "p1", input, "r7");
+    expect(gone.queries).toHaveLength(2);
+    expect(gone.queries[1]?.ops[0]).toEqual(["insert", { project_id: "p1", title: "Логін", description: "", steps: input.steps, cleanup: [] }]);
   });
 
   it("turns the refs trigger's refusals into core's errors", async () => {

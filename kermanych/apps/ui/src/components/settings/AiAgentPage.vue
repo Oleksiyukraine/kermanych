@@ -42,10 +42,10 @@
     <!-- «Посіпака» in a project: switching it on for this project on this machine, and the
          machine's cap and pause. -->
     <MinionMachineBlock v-if="def.id === MINION_AGENT_ID && owner.scope === 'project'" :project-id="owner.id" />
-    <!-- «Тестувальник» and «Тестування за сценарієм» in a project: their accounts, sign-in page,
-         notes and model are edited on «Тестування» (docs/specs/2026-12-03-testing-settings-on-testing-page.md,
-         decision 1); this line leads there. -->
-    <p v-if="(def.id === TESTER_AGENT_ID || def.id === SCENARIO_TESTER_AGENT_ID) && owner.scope === 'project'" class="agp__note">
+    <!-- «Тестувальник», «Тестування за сценарієм» and «Дослідницьке тестування» in a project: their
+         accounts, sign-in page, notes and model are edited on «Тестування»
+         (docs/specs/2026-12-03-testing-settings-on-testing-page.md, decision 1); this line leads there. -->
+    <p v-if="TESTING_AGENTS.includes(def.id) && owner.scope === 'project'" class="agp__note">
       {{ t('aiTeam.agents.testingSettings') }}
       <RouterLink :to="testingSettingsRoute(owner.id)">{{ t('aiTeam.agents.testingSettingsLink') }}</RouterLink>
     </p>
@@ -75,7 +75,7 @@
 // at the workspace scope and a read-only resolution at the project scope (decision 1).
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { MARKETER_AGENT_ID, MINION_AGENT_ID, SCENARIO_TESTER_AGENT_ID, TESTER_AGENT_ID, type AgentDef } from '@kermanych/core';
+import { EXPLORATORY_TESTER_AGENT_ID, MARKETER_AGENT_ID, MINION_AGENT_ID, SCENARIO_TESTER_AGENT_ID, TESTER_AGENT_ID, type AgentDef } from '@kermanych/core';
 import type { AiOwner } from '@kermanych/cloud';
 import AiAgentEditor from './AiAgentEditor.vue';
 import AiAgentReadonly from './AiAgentReadonly.vue';
@@ -86,6 +86,9 @@ import { testingSettingsRoute } from '../../lib/tester';
 const props = defineProps<{ def: AgentDef; owner: AiOwner; workspaceId: string | undefined; workspaceName: string | undefined }>();
 const emit = defineEmits<{ 'open-workspace': [] }>();
 const { t } = useI18n();
+
+// The agents that sign in with the project's test accounts.
+const TESTING_AGENTS: readonly string[] = [TESTER_AGENT_ID, SCENARIO_TESTER_AGENT_ID, EXPLORATORY_TESTER_AGENT_ID];
 
 function about(key: string): string {
   return t(`aiTeam.agents.about.${props.def.id}.${key}`);

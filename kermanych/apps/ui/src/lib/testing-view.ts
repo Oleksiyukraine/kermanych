@@ -16,11 +16,21 @@ import {
 
 type ScenarioShape = Pick<TestScenario, 'id' | 'title' | 'steps' | 'cleanup'>;
 
-/** The newest run of each scenario; `runs` is newest first, as the store keeps it. */
+/** The newest run of each scenario; `runs` is newest first, as the store keeps it. An exploratory run has no scenario. */
 export function lastRunByScenario(runs: readonly TestRun[]): Map<string, TestRun> {
   const out = new Map<string, TestRun>();
-  for (const r of runs) if (!out.has(r.scenarioId)) out.set(r.scenarioId, r);
+  for (const r of runs) if (r.scenarioId && !out.has(r.scenarioId)) out.set(r.scenarioId, r);
   return out;
+}
+
+/**
+ * «Дослідження» of the rail (docs/specs/2026-12-06-exploratory-testing.md): the team's finished
+ * exploratory runs, newest first; the active ones are in «Зараз». `query` narrows them by the
+ * flow's title and the operator's hint.
+ */
+export function explorationsOf(runs: readonly TestRun[], query = ''): TestRun[] {
+  const q = query.trim().toLowerCase();
+  return runs.filter((r) => r.exploration && !isTestRunActive(r.status) && (!q || r.scenarioTitle.toLowerCase().includes(q) || r.exploration.hint.toLowerCase().includes(q)));
 }
 
 /** «Зараз»: the operator's own queued, preparing and running runs, oldest first (queue order). */
@@ -124,6 +134,11 @@ export function runCountsText(t: Tr, plan: TestRunPlan): string {
     .filter((k) => c[k] > 0)
     .map((k) => t(`testing.counts.${k}`, { n: c[k] }))
     .join(' · ');
+}
+
+/** What a run is called: its scenario's title; an exploratory one the flow its agent built, once it named it. */
+export function runTitle(t: Tr, run: Pick<TestRun, 'scenarioTitle'>): string {
+  return run.scenarioTitle || t('testing.explore.untitled');
 }
 
 /** Steps and cleanup moved: `list` with the item at `from` moved by `by` (−1 up, +1 down). */

@@ -232,7 +232,8 @@ import { TestRunRecorder } from "./testing/test-run-recorder";
     // rides the supervisor's `events$` to the socket.
     RemoteService,
     // «Тестування» (docs/specs/2026-12-02-testing-scenarios.md): the runs this machine drives — their
-    // chains, preparation, agent (SupervisorService.runTestScenario) and end — and the testing copies
+    // chains, preparation, agent (SupervisorService.runTestScenario, or runTestExploration for a run
+    // with no scenario, docs/specs/2026-12-06-exploratory-testing.md) and end — and the testing copies
     // they run in. TestRunRecorder holds the live runs and writes the agent's verdicts, so
     // BrowserMcpService records them without depending on the supervisor. Nothing depends back on
     // TestingService; its `test_run_update` rides the supervisor's `events$`.

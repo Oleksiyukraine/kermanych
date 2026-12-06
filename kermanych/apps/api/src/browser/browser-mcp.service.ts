@@ -52,7 +52,7 @@ import {
   isTesterSession,
   maskSecret,
 } from "../tester/tester-tools";
-import { TEST_PROBLEM_TOOL_DEF, TEST_RUN_TOOL_NAMES, TEST_STEP_RESULT_TOOL_DEF, TestRunRecorder, type RunScreenshot } from "../testing/test-run-recorder";
+import { TEST_RUN_TOOL_NAMES, TestRunRecorder, type RunScreenshot } from "../testing/test-run-recorder";
 import {
   CREDENTIAL_TOOL,
   DEVICE_CREDENTIAL_TOOL,
@@ -60,7 +60,6 @@ import {
   DEVICE_PLATFORM_BUTTONS,
   PREVIEW_CONFIG_PATH,
   PREVIEW_DEVICE_STEP,
-  TEST_STEP_RESULT_TOOL,
   isDevicePlatform,
   platformHasBrowser,
   platformHasDevice,
@@ -903,8 +902,10 @@ export class BrowserMcpService {
         // the parent's preview, plus its QA and credential tools; any other review or discussion
         // fork is never handed this server at all. In a Mobile project the device and the preview
         // are the doer's (docs/specs/2026-11-04-tester-mobile-device.md, decisions 1 and 7). A
-        // «Тестування» run is a tester too, with its run's tools instead of the QA ones and no
-        // findings: its problems are the run's (docs/specs/2026-12-02-testing-scenarios.md).
+        // «Тестування» run is a tester too, with its run's tools instead of the QA ones — a verdict
+        // per given step, or for an exploratory run the steps of the flow it builds
+        // (docs/specs/2026-12-06-exploratory-testing.md) — and no findings: its problems are the
+        // run's (docs/specs/2026-12-02-testing-scenarios.md).
         const tester = isTesterSession(session);
         const testRun = tester && !!session.testRun;
         const device = platformHasDevice(platform);
@@ -923,7 +924,7 @@ export class BrowserMcpService {
           ...(session?.synergy || testRun ? [] : findings),
           ...(session?.minion === true ? [OUTCOME_TOOL] : []),
           ...(tester && !testRun ? [QA_RESULT_TOOL_DEF, QA_CHECKLIST_TOOL_DEF] : []),
-          ...(testRun ? [TEST_STEP_RESULT_TOOL_DEF, TEST_PROBLEM_TOOL_DEF] : []),
+          ...(testRun && session?.testRun ? (this.testRuns?.toolDefs(session.testRun) ?? []) : []),
           ...(improve ? [improveSkillTool(language, improve)] : []),
         ];
         return result({ tools });
@@ -1003,8 +1004,7 @@ export class BrowserMcpService {
     const session = this.registry.listSessions().find((s) => s.id === sessionId);
     if (!session) throw new Error("This session no longer exists.");
     if (!session.testRun || !this.testRuns) throw new Error(`${name} is only for «Тестування» runs.`);
-    const capture = () => this.runScreen(session);
-    return name === TEST_STEP_RESULT_TOOL ? this.testRuns.reportStep(session, args, capture) : this.testRuns.reportProblem(session, args, capture);
+    return this.testRuns.call(session, name, args, () => this.runScreen(session));
   }
 
   // What a run's agent sees now: the run's own page in the session browser, or in a Mobile project

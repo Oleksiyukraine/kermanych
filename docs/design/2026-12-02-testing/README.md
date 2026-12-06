@@ -27,9 +27,11 @@ One page, route `/#/testing`, implemented in `kermanych/apps/ui/src/pages/Testin
 dashed buttons) is deleted; the differences of the built page are listed in
 `docs/specs/2026-12-03-testing-page-implementation.md`.
 
-- **Rail** — «+ Нове тестування», search, «Зараз» (running and queued runs of this machine), then
-  the project's scenarios with the last run's mark, when and on what, the step count and how many
-  scenarios it references (↳); «⚙ Налаштування тестування» pinned at the bottom.
+- **Rail** — «+ Нове тестування», «✦ Дослідити застосунок», search, «Зараз» (running and queued
+  runs of this machine), then the project's scenarios with the last run's mark, when and on what,
+  the step count and how many scenarios it references (↳), then «Дослідження» (the team's finished
+  exploratory runs, newest first, the first six and «Усі (N)»; a flow saved as a scenario names it);
+  «⚙ Налаштування тестування» pinned at the bottom.
 - **Налаштування тестування** (`?settings=<projectId>`) — the project's test accounts, sign-in page,
   notes, model and effort on this machine, in the centre; moved here from «ШІ-команда →
   Тестувальник» by `docs/specs/2026-12-03-testing-settings-on-testing-page.md` (screens of that
@@ -41,11 +43,20 @@ dashed buttons) is deleted; the differences of the built page are listed in
   expected result, a reference row «↳ <сценарій>» with open / move / remove), «+ Крок», «↳
   Сценарій…», the «Після запуску» block with the same controls.
 - **Start** — a modal: «Гілка» (branch picker) or «Сесія» (open agent sessions of the project).
+  Opened by «✦ Дослідити застосунок» it has no scenario: a lead on what the agent will do and the
+  optional «На що звернути увагу» (`docs/specs/2026-12-06-exploratory-testing.md`).
 - **Run** — the bar (← back to the scenario, when, target and commit, live status, «■ Зупинити» or
   «Створити задачу» / «↻ Запустити знову»). Live: the session browser in the centre. Finished: the
   agent's summary and every issue (failed / blocked steps and problems noticed on the way) with its
   screenshot and «Створити задачу →». Right column: «Кроки» (verdicts live, groups nested) and «Лог»
   with the composer (the agent never waits for an answer).
+- **Exploratory run** — the same run screen, «← Тестування» in place of the scenario. Live: the
+  steps appear on the right as the agent records them («іде · записано N кроків»). Finished: the
+  summary, «Збудований сценарій» (the flow's title, description, step count, the operator's hint)
+  and the issues; the bar has «Зберегти як сценарій» (or «Відкрити сценарій» once saved) and
+  «↻ Дослідити ще раз». «Зберегти як сценарій» opens the editor of a new scenario filled with the
+  flow (`?new=1&from=<runId>`); a scenario saved this way shows «✦ Збудовано агентом під час
+  дослідження <дата>» under its description.
 - **Створити задачу** — the findings dialog with the run's issues ticked in or out; an issue already
   filed is shown with its key and cannot be ticked.
 
@@ -65,6 +76,10 @@ dashed buttons) is deleted; the differences of the built page are listed in
 | web build: «Запустити» disabled with the reason | `screens/scenario-web-build@1280.png` |
 | no scenarios | `screens/empty@1280.png` |
 | loading | `screens/loading@1280.png` |
+| exploration, start modal | `screens/explore-start@1280.png` |
+| exploration, live (web build: no browser in the centre) | `screens/exploration-running@1280.png` |
+| exploration, finished with a failed step; rail «Дослідження» | `screens/exploration-done@1280.png` |
+| new scenario filled from an exploration | `screens/exploration-save@1280.png` |
 
 Narrow width: the app shell (MainLayout with the project sidebar) has no layout for 390, like
 «Синергія»; the smallest checked window is 1024, where a run's view hides the scenario rail and
@@ -92,6 +107,8 @@ None.
 - A live run's steps update as the agent reports them; a group shows its own mark.
 - From a finished run, a task can be filed for all chosen issues or for one; a filed issue shows its
   key.
+- An exploratory run's steps appear as the agent records them; a finished one with at least one
+  step offers «Зберегти як сценарій», and once saved leads to that scenario instead.
 
 ## Kit gaps
 

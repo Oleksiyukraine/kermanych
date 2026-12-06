@@ -1,6 +1,10 @@
 import { describe, expect, test } from "vitest";
 import {
   expandScenario,
+  explorationFlowsBlock,
+  explorationFocusBlock,
+  explorationScenarioInput,
+  exploratoryTesterContract,
   finalizePlan,
   finishedRunStatus,
   parseDraftedSteps,
@@ -17,6 +21,7 @@ import {
   testRunStepsBlock,
   testScenarioError,
   TestScenarioCycleError,
+  withExploredStep,
   withStepResult,
   type TestRun,
   type TestRunPlan,
@@ -234,5 +239,77 @@ describe("refining steps from a run", () => {
     });
     expect(applyStepChanges(steps, refined!.changes)[2]).toEqual(act("e", "Відкрити товар і натиснути Delete", "Товару немає в списку"));
     expect(parseRefinedSteps("[]", steps)).toBeUndefined();
+  });
+});
+
+// docs/specs/2026-12-06-exploratory-testing.md. What the operator would notice going wrong: a
+// recorded step landing in the wrong section or overwriting another, a saved scenario that lost
+// the «Після запуску» steps, an exploration that rebuilds a flow the project already has.
+describe("an exploratory run", () => {
+  const passed = { status: "passed" as const, note: "", at: AT };
+
+  test("each recorded step is appended to its section under the next id, with its verdict", () => {
+    let { plan, id } = withExploredStep({ main: [], cleanup: [] }, { text: "Увійти як «admin»", expected: "Видно дашборд", result: passed });
+    expect(id).toBe("1");
+    ({ plan, id } = withExploredStep(plan, { text: "Створити товар", expected: "Товар у списку", result: { status: "failed", note: "Помилка 500", at: AT } }));
+    ({ plan, id } = withExploredStep(plan, { text: "Видалити товар", expected: "Товару немає", result: passed, cleanup: true }));
+    expect(id).toBe("3");
+    expect(plan.main.map((n) => n.kind === "action" && [n.id, n.text, n.result?.status])).toEqual([
+      ["1", "Увійти як «admin»", "passed"],
+      ["2", "Створити товар", "failed"],
+    ]);
+    expect(plan.cleanup.map((n) => n.kind === "action" && [n.id, n.text])).toEqual([["3", "Видалити товар"]]);
+    // The failed step is an issue of the run like any failed step, and the run ends failed.
+    expect(runIssues({ plan, problems: [], filings: {} }).map((i) => [i.ref, i.details])).toEqual([["2", "Помилка 500"]]);
+    expect(finishedRunStatus(finalizePlan(plan, AT))).toBe("failed");
+  });
+
+  test("the scenario offered from it carries the flow's title, description and both sections, with fresh step ids", () => {
+    let plan = withExploredStep({ main: [], cleanup: [] }, { text: "Створити товар", expected: "Товар у списку", result: passed }).plan;
+    plan = withExploredStep(plan, { text: "Видалити товар", expected: "", result: passed, cleanup: true }).plan;
+    let n = 0;
+    const input = explorationScenarioInput({ scenarioTitle: " Товар: створити ", plan, exploration: { hint: "", description: "Створити товар і прибрати його." } }, () => `s${++n}`);
+    expect(input).toEqual({
+      title: "Товар: створити",
+      description: "Створити товар і прибрати його.",
+      steps: [{ id: "s1", kind: "action", text: "Створити товар", expected: "Товар у списку" }],
+      cleanup: [{ id: "s2", kind: "action", text: "Видалити товар", expected: "" }],
+    });
+  });
+
+  test("the agent is told what the scenarios and earlier explorations already cover", () => {
+    const described = { ...product, description: "увійти →\n створити товар" };
+    const block = explorationFlowsBlock([login, described], ["Замовлення: оформити", "Товар", " ", "Замовлення: оформити"]);
+    expect(block).toContain("- «Залогінитись» — Відкрити /login → Увійти як «адмін»");
+    expect(block).toContain("- «Товар» — увійти → створити товар");
+    // A flow already saved under its title is not listed twice, nor is a repeated or empty title.
+    expect(block.split("not saved as scenarios:\n")[1]).toBe("- «Замовлення: оформити»");
+    expect(explorationFlowsBlock([], [])).toBe("Saved scenarios of the project:\n(none yet)");
+  });
+
+  test("the operator's hint decides the flow; without one the agent chooses", () => {
+    expect(explorationFocusBlock("  розділ Товари  ")).toContain("розділ Товари");
+    expect(explorationFocusBlock(" ")).toContain("choose the flow yourself");
+  });
+
+  test("the contract names the recording tools and the platform's own tools", () => {
+    const web = exploratoryTesterContract("web", "[kermanych-test] x");
+    expect(web).toContain("record_flow_step");
+    expect(web).toContain("describe_flow");
+    expect(web).toContain("report_test_problem");
+    expect(web).toContain("[kermanych-test] x");
+    expect(web).not.toContain("report_step_result");
+    expect(exploratoryTesterContract("mobile", "[kermanych-test] x")).not.toContain("browser_");
+  });
+
+  test("a task filed from it names the flow, or only the problem when the agent named none", () => {
+    const issue = { ref: "p1", kind: "problem" as const, title: "Кнопку «Зберегти» не видно", expected: "", details: "Під складкою", path: [] };
+    const origin = { project: "Acme", scenario: "", target: "branch `dev`", startedAt: AT, exploration: true };
+    const unnamed = renderTestRunTask("", [issue], origin);
+    expect(unnamed.title).toBe("Кнопку «Зберегти» не видно");
+    expect(unnamed.description).toContain("Found by a Kermanych exploratory test run: project «Acme», branch `dev`");
+    const named = renderTestRunTask("Товар: створити", [issue, issue], { ...origin, scenario: "Товар: створити" });
+    expect(named.title).toBe("Дослідницьке тестування «Товар: створити»: 2 проблем");
+    expect(named.description).toContain("flow «Товар: створити»");
   });
 });

@@ -9,6 +9,10 @@
 // it ends when that child's turn does: the plan is closed (`finalizePlan`), the status set and the
 // child retired. The agent's verdicts arrive meanwhile through TestRunRecorder.
 //
+// An exploratory run (docs/specs/2026-12-06-exploratory-testing.md) walks no scenario: it starts
+// with an empty plan, its agent (SupervisorService.runTestExploration) records the steps of the
+// flow it builds, and everything else — the chain, the preparation, the end — is the same.
+//
 // A testing copy (decision 7) is a detached worktree of `origin/<branch>`, one per project and
 // branch, reset before each run and removed by «Очистити» or by housekeeping once idle for
 // TESTING_COPY_IDLE_DAYS or once its branch is gone on origin.
@@ -21,6 +25,7 @@ import {
   PREVIEW_CONFIG_PATH,
   TESTER_DEFAULT_MODEL,
   TESTING_COPY_IDLE_DAYS,
+  TEST_EXPLORATION_HINT_MAX,
   TEST_SCENARIO_DESCRIPTION_MAX,
   TestScenarioCycleError,
   TestScenarioMissingError,
@@ -52,7 +57,7 @@ import {
   type TestStep,
   type TranscriptEntry,
 } from "@kermanych/core";
-import { getTestRun, insertTestRun, listTestScenarios, updateTestRun } from "@kermanych/cloud";
+import { getTestRun, insertTestRun, listTestRuns, listTestScenarios, updateTestRun } from "@kermanych/cloud";
 import { RegistryService, type TestingCopyRow } from "../registry/registry.service";
 import { WorktreeService } from "../worktree/worktree.service";
 import { AuthService } from "../auth/auth.service";
@@ -68,8 +73,15 @@ import { isTesterSession } from "../tester/tester-tools";
 import { copyCarryFiles } from "../env/carry-files";
 import { TestRunRecorder } from "./test-run-recorder";
 
-/** What «Запустити» asks for: a branch (its testing copy) or an open agent session (decision 1). */
-export type TestRunStart = { projectId: string; scenarioId: string; target: { kind: "branch"; branch: string } | { kind: "session"; sessionId: string } };
+/**
+ * What «Запустити» asks for: a scenario and what to test it on — a branch (its testing copy) or an
+ * open agent session (decision 1). «Дослідити застосунок» names no scenario: `exploration` carries
+ * the operator's hint, possibly empty.
+ */
+export type TestRunStart = { projectId: string; target: { kind: "branch"; branch: string } | { kind: "session"; sessionId: string } } & (
+  | { scenarioId: string }
+  | { exploration: { hint: string } }
+);
 
 /** A testing copy as the «Тестування» page lists it. `busy`: a run uses or waits for it. */
 export type TestingCopyView = { id: string; branch: string; path: string; lastUsedAt: string; busy: boolean };
@@ -96,6 +108,16 @@ const PREVIEW_SLICE_MS = 5_000;
 // Drafting and refining read the app's code a little and then answer once; past this the child is
 // wedged.
 const DRAFT_TIMEOUT_MS = 5 * 60_000;
+// How an exploratory run is named while it waits or is waited for: its flow has no title yet.
+const EXPLORATION_TITLE = "дослідження застосунку";
+// How many of the project's newest runs are searched for the flows earlier explorations built.
+const EXPLORED_LOOKBACK = 100;
+// The run's `error` for an exploration that built nothing; in the operator's words, like the wait notes.
+const NO_FLOW = "Агент завершив дослідження, не записавши жодного кроку";
+
+// What a run does: walks a saved scenario, or explores — then with the operator's hint and what
+// the project's scenarios and earlier explorations already cover.
+type RunJob = { scenario: TestScenario } | { hint: string; scenarios: TestScenario[]; explored: string[] };
 
 // One run this machine drives, from its insert to its end.
 type Driven = {
@@ -103,7 +125,9 @@ type Driven = {
   projectId: string;
   // Its target's chain (decision 16).
   key: string;
-  scenario: TestScenario;
+  // What the chain's notes call it: the scenario's title, or EXPLORATION_TITLE.
+  title: string;
+  job: RunJob;
   phase: "queued" | "preparing" | "running";
   stopAsked: boolean;
   sessionId?: string;
@@ -182,7 +206,7 @@ export class TestingService implements OnModuleInit, OnModuleDestroy {
 
   // ── runs ──────────────────────────────────────────────────────────────────────────────────
 
-  /** «Запустити»: the run is written `queued` and waits on its target's chain. */
+  /** «Запустити» and «Дослідити застосунок»: the run is written `queued` and waits on its target's chain. */
   async start(input: TestRunStart): Promise<TestRun> {
     const project = this.registry.listProjects().find((p) => p.id === input.projectId);
     if (!project) throw new NotFoundException("project not found");
@@ -217,27 +241,37 @@ export class TestingService implements OnModuleInit, OnModuleDestroy {
 
     const client = this.auth.cloudClient();
     const scenarios = await listTestScenarios(client, project.id);
-    const scenario = scenarios.find((s) => s.id === input.scenarioId);
-    if (!scenario) throw new NotFoundException("scenario not found");
-    let plan: TestRunPlan;
-    try {
-      plan = expandScenario(scenario, new Map(scenarios.map((s) => [s.id, s])));
-    } catch (err) {
-      if (err instanceof TestScenarioCycleError || err instanceof TestScenarioMissingError) throw new BadRequestException(err.message);
-      throw err;
+    let job: RunJob;
+    let plan: TestRunPlan = { main: [], cleanup: [] };
+    if ("exploration" in input) {
+      const hint = input.exploration.hint.trim();
+      if (hint.length > TEST_EXPLORATION_HINT_MAX) throw new BadRequestException(`the hint is longer than ${TEST_EXPLORATION_HINT_MAX} characters`);
+      const explored = (await listTestRuns(client, project.id, { limit: EXPLORED_LOOKBACK })).flatMap((r) => (r.exploration && r.scenarioTitle.trim() ? [r.scenarioTitle] : []));
+      job = { hint, scenarios, explored };
+    } else {
+      const scenario = scenarios.find((s) => s.id === input.scenarioId);
+      if (!scenario) throw new NotFoundException("scenario not found");
+      try {
+        plan = expandScenario(scenario, new Map(scenarios.map((s) => [s.id, s])));
+      } catch (err) {
+        if (err instanceof TestScenarioCycleError || err instanceof TestScenarioMissingError) throw new BadRequestException(err.message);
+        throw err;
+      }
+      if (!allPlanActions(plan).length) throw new BadRequestException("the scenario has no steps to run");
+      job = { scenario };
     }
-    if (!allPlanActions(plan).length) throw new BadRequestException("the scenario has no steps to run");
 
     const target: TestRunTarget = session
       ? { kind: "session", sessionId: session.id, sessionName: session.name, branch: session.branch }
       : { kind: "branch", branch };
     const key = chainKey(project.id, target);
+    const title = "scenario" in job ? job.scenario.title : EXPLORATION_TITLE;
     const ahead = this.queues.get(key)?.[0];
-    const aheadTitle = ahead ? this.runs.get(ahead)?.scenario.title : undefined;
+    const aheadTitle = ahead ? this.runs.get(ahead)?.title : undefined;
     const run = await insertTestRun(client, {
       projectId: project.id,
-      scenarioId: scenario.id,
-      scenarioTitle: scenario.title,
+      // An exploration's flow is titled by its agent, once built.
+      ...("scenario" in job ? { scenarioId: job.scenario.id, scenarioTitle: title } : { scenarioTitle: "", exploration: { hint: job.hint, description: "" } }),
       target,
       status: "queued",
       plan,
@@ -245,7 +279,7 @@ export class TestingService implements OnModuleInit, OnModuleDestroy {
     });
     this.recorder.track(run);
     this.registry.putLocalTestRun({ runId: run.id, projectId: project.id, status: "queued" });
-    this.runs.set(run.id, { id: run.id, projectId: project.id, key, scenario, phase: "queued", stopAsked: false });
+    this.runs.set(run.id, { id: run.id, projectId: project.id, key, title, job, phase: "queued", stopAsked: false });
     this.supervisor.publish({ type: "test_run_update", run });
     this.enqueue(key, run.id);
     return run;
@@ -292,7 +326,7 @@ export class TestingService implements OnModuleInit, OnModuleDestroy {
     void this.turn(next.id);
     for (const w of q.slice(1)) {
       const target = this.recorder.get(w)?.target;
-      if (target) void this.recorder.update(w, { error: waitNote(target, next.scenario.title) }).catch((err: unknown) => console.warn(`[testing] run ${w}: ${errText(err)}`));
+      if (target) void this.recorder.update(w, { error: waitNote(target, next.title) }).catch((err: unknown) => console.warn(`[testing] run ${w}: ${errText(err)}`));
     }
   }
 
@@ -304,18 +338,14 @@ export class TestingService implements OnModuleInit, OnModuleDestroy {
     try {
       this.registry.putLocalTestRun({ runId: id, projectId: d.projectId, status: "preparing" });
       await this.recorder.update(id, { status: "preparing", error: "" });
-      const at = await this.prepare(d);
+      const where = await this.prepare(d);
       if (d.stopAsked) return void (await this.end(d, "stopped"));
       const run = this.recorder.get(id)!;
-      const child = await this.supervisor.runTestScenario({
-        projectId: d.projectId,
-        parentId: at.parentId,
-        cwd: at.cwd,
-        runId: id,
-        scenario: d.scenario,
-        target: run.target,
-        plan: run.plan,
-      });
+      const launch = { projectId: d.projectId, ...where, runId: id, target: run.target };
+      const child =
+        "scenario" in d.job
+          ? await this.supervisor.runTestScenario({ ...launch, scenario: d.job.scenario, plan: run.plan })
+          : await this.supervisor.runTestExploration({ ...launch, hint: d.job.hint, scenarios: d.job.scenarios, explored: d.job.explored });
       d.sessionId = child.id;
       d.phase = "running";
       this.watch(d);
@@ -405,7 +435,15 @@ export class TestingService implements OnModuleInit, OnModuleDestroy {
     try {
       await this.recorder.update(d.id, (cur) => {
         const plan = finalizePlan(cur.plan, at);
-        return { status: outcome === "done" ? finishedRunStatus(plan) : outcome, plan, summary, finishedAt: at, error: outcome === "error" ? (detail ?? "") : "" };
+        // An exploration that recorded no step built no flow: the run's own failure, not a verdict on the app.
+        const empty = outcome === "done" && !!cur.exploration && !allPlanActions(plan).length;
+        return {
+          status: empty ? "error" : outcome === "done" ? finishedRunStatus(plan) : outcome,
+          plan,
+          summary,
+          finishedAt: at,
+          error: empty ? NO_FLOW : outcome === "error" ? (detail ?? "") : "",
+        };
       });
       written = true;
     } catch (err) {

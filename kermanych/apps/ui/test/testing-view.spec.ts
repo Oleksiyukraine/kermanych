@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { TestRun, TestScenario, TestStep } from '@kermanych/core';
-import { activeRunsOf, currentStepId, lastRunByScenario, planNumbers, referableScenarios, scenarioPlanView } from '../src/lib/testing-view';
+import { activeRunsOf, currentStepId, explorationsOf, lastRunByScenario, planNumbers, referableScenarios, scenarioPlanView } from '../src/lib/testing-view';
 
 // docs/specs/2026-12-02-testing-scenarios.md. What the operator would notice on «Тестування»: the
 // rail showing an older run as the last one, a reference picker offering a scenario whose save the
@@ -52,6 +52,31 @@ describe('lastRunByScenario', () => {
     ]);
     expect(last.get('s1')?.id).toBe('new');
     expect(last.get('s2')?.id).toBe('other');
+  });
+});
+
+// docs/specs/2026-12-06-exploratory-testing.md: an exploratory run walks no scenario. What the
+// operator would notice: it shown as some scenario's last result, or a finished exploration
+// missing from «Дослідження».
+describe('exploratory runs', () => {
+  const { scenarioId: _none, ...base } = run();
+  const explored = (over: Partial<TestRun> = {}): TestRun => ({ ...base, scenarioTitle: '', exploration: { hint: '', description: '' }, ...over });
+
+  it('are no scenario’s last run', () => {
+    const last = lastRunByScenario([explored({ id: 'x' }), run({ id: 'r', scenarioId: 's1' })]);
+    expect([...last].map(([scenarioId, r]) => [scenarioId, r.id])).toEqual([['s1', 'r']]);
+  });
+
+  it('are listed once finished, and found by the flow’s title or the operator’s hint', () => {
+    const runs = [
+      explored({ id: 'live', status: 'running' }),
+      explored({ id: 'named', scenarioTitle: 'Товар: створити' }),
+      explored({ id: 'hinted', exploration: { hint: 'розділ Замовлення', description: '' } }),
+      run({ id: 'of-a-scenario' }),
+    ];
+    expect(explorationsOf(runs).map((r) => r.id)).toEqual(['named', 'hinted']);
+    expect(explorationsOf(runs, 'товар').map((r) => r.id)).toEqual(['named']);
+    expect(explorationsOf(runs, 'ЗАМОВЛЕННЯ').map((r) => r.id)).toEqual(['hinted']);
   });
 });
 

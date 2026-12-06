@@ -139,9 +139,10 @@ export const useTesting = defineStore('testing', () => {
 
   // ── Scenarios ──────────────────────────────────────────────────────────
 
-  async function createScenario(projectId: string, input: TestScenarioInput): Promise<TestScenario> {
+  /** `sourceRunId`: the exploratory run the scenario is saved from («Зберегти як сценарій»). */
+  async function createScenario(projectId: string, input: TestScenarioInput, sourceRunId?: string): Promise<TestScenario> {
     if (IS_PREVIEW) throw refused();
-    const created = await cloudCreateScenario(auth.client, projectId, input).catch((e: unknown) => {
+    const created = await cloudCreateScenario(auth.client, projectId, input, sourceRunId).catch((e: unknown) => {
       throw scenarioError(e);
     });
     putScenario(created);
@@ -187,6 +188,18 @@ export const useTesting = defineStore('testing', () => {
   async function startRun(projectId: string, scenarioId: string, target: TestRunStartTarget): Promise<TestRun> {
     if (IS_PREVIEW) throw refused();
     const run = await api.testingStartRun({ projectId, scenarioId, target });
+    putRun(run);
+    return run;
+  }
+
+  /**
+   * «Дослідити застосунок» (docs/specs/2026-12-06-exploratory-testing.md): a run with no scenario —
+   * its agent builds the flow itself, from `hint` when the operator gave one. Answers `queued`
+   * like startRun.
+   */
+  async function startExploration(projectId: string, target: TestRunStartTarget, hint: string): Promise<TestRun> {
+    if (IS_PREVIEW) throw refused();
+    const run = await api.testingStartRun({ projectId, target, exploration: { hint } });
     putRun(run);
     return run;
   }
@@ -251,6 +264,7 @@ export const useTesting = defineStore('testing', () => {
     draftSteps,
     refineSteps,
     startRun,
+    startExploration,
     stopRun,
     deleteRun,
     fileIssues,
