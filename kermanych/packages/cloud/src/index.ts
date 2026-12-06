@@ -15,6 +15,7 @@ export type {
   Task,
   TaskInsert,
   TaskPatch,
+  TaskSource,
   AiScope,
   AiOwner,
   AiSkill,
@@ -133,7 +134,6 @@ export {
   createProject,
   patchProject,
   deleteProject,
-  setProjectLinks,
 } from "./projects";
 
 export type {

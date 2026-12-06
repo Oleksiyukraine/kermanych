@@ -81,7 +81,7 @@
                   :project="p"
                   indent
                   :active="p.id === store.selectedProjectId"
-                  :attention="attentionOf(p.id)"
+                  :attention="rowAttention(p.id)"
                   :minion="minionProjects.has(p.id)"
                   :mcp="mcpSummary.summary[p.id]"
                   :draggable="hasCloudList && !moving.busyFor(p.id)"
@@ -102,7 +102,7 @@
                   :project="p"
                   indent
                   :active="p.id === store.selectedProjectId"
-                  :attention="attentionOf(p.id)"
+                  :attention="rowAttention(p.id)"
                   :minion="minionProjects.has(p.id)"
                   :mcp="mcpSummary.summary[p.id]"
                   @click="selectProject(p.id)"
@@ -1140,6 +1140,15 @@ const attentionById = computed(() => attentionByProject(store.sessions, seen.isU
 
 function attentionOf(projectId: string): Attention {
   return attentionById.value.get(projectId) ?? NO_ATTENTION;
+}
+
+// The marks beside a project's OWN row count a multi-repo session under each of its repositories
+// (docs/specs/2026-12-05-multi-repo-tasks.md, decision 4): the task is listed in every one of
+// them. `attentionById` counts it once, under its own project, which is what a workspace's sum
+// and the Dock's number need.
+const attentionShown = computed(() => attentionByProject(store.sessions, seen.isUnseen, true));
+function rowAttention(projectId: string): Attention {
+  return attentionShown.value.get(projectId) ?? NO_ATTENTION;
 }
 
 // The Dock icon's number (docs/specs/2026-11-01-dock-attention.md): «ваш хід» summed over every

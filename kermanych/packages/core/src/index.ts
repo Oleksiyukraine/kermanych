@@ -61,6 +61,9 @@ export {
   branchName,
   uniqueSlug,
   worktreeDir,
+  multiRepoFolder,
+  repoFolderNames,
+  sessionFolderOf,
   WORKTREE_FOLDERS,
   isGitBranchName,
   BRANCH_PREFIXES,
@@ -289,6 +292,8 @@ export {
   type DocsGateFailure,
   type DocsGateInput,
   type DocsGate,
+  type DocsGateRepo,
+  type DocsRepo,
 } from "./doc-policy";
 export { chunkMarkdown, type DocChunk } from "./doc-chunk";
 export {
@@ -816,13 +821,20 @@ export {
 } from "./minion";
 export {
   repoRole,
-  crossRepoBlock,
+  reposBlock,
+  repoAddedNotice,
+  readReposBlock,
+  taskSourceBlock,
+  repoScopeNote,
+  docsWriteRepo,
+  previewProjectId,
   crossRepoPrBlock,
   crossRepoCommitBlock,
   prRepoKey,
   remoteRepoKey,
   crossRepoPrState,
   type CrossRepoEntry,
+  type ReadRepoEntry,
 } from "./cross-repo";
 export {
   PR_LOOP_MODES,

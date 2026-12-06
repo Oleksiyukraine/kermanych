@@ -76,7 +76,10 @@ export function sessionDraftKey(sessionId: string): string {
   return `session:${sessionId}`;
 }
 
-/** The draft key of a new card in a project — shared by the board's editor and the launcher. */
+/**
+ * The draft key of a new card in a project — shared by the board's editor and the launcher. The
+ * launcher opened under a workspace scope, with no repository picked yet, keys it by the workspace.
+ */
 export function newTaskDraftKey(projectId: string): string {
   return `task-new:${projectId}`;
 }

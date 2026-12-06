@@ -1,4 +1,4 @@
-import { join } from "path";
+import { basename, dirname, join } from "path";
 import { stripHelpers } from "./helpers";
 
 // Cyrillic → Latin transliteration so a task written in Ukrainian (or Russian)
@@ -72,4 +72,36 @@ export const WORKTREE_FOLDERS = [".worktrees", ".gitworktree"] as const;
 export function worktreeDir(repoRoot: string, branch: string, folder: (typeof WORKTREE_FOLDERS)[number] = WORKTREE_FOLDERS[0]): string {
   if (!isGitBranchName(branch)) throw new Error(`not a branch name: ${branch}`);
   return join(repoRoot, folder, ...branch.split("/"));
+}
+
+// A multi-repo session's folder (docs/specs/2026-12-05-multi-repo-tasks.md, decision 5): the
+// agent's working directory, holding a worktree of each repository on the session's branch.
+// Repositories that sit side by side in one folder get it beside them, in that folder's own
+// `.worktrees/<branch>` — the folder's `AGENTS.md` and skills then apply as they do when the
+// operator starts an agent there. Repositories scattered over the disk get `<fallback>/<branch>`.
+export function multiRepoFolder(repoRoots: readonly string[], branch: string, fallback: string): string {
+  if (!isGitBranchName(branch)) throw new Error(`not a branch name: ${branch}`);
+  const parents = new Set(repoRoots.map((r) => dirname(r)));
+  const root = parents.size === 1 ? join([...parents][0]!, WORKTREE_FOLDERS[0]) : fallback;
+  return join(root, ...branch.split("/"));
+}
+
+// Each repository's folder inside the session folder: the name of its own folder, so the paths a
+// product folder's `AGENTS.md` uses stay true. Two repositories with one folder name (they sit in
+// different folders) get `-2`, `-3` in the order given; names already `taken` are stepped over.
+export function repoFolderNames(repoRoots: readonly string[], taken: readonly string[] = []): string[] {
+  const used = new Set(taken);
+  return repoRoots.map((r) => {
+    const name = uniqueSlug(basename(r) || "repo", used);
+    used.add(name);
+    return name;
+  });
+}
+
+// The session folder of a session row: the folder its worktrees sit in. Undefined for a
+// single-repository session, and for a finished one (its worktrees are gone).
+export function sessionFolderOf(s: { worktreePath: string; extraRepos?: readonly { worktreePath: string }[] | undefined }): string | undefined {
+  if (!s.extraRepos?.length) return undefined;
+  const any = s.worktreePath || s.extraRepos.find((r) => r.worktreePath)?.worktreePath;
+  return any ? dirname(any) : undefined;
 }

@@ -419,6 +419,8 @@ export const useBoard = defineStore('board', () => {
   // type is an absent key, not a null.
   function applyPatch(task: Task, patch: TaskPatch): Task {
     const next: Task = { ...task };
+    // The card's first repository replaced (docs/specs/2026-12-05-multi-repo-tasks.md, decision 1).
+    if (patch.projectId !== undefined) next.projectId = patch.projectId;
     if (patch.title !== undefined) next.title = patch.title;
     if (patch.description !== undefined) next.description = patch.description;
     if (patch.assigneeId !== undefined) {

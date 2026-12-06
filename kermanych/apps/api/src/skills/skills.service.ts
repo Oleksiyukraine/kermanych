@@ -4,10 +4,11 @@
 // The materialised directory doubles as the offline cache — there is no SQLite mirror.
 import { Injectable } from "@nestjs/common";
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import type { Dirent } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import {
   agentById,
   assignedBlock,
@@ -61,7 +62,12 @@ export type Resolved = { def: SkillDef; source: SkillView["source"] };
 // workspace and the launching user are added when known (a local-only project has no
 // workspace; an offline or older launch may lack the signed-in user). Precedence everywhere
 // on this path is exactly this order: user > project > workspace, then the code defaults.
-export type AiScopeSet = { projectId: string; workspaceId?: string; userId?: string };
+// A multi-repo session (docs/specs/2026-12-05-multi-repo-tasks.md, decision 6) works in several
+// projects' repositories from a folder above them. `otherProjectIds`: the projects of its other
+// repositories, in the card's order — their rows join the session's own project's, which wins a
+// name both define. `repoDirs`: the worktree of every repository — where the repositories' own
+// skills are, because omp discovers skill directories only in its working directory.
+export type AiScopeSet = { projectId: string; workspaceId?: string; userId?: string; otherProjectIds?: readonly string[]; repoDirs?: readonly string[] };
 
 const SCOPE_RANK: Record<AiScope, number> = { user: 0, project: 1, workspace: 2 };
 
@@ -69,8 +75,19 @@ export function scopeOwners(scope: AiScopeSet): AiOwner[] {
   const owners: AiOwner[] = [];
   if (scope.userId) owners.push({ scope: "user", id: scope.userId });
   owners.push({ scope: "project", id: scope.projectId });
+  for (const id of scope.otherProjectIds ?? []) owners.push({ scope: "project", id });
   if (scope.workspaceId) owners.push({ scope: "workspace", id: scope.workspaceId });
   return owners;
+}
+
+// Where a scope's library is laid out: the project's own directory, or — a multi-repo session's
+// merged library is no single project's — one named by a digest of its projects, in their order
+// (two UUIDs do not fit a name-sized path segment). The overlay is its sibling `<dir>.config.yml`.
+export function libraryDir(scope: AiScopeSet): string {
+  const key = scope.otherProjectIds?.length
+    ? `multi-${createHash("sha256").update([scope.projectId, ...scope.otherProjectIds].join("\n")).digest("hex").slice(0, 32)}`
+    : scope.projectId;
+  return join(skillsRoot(), key);
 }
 
 // One row per name across scopes: the most specific owner wins (user > project > workspace),
@@ -148,6 +165,15 @@ export async function repoSkillNames(cwd: string): Promise<Map<string, string>> 
       found.set(e.name, file);
     }
   }
+  return found;
+}
+
+// The skills a session's repositories define themselves: its cwd's, or for a multi-repo session
+// every repository's (`scope.repoDirs`) — the first repository to define a name keeps it.
+async function scopeRepoSkills(scope: AiScopeSet, cwd: string): Promise<Map<string, string>> {
+  if (!scope.repoDirs?.length) return repoSkillNames(cwd);
+  const found = new Map<string, string>();
+  for (const dir of scope.repoDirs) for (const [name, file] of await repoSkillNames(dir)) if (!found.has(name)) found.set(name, file);
   return found;
 }
 
@@ -526,7 +552,7 @@ export class SkillsService {
     // delivering anything at all. Same degradation as an unreachable cloud, one layer up.
     const [library, repo] = await Promise.all([
       this.readSkills(scope).catch(() => [] as AiSkill[]),
-      repoSkillNames(cwd).catch(() => undefined),
+      scopeRepoSkills(scope, cwd).catch(() => undefined),
     ]);
     if (!repo) return { block: "", view: [], missing: [] };
     const resolved = new Map(resolveSkills(library).map((r) => [r.def.name, r]));
@@ -592,15 +618,28 @@ export class SkillsService {
     return { view, repo: Object.fromEntries(repoSkills) };
   }
 
+  // The custom skill directories a launch must keep: the cwd's effective list and, for a
+  // multi-repo session, each repository's too — its `.omp/config.yml` is not read from the folder
+  // above it — with a repository's relative entry resolved against that repository. Undefined
+  // when any read failed: an overlay must not be written blind.
+  private async inheritedDirs(scope: AiScopeSet, cwd: string): Promise<string[] | undefined> {
+    const lists = await Promise.all([
+      this.readCustomDirs(cwd),
+      ...(scope.repoDirs ?? []).map(async (repo) => (await this.readCustomDirs(repo))?.map((d) => (isAbsolute(d) || d.startsWith("~") ? d : join(repo, d)))),
+    ]);
+    return lists.every((l): l is string[] => l !== undefined) ? lists.flat() : undefined;
+  }
+
   // Never blocks a launch: every filesystem, cloud or config failure degrades to
   // `stale: true` with whatever is already on disk. `configPath` is absent when the overlay
   // was not written — passing omp a --config that does not exist would break the session. The
   // on-disk directory stays keyed on the PROJECT (the session's checkout is a project's), even
-  // though the resolved content now merges the workspace and the user in too.
+  // though the resolved content now merges the workspace and the user in too; a multi-repo
+  // session's has its own (libraryDir).
   async materialize(scope: AiScopeSet, cwd: string): Promise<Materialized> {
     assertProjectId(scope.projectId);
-    const dir = join(skillsRoot(), scope.projectId);
-    const overlay = join(skillsRoot(), `${scope.projectId}.config.yml`);
+    const dir = libraryDir(scope);
+    const overlay = `${dir}.config.yml`;
 
     // Both reads happen before any write, and the two degradations are tracked apart because
     // they forbid different things. A failed REPO SCAN leaves no trustworthy shadow map, so
@@ -613,7 +652,7 @@ export class SkillsService {
     let repoFailed = false;
     let cloudFailed = false;
     try {
-      repo = await repoSkillNames(cwd);
+      repo = await scopeRepoSkills(scope, cwd);
     } catch {
       repoFailed = true;
     }
@@ -636,7 +675,7 @@ export class SkillsService {
     let configPath: string | undefined;
     try {
       await mkdir(dir, { recursive: true });
-      const inherited = await this.readCustomDirs(cwd);
+      const inherited = await this.inheritedDirs(scope, cwd);
       if (inherited === undefined) {
         // An overlay written blind would REPLACE the operator's and the repository's own
         // directories. Losing the library for this launch is strictly better than erasing
@@ -646,7 +685,10 @@ export class SkillsService {
         // The overlay is a SIBLING of the scanned directory, never inside it. A prior entry for
         // Kermanych's own directory is dropped rather than kept in place, so the appended copy
         // is the only one and our directory can never outrank a directory someone else declared.
-        const dirs = [...new Set(inherited.filter((d) => d !== dir)), dir];
+        // A multi-repo session starts above its repositories, where omp discovers none of their
+        // skill directories: each one that holds a skill is named here, ahead of Kermanych's.
+        const repoDirs = scope.repoDirs?.length ? [...repo.values()].map((file) => dirname(dirname(file))) : [];
+        const dirs = [...new Set([...inherited, ...repoDirs].filter((d) => d !== dir)), dir];
         await writeFile(overlay, renderOverlay(dirs), "utf8");
         configPath = overlay;
       }

@@ -370,7 +370,7 @@ export class PrLoopService implements OnModuleInit, OnModuleDestroy {
         headSha: pull.head.sha,
         branch: s.branch,
         base: this.supervisor.syncBaseOf(r.base),
-        ...(r.linked ? { repo: { name: r.name, path: r.dir } } : {}),
+        ...(r.apart ? { repo: { name: r.name, path: r.dir } } : {}),
         checks,
         ci: {
           ...ciSummary(checks, this.now()),

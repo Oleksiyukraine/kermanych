@@ -413,6 +413,8 @@ export const en: MessageSchema = {
       worktreeSelfInstall: 'the agent ran {command} itself (command #{nth}, {time})',
       worktreeSelfBorrow: 'the agent linked node_modules from the main checkout (command #{nth}, {time})',
       base: 'Base',
+      source: 'Source',
+      sourceHint: 'The document this task was filed from with “Task →”: the project, the session’s branch, the file and the commit.',
       context: 'Context',
       skills: 'Skills',
       skillsHint: 'Skills from this session’s entire loaded transcript — including turns inherited from the parent when the branch was forked. A skill a subagent used isn’t shown here.',
@@ -428,7 +430,7 @@ export const en: MessageSchema = {
       usedTitle: 'Documentation used',
       usedHint: 'Documentation files the agent read while working — collected from its read calls in the transcript and kept on the task card, so the list survives a restart. The file cannot be opened from here; its path can be copied.',
       changedTitle: 'Created or updated',
-      finishedHint: 'This session’s worktree was removed — the list is kept on the task card. To open a diff or create a task from a document, press ↻ “Reopen” at the top.',
+      finishedHint: 'This session’s worktree was removed — the list is kept on the task card. “Task →” reads the document from the session’s branch; to open a diff, press ↻ “Reopen” at the top.',
       kind: {
         spec: 'spec',
         plan: 'plan',
@@ -523,13 +525,6 @@ export const en: MessageSchema = {
       typeLabel: 'Branch type',
       worktreeLabel: 'Isolate in a worktree',
       worktreeDesc: 'A separate folder, a separate checkout. The agent won’t touch your working state.',
-      // A cross-repo card (2026-12-02-cross-repo-cards spec, decisions 2–3).
-      linkedLabel: 'Linked repositories',
-      linkedDesc: 'The agent also works in the checked repositories: the same branch, a worktree in each, one PR per repository.',
-      linkedNotBound: 'not bound on this machine',
-      linkedUnlinked: 'no longer linked — uncheck it',
-      worktreeForced: 'A task with linked repositories always runs in a worktree.',
-      linkedManagedOnly: 'A task with linked repositories launches only in Kermanych mode.',
       hiddenLabel: 'Hide from the board',
       hiddenDesc: 'The task stays in Tasks and launches like any other — it just won’t take a column slot on the team board.',
       deepLabel: 'Deep analysis',
@@ -562,7 +557,6 @@ export const en: MessageSchema = {
     hints: {
       bind: 'Bind the local repository folder',
       publishFirst: 'This project lives only on this machine — publish it to a workspace and the task becomes visible to the team.',
-      pickProject: 'A new task belongs to one project — pick a project in the switcher at the top.',
     },
     merge: {
       reviewTitle: 'Hand the reviewer’s conclusion to the doer',
@@ -677,6 +671,7 @@ export const en: MessageSchema = {
         readFailed: 'Couldn’t read the preview settings: {error}',
       },
       rowAria: 'Branch preview',
+      repo: 'Preview repository: a task of several repositories previews one of them at a time',
       start: 'Start preview',
       stop: 'Stop preview',
       restart: 'Restart preview',
@@ -826,7 +821,11 @@ export const en: MessageSchema = {
       assignee: 'Assignee',
       unassigned: 'unassigned',
       description: 'Description — the agent starts from it',
-      origin: 'A document from project “{project}” (branch {branch}, file {path}). Work on that branch is still in progress.',
+      origin: 'A document from project “{project}” (branch {branch}, file {path}{commit}).',
+      originCommit: ', commit {sha}',
+      originPr: 'PR: {url}.',
+      originOpen: 'Work on that branch is still in progress.',
+      originFinished: 'The session on that branch is finished.',
       framing: {
         apiRequest: 'This is a request from the client side, not a finished design. What binds here is the client’s requirements: the flow, the data and events it needs, the constraints, and what the client code already relies on. The proposed contract and the assumptions about the backend are only a proposal by an author who has not seen this repository: check them against the backend’s architecture and change them if there is a better design. In the handoff for the frontend, say where the contract departs from the proposal, and why.',
         handoff: 'This is a handoff from the backend. The contract it describes is already built (except the parts marked as not ready yet), so the client adapts to it; if it gets in the way, raise it as a question instead of working around it. The suggestions for the client are not binding: how to build the UI and the client logic is your call, by this repository’s architecture.',
@@ -834,7 +833,10 @@ export const en: MessageSchema = {
       copy: 'Copy text',
       copied: 'Text copied',
       create: 'Create task',
+      createRun: 'Create and start',
       created: 'Task “{title}” created in “{project}”',
+      started: 'Task “{title}” created in “{project}” — the agent has started',
+      startFailed: 'Task “{title}” was created, but its agent could not be started: {error}',
       unreadable: 'The document could not be read as text.',
       notCloud: 'This session’s project is not published to a workspace — there is nowhere to create the task.',
       cloudUnread: 'The cloud project list could not be read — there is no connection to the cloud. Try again once it is back.',
@@ -970,6 +972,29 @@ export const en: MessageSchema = {
       loadFailed: 'Could not read the Minion’s state: {error}',
       findingsSkill: 'Cards from «Findings» also get the {name} skill — rules for bug, security, tech-debt and docs; «Library» can override or switch it off.',
     },
+  },
+  // Multi-repo tasks (docs/specs/2026-12-05-multi-repo-tasks.md): the “Repositories” field of
+  // the launcher and of the board's card editor.
+  repos: {
+    label: 'Repositories',
+    hint: 'The workspace’s projects this task works in. Pick several and one agent works in all of them.',
+    hintMulti: 'One agent works in all of them: the same branch and a worktree in each, one PR per repository with changes.',
+    pickOne: 'Pick at least one repository',
+    min: 'A task works in at least one repository: to replace it, tick another one first.',
+    notBound: '{project} — not bound on this machine',
+    bindOne: 'The repository “{project}” is not bound on this machine: the task can go to the backlog, it cannot launch here.',
+    started: 'The task has started: its repositories change only in its session.',
+    worktreeForced: 'A task of several repositories always runs in worktrees — one per repository.',
+    managedOnly: 'A task of several repositories launches only in Kermanych mode.',
+    branchHint: 'the same branch in every repository, off its own default branch',
+    filesMulti: 'In a task of several repositories, write a file’s path from its repository’s folder.',
+    add: 'Add a repository…',
+    addTitle: 'Add “{project}” to the task?',
+    addMulti: 'The agent gets a worktree of “{project}” on the branch {branch} in the session folder, and is told about the new repository.',
+    addSingle:
+      'The task becomes a task of several repositories: the session’s worktree moves into a session folder, a worktree of “{project}” on the branch {branch} appears beside it, the agent starts again there with the same conversation, and the preview stops.',
+    addConfirm: 'Add',
+    added: 'The repository “{project}” was added — the agent has been told.',
   },
   // «Тестувальник» (docs/specs/2026-11-04-qa-tester-agent.md): the run button, its refusals, the
   // per-item verdicts and the hand-off to the doer. Its settings are `testing.settings`.
@@ -1632,8 +1657,6 @@ export const en: MessageSchema = {
       createTitle: 'New task',
       editTitle: 'Edit task',
       esc: 'Esc — close',
-      project: 'Project',
-      projectPlaceholder: 'choose a project',
       title: 'Task title',
       titlePlaceholder: 'what exactly needs doing',
       description: 'Description',
@@ -1654,6 +1677,7 @@ export const en: MessageSchema = {
       estimate: 'Estimate, h',
       estimatePlaceholder: 'not estimated',
       assignee: 'Assignee',
+      source: 'Source: {source}',
       unassignedName: 'Unassigned',
       unassigned: 'unassigned',
       staleNote: '⚠ No changes in a while — the assignee’s machine seems offline.',
@@ -1975,7 +1999,7 @@ export const en: MessageSchema = {
       },
       'project-git': {
         label: 'Git settings',
-        sub: 'base, PRs, commits, linked projects, token',
+        sub: 'base, PRs, commits, token',
         blurb: 'Where the agent branches from, the rules it follows when writing commits and PRs, and the token it uses for git.',
       },
       'project-files': {
@@ -2115,10 +2139,6 @@ export const en: MessageSchema = {
       tokenBindHint: 'Bind a local repository folder — the token is stored in its {env}.',
       tokenReveal: 'Show',
       tokenHide: 'Hide',
-      linked: 'Linked projects',
-      linkedNone: 'This workspace has no other projects to link this one to.',
-      linkedNote:
-        'Cards of this project can then also work in the linked projects’ repositories — they are checked in the task launcher. A link goes both ways and every workspace member sees it.',
     },
     docs: {
       folders: 'Documentation folders',
@@ -3779,7 +3799,7 @@ export const en: MessageSchema = {
       send: 'Pass to the agent',
     },
     repos: {
-      label: 'Linked repositories’ PRs',
+      label: 'The task’s other repositories’ PRs',
       noPr: 'no PR',
       details: '{stage} in {repo}: details',
       tally: 'PRs merged: {merged} of {total}',
@@ -4134,6 +4154,7 @@ export const en: MessageSchema = {
       browsing: 'The agent is working in the browser',
       findings: 'Open findings: {n}',
       draft: 'Draft: unsent text waits here',
+      repos: 'The task’s repositories',
     },
     analysisMark: {
       label: 'analysis',
@@ -4325,6 +4346,7 @@ export const en: MessageSchema = {
         viewMode: 'Header controls of the diff and file viewers. ± turns the diff off to show the whole current file (not offered for binary or deleted files). Source · split · preview appear for .md, .markdown, .html, .htm and .pdf only; a PDF never opens on source. Both choices are remembered per device across files. In split, the divider drags (KSplitPanes; arrows nudge it, double-click resets to half and half).',
         sessionFork: 'fork: a branch and a review under the parent agent',
         sessionRemove: 'removed in place: ✕ on card hover',
+        sessionRepos: 'a task of several repositories: their names under the branch — the card is listed under each of those projects',
         sessionFindings: 'findings: ⚑ with the open count — the agent noticed problems outside its task, and they await a decision',
         sessionDeep: 'deep analysis: the «analysis» mark — the agent asks and documents first, and codes once approved',
         sessionMinion: 'minion: the «minion» mark — the Minion runs the session by itself; «decision needed» — it stopped on a choice that is yours (the reason is in the tooltip); «not needed» — nothing to change, the card is closed (the evidence is in the tooltip)',
@@ -4884,11 +4906,18 @@ export const en: MessageSchema = {
       'An agent without a worktree is already running in this project — finish or delete it, or turn “Isolate in a worktree” back on.',
     inplace_detached_head:
       'The project repository is on a detached HEAD — check out a branch, or turn “Isolate in a worktree” back on.',
-    // A cross-repo card (2026-12-02-cross-repo-cards spec, decision 3).
-    linked_project_not_bound:
-      'The linked project “{project}” is not bound on this machine — bind its folder or uncheck it.',
-    linked_project_not_linked:
-      'The project “{project}” is no longer linked to the card’s project — uncheck it in the launcher.',
+    // A multi-repo task (2026-12-05-multi-repo-tasks spec, decisions 2 and 5).
+    repo_not_bound:
+      'The repository “{project}” is not bound on this machine — bind its folder or remove it from the task.',
+    repo_other_workspace:
+      'The project “{project}” is not in this task’s workspace — remove it from “Repositories”.',
+    session_folder_taken: 'The session folder {path} is already taken — remove it or change the branch name.',
+    repo_add_native: 'A native session works in one repository: several repositories need Kermanych mode.',
+    repo_add_no_worktree: 'A repository can be added only to a session that works in a worktree of its own.',
+    repo_add_busy: 'The agent is working — add the repository once its turn ends.',
+    repo_already_added: 'The repository “{project}” is already in this task.',
+    repo_branch_taken:
+      'The repository “{project}” already has the branch {branch} — delete it, or add the repository to another task.',
     voice_key_missing: 'No OpenAI key: Settings → App → “Voice”.',
     voice_key_invalid: 'OpenAI refused the key — check it in Settings → “Voice”.',
     voice_no_access: 'This OpenAI key has no access to {model}.',
@@ -4994,6 +5023,9 @@ export const en: MessageSchema = {
     conflict_fix_push_failed: 'Could not push {branch}: {reason}. Press “Fix” again or “Commit” in the “Finish the session” window.',
     base_fetch_failed_repo: 'Repository “{repo}”: could not update origin/{base} — the branch was created from {ref} as of the last successful fetch, so the base may not be the latest.',
     pr_behind_base_repo: 'The PR in repository “{repo}” is missing {count} commit from origin/{base}: the agent did not merge the base or did not push the merge. Press “Commit” in the “Finish the session” window. | The PR in repository “{repo}” is missing {count} commits from origin/{base}: the agent did not merge the base or did not push the merge. Press “Commit” in the “Finish the session” window.',
+    // The rest of the workspace, for reading (2026-12-05-multi-repo-tasks spec, decision 12).
+    read_repos: 'For reading, the agent has copies of the workspace’s other repositories: {repos}.',
+    read_repos_stale: 'Could not update from origin: {repos} — these copies are as of the last successful fetch.',
     // The backend child died MID-SESSION — its launch succeeded long ago, so there is nobody to
     // throw to and this transcript row is the only account of it. The same fault at launch time
     // becomes a `runtime_*` error above instead.

@@ -46,6 +46,7 @@ import { useSessionBrowser } from 'stores/browser';
 import { useAsyncAction } from '../../composables/useAsyncAction';
 import { useTaskDetails } from '../../composables/useTaskDetails';
 import { qaRunState, testRunRoute, type QaRunState } from '../../lib/tester';
+import { previewProjectOf } from '../../lib/task-repos';
 import KBtn from 'components/kit/KBtn.vue';
 import KChipSelect from 'components/kit/KChipSelect.vue';
 import KSpinner from 'components/kit/KSpinner.vue';
@@ -95,7 +96,8 @@ watch(
   { immediate: true },
 );
 
-const platform = computed(() => store.projects.find((p) => p.id === props.session.projectId)?.platform);
+// The app under test: the session's project, or a multi-repo session's previewed repository.
+const platform = computed(() => previewProjectOf(props.session, store.sessions, store.projects)?.platform);
 // A Mobile project runs on the doer's device (docs/specs/2026-11-04-tester-mobile-device.md):
 // its preview lives in the «Пристрій» tab, and a run starts it clean (decision 6, no dialog).
 const device = computed(() => platformHasDevice(platform.value));

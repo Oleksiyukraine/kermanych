@@ -66,6 +66,16 @@ describe('attentionByProject', () => {
     expect(attentionByProject([done], noneUnseen).has('p1')).toBe(false);
   });
 
+  // docs/specs/2026-12-05-multi-repo-tasks.md, decision 4: a project's own row marks a multi-repo
+  // session under each of its repositories, while the figures that get summed count it once.
+  it('counts a multi-repo session under every repository only when asked to', () => {
+    const both = session({ id: 'a', status: 'waiting_input', extraRepos: [{ projectId: 'p2', worktreePath: '/w/p2' }] });
+    expect(attentionByProject([both], allUnseen).has('p2')).toBe(false);
+    const shown = attentionByProject([both], allUnseen, true);
+    expect(shown.get('p1')?.input).toBe(1);
+    expect(shown.get('p2')?.input).toBe(1);
+  });
+
   it('leaves stopped, chats, archived, merged and backlog rows unmarked', () => {
     const map = attentionByProject(
       [

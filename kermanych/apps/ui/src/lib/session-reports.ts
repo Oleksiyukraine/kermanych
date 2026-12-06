@@ -39,13 +39,14 @@ export function unionInOrder(card: readonly string[] | undefined, live: readonly
  * listing arrives (`liveFiles` null), so the tab does not open empty and then fill. A finished
  * session (merged, or its worktree retired) has no listing to ask for and nothing behind a row:
  * the diff and «Задача →» would only meet `session has no worktree`, so its rows are the card's
- * and LIST-ONLY.
+ * and LIST-ONLY. A live row may carry more than the card's does (a multi-repo session's names its
+ * repository): it passes through as it came.
  */
-export function changedDocsView(input: {
+export function changedDocsView<T extends DocChange>(input: {
   finished: boolean;
-  liveFiles: readonly DocChange[] | null;
+  liveFiles: readonly T[] | null;
   card: readonly DocChange[] | undefined;
-}): { docs: DocChange[]; listOnly: boolean } {
+}): { docs: (T | DocChange)[]; listOnly: boolean } {
   if (input.finished) return { docs: [...(input.card ?? [])], listOnly: true };
   if (input.liveFiles) return { docs: input.liveFiles.filter((f) => isDocPath(f.path)), listOnly: false };
   return { docs: [...(input.card ?? [])], listOnly: false };

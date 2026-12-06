@@ -30,19 +30,15 @@
             <span class="agents__map-btn-count mono">{{ t('agents.map.activeCount', activeAgents) }}</span>
           </button>
           <div class="agents__board-controls">
-            <!-- Creating anything needs ONE project (a session row carries a projectId), so
-                 under a workspace scope this is the one control that cannot act. Its reason is
-                 the visible line below and NOT a `title`: KBtn routes `title` into v-tip,
-                 which binds mouseenter/focusin on the element, and Chromium dispatches
-                 neither on a disabled button — nor can one take focus. A tooltip on a
-                 disabled control is unreachable by construction.
+            <!-- A task starts from the scope itself: a project preselects its repository, a
+                 workspace lets the launcher's «Репозиторії» pick one or several
+                 (docs/specs/2026-12-05-multi-repo-tasks.md, decision 3).
                  A split button: the main half is the plain «Нова задача», ▾ offers the other
                  ways to start one — today «Глибокий аналіз». -->
             <KSplitButton
               :label="t('agents.board.newTask')"
               :menu-label="t('agents.board.newTaskMenu')"
               :items="newTaskModes"
-              :disabled="!store.selectedProjectId"
               @click="openLauncher()"
               @select="onNewTaskMode"
             />
@@ -95,12 +91,6 @@
           </div>
         </div>
 
-        <!-- Why «Нова задача» cannot act — a muted line above the cards the scope decided; the
-             rule beneath keeps the cards reading as a separate list. -->
-        <div v-if="!store.selectedProjectId" class="agents__notes mono">
-          <p class="agents__note">{{ t('agents.hints.pickProject') }}</p>
-        </div>
-
         <!-- THE LIST — one flat, windowed run of rows: under «Задачі» my cloud backlog cards
              first, then the note about whatever stranded pre-cutover local rows follow, then
              the session cards. Flat because it is VIRTUALISED — only the pages around the fold
@@ -130,6 +120,7 @@
                  session cards do, which is why they pass theirs. -->
             <KSessionCard
               v-else-if="item.kind === 'card'"
+              :repos="reposLabel(taskRepoIds(item.card))"
               :branch="''"
               :title="item.card.title"
               :time="renderTime(t, relativeTime(item.card.updatedAt, now))"
@@ -153,6 +144,7 @@
                  keep it there) and draws as its fork: indented, tied back by an elbow. -->
             <KSessionCard
               v-else-if="item.kind === 'session'"
+              :repos="reposLabel(sessionRepoIds(item.session))"
               :fork="item.fork"
               :fork-continues="item.forkContinues"
               :branch="item.session.branch"
@@ -754,6 +746,26 @@
               <dt class="agents__meta-label">{{ t('agents.session.branch') }}</dt>
               <dd class="agents__meta-value mono">{{ selectedSession.branch || '—' }}</dd>
             </div>
+            <!-- The repositories of the task (docs/specs/2026-12-05-multi-repo-tasks.md, decisions
+                 4 and 8): every one the session works in, and «Додати репозиторій» — another
+                 project of the workspace bound on this machine — for an agent that can take one.
+                 The api refuses with its reason (a turn in flight, a branch already there). -->
+            <div v-if="sessionRepos.length > 1 || addRepoOptions.length" class="agents__meta-row">
+              <dt class="agents__meta-label">{{ t('repos.label') }}</dt>
+              <dd class="agents__meta-value mono agents__pulls">
+                <span>{{ repoNames(sessionRepos, projectName) }}</span>
+                <KSelect
+                  v-if="addRepoOptions.length"
+                  inline
+                  model-value=""
+                  :label="t('repos.add')"
+                  :placeholder="t('repos.add')"
+                  :options="addRepoOptions"
+                  :loading="addRepoAction.busy.value"
+                  @update:model-value="(id: string) => addRepoAction.run(id)"
+                />
+              </dd>
+            </div>
             <div class="agents__meta-row">
               <dt class="agents__meta-label">Worktree</dt>
               <!-- Worktree setup (docs/specs/2026-12-02-worktree-setup.md, decision 13): agents with
@@ -836,6 +848,11 @@
             <div class="agents__meta-row">
               <dt class="agents__meta-label">{{ t('agents.session.base') }}</dt>
               <dd class="agents__meta-value mono">{{ selectedSession.baseBranch || '—' }}</dd>
+            </div>
+            <!-- «Джерело»: the document this task was filed from with «Задача →» (decision 14). -->
+            <div v-if="linkedTask?.source" class="agents__meta-row">
+              <dt v-tip="t('agents.session.sourceHint')" class="agents__meta-label">{{ t('agents.session.source') }}</dt>
+              <dd class="agents__meta-value mono">{{ taskSourceLabel(linkedTask.source, projectName) }}</dd>
             </div>
             <!-- The PR «Створити ПР» opened and what GitHub says about it now. Checked only when
                  the session is selected and eligible (prCheckEligible); otherwise just the link.
@@ -939,15 +956,16 @@
             <section v-if="changedDocs.length" class="agents__docs-group">
               <h3 class="agents__docs-title">{{ t('agents.docs.changedTitle') }}</h3>
               <!-- A finished session's rows are the card's copy: no worktree behind them, so no
-                   diff and no «Задача →» — only the way back to both. -->
+                   diff — only the way back to it. «Задача →» still works: the document is read
+                   from the session's branch (decision 13), which «Завершити» keeps. -->
               <p v-if="changedDocsListOnly" class="agents__hint mono">{{ t('agents.docs.finishedHint') }}</p>
               <ul class="agents__file-list">
                 <li v-for="d in changedDocs" :key="d.path" class="agents__file-item">
                   <div v-if="changedDocsListOnly" class="agents__docs-row">
                     <div class="agents__file-row agents__file-row--static">
                       <span class="agents__file-path mono">{{ d.path }}</span>
-                      <KTag v-if="docsLayoutKind(d.path)" class="agents__docs-kind">
-                        {{ t(`agents.docs.kind.${docsLayoutKind(d.path)}`) }}
+                      <KTag v-if="docsLayoutKind(docFile(d))" class="agents__docs-kind">
+                        {{ t(`agents.docs.kind.${docsLayoutKind(docFile(d))}`) }}
                       </KTag>
                       <span class="agents__file-stat mono">
                         <span class="agents__diff-add">+{{ d.added }}</span>
@@ -961,18 +979,25 @@
                       :aria-label="t('agents.docs.copyPath')"
                       @click="copyDocPath(d.path)"
                     ><KIcon name="copy" /></button>
+                    <button
+                      v-if="canTaskFromDoc(docFile(d)) && selectedSession.status !== 'merged'"
+                      v-tip="t(isDesignReadme(docFile(d)) ? 'agents.docs.toTaskHintDesign' : 'agents.docs.toTaskHint')"
+                      type="button"
+                      class="agents__docs-handover mono"
+                      @click="openDocTask(d)"
+                    >{{ t('agents.docs.toTask') }}</button>
                   </div>
                   <div v-else class="agents__docs-row">
                     <button
                       type="button"
                       class="agents__file-row"
-                      :class="{ 'agents__file-row--open': isOpenFile(d.path) }"
-                      :aria-expanded="isOpenFile(d.path)"
-                      @click="toggleFile(d.path)"
+                      :class="{ 'agents__file-row--open': isOpenFile(docFile(d), d.repo) }"
+                      :aria-expanded="isOpenFile(docFile(d), d.repo)"
+                      @click="toggleFile(docFile(d), d.repo)"
                     >
                       <span class="agents__file-path mono">{{ d.path }}</span>
-                      <KTag v-if="docsLayoutKind(d.path)" class="agents__docs-kind">
-                        {{ t(`agents.docs.kind.${docsLayoutKind(d.path)}`) }}
+                      <KTag v-if="docsLayoutKind(docFile(d))" class="agents__docs-kind">
+                        {{ t(`agents.docs.kind.${docsLayoutKind(docFile(d))}`) }}
                       </KTag>
                       <span class="agents__file-stat mono">
                         <span class="agents__diff-add">+{{ d.added }}</span>
@@ -987,17 +1012,17 @@
                       @click="copyDocPath(d.path)"
                     ><KIcon name="copy" /></button>
                     <button
-                      v-if="canTaskFromDoc(d.path)"
-                      v-tip="t(isDesignReadme(d.path) ? 'agents.docs.toTaskHintDesign' : 'agents.docs.toTaskHint')"
+                      v-if="canTaskFromDoc(docFile(d))"
+                      v-tip="t(isDesignReadme(docFile(d)) ? 'agents.docs.toTaskHintDesign' : 'agents.docs.toTaskHint')"
                       type="button"
                       class="agents__docs-handover mono"
-                      @click="openDocTask(d.path)"
+                      @click="openDocTask(d)"
                     >{{ t('agents.docs.toTask') }}</button>
                   </div>
                   <KDiffView
-                    v-if="!changedDocsListOnly && isOpenFile(d.path)"
+                    v-if="!changedDocsListOnly && isOpenFile(docFile(d), d.repo)"
                     class="agents__file-diff"
-                    :path="d.path"
+                    :path="docFile(d)"
                     :diff="fileDiff"
                     :loading="fileDiffLoading"
                     :error="fileDiffError"
@@ -1128,7 +1153,7 @@
             <button
               type="button"
               class="agents-launcher__attach-btn mono"
-              v-tip="launchFiles ? t('agents.launcher.filesTip') : t('agents.launcher.filesUnbound')"
+              v-tip="launchFiles ? t('agents.launcher.filesTip') : draftLinked.length ? t('repos.filesMulti') : t('agents.launcher.filesUnbound')"
               :disabled="!launchFiles"
               @click="launchMention.toggle"
             >{{ t('agents.launcher.files') }}</button>
@@ -1260,6 +1285,23 @@
 
         <!-- RIGHT — where it lands -->
         <div class="agents-launcher__side">
+          <!-- «Репозиторії» (docs/specs/2026-12-05-multi-repo-tasks.md, decision 3): the projects of
+               the workspace this task works in — the same multi-select «Релізи» picks projects
+               with. One is an ordinary task; several make one agent work in all of them, side by
+               side in one session folder. None is the main one. -->
+          <div>
+            <div class="agents-launcher__label">{{ t('repos.label') }}</div>
+            <KSelect
+              multiple
+              :values="draftRepos"
+              :options="launchRepoOptions"
+              :summary="launchReposSummary"
+              :disabled="!!launchReposLocked"
+              @update:values="onLaunchRepos"
+            />
+            <div class="agents-launcher__hint mono">{{ launchReposLocked ?? (draftLinked.length ? t('repos.hintMulti') : t('repos.hint')) }}</div>
+          </div>
+
           <!-- «Гілка»: the branch name as it lands, `<prefix>/<slug>`, edited where it is read.
                The prefix is the ▾ chip in front (`tasks.prefix`, the type of work), the input
                is the rest (`tasks.branch_slug`). Left blank, the launch names it from the task
@@ -1334,32 +1376,10 @@
             </div>
             <div class="agents-launcher__hint mono">{{ t('agents.native.modeHint') }}</div>
           </div>
-
-          <!-- «Пов'язані репозиторії» (docs/specs/2026-12-02-cross-repo-cards.md, decisions 2–3): the
-               linked projects of the launch project, a card field like the rest. Only a project
-               bound here can be picked; a picked one that lost its binding or its link stays
-               uncheckable, so the card can be put right. -->
-          <div v-if="launchLinkOptions.length" class="agents-launcher__block agents-launcher__block--stack">
-            <div>
-              <div class="agents-launcher__label">{{ t('agents.launcher.linkedLabel') }}</div>
-              <div class="agents-launcher__hint mono">{{ t('agents.launcher.linkedDesc') }}</div>
-            </div>
-            <div v-for="o in launchLinkOptions" :key="o.id" class="agents-launcher__check">
-              <KCheckbox
-                :model-value="o.checked"
-                :label="o.name"
-                :disabled="!o.checked && (!o.linked || !o.bound)"
-                @update:model-value="(on: boolean) => toggleLaunchLinked(o.id, on)"
-              />
-              <p v-if="!o.linked" class="agents-launcher__check-desc">{{ t('agents.launcher.linkedUnlinked') }}</p>
-              <p v-else-if="!o.bound" class="agents-launcher__check-desc">{{ t('agents.launcher.linkedNotBound') }}</p>
-            </div>
-          </div>
-
           <div class="agents-launcher__block agents-launcher__block--stack">
             <div class="agents-launcher__check">
-              <!-- Forced on while a linked repository is checked: a cross-repo card always runs in
-                   a worktree (the launch ignores «без worktree» for it). -->
+              <!-- Forced on while several repositories are picked: a multi-repo card always runs
+                   in worktrees (its session folder holds one per repository). -->
               <KCheckbox
                 :model-value="launchWorktree"
                 :disabled="draftLinked.length > 0"
@@ -1367,10 +1387,11 @@
                 @update:model-value="(on: boolean) => (draftWorktree = on)"
               />
               <p class="agents-launcher__check-desc">
-                {{ draftLinked.length ? t('agents.launcher.worktreeForced') : t('agents.launcher.worktreeDesc') }}
+                {{ draftLinked.length ? t('repos.worktreeForced') : t('agents.launcher.worktreeDesc') }}
               </p>
             </div>
-            <div v-if="launchWorktree" class="agents-launcher__from">
+            <!-- The fork base is one repository's: several fork each from its own default branch. -->
+            <div v-if="launchWorktree && !draftLinked.length" class="agents-launcher__from">
               <span class="agents-launcher__from-label mono">{{ t('agents.launcher.from') }}</span>
               <!-- `searchable`: `listBranches` hands over every local `refs/heads`, and in a
                    long-lived repo that is hundreds of rows sharing a handful of prefixes
@@ -1547,7 +1568,7 @@
       </template>
     </KModal>
 
-    <DocTaskDialog v-model="docTaskOpen" :session="docTaskSession" :path="docTaskPath" />
+    <DocTaskDialog v-model="docTaskOpen" :session="docTaskSession" :path="docTaskPath" :repo="docTaskRepo" />
   </main>
 </template>
 
@@ -1564,6 +1585,7 @@ import {
   docsRead,
   isDocPath,
   docsLayoutKind,
+  type DocChange,
   type DocsWriteKind,
   type ImageInput,
   type PrCheck,
@@ -1631,13 +1653,14 @@ import SessionFindings from 'components/agents/SessionFindings.vue';
 import KAnalysisMark from 'components/kit/KAnalysisMark.vue';
 import KMarketerMark from 'components/kit/KMarketerMark.vue';
 import DocTaskDialog from 'components/docs/DocTaskDialog.vue';
-import { canTaskFromDoc, isDesignReadme } from '../lib/doc-task';
+import { canTaskFromDoc, isDesignReadme, taskSourceLabel } from '../lib/doc-task';
 import KMinionMark from 'components/kit/KMinionMark.vue';
 import KScheduleMark from 'components/kit/KScheduleMark.vue';
 import KDecisionMark from 'components/kit/KDecisionMark.vue';
 import KNotNeededMark from 'components/kit/KNotNeededMark.vue';
 import { cardDecisionReason, cardNotNeededReason, sessionDecisionReason, sessionNotNeededReason } from '../lib/minion';
 import KSplitButton from 'components/kit/KSplitButton.vue';
+import { previewProjectOf, repoNames, repoOptions, sessionRepoIds, taskRepoIds } from '../lib/task-repos';
 import KIcon, { type KIconName } from 'components/kit/KIcon.vue';
 import KSubNav from 'components/kit/KSubNav.vue';
 import KTabs from 'components/kit/KTabs.vue';
@@ -1858,7 +1881,11 @@ const scopedBuckets = computed(() => {
   const byId = new Map(store.sessions.map((s) => [s.id, s]));
   const out: { session: Session; bucket: Bucket }[] = [];
   for (const s of store.sessions) {
-    if (s.kind === 'chat' || s.synergy || s.testRun || !inScope.value.has(s.projectId)) continue;
+    if (s.kind === 'chat' || s.synergy || s.testRun) continue;
+    // A multi-repo session is in scope under any of its repositories, and a fork wherever the
+    // agent it hangs off is (docs/specs/2026-12-05-multi-repo-tasks.md, decision 4).
+    const owner = (s.parentSessionId && byId.get(s.parentSessionId)) || s;
+    if (!sessionRepoIds(owner).some((id) => inScope.value.has(id))) continue;
     out.push({ session: s, bucket: bucketOf(s, (id) => byId.get(id)) });
   }
   return out;
@@ -2042,13 +2069,19 @@ watch([query, () => store.selectedBucket], () => {
   if (boardEl.value) boardEl.value.scrollTop = 0;
 });
 
-// Which project the launcher acts ON. Creating: the selected project. Editing a backlog task
-// or spinning one out of a transcript: the SESSION's own project — a workspace scope can list
-// a task from a project other than the selection, and editing it must not read another
-// project's branches, ask about another project's binding, or silently move it. Set by
-// openLauncher()/openTaskFromText(), so the head tag, the fork-base list and the launch gate
-// all answer about one project.
-const launchProjectId = ref<string | undefined>(undefined);
+// «Репозиторії» (docs/specs/2026-12-05-multi-repo-tasks.md, decisions 1 and 3): the projects the
+// card in the launcher works in, in the order they were picked. One is an ordinary task; several
+// make one agent work in all of them. Creating: the selected project, or none yet under a
+// workspace scope. Editing a backlog task or spinning one out of a transcript: that card's or
+// session's own repositories — a workspace scope can list a task from a project other than the
+// selection. Set by openLauncher()/openTaskFromText() and the field itself (onLaunchRepos).
+const draftRepos = ref<string[]>([]);
+// The first of them: the project the card's row is filed under. The head tag, the fork-base list
+// and the default model answer about it; nothing in the form calls it the main one.
+const launchProjectId = computed(() => draftRepos.value[0]);
+const draftLinked = computed(() => draftRepos.value.slice(1));
+// The workspace the launcher opened in: whose projects «Репозиторії» offers while none is picked.
+const launchWorkspaceId = ref<string | undefined>(undefined);
 const launchProject = computed(() =>
   store.projects.find((p) => p.id === launchProjectId.value),
 );
@@ -2059,19 +2092,22 @@ const launchProject = computed(() =>
 // project that has no workspace yet, so the head is never blank.
 const launchScopeName = computed(() => {
   const id = launchProjectId.value;
-  const wsId = id ? store.projectWorkspace[id] : undefined;
+  const wsId = (id ? store.projectWorkspace[id] : undefined) ?? launchWorkspaceId.value;
   return (wsId ? projects.workspaceById.get(wsId)?.name : undefined) ?? launchProject.value?.name;
 });
 
 // Requirement 3 in the UI: a task can be created, edited and moved without a binding, but
-// nothing that touches the repo may run. `BIND_HINT` is the same string MainLayout uses; both
-// copies are the operator's next action, not an apology.
-// A card lives in the cloud, and `tasks.project_id` is what tasks_insert_member checks
-// membership against — so a project that never left this machine has nothing to hang one on.
-// The way out is the publish hatch in the launcher, which this line points at.
-// A workspace is not a place a session can be created: it holds several projects and a session
-// row carries exactly one projectId. Rendered as visible text beside the disabled button, not
-// as its tooltip — see the template.
+// nothing that touches the repo may run. A workspace is a place a task can start from too: the
+// launcher's «Репозиторії» picks which of its projects the task works in. `unboundRepo` is the
+// first picked repository this machine has no checkout of — what «Запустити» is refused for,
+// while the card may still be filed (it is a saved plan).
+const unboundRepo = computed(() => draftRepos.value.find((id) => !store.projects.find((p) => p.id === id)?.localRepoPath));
+const isBound = computed(() => draftRepos.value.length > 0 && !unboundRepo.value);
+// «FE · BE» on a card or a session of several repositories; a single one needs no label — its
+// group heading and its branch already say where it is.
+function reposLabel(ids: readonly string[]): string | undefined {
+  return ids.length > 1 ? repoNames(ids, projectName) : undefined;
+}
 // The three explanatory bubbles in the meta list. `v-tip`, not the native `title` they used to
 // be: that one drew the OS rectangle after a ~1s delay, the single square bubble left in a
 // rounded UI. A <dt> is neither focusable nor disabled, so the directive fires on it.
@@ -2095,10 +2131,33 @@ const engineSessionIdHint = computed(() => {
   if (!s?.native || s.runtime === 'claude-code') return t('agents.session.engineIdHint');
   return s.runtime === 'codex' ? t('agents.native.engineIdHintCodex') : t('agents.native.engineIdHintOmp');
 });
-const isBound = computed(() => !!launchProject.value?.localRepoPath);
 const selectedSession = computed(() =>
   store.sessions.find((s) => s.id === store.selectedSessionId),
 );
+// «Сесія» → «Репозиторії» (docs/specs/2026-12-05-multi-repo-tasks.md, decisions 4 and 8): the
+// session's repositories, and the ones it can still take — the other projects of its workspace
+// bound on this machine. Offered to a managed agent with a worktree of its own; what only the
+// api knows (a turn in flight, a branch already in that repository) it refuses with its reason.
+const sessionRepos = computed(() => (selectedSession.value ? sessionRepoIds(selectedSession.value) : []));
+const addRepoOptions = computed(() => {
+  const s = selectedSession.value;
+  const workspace = s ? store.projectWorkspace[s.projectId] : undefined;
+  if (!s || !workspace || s.kind !== 'agent' || s.native || s.synergy || !s.worktree || !s.worktreePath) return [];
+  return store.projects
+    .filter((p) => p.localRepoPath && store.projectWorkspace[p.id] === workspace && !sessionRepos.value.includes(p.id))
+    .map((p) => ({ value: p.id, label: p.name }));
+});
+// A single-repository session becomes a multi-repo one: its worktree moves and its agent starts
+// again in the session folder, so the operator is asked first, in those words.
+const addRepoAction = useAsyncAction(async (projectId: string) => {
+  const s = selectedSession.value;
+  if (!s) return;
+  const project = projectName(projectId);
+  const message = t(s.extraRepos?.length ? 'repos.addMulti' : 'repos.addSingle', { project, branch: s.branch });
+  if (!(await confirmAction({ title: t('repos.addTitle', { project }), message, confirmLabel: t('repos.addConfirm') }))) return;
+  await store.addSessionRepo(s.id, projectId);
+  store.notify(t('repos.added', { project }), 'info');
+});
 // Voice from the detail panel: local dictation into its composer, or the Live conversation
 // (docs/specs/2026-11-14-local-voice-dictation.md, decision 2; 2026-11-02-voice-conversation.md).
 // The composer clears on send and the store shows the «надсилаю…» bubble at once; the panel
@@ -2379,14 +2438,30 @@ watch(
 // behind a row any more. A doc read and then edited legitimately appears in both. Only real
 // documentation paths qualify (isDocPath), so source files never leak in.
 const usedDocs = computed(() => unionInOrder(cardReports.value.docs?.read, docsRead(entries.value)));
+// A row of «Створено або оновлено». A multi-repo session lists every repository's documentation,
+// each under its repository's folder — the path the agent, «Файли» and the card's copy use
+// (docs/specs/2026-12-05-multi-repo-tasks.md, decision 7) — while the diff and «Задача →» go by
+// the repository (`repo`) and the file's path in it (`file`). A single-repository session's row,
+// and the card's copy, is the path alone.
+type DocRow = DocChange & { repo?: string | undefined; file?: string | undefined };
+const liveDocs = computed<DocRow[] | null>(() => {
+  if (!changesInfo.value) return null;
+  if (!ownRepo.value) return changesInfo.value.files;
+  return changesRepos.value.flatMap((r) => r.files.map((f) => ({ ...f, path: `${r.folder}/${f.path}`, repo: r.repo, file: f.path })));
+});
 const changedDocsState = computed(() =>
   changedDocsView({
     finished: selectedSession.value?.status === 'merged' || worktreeGone.value,
-    liveFiles: changesInfo.value?.files ?? null,
+    liveFiles: liveDocs.value,
     card: cardReports.value.docs?.changed,
   }),
 );
-const changedDocs = computed(() => changedDocsState.value.docs);
+const changedDocs = computed<DocRow[]>(() => changedDocsState.value.docs);
+// The path of a row's file inside its repository: what names its kind, opens its diff and is
+// handed over. The card's copy of a multi-repo session has only the path under the folder.
+function docFile(d: DocRow): string {
+  return d.file ?? (ownRepo.value ? d.path.slice(d.path.indexOf('/') + 1) : d.path);
+}
 const changedDocsListOnly = computed(() => changedDocsState.value.listOnly);
 const docsUsedHint = computed(() => t('agents.docs.usedHint'));
 
@@ -2432,9 +2507,11 @@ function onQaToggle(itemId: string, checked: boolean): void {
 // per session (localStorage `kermanych.agents.tab.<id>`) so reopening an agent lands where the
 // operator left it; a fresh session defaults to the log.
 const sessionBrowser = useSessionBrowser();
+// The platform the tabs follow: the session's project's, or for a multi-repo session — and a
+// child of one — the previewed repository's (lib/task-repos.ts previewProjectOf).
 const selectedPlatform = computed(() => {
   const s = selectedSession.value;
-  return s ? store.projects.find((p) => p.id === s.projectId)?.platform : undefined;
+  return s ? previewProjectOf(s, store.sessions, store.projects)?.platform : undefined;
 });
 // Whether the selected session has a Браузер tab (docs/specs/2026-11-03-session-browser-
 // preview.md, decisions 8–9): never in a back-end or mobile project; in the desktop app for
@@ -2833,17 +2910,22 @@ onBeforeUnmount(() => {
 // non-worktree session or a git error surfaces as a message rather than throwing.
 const changesInfo = ref<Awaited<ReturnType<typeof store.finishInfo>> | null>(null);
 type ChangedFile = { path: string; added: number; removed: number };
-// One «Зміни» section per repository: the session's own, then each linked repository of a
-// cross-repo session (docs/specs/2026-12-02-cross-repo-cards.md, decision 9). `repo` is the
-// linked project's id; undefined = the session's own. A single-repo session has one section.
-type ChangesRepo = { repo: string | undefined; name: string; branch: string; target: string; ahead: number; dirty: boolean; conflicts: string[]; files: ChangedFile[] };
+// One «Зміни» section per repository of the session (docs/specs/2026-12-05-multi-repo-tasks.md,
+// decision 7). `repo` is the repository's project id; undefined only for a single-repository
+// session, which has one section. `folder`: the repository's folder in the session folder.
+type ChangesRepo = { repo: string | undefined; name: string; folder: string; branch: string; target: string; ahead: number; dirty: boolean; conflicts: string[]; files: ChangedFile[] };
+// A multi-repo session's agent and «Файли» work from its session folder, so a file of ONE
+// repository always travels with that repository's project id — the session's own project's
+// included. Undefined for a single-repository session: its paths are its worktree's.
+const ownRepo = computed(() => (selectedSession.value?.extraRepos?.length ? selectedSession.value.projectId : undefined));
 const changesRepos = computed<ChangesRepo[]>(() => {
   const info = changesInfo.value;
   if (!info) return [];
   const s = selectedSession.value;
   const own: ChangesRepo = {
-    repo: undefined,
+    repo: ownRepo.value,
     name: s ? projectName(s.projectId) : '',
+    folder: s?.worktreePath.split('/').pop() ?? '',
     branch: info.branch,
     target: info.target,
     ahead: info.ahead,
@@ -2851,12 +2933,12 @@ const changesRepos = computed<ChangesRepo[]>(() => {
     conflicts: info.conflicts,
     files: info.files,
   };
-  return [own, ...(info.repos ?? []).map((r) => ({ ...r, repo: r.projectId }))];
+  return [own, ...(info.repos ?? []).map((r) => ({ ...r, repo: r.projectId, folder: r.path.split('/').pop() ?? '' }))];
 });
 const changesFileCount = computed(() => changesRepos.value.reduce((n, r) => n + r.files.length, 0));
-// The changed files of one repository of the listing: `repo` undefined = the session's own.
+// The changed files of one repository of the listing.
 function changedFilesOf(info: NonNullable<typeof changesInfo.value>, repo: string | undefined): ChangedFile[] {
-  return (repo ? info.repos?.find((r) => r.projectId === repo)?.files : info.files) ?? [];
+  return (repo && repo !== ownRepo.value ? info.repos?.find((r) => r.projectId === repo)?.files : info.files) ?? [];
 }
 const changesError = ref<string | null>(null);
 const changesLoading = ref(false);
@@ -2864,14 +2946,15 @@ const docsPhase = useLoadPhase(() => docsNotLoaded.value);
 // Orders overlapping loads: a reply that lands after a newer request is discarded.
 let changesRun = 0;
 
-// One file's diff, opened by clicking its row above: its path and its repository (`repo`
-// undefined = the session's own; a linked repository's project id otherwise). The request is
-// ordered the same way the listing is: a reply that lands after a newer click, a session switch
-// or a collapse is dropped. `reset` separates opening a file (spinner) from re-reading the one
-// already open, where blanking first would flash the pane on every refresh below.
+// One file's diff, opened by clicking its row above: its path and its repository (`repo`: the
+// project id, undefined in a single-repository session; a row that names none is the session's
+// own repository's). The request is ordered the same way the listing is: a reply that lands after
+// a newer click, a session switch or a collapse is dropped. `reset` separates opening a file
+// (spinner) from re-reading the one already open, where blanking first would flash the pane on
+// every refresh below.
 type OpenFile = { path: string; repo: string | undefined };
 const openFile = ref<OpenFile | null>(null);
-const isOpenFile = (path: string, repo?: string): boolean => openFile.value?.path === path && openFile.value.repo === repo;
+const isOpenFile = (path: string, repo: string | undefined = ownRepo.value): boolean => openFile.value?.path === path && openFile.value.repo === repo;
 const fileDiff = ref<FileDiff | null>(null);
 const fileDiffError = ref<string | null>(null);
 const fileDiffLoading = ref(false);
@@ -2959,7 +3042,7 @@ function loadSessionRaw(path: string): Promise<Blob> {
   return store.sessionRaw(id, path, openFile.value?.repo);
 }
 
-function toggleFile(path: string, repo?: string): void {
+function toggleFile(path: string, repo: string | undefined = ownRepo.value): void {
   const id = store.selectedSessionId;
   if (!id || isOpenFile(path, repo)) {
     closeFile(true);
@@ -3275,9 +3358,7 @@ const effortPickOptions = computed(() => {
   return EFFORT_OPTIONS.filter((o) => allowed.includes(o.value)).map((o) => ({ value: o.value, label: t(o.labelKey) }));
 });
 const draftWorktree = ref(true);
-// «Пов'язані репозиторії»: project ids of the launch project's linked projects this card also
-// works in. Any checked one forces the worktree and «Керманич» mode (`--add-dir` is omp's).
-const draftLinked = ref<string[]>([]);
+// Several repositories force the worktree and «Керманич» mode: the session folder is omp's launch.
 const launchWorktree = computed(() => draftWorktree.value || draftLinked.value.length > 0);
 // «Приховати з дошки». Off by default: a card is team work unless its author says
 // otherwise, and a default-hidden launcher would quietly empty the board.
@@ -3310,33 +3391,34 @@ function pickLaunchMode(mode: LaunchMode): void {
   draftMode.value = mode;
 }
 const launchNative = computed(() => draftMode.value !== 'managed');
-// The linked projects the launcher offers: the launch project's links in the cloud, plus any
-// the card names that are no longer linked (shown so they can be unchecked — the launch would
-// refuse them with `linked_project_not_linked`). A project the cloud list does not hold is left
-// out; `bound` is this machine's binding, from the LOCAL row.
-const launchLinkOptions = computed(() => {
-  const id = launchProjectId.value;
-  const linked = new Set(id ? (projects.byId.get(id)?.linkedProjectIds ?? []) : []);
-  const ids = [...linked, ...draftLinked.value.filter((x) => !linked.has(x))];
-  return ids.flatMap((pid) => {
-    const p = projects.byId.get(pid);
-    if (!p) return [];
-    return [
-      {
-        id: pid,
-        name: p.name,
-        linked: linked.has(pid),
-        checked: draftLinked.value.includes(pid),
-        bound: !!store.projects.find((x) => x.id === pid)?.localRepoPath,
-      },
-    ];
-  });
-});
-function toggleLaunchLinked(id: string, on: boolean): void {
-  const rest = draftLinked.value.filter((x) => x !== id);
-  draftLinked.value = on ? [...rest, id] : rest;
-  // A native harness gets no `--add-dir`: checking a repository takes the launch back to «Керманич».
-  if (on && launchNative.value) draftMode.value = 'managed';
+// The rows «Репозиторії» offers (lib/task-repos.ts): the projects of the task's workspace. The
+// cloud list is the authority on which projects share one; unread (offline), the local rows and
+// their cached workspace stand in.
+const launchRepoOptions = computed(() =>
+  repoOptions({
+    projects: projects.listRead
+      ? projects.projects
+      : store.projects.map((p) => ({ id: p.id, name: p.name, workspaceId: store.projectWorkspace[p.id] })),
+    picked: draftRepos.value,
+    workspaceId: launchWorkspaceId.value,
+    nameOf: projectName,
+    bound: (id) => !!store.projects.find((p) => p.id === id)?.localRepoPath,
+    t,
+  }),
+);
+const launchReposSummary = computed(() => (draftRepos.value.length ? repoNames(draftRepos.value, projectName) : t('repos.pickOne')));
+function onLaunchRepos(next: string[]): void {
+  // A task works in at least one repository: the last one is not unpicked, it is replaced.
+  if (!next.length) {
+    explainBlocked(t('repos.min'));
+    return;
+  }
+  const first = draftRepos.value[0];
+  draftRepos.value = next;
+  // A native harness cannot take a session folder: several repositories take the launch back to «Керманич».
+  if (next.length > 1 && launchNative.value) draftMode.value = 'managed';
+  // The fork-base picker lists the first repository's branches.
+  if (next[0] !== first) void loadLaunchBranches(undefined);
 }
 // A blocked control's reason, on click — hover and focus show it through v-tip.
 function explainBlocked(reason: string): void {
@@ -3349,13 +3431,16 @@ const editingTaskId = ref<string | null>(null);
 const editingTask = computed<Task | undefined>(() =>
   editingTaskId.value ? board.tasks.find((t) => t.id === editingTaskId.value) : undefined,
 );
+// The repositories of a card that has started are its session's: they change only through
+// «Додати репозиторій» there (decision 8).
+const launchReposLocked = computed(() => (editingTask.value && editingTask.value.status !== 'backlog' ? t('repos.started') : undefined));
 // Why a native «Режим» cannot be picked, or undefined when it can. A card that continues a
 // «Синергія» prototype runs only in «Керманич» (docs/specs/2026-11-09-merge-design-into-synergy.md,
-// decision 5), and so does a cross-repo one (docs/specs/2026-12-02-cross-repo-cards.md, decision 3).
+// decision 5), and so does a multi-repo one (docs/specs/2026-12-05-multi-repo-tasks.md, decision 3).
 function modeBlockReason(mode: LaunchMode): string | undefined {
   if (mode === 'managed') return undefined;
   if (editingTask.value?.synergyBranch) return t('agents.native.synergyManagedOnly');
-  if (draftLinked.value.length) return t('agents.launcher.linkedManagedOnly');
+  if (draftLinked.value.length) return t('repos.managedOnly');
   return undefined;
 }
 // A colleague's card (one assigned to me from «Задачі») cannot be switched to auto-run by me.
@@ -3377,11 +3462,12 @@ const branchNameHint = computed(() => {
   return slug === typed ? t('agents.launcher.branchNameOwn') : t('agents.launcher.branchNameSlugged', { branch: branchName(slug, draftPrefix.value) });
 });
 // Right-column summary line under the branch box.
-const branchHint = computed(() =>
-  launchWorktree.value
+const branchHint = computed(() => {
+  if (draftLinked.value.length) return t('repos.branchHint');
+  return launchWorktree.value
     ? t('agents.launcher.branchHintWorktree', { base: draftBaseBranch.value || launchProject.value?.defaultBranch || 'HEAD' })
-    : t('agents.launcher.branchHintInplace'),
-);
+    : t('agents.launcher.branchHintInplace');
+});
 const taskInput = ref<HTMLTextAreaElement | null>(null);
 const nameField = ref<HTMLInputElement | null>(null);
 const launcherError = ref<string | null>(null);
@@ -3463,12 +3549,15 @@ function onNewTaskMode(mode: NewTaskMode): void {
   openLauncher(undefined, mode);
 }
 
+// Why «Запустити» cannot act on this machine: no repository picked, or one of them not bound here.
+const bindHint = computed(() => {
+  if (!draftRepos.value.length) return t('repos.pickOne');
+  if (!unboundRepo.value) return '';
+  return draftRepos.value.length > 1 ? t('repos.bindOne', { project: projectName(unboundRepo.value) }) : t('agents.hints.bind');
+});
 // Footer status: the binding first (it blocks launching outright), then the form nudge,
 // then silence once launchable.
-const footHint = computed(() => {
-  if (!isBound.value) return t('agents.hints.bind');
-  return canLaunch.value ? '' : t('agents.launcher.footDescribe');
-});
+const footHint = computed(() => bindHint.value || (canLaunch.value ? '' : t('agents.launcher.footDescribe')));
 
 // The name is derived from the task text until the operator edits it by hand.
 watch(draftTask, (t) => {
@@ -3525,9 +3614,10 @@ watch(launcherOpen, (open) => {
 });
 
 // Файли: the launch project's checkout — the tree a worktree is cut from, so a repo-relative
-// path names the same file in the session. An unbound project has no checkout to read here.
+// path names the same file in the session. An unbound project has no checkout to read here, and
+// a multi-repo session starts in its session folder, where a repo-relative path names nothing.
 const launchFiles = computed(() =>
-  isBound.value && launchProjectId.value ? { kind: 'project' as const, id: launchProjectId.value } : null,
+  launchProject.value?.localRepoPath && !draftLinked.value.length ? { kind: 'project' as const, id: launchProject.value.id } : null,
 );
 const launchMention = useFileMention({
   el: () => taskInput.value,
@@ -3552,7 +3642,7 @@ async function loadLaunchBranches(preferred: string | undefined): Promise<void> 
   launchBranches.value = [];
   draftBaseBranch.value = preferred ?? launchProject.value?.defaultBranch ?? '';
   launchBranchesLoading.value = false;
-  if (!projectId || !isBound.value) return;
+  if (!projectId || !launchProject.value?.localRepoPath) return;
   launchBranchesLoading.value = true;
   try {
     const info = await store.listBranches(projectId);
@@ -3572,18 +3662,25 @@ let onCardCreated: ((card: Task) => void) | undefined;
 
 // `mode` seeds «Глибокий аналіз» or «Маркетолог» for a NEW card; a card being edited keeps its own.
 function openLauncher(card?: Task, mode: NewTaskMode = 'task'): void {
-  // Before loadLaunchBranches(), which reads it. A card being edited stays in its own
-  // project; a new one lands in the selected project, and the «Нова задача» button is
-  // disabled unless there is one.
-  launchProjectId.value = card?.projectId ?? store.selectedProjectId;
+  // Before loadLaunchBranches(), which reads it. A card being edited keeps its own repositories
+  // (ids the cloud list no longer holds — a deleted project — are dropped once that list is an
+  // answer); a new one starts with the selected project, or with none under a workspace scope.
+  draftRepos.value = card
+    ? taskRepoIds(card).filter((id, i) => i === 0 || !projects.listRead || projects.byId.has(id))
+    : store.selectedProjectId
+      ? [store.selectedProjectId]
+      : [];
+  launchWorkspaceId.value = (launchProjectId.value ? store.projectWorkspace[launchProjectId.value] : undefined) ?? store.selectedWorkspaceId;
   onCardCreated = undefined;
   editingTaskId.value = card?.id ?? null;
   // The title and task text open on the target's draft, or on the card's own (blank for a new
-  // card) when there is none — set through bind(), never assigned first (lib/drafts.ts).
-  launcherDraft.bind(
-    card ? taskDraftKey(card.id) : launchProjectId.value ? newTaskDraftKey(launchProjectId.value) : null,
-    { title: card?.title ?? '', description: card?.description ?? '' },
-  );
+  // card) when there is none — set through bind(), never assigned first (lib/drafts.ts). A new
+  // card's slot is its project's, or the workspace's while no repository is picked yet.
+  const draftScope = launchProjectId.value ?? launchWorkspaceId.value;
+  launcherDraft.bind(card ? taskDraftKey(card.id) : draftScope ? newTaskDraftKey(draftScope) : null, {
+    title: card?.title ?? '',
+    description: card?.description ?? '',
+  });
   // A NEW card inherits the project's «за замовчуванням» model (Запуск задач settings); a card
   // being EDITED keeps its own. `launchProjectId` is set just above, and the LOCAL row carries
   // the synced default so this works offline like the rest of the launch path.
@@ -3596,8 +3693,6 @@ function openLauncher(card?: Task, mode: NewTaskMode = 'task'): void {
     ? (card!.prefix as BranchPrefix)
     : 'feature';
   draftWorktree.value = card?.worktree ?? true;
-  // Ids the cloud list no longer holds (a deleted project) are dropped once that list is an answer.
-  draftLinked.value = (card?.linkedProjectIds ?? []).filter((x) => !projects.listRead || projects.byId.has(x));
   draftBranchSlug.value = card?.branchSlug ?? '';
   draftEstimate.value = estimateTextFromMinutes(card?.estimateMinutes);
   draftHidden.value = card?.hidden ?? false;
@@ -3632,7 +3727,9 @@ function openTaskFromText(
 ): void {
   // The finding belongs to the project the transcript came from, which under a workspace
   // scope is not necessarily the selected one.
-  launchProjectId.value = projectId ?? selectedSession.value?.projectId ?? store.selectedProjectId;
+  const from = projectId ?? selectedSession.value?.projectId ?? store.selectedProjectId;
+  draftRepos.value = from ? [from] : [];
+  launchWorkspaceId.value = (from ? store.projectWorkspace[from] : undefined) ?? store.selectedWorkspaceId;
   onCardCreated = onCreated;
   editingTaskId.value = null;
   // A selection prefills the form: it is not the project's «Нова задача» draft and must not
@@ -3644,7 +3741,6 @@ function openTaskFromText(
   draftEffort.value = textDefault?.defaultEffort ?? '';
   draftPrefix.value = 'feature';
   draftWorktree.value = true;
-  draftLinked.value = [];
   draftHidden.value = false;
   draftBranchSlug.value = '';
   draftEstimate.value = '';
@@ -3697,7 +3793,7 @@ async function submitLauncher(asTask: boolean): Promise<void> {
   // A card may be filed for an unbound project — it is a saved plan. Launching may not, and
   // the api would refuse it with `project not bound` anyway.
   if (!asTask && !isBound.value) {
-    launcherError.value = t('agents.hints.bind');
+    launcherError.value = bindHint.value;
     return;
   }
   // A card needs a project the cloud can check membership against; the publish hatch below
@@ -3732,7 +3828,9 @@ async function submitLauncher(asTask: boolean): Promise<void> {
   try {
     let cardId: string;
     if (editingTaskId.value) {
-      if (!(await board.updateTaskFields(editingTaskId.value, taskPatchFromDraft(draft, openedAutoRun)))) return;
+      // A card whose first repository was replaced moves with it (decision 1).
+      const moved = editingTask.value && editingTask.value.projectId !== projectId ? projectId : undefined;
+      if (!(await board.updateTaskFields(editingTaskId.value, taskPatchFromDraft(draft, openedAutoRun, moved)))) return;
       cardId = editingTaskId.value;
     } else {
       const created = await board.createTask(taskInsertFromDraft(draft, projectId, userId));
@@ -4480,15 +4578,18 @@ async function writeDoc(kind: DocsWriteKind): Promise<void> {
 
 // «Задача з документа» (components/docs/DocTaskDialog.vue): the dialog reads the document from
 // the session it is opened on, which stays fixed while the operator switches agents behind it.
+// `docTaskRepo`: the repository of a multi-repo session the document is in — its folder, and its
+// project while the worktrees stand (a finished session's card lists documents by folder only).
 const docTaskOpen = ref(false);
 const docTaskSession = ref<Session | null>(null);
 const docTaskPath = ref('');
+const docTaskRepo = ref<{ id?: string | undefined; folder: string } | undefined>(undefined);
 
-function openDocTask(path: string): void {
+function openDocTask(d: DocRow): void {
   docTaskSession.value = selectedSession.value ?? null;
-  docTaskPath.value = path;
+  docTaskPath.value = docFile(d);
+  docTaskRepo.value = ownRepo.value ? { id: d.repo, folder: d.path.slice(0, d.path.indexOf('/')) } : undefined;
   docTaskOpen.value = true;
-
 }
 </script>
 

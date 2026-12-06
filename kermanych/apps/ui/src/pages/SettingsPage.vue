@@ -232,26 +232,6 @@
             <p class="set__note">{{ t('settings.docs.note') }}</p>
           </div>
 
-          <!-- «Пов'язані проєкти» (docs/specs/2026-12-02-cross-repo-cards.md, decision 1): the other
-               projects of this workspace whose repositories a card of this one may also work in.
-               Part of the draft and the save bar like the rest of the pane; the save writes both
-               ends of every link (useProjects.setLinks). -->
-          <div class="set__group">
-            <span class="set__label">{{ t('settings.git.linked') }}</span>
-            <div v-if="linkCandidates.length" class="set__checks">
-              <KCheckbox
-                v-for="p in linkCandidates"
-                :key="p.id"
-                :model-value="draft.linkedProjectIds.includes(p.id)"
-                :label="p.name"
-                :disabled="cloudLocked"
-                @update:model-value="(on: boolean) => toggleLink(p.id, on)"
-              />
-            </div>
-            <p v-else class="set__note">{{ t('settings.git.linkedNone') }}</p>
-            <p class="set__note">{{ t('settings.git.linkedNote') }}</p>
-          </div>
-
           <div class="set__rule"></div>
 
           <!-- SECRETS. A token is a VALUE, so it lives where every value in this
@@ -1439,8 +1419,6 @@ interface ProjectDraft {
   docsHandoff: DocsRule;
   docsApiRequest: DocsRule;
   docsDesign: DocsRule;
-  // «Пов'язані проєкти», sorted so a toggle off and on again reads as unchanged.
-  linkedProjectIds: string[];
 }
 
 // The policy rows of the «Документація» subsection: four groups, the draft field each
@@ -1504,14 +1482,8 @@ function seedProject(): void {
     docsHandoff: policy.handoff,
     docsApiRequest: policy.apiRequest,
     docsDesign: policy.design,
-    linkedProjectIds: [...(c?.linkedProjectIds ?? [])].sort(),
   };
-  draft.value = {
-    ...next,
-    carryFiles: [...next.carryFiles],
-    docFolders: [...next.docFolders],
-    linkedProjectIds: [...next.linkedProjectIds],
-  };
+  draft.value = { ...next, carryFiles: [...next.carryFiles], docFolders: [...next.docFolders] };
   base.value = next;
 }
 
@@ -1575,20 +1547,6 @@ function addDocFolder(): void {
   docInput.value = '';
   if (!path || !draft.value || draft.value.docFolders.includes(path)) return;
   draft.value.docFolders.push(path);
-}
-
-// The projects a link may point at: the rpc refuses any outside this project's workspace — the
-// one the draft names, so picking another workspace in «Основне» offers that one's projects.
-const linkWorkspaceId = computed(() => draft.value?.workspaceId || cloudRow.value?.workspaceId || '');
-const linkCandidates = computed(() =>
-  projects.projects.filter((p) => p.id !== projectId.value && p.workspaceId === linkWorkspaceId.value),
-);
-
-function toggleLink(id: string, on: boolean): void {
-  const d = draft.value;
-  if (!d) return;
-  const rest = d.linkedProjectIds.filter((x) => x !== id);
-  d.linkedProjectIds = (on ? [...rest, id] : rest).sort();
 }
 
 // The «Запуск задач» pane's model and effort pickers, from the same omp catalog the launcher
@@ -1889,14 +1847,7 @@ async function saveProject(): Promise<void> {
   // pass WITH CHECK anyway, but it would make every unrelated config save depend
   // on the move policy — and it is what tells the catch which refusal to expect.
   const moved = !!d.workspaceId && d.workspaceId !== cloudRow.value?.workspaceId;
-  // Links go through their own rpc (it writes both ends), so they do not count toward the
-  // patch. A move rewrites them too: a link may not cross workspaces, so the projects left
-  // behind are dropped from both ends.
-  const linksChanged = configDirty.value.includes('linkedProjectIds');
-  const otherDirty = configDirty.value.some((k) => k !== 'linkedProjectIds');
-  const candidates = new Set(linkCandidates.value.map((p) => p.id));
-  const linked = d.linkedProjectIds.filter((x) => candidates.has(x));
-  if (isInCloud.value && (otherDirty || envKeys)) {
+  if (isInCloud.value && (configDirty.value.length > 0 || envKeys)) {
     // CLOUD first for config (design D1: it is the source of truth), and patch()
     // then mirrors the returned row into the local registry — so the offline cache
     // the launch path reads matches what the team sees. Empty strings become NULLs
@@ -1927,7 +1878,6 @@ async function saveProject(): Promise<void> {
       ...(moved ? { workspaceId: d.workspaceId } : {}),
     });
   }
-  if (isInCloud.value && (linksChanged || moved)) await projects.setLinks(id, linked);
   seedProject();
   seedEnvRows();
 }
@@ -3110,13 +3060,6 @@ const badges = computed<Record<string, number | undefined>>(() => ({
 .set__path--empty {
   color: var(--k-faint);
   border-style: dashed;
-}
-
-// ── LINKED PROJECTS ─────────────────────────────────────────────────────────
-.set__checks {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 20px;
 }
 
 // ── CARRY-FILE CHIPS ────────────────────────────────────────────────────────

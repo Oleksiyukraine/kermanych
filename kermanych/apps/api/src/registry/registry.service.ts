@@ -265,6 +265,7 @@ function readExtraRepos(raw: string | null): SessionRepo[] | undefined {
         worktreePath: typeof x.worktreePath === "string" ? x.worktreePath : "",
         ...(typeof x.baseBranch === "string" && x.baseBranch ? { baseBranch: x.baseBranch } : {}),
         ...(typeof x.prUrl === "string" && x.prUrl ? { prUrl: x.prUrl } : {}),
+        ...(x.preview === true ? { preview: true } : {}),
       });
     }
     return repos.length ? repos : undefined;

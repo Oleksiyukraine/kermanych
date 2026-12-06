@@ -180,7 +180,7 @@
           :key="task.id"
           :title="task.title"
           :branch="task.branch ?? ''"
-          :project="projectName(task.projectId)"
+          :project="repoNames(taskRepoIds(task), projectName)"
           :time="renderTime(t, relativeTime(task.updatedAt, now))"
           :status="task.status"
           :assignee="resolveAssignee(task.assigneeId, membersOf(task.projectId))"
@@ -215,13 +215,24 @@
       </template>
 
       <div class="board__form">
-        <KSelect
-          v-if="!editingId"
-          v-model="draftProject"
-          :label="t('board.editor.project')"
-          :options="projectOptions"
-          :placeholder="t('board.editor.projectPlaceholder')"
-        />
+        <!-- «Репозиторії» (docs/specs/2026-12-05-multi-repo-tasks.md, decision 3): the projects of
+             one workspace this task works in — one is an ordinary task, several make one agent
+             work in all of them. The same multi-select «Релізи» picks projects with. A card that
+             has started keeps its set: its session owns the repositories from then on. -->
+        <div>
+          <KSelect
+            multiple
+            :values="draftRepos"
+            :label="t('repos.label')"
+            :options="editorRepoOptions"
+            :summary="editorReposSummary"
+            :disabled="!!editorReposLocked"
+            @update:values="onEditorRepos"
+          />
+          <p class="board__field-note mono">{{ editorReposLocked ?? (draftRepos.length > 1 ? t('repos.hintMulti') : t('repos.hint')) }}</p>
+          <!-- «Джерело»: the document the card was filed from with «Задача →» (decision 14). -->
+          <p v-if="editingTask?.source" class="board__field-note mono">{{ t('board.editor.source', { source: taskSourceLabel(editingTask.source, projectName) }) }}</p>
+        </div>
         <KField v-model="draftTitle" :label="t('board.editor.title')" :placeholder="t('board.editor.titlePlaceholder')" />
         <!-- Хелпери, the same panel as the chat composer's: `/` on an empty description or the
              «/ Хелпери» button below prepends a helper, and the launch expands it. Файли (`@` at
@@ -265,7 +276,7 @@
           <button
             type="button"
             class="board__attach-btn mono"
-            v-tip="draftFiles ? t('board.editor.filesTip') : t('board.editor.filesUnbound')"
+            v-tip="draftFiles ? t('board.editor.filesTip') : draftRepos.length > 1 ? t('repos.filesMulti') : t('board.editor.filesUnbound')"
             :disabled="!draftFiles"
             @click="draftMention.toggle"
           >{{ t('board.editor.files') }}</button>
@@ -299,7 +310,8 @@
           <KSelect v-model="draftEffort" :label="t('board.editor.effort')" :options="effortPickOptions" :placeholder="t('board.editor.default')" />
           <KSelect v-model="draftPrefix" :label="t('board.editor.prefix')" :options="PREFIX_OPTIONS" placeholder="feature" />
         </div>
-        <KField v-model="draftBranch" :label="t('board.editor.branch')" :placeholder="t('board.editor.branchPlaceholder')" />
+        <!-- «Базова гілка» is one repository's: several fork each from its own default branch. -->
+        <KField v-if="draftRepos.length < 2" v-model="draftBranch" :label="t('board.editor.branch')" :placeholder="t('board.editor.branchPlaceholder')" />
         <!-- «Оцінка, год» (docs/specs/2026-11-09-task-estimate.md): optional; a refused value is
              said under the field and stops the save (submitEditor). -->
         <KField v-model="draftEstimate" :label="t('board.editor.estimate')" :placeholder="t('board.editor.estimatePlaceholder')" />
@@ -498,6 +510,8 @@ import {
 import { cardDecisionReason, cardNotNeededReason } from '../lib/minion';
 import { defaultLaunchMode, nativeRuntimeFor } from '../lib/native-session';
 import { newTaskDraftKey, taskDraftKey, useDraft } from '../lib/drafts';
+import { repoNames, repoOptions, taskRepoIds } from '../lib/task-repos';
+import { taskSourceLabel } from '../lib/doc-task';
 import JiraBoardView from 'components/jira/JiraBoardView.vue';
 import LinearBoardView from 'components/linear/LinearBoardView.vue';
 import PlaneBoardView from 'components/plane/PlaneBoardView.vue';
@@ -1316,7 +1330,32 @@ const editingAssignee = computed(() => {
   return task ? resolveAssignee(task.assigneeId, membersOf(task.projectId)) : null;
 });
 
-const draftProject = ref('');
+// «Репозиторії» (docs/specs/2026-12-05-multi-repo-tasks.md, decisions 1 and 3): the projects the
+// card in the editor works in, in the order they were picked. `draftProject` — the first — is the
+// project the card's row is filed under: its roster, its defaults and its draft slot.
+const draftRepos = ref<string[]>([]);
+const draftProject = computed(() => draftRepos.value[0] ?? '');
+// The rows the field offers (lib/task-repos.ts): the projects of the picked ones' workspace —
+// every project of it, not only the one the board is scoped to, which is how a second repository
+// gets picked — and, nothing picked yet, of the scope's.
+const editorRepoOptions = computed(() =>
+  repoOptions({
+    projects: cloud.projects,
+    picked: draftRepos.value,
+    workspaceId: local.selectedWorkspaceId,
+    nameOf: projectName,
+    bound: (id) => local.projects.some((p) => p.id === id && !!p.localRepoPath),
+    t,
+  }),
+);
+const editorReposSummary = computed(() => (draftRepos.value.length ? repoNames(draftRepos.value, projectName) : t('repos.pickOne')));
+// The repositories of a card that has started are its session's (decision 8).
+const editorReposLocked = computed(() => (editingTask.value && editingTask.value.status !== 'backlog' ? t('repos.started') : undefined));
+function onEditorRepos(next: string[]): void {
+  // A task works in at least one repository: the last one is not unpicked, it is replaced.
+  if (next.length) draftRepos.value = next;
+  else local.notify(t('repos.min'), 'info');
+}
 const draftTitle = ref('');
 const draftDescription = ref('');
 // The title and description are kept as a draft (lib/drafts.ts): a new card's under the project
@@ -1398,9 +1437,10 @@ function onDescriptionKeydown(e: KeyboardEvent): void {
 }
 
 // Файли: the card's project as checked out on THIS machine — the tree its session will run
-// in. A project not bound here has nothing to read, so the button stays inert.
+// in. A project not bound here has nothing to read, so the button stays inert; so does a card
+// of several repositories, whose session starts in a folder above them.
 const draftFiles = computed(() =>
-  draftProject.value && local.projects.some((p) => p.id === draftProject.value && p.localRepoPath)
+  draftRepos.value.length === 1 && local.projects.some((p) => p.id === draftProject.value && p.localRepoPath)
     ? { kind: 'project' as const, id: draftProject.value }
     : null,
 );
@@ -1436,7 +1476,8 @@ function openCreate(): void {
   // Default to whatever the board is already filtered to — that is the project the user is
   // looking at — and otherwise to the first project IN SCOPE, since those are the only ones
   // the picker offers.
-  draftProject.value = projectFilter.value || (projectOptions.value[0]?.value ?? '');
+  const first = projectFilter.value || (projectOptions.value[0]?.value ?? '');
+  draftRepos.value = first ? [first] : [];
   // Through bind(), never assigned first (lib/drafts.ts): the project's draft, or blanks.
   editorDraft.bind(draftProject.value ? newTaskDraftKey(draftProject.value) : null, { title: '', description: '' });
   // A NEW card seeds its Модель and Ефорт from the chosen project's «за замовчуванням» (Запуск
@@ -1456,7 +1497,7 @@ function openCreate(): void {
 function openEdit(task: Task): void {
   editingId.value = task.id;
   editorError.value = null;
-  draftProject.value = task.projectId;
+  draftRepos.value = taskRepoIds(task);
   editorDraft.bind(taskDraftKey(task.id), { title: task.title, description: task.description ?? '' });
   draftModel.value = task.model ?? '';
   draftEffort.value = task.effort ?? '';
@@ -1485,7 +1526,7 @@ const revealCard = useAsyncAction(async (id: string) => {
     local.notify(t('board.notify.cardGone'), 'error');
     return;
   }
-  if (!scoped.value.includes(card.projectId) || (projectFilter.value && projectFilter.value !== card.projectId)) {
+  if (!scoped.value.includes(card.projectId) || (projectFilter.value && !taskRepoIds(card).includes(projectFilter.value))) {
     local.selectProject(card.projectId);
   }
   await board.settled();
@@ -1521,15 +1562,16 @@ async function submitEditor(): Promise<void> {
     return;
   }
   // Blank strings are meaningful: toTaskRow() turns them into NULL, which is how a user
-  // clears a launch param they set earlier. The project is immutable after creation —
-  // moving a task between projects would move it between membership sets.
+  // clears a launch param they set earlier.
+  const [projectId = '', ...linked] = draftRepos.value;
   const fields = {
     title: draftTitle.value.trim(),
     description: draftDescription.value,
     model: draftModel.value,
     effort: draftEffort.value,
     prefix: draftPrefix.value,
-    branch: draftBranch.value,
+    // «Базова гілка» is one repository's: a multi-repo card forks each from its own default.
+    branch: linked.length ? '' : draftBranch.value,
     // Sent only when this form changed it (lib/tasks-view taskPatchFromDraft says why); a new
     // card always carries it.
     ...(!editingId.value || draftAutoRun.value !== openedAutoRun ? { autoRun: draftAutoRun.value } : {}),
@@ -1548,13 +1590,19 @@ async function submitEditor(): Promise<void> {
   submitting.value = true;
   try {
     if (editingId.value) {
-      // A blank field clears the estimate on an edit: null is «не оцінено».
-      if (!(await board.updateTaskFields(editingId.value, { ...fields, estimateMinutes: estimate }))) {
+      // A blank field clears the estimate on an edit: null is «не оцінено». The repositories
+      // travel only when this form changed them (decision 1): the card moves with its first one,
+      // within the same workspace, and a card that has started keeps its set.
+      const card = editingTask.value;
+      const repos =
+        card && !editorReposLocked.value && taskRepoIds(card).join() !== draftRepos.value.join()
+          ? { ...(projectId !== card.projectId ? { projectId } : {}), linkedProjectIds: linked }
+          : {};
+      if (!(await board.updateTaskFields(editingId.value, { ...fields, ...repos, estimateMinutes: estimate }))) {
         editorError.value = t('board.editor.updateFailed');
         return;
       }
     } else {
-      const projectId = draftProject.value;
       if (!cloud.byId.has(projectId)) {
         editorError.value = t('board.editor.selectProject');
         return;
@@ -1563,6 +1611,7 @@ async function submitEditor(): Promise<void> {
         !(await board.createTask(
           {
             projectId,
+            ...(linked.length ? { linkedProjectIds: linked, worktree: true } : {}),
             ...fields,
             ...(estimate !== null ? { estimateMinutes: estimate } : {}),
             // «не призначено» is still the default: the board is the shared backlog. An assignee
@@ -1820,6 +1869,13 @@ async function onDelete(task: Task): Promise<void> {
   margin: 4px 0 8px;
   font-size: 11.5px;
   color: var(--k-muted);
+}
+// The line under «Репозиторії»: what picking several means.
+.board__field-note {
+  margin: 4px 0 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--k-faint);
 }
 .board__qa-list {
   list-style: none;

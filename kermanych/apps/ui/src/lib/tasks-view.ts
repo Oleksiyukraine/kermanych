@@ -5,6 +5,7 @@
 // refusal.
 import type { Task, TaskInsert, TaskPatch } from '@kermanych/cloud';
 import type { BranchPrefix, ThinkingLevel } from '@kermanych/core';
+import { taskRepoIds } from './task-repos';
 
 // The optional fields spell out `| undefined` because the launcher CLEARS a select by
 // assigning undefined, and exactOptionalPropertyTypes refuses that against a bare `?:`.
@@ -34,9 +35,9 @@ export type LauncherDraft = {
   // «Оцінка, год» as typed (docs/specs/2026-11-09-task-estimate.md). Blank or absent: «не
   // оцінено». The forms refuse a value estimateMinutesFromText calls invalid before they save.
   estimate?: string | undefined;
-  // «Пов'язані репозиторії» (docs/specs/2026-12-02-cross-repo-cards.md, decision 2): project ids
-  // of linked projects the card also works in. Only the launcher offers it; the other forms make
-  // single-repo cards and leave it absent. A cross-repo card always runs in a worktree.
+  // «Репозиторії» (docs/specs/2026-12-05-multi-repo-tasks.md, decisions 1 and 3): the card's other
+  // repositories, projects of its workspace. The card's own project travels beside the draft.
+  // Absent or empty = a card of one repository. A multi-repo card always runs in a worktree.
   linked?: string[] | undefined;
 };
 
@@ -108,7 +109,8 @@ export function taskInsertFromDraft(
 ): TaskInsert & { assigneeId: string } {
   const linked = draft.linked ?? [];
   const worktree = draft.worktree || linked.length > 0;
-  const base = worktree ? draft.baseBranch?.trim() : undefined;
+  // The base is one repository's: a multi-repo card forks each from its own default branch.
+  const base = worktree && !linked.length ? draft.baseBranch?.trim() : undefined;
   const estimate = estimateMinutesFromText(draft.estimate);
   return {
     projectId,
@@ -135,13 +137,16 @@ export function taskInsertFromDraft(
 // which toTaskRow turns into NULL. The one exception is `autoRun`, sent only when this form
 // changed it (`openedAutoRun` is the switch as the form opened): the author may flip it while a
 // colleague's form is open, and a stale copy would either undo the author's change or — sent as
-// `true` by a non-author — make tasks_guard() refuse the whole save.
-export function taskPatchFromDraft(draft: LauncherDraft, openedAutoRun: boolean): TaskPatch {
+// `true` by a non-author — make tasks_guard() refuse the whole save. `projectId`: the first of
+// the card's repositories when the form replaced it (decision 1); absent leaves the card where
+// it is.
+export function taskPatchFromDraft(draft: LauncherDraft, openedAutoRun: boolean, projectId?: string): TaskPatch {
   const autoRun = draft.autoRun && !draft.deepAnalysis && !draft.marketer;
   const linked = draft.linked ?? [];
   const worktree = draft.worktree || linked.length > 0;
   const estimate = estimateMinutesFromText(draft.estimate);
   return {
+    ...(projectId ? { projectId } : {}),
     title: draft.name.trim(),
     description: draft.task.trim(),
     model: draft.model ?? '',
@@ -152,9 +157,10 @@ export function taskPatchFromDraft(draft: LauncherDraft, openedAutoRun: boolean)
     deepAnalysis: draft.deepAnalysis,
     marketer: !!draft.marketer && !draft.deepAnalysis,
     ...(autoRun !== openedAutoRun ? { autoRun } : {}),
-    branch: (worktree ? draft.baseBranch?.trim() : '') ?? '',
+    // The base is one repository's: a multi-repo card forks each from its own default branch.
+    branch: (worktree && !linked.length ? draft.baseBranch?.trim() : '') ?? '',
     branchSlug: draft.branchSlug?.trim() ?? '',
-    // Always sent, so unchecking every linked repository clears the card's selection.
+    // Always sent, so unpicking every other repository clears the card's selection.
     linkedProjectIds: [...linked],
     // A blank field clears the estimate; a refused one (the form should not have saved) leaves it.
     ...(estimate === 'invalid' ? {} : { estimateMinutes: estimate }),
@@ -191,7 +197,7 @@ export function myBacklogTasks(tasks: Task[], userId: string, scopedProjectIds: 
   const inScope = new Set(scopedProjectIds);
   // `!t.jiraKey` / `!t.linearKey` / `!t.planeKey`: a shadow task minted by a Jira-, Linear-
   // or Plane-ticket launch lives on that provider's view; surfacing it here would offer the
-  // same work twice.
+  // same work twice. A multi-repo card is in scope under any of its repositories.
   return tasks.filter(
     (t) =>
       t.status === 'backlog' &&
@@ -199,7 +205,7 @@ export function myBacklogTasks(tasks: Task[], userId: string, scopedProjectIds: 
       !t.linearKey &&
       !t.planeKey &&
       t.assigneeId === userId &&
-      inScope.has(t.projectId),
+      taskRepoIds(t).some((id) => inScope.has(id)),
   );
 }
 

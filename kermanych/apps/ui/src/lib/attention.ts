@@ -10,6 +10,7 @@ import { isTracked, type Session, type SessionStatus } from '@kermanych/core';
 import { shouldNotify } from '@kermanych/core/status';
 // `isTracked` (which sessions are work the operator tracks) is core's (packages/core/src/buckets.ts):
 // the phone of «Пульт» lists exactly the sessions these marks count.
+import { sessionRepoIds } from './task-repos';
 
 // How many of the project's sessions sit in each state that deserves a mark.
 //   input   — blocked on an interactive question to the operator (`waiting_input`)
@@ -71,9 +72,14 @@ export function isUnseen(lastActivityAt: string, seenAt: string | undefined, bas
 // Per project, in one pass, over the tracked sessions. `stopped` gets no mark — the operator
 // stopped it, so there is nothing new to read. A «Тестування» run's agent (`testRun`) is not
 // counted: it lives on that page only (docs/specs/2026-12-02-testing-scenarios.md).
+// `everyRepo`: a multi-repo session is counted under each of its repositories
+// (docs/specs/2026-12-05-multi-repo-tasks.md, decision 4) — the marks beside a project's own row.
+// Without it a session counts once, under its own project, so the per-project figures can be
+// summed into a workspace's or the Dock's.
 export function attentionByProject(
   sessions: readonly Session[],
   unseen: (s: Session) => boolean,
+  everyRepo = false,
 ): Map<string, Attention> {
   const byId = new Map(sessions.map((s) => [s.id, s]));
   const parent = (id: string): Session | undefined => byId.get(id);
@@ -82,9 +88,11 @@ export function attentionByProject(
     if (s.testRun || !isTracked(s, parent)) continue;
     const key = stateOf(s, unseen);
     if (!key) continue;
-    let a = out.get(s.projectId);
-    if (!a) out.set(s.projectId, (a = { ...NO_ATTENTION }));
-    a[key]++;
+    for (const projectId of everyRepo ? sessionRepoIds(s) : [s.projectId]) {
+      let a = out.get(projectId);
+      if (!a) out.set(projectId, (a = { ...NO_ATTENTION }));
+      a[key]++;
+    }
   }
   return out;
 }
