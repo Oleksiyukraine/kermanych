@@ -84,9 +84,11 @@ import type {
   GitInspect,
   GithubRepo,
   GitCloneState,
+  DraftedSteps,
+  RefinedSteps,
   TestRun,
   TestRunRefusal,
-  TestStep,
+  TestScenarioInput,
 } from '@kermanych/core';
 import { LineSplitter } from '@kermanych/core';
 import type {
@@ -468,9 +470,12 @@ export type SlackAccountStatus =
 export type ReleaseNoteSent = { channelName: string; ts: string };
 
 // ── «Тестування» (docs/specs/2026-12-02-testing-scenarios.md): a run's target as the operator
-// picks it (the api snapshots the session's name and branch into the run), and a machine-local
-// testing copy — a detached worktree of `origin/<branch>` a branch run works in (decision 7).
+// picks it (the api snapshots the session's name and branch into the run), what the run does — a
+// saved scenario, or an exploration with the operator's hint
+// (docs/specs/2026-12-06-exploratory-testing.md) —, and a machine-local testing copy — a detached
+// worktree of `origin/<branch>` a branch run works in (decision 7).
 export type TestRunStartTarget = { kind: 'branch'; branch: string } | { kind: 'session'; sessionId: string };
+export type TestRunStartInput = { projectId: string; target: TestRunStartTarget } & ({ scenarioId: string } | { exploration: { hint: string } });
 export type TestingCopy = { id: string; branch: string; path: string; lastUsedAt: string; busy: boolean };
 
 export const api = {
@@ -981,7 +986,7 @@ export const api = {
   // the testing copy); the cloud row answers at once and `test_run_update` follows every change.
   // A refusal (the platform, no browser host, an unbound checkout, the session's state) throws
   // `TestRunRefusedError` with core's `refusal` code.
-  testingStartRun: (input: { projectId: string; scenarioId: string; target: TestRunStartTarget }): Promise<TestRun> =>
+  testingStartRun: (input: TestRunStartInput): Promise<TestRun> =>
     post<TestRun>('/testing/runs', input).catch((e: unknown) => {
       const refusal = e instanceof ApiError ? e.body?.refusal : undefined;
       throw typeof refusal === 'string' ? new TestRunRefusedError(e as ApiError, refusal as TestRunRefusal) : e;
@@ -990,9 +995,13 @@ export const api = {
   testingStopRun: (id: string): Promise<{ ok: true }> =>
     post<{ ok: true }>(`/testing/runs/${encodeURIComponent(id)}/stop`, {}),
 
-  // «Чернетка кроків»: a free-text description → steps (one tool-less model turn).
-  testingDraftSteps: (projectId: string, text: string): Promise<{ steps: TestStep[] }> =>
-    post<{ steps: TestStep[] }>('/testing/draft-steps', { projectId, text }),
+  // «Розбити на кроки»: a free-text description → steps and the warnings about them (one model
+  // turn that reads the app's code and the tester's accounts).
+  testingDraftSteps: (projectId: string, text: string): Promise<DraftedSteps> => post<DraftedSteps>('/testing/draft-steps', { projectId, text }),
+
+  // «Уточнити кроки за запуском»: the scenario as the editor holds it → the changes the run suggests.
+  testingRefineSteps: (input: { projectId: string; runId: string; scenarioId: string } & TestScenarioInput): Promise<RefinedSteps> =>
+    post<RefinedSteps>('/testing/refine-steps', input),
 
   testingCopies: (projectId: string): Promise<TestingCopy[]> =>
     get<TestingCopy[]>(`/testing/projects/${encodeURIComponent(projectId)}/copies`),

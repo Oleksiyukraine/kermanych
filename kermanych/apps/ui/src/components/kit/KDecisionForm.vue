@@ -1,87 +1,121 @@
 <template>
-  <!-- «Анкета рішень» (docs/specs/2026-12-02-decision-questionnaire.md, decisions 4–6): the agent's
-       independent questions in one form, at the end of the log in place of the decision block and
-       with its accent strip. Every question opens on the agent's recommendation; the field under
-       the options is a comment on the chosen option, or the whole answer under «Свій варіант».
-       One «Надіслати» (⌘Enter / Ctrl+Enter from anywhere in the form); no «Скасувати» — the way
-       out is a message from the composer, which replaces the form. -->
-  <div class="k-decision" :aria-busy="answering || undefined" @keydown="onKeydown">
-    <div class="k-decision__head mono">{{ t('kit.decisionForm.head') }}</div>
+  <!-- «Анкета рішень»: the agent's independent questions in one form, at the end of the log in
+       place of the decision block and with its accent strip
+       (docs/specs/2026-12-02-decision-questionnaire.md). Its layout is
+       docs/specs/2026-12-05-decision-form-layout.md: a list of the decisions (number, header, the
+       chosen option) and ONE question open — beside the list when the form is wide, under it
+       when narrow; a single question has no list. Every question opens on the agent's
+       recommendation. «Свій варіант» and «+ коментар» share one line, and their text field shows
+       only when asked for. The last line («Далі», «Надіслати») sticks to the bottom of the log.
+       No «Скасувати»: the way out is a message from the composer, which replaces the form. -->
+  <div ref="rootEl" class="k-decision" :aria-busy="answering || undefined" @keydown="onKeydown">
+    <div class="k-decision__head mono">
+      <span>{{ t('kit.decisionForm.head') }}</span>
+      <span v-if="many" class="k-decision__count">{{ t('kit.decisionForm.count', { n: questions.length }, questions.length) }}</span>
+    </div>
 
-    <fieldset
-      v-for="(q, i) in request.questions"
-      :key="q.id"
-      class="k-decision__q"
-      :disabled="answering"
-    >
-      <legend class="k-decision__header mono">{{ q.header }}</legend>
-      <div class="k-decision__question">{{ q.question }}</div>
-
-      <div class="k-decision__options">
-        <label
-          v-for="(opt, j) in q.options"
-          :key="j"
-          class="k-decision__option"
-          :class="{ 'k-decision__option--on': answers[i]?.option === j }"
-        >
-          <input
-            type="radio"
-            class="k-decision__radio"
-            :name="`${request.id}:${q.id}`"
-            :checked="answers[i]?.option === j"
-            @change="drafts.pick(request, i, j)"
-          />
-          <span class="k-decision__option-body">
-            <span class="k-decision__label">
-              {{ opt.label }}
-              <span v-if="j === q.recommended" class="k-decision__rec mono">{{ t('kit.decisionForm.recommended') }}</span>
+    <div class="k-decision__body" :class="{ 'k-decision__body--many': many }">
+      <ol v-if="many" class="k-decision__list" :aria-label="t('kit.decisionForm.listAria')">
+        <li v-for="(q, i) in questions" :key="q.id">
+          <button
+            type="button"
+            class="k-decision__row"
+            :class="{ 'k-decision__row--open': i === place.open, 'k-decision__row--seen': place.seen.includes(i) }"
+            :aria-current="i === place.open ? 'true' : undefined"
+            :disabled="answering"
+            @click="openQuestion(i)"
+          >
+            <span class="k-decision__num mono">{{ i + 1 }}</span>
+            <span v-tip.overflow="q.header" class="k-decision__row-title">{{ q.header }}</span>
+            <span class="k-decision__row-answer" :class="`k-decision__row-answer--${rows[i]!.state}`">
+              <span v-tip.overflow="rows[i]!.text" class="k-decision__row-text">{{ rows[i]!.text || t('kit.decisionForm.ownMissing') }}</span>
+              <span v-for="tag in rows[i]!.tags" :key="tag" class="k-decision__tag mono">{{ t(`kit.decisionForm.tag.${tag}`) }}</span>
             </span>
-            <span class="k-decision__desc">{{ opt.description }}</span>
-          </span>
-        </label>
-        <label
-          class="k-decision__option"
-          :class="{ 'k-decision__option--on': answers[i]?.option === undefined }"
-        >
-          <input
-            type="radio"
-            class="k-decision__radio"
-            :name="`${request.id}:${q.id}`"
-            :checked="answers[i]?.option === undefined"
-            @change="drafts.pick(request, i, undefined)"
-          />
-          <span class="k-decision__option-body">
-            <span class="k-decision__label">{{ t('kit.decisionForm.own') }}</span>
-          </span>
-        </label>
-      </div>
+          </button>
+        </li>
+      </ol>
 
-      <textarea
-        class="k-decision__field mono"
-        :class="{ 'k-decision__field--missing': ownMissing(i) }"
-        rows="2"
-        :value="answers[i]?.text ?? ''"
-        :placeholder="t('kit.decisionForm.field')"
-        :aria-label="t('kit.decisionForm.fieldAria', { header: q.header })"
-        @input="drafts.write(request, i, ($event.target as HTMLTextAreaElement).value)"
-      />
-    </fieldset>
+      <!-- Keyed by the question: its radios and field start clean, never patched from the last one. -->
+      <fieldset :key="current.id" class="k-decision__detail" :disabled="answering">
+        <legend class="k-decision__title">{{ current.header }}</legend>
+        <!-- The agent's prose through markdown-it with raw HTML off, as the log renders it. -->
+        <div class="k-decision__question k-log__markdown" v-html="renderDecisionText(current.question)" />
+
+        <div class="k-decision__options">
+          <label
+            v-for="(opt, j) in current.options"
+            :key="j"
+            class="k-decision__option"
+            :class="{ 'k-decision__option--on': answer.option === j }"
+          >
+            <input
+              type="radio"
+              class="k-decision__radio"
+              :name="group"
+              :checked="answer.option === j"
+              @change="drafts.pick(request, place.open, j)"
+            />
+            <span class="k-decision__key mono" aria-hidden="true">{{ j + 1 }}</span>
+            <span class="k-decision__option-body">
+              <span class="k-decision__label">
+                {{ opt.label }}
+                <span v-if="j === current.recommended" class="k-decision__rec mono">{{ t('kit.decisionForm.recommended') }}</span>
+              </span>
+              <span class="k-decision__desc k-log__markdown" v-html="renderDecisionInline(opt.description)" />
+            </span>
+          </label>
+        </div>
+
+        <div class="k-decision__extra">
+          <label class="k-decision__own" :class="{ 'k-decision__own--on': own }" @click="onOwnClick">
+            <input
+              type="radio"
+              class="k-decision__radio"
+              :name="group"
+              :checked="own"
+              @change="drafts.pick(request, place.open, undefined)"
+            />
+            <span class="k-decision__key mono" aria-hidden="true">{{ current.options.length + 1 }}</span>
+            <span>{{ t('kit.decisionForm.own') }}</span>
+          </label>
+          <button v-if="!fieldShown" type="button" class="k-decision__add mono" @click="addComment">
+            {{ t('kit.decisionForm.addComment') }}
+          </button>
+        </div>
+
+        <textarea
+          v-if="fieldShown"
+          class="k-decision__field mono"
+          :class="{ 'k-decision__field--missing': own && !answer.text?.trim() }"
+          rows="2"
+          :value="answer.text ?? ''"
+          :placeholder="t(own ? 'kit.decisionForm.ownField' : 'kit.decisionForm.commentField')"
+          :aria-label="t('kit.decisionForm.fieldAria', { header: current.header })"
+          @input="drafts.write(request, place.open, ($event.target as HTMLTextAreaElement).value)"
+        />
+      </fieldset>
+    </div>
 
     <div class="k-decision__foot">
-      <KBtn variant="primary" :loading="answering" :disabled="!valid" @click="send">{{ t('kit.decisionForm.send') }}</KBtn>
-      <span class="k-decision__hint mono" :class="{ 'k-decision__hint--warn': !valid }">
-        {{ valid ? t('kit.decisionForm.sendHint') : t('kit.decisionForm.ownEmpty') }}
-      </span>
+      <span class="k-decision__hint mono" :class="{ 'k-decision__hint--warn': invalid >= 0 }">{{ hint }}</span>
+      <KBtn v-if="place.open < questions.length - 1" variant="secondary" :disabled="answering" @click="next">
+        {{ t('kit.decisionForm.next') }}<KKbd tone="muted" class="k-decision__kbd">⏎</KKbd>
+      </KBtn>
+      <KBtn variant="primary" class="k-decision__send" :loading="answering" :disabled="invalid >= 0" @click="send">
+        {{ t('kit.decisionForm.send') }}<KKbd class="k-decision__kbd">⌘⏎</KKbd>
+      </KBtn>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, nextTick, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { decisionAnswersValid, decisionPayload, type DecisionQuestion, type RpcExtensionUIResponse } from '@kermanych/core';
+import { decisionInvalidIndex, decisionRow, type DecisionQuestion, type RpcExtensionUIResponse } from '@kermanych/core';
 import KBtn from './KBtn.vue';
-import { isSendShortcut } from '../../lib/decision-form';
+import KKbd from './KKbd.vue';
+import { decisionKey } from '../../lib/decision-form';
+import { renderDecisionInline, renderDecisionText } from '../../lib/markdown';
 import { useDecisionDrafts } from '../../stores/decision-drafts';
 
 const { t } = useI18n();
@@ -93,34 +127,97 @@ const props = defineProps<{
   answering?: boolean | undefined;
 }>();
 
-const emit = defineEmits<{ answer: [res: RpcExtensionUIResponse] }>();
+// `open`: the operator opened a question — the log brings its first line into view (KPanel).
+const emit = defineEmits<{ answer: [res: RpcExtensionUIResponse]; open: [] }>();
 
 const drafts = useDecisionDrafts();
+const questions = computed(() => props.request.questions);
+const many = computed(() => questions.value.length > 1);
 const answers = computed(() => drafts.answers(props.request));
-const valid = computed(() => decisionAnswersValid(props.request.questions, decisionPayload(answers.value)));
+const place = computed(() => drafts.place(props.request));
+const current = computed(() => questions.value[place.value.open]!);
+const answer = computed(() => answers.value[place.value.open]!);
+const own = computed(() => answer.value.option === undefined);
+const group = computed(() => `${props.request.id}:${current.value.id}`);
+// The first question that cannot be sent — «Свій варіант» with no text — or -1.
+const invalid = computed(() => decisionInvalidIndex(questions.value, answers.value));
 
-function ownMissing(i: number): boolean {
-  const a = answers.value[i];
-  return !!a && a.option === undefined && !a.text?.trim();
+// The rows of the list: each answer as it stands, muted while it is still the agent's
+// recommendation, so the operator's own edits stand out.
+const rows = computed(() => questions.value.map((q, i) => decisionRow(q, answers.value[i]!)));
+
+const hint = computed(() => {
+  if (invalid.value >= 0) return many.value ? t('kit.decisionForm.ownEmptyAt', { n: invalid.value + 1 }) : t('kit.decisionForm.ownEmpty');
+  const seen = place.value.seen.length;
+  return seen < questions.value.length ? t('kit.decisionForm.seen', { seen, total: questions.value.length }) : '';
+});
+
+// The text field shows once it is asked for: «Свій варіант», «+ коментар», or text already in it.
+const commenting = ref(new Set<string>());
+const fieldShown = computed(() => own.value || !!answer.value.text || commenting.value.has(current.value.id));
+
+const rootEl = ref<HTMLElement | null>(null);
+function focus(selector: string): void {
+  void nextTick(() => rootEl.value?.querySelector<HTMLElement>(selector)?.focus());
+}
+
+// Opening a question puts the focus on its chosen option, so the keys go on from there.
+function openQuestion(index: number): void {
+  drafts.open(props.request, index);
+  focus('.k-decision__radio:checked');
+  emit('open');
+}
+
+function next(): void {
+  if (place.value.open < questions.value.length - 1) openQuestion(place.value.open + 1);
+  else focus('.k-decision__send');
+}
+
+function pickOwn(): void {
+  drafts.pick(props.request, place.value.open, undefined);
+  focus('.k-decision__field');
+}
+
+// A pointer click on «Свій варіант» goes on to its field: picked here, ahead of the radio's own
+// `change`, so the field is rendered by the time the focus looks for it. Walking the radios
+// with the arrow keys also clicks the one it lands on (`detail` 0), and must not leave the group.
+// A locked form's label still hears the click, though its radio does not.
+function onOwnClick(e: MouseEvent): void {
+  if (e.detail > 0 && !props.answering) pickOwn();
+}
+
+function addComment(): void {
+  commenting.value.add(current.value.id);
+  focus('.k-decision__field');
 }
 
 function send(): void {
-  if (!valid.value || props.answering) return;
+  if (invalid.value >= 0 || props.answering) return;
   emit('answer', drafts.response(props.request));
 }
 
 function onKeydown(e: KeyboardEvent): void {
-  if (!isSendShortcut(e)) return;
+  if (props.answering) return;
+  const tag = (e.target as HTMLElement).tagName;
+  const action = decisionKey(e, tag === 'TEXTAREA' ? 'field' : tag === 'BUTTON' || tag === 'A' ? 'control' : 'other', current.value.options.length);
+  if (!action) return;
   e.preventDefault();
-  send();
+  if (action === 'send') send();
+  else if (action === 'next') next();
+  else if (action === 'own') pickOwn();
+  else {
+    drafts.pick(props.request, place.value.open, action.pick);
+    focus('.k-decision__radio:checked');
+  }
 }
 </script>
 
 <style scoped lang="scss">
 // The decision block's look (KPanel `.k-panel__decision`): the one accent strip in the log.
+// The form is its own size container: the list stands beside the question from 840px.
 .k-decision {
+  container: k-decision / inline-size;
   margin-top: 14px;
-  padding: 12px 14px 14px;
   background: var(--k-surface);
   border: 1px solid var(--k-line-strong);
   border-left: 2px solid var(--k-accent);
@@ -128,51 +225,167 @@ function onKeydown(e: KeyboardEvent): void {
 }
 
 .k-decision__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px 0;
   font-size: 11px;
   font-weight: 400;
   letter-spacing: 0.14em;
   text-transform: uppercase;
   color: var(--k-accent);
-  margin-bottom: 10px;
 }
 
-.k-decision__q {
-  margin: 0 0 14px;
+.k-decision__count {
+  letter-spacing: 0.06em;
+  text-transform: none;
+  color: var(--k-muted);
+}
+
+.k-decision__body {
+  display: grid;
+  gap: 14px;
+  padding: 10px 14px 14px;
+}
+
+// ── the list of decisions ──
+.k-decision__list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  // The rows' own padding hangs into the form's: their text lines up with the question's.
+  margin: 0 -8px;
+  padding: 0;
+  list-style: none;
+}
+
+.k-decision__row {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 2fr) minmax(0, 3fr);
+  column-gap: 10px;
+  align-items: center;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--k-r-sm);
+  background: transparent;
+  color: var(--k-text);
+  font-family: var(--k-font-ui);
+  font-size: 13px;
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.12s;
+
+  &:hover:not(:disabled),
+  &--open {
+    background: var(--k-surface2);
+  }
+
+  &:focus-visible {
+    outline: 1px solid var(--k-accent);
+    outline-offset: -1px;
+  }
+
+  &:disabled {
+    cursor: default;
+    opacity: 0.7;
+  }
+}
+
+// Hollow: not opened yet. Filled: opened. Accent: open now.
+.k-decision__num {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border: 1px solid var(--k-line-strong);
+  border-radius: 50%;
+  font-size: 10.5px;
+  color: var(--k-muted);
+}
+
+.k-decision__row--seen .k-decision__num {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--k-text) 12%, transparent);
+  color: var(--k-text);
+}
+
+.k-decision__row--open .k-decision__num {
+  border-color: var(--k-accent);
+  background: var(--k-accent);
+  color: var(--k-on-accent);
+}
+
+.k-decision__row-title,
+.k-decision__row-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.k-decision__row-answer {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  color: var(--k-muted);
+
+  &--changed,
+  &--own {
+    color: var(--k-text);
+  }
+
+  &--missing {
+    color: var(--k-warning);
+  }
+}
+
+.k-decision__tag {
+  flex: none;
+  font-size: 10px;
+  letter-spacing: 0.06em;
+}
+
+// ── the open question ──
+.k-decision__detail {
+  min-width: 0;
+  max-width: 720px;
+  margin: 0;
   padding: 0;
   border: 0;
-  min-width: 0;
 }
 
-.k-decision__header {
+.k-decision__title {
   padding: 0;
-  font-size: 10.5px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--k-muted);
-  margin-bottom: 4px;
+  margin-bottom: 6px;
+  font-family: var(--k-font-ui);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--k-text);
 }
 
+// The agent's prose, as the log renders it (global `.k-log__markdown`), a step denser.
 .k-decision__question {
-  font-family: var(--k-font-ui);
-  font-size: 14px;
-  line-height: 1.5;
-  color: var(--k-text);
-  white-space: pre-wrap;
-  margin-bottom: 8px;
+  margin-bottom: 12px;
+  font-size: 13px;
+  line-height: 1.55;
 }
 
 .k-decision__options {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  margin-bottom: 8px;
 }
 
 .k-decision__option {
+  position: relative;
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  padding: 7px 11px;
+  padding: 8px 11px;
   border: 1px solid var(--k-line-strong);
   border-radius: var(--k-r);
   cursor: pointer;
@@ -180,28 +393,50 @@ function onKeydown(e: KeyboardEvent): void {
 
   &:hover {
     border-color: var(--k-text);
-    background: var(--k-surface2);
   }
 
-  &--on {
+  &--on,
+  &--on:hover {
     border-color: var(--k-accent);
-  }
-
-  &:focus-within {
-    outline: 1px solid var(--k-accent);
-    outline-offset: 1px;
+    background: color-mix(in srgb, var(--k-accent) 6%, transparent);
   }
 }
 
-.k-decision__q:disabled .k-decision__option {
-  cursor: default;
-  opacity: 0.7;
-}
-
+// The native radio keeps the arrow keys and the accessibility tree; the numbered key beside
+// it is what is seen.
 .k-decision__radio {
-  margin: 3px 0 0;
-  accent-color: var(--k-accent);
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.k-decision__option:has(.k-decision__radio:focus-visible),
+.k-decision__own:has(.k-decision__radio:focus-visible) {
+  outline: 1px solid var(--k-accent);
+  outline-offset: 1px;
+}
+
+.k-decision__key {
+  display: grid;
+  place-items: center;
   flex: none;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  border: 1px solid var(--k-line-strong);
+  border-radius: 4px;
+  font-size: 10.5px;
+  color: var(--k-muted);
+}
+
+.k-decision__option--on .k-decision__key,
+.k-decision__own--on .k-decision__key {
+  border-color: var(--k-accent);
+  background: var(--k-accent);
+  color: var(--k-on-accent);
 }
 
 .k-decision__option-body {
@@ -214,26 +449,82 @@ function onKeydown(e: KeyboardEvent): void {
 .k-decision__label {
   font-family: var(--k-font-ui);
   font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
   color: var(--k-text);
 }
 
 .k-decision__rec {
   margin-left: 6px;
   font-size: 10.5px;
+  font-weight: 400;
   letter-spacing: 0.06em;
   color: var(--k-accent);
 }
 
 .k-decision__desc {
-  font-family: var(--k-font-ui);
   font-size: 12.5px;
   line-height: 1.5;
   color: var(--k-muted);
-  white-space: pre-wrap;
+
+  :deep(code) {
+    font-size: 11.5px;
+  }
+}
+
+// «Свій варіант» and «+ коментар» on one line, the key under the options' keys.
+.k-decision__extra {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 4px;
+  padding: 0 12px;
+}
+
+.k-decision__own {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 0;
+  font-family: var(--k-font-ui);
+  font-size: 13px;
+  color: var(--k-muted);
+  cursor: pointer;
+
+  &:hover,
+  &--on {
+    color: var(--k-text);
+  }
+
+  .k-decision__key {
+    margin-top: 0;
+  }
+}
+
+.k-decision__add {
+  padding: 5px 0;
+  border: 0;
+  background: none;
+  font-size: 11px;
+  color: var(--k-muted);
+  cursor: pointer;
+
+  &:hover {
+    color: var(--k-text);
+  }
+
+  &:focus-visible {
+    outline: 1px solid var(--k-accent);
+    outline-offset: 2px;
+  }
 }
 
 .k-decision__field {
+  display: block;
   width: 100%;
+  margin-top: 4px;
   font-size: 12.5px;
   line-height: 1.5;
   color: var(--k-text);
@@ -257,19 +548,78 @@ function onKeydown(e: KeyboardEvent): void {
   }
 }
 
+.k-decision__detail:disabled {
+  .k-decision__option,
+  .k-decision__own {
+    cursor: default;
+    opacity: 0.7;
+  }
+}
+
+// ── the action bar: stuck to the bottom of the log while the form is in view ──
+// A sticky box stops at the scroller's padding, so the offset takes the log's own bottom padding
+// back (`--k-panel-log-end`, KPanel): the bar sits on the log's edge, nothing shows under it.
 .k-decision__foot {
+  position: sticky;
+  bottom: calc(-1 * var(--k-panel-log-end, 0px));
+  z-index: 1;
   display: flex;
   align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--k-line);
+  background: var(--k-surface);
 }
 
 .k-decision__hint {
+  flex: 1;
+  min-width: 0;
   font-size: 11px;
   color: var(--k-muted);
 
   &--warn {
     color: var(--k-warning);
   }
+}
+
+.k-decision__kbd {
+  margin-left: 8px;
+}
+
+// A row on two lines: the answer under the header, which may wrap.
+@mixin row-stacked {
+  .k-decision__row {
+    grid-template-columns: 18px minmax(0, 1fr);
+    row-gap: 1px;
+    align-items: start;
+  }
+
+  .k-decision__row-title {
+    white-space: normal;
+  }
+
+  .k-decision__row-answer {
+    grid-column: 2;
+    font-size: 12px;
+  }
+}
+
+// Wide: the list beside the question. 840px leaves the question about 540px beside a 260px list.
+@container k-decision (min-width: 840px) {
+  .k-decision__body--many {
+    grid-template-columns: 260px minmax(0, 1fr);
+    column-gap: 24px;
+    align-items: start;
+  }
+
+  .k-decision__row {
+    padding: 7px 8px;
+  }
+
+  @include row-stacked;
+}
+
+@container k-decision (max-width: 460px) {
+  @include row-stacked;
 }
 </style>

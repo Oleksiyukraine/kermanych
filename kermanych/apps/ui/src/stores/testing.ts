@@ -11,7 +11,7 @@
 // refused with a sentence the screen shows.
 import { defineStore } from 'pinia';
 import { ref, watch } from 'vue';
-import type { FindingTarget, TestRun, TestScenario, TestScenarioInput, TestStep } from '@kermanych/core';
+import type { DraftedSteps, FindingTarget, RefinedSteps, TestRun, TestScenario, TestScenarioInput } from '@kermanych/core';
 import {
   createTestScenario as cloudCreateScenario,
   deleteTestRun as cloudDeleteRun,
@@ -139,9 +139,10 @@ export const useTesting = defineStore('testing', () => {
 
   // ── Scenarios ──────────────────────────────────────────────────────────
 
-  async function createScenario(projectId: string, input: TestScenarioInput): Promise<TestScenario> {
+  /** `sourceRunId`: the exploratory run the scenario is saved from («Зберегти як сценарій»). */
+  async function createScenario(projectId: string, input: TestScenarioInput, sourceRunId?: string): Promise<TestScenario> {
     if (IS_PREVIEW) throw refused();
-    const created = await cloudCreateScenario(auth.client, projectId, input).catch((e: unknown) => {
+    const created = await cloudCreateScenario(auth.client, projectId, input, sourceRunId).catch((e: unknown) => {
       throw scenarioError(e);
     });
     putScenario(created);
@@ -169,10 +170,16 @@ export const useTesting = defineStore('testing', () => {
     if (projectRuns) runs.value = { ...runs.value, [scenario.projectId]: projectRuns.filter((r) => r.scenarioId !== scenario.id) };
   }
 
-  /** «Чернетка кроків»: the operator's text → steps; the editor shows them before anything is saved. */
-  async function draftSteps(projectId: string, text: string): Promise<TestStep[]> {
+  /** «Розбити на кроки»: the operator's text → steps and warnings; the editor shows them before anything is saved. */
+  async function draftSteps(projectId: string, text: string): Promise<DraftedSteps> {
     if (IS_PREVIEW) throw refused();
-    return (await api.testingDraftSteps(projectId, text)).steps;
+    return api.testingDraftSteps(projectId, text);
+  }
+
+  /** «Уточнити кроки за запуском»: the changes run `runId` suggests to the scenario as edited; nothing is saved. */
+  async function refineSteps(projectId: string, runId: string, scenarioId: string, input: TestScenarioInput): Promise<RefinedSteps> {
+    if (IS_PREVIEW) throw refused();
+    return api.testingRefineSteps({ projectId, runId, scenarioId, ...input });
   }
 
   // ── Runs ───────────────────────────────────────────────────────────────
@@ -181,6 +188,18 @@ export const useTesting = defineStore('testing', () => {
   async function startRun(projectId: string, scenarioId: string, target: TestRunStartTarget): Promise<TestRun> {
     if (IS_PREVIEW) throw refused();
     const run = await api.testingStartRun({ projectId, scenarioId, target });
+    putRun(run);
+    return run;
+  }
+
+  /**
+   * «Дослідити застосунок» (docs/specs/2026-12-06-exploratory-testing.md): a run with no scenario —
+   * its agent builds the flow itself, from `hint` when the operator gave one. Answers `queued`
+   * like startRun.
+   */
+  async function startExploration(projectId: string, target: TestRunStartTarget, hint: string): Promise<TestRun> {
+    if (IS_PREVIEW) throw refused();
+    const run = await api.testingStartRun({ projectId, target, exploration: { hint } });
     putRun(run);
     return run;
   }
@@ -243,7 +262,9 @@ export const useTesting = defineStore('testing', () => {
     updateScenario,
     deleteScenario,
     draftSteps,
+    refineSteps,
     startRun,
+    startExploration,
     stopRun,
     deleteRun,
     fileIssues,

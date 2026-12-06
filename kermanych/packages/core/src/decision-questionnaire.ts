@@ -97,9 +97,34 @@ function answerReadable(q: DecisionQuestion, a: DecisionAnswer | undefined): boo
   return Number.isInteger(a.option) && a.option >= 0 && a.option < q.options.length;
 }
 
+/**
+ * The first question `answers` leaves without a readable answer («Свій варіант» with no text),
+ * or -1: the form names it beside «Надіслати».
+ */
+export function decisionInvalidIndex(questions: readonly DecisionQuestion[], answers: readonly DecisionAnswer[]): number {
+  return questions.findIndex((q, i) => !answerReadable(q, answers[i]));
+}
+
 /** Whether `answers` answers every question of `questions`, in order. */
 export function decisionAnswersValid(questions: readonly DecisionQuestion[], answers: readonly DecisionAnswer[]): boolean {
-  return answers.length === questions.length && questions.every((q, i) => answerReadable(q, answers[i]));
+  return answers.length === questions.length && decisionInvalidIndex(questions, answers) < 0;
+}
+
+// How a question reads in the form's list of decisions, on the desktop and on «Пульт»
+// (docs/specs/2026-12-05-decision-form-layout.md, decision 4). `state`: still the agent's
+// recommendation, another option, the operator's own answer, or an own answer with no text yet.
+// `text`: the chosen option's label or the own answer. `tags`: the short marks after it.
+export type DecisionRow = {
+  state: "rec" | "changed" | "own" | "missing";
+  text: string;
+  tags: ("rec" | "changed" | "own" | "comment")[];
+};
+
+export function decisionRow(q: DecisionQuestion, answer: DecisionAnswer): DecisionRow {
+  const text = answer.text?.trim() ?? "";
+  if (answer.option === undefined) return { state: text ? "own" : "missing", text, tags: ["own"] };
+  const state = answer.option === q.recommended ? "rec" : "changed";
+  return { state, text: q.options[answer.option]!.label, tags: text ? [state, "comment"] : [state] };
 }
 
 /** The tool result the agent reads: one line per question, the operator's words verbatim. */

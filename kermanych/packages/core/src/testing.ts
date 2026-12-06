@@ -7,10 +7,15 @@
 // reference to another scenario of the same project (decision 4). A run expands the references at
 // its start into a plan — a tree whose groups are the referenced scenarios — and keeps that plan,
 // so the history keeps its meaning after a scenario is edited.
+//
+// An exploratory run (docs/specs/2026-12-06-exploratory-testing.md) has no scenario: its agent
+// explores the app as a new user, builds one flow and records the steps into the run's plan as it
+// walks them; the operator saves the flow as a scenario afterwards.
 
 import { platformHasDevice, type Platform } from "./platform";
-import { CREDENTIAL_TOOL, DEVICE_CREDENTIAL_TOOL } from "./tester";
+import { CREDENTIAL_TOOL, DEVICE_CREDENTIAL_TOOL, type TesterAccount } from "./tester";
 import type { FindingTarget } from "./findings";
+import type { ThinkingLevel } from "./thinking";
 
 // ── names shared by the api, the UI and the model ───────────────────────────────────────────
 
@@ -18,6 +23,10 @@ import type { FindingTarget } from "./findings";
 export const TEST_STEP_RESULT_TOOL = "report_step_result";
 /** The MCP tool that records a problem the agent noticed that is not one step's outcome. */
 export const TEST_PROBLEM_TOOL = "report_test_problem";
+/** The MCP tool an exploratory run records one step of the flow it builds with. */
+export const TEST_FLOW_STEP_TOOL = "record_flow_step";
+/** The MCP tool an exploratory run names and describes the flow it built with. */
+export const TEST_FLOW_TOOL = "describe_flow";
 /** The private storage bucket of run screenshots: `{projectId}/{runId}/{uuid}.png`. */
 export const TEST_RUN_IMAGE_BUCKET = "test-run-images";
 /** What the agent puts into the name of everything it creates (decision 8). */
@@ -36,6 +45,17 @@ export const TEST_NOTE_MAX = 4000;
 export const TEST_PROBLEMS_MAX = 30;
 // The deepest chain of references a run expands.
 export const TEST_NESTING_MAX = 8;
+// The most steps one exploratory run records, both sections together: a flow a person repeats,
+// not a tour of the product.
+export const TEST_EXPLORATION_STEPS_MAX = 40;
+// The longest «На що звернути увагу» an exploratory run takes.
+export const TEST_EXPLORATION_HINT_MAX = 2000;
+/**
+ * The effort an exploratory run starts on when the project's tester settings choose none
+ * (docs/specs/2026-12-06-exploratory-testing.md, decision 10): the agent decides where to go
+ * itself, which a walk through known steps (TESTER_DEFAULT_EFFORT) does not ask of it.
+ */
+export const EXPLORATION_DEFAULT_EFFORT: ThinkingLevel = "medium";
 
 // ── scenarios ───────────────────────────────────────────────────────────────────────────────
 
@@ -53,6 +73,8 @@ export type TestScenario = {
   steps: TestStep[];
   /** «Після запуску»: run always, also after a failure (decision 8). */
   cleanup: TestStep[];
+  /** The exploratory run this scenario was saved from; absent for one written by hand, or once that run is deleted. */
+  sourceRunId?: string;
   createdBy: string;
   updatedBy: string | null;
   createdAt: string;
@@ -184,11 +206,26 @@ export type TestRunPlan = { main: TestRunNode[]; cleanup: TestRunNode[] };
 /** A problem the agent recorded that is not one step's outcome (decision 6). */
 export type TestRunProblem = { id: string; title: string; details: string; screenshot?: string; at: string };
 
+/**
+ * What makes a run exploratory (docs/specs/2026-12-06-exploratory-testing.md): it walks no saved
+ * scenario — its agent builds one flow in the app and records the steps into the run's plan.
+ */
+export type TestExploration = {
+  /** «На що звернути увагу»: the operator's words; empty when the agent chooses the flow itself. */
+  hint: string;
+  /** The flow in the agent's words, set together with its title once the flow is built; empty until then. */
+  description: string;
+};
+
 export type TestRun = {
   id: string;
   projectId: string;
-  scenarioId: string;
-  /** The scenario's title at the run's start. */
+  /** The scenario the run walks; absent for an exploratory run. */
+  scenarioId?: string;
+  /**
+   * The scenario's title at the run's start. For an exploratory run: the title its agent gave the
+   * flow it built, empty until then.
+   */
   scenarioTitle: string;
   startedBy: string;
   target: TestRunTarget;
@@ -201,6 +238,8 @@ export type TestRun = {
   error?: string;
   /** The run's local agent session, on the machine that started it. */
   sessionId?: string;
+  /** Present for an exploratory run. */
+  exploration?: TestExploration;
   /** Where each problem went: keyed by a step id or a problem id (`runIssues`'s `ref`). */
   filings: Record<string, FindingTarget>;
   startedAt: string;
@@ -288,6 +327,29 @@ function mapActions(nodes: readonly TestRunNode[], f: (a: TestRunAction) => Test
 export function withStepResult(plan: TestRunPlan, stepId: string, result: TestStepResult): TestRunPlan {
   const f = (a: TestRunAction): TestRunAction => (a.id === stepId ? { ...a, result } : a);
   return { main: mapActions(plan.main, f), cleanup: mapActions(plan.cleanup, f) };
+}
+
+/** One step an exploratory run recorded: what the user did, what the app answered and how it went. */
+export type ExploredStep = { text: string; expected: string; result: TestStepResult; cleanup?: boolean };
+
+/**
+ * The plan of an exploratory run with one more step at the end of its section (`cleanup`: «Після
+ * запуску»), and the id the step got: the next number through both sections.
+ */
+export function withExploredStep(plan: TestRunPlan, step: ExploredStep): { plan: TestRunPlan; id: string } {
+  const id = String(allPlanActions(plan).length + 1);
+  const node: TestRunAction = { kind: "action", id, text: step.text, expected: step.expected, result: step.result };
+  return { id, plan: step.cleanup ? { main: plan.main, cleanup: [...plan.cleanup, node] } : { main: [...plan.main, node], cleanup: plan.cleanup } };
+}
+
+/**
+ * The scenario «Зберегти як сценарій» offers from an exploratory run: the flow's title and
+ * description and every recorded step as an action, the «Після запуску» ones apart. The verdicts
+ * stay with the run. `newId` mints step ids.
+ */
+export function explorationScenarioInput(run: Pick<TestRun, "scenarioTitle" | "plan" | "exploration">, newId: () => string): TestScenarioInput {
+  const steps = (nodes: readonly TestRunNode[]): TestStep[] => planActions(nodes).map((a) => ({ id: newId(), kind: "action", text: a.text, expected: a.expected }));
+  return { title: run.scenarioTitle.trim(), description: run.exploration?.description ?? "", steps: steps(run.plan.main), cleanup: steps(run.plan.cleanup) };
 }
 
 /**
@@ -410,8 +472,11 @@ export function runIssues(run: Pick<TestRun, "plan" | "problems" | "filings">): 
   return out;
 }
 
-/** Where a run came from, named in a task's last line. */
-export type TestRunOrigin = { project: string; scenario: string; target: string; startedAt: string };
+/**
+ * Where a run came from, named in a task's last line. `exploration`: an exploratory run, whose
+ * `scenario` is the flow its agent built (empty when it named none).
+ */
+export type TestRunOrigin = { project: string; scenario: string; target: string; startedAt: string; exploration?: boolean };
 
 /** The human name of a run's target: `гілка dev` / `сесія «…» (feature/x)`. English like the task body. */
 export function testRunTargetLabel(t: TestRunTarget): string {
@@ -425,7 +490,8 @@ export function testRunTargetLabel(t: TestRunTarget): string {
  */
 export function renderTestRunTask(scenario: string, issues: readonly TestRunIssue[], origin: TestRunOrigin): { title: string; description: string } {
   const one = issues.length === 1 ? issues[0] : undefined;
-  const title = (one ? `${scenario}: ${one.title}` : `Тестування «${scenario}»: ${issues.length} проблем`).slice(0, 120);
+  const many = origin.exploration ? `Дослідницьке тестування${scenario ? ` «${scenario}»` : ""}` : `Тестування «${scenario}»`;
+  const title = (one ? (scenario ? `${scenario}: ${one.title}` : one.title) : `${many}: ${issues.length} проблем`).slice(0, 120);
   const out: string[] = [];
   for (const [i, issue] of issues.entries()) {
     if (!one) out.push(`## ${i + 1}. ${issue.title}`);
@@ -437,7 +503,10 @@ export function renderTestRunTask(scenario: string, issues: readonly TestRunIssu
     } else out.push(issue.details.trim());
     out.push("");
   }
-  out.push("---", `Found by a Kermanych test run: project «${origin.project}», scenario «${origin.scenario}», ${origin.target}, ${origin.startedAt}.`);
+  const from = origin.exploration
+    ? `Found by a Kermanych exploratory test run: project «${origin.project}»${origin.scenario ? `, flow «${origin.scenario}»` : ""}`
+    : `Found by a Kermanych test run: project «${origin.project}», scenario «${origin.scenario}»`;
+  out.push("---", `${from}, ${origin.target}, ${origin.startedAt}.`);
   return { title, description: out.join("\n").trim() };
 }
 
@@ -513,6 +582,22 @@ export function testDataMark(at: Date): string {
   return `${TEST_DATA_MARK} ${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())} ${pad(at.getHours())}:${pad(at.getMinutes())}`;
 }
 
+// Where a run's agent works: the live preview in its own browser, or a Mobile project's device
+// after a clean start. `reading`: how the text above the contract is to be read on a device.
+function runSurface(device: boolean, reading: string): string[] {
+  return device
+    ? [
+        "- This is a Mobile project: you test the app on the device. Your first call is `preview_start`: it restarts ",
+        "the live preview with the app's data cleared, so the app starts signed out. The device tools are refused until ",
+        `it has run. Then drive the app with the \`device_*\` tools. ${reading}\n`,
+      ]
+    : [
+        "- Work in the live preview: `preview_status`, `preview_start` when it is not running, then `browser_navigate` ",
+        "with no URL to open it. Your browser starts empty and signed out. The page's console and network requests count ",
+        "as what you observed.\n",
+      ];
+}
+
 /**
  * Appended after the «Тестування за сценарієм» instruction — the default or any rewrite — so no
  * rewrite can drop how a run works and reports (the tester's precedent).
@@ -523,17 +608,7 @@ export function scenarioTesterContract(platform: Platform | null | undefined, ma
   const credential = device ? DEVICE_CREDENTIAL_TOOL : CREDENTIAL_TOOL;
   const action = device ? "device_tap" : "browser_click";
   const where = device ? "on the device" : "in the browser";
-  const surface = device
-    ? [
-        "- This is a Mobile project: you test the app on the device. Your first call is `preview_start`: it restarts ",
-        "the live preview with the app's data cleared, so the app starts signed out. The device tools are refused until ",
-        "it has run. Then drive the app with the `device_*` tools. Where a step says page or click, read screen or tap.\n",
-      ]
-    : [
-        "- Work in the live preview: `preview_status`, `preview_start` when it is not running, then `browser_navigate` ",
-        "with no URL to open it. Your browser starts empty and signed out. The page's console and network requests count ",
-        "as what you observed.\n",
-      ];
+  const surface = runSurface(device, "Where a step says page or click, read screen or tap.");
   return [
     "How this run works and reports — this part is Kermanych's own and applies whatever the instruction above says:\n",
     ...surface,
@@ -541,8 +616,11 @@ export function scenarioTesterContract(platform: Platform | null | undefined, ma
     "with its `stepId`, a `status` and a `note`. `passed` — the app did what the step expects. `failed` — it did not: the ",
     "note says what you did, what you expected and what you saw, and you pass `screenshot: true` so Kermanych attaches ",
     "the current screen. `blocked` — you could not perform the step (no account with the needed role, a sign-in you ",
-    "cannot pass, missing data, the preview does not start): the note says what stopped you. Never report a result you ",
-    "did not observe.\n",
+    "cannot pass, missing data, the preview does not start): the note says what stopped you. A step that names an account ",
+    "or a role is performed with that account: when the test accounts have none of that name or role, the step is ",
+    "`blocked` — never `passed` with another account. When you could perform a step only in a way it does not describe ",
+    "(the control is elsewhere, a direct URL instead of the navigation it names), say what differs in the note: the ",
+    "operator corrects the step from it. Never report a result you did not observe.\n",
     "- A «Scenario» entry is another scenario whose steps are listed under it. When one of its steps fails or is ",
     "blocked, stop the steps before «After the run»: do not try the rest, Kermanych marks them blocked. Then go on with ",
     "«After the run».\n",
@@ -568,49 +646,382 @@ export function scenarioTesterContract(platform: Platform | null | undefined, ma
   ].join("");
 }
 
+// ── an exploratory run (docs/specs/2026-12-06-exploratory-testing.md) ────────────────────────
+
+/** The `{{focus}}` hole of the exploratory tester: the operator's words, or the free choice. */
+export function explorationFocusBlock(hint: string): string {
+  const text = hint.trim();
+  return text ? `The operator asks you to look at this; it decides which flow you build:\n${text}` : "Nothing in particular: choose the flow yourself.";
+}
+
+// The most saved scenarios and earlier flows the exploratory tester is shown, and the longest
+// line of one: enough to steer away from what is covered, not the scenarios themselves.
+const EXPLORATION_FLOWS_MAX = 60;
+const EXPLORATION_FLOW_LINE_MAX = 300;
+
+/**
+ * The `{{flows}}` hole: what is covered already — the project's saved scenarios, each with its
+ * flow in a line, and the titles of the flows earlier exploratory runs built (`explored`, newest
+ * first) — so every exploration builds something new.
+ */
+export function explorationFlowsBlock(scenarios: readonly Pick<TestScenario, "title" | "description" | "steps">[], explored: readonly string[]): string {
+  const flowOf = (s: Pick<TestScenario, "description" | "steps">): string => {
+    const words = s.description.replace(/\s+/g, " ").trim();
+    const flow = words || s.steps.flatMap((x) => (x.kind === "action" && x.text.trim() ? [x.text.trim()] : [])).join(" → ");
+    return flow.length > EXPLORATION_FLOW_LINE_MAX ? `${flow.slice(0, EXPLORATION_FLOW_LINE_MAX)}…` : flow;
+  };
+  const saved = scenarios.slice(0, EXPLORATION_FLOWS_MAX).map((s) => {
+    const flow = flowOf(s);
+    return `- «${s.title}»${flow ? ` — ${flow}` : ""}`;
+  });
+  const titles = new Set(scenarios.map((s) => s.title.trim()));
+  const earlier = [...new Set(explored.map((t) => t.trim()).filter((t) => t && !titles.has(t)))].slice(0, EXPLORATION_FLOWS_MAX);
+  return [
+    `Saved scenarios of the project:\n${saved.join("\n") || "(none yet)"}`,
+    ...(earlier.length ? [`Flows earlier explorations built, not saved as scenarios:\n${earlier.map((t) => `- «${t}»`).join("\n")}`] : []),
+  ].join("\n\n");
+}
+
+/**
+ * Appended after the «Дослідницьке тестування» instruction — the default or any rewrite — so no
+ * rewrite can drop how the flow is recorded, what the run must never touch and how it ends.
+ */
+export function exploratoryTesterContract(platform: Platform | null | undefined, mark: string): string {
+  const device = platformHasDevice(platform);
+  const pre = device ? "device" : "browser";
+  const credential = device ? DEVICE_CREDENTIAL_TOOL : CREDENTIAL_TOOL;
+  const action = device ? "device_tap" : "browser_click";
+  const screen = device ? "screen" : "page";
+  return [
+    "How this run works and reports — this part is Kermanych's own and applies whatever the instruction above says:\n",
+    ...runSurface(device, "Where the instruction above says page or click, read screen or tap."),
+    `- Record the flow while you walk it. After each user action that moves the flow forward, call \`${TEST_FLOW_STEP_TOOL}\` `,
+    `once: \`action\` is what the user does — one action, naming the control the way the ${screen} shows it; \`expected\` is `,
+    "what the app showed or did in answer, worded as what a later run of this step must see. `status` is `passed` when the ",
+    "app answered the way a user would expect; `failed` when it did not (an error, nothing happened, a wrong result): the ",
+    "`note` says what you saw instead, and you pass `screenshot: true` so Kermanych attaches the current screen; `blocked` ",
+    "when you could not go on (no account with the needed role, a sign-in you cannot pass, the preview does not start): the ",
+    "`note` says what stopped you. Never record a step you did not perform or a result you did not observe.\n",
+    "- Looking around is not a step: opening a menu to see what it holds, reading a page, going back. Record only the ",
+    "actions of the flow, in the order a person repeats them. A later run walks exactly these steps from a fresh, ",
+    "signed-out start, so the flow begins with the sign-in, and its sign-in step names the account in guillemets as the ",
+    "test accounts list it (sign in as «admin»). Write a step so that it stays true next time: the kind of value to type ",
+    "(a product name), never the value you typed and never the test mark.\n",
+    `- Build one flow, in at most ${TEST_EXPLORATION_STEPS_MAX} steps. When it is complete — or a failed or blocked step `,
+    `ends it — call \`${TEST_FLOW_TOOL}\` once with a short \`title\` that names the flow («Product: create and publish») `,
+    "and a `description`: the flow in one or two sentences. Do not start a second flow.\n",
+    `- Put \`${mark}\` into the name or title of everything you create (a product, a user, an order), so test data is `,
+    "easy to find and remove.\n",
+    "- Touch only what this run created: never delete, deactivate or overwrite anything else, never send a message, an ",
+    "invitation or a payment to a real person, and never change the account you signed in with (its password, e-mail or ",
+    "role). When the flow created something and the app lets a user remove it, remove it at the end and record those ",
+    "steps with `cleanup: true`: they become the «After the run» block of the scenario.\n",
+    `- Anything else a new user would trip over — an error in the console, a broken layout, a very slow ${screen}, a wrong `,
+    `or untranslated text, a dead end, a control that is hard to find — goes to \`${TEST_PROBLEM_TOOL}\`, once per `,
+    "problem. Do not repeat a failed step there.\n",
+    "- Nobody answers questions during the run: never ask and never wait for an answer. When something stops you, record ",
+    "the step as blocked with the reason, name the flow and end. The operator may write to you during the run: follow ",
+    "their hints.\n",
+    "- Keep it short: a few looks around, then the flow. You are not asked to cover the whole product.\n",
+    "- Put calls that follow each other into one response — they run one after another, in order: an action together ",
+    `with the check of its result (\`${action}\` then \`${pre}_wait_for\` or \`${pre}_snapshot\`), and a step's `,
+    `\`${TEST_FLOW_STEP_TOOL}\` together with the next action.\n`,
+    `- Read the ${screen} with \`${pre}_snapshot\` and \`${pre}_wait_for\`; take a screenshot only to judge `,
+    "something visual.\n",
+    `- Type logins and passwords only with \`${credential}\`; you are never given a password and must not read one back.\n`,
+    "- Write the steps, the title, the description, the notes and the problems in the language you were told to ",
+    "communicate in.\n",
+    "- Do not edit, create or delete any file, and do not commit.\n",
+    "- End your turn with one short paragraph: the flow you built, how many steps it has, and what a new user would ",
+    "stumble over.",
+  ].join("");
+}
+
 // ── drafting steps from free text (decision 3) ──────────────────────────────────────────────
 
-/** The one-turn prompt that turns the operator's free text into steps; the answer is JSON only. */
-export function draftStepsPrompt(text: string, scenarios: readonly Pick<TestScenario, "id" | "title">[]): string {
+/**
+ * What the drafting and refining prompts know about where the steps run
+ * (docs/specs/2026-12-04-ground-step-drafts.md): the test accounts by name and note — never a
+ * login or a password —, the sign-in page, the testers' notes, and whether the model reads the
+ * app's code in the project's checkout.
+ */
+export type StepDraftContext = {
+  accounts: readonly Pick<TesterAccount, "name" | "note">[];
+  loginPath: string;
+  notes: string;
+  platform: Platform | null | undefined;
+  code: boolean;
+};
+
+// The most warnings one answer keeps (a few things to act on, not a review), and the longest one.
+const TEST_DRAFT_WARNINGS_MAX = 5;
+const TEST_DRAFT_WARNING_MAX = 500;
+
+type ScenarioShape = Pick<TestScenario, "id" | "title" | "steps" | "cleanup">;
+
+// The titles of every scenario `s` reaches through references, any depth, in walk order.
+function includedTitles(s: Pick<TestScenario, "steps" | "cleanup">, byId: ReadonlyMap<string, ScenarioShape>): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  const stack = [...scenarioRefs(s)].reverse();
+  while (stack.length) {
+    const id = stack.pop()!;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const ref = byId.get(id);
+    if (!ref) continue;
+    out.push(ref.title);
+    stack.push(...[...scenarioRefs(ref)].reverse());
+  }
+  return out;
+}
+
+function contextBlock(c: StepDraftContext): string {
+  const accounts = c.accounts.length
+    ? c.accounts.map((a) => `- «${a.name}»${a.note.trim() ? ` — ${a.note.trim()}` : ""}`).join("\n")
+    : "(none on this machine)";
+  const where = platformHasDevice(c.platform) ? "screen" : "page";
+  return [
+    `Test accounts the tester signs in with — by name; Kermanych types their logins and passwords:\n${accounts}\n\n`,
+    `Sign-in ${where}: ${c.loginPath.trim() || "not set"}\n\n`,
+    `Notes for testers of this project:\n${c.notes.trim() || "None."}\n\n`,
+  ].join("");
+}
+
+// The rules both prompts share: accounts by name, what the steps may claim about the app.
+function groundingRules(c: StepDraftContext): string {
+  return [
+    "- A step that signs in names the account from the test accounts in guillemets, as it is written there (sign in as ",
+    "«admin»). Never name an account or a role that list does not have. When the flow needs a role no account has (the ",
+    "description says owner, the list has only «admin»), do not swap in another account and do not invent one: name the ",
+    "role as the description does and add a warning that names the missing role, so the operator adds that account in ",
+    "the testing settings or rewrites the description. When the list is empty and the flow needs a signed-in user, add a ",
+    "warning that the test accounts are to be added in the testing settings.\n",
+    c.code
+      ? "- You are in the app's repository with read, grep and glob. Before you answer, look up the screens this flow " +
+        "passes through — routes, components, button and menu labels, also in translation files — so each step names a " +
+        "control the way the UI shows it and expects only what the app really shows. Keep it short: a few targeted " +
+        "searches, no other tools, no reading of whole large files. Never describe a control, a menu item or a message " +
+        "you did not find: when you cannot find where something is, describe the goal («open the product's page») " +
+        "rather than a control, and add a warning that names what you could not confirm.\n"
+      : "- You cannot see the app: describe goals («open the product's page») rather than controls whose names you do " +
+        "not know, and never invent a label, a menu item or a message.\n",
+    "- `warnings` are short sentences in the language of the description, only about what the operator has to act on; ",
+    `at most ${TEST_DRAFT_WARNINGS_MAX}, an empty array when there is nothing.\n`,
+  ].join("");
+}
+
+/**
+ * The one-turn prompt that turns the operator's free text into steps; the answer is JSON only:
+ * the steps and the warnings the editor shows above them.
+ */
+export function draftStepsPrompt(text: string, scenarios: readonly ScenarioShape[], context: StepDraftContext): string {
+  const byId = new Map(scenarios.map((s) => [s.id, s] as const));
   const known = scenarios.length
-    ? scenarios.map((s) => `- \`${s.id}\`: ${s.title}`).join("\n")
+    ? scenarios
+        .map((s) => {
+          const inner = includedTitles(s, byId);
+          return `- \`${s.id}\`: ${s.title}${inner.length ? ` (already includes: ${inner.map((x) => `«${x}»`).join(", ")})` : ""}`;
+        })
+        .join("\n")
     : "(none)";
   return [
     "Turn this description of a user flow into test steps for a tester who will perform them in the running app.\n\n",
-    "Answer with JSON only, no prose and no code fence: an array whose items are either ",
+    'Answer with JSON only, no prose and no code fence: {"steps":[…],"warnings":["…"]}. Each item of `steps` is either ',
     '{"kind":"action","text":"<what to do>","expected":"<what the app must show or do>"} or ',
     '{"kind":"scenario","scenarioId":"<id>"} — the latter only when a part of the flow is exactly one of the existing ',
     "scenarios below (for example signing in), which is then reused instead of repeating its steps.\n\n",
-    "Rules: one user action per step; `expected` is observable in the app; keep the language of the description; at most ",
-    `${TEST_STEPS_MAX} steps.\n\n`,
+    "Rules:\n",
+    "- One user action per step; `expected` is observable in the app; keep the language of the description; at most ",
+    `${TEST_STEPS_MAX} steps.\n`,
+    "- The tester stays signed in for the whole run: sign in once. Do not reference a scenario that another referenced ",
+    "scenario already includes, and do not repeat a sign-in, unless the flow itself signs out and must sign in again.\n",
+    groundingRules(context),
+    "\n",
+    contextBlock(context),
     `Existing scenarios of the project:\n${known}\n\n`,
     `Description:\n${text.trim()}`,
   ].join("");
 }
 
-/**
- * The model's answer → steps with fresh ids, or undefined when it is not the asked-for JSON.
- * References to scenarios outside `known` are dropped. `newId` mints step ids.
- */
-export function parseDraftedSteps(raw: string, known: ReadonlySet<string>, newId: () => string): TestStep[] | undefined {
-  const start = raw.indexOf("[");
-  const end = raw.lastIndexOf("]");
+// The first JSON value of the answer that opens with `open` and closes with `close`, prose around it allowed.
+function jsonIn(raw: string, open: string, close: string): unknown {
+  const start = raw.indexOf(open);
+  const end = raw.lastIndexOf(close);
   if (start < 0 || end <= start) return undefined;
-  let parsed: unknown;
   try {
-    parsed = JSON.parse(raw.slice(start, end + 1));
+    return JSON.parse(raw.slice(start, end + 1));
   } catch {
     return undefined;
   }
+}
+
+function answerObject(raw: string): Record<string, unknown> | undefined {
+  const v = jsonIn(raw, "{", "}");
+  return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined;
+}
+
+function readWarnings(v: unknown): string[] {
+  if (!Array.isArray(v)) return [];
+  return v
+    .filter(isStr)
+    .map((w) => w.trim().slice(0, TEST_DRAFT_WARNING_MAX))
+    .filter(Boolean)
+    .slice(0, TEST_DRAFT_WARNINGS_MAX);
+}
+
+export type DraftedSteps = { steps: TestStep[]; warnings: string[] };
+
+/**
+ * The model's answer → steps with fresh ids and its warnings, or undefined when it is not the
+ * asked-for JSON. A bare array of steps is read too (no warnings). References to scenarios outside
+ * `known` are dropped. `newId` mints step ids.
+ */
+export function parseDraftedSteps(raw: string, known: ReadonlySet<string>, newId: () => string): DraftedSteps | undefined {
+  const obj = answerObject(raw);
+  const parsed = Array.isArray(obj?.steps) ? obj.steps : jsonIn(raw, "[", "]");
   if (!Array.isArray(parsed)) return undefined;
-  const out: TestStep[] = [];
+  const steps: TestStep[] = [];
   for (const item of parsed) {
     if (typeof item !== "object" || item === null) continue;
     const s = item as Record<string, unknown>;
-    if (s.kind === "scenario" && isStr(s.scenarioId) && known.has(s.scenarioId)) out.push({ id: newId(), kind: "scenario", scenarioId: s.scenarioId });
+    if (s.kind === "scenario" && isStr(s.scenarioId) && known.has(s.scenarioId)) steps.push({ id: newId(), kind: "scenario", scenarioId: s.scenarioId });
     else if (isStr(s.text) && s.text.trim())
-      out.push({ id: newId(), kind: "action", text: s.text.trim().slice(0, TEST_STEP_TEXT_MAX), expected: isStr(s.expected) ? s.expected.trim().slice(0, TEST_STEP_TEXT_MAX) : "" });
-    if (out.length >= TEST_STEPS_MAX) break;
+      steps.push({ id: newId(), kind: "action", text: s.text.trim().slice(0, TEST_STEP_TEXT_MAX), expected: isStr(s.expected) ? s.expected.trim().slice(0, TEST_STEP_TEXT_MAX) : "" });
+    if (steps.length >= TEST_STEPS_MAX) break;
   }
-  return out.length ? out : undefined;
+  return steps.length ? { steps, warnings: readWarnings(obj?.warnings) } : undefined;
+}
+
+// ── a scenario run twice in one run ─────────────────────────────────────────────────────────
+
+/**
+ * The scenarios a run of `root` would walk more than once — «Логін» referenced directly and again
+ * inside another referenced scenario — with how many times, in first-walk order. The editor warns
+ * about them; a run still walks them as written (a flow may sign out and sign in again).
+ */
+export function repeatedScenarios(root: Pick<TestScenario, "steps" | "cleanup"> & { id?: string | undefined }, byId: ReadonlyMap<string, ScenarioShape>): { scenarioId: string; title: string; times: number }[] {
+  const times = new Map<string, number>();
+  const walk = (steps: readonly TestStep[], chain: readonly string[]) => {
+    for (const s of steps) {
+      if (s.kind !== "scenario" || chain.includes(s.scenarioId) || chain.length >= TEST_NESTING_MAX) continue;
+      const ref = byId.get(s.scenarioId);
+      if (!ref) continue;
+      times.set(ref.id, (times.get(ref.id) ?? 0) + 1);
+      walk([...ref.steps, ...ref.cleanup], [...chain, ref.id]);
+    }
+  };
+  walk([...root.steps, ...root.cleanup], root.id ? [root.id] : []);
+  return [...times].filter(([, n]) => n > 1).map(([id, n]) => ({ scenarioId: id, title: byId.get(id)!.title, times: n }));
+}
+
+// ── refining steps from a run (docs/specs/2026-12-04-ground-step-drafts.md) ──────────────────
+
+/**
+ * The run's actions that walked `scenarioId`'s own steps (main, then cleanup): the run's top level
+ * when the run is of that scenario, else the direct actions of the first group of it. Undefined
+ * when the run did not walk it.
+ */
+export function scenarioRunActions(run: Pick<TestRun, "scenarioId" | "plan">, scenarioId: string): TestRunAction[] | undefined {
+  const own = (nodes: readonly TestRunNode[]) => nodes.filter((n): n is TestRunAction => n.kind === "action");
+  if (run.scenarioId === scenarioId) return own([...run.plan.main, ...run.plan.cleanup]);
+  const group = planGroups(run.plan).find((g) => g.scenarioId === scenarioId);
+  return group ? own(group.children) : undefined;
+}
+
+/**
+ * The run «Уточнити кроки за запуском» learns from: the newest finished one (`runs` newest first)
+ * in which the agent reported at least one of the scenario's own steps.
+ */
+export function refineRunFor<T extends Pick<TestRun, "scenarioId" | "plan" | "status">>(runs: readonly T[], scenarioId: string): T | undefined {
+  return runs.find((r) => !isTestRunActive(r.status) && !!scenarioRunActions(r, scenarioId)?.some((a) => a.result && a.result.status !== "skipped" && !a.result.blockedBy));
+}
+
+/** A rewrite of one action step the refining model proposes, with why. */
+export type TestStepChange = { stepId: string; text: string; expected: string; reason: string };
+export type RefinedSteps = { changes: TestStepChange[]; warnings: string[] };
+
+const RESULT_MARK: Record<TestStepStatus, string> = { passed: "passed", failed: "FAILED", blocked: "BLOCKED", skipped: "not reached" };
+
+function editableLine(s: TestStep, titles: ReadonlyMap<string, string>): string {
+  if (s.kind === "scenario") return `- reference to the scenario «${titles.get(s.scenarioId) ?? "?"}» (not editable here)`;
+  const expected = s.expected.trim() ? ` — expected: ${s.expected.trim()}` : "";
+  return `- \`${s.id}\`: ${s.text.trim()}${expected}`;
+}
+
+function observedLine(a: TestRunAction): string {
+  const expected = a.expected.trim() ? ` — expected: ${a.expected.trim()}` : "";
+  const r = a.result;
+  const verdict = !r ? "no verdict" : r.blockedBy ? "blocked by an earlier failure" : RESULT_MARK[r.status];
+  const note = r?.note.trim() ? `\n  agent's note: ${r.note.trim()}` : "";
+  return `- ${a.text.trim()}${expected}\n  verdict: ${verdict}${note}`;
+}
+
+/**
+ * The one-turn prompt that rewrites a scenario's steps from what a run of it observed: the
+ * operator's current steps (with ids), the run's verdicts and notes for them, and the agent's
+ * summary. The answer is JSON only: the changed steps and the warnings.
+ */
+export function refineStepsPrompt(input: {
+  scenario: Pick<TestScenario, "title" | "description" | "steps" | "cleanup">;
+  titles: ReadonlyMap<string, string>;
+  run: Pick<TestRun, "scenarioTitle" | "summary">;
+  observed: readonly TestRunAction[];
+  context: StepDraftContext;
+}): string {
+  const { scenario, titles, run, observed, context } = input;
+  const steps = [...scenario.steps.map((s) => editableLine(s, titles)), ...(scenario.cleanup.length ? ["After the run:", ...scenario.cleanup.map((s) => editableLine(s, titles))] : [])].join("\n");
+  return [
+    `A tester agent walked the test scenario «${scenario.title}» in the running app${run.scenarioTitle !== scenario.title ? ` (inside the scenario «${run.scenarioTitle}»)` : ""}. `,
+    "Some steps may describe the app wrongly: a control that is elsewhere, an account or a role that does not exist, an ",
+    "expected result the app never shows. Correct those steps from what the run observed.\n\n",
+    'Answer with JSON only, no prose and no code fence: {"changes":[{"stepId":"<id>","text":"<what to do>",',
+    '"expected":"<what the app must show or do>","reason":"<why, one sentence>"}],"warnings":["…"]}.\n\n',
+    "Rules:\n",
+    "- Change a step only when the run shows that its wording, not the app, is wrong: the agent's note says the control ",
+    "is elsewhere, the step names an account that does not exist, the agent could pass it only in a way it does not ",
+    "describe. A step that failed because the app is broken stays as it is — that is a defect the run caught.\n",
+    "- `stepId` is one of the ids of the current steps below; leave out every step you do not change. `reason` and the ",
+    "texts keep the language of the steps.\n",
+    "- The run's steps are the scenario's steps as they were at the run; the operator may have edited them since, so match ",
+    "them by meaning, not by position.\n",
+    groundingRules(context),
+    "\n",
+    contextBlock(context),
+    `Description of the flow:\n${scenario.description.trim() || "(none)"}\n\n`,
+    `Current steps:\n${steps}\n\n`,
+    `What the run observed for these steps:\n${observed.map(observedLine).join("\n") || "(nothing)"}\n\n`,
+    `The agent's summary of the run:\n${run.summary.trim() || "(none)"}`,
+  ].join("");
+}
+
+/**
+ * The refining model's answer → the changes to steps of `steps` that are actions and really
+ * change, or undefined when it is not the asked-for JSON.
+ */
+export function parseRefinedSteps(raw: string, steps: readonly TestStep[]): RefinedSteps | undefined {
+  const obj = answerObject(raw);
+  if (!obj || !Array.isArray(obj.changes)) return undefined;
+  const byId = new Map(steps.filter((s): s is TestActionStep => s.kind === "action").map((s) => [s.id, s] as const));
+  const changes: TestStepChange[] = [];
+  for (const item of obj.changes) {
+    if (typeof item !== "object" || item === null) continue;
+    const c = item as Record<string, unknown>;
+    const cur = isStr(c.stepId) ? byId.get(c.stepId) : undefined;
+    if (!cur || changes.some((x) => x.stepId === cur.id)) continue;
+    const text = isStr(c.text) && c.text.trim() ? c.text.trim().slice(0, TEST_STEP_TEXT_MAX) : cur.text;
+    const expected = isStr(c.expected) ? c.expected.trim().slice(0, TEST_STEP_TEXT_MAX) : cur.expected;
+    if (text === cur.text && expected === cur.expected) continue;
+    changes.push({ stepId: cur.id, text, expected, reason: isStr(c.reason) ? c.reason.trim().slice(0, TEST_DRAFT_WARNING_MAX) : "" });
+  }
+  return { changes, warnings: readWarnings(obj.warnings) };
+}
+
+/** The steps with the changes applied; a change for a step no longer there is ignored. */
+export function applyStepChanges(steps: readonly TestStep[], changes: readonly TestStepChange[]): TestStep[] {
+  const byId = new Map(changes.map((c) => [c.stepId, c] as const));
+  return steps.map((s) => {
+    const c = s.kind === "action" ? byId.get(s.id) : undefined;
+    return c ? { ...s, text: c.text, expected: c.expected } : s;
+  });
 }

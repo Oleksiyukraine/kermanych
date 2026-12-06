@@ -1,9 +1,19 @@
 import { describe, expect, test } from "vitest";
 import {
   expandScenario,
+  explorationFlowsBlock,
+  explorationFocusBlock,
+  explorationScenarioInput,
+  exploratoryTesterContract,
   finalizePlan,
   finishedRunStatus,
   parseDraftedSteps,
+  parseRefinedSteps,
+  applyStepChanges,
+  draftStepsPrompt,
+  refineRunFor,
+  repeatedScenarios,
+  scenarioRunActions,
   renderTestRunTask,
   runIssues,
   scenarioTesterContract,
@@ -11,7 +21,9 @@ import {
   testRunStepsBlock,
   testScenarioError,
   TestScenarioCycleError,
+  withExploredStep,
   withStepResult,
+  type TestRun,
   type TestRunPlan,
   type TestScenario,
   type TestStep,
@@ -141,15 +153,163 @@ describe("prompt pieces", () => {
 
   test("drafted steps: JSON with prose around it is read; unknown scenario references are dropped", () => {
     let n = 0;
-    const steps = parseDraftedSteps(
+    const drafted = parseDraftedSteps(
       'Ось: [{"kind":"scenario","scenarioId":"login"},{"kind":"scenario","scenarioId":"ghost"},{"kind":"action","text":"Створити товар","expected":"Є в списку"}]',
       new Set(["login"]),
       () => `s${++n}`,
     );
-    expect(steps).toEqual([
-      { id: "s1", kind: "scenario", scenarioId: "login" },
-      { id: "s2", kind: "action", text: "Створити товар", expected: "Є в списку" },
-    ]);
+    expect(drafted).toEqual({
+      steps: [
+        { id: "s1", kind: "scenario", scenarioId: "login" },
+        { id: "s2", kind: "action", text: "Створити товар", expected: "Є в списку" },
+      ],
+      warnings: [],
+    });
     expect(parseDraftedSteps("не JSON", new Set(), () => "x")).toBeUndefined();
+  });
+
+  test("drafted steps: the object answer keeps its warnings; a single-step array is still an array", () => {
+    const drafted = parseDraftedSteps(
+      '{"steps":[{"kind":"action","text":"Увійти як owner","expected":"Дашборд"}],"warnings":["Немає акаунта з роллю owner", 3, "  "]}',
+      new Set(),
+      () => "x",
+    );
+    expect(drafted).toEqual({ steps: [{ id: "x", kind: "action", text: "Увійти як owner", expected: "Дашборд" }], warnings: ["Немає акаунта з роллю owner"] });
+    expect(parseDraftedSteps('[{"kind":"action","text":"Відкрити /","expected":""}]', new Set(), () => "y")?.steps).toHaveLength(1);
+  });
+
+  test("the draft prompt names the accounts by name and note only, and what each scenario already includes", () => {
+    const create = scenario("create", "Створити товар", [ref("x", "login"), act("y", "Створити")]);
+    const prompt = draftStepsPrompt("увійти як owner → видалити товар", [login, create], {
+      accounts: [{ name: "admin", note: "повні права" }],
+      loginPath: "/sign-in",
+      notes: "Не видаляти чужі товари",
+      platform: "web",
+      code: true,
+    });
+    expect(prompt).toContain("- «admin» — повні права");
+    expect(prompt).toContain("Sign-in page: /sign-in");
+    expect(prompt).toContain("Не видаляти чужі товари");
+    expect(prompt).toContain("`create`: Створити товар (already includes: «Залогінитись»)");
+    expect(prompt).toContain("read, grep and glob");
+    expect(draftStepsPrompt("x", [], { accounts: [], loginPath: "", notes: "", platform: "web", code: false })).toContain("You cannot see the app");
+  });
+});
+
+describe("a scenario walked twice", () => {
+  test("a direct reference and the same one inside another reference are counted; a single one is not", () => {
+    const create = scenario("create", "Створити товар", [ref("x", "login"), act("y", "Створити")]);
+    const all = new Map([login, create].map((s) => [s.id, s] as const));
+    expect(repeatedScenarios({ steps: [ref("1", "login"), ref("2", "create")], cleanup: [] }, all)).toEqual([{ scenarioId: "login", title: "Залогінитись", times: 2 }]);
+    expect(repeatedScenarios({ id: "del", steps: [ref("2", "create"), act("3", "Видалити")], cleanup: [] }, all)).toEqual([]);
+  });
+});
+
+describe("refining steps from a run", () => {
+  const run = (scenarioId: string, plan: TestRunPlan, status: TestRun["status"] = "failed") => ({ scenarioId, plan, status });
+  const reported = (plan: TestRunPlan, id: string, status: "passed" | "failed" | "blocked", note = "") => withStepResult(plan, id, { status, note, at: AT });
+
+  test("a run's own top-level actions belong to its scenario; a referenced scenario's are its group's", () => {
+    const plan = expandScenario(product, byId);
+    expect(scenarioRunActions(run("product", plan), "product")?.map((a) => a.text)).toEqual(["Створити товар", "Деактивувати товар", "Видалити товар"]);
+    expect(scenarioRunActions(run("product", plan), "login")?.map((a) => a.text)).toEqual(["Відкрити /login", "Увійти як «адмін»"]);
+    expect(scenarioRunActions(run("product", plan), "ghost")).toBeUndefined();
+  });
+
+  test("the run to learn from is the newest ended one where the agent reported one of the scenario's steps", () => {
+    const plan = expandScenario(product, byId);
+    const onlyLogin = finalizePlan(reported(plan, "1", "failed", "немає акаунта owner"), AT);
+    const active = run("product", reported(plan, "3", "passed"), "running");
+    const older = run("product", reported(plan, "3", "failed", "кнопки немає"));
+    // `onlyLogin` reported nothing of «Товар»'s own steps: the rest were closed by Kermanych.
+    expect(refineRunFor([active, run("product", onlyLogin), older], "product")).toBe(older);
+    expect(refineRunFor([active, run("product", onlyLogin), older], "login")?.plan).toBe(onlyLogin);
+  });
+
+  test("only changed action steps of the scenario come back, and apply to the steps by id", () => {
+    const steps = [ref("c", "login"), act("d", "Створити товар", "Товар у списку"), act("e", "Видалити в рядку списку", "Рядок зник")];
+    const refined = parseRefinedSteps(
+      '{"changes":[{"stepId":"e","text":"Відкрити товар і натиснути Delete","expected":"Товару немає в списку","reason":"Delete є лише на сторінці товару"},' +
+        '{"stepId":"d","text":"Створити товар","expected":"Товар у списку"},{"stepId":"c","text":"x"},{"stepId":"ghost","text":"y"}],"warnings":["Роль owner відсутня"]}',
+      steps,
+    );
+    expect(refined).toEqual({
+      changes: [{ stepId: "e", text: "Відкрити товар і натиснути Delete", expected: "Товару немає в списку", reason: "Delete є лише на сторінці товару" }],
+      warnings: ["Роль owner відсутня"],
+    });
+    expect(applyStepChanges(steps, refined!.changes)[2]).toEqual(act("e", "Відкрити товар і натиснути Delete", "Товару немає в списку"));
+    expect(parseRefinedSteps("[]", steps)).toBeUndefined();
+  });
+});
+
+// docs/specs/2026-12-06-exploratory-testing.md. What the operator would notice going wrong: a
+// recorded step landing in the wrong section or overwriting another, a saved scenario that lost
+// the «Після запуску» steps, an exploration that rebuilds a flow the project already has.
+describe("an exploratory run", () => {
+  const passed = { status: "passed" as const, note: "", at: AT };
+
+  test("each recorded step is appended to its section under the next id, with its verdict", () => {
+    let { plan, id } = withExploredStep({ main: [], cleanup: [] }, { text: "Увійти як «admin»", expected: "Видно дашборд", result: passed });
+    expect(id).toBe("1");
+    ({ plan, id } = withExploredStep(plan, { text: "Створити товар", expected: "Товар у списку", result: { status: "failed", note: "Помилка 500", at: AT } }));
+    ({ plan, id } = withExploredStep(plan, { text: "Видалити товар", expected: "Товару немає", result: passed, cleanup: true }));
+    expect(id).toBe("3");
+    expect(plan.main.map((n) => n.kind === "action" && [n.id, n.text, n.result?.status])).toEqual([
+      ["1", "Увійти як «admin»", "passed"],
+      ["2", "Створити товар", "failed"],
+    ]);
+    expect(plan.cleanup.map((n) => n.kind === "action" && [n.id, n.text])).toEqual([["3", "Видалити товар"]]);
+    // The failed step is an issue of the run like any failed step, and the run ends failed.
+    expect(runIssues({ plan, problems: [], filings: {} }).map((i) => [i.ref, i.details])).toEqual([["2", "Помилка 500"]]);
+    expect(finishedRunStatus(finalizePlan(plan, AT))).toBe("failed");
+  });
+
+  test("the scenario offered from it carries the flow's title, description and both sections, with fresh step ids", () => {
+    let plan = withExploredStep({ main: [], cleanup: [] }, { text: "Створити товар", expected: "Товар у списку", result: passed }).plan;
+    plan = withExploredStep(plan, { text: "Видалити товар", expected: "", result: passed, cleanup: true }).plan;
+    let n = 0;
+    const input = explorationScenarioInput({ scenarioTitle: " Товар: створити ", plan, exploration: { hint: "", description: "Створити товар і прибрати його." } }, () => `s${++n}`);
+    expect(input).toEqual({
+      title: "Товар: створити",
+      description: "Створити товар і прибрати його.",
+      steps: [{ id: "s1", kind: "action", text: "Створити товар", expected: "Товар у списку" }],
+      cleanup: [{ id: "s2", kind: "action", text: "Видалити товар", expected: "" }],
+    });
+  });
+
+  test("the agent is told what the scenarios and earlier explorations already cover", () => {
+    const described = { ...product, description: "увійти →\n створити товар" };
+    const block = explorationFlowsBlock([login, described], ["Замовлення: оформити", "Товар", " ", "Замовлення: оформити"]);
+    expect(block).toContain("- «Залогінитись» — Відкрити /login → Увійти як «адмін»");
+    expect(block).toContain("- «Товар» — увійти → створити товар");
+    // A flow already saved under its title is not listed twice, nor is a repeated or empty title.
+    expect(block.split("not saved as scenarios:\n")[1]).toBe("- «Замовлення: оформити»");
+    expect(explorationFlowsBlock([], [])).toBe("Saved scenarios of the project:\n(none yet)");
+  });
+
+  test("the operator's hint decides the flow; without one the agent chooses", () => {
+    expect(explorationFocusBlock("  розділ Товари  ")).toContain("розділ Товари");
+    expect(explorationFocusBlock(" ")).toContain("choose the flow yourself");
+  });
+
+  test("the contract names the recording tools and the platform's own tools", () => {
+    const web = exploratoryTesterContract("web", "[kermanych-test] x");
+    expect(web).toContain("record_flow_step");
+    expect(web).toContain("describe_flow");
+    expect(web).toContain("report_test_problem");
+    expect(web).toContain("[kermanych-test] x");
+    expect(web).not.toContain("report_step_result");
+    expect(exploratoryTesterContract("mobile", "[kermanych-test] x")).not.toContain("browser_");
+  });
+
+  test("a task filed from it names the flow, or only the problem when the agent named none", () => {
+    const issue = { ref: "p1", kind: "problem" as const, title: "Кнопку «Зберегти» не видно", expected: "", details: "Під складкою", path: [] };
+    const origin = { project: "Acme", scenario: "", target: "branch `dev`", startedAt: AT, exploration: true };
+    const unnamed = renderTestRunTask("", [issue], origin);
+    expect(unnamed.title).toBe("Кнопку «Зберегти» не видно");
+    expect(unnamed.description).toContain("Found by a Kermanych exploratory test run: project «Acme», branch `dev`");
+    const named = renderTestRunTask("Товар: створити", [issue, issue], { ...origin, scenario: "Товар: створити" });
+    expect(named.title).toBe("Дослідницьке тестування «Товар: створити»: 2 проблем");
+    expect(named.description).toContain("flow «Товар: створити»");
   });
 });

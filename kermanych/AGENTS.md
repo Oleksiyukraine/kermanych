@@ -8,6 +8,17 @@ save-on-change control, modal or data load, read [README → Design → Async st
 and use its primitives (`useAsyncAction`, `useLoadPhase` + `KSkeleton`, `useOptimisticValue`,
 `usePending`, the kit's `loading` / `pending` props). Do not hand-roll `busy` flags.
 
+## Changes in `packages/core`
+
+`apps/ui` consumes `@kermanych/core` through its built `dist/`, which Vite prebundles once, when
+the dev server starts (`optimizeDeps.force` in `apps/ui/quasar.config.ts`). Hot reload does not
+refresh that prebundle: a running preview keeps serving the old core, a new export resolves to
+`undefined`, and the page throws in render (`<export> is not a function`). After you change
+`packages/core`:
+
+1. Rebuild it: `pnpm --filter @kermanych/core build`.
+2. Restart the preview: `preview_start` with `restart: true`.
+
 ## Project docs (`project-docs` MCP server)
 
 Specs, plans, runbooks and design mockups are searchable through the `project-docs` MCP server

@@ -9,6 +9,10 @@
 // it ends when that child's turn does: the plan is closed (`finalizePlan`), the status set and the
 // child retired. The agent's verdicts arrive meanwhile through TestRunRecorder.
 //
+// An exploratory run (docs/specs/2026-12-06-exploratory-testing.md) walks no scenario: it starts
+// with an empty plan, its agent (SupervisorService.runTestExploration) records the steps of the
+// flow it builds, and everything else — the chain, the preparation, the end — is the same.
+//
 // A testing copy (decision 7) is a detached worktree of `origin/<branch>`, one per project and
 // branch, reset before each run and removed by «Очистити» or by housekeeping once idle for
 // TESTING_COPY_IDLE_DAYS or once its branch is gone on origin.
@@ -21,6 +25,7 @@ import {
   PREVIEW_CONFIG_PATH,
   TESTER_DEFAULT_MODEL,
   TESTING_COPY_IDLE_DAYS,
+  TEST_EXPLORATION_HINT_MAX,
   TEST_SCENARIO_DESCRIPTION_MAX,
   TestScenarioCycleError,
   TestScenarioMissingError,
@@ -32,11 +37,18 @@ import {
   isGitBranchName,
   isTestRunActive,
   parseDraftedSteps,
+  parseRefinedSteps,
   platformHasDevice,
+  refineStepsPrompt,
+  scenarioRunActions,
   testRunRefusal,
   worktreeDir,
+  type DraftedSteps,
   type Project,
+  type RefinedSteps,
   type Session,
+  type StepDraftContext,
+  type TesterSettings,
   type TestRun,
   type TestRunPlan,
   type TestRunRefusal,
@@ -45,7 +57,7 @@ import {
   type TestStep,
   type TranscriptEntry,
 } from "@kermanych/core";
-import { getTestRun, insertTestRun, listTestScenarios, updateTestRun } from "@kermanych/cloud";
+import { getTestRun, insertTestRun, listTestRuns, listTestScenarios, updateTestRun } from "@kermanych/cloud";
 import { RegistryService, type TestingCopyRow } from "../registry/registry.service";
 import { WorktreeService } from "../worktree/worktree.service";
 import { AuthService } from "../auth/auth.service";
@@ -54,14 +66,22 @@ import { PreviewService } from "../preview/preview.service";
 import { ModelsService } from "../models/models.service";
 import { MachineResourcesService } from "../machine/machine-resources.service";
 import { RpcChatPool, readTurn } from "../assistant/rpc-chat-pool";
+import { CHAT_TOOLS } from "../supervisor/chat-tools";
 import { CodedError } from "../management/coded-error";
 import { browserHost } from "../browser/browser-host";
 import { isTesterSession } from "../tester/tester-tools";
 import { copyCarryFiles } from "../env/carry-files";
 import { TestRunRecorder } from "./test-run-recorder";
 
-/** What «Запустити» asks for: a branch (its testing copy) or an open agent session (decision 1). */
-export type TestRunStart = { projectId: string; scenarioId: string; target: { kind: "branch"; branch: string } | { kind: "session"; sessionId: string } };
+/**
+ * What «Запустити» asks for: a scenario and what to test it on — a branch (its testing copy) or an
+ * open agent session (decision 1). «Дослідити застосунок» names no scenario: `exploration` carries
+ * the operator's hint, possibly empty.
+ */
+export type TestRunStart = { projectId: string; target: { kind: "branch"; branch: string } | { kind: "session"; sessionId: string } } & (
+  | { scenarioId: string }
+  | { exploration: { hint: string } }
+);
 
 /** A testing copy as the «Тестування» page lists it. `busy`: a run uses or waits for it. */
 export type TestingCopyView = { id: string; branch: string; path: string; lastUsedAt: string; busy: boolean };
@@ -85,8 +105,19 @@ const HOUSEKEEPING_MS = 6 * 60 * 60_000;
 const PREVIEW_FAILURE_LINES = 20;
 // A preview wait is cut into slices so a «Зупинити» does not wait out the whole start.
 const PREVIEW_SLICE_MS = 5_000;
-// Drafting is one tool-less answer; past this the child is wedged.
-const DRAFT_TIMEOUT_MS = 120_000;
+// Drafting and refining read the app's code a little and then answer once; past this the child is
+// wedged.
+const DRAFT_TIMEOUT_MS = 5 * 60_000;
+// How an exploratory run is named while it waits or is waited for: its flow has no title yet.
+const EXPLORATION_TITLE = "дослідження застосунку";
+// How many of the project's newest runs are searched for the flows earlier explorations built.
+const EXPLORED_LOOKBACK = 100;
+// The run's `error` for an exploration that built nothing; in the operator's words, like the wait notes.
+const NO_FLOW = "Агент завершив дослідження, не записавши жодного кроку";
+
+// What a run does: walks a saved scenario, or explores — then with the operator's hint and what
+// the project's scenarios and earlier explorations already cover.
+type RunJob = { scenario: TestScenario } | { hint: string; scenarios: TestScenario[]; explored: string[] };
 
 // One run this machine drives, from its insert to its end.
 type Driven = {
@@ -94,7 +125,9 @@ type Driven = {
   projectId: string;
   // Its target's chain (decision 16).
   key: string;
-  scenario: TestScenario;
+  // What the chain's notes call it: the scenario's title, or EXPLORATION_TITLE.
+  title: string;
+  job: RunJob;
   phase: "queued" | "preparing" | "running";
   stopAsked: boolean;
   sessionId?: string;
@@ -121,6 +154,12 @@ function lastAssistantText(entries: readonly TranscriptEntry[]): string {
 
 function errText(err: unknown): string {
   return (err as Error)?.message ?? String(err);
+}
+
+// What the drafting and refining prompts know of the project: the tester's accounts by name and
+// note (no login, no password), its sign-in page and notes, and whether the model reads the code.
+function draftContext(project: Project, settings: TesterSettings, code: boolean): StepDraftContext {
+  return { accounts: settings.accounts.map((a) => ({ name: a.name, note: a.note })), loginPath: settings.loginPath, notes: settings.notes, platform: project.platform, code };
 }
 
 @Injectable()
@@ -167,7 +206,7 @@ export class TestingService implements OnModuleInit, OnModuleDestroy {
 
   // ── runs ──────────────────────────────────────────────────────────────────────────────────
 
-  /** «Запустити»: the run is written `queued` and waits on its target's chain. */
+  /** «Запустити» and «Дослідити застосунок»: the run is written `queued` and waits on its target's chain. */
   async start(input: TestRunStart): Promise<TestRun> {
     const project = this.registry.listProjects().find((p) => p.id === input.projectId);
     if (!project) throw new NotFoundException("project not found");
@@ -202,27 +241,37 @@ export class TestingService implements OnModuleInit, OnModuleDestroy {
 
     const client = this.auth.cloudClient();
     const scenarios = await listTestScenarios(client, project.id);
-    const scenario = scenarios.find((s) => s.id === input.scenarioId);
-    if (!scenario) throw new NotFoundException("scenario not found");
-    let plan: TestRunPlan;
-    try {
-      plan = expandScenario(scenario, new Map(scenarios.map((s) => [s.id, s])));
-    } catch (err) {
-      if (err instanceof TestScenarioCycleError || err instanceof TestScenarioMissingError) throw new BadRequestException(err.message);
-      throw err;
+    let job: RunJob;
+    let plan: TestRunPlan = { main: [], cleanup: [] };
+    if ("exploration" in input) {
+      const hint = input.exploration.hint.trim();
+      if (hint.length > TEST_EXPLORATION_HINT_MAX) throw new BadRequestException(`the hint is longer than ${TEST_EXPLORATION_HINT_MAX} characters`);
+      const explored = (await listTestRuns(client, project.id, { limit: EXPLORED_LOOKBACK })).flatMap((r) => (r.exploration && r.scenarioTitle.trim() ? [r.scenarioTitle] : []));
+      job = { hint, scenarios, explored };
+    } else {
+      const scenario = scenarios.find((s) => s.id === input.scenarioId);
+      if (!scenario) throw new NotFoundException("scenario not found");
+      try {
+        plan = expandScenario(scenario, new Map(scenarios.map((s) => [s.id, s])));
+      } catch (err) {
+        if (err instanceof TestScenarioCycleError || err instanceof TestScenarioMissingError) throw new BadRequestException(err.message);
+        throw err;
+      }
+      if (!allPlanActions(plan).length) throw new BadRequestException("the scenario has no steps to run");
+      job = { scenario };
     }
-    if (!allPlanActions(plan).length) throw new BadRequestException("the scenario has no steps to run");
 
     const target: TestRunTarget = session
       ? { kind: "session", sessionId: session.id, sessionName: session.name, branch: session.branch }
       : { kind: "branch", branch };
     const key = chainKey(project.id, target);
+    const title = "scenario" in job ? job.scenario.title : EXPLORATION_TITLE;
     const ahead = this.queues.get(key)?.[0];
-    const aheadTitle = ahead ? this.runs.get(ahead)?.scenario.title : undefined;
+    const aheadTitle = ahead ? this.runs.get(ahead)?.title : undefined;
     const run = await insertTestRun(client, {
       projectId: project.id,
-      scenarioId: scenario.id,
-      scenarioTitle: scenario.title,
+      // An exploration's flow is titled by its agent, once built.
+      ...("scenario" in job ? { scenarioId: job.scenario.id, scenarioTitle: title } : { scenarioTitle: "", exploration: { hint: job.hint, description: "" } }),
       target,
       status: "queued",
       plan,
@@ -230,7 +279,7 @@ export class TestingService implements OnModuleInit, OnModuleDestroy {
     });
     this.recorder.track(run);
     this.registry.putLocalTestRun({ runId: run.id, projectId: project.id, status: "queued" });
-    this.runs.set(run.id, { id: run.id, projectId: project.id, key, scenario, phase: "queued", stopAsked: false });
+    this.runs.set(run.id, { id: run.id, projectId: project.id, key, title, job, phase: "queued", stopAsked: false });
     this.supervisor.publish({ type: "test_run_update", run });
     this.enqueue(key, run.id);
     return run;
@@ -277,7 +326,7 @@ export class TestingService implements OnModuleInit, OnModuleDestroy {
     void this.turn(next.id);
     for (const w of q.slice(1)) {
       const target = this.recorder.get(w)?.target;
-      if (target) void this.recorder.update(w, { error: waitNote(target, next.scenario.title) }).catch((err: unknown) => console.warn(`[testing] run ${w}: ${errText(err)}`));
+      if (target) void this.recorder.update(w, { error: waitNote(target, next.title) }).catch((err: unknown) => console.warn(`[testing] run ${w}: ${errText(err)}`));
     }
   }
 
@@ -289,18 +338,14 @@ export class TestingService implements OnModuleInit, OnModuleDestroy {
     try {
       this.registry.putLocalTestRun({ runId: id, projectId: d.projectId, status: "preparing" });
       await this.recorder.update(id, { status: "preparing", error: "" });
-      const at = await this.prepare(d);
+      const where = await this.prepare(d);
       if (d.stopAsked) return void (await this.end(d, "stopped"));
       const run = this.recorder.get(id)!;
-      const child = await this.supervisor.runTestScenario({
-        projectId: d.projectId,
-        parentId: at.parentId,
-        cwd: at.cwd,
-        runId: id,
-        scenario: d.scenario,
-        target: run.target,
-        plan: run.plan,
-      });
+      const launch = { projectId: d.projectId, ...where, runId: id, target: run.target };
+      const child =
+        "scenario" in d.job
+          ? await this.supervisor.runTestScenario({ ...launch, scenario: d.job.scenario, plan: run.plan })
+          : await this.supervisor.runTestExploration({ ...launch, hint: d.job.hint, scenarios: d.job.scenarios, explored: d.job.explored });
       d.sessionId = child.id;
       d.phase = "running";
       this.watch(d);
@@ -390,7 +435,15 @@ export class TestingService implements OnModuleInit, OnModuleDestroy {
     try {
       await this.recorder.update(d.id, (cur) => {
         const plan = finalizePlan(cur.plan, at);
-        return { status: outcome === "done" ? finishedRunStatus(plan) : outcome, plan, summary, finishedAt: at, error: outcome === "error" ? (detail ?? "") : "" };
+        // An exploration that recorded no step built no flow: the run's own failure, not a verdict on the app.
+        const empty = outcome === "done" && !!cur.exploration && !allPlanActions(plan).length;
+        return {
+          status: empty ? "error" : outcome === "done" ? finishedRunStatus(plan) : outcome,
+          plan,
+          summary,
+          finishedAt: at,
+          error: empty ? NO_FLOW : outcome === "error" ? (detail ?? "") : "",
+        };
       });
       written = true;
     } catch (err) {
@@ -518,29 +571,76 @@ export class TestingService implements OnModuleInit, OnModuleDestroy {
     return this.sweeping;
   }
 
-  // ── drafting steps (decision 3) ──────────────────────────────────────────────────────────
+  // ── drafting and refining steps (decision 3; docs/specs/2026-12-04-ground-step-drafts.md) ──
 
-  /** «Розбити на кроки»: one tool-less turn on the project's tester model, its answer parsed. */
-  async draftSteps(projectId: string, text: string): Promise<{ steps: TestStep[] }> {
-    const project = this.registry.listProjects().find((p) => p.id === projectId);
-    if (!project) throw new NotFoundException("project not found");
+  /** «Розбити на кроки»: one turn on the project's tester model, grounded in the app; its answer parsed. */
+  async draftSteps(projectId: string, text: string): Promise<DraftedSteps> {
+    const project = this.projectOf(projectId);
     const description = text.trim();
     if (!description) throw new BadRequestException("describe the flow first");
     if (description.length > TEST_SCENARIO_DESCRIPTION_MAX) throw new BadRequestException(`the description is longer than ${TEST_SCENARIO_DESCRIPTION_MAX} characters`);
     const scenarios = await listTestScenarios(this.auth.cloudClient(), projectId);
-    const settings = this.registry.getTesterSettings(projectId);
+    const cwd = this.draftCwd(project);
+    const settings = this.registry.getTesterSettings(project.id);
+    const raw = await this.askOnce(project, settings, cwd, draftStepsPrompt(description, scenarios, draftContext(project, settings, !!cwd)));
+    const drafted = parseDraftedSteps(raw, new Set(scenarios.map((s) => s.id)), () => randomUUID());
+    if (!drafted) throw new CodedError("testing_draft_unreadable", "модель не повернула кроки — спробуйте ще раз або запишіть їх вручну");
+    return drafted;
+  }
+
+  /**
+   * «Уточнити кроки за запуском»: the steps as the editor holds them, rewritten from what run
+   * `runId` observed for scenario `scenarioId`'s own steps. Nothing is saved: the editor shows the
+   * changes and the operator applies them.
+   */
+  async refineSteps(input: { projectId: string; runId: string; scenarioId: string; title: string; description: string; steps: TestStep[]; cleanup: TestStep[] }): Promise<RefinedSteps> {
+    const project = this.projectOf(input.projectId);
+    if (![...input.steps, ...input.cleanup].some((s) => s.kind === "action")) throw new BadRequestException("the scenario has no steps of its own to refine");
+    const client = this.auth.cloudClient();
+    const run = await getTestRun(client, input.runId);
+    if (!run || run.projectId !== project.id) throw new NotFoundException("run not found");
+    if (isTestRunActive(run.status)) throw new BadRequestException("the run has not ended yet");
+    const observed = scenarioRunActions(run, input.scenarioId);
+    if (!observed?.length) throw new BadRequestException("this run did not walk the scenario's steps");
+    const scenarios = await listTestScenarios(client, project.id);
+    const cwd = this.draftCwd(project);
+    const settings = this.registry.getTesterSettings(project.id);
+    const prompt = refineStepsPrompt({
+      scenario: { title: input.title, description: input.description, steps: input.steps, cleanup: input.cleanup },
+      titles: new Map(scenarios.map((s) => [s.id, s.title] as const)),
+      run,
+      observed,
+      context: draftContext(project, settings, !!cwd),
+    });
+    const refined = parseRefinedSteps(await this.askOnce(project, settings, cwd, prompt), [...input.steps, ...input.cleanup]);
+    if (!refined) throw new CodedError("testing_refine_unreadable", "модель не повернула змін до кроків — спробуйте ще раз");
+    return refined;
+  }
+
+  private projectOf(projectId: string): Project {
+    const project = this.registry.listProjects().find((p) => p.id === projectId);
+    if (!project) throw new NotFoundException("project not found");
+    return project;
+  }
+
+  // Where the model reads the app: the project's checkout on this machine; none when it is not
+  // bound here, and the turn then has no tools.
+  private draftCwd(project: Project): string | undefined {
+    return project.localRepoPath && existsSync(project.localRepoPath) ? project.localRepoPath : undefined;
+  }
+
+  // One turn on the tester's model: read-only tools in `cwd`, or none in the home folder.
+  private async askOnce(project: Project, settings: TesterSettings, cwd: string | undefined, prompt: string): Promise<string> {
     const model = (await this.models.validModel(settings.model || TESTER_DEFAULT_MODEL)) ?? (await this.models.validModel(project.defaultModel));
     const key = `testing-draft:${randomUUID()}`;
     const startedAt = Date.now();
     try {
-      const raw = await this.pool.enqueue(key, async () => {
-        const live = await this.pool.child(key, () => ({ opts: { cwd: homedir(), noTools: true, thinking: "low", ...(model ? { model } : {}) } }));
-        const { events, notices } = await this.pool.drive(key, live, draftStepsPrompt(description, scenarios), []);
+      return await this.pool.enqueue(key, async () => {
+        const where = cwd ? { cwd, tools: [...CHAT_TOOLS] } : { cwd: homedir(), noTools: true };
+        const live = await this.pool.child(key, () => ({ opts: { ...where, thinking: "low", ...(model ? { model } : {}) } }));
+        const { events, notices } = await this.pool.drive(key, live, prompt, []);
         return readTurn(events, notices, startedAt).raw;
       });
-      const steps = parseDraftedSteps(raw, new Set(scenarios.map((s) => s.id)), () => randomUUID());
-      if (!steps) throw new CodedError("testing_draft_unreadable", "модель не повернула кроки — спробуйте ще раз або запишіть їх вручну");
-      return { steps };
     } finally {
       await this.pool.reset(key);
     }

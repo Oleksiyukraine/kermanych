@@ -1,11 +1,13 @@
 import { BadRequestException, Body, Controller, Delete, Get, HttpException, Param, Post } from "@nestjs/common";
-import type { TestRun, TestStep } from "@kermanych/core";
+import { readTestSteps, type DraftedSteps, type RefinedSteps, type TestRun } from "@kermanych/core";
 import { TestingService, type TestRunStart, type TestingCopyView } from "../testing/testing.service";
 import { relay } from "../management/coded-error";
 
 // «Тестування» on THIS machine (docs/specs/2026-12-02-testing-scenarios.md): starting and stopping
-// the runs it drives, drafting steps, and its testing copies. Scenarios, runs and filings are read
-// and written by the UI straight from the cloud; only what needs this machine comes here.
+// the runs it drives — of a saved scenario, or exploratory ones
+// (docs/specs/2026-12-06-exploratory-testing.md) —, drafting steps, and its testing copies.
+// Scenarios, runs and filings are read and written by the UI straight from the cloud; only what
+// needs this machine comes here.
 @Controller("testing")
 export class TestingController {
   constructor(private testing: TestingService) {}
@@ -21,9 +23,26 @@ export class TestingController {
   }
 
   @Post("draft-steps")
-  draft(@Body() b: unknown): Promise<{ steps: TestStep[] }> {
+  draft(@Body() b: unknown): Promise<DraftedSteps> {
     const body = object(b);
     return guard(() => this.testing.draftSteps(str(body.projectId, "projectId"), str(body.text, "text")));
+  }
+
+  // «Уточнити кроки за запуском»: the scenario as the editor holds it, unsaved edits included.
+  @Post("refine-steps")
+  refine(@Body() b: unknown): Promise<RefinedSteps> {
+    const body = object(b);
+    return guard(() =>
+      this.testing.refineSteps({
+        projectId: str(body.projectId, "projectId"),
+        runId: str(body.runId, "runId"),
+        scenarioId: str(body.scenarioId, "scenarioId"),
+        title: typeof body.title === "string" ? body.title : "",
+        description: typeof body.description === "string" ? body.description : "",
+        steps: readTestSteps(body.steps),
+        cleanup: readTestSteps(body.cleanup),
+      }),
+    );
   }
 
   @Get("projects/:id/copies")
@@ -59,10 +78,15 @@ function str(v: unknown, field: string): string {
 
 function readStart(b: unknown): TestRunStart {
   const body = object(b);
-  const target = object(body.target);
+  const from = object(body.target);
   const projectId = str(body.projectId, "projectId");
-  const scenarioId = str(body.scenarioId, "scenarioId");
-  if (target.kind === "branch") return { projectId, scenarioId, target: { kind: "branch", branch: str(target.branch, "target.branch").trim() } };
-  if (target.kind === "session") return { projectId, scenarioId, target: { kind: "session", sessionId: str(target.sessionId, "target.sessionId") } };
-  throw new BadRequestException("target.kind must be branch or session");
+  let target: TestRunStart["target"];
+  if (from.kind === "branch") target = { kind: "branch", branch: str(from.branch, "target.branch").trim() };
+  else if (from.kind === "session") target = { kind: "session", sessionId: str(from.sessionId, "target.sessionId") };
+  else throw new BadRequestException("target.kind must be branch or session");
+  // «Дослідити застосунок»: no scenario — the agent builds the flow itself, from an optional hint.
+  if (body.exploration === undefined) return { projectId, target, scenarioId: str(body.scenarioId, "scenarioId") };
+  const hint = object(body.exploration).hint;
+  if (hint !== undefined && typeof hint !== "string") throw new BadRequestException("exploration.hint must be a string");
+  return { projectId, target, exploration: { hint: hint ?? "" } };
 }

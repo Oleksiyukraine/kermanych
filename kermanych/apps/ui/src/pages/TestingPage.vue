@@ -9,8 +9,16 @@
             <span v-if="scenarios" class="tst__rail-count mono">{{ scenarios.length }}</span>
           </div>
           <KBtn variant="primary" :disabled="!projectId" @click="openNew">{{ t('testing.newScenario') }}</KBtn>
+          <!-- «✦ Дослідити застосунок» (docs/specs/2026-12-06-exploratory-testing.md): a run with no
+               scenario — the agent walks the app as a new user and builds one. -->
+          <KBtn
+            variant="secondary"
+            :disabled="!projectId || !!runRefusal"
+            :title="runRefusal ?? t('testing.explore.tip')"
+            @click="exploreOpen = true"
+          >{{ t('testing.explore.button') }}</KBtn>
           <input
-            v-if="scenarios?.length"
+            v-if="scenarios?.length || explored.length"
             v-model="search"
             class="tst__search"
             :placeholder="t('testing.search')"
@@ -38,7 +46,7 @@
               <span class="tst__run-card-top">
                 <span v-if="r.status === 'queued'" class="tst__wait mono">◷</span>
                 <KSpinner v-else :size="11" />
-                <span class="tst__run-card-title">{{ r.scenarioTitle }}</span>
+                <span class="tst__run-card-title">{{ runTitle(t, r) }}</span>
               </span>
               <span class="tst__run-card-meta mono">{{ activeMeta(r) }}</span>
             </button>
@@ -72,6 +80,28 @@
             <p>{{ t('testing.emptyTitle') }}</p>
             <p class="mono">{{ t('testing.emptyHint') }}</p>
           </div>
+
+          <!-- «Дослідження» — the team's finished exploratory runs, newest first; a flow saved as
+               a scenario names it. -->
+          <template v-if="explored.length">
+            <span class="tst__rail-sub mono">{{ t('testing.explore.rail') }}</span>
+            <ul class="tst__list">
+              <li v-for="r in shownExplored" :key="r.id">
+                <button type="button" class="tst__card" :class="{ 'tst__card--on': r.id === run?.id }" @click="openRun(r)">
+                  <span class="tst__card-title">{{ runTitle(t, r) }}</span>
+                  <span class="tst__card-meta mono">
+                    <span :class="`tst__v tst__v--${r.status}`">{{ RUN_MARK[r.status] }}</span>
+                    {{ ago(r.startedAt) }} · {{ targetText(r.target) }}
+                  </span>
+                  <span class="tst__card-meta mono">{{ exploredMeta(r) }}</span>
+                </button>
+              </li>
+            </ul>
+            <p v-if="!foundExplored.length" class="tst__rail-note mono">{{ t('testing.noMatch') }}</p>
+            <button v-else-if="foundExplored.length > EXPLORED_SHOWN" type="button" class="tst__more mono" @click="allExplored = !allExplored">
+              {{ allExplored ? t('testing.explore.fewer') : t('testing.explore.all', { n: foundExplored.length }) }}
+            </button>
+          </template>
         </template>
 
         <!-- The project's testing settings on this machine, pinned under the list
@@ -101,10 +131,14 @@
       </section>
       <TestScenarioEditor
         v-else-if="mode === 'new' || (mode === 'edit' && scenario)"
-        :key="mode === 'new' ? 'new' : `edit:${scenario?.id}`"
+        :key="mode === 'new' ? `new:${fromRun?.id ?? ''}` : `edit:${scenario?.id}`"
         :project-id="projectId"
         :scenario="mode === 'edit' ? scenario : undefined"
+        :explored="fromRun"
         :scenarios="scenarios ?? []"
+        :runs="runs ?? []"
+        :refine-run-id="refineRunId"
+        :when="dateTime"
         @saved="onSaved"
         @cancel="cancelEdit"
         @dirty="editorDirty = $event"
@@ -114,15 +148,18 @@
         :key="run.id"
         :run="run"
         :scenario-title="scenario?.title ?? run.scenarioTitle"
+        :saved-as="savedFrom.get(run.id)"
         :project-name="projectName"
         :platform="platform"
         :bound="bound"
         :who="who"
         :when="dateTime"
-        @back="openScenario(run.scenarioId)"
+        @back="closeRun(run)"
         @open-scenario="openScenario"
         @open-run="openRun"
-        @deleted="openScenario(run.scenarioId)"
+        @refine="openRefine"
+        @save-scenario="openSaveScenario"
+        @deleted="closeRun(run)"
       />
       <div v-else-if="runId" class="tst__blank mono">{{ t('testing.runMissing') }}</div>
       <section v-else-if="scenario" class="tst__detail">
@@ -145,6 +182,10 @@
 
         <div v-if="detailTab === 'steps'" class="tst__body">
           <p v-if="scenario.description.trim()" class="tst__desc">{{ scenario.description }}</p>
+          <p v-if="sourceRun" class="tst__origin mono">
+            ✦ {{ t('testing.scenario.exploredFrom') }}
+            <button type="button" class="tst__ref" @click="openRun(sourceRun)">{{ dateTime(sourceRun.startedAt) }}</button>
+          </p>
           <TestPlanList :nodes="plan.main" @open="openScenario" />
           <template v-if="plan.cleanup.length">
             <div class="tst__section-label mono">{{ t('testing.scenario.cleanup') }}</div>
@@ -200,7 +241,16 @@
     <TestRunStartDialog
       v-if="scenario && startOpen"
       v-model="startOpen"
+      :project-id="scenario.projectId"
       :scenario="scenario"
+      :platform="platform"
+      :bound="bound"
+      @started="openRun"
+    />
+    <TestRunStartDialog
+      v-if="projectId && exploreOpen"
+      v-model="exploreOpen"
+      :project-id="projectId"
       :platform="platform"
       :bound="bound"
       @started="openRun"
@@ -211,10 +261,13 @@
 <script setup lang="ts">
 // «Тестування» (docs/specs/2026-12-02-testing-scenarios.md, decision 11; design
 // docs/design/2026-12-02-testing): the selected project's saved test scenarios and their runs.
-// The rail lists them with the last result; the centre is the open scenario (its steps and its
+// The rail lists them with the last result, and under them the exploratory runs
+// (docs/specs/2026-12-06-exploratory-testing.md): runs with no scenario, whose agent built a flow
+// that «Зберегти як сценарій» turns into one. The centre is the open scenario (its steps and its
 // runs), the editor, or one run. What is open lives in the URL — `?scenario=`, `?run=` (the QA
-// button and the agent map link there, lib/tester.ts `testRunRoute`), `?edit=1`, `?new=1` — and
-// the last scenario per project on this machine.
+// button and the agent map link there, lib/tester.ts `testRunRoute`), `?edit=1`, `?new=1`
+// (with `?from=<runId>`: a new scenario filled from that exploratory run) — and the last scenario
+// per project on this machine.
 import { computed, ref, watch } from 'vue';
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
@@ -227,7 +280,7 @@ import { useSessionBrowser } from 'stores/browser';
 import { handleOf } from '../lib/members';
 import { confirmAction } from '../lib/confirm';
 import { dur, relativeTime, renderTime } from '../lib/time';
-import { activeRunsOf, lastRunByScenario, runCountsText, scenarioPlanView } from '../lib/testing-view';
+import { activeRunsOf, explorationsOf, lastRunByScenario, runCountsText, runTitle, scenarioPlanView } from '../lib/testing-view';
 import { useAsyncAction } from '../composables/useAsyncAction';
 import { useLoadPhase } from '../composables/useLoadPhase';
 import { useNow } from '../composables/useNow';
@@ -306,12 +359,19 @@ function queryParam(key: string): string | undefined {
   return typeof v === 'string' && v ? v : undefined;
 }
 const runId = computed(() => queryParam('run'));
+// `?refine=<runId>` beside `?edit=1`: the editor rewrites the steps from that run at once.
+const refineRunId = computed(() => queryParam('refine'));
 // `?settings=<projectId>`: the testing settings (docs/specs/2026-12-03-testing-settings-on-testing-page.md).
 const settingsFor = computed(() => queryParam('settings'));
 const mode = computed<'new' | 'edit' | 'settings' | undefined>(() =>
   queryParam('new') ? 'new' : queryParam('edit') ? 'edit' : settingsFor.value ? 'settings' : undefined,
 );
 const run = computed(() => (runId.value ? runs.value?.find((r) => r.id === runId.value) : undefined));
+// `?new=1&from=<runId>`: «Зберегти як сценарій» — the exploratory run whose flow fills the editor.
+const fromRun = computed(() => {
+  const id = mode.value === 'new' ? queryParam('from') : undefined;
+  return id ? runs.value?.find((r) => r.id === id && r.exploration) : undefined;
+});
 const scenario = computed(() => {
   const id = run.value?.scenarioId ?? queryParam('scenario');
   return id ? scenarios.value?.find((s) => s.id === id) : undefined;
@@ -366,8 +426,20 @@ function openNew(): void {
 function openEdit(): void {
   if (scenario.value) void go({ scenario: scenario.value.id, edit: '1' });
 }
+function openRefine(r: TestRun): void {
+  if (r.scenarioId) void go({ scenario: r.scenarioId, edit: '1', refine: r.id });
+}
+function openSaveScenario(r: TestRun): void {
+  void go({ new: '1', from: r.id });
+}
+// «←» of a run and a deleted run lead to the run's scenario; an exploratory run has none, and the
+// page picks what to show.
+function closeRun(r: TestRun): void {
+  void go(r.scenarioId ? { scenario: r.scenarioId } : {});
+}
 function cancelEdit(): void {
-  void go(scenario.value && mode.value === 'edit' ? { scenario: scenario.value.id } : {});
+  if (fromRun.value) void go({ run: fromRun.value.id });
+  else void go(scenario.value && mode.value === 'edit' ? { scenario: scenario.value.id } : {});
 }
 function openSettings(): void {
   if (projectId.value) void go({ settings: projectId.value });
@@ -455,7 +527,24 @@ function activeMeta(r: TestRun): string {
   if (r.status === 'queued') return r.error || t('testing.status.queued');
   if (r.status === 'preparing') return `${targetText(r.target)} · ${t('testing.status.preparing')}`;
   const c = runCounts(r.plan);
+  if (r.exploration) return `${targetText(r.target)} · ${t('testing.explore.recorded', { n: c.total }, c.total)}`;
   return `${targetText(r.target)} · ${t('testing.stepOf', { n: c.total - c.pending, total: c.total })}`;
+}
+
+// «Дослідження»: the finished exploratory runs; the first few, the rest behind «Усі».
+const EXPLORED_SHOWN = 6;
+const exploreOpen = ref(false);
+const allExplored = ref(false);
+const explored = computed(() => explorationsOf(runs.value ?? []));
+const foundExplored = computed(() => explorationsOf(runs.value ?? [], search.value));
+const shownExplored = computed(() => (allExplored.value ? foundExplored.value : foundExplored.value.slice(0, EXPLORED_SHOWN)));
+// The scenario saved from each exploratory run, by run id.
+const savedFrom = computed(() => new Map((scenarios.value ?? []).flatMap((s) => (s.sourceRunId ? [[s.sourceRunId, s] as const] : []))));
+function exploredMeta(r: TestRun): string {
+  const n = runCounts(r.plan).total;
+  const steps = t('testing.card.steps', { n }, n);
+  const saved = savedFrom.value.get(r.id);
+  return saved ? `${steps} · ${t('testing.explore.savedAs', { title: saved.title })}` : steps;
 }
 
 // ── The scenario ─────────────────────────────────────────────────────────────
@@ -472,6 +561,11 @@ const usedIn = computed(() => (scenario.value ? scenarioUsers(scenario.value.id,
 const refersTo = computed(() =>
   scenario.value ? scenarioRefs(scenario.value).flatMap((id) => scenarios.value?.find((s) => s.id === id) ?? []) : [],
 );
+// The exploratory run this scenario was saved from, while that run still exists.
+const sourceRun = computed(() => {
+  const id = scenario.value?.sourceRunId;
+  return id ? runs.value?.find((r) => r.id === id) : undefined;
+});
 const runRefusal = computed(() => {
   const code = testRunRefusal({ platform: platform.value, browserHost: sessionBrowser.available, bound: bound.value });
   return code ? t(`testing.refusal.${code}`) : null;
@@ -610,7 +704,8 @@ const { run: removeScenario, busy: deleting } = useAsyncAction(async (s: TestSce
 }
 
 // Pinned to the bottom of the rail: pushed down when the list is short, held in view (sticky)
-// when it scrolls.
+// when it scrolls. It sticks above the rail's bottom padding; the strip under it is painted in
+// the rail's colour, so the cards scrolling behind do not show below the button.
 .tst__settings {
   margin-top: auto;
   position: sticky;
@@ -626,6 +721,17 @@ const { run: removeScenario, busy: deleting } = useAsyncAction(async (s: TestSce
   font-size: var(--k-fs-sm);
   cursor: pointer;
 
+  // `top` is measured from the padding box: one pixel more starts it under the bottom border.
+  &::after {
+    content: '';
+    position: absolute;
+    top: calc(100% + 1px);
+    left: -1px;
+    right: -1px;
+    height: var(--k-sp-4);
+    background: var(--k-bg);
+  }
+
   &:hover:not(:disabled) {
     background: var(--k-surface);
   }
@@ -638,6 +744,21 @@ const { run: removeScenario, busy: deleting } = useAsyncAction(async (s: TestSce
 
 .tst__settings--on {
   border-color: var(--k-accent);
+}
+
+.tst__more {
+  align-self: flex-start;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--k-muted);
+  font-size: var(--k-fs-xs);
+  cursor: pointer;
+
+  &:hover {
+    color: var(--k-text);
+    text-decoration: underline;
+  }
 }
 
 .tst__card-title,
@@ -780,6 +901,12 @@ const { run: removeScenario, busy: deleting } = useAsyncAction(async (s: TestSce
 
 .tst__used {
   margin-top: 12px;
+  font-size: var(--k-fs-xs);
+  color: var(--k-faint);
+}
+
+.tst__origin {
+  margin: 0;
   font-size: var(--k-fs-xs);
   color: var(--k-faint);
 }

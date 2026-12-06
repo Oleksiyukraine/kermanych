@@ -1,8 +1,10 @@
 // «Тестування» (docs/specs/2026-12-02-testing-scenarios.md): saved test scenarios, their runs, the
 // filings of a run's problems and the run screenshots
-// (supabase/migrations/20261202090000_testing_scenarios.sql). This file owns the snake_case <->
-// camelCase boundary for those tables; the shapes are core's (packages/core/src/testing.ts). Every
-// call runs under the caller's JWT, so RLS and the tables' triggers are the authorization surface.
+// (supabase/migrations/20261202090000_testing_scenarios.sql); and the exploratory runs, which walk
+// no scenario (docs/specs/2026-12-06-exploratory-testing.md, 20261206090000_testing_explorations.sql).
+// This file owns the snake_case <-> camelCase boundary for those tables; the shapes are core's
+// (packages/core/src/testing.ts). Every call runs under the caller's JWT, so RLS and the tables'
+// triggers are the authorization surface.
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   TEST_RUN_IMAGE_BUCKET,
@@ -11,6 +13,7 @@ import {
   parseFindingTarget,
   readTestSteps,
   type FindingTarget,
+  type TestExploration,
   type TestRun,
   type TestRunPlan,
   type TestRunProblem,
@@ -20,9 +23,9 @@ import {
   type TestScenarioInput,
 } from "@kermanych/core";
 
-const SCENARIO_COLUMNS = "id, project_id, title, description, steps, cleanup, created_by, updated_by, created_at, updated_at";
+const SCENARIO_COLUMNS = "id, project_id, title, description, steps, cleanup, source_run_id, created_by, updated_by, created_at, updated_at";
 const RUN_COLUMNS =
-  "id, project_id, scenario_id, scenario_title, started_by, target, status, plan, problems, summary, error, session_id, started_at, finished_at, test_run_filings(ref, target)";
+  "id, project_id, scenario_id, scenario_title, started_by, target, status, plan, problems, summary, error, session_id, exploration, started_at, finished_at, test_run_filings(ref, target)";
 
 type ScenarioRow = {
   id: string;
@@ -31,6 +34,8 @@ type ScenarioRow = {
   description: string;
   steps: unknown;
   cleanup: unknown;
+  // Absent in a row read before the column existed in the select.
+  source_run_id?: string | null;
   created_by: string;
   updated_by: string | null;
   created_at: string;
@@ -40,7 +45,8 @@ type ScenarioRow = {
 type RunRow = {
   id: string;
   project_id: string;
-  scenario_id: string;
+  // Null for an exploratory run.
+  scenario_id: string | null;
   scenario_title: string;
   started_by: string;
   target: unknown;
@@ -50,6 +56,7 @@ type RunRow = {
   summary: string;
   error: string | null;
   session_id: string | null;
+  exploration?: unknown;
   started_at: string;
   finished_at: string | null;
   // Embedded by RUN_COLUMNS; absent when a select left it out.
@@ -65,7 +72,7 @@ export class TestScenarioInUseError extends Error {
 }
 
 export function toTestScenario(row: ScenarioRow): TestScenario {
-  return {
+  const scenario: TestScenario = {
     id: row.id,
     projectId: row.project_id,
     title: row.title,
@@ -77,6 +84,8 @@ export function toTestScenario(row: ScenarioRow): TestScenario {
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
+  if (row.source_run_id) scenario.sourceRunId = row.source_run_id;
+  return scenario;
 }
 
 function isObject(v: unknown): v is Record<string, unknown> {
@@ -100,6 +109,11 @@ function readTarget(v: unknown): TestRunTarget {
   return (isObject(v) ? v : { kind: "branch", branch: "" }) as TestRunTarget;
 }
 
+function readExploration(v: unknown): TestExploration | undefined {
+  if (!isObject(v)) return undefined;
+  return { hint: typeof v.hint === "string" ? v.hint : "", description: typeof v.description === "string" ? v.description : "" };
+}
+
 export function toTestRun(row: RunRow): TestRun {
   const filings: Record<string, FindingTarget> = {};
   for (const f of row.test_run_filings ?? []) {
@@ -109,7 +123,6 @@ export function toTestRun(row: RunRow): TestRun {
   const run: TestRun = {
     id: row.id,
     projectId: row.project_id,
-    scenarioId: row.scenario_id,
     scenarioTitle: row.scenario_title,
     startedBy: row.started_by,
     target: readTarget(row.target),
@@ -121,6 +134,9 @@ export function toTestRun(row: RunRow): TestRun {
     startedAt: row.started_at,
   };
   // Optional keys are omitted rather than set to undefined, like toTask.
+  if (row.scenario_id !== null) run.scenarioId = row.scenario_id;
+  const exploration = readExploration(row.exploration);
+  if (exploration) run.exploration = exploration;
   if (row.error !== null) run.error = row.error;
   if (row.session_id !== null) run.sessionId = row.session_id;
   if (row.finished_at !== null) run.finishedAt = row.finished_at;
@@ -146,16 +162,24 @@ export async function listTestScenarios(client: SupabaseClient, projectId: strin
   return (data as ScenarioRow[]).map(toTestScenario);
 }
 
-/** Throws core's TestScenarioCycleError / TestScenarioMissingError when the database refuses a reference. */
-export async function createTestScenario(client: SupabaseClient, projectId: string, input: TestScenarioInput): Promise<TestScenario> {
+/**
+ * Throws core's TestScenarioCycleError / TestScenarioMissingError when the database refuses a
+ * reference. `sourceRunId`: the exploratory run the scenario is saved from; when that run no
+ * longer exists the scenario is saved without its origin rather than refused.
+ */
+export async function createTestScenario(client: SupabaseClient, projectId: string, input: TestScenarioInput, sourceRunId?: string): Promise<TestScenario> {
   // `created_by` defaults to auth.uid(), which is what the insert policy requires.
-  const { data, error } = await client
-    .from("test_scenarios")
-    .insert({ project_id: projectId, ...scenarioRow(input) })
-    .select(SCENARIO_COLUMNS)
-    .single();
-  if (error) throw scenarioWriteError(error, "");
-  return toTestScenario(data as ScenarioRow);
+  const insert = (source: string | undefined) =>
+    client
+      .from("test_scenarios")
+      .insert({ project_id: projectId, ...scenarioRow(input), ...(source ? { source_run_id: source } : {}) })
+      .select(SCENARIO_COLUMNS)
+      .single();
+  let res = await insert(sourceRunId);
+  // The FK of `source_run_id` refused (23503): the run was deleted since the editor opened.
+  if (res.error && sourceRunId && res.error.code === "23503" && res.error.message.includes("test_scenarios_source_run_fkey")) res = await insert(undefined);
+  if (res.error) throw scenarioWriteError(res.error, "");
+  return toTestScenario(res.data as ScenarioRow);
 }
 
 /** Throws core's TestScenarioCycleError / TestScenarioMissingError when the database refuses a reference. */
@@ -213,11 +237,13 @@ export async function insertTestRun(
   client: SupabaseClient,
   run: {
     projectId: string;
-    scenarioId: string;
+    /** Absent for an exploratory run, which carries `exploration` instead. */
+    scenarioId?: string;
     scenarioTitle: string;
     target: TestRunTarget;
     status: TestRunStatus;
     plan: TestRunPlan;
+    exploration?: TestExploration;
     sessionId?: string;
     error?: string;
   },
@@ -227,11 +253,12 @@ export async function insertTestRun(
     .from("test_runs")
     .insert({
       project_id: run.projectId,
-      scenario_id: run.scenarioId,
+      scenario_id: run.scenarioId ?? null,
       scenario_title: run.scenarioTitle,
       target: run.target,
       status: run.status,
       plan: run.plan,
+      exploration: run.exploration ?? null,
       session_id: run.sessionId ?? null,
       error: run.error ?? null,
     })
@@ -241,7 +268,7 @@ export async function insertTestRun(
   return toTestRun(data as unknown as RunRow);
 }
 
-export type TestRunPatch = Partial<Pick<TestRun, "status" | "plan" | "problems" | "summary" | "error" | "sessionId" | "finishedAt" | "target">>;
+export type TestRunPatch = Partial<Pick<TestRun, "status" | "plan" | "problems" | "summary" | "error" | "sessionId" | "finishedAt" | "target" | "scenarioTitle" | "exploration">>;
 
 // Only the keys present are sent. For the nullable columns a present key with `undefined` or ""
 // clears it: a queued run's «waiting for …» note goes away when it starts.
@@ -252,6 +279,9 @@ export function toTestRunRow(patch: TestRunPatch): Record<string, unknown> {
   if (patch.problems !== undefined) row.problems = patch.problems;
   if (patch.summary !== undefined) row.summary = patch.summary;
   if (patch.target !== undefined) row.target = patch.target;
+  // An exploratory run's flow, as its agent names it.
+  if (patch.scenarioTitle !== undefined) row.scenario_title = patch.scenarioTitle;
+  if (patch.exploration !== undefined) row.exploration = patch.exploration;
   if ("error" in patch) row.error = patch.error || null;
   if ("sessionId" in patch) row.session_id = patch.sessionId || null;
   if ("finishedAt" in patch) row.finished_at = patch.finishedAt || null;
