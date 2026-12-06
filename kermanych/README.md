@@ -2491,7 +2491,9 @@ machine and is not a repository of the task: one detached worktree per repositor
 `<repo>/.worktrees/kermanych-read`, shared by all sessions, at the commit a session launched
 now would fork from (the default branch, refreshed from origin). It is refreshed when a session
 starts or wakes, at most once in two minutes per repository, and whatever a reader left in it
-is thrown away; it gets no `.env` and no worktree setup. The agent is given the copy's
+is thrown away; it gets no `.env` and no worktree setup, and where the repository's
+`.gitignore` does not name `.worktrees`, a local rule in `.git/info/exclude` keeps the copy out
+of your `git status` there. The agent is given the copy's
 directory (`--add-dir`) and told, in its system prompt, each copy's path, role, branch and
 commit; to read there and not in your own checkout of that repository; never to edit, commit
 or switch branches there; how to look at a branch that is not merged yet (`git -C <copy> fetch

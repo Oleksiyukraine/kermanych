@@ -1,7 +1,7 @@
 // apps/api/src/worktree/worktree.service.ts
 import { Injectable } from "@nestjs/common";
 import { spawn } from "node:child_process";
-import { mkdir, readdir, readFile, realpath, rm, rmdir, stat } from "node:fs/promises";
+import { appendFile, mkdir, readdir, readFile, realpath, rm, rmdir, stat } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { addedFileDiff, splitDiff, type SplitDiff } from "./split-diff";
 import { isGitBranchName, worktreeDir, WORKTREE_FOLDERS, type TreeEntry, type FileContent, type ReleaseCommit } from "@kermanych/core";
@@ -242,8 +242,23 @@ export class WorktreeService {
       // No copy yet, or one git no longer takes (removed by hand, its registration gone): anew.
       await this.dropReadCopy(repoDir, dir);
       await this.addDetachedWorktree(repoDir, dir, from.ref);
+      await this.excludeReadCopy(repoDir);
     }
     return { path: dir, sha: (await this.revParse(dir, "HEAD")).slice(0, 10), stale: from.stale };
+  }
+
+  // The copy is Kermanych's, not the repository's: in a repository whose `.gitignore` does not
+  // name the worktrees folder, a rule in its own `info/exclude` — local, nothing committed —
+  // keeps the copy out of the operator's `git status` there.
+  private async excludeReadCopy(repoDir: string): Promise<void> {
+    const rel = `${WORKTREE_FOLDERS[0]}/${READ_COPY_FOLDER}`;
+    if (await this.isIgnored(repoDir, rel)) return;
+    const [prefix, exclude] = await Promise.all([gitStdout(repoDir, ["rev-parse", "--show-prefix"]), gitStdout(repoDir, ["rev-parse", "--git-path", "info/exclude"])]);
+    if (!prefix.ok || !exclude.ok) return;
+    const file = resolve(repoDir, exclude.out.trim());
+    await mkdir(dirname(file), { recursive: true });
+    const current = await readFile(file, "utf8").catch(() => "");
+    await appendFile(file, `${current && !current.endsWith("\n") ? "\n" : ""}/${prefix.out.trim()}${rel}/\n`);
   }
 
   // Not removeWorktree: the copy holds the repository's `.kermanych/worktree.json`, and a

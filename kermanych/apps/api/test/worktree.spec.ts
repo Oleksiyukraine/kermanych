@@ -159,6 +159,8 @@ test("readCopy keeps one detached copy at the base's tip: shared for two minutes
     const first = await wt.readCopy(repo, "dev");
     expect(first).toEqual({ path: dir, sha: tip(), stale: false });
     expect(git(dir, "branch", "--show-current").trim()).toBe("");
+    // The operator's own checkout does not see the copy: not in its status, nothing committed.
+    expect(git(repo, "status", "--porcelain").trim()).toBe("");
 
     // A reader's leftovers, and the base moving on.
     writeFileSync(join(dir, "file.txt"), "scribbled\n");
