@@ -96,7 +96,9 @@ with the six-question form from the operator's screenshot put on a session of «
    `question` rendered as Markdown; each option with its number in a key badge in place of the
    radio dot (the native radio stays for the keyboard and for assistive technology), the label
    semibold, «рекомендовано», the description as inline Markdown; the text column is at most
-   720 px wide.
+   720 px wide. The question's space is as tall as the form's tallest question (every question
+   laid out invisibly in the same grid cell), so opening another question keeps the list, the
+   action bar and the log in place; a shorter question leaves empty space under «Свій варіант».
    The form has its own `markdown-it` instance: raw HTML off, images off, and only explicit
    `http(s)` links become links.
    *Rejected:* plain text with code spans only — the pricing links `deep-analysis` asks options to

@@ -35,65 +35,100 @@
         </li>
       </ol>
 
-      <!-- Keyed by the question: its radios and field start clean, never patched from the last one. -->
-      <fieldset :key="current.id" class="k-decision__detail" :disabled="answering">
-        <legend class="k-decision__title">{{ current.header }}</legend>
-        <!-- The agent's prose through markdown-it with raw HTML off, as the log renders it. -->
-        <div class="k-decision__question k-log__markdown" v-html="renderDecisionText(current.question)" />
+      <!-- The open question and, under it in the same grid cell, an invisible copy of every
+           question: the cell is as tall as the tallest of them, so opening another question
+           never moves the list, the bar or the log around the form. -->
+      <div class="k-decision__stage">
+        <!-- Keyed by the question: its radios and field start clean, never patched from the last one. -->
+        <fieldset :key="current.id" class="k-decision__detail" :disabled="answering">
+          <legend class="k-decision__title">{{ current.header }}</legend>
+          <!-- The agent's prose through markdown-it with raw HTML off, as the log renders it. -->
+          <div class="k-decision__question k-log__markdown" v-html="html[place.open]!.question" />
 
-        <div class="k-decision__options">
-          <label
-            v-for="(opt, j) in current.options"
-            :key="j"
-            class="k-decision__option"
-            :class="{ 'k-decision__option--on': answer.option === j }"
-          >
-            <input
-              type="radio"
-              class="k-decision__radio"
-              :name="group"
-              :checked="answer.option === j"
-              @change="drafts.pick(request, place.open, j)"
-            />
-            <span class="k-decision__key mono" aria-hidden="true">{{ j + 1 }}</span>
-            <span class="k-decision__option-body">
-              <span class="k-decision__label">
-                {{ opt.label }}
-                <span v-if="j === current.recommended" class="k-decision__rec mono">{{ t('kit.decisionForm.recommended') }}</span>
+          <div class="k-decision__options">
+            <label
+              v-for="(opt, j) in current.options"
+              :key="j"
+              class="k-decision__option"
+              :class="{ 'k-decision__option--on': answer.option === j }"
+            >
+              <input
+                type="radio"
+                class="k-decision__radio"
+                :name="group"
+                :checked="answer.option === j"
+                @change="drafts.pick(request, place.open, j)"
+              />
+              <span class="k-decision__key mono" aria-hidden="true">{{ j + 1 }}</span>
+              <span class="k-decision__option-body">
+                <span class="k-decision__label">
+                  {{ opt.label }}
+                  <span v-if="j === current.recommended" class="k-decision__rec mono">{{ t('kit.decisionForm.recommended') }}</span>
+                </span>
+                <span class="k-decision__desc k-log__markdown" v-html="html[place.open]!.options[j]" />
               </span>
-              <span class="k-decision__desc k-log__markdown" v-html="renderDecisionInline(opt.description)" />
+            </label>
+          </div>
+
+          <div class="k-decision__extra">
+            <label class="k-decision__own" :class="{ 'k-decision__own--on': own }" @click="onOwnClick">
+              <input
+                type="radio"
+                class="k-decision__radio"
+                :name="group"
+                :checked="own"
+                @change="drafts.pick(request, place.open, undefined)"
+              />
+              <span class="k-decision__key mono" aria-hidden="true">{{ current.options.length + 1 }}</span>
+              <span>{{ t('kit.decisionForm.own') }}</span>
+            </label>
+            <button v-if="!fieldShown" type="button" class="k-decision__add mono" @click="addComment">
+              {{ t('kit.decisionForm.addComment') }}
+            </button>
+          </div>
+
+          <textarea
+            v-if="fieldShown"
+            class="k-decision__field mono"
+            :class="{ 'k-decision__field--missing': own && !answer.text?.trim() }"
+            rows="2"
+            :value="answer.text ?? ''"
+            :placeholder="t(own ? 'kit.decisionForm.ownField' : 'kit.decisionForm.commentField')"
+            :aria-label="t('kit.decisionForm.fieldAria', { header: current.header })"
+            @input="drafts.write(request, place.open, ($event.target as HTMLTextAreaElement).value)"
+          />
+        </fieldset>
+
+        <fieldset
+          v-for="(q, i) in questions"
+          :key="`ghost:${q.id}`"
+          class="k-decision__detail k-decision__ghost"
+          aria-hidden="true"
+          inert
+        >
+          <legend class="k-decision__title">{{ q.header }}</legend>
+          <div class="k-decision__question k-log__markdown" v-html="html[i]!.question" />
+          <div class="k-decision__options">
+            <div v-for="(opt, j) in q.options" :key="j" class="k-decision__option">
+              <span class="k-decision__key mono">{{ j + 1 }}</span>
+              <span class="k-decision__option-body">
+                <span class="k-decision__label">
+                  {{ opt.label }}
+                  <span v-if="j === q.recommended" class="k-decision__rec mono">{{ t('kit.decisionForm.recommended') }}</span>
+                </span>
+                <span class="k-decision__desc k-log__markdown" v-html="html[i]!.options[j]" />
+              </span>
+            </div>
+          </div>
+          <div class="k-decision__extra">
+            <span class="k-decision__own">
+              <span class="k-decision__key mono">{{ q.options.length + 1 }}</span>
+              <span>{{ t('kit.decisionForm.own') }}</span>
             </span>
-          </label>
-        </div>
-
-        <div class="k-decision__extra">
-          <label class="k-decision__own" :class="{ 'k-decision__own--on': own }" @click="onOwnClick">
-            <input
-              type="radio"
-              class="k-decision__radio"
-              :name="group"
-              :checked="own"
-              @change="drafts.pick(request, place.open, undefined)"
-            />
-            <span class="k-decision__key mono" aria-hidden="true">{{ current.options.length + 1 }}</span>
-            <span>{{ t('kit.decisionForm.own') }}</span>
-          </label>
-          <button v-if="!fieldShown" type="button" class="k-decision__add mono" @click="addComment">
-            {{ t('kit.decisionForm.addComment') }}
-          </button>
-        </div>
-
-        <textarea
-          v-if="fieldShown"
-          class="k-decision__field mono"
-          :class="{ 'k-decision__field--missing': own && !answer.text?.trim() }"
-          rows="2"
-          :value="answer.text ?? ''"
-          :placeholder="t(own ? 'kit.decisionForm.ownField' : 'kit.decisionForm.commentField')"
-          :aria-label="t('kit.decisionForm.fieldAria', { header: current.header })"
-          @input="drafts.write(request, place.open, ($event.target as HTMLTextAreaElement).value)"
-        />
-      </fieldset>
+          </div>
+          <textarea v-if="fieldOpen(i)" class="k-decision__field mono" rows="2" tabindex="-1" />
+        </fieldset>
+      </div>
     </div>
 
     <div class="k-decision__foot">
@@ -142,6 +177,14 @@ const group = computed(() => `${props.request.id}:${current.value.id}`);
 // The first question that cannot be sent — «Свій варіант» with no text — or -1.
 const invalid = computed(() => decisionInvalidIndex(questions.value, answers.value));
 
+// Every question's prose rendered once: the open question and its invisible copy share it.
+const html = computed(() =>
+  questions.value.map((q) => ({
+    question: renderDecisionText(q.question),
+    options: q.options.map((o) => renderDecisionInline(o.description)),
+  })),
+);
+
 // The rows of the list: each answer as it stands, muted while it is still the agent's
 // recommendation, so the operator's own edits stand out.
 const rows = computed(() => questions.value.map((q, i) => decisionRow(q, answers.value[i]!)));
@@ -154,7 +197,11 @@ const hint = computed(() => {
 
 // The text field shows once it is asked for: «Свій варіант», «+ коментар», or text already in it.
 const commenting = ref(new Set<string>());
-const fieldShown = computed(() => own.value || !!answer.value.text || commenting.value.has(current.value.id));
+const fieldShown = computed(() => fieldOpen(place.value.open));
+function fieldOpen(i: number): boolean {
+  const a = answers.value[i]!;
+  return a.option === undefined || !!a.text || commenting.value.has(questions.value[i]!.id);
+}
 
 const rootEl = ref<HTMLElement | null>(null);
 function focus(selector: string): void {
@@ -349,12 +396,27 @@ function onKeydown(e: KeyboardEvent): void {
 }
 
 // ── the open question ──
-.k-decision__detail {
+// One grid cell for the open question and the invisible copies of all of them (the template).
+.k-decision__stage {
+  display: grid;
   min-width: 0;
   max-width: 720px;
+
+  > * {
+    grid-area: 1 / 1;
+  }
+}
+
+.k-decision__detail {
+  min-width: 0;
   margin: 0;
   padding: 0;
   border: 0;
+}
+
+.k-decision__ghost {
+  visibility: hidden;
+  pointer-events: none;
 }
 
 .k-decision__title {
