@@ -1,8 +1,8 @@
 // packages/core/test/cross-repo.spec.ts
-// docs/specs/2026-12-02-cross-repo-cards.md: which repository a pull request URL belongs to, the
+// docs/specs/2026-12-05-multi-repo-tasks.md: which repository a pull request URL belongs to, the
 // merged-PR answer over several PRs, and what the agent is told about the repositories.
 import { describe, expect, it } from "vitest";
-import { crossRepoBlock, crossRepoPrBlock, crossRepoPrState, prRepoKey, remoteRepoKey, type RepoPull } from "../src";
+import { crossRepoCommitBlock, crossRepoPrBlock, crossRepoPrState, docsWriteRepo, previewProjectId, prRepoKey, readReposBlock, remoteRepoKey, repoAddedNotice, repoScopeNote, reposBlock, taskSourceBlock, type RepoPull } from "../src";
 
 describe("matching a PR URL to its repository", () => {
   it("names the same repository for every remote form and every forge's PR URL", () => {
@@ -52,22 +52,101 @@ describe("crossRepoPrState", () => {
 });
 
 describe("the prompts", () => {
+  const folder = "/w/.worktrees/feature/x";
   const repos = [
-    { name: "Platinum OS - FE", path: "/w/fe/.worktrees/feature/x", base: "dev", platform: "web" as const, main: true },
-    { name: "Platinum OS - BE", path: "/w/be/.worktrees/feature/x", base: "main", platform: "backend" as const, main: false },
+    { name: "Platinum OS - FE", path: `${folder}/plat-front-end`, folder: "plat-front-end", base: "dev", platform: "web" as const },
+    { name: "Platinum OS - BE", path: `${folder}/plat-back-end`, folder: "plat-back-end", base: "main", platform: "backend" as const },
   ];
 
-  it("the opening names the branch, each worktree, its role and its base", () => {
-    const text = crossRepoBlock("feature/x", repos);
+  it("the opening names the session folder, the branch, and each repository's folder, role and base as equals", () => {
+    const text = reposBlock("feature/x", folder, repos);
+    expect(text).toContain(`Your working directory \`${folder}\` is the session folder`);
     expect(text).toContain("same branch `feature/x`");
-    expect(text).toContain("**Platinum OS - FE** (your working directory, web front end): `/w/fe/.worktrees/feature/x` — pull requests target `dev`");
-    expect(text).toContain("**Platinum OS - BE** (linked repository, back end): `/w/be/.worktrees/feature/x` — pull requests target `main`");
+    expect(text).toContain("**Platinum OS - FE** (web front end): `plat-front-end/` — pull requests target `dev`");
+    expect(text).toContain("**Platinum OS - BE** (back end): `plat-back-end/` — pull requests target `main`");
+    expect(text).toContain("No repository is the main one");
+  });
+
+  it("a repository added later is announced with the whole set, and with the move of a single-repository session", () => {
+    const joined = repoAddedNotice("feature/x", folder, repos, "Platinum OS - BE", false);
+    expect(joined).toContain("added the repository **Platinum OS - BE**");
+    expect(joined).not.toContain("moved into it");
+    expect(joined).toContain("`plat-back-end/`");
+    expect(repoAddedNotice("feature/x", folder, repos, "Platinum OS - BE", true)).toContain("the worktree you worked in moved into it");
+  });
+
+  it("the rest of the workspace is named as read-only copies, each with its role, branch and commit", () => {
+    const text = readReposBlock([
+      { name: "Platinum OS - BE", path: "/code/plat-back-end/.worktrees/kermanych-read", platform: "backend", branch: "dev", sha: "abc1234" },
+      { name: "Docs", path: "/code/docs/.worktrees/kermanych-read", branch: "", sha: "def5678" },
+    ]);
+    expect(text).toContain("- **Platinum OS - BE** (back end): `/code/plat-back-end/.worktrees/kermanych-read` — `dev` at `abc1234`\n");
+    expect(text).toContain("- **Docs**: `/code/docs/.worktrees/kermanych-read` — `def5678`\n");
+    expect(text).toContain("not in the operator's own checkout");
+    expect(text).toContain("git -C <copy> show origin/<branch>:<file>");
+    expect(text).toContain("add the repository to this task");
+    expect(readReposBlock([])).toBe("");
+  });
+
+  it("a card filed from a document is told where the document and its code are now", () => {
+    const src = { project: "Platinum OS - BE", branch: "feature/orders", doc: "docs/handoffs/orders.md", sha: "abc1234" };
+    const copy = "/code/plat-back-end/.worktrees/kermanych-read";
+    const onOrigin = taskSourceBlock({ ...src, dir: copy, state: "fetched" });
+    expect(onOrigin).toContain("`docs/handoffs/orders.md` of the project **Platinum OS - BE**, written on the branch `feature/orders` (commit `abc1234`)");
+    expect(onOrigin).toContain(`\`git -C ${copy} show origin/feature/orders:docs/handoffs/orders.md\``);
+    expect(onOrigin).toContain("without checking the branch out");
+
+    const gone = taskSourceBlock({ ...src, dir: copy, state: "absent" });
+    expect(gone).toContain("no longer on origin: it was merged or deleted");
+    expect(gone).not.toContain("show origin/");
+
+    // A design implemented where it was drawn: the branch is in the task's own repository.
+    expect(taskSourceBlock({ ...src, sha: undefined, dir: "", state: "fetched" })).toContain("`git show origin/feature/orders:docs/handoffs/orders.md`");
+    expect(taskSourceBlock({ ...src, dir: copy, state: "unknown" })).toContain(`\`git -C ${copy} fetch origin feature/orders\``);
+    expect(taskSourceBlock({ ...src, dir: undefined, state: "unknown" })).toContain("not on this machine");
   });
 
   it("the PR step opens one PR per repository with changes and links them to each other", () => {
     const text = crossRepoPrBlock(repos);
-    expect(text).toContain("`/w/be/.worktrees/feature/x`, base `main`");
+    expect(text).toContain(`\`${folder}/plat-back-end\`, base \`main\``);
     expect(text).toContain("## Related pull requests");
     expect(text).toContain("never open an empty pull request");
+  });
+
+  // The instruction above the block carries one set of conventions: the first repository's.
+  it("the PR and commit steps spell out each repository's conventions only when they differ", () => {
+    const same = repos.map((r) => ({ ...r, conventions: "Conventional commits." }));
+    expect(crossRepoPrBlock(same)).not.toContain("do not share one set of conventions");
+    const own = [{ ...repos[0]!, conventions: "Conventional commits." }, { ...repos[1]!, conventions: "Jira key first." }];
+    for (const text of [crossRepoPrBlock(own), crossRepoCommitBlock(own)]) {
+      expect(text).toContain("**Platinum OS - FE**:\nConventional commits.");
+      expect(text).toContain("**Platinum OS - BE**:\nJira key first.");
+    }
+  });
+
+  it("a prompt about one repository's files says which repository and where its paths start", () => {
+    expect(repoScopeNote(repos[1]!)).toContain("**Platinum OS - BE**: the paths below are relative to its folder `plat-back-end/`");
+  });
+});
+
+describe("which repository", () => {
+  const repos = [{ id: "admin" }, { id: "api", platform: "backend" as const }, { id: "web", platform: "web" as const }];
+
+  it("a handoff is written in the back end and an API request in a client, else in the first repository", () => {
+    expect(docsWriteRepo("handoff", repos)?.id).toBe("api");
+    expect(docsWriteRepo("apiRequest", repos)?.id).toBe("web");
+    expect(docsWriteRepo("handoff", [repos[0]!, repos[2]!])?.id).toBe("admin");
+    expect(docsWriteRepo("apiRequest", [])).toBeUndefined();
+  });
+
+  it("the preview runs from the first repository that has one, or from the one picked", () => {
+    const platformOf = (id: string) => repos.find((r) => r.id === id)?.platform;
+    const web = { projectId: "web", worktreePath: "/w/web" };
+    // A back end has no preview; a project that names no platform previews like a web one.
+    expect(previewProjectId({ projectId: "api", extraRepos: [{ projectId: "admin", worktreePath: "/w/admin" }, web] }, platformOf)).toBe("admin");
+    expect(previewProjectId({ projectId: "api", extraRepos: [{ projectId: "admin", worktreePath: "/w/admin" }, { ...web, preview: true }] }, platformOf)).toBe("web");
+    // A pick that lost its preview (the project became a back end) is not followed.
+    expect(previewProjectId({ projectId: "web", extraRepos: [{ projectId: "api", worktreePath: "/w/api", preview: true }] }, platformOf)).toBe("web");
+    expect(previewProjectId({ projectId: "api" }, platformOf)).toBe("api");
   });
 });

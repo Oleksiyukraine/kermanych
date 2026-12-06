@@ -121,24 +121,38 @@ describe('taskPatchFromDraft', () => {
   });
 });
 
-describe('linked repositories', () => {
-  // A cross-repo card always runs in a worktree (the launch ignores «без worktree» for it), so
-  // the card must not record «in place» while it names linked repositories.
-  it('sends the selection on a new card only when there is one, and forces the worktree', () => {
+// docs/specs/2026-12-05-multi-repo-tasks.md, decisions 1 and 3.
+describe('the other repositories of a card', () => {
+  // A multi-repo card always runs in worktrees (the launch ignores «без worktree» for it), and
+  // «Базова гілка» is one repository's: several fork each from its own default branch.
+  it('sends them on a new card only when there are some, forces the worktree and drops the base', () => {
     expect(taskInsertFromDraft(draft, 'p1', ME)).not.toHaveProperty('linkedProjectIds');
     expect(taskInsertFromDraft({ ...draft, linked: [] }, 'p1', ME)).not.toHaveProperty('linkedProjectIds');
+    expect(taskInsertFromDraft(draft, 'p1', ME).branch).toBe('develop');
     const insert = taskInsertFromDraft({ ...draft, worktree: false, linked: ['p2'] }, 'p1', ME);
-    expect(insert).toMatchObject({ linkedProjectIds: ['p2'], worktree: true, branch: 'develop' });
+    expect(insert).toMatchObject({ linkedProjectIds: ['p2'], worktree: true });
+    expect(insert).not.toHaveProperty('branch');
   });
 
-  // An absent key would leave the column alone, so unchecking every repository has to travel as [].
-  it('always sends the selection on an edit, so unchecking clears it', () => {
+  // An absent key would leave the column alone, so unpicking every other repository has to travel as [].
+  it('always sends them on an edit, so unpicking clears them', () => {
     expect(taskPatchFromDraft({ ...draft, linked: ['p2', 'p3'] }, false).linkedProjectIds).toEqual(['p2', 'p3']);
     expect(taskPatchFromDraft({ ...draft, linked: [] }, false).linkedProjectIds).toEqual([]);
     expect(taskPatchFromDraft({ ...draft, worktree: false, linked: ['p2'] }, false)).toMatchObject({
       worktree: true,
-      branch: 'develop',
+      branch: '',
     });
+  });
+
+  it('moves the card only when its first repository was replaced', () => {
+    expect(taskPatchFromDraft(draft, false)).not.toHaveProperty('projectId');
+    expect(taskPatchFromDraft({ ...draft, linked: ['p1'] }, false, 'p2')).toMatchObject({ projectId: 'p2', linkedProjectIds: ['p1'] });
+  });
+
+  it('lists a backlog card in the inbox under any of its repositories', () => {
+    const card = task({ id: 'both', assigneeId: ME, linkedProjectIds: ['p2'] });
+    expect(myBacklogTasks([card], ME, ['p2']).map((t) => t.id)).toEqual(['both']);
+    expect(myBacklogTasks([card], ME, ['p3'])).toEqual([]);
   });
 });
 

@@ -34,6 +34,7 @@ import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { RegistryService } from "../registry/registry.service";
 import { PreviewService, type PreviewStartOptions } from "../preview/preview.service";
+import { previewProject } from "../preview/preview-project";
 import { FINDING_TOOL_NAMES, callFindingTool, findingTools } from "../findings/findings-tools";
 import { resolveLanguage } from "../runtime/resolve-language";
 import { OUTCOME_TOOL, callOutcomeTool } from "../minion/outcome-tool";
@@ -790,12 +791,24 @@ export class BrowserMcpService {
 
   // The session whose worktree and device a tester run uses: its parent session, or a «Тестування»
   // run's testing copy (docs/specs/2026-12-02-testing-scenarios.md), which owns a worktree.
-  private ownerOf(session: Session): Pick<Session, "id" | "worktree" | "worktreePath"> | undefined {
+  private ownerOf(session: Session): Pick<Session, "id" | "worktree" | "worktreePath" | "extraRepos"> | undefined {
     if (!isTesterSession(session)) return session;
     const parent = this.registry.listSessions().find((s) => s.id === session.parentSessionId);
     if (parent) return parent;
     const copy = session.parentSessionId ? this.registry.getTestingCopy(session.parentSessionId) : undefined;
     return copy ? { id: copy.id, worktree: true, worktreePath: copy.worktreePath } : undefined;
+  }
+
+  // Where a screenshot's `path` lands: under the `docs/` of the session's worktree, or — the paths
+  // of a multi-repo session start in its session folder — of the repository whose folder leads
+  // the path (docs/specs/2026-12-05-multi-repo-tasks.md, decision 7).
+  private shotFile(owner: Pick<Session, "worktreePath" | "extraRepos">, path: string): string {
+    if (!owner.extraRepos?.length) return screenshotFile(owner.worktreePath, path);
+    const repos = [owner.worktreePath, ...owner.extraRepos.map((r) => r.worktreePath)].filter(Boolean);
+    const [head, ...rest] = path.split("/");
+    const dir = repos.find((d) => basename(d) === head);
+    if (!dir) throw new Error(`\`path\` must start with the folder of one of the task's repositories (${repos.map((d) => basename(d)).join(", ")}): ${path}`);
+    return screenshotFile(dir, rest.join("/"));
   }
 
   // The doer's device belongs to its tester until the run is retired
@@ -893,7 +906,8 @@ export class BrowserMcpService {
         return result({});
       case "tools/list": {
         const session = this.registry.listSessions().find((s) => s.id === sessionId);
-        const platform = this.registry.listProjects().find((p) => p.id === session?.projectId)?.platform;
+        // The platform a session's tools follow is its previewed repository's (previewProject).
+        const platform = session ? previewProject(this.registry, session)?.platform : undefined;
         const agent = session?.kind === "agent";
         const authRow = this.registry.getAuthSession();
         const language = resolveLanguage(process.env.KERMANYCH_LANGUAGE, authRow?.agentLanguage);
@@ -972,7 +986,7 @@ export class BrowserMcpService {
               ? () => this.callDevice(sessionId, name, args)
               : () => this.call(sessionId, name, args);
           const caller = onDevice || report ? this.registry.listSessions().find((s) => s.id === sessionId) : undefined;
-          const deviceQueue = onDevice || (report && platformHasDevice(this.registry.listProjects().find((p) => p.id === caller?.projectId)?.platform));
+          const deviceQueue = onDevice || (report && platformHasDevice(caller ? previewProject(this.registry, caller)?.platform : undefined));
           const key = caller && deviceQueue ? this.previewOwner(caller) : sessionId;
           run = (this.queues.get(key) ?? Promise.resolve()).then(exec);
           const tail = run.catch(() => undefined);
@@ -1010,7 +1024,7 @@ export class BrowserMcpService {
   // What a run's agent sees now: the run's own page in the session browser, or in a Mobile project
   // the screen of the device it drives (its parent's).
   private async runScreen(session: Session): Promise<RunScreenshot> {
-    const platform = this.registry.listProjects().find((p) => p.id === session.projectId)?.platform;
+    const platform = previewProject(this.registry, session)?.platform;
     if (platformHasDevice(platform)) {
       const owner = this.previewOwner(session);
       if (!this.device.runtime(owner)) throw new Error("the device is not running.");
@@ -1028,7 +1042,7 @@ export class BrowserMcpService {
     const session = this.registry.listSessions().find((s) => s.id === sessionId);
     if (!session) throw new Error("This session no longer exists.");
     // Tools listed before the project became back-end or mobile stay in the agent's list.
-    const platform = this.registry.listProjects().find((p) => p.id === session.projectId)?.platform;
+    const platform = previewProject(this.registry, session)?.platform;
     if (!platformHasBrowser(platform)) throw new Error(`The session browser is off: this is a ${platform} project.`);
     const target: BrowserTarget = { sessionId, projectId: session.projectId, ...(isTesterSession(session) ? { ephemeral: true } : {}) };
     // A tester run writes screenshots into the tested session's worktree: it has none of its own.
@@ -1057,7 +1071,7 @@ export class BrowserMcpService {
       case CREDENTIAL_TOOL: {
         if (!isTesterSession(session)) throw new Error(`${CREDENTIAL_TOOL} is only for «Тестувальник» runs.`);
         const ref = str(args, "ref");
-        const { account, field, value } = credentialValue(this.registry, session.projectId, args);
+        const { account, field, value } = credentialValue(this.registry, previewProject(this.registry, session)?.id ?? session.projectId, args);
         let r: BrowserActionResult;
         try {
           r = await host.type(target, ref, value, { clear: true, submit: bool(args, "submit", false) });
@@ -1108,7 +1122,7 @@ export class BrowserMcpService {
         if (path !== undefined && session.testRun) throw new Error(TEST_RUN_NO_FILES);
         if (path !== undefined && (!shotOwner?.worktree || !shotOwner.worktreePath))
           throw new Error("`path` needs a session with its own worktree; this one works in the operator's checkout.");
-        const file = path === undefined ? undefined : screenshotFile(shotOwner!.worktreePath, path);
+        const file = path === undefined ? undefined : this.shotFile(shotOwner!, path);
         const shot = await host.screenshot(target, ref ? { fullPage, ref } : { fullPage });
         if (!file) return { content: [{ type: "image", data: shot.data, mimeType: shot.mimeType }] };
         const bytes = Buffer.from(shot.data, "base64");
@@ -1149,7 +1163,7 @@ export class BrowserMcpService {
     if (!session) throw new Error("This session no longer exists.");
     const tester = isTesterSession(session);
     if (session.kind !== "agent" && !tester) throw new Error(`The live preview is only for agent sessions (this is a ${session.kind}).`);
-    const platform = this.registry.listProjects().find((p) => p.id === session.projectId)?.platform;
+    const platform = previewProject(this.registry, session)?.platform;
     if (!platformHasPreview(platform)) throw new Error(`The live preview is off: this is a ${platform} project.`);
     const onDevice = platformHasDevice(platform);
     const owner = this.previewOwner(session);
@@ -1232,7 +1246,7 @@ export class BrowserMcpService {
     if (!session) throw new Error("This session no longer exists.");
     const tester = isTesterSession(session);
     if (session.kind !== "agent" && !tester) throw new Error(`The device is only for agent sessions (this is a ${session.kind}).`);
-    const platform = this.registry.listProjects().find((p) => p.id === session.projectId)?.platform;
+    const platform = previewProject(this.registry, session)?.platform;
     if (!platformHasDevice(platform)) throw new Error(`The device is off: this project's platform is ${platform ?? "not set"}, not Mobile.`);
     // A tester run drives its doer's device, once its clean start has run; the doer is locked out
     // meanwhile (docs/specs/2026-11-04-tester-mobile-device.md, decisions 1 and 2).
@@ -1258,7 +1272,7 @@ export class BrowserMcpService {
         if (path !== undefined && session.testRun) throw new Error(TEST_RUN_NO_FILES);
         if (path !== undefined && (!owner.worktree || !owner.worktreePath))
           throw new Error("`path` needs a session with its own worktree; this one works in the operator's checkout.");
-        const file = path === undefined ? undefined : screenshotFile(owner.worktreePath, path);
+        const file = path === undefined ? undefined : this.shotFile(owner, path);
         const png = await this.device.screenshot(sessionId);
         if (!file) return { content: [{ type: "image", data: png.toString("base64"), mimeType: "image/png" }] };
         mkdirSync(dirname(file), { recursive: true });
@@ -1323,7 +1337,7 @@ export class BrowserMcpService {
       }
       case DEVICE_CREDENTIAL_TOOL: {
         if (!tester) throw new Error(`${DEVICE_CREDENTIAL_TOOL} is only for «Тестувальник» runs.`);
-        const { account, field, value } = credentialValue(this.registry, session.projectId, args);
+        const { account, field, value } = credentialValue(this.registry, previewProject(this.registry, session)?.id ?? session.projectId, args);
         const submit = bool(args, "submit", false);
         try {
           await this.device.type(sessionId, value, { secret: true });

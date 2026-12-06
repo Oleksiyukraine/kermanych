@@ -320,6 +320,30 @@ export class SessionsController {
     }
   }
 
+  // «Репозиторій» of the preview row: which repository of a multi-repo session its preview runs
+  // from (docs/specs/2026-12-05-multi-repo-tasks.md, decision 7). Stops the running preview.
+  @Put(":id/preview/repo")
+  async setPreviewRepo(@Param("id") id: string, @Body() b: { projectId?: unknown } = {}) {
+    if (typeof b.projectId !== "string" || !b.projectId) throw new BadRequestException("projectId is required");
+    try {
+      return await this.sup.setPreviewRepo(id, b.projectId);
+    } catch (err) {
+      throw sessionFailure(err);
+    }
+  }
+
+  // «Додати репозиторій» (decision 8): one more project of the workspace joins the session,
+  // between its agent's turns. Every refusal is a coded 4xx.
+  @Post(":id/repos")
+  async addRepo(@Param("id") id: string, @Body() b: { projectId?: unknown } = {}) {
+    if (typeof b.projectId !== "string" || !b.projectId) throw new BadRequestException("projectId is required");
+    try {
+      return await this.sup.addSessionRepo(id, b.projectId);
+    } catch (err) {
+      throw sessionFailure(err);
+    }
+  }
+
   // Worktree setup (docs/specs/2026-12-02-worktree-setup.md): the file and the latest run, the
   // run's log, «Запустити ще раз» (refused with a code during a turn) and «Налаштувати».
   @Get(":id/worktree-setup")
@@ -390,7 +414,8 @@ export class SessionsController {
   }
 
   // A read, so GET; the path rides in the query, where its slashes need no route gymnastics.
-  // `repo`: a linked repository of a cross-repo session (docs/specs/2026-12-02-cross-repo-cards.md).
+  // `repo`: one repository of a multi-repo session, by project id; without it the path is a
+  // «Файли» one (docs/specs/2026-12-05-multi-repo-tasks.md, decision 7).
   @Get(":id/diff")
   async fileDiff(@Param("id") id: string, @Query("path") path?: string, @Query("repo") repo?: string) {
     try {
@@ -412,9 +437,20 @@ export class SessionsController {
   }
 
   @Get(":id/file")
-  async file(@Param("id") id: string, @Query("path") path?: string) {
+  async file(@Param("id") id: string, @Query("path") path?: string, @Query("repo") repo?: string) {
     try {
-      return await this.sup.sessionFile(id, path ?? "");
+      return await this.sup.sessionFile(id, path ?? "", repo || undefined);
+    } catch (err) {
+      throw sessionFailure(err);
+    }
+  }
+
+  // «Задача →»: the document with the commit it is at, read from the session's branch once its
+  // worktree is retired (docs/specs/2026-12-05-multi-repo-tasks.md, decision 13).
+  @Get(":id/doc")
+  async doc(@Param("id") id: string, @Query("path") path?: string, @Query("repo") repo?: string) {
+    try {
+      return await this.sup.sessionDoc(id, path ?? "", repo || undefined);
     } catch (err) {
       throw sessionFailure(err);
     }

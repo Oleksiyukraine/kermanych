@@ -31,6 +31,7 @@ function make() {
     listBranches: vi.fn().mockResolvedValue(["main", "dev"]),
     currentBranch: vi.fn().mockResolvedValue("main"),
     removeWorktree: vi.fn(),
+    removeReadCopy: vi.fn().mockResolvedValue(undefined),
     removeBranch: vi.fn(),
     checkout: vi.fn(),
   } as unknown as WorktreeService;
@@ -159,6 +160,8 @@ describe("removeProject cascade", () => {
     expect(registry.listProjects()).toHaveLength(0);
     expect(registry.listSessions()).toHaveLength(0);
     expect(worktree.removeWorktree).toHaveBeenCalledWith("/tmp/proj", "/tmp/wt");
+    // The repository's read-only copy goes with its project (multi-repo tasks, decision 11).
+    expect(worktree.removeReadCopy).toHaveBeenCalledWith("/tmp/proj");
     expect(events.some((e) => e.type === "session_removed" && e.sessionId === s.id)).toBe(true);
     expect(events.some((e) => e.type === "project_removed" && e.projectId === p.id)).toBe(true);
   });

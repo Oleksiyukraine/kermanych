@@ -8,7 +8,7 @@ import type { CloudProject } from "./types";
 import { docsPolicy, isPlatform, type Platform, type ThinkingLevel } from "@kermanych/core";
 
 const PROJECT_COLUMNS =
-  "id, name, workspace_id, git_remote_url, conventions, platform, default_branch, default_model, default_effort, carry_files, env_keys, color, doc_folders, docs_required, docs_policy, linked_project_ids, created_at";
+  "id, name, workspace_id, git_remote_url, conventions, platform, default_branch, default_model, default_effort, carry_files, env_keys, color, doc_folders, docs_required, docs_policy, created_at";
 
 type ProjectRow = {
   id: string;
@@ -26,8 +26,6 @@ type ProjectRow = {
   doc_folders: string[] | null;
   docs_required: boolean | null;
   docs_policy: unknown;
-  // `not null default '{}'` (20261202100000); optional for a hand-built row from before it.
-  linked_project_ids?: string[] | null;
   created_at: string;
 };
 
@@ -54,7 +52,6 @@ export function toCloudProject(row: ProjectRow): CloudProject {
     docsRequired: row.docs_required === true,
     // `not null default '{}'`; every missing or unknown rule reads as its default.
     docsPolicy: docsPolicy(row.docs_policy),
-    linkedProjectIds: Array.isArray(row.linked_project_ids) ? row.linked_project_ids : [],
     workspaceId: row.workspace_id,
     createdAt: row.created_at,
   };
@@ -150,15 +147,5 @@ export async function patchProject(client: SupabaseClient, id: string, patch: Cl
 // see `remove()` in apps/ui/src/stores/projects.ts.
 export async function deleteProject(client: SupabaseClient, id: string): Promise<void> {
   const { error } = await client.from("projects").delete().eq("id", id);
-  if (error) throw new Error(error.message);
-}
-
-// Link a project to exactly `linkedIds` (docs/specs/2026-12-02-cross-repo-cards.md, decision 1).
-// One call keeps the link symmetric: set_project_links writes this row's list and adds or removes
-// this project in the lists of the projects it gained or lost. Same-workspace projects only, under
-// the caller's RLS (projects_update_member) like patchProject. The lists of every touched project
-// change, so callers re-read the project list afterwards.
-export async function setProjectLinks(client: SupabaseClient, id: string, linkedIds: readonly string[]): Promise<void> {
-  const { error } = await client.rpc("set_project_links", { p_project: id, p_linked: [...new Set(linkedIds)].filter((x) => x !== id) });
   if (error) throw new Error(error.message);
 }

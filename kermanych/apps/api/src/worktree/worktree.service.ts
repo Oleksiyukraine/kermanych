@@ -1,10 +1,10 @@
 // apps/api/src/worktree/worktree.service.ts
 import { Injectable } from "@nestjs/common";
 import { spawn } from "node:child_process";
-import { readdir, readFile, realpath, rm, rmdir, stat } from "node:fs/promises";
+import { appendFile, mkdir, readdir, readFile, realpath, rm, rmdir, stat } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { addedFileDiff, splitDiff, type SplitDiff } from "./split-diff";
-import { isGitBranchName, WORKTREE_FOLDERS, type TreeEntry, type FileContent, type ReleaseCommit } from "@kermanych/core";
+import { isGitBranchName, worktreeDir, WORKTREE_FOLDERS, type TreeEntry, type FileContent, type ReleaseCommit } from "@kermanych/core";
 import { credentialEnv } from "../git/git-credentials";
 import { ompServices, within } from "../runtime/omp-services";
 import { runWorktreeTeardown } from "./worktree-config";
@@ -42,6 +42,15 @@ const BRANCH_FETCH_TIMEOUT_MS = 15_000;
 // Ceiling on the api's own push of a «Синергія» branch: a prototype is small, but the operator
 // waits on it in the «Задача →» dialog.
 const PUSH_TIMEOUT_MS = 60_000;
+
+// A repository's read-only copy (docs/specs/2026-12-05-multi-repo-tasks.md, decision 11): its
+// folder under the repository's worktrees folder, and how long a refresh is good for — sessions
+// that start within it share one.
+export const READ_COPY_FOLDER = "kermanych-read";
+const READ_COPY_REFRESH_MS = 120_000;
+
+/** A read-only copy as it stands: where, at which commit, and whether origin could not be asked. */
+export type ReadCopy = { path: string; sha: string; stale: boolean };
 
 // A small extension→MIME table for the docs raw route. Anything not listed streams as
 // application/octet-stream, which a browser downloads rather than mis-renders.
@@ -205,6 +214,67 @@ export class WorktreeService {
     if (!c.ok) throw new Error(`git clean failed: ${c.out}`);
   }
 
+  // The repository's read-only copy (docs/specs/2026-12-05-multi-repo-tasks.md, decision 11): one
+  // detached worktree, `<repo>/.worktrees/kermanych-read`, shared by every session that reads
+  // this repository without working in it — so no agent has a reason to fetch, switch or scan
+  // branches in the operator's own checkout. Made, or reset to the commit a session launched now
+  // would fork from (forkStart of `base`, the default branch; HEAD when there is none), with
+  // whatever a reader left in it thrown away. No carried files, no setup: it is read, never run.
+  // Refreshes of one repository run one after another, and a result is good for two minutes:
+  // sessions that start together share one fetch. Rejects when the copy cannot be made; the
+  // caller starts its session without it.
+  private readCopies = new Map<string, { at: number; copy: Promise<ReadCopy> }>();
+
+  readCopy(repoDir: string, base: string): Promise<ReadCopy> {
+    const known = this.readCopies.get(repoDir);
+    if (known && Date.now() - known.at < READ_COPY_REFRESH_MS) return known.copy;
+    const refresh = () => this.refreshReadCopy(repoDir, base);
+    const copy = known ? known.copy.then(refresh, refresh) : refresh();
+    this.readCopies.set(repoDir, { at: Date.now(), copy });
+    return copy;
+  }
+
+  private async refreshReadCopy(repoDir: string, base: string): Promise<ReadCopy> {
+    const dir = worktreeDir(repoDir, READ_COPY_FOLDER);
+    const from = base ? await this.forkStart(repoDir, base) : { ref: "HEAD", stale: false };
+    const there = await stat(join(dir, ".git")).then(() => true, () => false);
+    if (!there || !(await this.resetDetached(dir, from.ref).then(() => true, () => false))) {
+      // No copy yet, or one git no longer takes (removed by hand, its registration gone): anew.
+      await this.dropReadCopy(repoDir, dir);
+      await this.addDetachedWorktree(repoDir, dir, from.ref);
+      await this.excludeReadCopy(repoDir);
+    }
+    return { path: dir, sha: (await this.revParse(dir, "HEAD")).slice(0, 10), stale: from.stale };
+  }
+
+  // The copy is Kermanych's, not the repository's: in a repository whose `.gitignore` does not
+  // name the worktrees folder, a rule in its own `info/exclude` — local, nothing committed —
+  // keeps the copy out of the operator's `git status` there.
+  private async excludeReadCopy(repoDir: string): Promise<void> {
+    const rel = `${WORKTREE_FOLDERS[0]}/${READ_COPY_FOLDER}`;
+    if (await this.isIgnored(repoDir, rel)) return;
+    const [prefix, exclude] = await Promise.all([gitStdout(repoDir, ["rev-parse", "--show-prefix"]), gitStdout(repoDir, ["rev-parse", "--git-path", "info/exclude"])]);
+    if (!prefix.ok || !exclude.ok) return;
+    const file = resolve(repoDir, exclude.out.trim());
+    await mkdir(dirname(file), { recursive: true });
+    const current = await readFile(file, "utf8").catch(() => "");
+    await appendFile(file, `${current && !current.endsWith("\n") ? "\n" : ""}/${prefix.out.trim()}${rel}/\n`);
+  }
+
+  // Not removeWorktree: the copy holds the repository's `.kermanych/worktree.json`, and a
+  // `teardown` must never run in a tree whose `setup` never did.
+  private async dropReadCopy(repoDir: string, dir: string): Promise<void> {
+    await git(repoDir, ["worktree", "remove", "--force", dir]);
+    await rm(dir, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
+    await git(repoDir, ["worktree", "prune"]);
+  }
+
+  // The copy goes with its project.
+  async removeReadCopy(repoDir: string): Promise<void> {
+    this.readCopies.delete(repoDir);
+    await this.dropReadCopy(repoDir, worktreeDir(repoDir, READ_COPY_FOLDER));
+  }
+
   // Push a local branch to origin and set its upstream (docs/specs/2026-11-09-merge-design-into-
   // synergy.md, decision 2). `token`, the project's GIT_TOKEN, reaches git as a credential helper
   // (credentialEnv), so an https origin authenticates as the project's account; without one, and
@@ -250,6 +320,20 @@ export class WorktreeService {
     if (!dotGit?.isDirectory()) await rm(wtDir, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
     await git(repoDir, ["worktree", "prune"]);
     await this.dropEmptyParents(wtDir);
+  }
+
+  // `git worktree move`: the tree goes to `to` with its branch, its index and its untracked and
+  // ignored files (docs/specs/2026-12-05-multi-repo-tasks.md, decision 8: a single-repository
+  // session's worktree moves into its session folder). The services omp's daemon runs from the
+  // old path stop first — they would keep serving a directory that is gone — and the folders the
+  // old path leaves empty go, like after a removal.
+  async moveWorktree(repoDir: string, from: string, to: string): Promise<void> {
+    const roots = [resolve(from), await realpath(from).catch(() => resolve(from))];
+    await ompServices()?.stopWhere((dir) => roots.some((root) => within(resolve(dir), root)), "its worktree is being moved");
+    await mkdir(dirname(to), { recursive: true });
+    const r = await git(repoDir, ["worktree", "move", from, to]);
+    if (!r.ok) throw new Error(`git worktree move failed: ${r.out}`);
+    await this.dropEmptyParents(from);
   }
 
   // A branch-named worktree nests (`.worktrees/feature/x`, worktreeDir): the prefix folders it
@@ -729,6 +813,19 @@ export class WorktreeService {
   async showFile(repoDir: string, ref: string, path: string): Promise<string | undefined> {
     const r = await gitStdout(repoDir, ["show", `${ref}:${path}`]);
     return r.ok ? r.out : undefined;
+  }
+
+  // The commit a file is at, abbreviated: the last one of `ref` that touched it. Without `ref`
+  // it is asked of a worktree, and the answer is "" while the file there differs from HEAD —
+  // edited, staged or never committed — since that commit would not name the text being read.
+  // "" as well when no commit holds the file.
+  async fileCommit(dir: string, path: string, ref?: string): Promise<string> {
+    if (!ref) {
+      const st = await gitStdout(dir, [...LITERAL_PATHS, "status", "--porcelain", "--", path]);
+      if (!st.ok || st.out.trim()) return "";
+    }
+    const r = await gitStdout(dir, [...LITERAL_PATHS, "log", "-1", "--format=%h", ref ?? "HEAD", "--", path]);
+    return r.ok ? r.out.trim() : "";
   }
 
   // The `origin` remote's URL, or "" without one. Stdout only: a stderr warning must not be

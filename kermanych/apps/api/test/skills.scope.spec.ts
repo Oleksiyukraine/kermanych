@@ -5,11 +5,11 @@
 // that order for the four things it decides: an agent's instruction, an agent's skill
 // sequence, a skill's body by name, and the operator trigger union.
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AiAgent, AiAgentSkill, AiScope, AiSkill, AiTrigger } from "@kermanych/cloud";
-import { SkillsService } from "../src/skills/skills.service";
+import { SkillsService, libraryDir } from "../src/skills/skills.service";
 
 // Every owner a full launch sees: a project checkout inside a workspace, opened by a signed-in
 // user. Each fixture below places a row at one of these three scopes.
@@ -181,4 +181,54 @@ test("the same slug at two scopes collapses to the most specific one", async () 
   // The project scope is more specific than the workspace, so its row is the one kept.
   expect(out[0]!.owner.scope).toBe("project");
   expect(out[0]!.label).toBe("PROJ");
+});
+
+// ---- (e) a multi-repo session: several projects' rows, several repositories' own skills ----
+// docs/specs/2026-12-05-multi-repo-tasks.md, decision 6. The session's cwd is the folder above its
+// repositories, where omp discovers none of their skill directories.
+
+test("a multi-repo session merges its projects' libraries, the first project winning a shared name, in a directory of its own", async () => {
+  const s = svc();
+  const p2 = { scope: "project", id: "p2" } as const;
+  s.readSkills = async () => [
+    skill("project", "dup", "FIRST BODY"),
+    { ...skill("project", "dup", "SECOND BODY"), owner: p2 },
+    { ...skill("project", "theirs", "THEIRS BODY"), owner: p2 },
+  ];
+  const scope = { ...S, otherProjectIds: ["p2"], repoDirs: [repo] };
+
+  await s.materialize(scope, home);
+  const dir = libraryDir(scope);
+  expect(readFileSync(join(dir, "dup", "SKILL.md"), "utf8")).toContain("FIRST BODY");
+  expect(readFileSync(join(dir, "theirs", "SKILL.md"), "utf8")).toContain("THEIRS BODY");
+  // The first project's own library — what its single-repository sessions read — is not this one.
+  expect(dir).not.toBe(libraryDir(S));
+  expect(existsSync(libraryDir(S))).toBe(false);
+});
+
+test("a multi-repo session delivers each repository's own skills and names their directories in the overlay, ahead of Kermanych's", async () => {
+  const s = svc();
+  s.readSkills = async () => [skill("project", "dup", "LIBRARY BODY")];
+  const repoB = mkdtempSync(join(home, "repo-b-"));
+  mkdirSync(join(repo, ".omp/skills/dup"), { recursive: true });
+  writeFileSync(join(repo, ".omp/skills/dup/SKILL.md"), "---\nname: dup\ndescription: d\n---\nREPO A BODY\n");
+  mkdirSync(join(repoB, ".claude/skills/only-b"), { recursive: true });
+  writeFileSync(join(repoB, ".claude/skills/only-b/SKILL.md"), "---\nname: only-b\ndescription: d\n---\nONLY B BODY\n");
+  const scope = { ...S, otherProjectIds: ["p2"], repoDirs: [repo, repoB] };
+
+  // Resolved from the session folder (`home` here), which holds no skill directory itself.
+  const got = await s.assignedForNames(scope, ["dup", "only-b"], home);
+  expect(got.missing).toEqual([]);
+  expect(got.block).toContain("REPO A BODY");
+  expect(got.block).toContain("ONLY B BODY");
+  expect(got.block).not.toContain("LIBRARY BODY");
+
+  const { configPath } = await s.materialize(scope, home);
+  const overlay = readFileSync(configPath!, "utf8");
+  const at = (dir: string): number => overlay.indexOf(JSON.stringify(dir));
+  expect(at(join(repo, ".omp/skills"))).toBeGreaterThan(-1);
+  expect(at(join(repoB, ".claude/skills"))).toBeGreaterThan(-1);
+  expect(at(libraryDir(scope))).toBeGreaterThan(at(join(repoB, ".claude/skills")));
+  // The name a repository owns is not laid out a second time.
+  expect(existsSync(join(libraryDir(scope), "dup"))).toBe(false);
 });

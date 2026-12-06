@@ -147,6 +147,31 @@ test("the policy append names only the kinds that are on, and blocks only when s
   expect(def).toMatch(/refuses to open a pull request/);
 });
 
+// docs/specs/2026-12-05-multi-repo-tasks.md, decisions 6 and 7: a multi-repo session's working
+// directory is the folder above its repositories, so what is said about one names it.
+test("a repository's policy section names the repository and the folder its paths start in", () => {
+  const one = docsPolicyAppend(DEFAULT_DOCS_POLICY, { name: "shop-api", folder: "shop-api" });
+  expect(one).toContain("## Documentation policy (repository shop-api)");
+  expect(one).toContain("relative to its folder `shop-api/`");
+  expect(one).toContain("Commit the documents in this repository");
+  expect(one).not.toContain("(this project)");
+});
+
+test("a multi-repo completion prompt lists each failing repository's own items", () => {
+  const text = docsCompletionPrompt(["task-spec", "handoff"], [
+    { projectId: "be", name: "shop-api", folder: "shop-api", failures: ["handoff"] },
+    { projectId: "fe", name: "shop-web", folder: "shop-web", failures: ["task-spec"] },
+  ]);
+  const [, api, web] = text.split(/In \*\*/);
+  expect(api).toContain("shop-api** (`shop-api/`)");
+  expect(api).toContain("docs/handoffs/");
+  expect(api).not.toContain("docs/specs/YYYY");
+  expect(web).toContain("shop-web** (`shop-web/`)");
+  expect(web).toContain("docs/specs/");
+  expect(web).not.toContain("docs/handoffs/");
+  expect(text).toMatch(/Commit each document in its own repository/);
+});
+
 test("the completion prompt asks only for the failing items", () => {
   const only = docsCompletionPrompt(["handoff"]);
   expect(only).toContain("docs/handoffs/");

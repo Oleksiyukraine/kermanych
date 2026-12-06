@@ -24,7 +24,6 @@ import {
   patchWorkspace as cloudPatchWorkspace,
   removeMember as cloudRemoveMember,
   setMemberRole as cloudSetMemberRole,
-  setProjectLinks as cloudSetProjectLinks,
 } from '@kermanych/cloud';
 import { useAuth } from './auth';
 import { useOrchestrator } from './orchestrator';
@@ -406,17 +405,6 @@ export const useProjects = defineStore('projects', () => {
     return updated;
   }
 
-  // «Пов'язані проєкти» (docs/specs/2026-12-02-cross-repo-cards.md, decision 1). The rpc writes
-  // BOTH ends — this row and every project added to or dropped from its list — so the patched
-  // rows cannot be merged in one by one: the whole list is read again. load() degrades rather
-  // than throws, so a failed re-read is reported as one: the links most likely landed, and the
-  // caller must not show the stale list as the saved one.
-  async function setLinks(id: string, ids: readonly string[]): Promise<void> {
-    await cloudSetProjectLinks(auth.client, id, ids);
-    await load();
-    if (offlineError.value) throw new Error(offlineError.value);
-  }
-
   async function loadMembers(workspaceId: string): Promise<WorkspaceMember[]> {
     let list: WorkspaceMember[];
     try {
@@ -569,7 +557,6 @@ export const useProjects = defineStore('projects', () => {
     moveProject,
     publish,
     patch,
-    setLinks,
     remove,
     loadMembers,
     inviteMember,

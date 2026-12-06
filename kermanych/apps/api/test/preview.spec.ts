@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Platform, PreviewState, Session } from "@kermanych/core";
 import { PreviewService } from "../src/preview/preview.service";
+import { previewProject } from "../src/preview/preview-project";
 import type { RegistryService } from "../src/registry/registry.service";
 import { setBrowserHost, type BrowserHost } from "../src/browser/browser-host";
 import { ANDROID_BASE, IOS_BASE, fakeDevice, type FakeDeviceOptions } from "./fake-device";
@@ -125,6 +126,32 @@ test("a missing or invalid file, a fork, a back-end project and a finished sessi
   expect(() => make({ config: ok, kind: "discussion" }).svc.start("s1")).toThrow(/only agent sessions/);
   expect(() => make({ config: ok, platform: "backend" }).svc.start("s1")).toThrow(/backend project has no live preview/);
   expect(() => make({ config: ok, finished: true }).svc.start("s1")).toThrow(/finished/);
+});
+
+// docs/specs/2026-12-05-multi-repo-tasks.md, decision 7: one preview per session, from one repository.
+test("a multi-repo session previews the first repository that has a preview, or the one the operator picked", () => {
+  const [api, web, admin] = ["api-", "web-", "admin-"].map((p) => mkdtempSync(join(base, p))) as [string, string, string];
+  mkdirSync(join(admin, ".kermanych"));
+  writeFileSync(join(admin, ".kermanych", "preview.json"), JSON.stringify({ services: [{ name: "web", command: "true", open: true }] }));
+  const session = { id: "s1", projectId: "p1", kind: "agent", worktree: true, worktreePath: api, extraRepos: [{ projectId: "p2", worktreePath: web }, { projectId: "p3", worktreePath: admin }] } as Session;
+  const stub = {
+    listSessions: () => [session],
+    listProjects: () => [{ id: "p1", platform: "backend" }, { id: "p2", platform: "web" }, { id: "p3", platform: "web" }],
+    getTestingCopy: () => undefined,
+  } as unknown as RegistryService;
+  const svc = new PreviewService(stub, fakeDevice().device);
+  made.push(svc);
+
+  // The session's own project is a back end: the preview is the first web repository's.
+  expect(previewProject(stub, session)?.id).toBe("p2");
+  expect(svc.dirOf("s1")).toBe(web);
+  expect(svc.info("s1").config).toEqual({ kind: "missing" });
+  // Its tester, a child row with no repositories of its own, follows it.
+  expect(previewProject(stub, { id: "t1", projectId: "p1", kind: "review", parentSessionId: "s1" } as Session)?.id).toBe("p2");
+
+  session.extraRepos![1]!.preview = true;
+  expect(svc.dirOf("s1")).toBe(admin);
+  expect(svc.info("s1").config).toMatchObject({ kind: "ok" });
 });
 
 test("every step gets PREVIEW_DIR and every service's port; a service gets its own PORT and its env expanded; services start in order", async () => {

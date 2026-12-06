@@ -50,6 +50,7 @@ import { browserHost } from "../browser/browser-host";
 import { DEVICE_API, type DeviceApi } from "../device/device.contract";
 import { minutes, spawnShellStep, stopShellStep, stripAnsi, type ShellStep } from "../runtime/shell-step";
 import { previewDotenv } from "./preview-dotenv";
+import { previewProject } from "./preview-project";
 
 // The waits of decision 3 and the stop of decision 7. Mutable so specs can shorten them; the
 // api never changes them.
@@ -362,19 +363,20 @@ export class PreviewService implements OnModuleInit, OnModuleDestroy {
   // Decisions 2 and 8: only an agent session, of a project with a browser or a device
   // (mobile decision 8), with a directory — or a «Тестування» testing copy, which runs its
   // branch's app from its own worktree (docs/specs/2026-12-02-testing-scenarios.md, decision 7).
+  // A multi-repo session runs it from one repository's worktree (previewProject).
   private resolve(id: string): { projectId: string; dir: string; platform: Platform | undefined } {
     const s = this.registry.listSessions().find((x) => x.id === id);
     const copy = s ? undefined : this.registry.getTestingCopy(id);
     if (!s && !copy) throw new Error("session not found");
     if (s && s.kind !== "agent") throw new Error(`only agent sessions have a live preview (this is a ${s.kind})`);
-    const projectId = s?.projectId ?? copy!.projectId;
-    const project = this.registry.listProjects().find((p) => p.id === projectId);
+    const project = s ? previewProject(this.registry, s) : this.registry.listProjects().find((p) => p.id === copy!.projectId);
     if (!project) throw new Error("project not found");
     if (!platformHasPreview(project.platform)) throw new Error(`a ${project.platform} project has no live preview`);
     if (s?.worktree && !s.worktreePath) throw new Error("this session is finished: it has no worktree to preview");
-    const dir = copy ? copy.worktreePath : s!.worktreePath || project.localRepoPath;
+    const worktree = copy ? copy.worktreePath : project.id === s!.projectId ? s!.worktreePath : s!.extraRepos?.find((r) => r.projectId === project.id)?.worktreePath;
+    const dir = worktree || project.localRepoPath;
     if (!dir) throw new Error("project not bound");
-    return { projectId, dir, platform: project.platform ?? undefined };
+    return { projectId: project.id, dir, platform: project.platform ?? undefined };
   }
 
   private publish(id: string, state: PreviewState | null): void {

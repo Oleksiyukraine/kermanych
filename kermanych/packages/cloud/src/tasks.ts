@@ -3,7 +3,7 @@
 // call runs under the caller's JWT, so the RLS policies and tasks_guard() — not this code —
 // are the authorization surface; refusals surface as thrown postgrest messages.
 import type { RealtimeChannel, SupabaseClient } from "@supabase/supabase-js";
-import type { Task, TaskInsert, TaskPatch, TaskStatus } from "./types";
+import type { Task, TaskInsert, TaskPatch, TaskSource, TaskStatus } from "./types";
 import { WORKTREE_SETUP_CARD_KIND, isFindingKind, readDocsReport, readSessionReport, type QaChecklist } from "@kermanych/core";
 
 // The board's list shape: every column except the two report blobs. `qa_checklist` and
@@ -13,7 +13,7 @@ import { WORKTREE_SETUP_CARD_KIND, isFindingKind, readDocsReport, readSessionRep
 // on every card read it. Literal strings, so supabase-js can type the selects; Realtime's
 // `select` takes the same list as an array.
 const TASK_LIST_COLUMNS =
-  "id, project_id, title, description, status, assignee_id, created_by, model, effort, prefix, kind, branch, branch_slug, synergy_branch, estimate_minutes, linked_project_ids, worktree, hidden, deep_analysis, marketer, auto_run, finding_kind, image_paths, jira_key, linear_key, plane_key, session_report, created_at, updated_at";
+  "id, project_id, title, description, status, assignee_id, created_by, model, effort, prefix, kind, branch, branch_slug, synergy_branch, estimate_minutes, linked_project_ids, source, worktree, hidden, deep_analysis, marketer, auto_run, finding_kind, image_paths, jira_key, linear_key, plane_key, session_report, created_at, updated_at";
 const TASK_COLUMNS = `${TASK_LIST_COLUMNS}, qa_checklist, docs_report` as const;
 const TASK_LIST_COLUMN_NAMES = TASK_LIST_COLUMNS.split(", ");
 
@@ -42,6 +42,8 @@ type TaskRow = {
   estimate_minutes: number | null;
   // `not null default '{}'` (20261202100000); optional for a hand-built row from before it.
   linked_project_ids?: string[] | null;
+  // jsonb, nullable (20261205090000); absent on a hand-built row from before it.
+  source?: unknown;
   image_paths: string[] | null;
   jira_key: string | null;
   linear_key: string | null;
@@ -52,6 +54,15 @@ type TaskRow = {
   created_at: string;
   updated_at: string;
 };
+
+// `tasks.source` as the dialog wrote it. Anything else — a row from before the column, a value
+// of another shape — reads as «not filed from a document», never as a half-known origin.
+function readTaskSource(value: unknown): TaskSource | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const { projectId, branch, doc, taskId, sha } = value as Record<string, unknown>;
+  if (typeof projectId !== "string" || typeof branch !== "string" || typeof doc !== "string" || !projectId || !branch || !doc) return undefined;
+  return { projectId, branch, doc, ...(typeof taskId === "string" && taskId ? { taskId } : {}), ...(typeof sha === "string" && sha ? { sha } : {}) };
+}
 
 export function toTask(row: TaskRow): Task {
   const t: Task = {
@@ -85,6 +96,8 @@ export function toTask(row: TaskRow): Task {
   // `!= null` for the same reason as branch_slug.
   if (row.estimate_minutes != null) t.estimateMinutes = row.estimate_minutes;
   if (Array.isArray(row.linked_project_ids) && row.linked_project_ids.length) t.linkedProjectIds = row.linked_project_ids;
+  const source = readTaskSource(row.source);
+  if (source) t.source = source;
   // The column's check constraint names the same four kinds; anything else reads as «not from a
   // finding» rather than a value the UI cannot word.
   if (isFindingKind(row.finding_kind)) t.findingKind = row.finding_kind;
@@ -119,6 +132,7 @@ export function toTask(row: TaskRow): Task {
 // `assigneeId: null` is the "unassign" signal and must survive as a real null.
 export function toTaskRow(patch: TaskPatch): Record<string, unknown> {
   const row: Record<string, unknown> = {};
+  if (patch.projectId !== undefined) row.project_id = patch.projectId;
   if (patch.title !== undefined) row.title = patch.title.trim();
   if (patch.description !== undefined) row.description = patch.description.trim() || null;
   if (patch.assigneeId !== undefined) row.assignee_id = patch.assigneeId;
@@ -136,7 +150,7 @@ export function toTaskRow(patch: TaskPatch): Record<string, unknown> {
   if (patch.branchSlug !== undefined) row.branch_slug = patch.branchSlug.trim() || null;
   // A number, so no trim step: `null` is the explicit «не оцінено».
   if (patch.estimateMinutes !== undefined) row.estimate_minutes = patch.estimateMinutes;
-  // Sent verbatim like image_paths: `[]` is «no linked repositories», never a clear-to-null.
+  // Sent verbatim like image_paths: `[]` is «no other repositories», never a clear-to-null.
   if (patch.linkedProjectIds !== undefined) row.linked_project_ids = patch.linkedProjectIds;
   if (patch.jiraKey !== undefined) row.jira_key = patch.jiraKey.trim() || null;
   if (patch.linearKey !== undefined) row.linear_key = patch.linearKey.trim() || null;
@@ -305,6 +319,8 @@ export async function createTask(
     ...(input.findingKind ? { finding_kind: input.findingKind } : {}),
     // Insert-only too: «Задача →» names the prototype's branch once (no patch carries it).
     ...(input.synergyBranch ? { synergy_branch: input.synergyBranch } : {}),
+    // Insert-only as well: where the card came from is frozen by tasks_guard().
+    ...(input.source ? { source: input.source } : {}),
   };
   const { data, error } = await client.from("tasks").insert(row).select(TASK_COLUMNS).single();
   if (error) throw new Error(error.message);

@@ -51,6 +51,9 @@
       </div>
       <!-- The branch under the name, unless it would only repeat it. -->
       <div v-if="title && branch && branch !== title" class="k-session-card__branch mono">{{ branch }}</div>
+      <!-- A task of several repositories names them (docs/specs/2026-12-05-multi-repo-tasks.md,
+           decision 4): it is listed under each, and none of them is its only place. -->
+      <div v-if="repos" v-tip="t('kit.sessionCard.repos')" class="k-session-card__branch mono">{{ repos }}</div>
       <!-- One row, one line, whatever the agent is doing: the status leads (the eye reads it
            first), how the agent works follows, and what it cost waits behind the coins. -->
       <div class="k-session-card__row">
@@ -171,6 +174,8 @@ const props = withDefaults(
     time: string;
     status: SessionStatus;
     statusLine?: string;
+    // «FE · BE»: the repositories of a multi-repo card or session; absent for a single one.
+    repos?: string | undefined;
     // The session's lifetime accounting. Absent until the agent has taken a turn we
     // counted, and absent it stays: the tooltip drops it rather than claim `0 ток · $0.00`.
     usage?: Usage | undefined;

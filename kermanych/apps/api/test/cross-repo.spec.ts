@@ -1,13 +1,14 @@
 // apps/api/test/cross-repo.spec.ts
-// A cross-repo session (docs/specs/2026-12-02-cross-repo-cards.md) over two real git repositories:
-// «Зміни» per repository, conflicts in a linked one, finish / reopen / delete of every worktree,
-// and the merged-PR check that waits for every PR (a fake GitHub, `fetch` stubbed).
+// A multi-repo session (docs/specs/2026-12-05-multi-repo-tasks.md) over two real git repositories
+// that sit in one folder: the session folder and «Файли» rooted in it, «Зміни» per repository,
+// conflicts in any of them, finish / reopen / delete of every worktree, and the merged-PR check
+// that waits for every PR (a fake GitHub, `fetch` stubbed).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { worktreeDir, type Session } from "@kermanych/core";
+import { multiRepoFolder, type Session } from "@kermanych/core";
 import { RegistryService } from "../src/registry/registry.service";
 import { WorktreeService } from "../src/worktree/worktree.service";
 import { SupervisorService } from "../src/supervisor/supervisor.service";
@@ -31,9 +32,9 @@ let sup: SupervisorService;
 let fe: string;
 let be: string;
 
-function repo(name: string, origin: string): string {
-  const dir = mkdtempSync(join(tmpdir(), `kmq-cross-${name}-`));
-  trash.push(dir);
+function repo(root: string, name: string, origin: string): string {
+  const dir = join(root, name);
+  mkdirSync(dir);
   execFileSync("git", ["-c", "init.defaultBranch=dev", "init", "-q"], { cwd: dir });
   git(dir, "config", "user.email", "t@t");
   git(dir, "config", "user.name", "t");
@@ -46,9 +47,11 @@ function repo(name: string, origin: string): string {
 }
 
 beforeEach(() => {
-  trash = [];
-  fe = repo("fe", "git@github.com:o/fe.git");
-  be = repo("be", "https://github.com/o/be.git");
+  // The product folder: not a repository, it only holds the two.
+  const root = mkdtempSync(join(tmpdir(), "kmq-multi-"));
+  trash = [root];
+  fe = repo(root, "fe", "git@github.com:o/fe.git");
+  be = repo(root, "be", "https://github.com/o/be.git");
   reg = new RegistryService(":memory:");
   reg.upsertProject({ id: FE, name: "FE", localRepoPath: fe, platform: "web" });
   reg.upsertProject({ id: BE, name: "BE", localRepoPath: be, platform: "backend" });
@@ -59,10 +62,11 @@ afterEach(() => {
   for (const d of trash) rmSync(d, { recursive: true, force: true });
 });
 
-// A session with a worktree on BRANCH in each repository, as launch leaves it.
-async function seed(patch: Partial<Session> = {}): Promise<{ id: string; feWt: string; beWt: string }> {
-  const feWt = worktreeDir(fe, BRANCH);
-  const beWt = worktreeDir(be, BRANCH);
+// A session with a worktree on BRANCH of each repository in its session folder, as launch leaves it.
+async function seed(patch: Partial<Session> = {}): Promise<{ id: string; folder: string; feWt: string; beWt: string }> {
+  const folder = multiRepoFolder([fe, be], BRANCH, "");
+  const feWt = join(folder, "fe");
+  const beWt = join(folder, "be");
   await wt.addWorktree(fe, feWt, BRANCH, "dev");
   await wt.addWorktree(be, beWt, BRANCH, "dev");
   const s = reg.createSession({
@@ -70,11 +74,28 @@ async function seed(patch: Partial<Session> = {}): Promise<{ id: string; feWt: s
     extraRepos: [{ projectId: BE, worktreePath: beWt, baseBranch: "dev" }],
   });
   if (Object.keys(patch).length) reg.updateSession(s.id, patch);
-  return { id: s.id, feWt, beWt };
+  return { id: s.id, folder, feWt, beWt };
 }
 
+describe("the session folder", () => {
+  it("sits beside the repositories, and «Файли» lists them as its top-level folders", async () => {
+    const { id, folder, beWt } = await seed();
+    expect(folder).toBe(join(dirname(fe), ".worktrees", "feature", "cross"));
+    write(beWt, "src/api.ts", "export const api = 1;\n");
+
+    expect((await sup.sessionTree(id, "")).map((e) => e.name)).toEqual(["be", "fe"]);
+    expect((await sup.sessionFile(id, "be/src/api.ts")).content).toBe("export const api = 1;\n");
+    // The same file by its repository, as «Зміни» and «Документація» name it.
+    expect((await sup.sessionFile(id, "src/api.ts", BE)).content).toBe("export const api = 1;\n");
+    expect((await sup.sessionFile(id, "README.md", FE)).content).toBe("fe\n");
+    // A «Файли» path opens the diff of the repository its first segment names.
+    expect(await sup.fileDiff(id, "be/src/api.ts")).toEqual(await sup.fileDiff(id, "src/api.ts", BE));
+    await expect(sup.fileDiff(id, "src/api.ts")).rejects.toThrow("names no repository");
+  });
+});
+
 describe("«Зміни» per repository", () => {
-  it("lists the linked repository's changes beside the own and opens its diff by repository", async () => {
+  it("lists every repository's changes and opens a diff by repository", async () => {
     const { id, beWt } = await seed();
     write(beWt, "src/api.ts", "export const api = 1;\n");
 
@@ -88,7 +109,7 @@ describe("«Зміни» per repository", () => {
     await expect(sup.fileDiff(id, "src/api.ts", "33333333-cccc-4ccc-8ccc-333333333333")).rejects.toThrow("no worktree in that repository");
   });
 
-  it("a conflict in the linked repository blocks finishing", async () => {
+  it("a conflict in any repository blocks finishing", async () => {
     const { id, beWt } = await seed();
     write(be, "README.md", "base side\n");
     git(be, "commit", "-qam", "base side");
@@ -107,25 +128,105 @@ describe("«Зміни» per repository", () => {
 });
 
 describe("the session's life across repositories", () => {
-  it("finish commits loose work and retires every worktree; reopen brings each back on the branch; delete removes them", async () => {
-    const { id, feWt, beWt } = await seed();
+  it("finish commits loose work and retires every worktree and the session folder; reopen brings each back on the branch; delete removes them", async () => {
+    const { id, folder, feWt, beWt } = await seed();
     write(beWt, "src/api.ts", "export const api = 1;\n");
 
     await sup.finishSession(id);
     expect(existsSync(feWt)).toBe(false);
     expect(existsSync(beWt)).toBe(false);
+    expect(existsSync(folder)).toBe(false);
     expect(git(be, "show", `${BRANCH}:src/api.ts`)).toBe("export const api = 1;");
     expect(reg.listSessions()[0]!.extraRepos).toEqual([{ projectId: BE, worktreePath: "", baseBranch: "dev" }]);
 
     await sup.reopenSession(id);
     const back = reg.listSessions()[0]!;
+    expect(back.worktreePath).toBe(feWt);
     expect(back.extraRepos![0]!.worktreePath).toBe(beWt);
     expect(git(beWt, "rev-parse", "--abbrev-ref", "HEAD")).toBe(BRANCH);
     expect(existsSync(join(beWt, "src/api.ts"))).toBe(true);
 
     await sup.deleteSession(id);
+    expect(existsSync(feWt)).toBe(false);
     expect(existsSync(beWt)).toBe(false);
+    expect(existsSync(folder)).toBe(false);
     expect(git(be, "branch", "--list", BRANCH)).toBe("");
+  });
+});
+
+// Decision 13: «Задача →» hands a document over mid-task and after «Завершити».
+describe("a document for «Задача →»", () => {
+  const DOC = "docs/handoffs/orders.md";
+
+  it("is read from the worktree with the commit it is at, without one while it is edited, and from the branch once the session is finished", async () => {
+    const { id, beWt } = await seed();
+    write(beWt, DOC, "# Orders\n");
+    // Never committed: the text goes, no commit names it.
+    expect(await sup.sessionDoc(id, DOC, BE)).toEqual({ path: DOC, content: "# Orders\n", binary: false, truncated: false, projectId: BE });
+
+    git(beWt, "add", "-A");
+    git(beWt, "commit", "-q", "-m", "handoff");
+    const sha = git(beWt, "rev-parse", "--short", "HEAD");
+    expect(await sup.sessionDoc(id, DOC, BE)).toMatchObject({ content: "# Orders\n", projectId: BE, sha });
+    write(beWt, DOC, "# Orders v2\n");
+    expect(await sup.sessionDoc(id, DOC, BE)).not.toHaveProperty("sha");
+
+    // «Завершити» commits the edit and retires the worktrees: the card lists the document by its
+    // repository's folder, and the branch still has it.
+    await sup.finishSession(id);
+    const finished = await sup.sessionDoc(id, `be/${DOC}`);
+    expect(finished).toMatchObject({ path: DOC, content: "# Orders v2\n", projectId: BE });
+    expect(finished.sha).toBe(git(be, "rev-parse", "--short", BRANCH));
+    expect(await sup.sessionDoc(id, DOC, BE)).toEqual(finished);
+    await expect(sup.sessionDoc(id, "be/docs/handoffs/none.md")).rejects.toThrow(`the branch ${BRANCH} has no docs/handoffs/none.md`);
+    await expect(sup.sessionDoc(id, DOC)).rejects.toThrow("names no repository");
+  });
+});
+
+// Decision 7: each repository answers to its own project's documentation policy.
+describe("the documentation gate per repository", () => {
+  const SPEC = "docs/specs/2026-01-01-task.md";
+  const NO_IMPACT = "# Task\n\n## Documentation impact\n\nNone: nothing about the service changes.\n";
+
+  it("fails for the repository whose project requires documents, names it, and is not satisfied by another repository's document", async () => {
+    reg.patchProject(BE, { docsRequired: true });
+    const { id, feWt, beWt } = await seed();
+    write(feWt, "src/page.ts", "export const page = 1;\n");
+    write(beWt, "src/api.ts", "export const api = 1;\n");
+    const failing = { enabled: true, failures: ["task-spec", "docs-impact"], repos: [{ projectId: BE, name: "BE", folder: "be", failures: ["task-spec", "docs-impact"] }] };
+
+    expect((await sup.finishInfo(id)).docsGate).toEqual(failing);
+    await expect(sup.finishSession(id)).rejects.toThrow(/^documentation required: BE: task-spec, docs-impact/);
+    // The front end's task document is the front end's: the back end still has none.
+    write(feWt, SPEC, NO_IMPACT);
+    expect(await sup.docsGate(id)).toEqual(failing);
+
+    write(beWt, SPEC, NO_IMPACT);
+    expect(await sup.docsGate(id)).toEqual({ enabled: true, failures: [] });
+  });
+
+  it("is off when no repository's project requires documents, and asks nothing of a repository the task did not change", async () => {
+    const { id, feWt } = await seed();
+    write(feWt, "src/page.ts", "export const page = 1;\n");
+    expect(await sup.docsGate(id)).toEqual({ enabled: false, failures: [] });
+
+    reg.patchProject(BE, { docsRequired: true });
+    expect(await sup.docsGate(id)).toEqual({ enabled: true, failures: [] });
+  });
+});
+
+describe("the preview's repository", () => {
+  it("marks the picked repository, clears the mark for the first one, and refuses a back end or a stranger", async () => {
+    const { id } = await seed();
+    await expect(sup.setPreviewRepo(id, BE)).rejects.toThrow("backend project has no live preview");
+    await expect(sup.setPreviewRepo(id, "33333333-cccc-4ccc-8ccc-333333333333")).rejects.toThrow("no worktree in that repository");
+
+    reg.patchProject(BE, { platform: "web" });
+    await sup.setPreviewRepo(id, BE);
+    expect(reg.listSessions()[0]!.extraRepos![0]!.preview).toBe(true);
+    // The first repository with a preview is the default: picking it leaves no mark.
+    await sup.setPreviewRepo(id, FE);
+    expect(reg.listSessions()[0]!.extraRepos![0]).not.toHaveProperty("preview");
   });
 });
 

@@ -41,6 +41,9 @@ export type NoticeCode =
   // supervisor.service.ts — the same two for a linked repository of a cross-repo session (docs/specs/2026-12-02-cross-repo-cards.md):
   | "base_fetch_failed_repo" // launch — the linked repository's origin/<base> could not be refreshed (params: { repo, base, ref })
   | "pr_behind_base_repo" // after a PR/commit turn — the linked repository's PR head lacks commits of origin/<base> (params: { repo, base, count })
+  // supervisor.service.ts launch — the rest of the workspace, for reading (docs/specs/2026-12-05-multi-repo-tasks.md, decision 12):
+  | "read_repos" // the read-only copies the agent was given, each with its branch and commit (params: { repos })
+  | "read_repos_stale" // origin could not be asked for some of them: those copies may be behind (params: { repos })
   // runtime/*-runtime.ts — a runtime child that DIED MID-SESSION, long after its launch was
   // called a success. The launch-time twins of these live in `ApiErrorCode` below: the same
   // machine fault is a thrown error when it stops a session from starting, and a transcript
@@ -166,9 +169,16 @@ export type ApiErrorCode =
   | "inplace_tree_dirty" // the project checkout has uncommitted changes (params: { count, files } — files: the first few paths, comma-joined, `…` when cut)
   | "inplace_already_active" // another in-place agent already owns the project checkout (params: none)
   | "inplace_detached_head" // the project checkout is on no branch (params: none)
-  // supervisor.service.ts launchTask — a cross-repo card refused (docs/specs/2026-12-02-cross-repo-cards.md, decision 3):
-  | "linked_project_not_bound" // a linked project the card names is not bound on this machine (params: { project })
-  | "linked_project_not_linked" // the card names a project not linked to its own any more (params: { project })
+  // supervisor.service.ts launchTask — a multi-repo card refused (docs/specs/2026-12-05-multi-repo-tasks.md, decisions 2 and 5):
+  | "repo_not_bound" // a repository the card names is not bound on this machine (params: { project })
+  | "repo_other_workspace" // the card names a project of another workspace, or one the cloud no longer has (params: { project })
+  | "session_folder_taken" // the session folder for the branch already holds something (params: { path })
+  // supervisor.service.ts addSessionRepo — «Додати репозиторій» refused (decision 8):
+  | "repo_add_native" // a native session works in one repository (params: none)
+  | "repo_add_no_worktree" // the session works in the project's checkout or is finished (params: none)
+  | "repo_add_busy" // a turn, a worktree setup or a tester run is in flight (params: none)
+  | "repo_already_added" // the session already works in that repository (params: { project })
+  | "repo_branch_taken" // the repository already has the session's branch (params: { project, branch })
   // voice/voice.service.ts — a voice conversation that could not start, or a key check:
   | "voice_key_missing" // no OpenAI key stored and no OPENAI_API_KEY (params: none)
   | "voice_key_invalid" // OpenAI refused the key, 401 (params: none)
@@ -224,6 +234,8 @@ export const NOTICE_CODES = [
   "conflict_fix_push_failed",
   "base_fetch_failed_repo",
   "pr_behind_base_repo",
+  "read_repos",
+  "read_repos_stale",
   "omp_not_authenticated",
   "omp_binary_missing",
   "project_dir_missing",
@@ -320,8 +332,14 @@ export const API_ERROR_CODES = [
   "inplace_tree_dirty",
   "inplace_already_active",
   "inplace_detached_head",
-  "linked_project_not_bound",
-  "linked_project_not_linked",
+  "repo_not_bound",
+  "repo_other_workspace",
+  "session_folder_taken",
+  "repo_add_native",
+  "repo_add_no_worktree",
+  "repo_add_busy",
+  "repo_already_added",
+  "repo_branch_taken",
   "voice_key_missing",
   "voice_key_invalid",
   "voice_no_access",

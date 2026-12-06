@@ -1946,12 +1946,12 @@ the agent starts, and clean it up before it is removed (spec:
   The launch answers at once; the session stays «в черзі» while setup runs. Setup takes no
   agent slot: the session keeps its place in the slot queue and starts once both the setup has
   ended and a slot is free.
-- **Cross-repo sessions** prepare every worktree in one run, one after another: the main
-  repository's `setup`, then each linked repository's, each from its own worktree's file, in that
+- **Multi-repo sessions** prepare every worktree in one run, one after another, in the order of
+  the card's repositories: each repository's `setup` from its own worktree's file, in that
   worktree, with its own checkout as `KERMANYCH_ROOT_PATH` and its own `.env` and
   `timeoutMinutes`. A repository without `setup` is skipped. The run stops at the first failure;
   the log heads each part `── <project> ──`, and the stage's tooltip, the notice and the agent's
-  paragraph name the repository that failed. «Налаштувати» is about the main repository.
+  paragraph name the repository that failed. «Налаштувати» is about the card's first repository.
 - **What you see.** The status line gets a «Підготовка» stage between «Задача» and «Агент»
   (only for sessions that ran a setup): spinner with the time, ✓ with the duration, or ✗ with
   `код N` / `тайм-аут`. A click opens its panel: the command, the duration, the exit code and the
@@ -2166,7 +2166,8 @@ keeps it, and it comes back when the same target opens again. Sending or saving 
 Spec: `docs/specs/2026-11-14-persist-input-drafts.md`.
 
 - **What keeps a draft:** each agent's or research's composer (per session), «Нова задача» on
-  «Агенти» and on «Дошка» (one draft per project, shared by both forms), the form of a card
+  «Агенти» and on «Дошка» (one draft per project, shared by both forms; per workspace when the
+  launcher opens under a workspace scope with no repository picked), the form of a card
   being edited (per card), the ЦУК and Менеджмент assistants (Менеджмент per workspace), the
   Jira / Linear / Plane issue editors, comments and work-log notes (per issue), the «Задача з
   документа», «Синергія» handoff and finding forms, and «Надіслати відгук».
@@ -2401,49 +2402,120 @@ phases, interactive prompts and the provider-plan spend under the account name (
 THAT a task waits for input, and only the person running it can answer, on their own
 machine.
 
-### Cross-repo cards («Пов'язані репозиторії»)
+### Tasks in several repositories («Репозиторії»)
 
 A feature that touches both a front end and a back end is one card, one session and one branch,
-even when the two live in separate repositories (separate projects).
+even when the two live in separate repositories (separate projects of one workspace).
 
-- **Link the projects.** Settings → project → «Git Налаштування» → «Пов'язані проєкти» lists
-  the other projects of the same workspace; tick the ones this project works with and save. The
-  link is stored in the cloud (`projects.linked_project_ids`) and is symmetric: linking FE to BE
-  also links BE to FE, for every member of the workspace.
-- **Pick them on the card.** The launcher shows «Пов'язані репозиторії» for a project that has
-  links; ticked ones are stored on the card (`tasks.linked_project_ids`), so a teammate's ▶ and
-  «Посіпака» launch the same set. A linked project not bound on this machine cannot be ticked.
-  A cross-repo card always runs in a worktree and only in «Керманич» (native harnesses are
-  refused). The launch refuses a project that is no longer linked or not bound here before it
-  touches git.
-- **Run.** The launch makes a worktree on the same branch in each linked repository, forked
-  from that repository's own base (its project's default branch, else the branch its checkout is
-  on), copies that project's `carryFiles` into it, and starts omp with `--add-dir <worktree>` for
-  each. The opening prompt and the agent's system prompt name every repository: its path, whether
-  it is the working directory or a linked one, its role from the project's platform (web front
-  end, back end, mobile app) and the base its PR targets. Discussions, reviews and tester runs of
-  the session get the same directories.
+- **Pick the repositories on the card.** The launcher and the board's card editor have a
+  «Репозиторії» field: the projects of the workspace, any number of them. One is an ordinary
+  task; several make one agent work in all of them, and none of them is the main one. The
+  projects need no set-up to be picked together: being in one workspace is enough. Under a
+  project scope «Нова задача» opens with that project picked, under a workspace scope with
+  nothing picked. The set is stored on the card (`tasks.project_id`, the first pick, which the
+  row is filed under, and `tasks.linked_project_ids`), so a teammate's ▶ and «Посіпака» launch
+  the same set, and it can be changed while the card is in the backlog. A project not bound on
+  this machine can be picked, so the card can be filed for a teammate to run; «Запустити» is
+  refused until every picked repository is bound here. A multi-repo card always runs in
+  worktrees, forks each repository from its own default branch, and only in «Керманич» (native
+  harnesses are refused). The launch refuses a project of another workspace or one not bound
+  here before it touches git.
+- **Where it shows.** The card and its session are listed under each of their repositories: the
+  board's project filter, «Задачі», the «Агенти» list and the marks beside a project in the
+  sidebar. The card names its repositories («FE · BE»).
+- **The session folder.** The launch makes a worktree on the same branch in every repository
+  and puts them side by side in one folder, the session folder, each under its repository's own
+  folder name. Repositories that sit in one parent folder get `<parent>/.worktrees/<branch>/`
+  (`shop/shop-api` and `shop/shop-web` give `shop/.worktrees/<branch>/{shop-api,shop-web}`);
+  others get `~/.kermanych/multi-repo/<workspace id>/.worktrees/<branch>/`. The agent starts in
+  that folder, so a relative path, a search and `git -C <repository>` reach every repository the
+  same way, and an `AGENTS.md` kept in the parent folder still applies. Each worktree gets its
+  project's `carryFiles`, and omp gets `--add-dir <worktree>` for each, which loads that
+  repository's own `AGENTS.md`. The opening prompt and the agent's system prompt list the
+  repositories: the folder, the role from the project's platform (web front end, back end,
+  mobile app) and the base its PR targets. Discussions, reviews and tester runs of the session
+  start in the same folder with the same directories.
+- **«Додати репозиторій».** A task that turns out to need one more repository takes it without
+  being relaunched: «Сесія» → «Репозиторії» lists the session's repositories and offers the
+  workspace's other projects bound on this machine (`POST /sessions/:id/repos`). The new
+  repository gets a worktree on the session's branch off its own default branch, its
+  `carryFiles` and its worktree setup, and the agent is told the repositories as they are now.
+  A session of one repository becomes a multi-repo one: its worktree is moved into a session
+  folder with everything in it (`git worktree move`), its preview stops, and its agent starts
+  again there with the same conversation. The card takes the new set, so a relaunch uses the
+  same repositories. It works between the agent's turns and is refused, with the reason, for a
+  native session, a session without a worktree of its own, a repository that already has the
+  branch, and a project of another workspace or not bound here. If anything fails on the way,
+  the session is left as it was. There is no «remove»: a repository the task did not change
+  gets no PR, and its worktree goes with «Завершити».
+- **«Файли».** A multi-repo session's file tree is its session folder: one folder per
+  repository.
+- **Skills.** The session's skill library is the libraries of its projects merged (the first
+  repository's project wins a name two of them define, under the user's and above the
+  workspace's), laid out in a directory of its own. omp discovers skill directories only in its
+  working directory, so the launch names each repository's own skill directories (`.omp/skills`,
+  `.claude/skills` and the rest) in the config overlay: a repository's skill still wins its name.
+- **Documentation.** Each repository answers to its own project's documentation policy. The
+  system prompt carries one policy section per repository whose project has the switch on,
+  naming the repository and the folder its paths start in. The gate is evaluated per repository
+  over that repository's changes: a document in one repository does not satisfy another, and a
+  repository the task did not change needs nothing. «Завершити», «Створити ПР» and «Закоміти»
+  are refused while any repository lacks a required document; the finish sheet lists what is
+  missing under each repository's name, and «Доповнити документацію» asks for each repository's
+  own. «Документація» lists the documents of every repository under their folders
+  (`shop-api/docs/specs/…`); «Задача →» files the card from the project the document is in.
+  «Написати хендоф» is written in the back-end repository and «Написати запит на API» in a web or
+  mobile one (else in the first), and the prompt names it.
+- **Live preview and «Тестувальник».** A session has one preview at a time, run from one of its
+  repositories: the first whose project has a preview (not a back end), or the one picked in
+  the preview row's «Репозиторій» switch, which stops the running preview. The «Браузер» or
+  «Пристрій» tab, the preview and device tools, «Змінні», «Доручити агенту» and a tester run
+  (its platform, accounts and sign-in page) follow that repository's project. A screenshot path
+  starts with the repository's folder (`shop-web/docs/qa/…`).
+- **PR and commit conventions.** When the repositories' projects do not share one text, the PR
+  and commit prompts spell out each repository's own.
 - **«Зміни» and finishing.** «Зміни» and the finish sheet show one section per repository: branch,
   base, commits, uncommitted work, conflicts and files; a file's diff opens from its own worktree.
   A conflict in any repository holds the session at `conflict`, and «Вирішити автоматично» names
-  the files of all of them. «Завершити» commits loose work and removes every worktree, keeping
-  the branch in each; reopening brings them all back; deleting the session removes them and their
-  branches.
+  the files of all of them. «Завершити» commits loose work and removes every worktree and the
+  session folder, keeping the branch in each repository; reopening brings them all back; deleting
+  the session removes them and their branches.
 - **Pull requests.** «Створити ПР» asks the agent for one PR per repository that has changes,
   each base-synced and pushed with that repository's own `GIT_TOKEN`, then a
   `## Related pull requests` section in each PR linking the others. The PR URLs the agent prints
   are matched to repositories by `origin`. After the turn, every repository's pushed branch is
   checked against its base. «Петля після ПР» watches every PR of the session separately: the
-  status line lists each linked repository's PR with its CI, review and its own «Продовжити
-  петлю» / «Передати агенту»; a round for a linked PR tells the agent which worktree to work in.
+  status line lists each other repository's PR with its CI, review and its own «Продовжити
+  петлю» / «Передати агенту»; a round for one of them tells the agent which repository to work
+  in.
 - **Done only when all are merged.** The merged-PR check asks GitHub about every repository
   that needs a PR (one whose URL was captured, or whose branch carries work past its base).
   «Сесія» lists each PR with its state, so a partly merged card shows which are still open;
   «PR змерджено» / «Закрити задачу» appears only once all of them are merged, and only then does
   the card move to «Завершені».
 
-The documentation gate, «Файли» and the live preview work with the card's own repository.
-(Spec: `docs/specs/2026-12-02-cross-repo-cards.md`.)
+**The rest of the workspace, for reading.** A task of one repository often needs to know how
+the other side works. Every agent Kermanych's own harness runs — and its reviews and tester
+runs — gets a read-only copy of each other project of its workspace that is bound on this
+machine and is not a repository of the task: one detached worktree per repository,
+`<repo>/.worktrees/kermanych-read`, shared by all sessions, at the commit a session launched
+now would fork from (the default branch, refreshed from origin). It is refreshed when a session
+starts or wakes, at most once in two minutes per repository, and whatever a reader left in it
+is thrown away; it gets no `.env` and no worktree setup, and where the repository's
+`.gitignore` does not name `.worktrees`, a local rule in `.git/info/exclude` keeps the copy out
+of your `git status` there. The agent is given the copy's
+directory (`--add-dir`) and told, in its system prompt, each copy's path, role, branch and
+commit; to read there and not in your own checkout of that repository; never to edit, commit
+or switch branches there; how to look at a branch that is not merged yet (`git -C <copy> fetch
+origin <branch>`, then `git show origin/<branch>:<file>`); and to tell you when the task needs
+a change there, so that you add the repository with «Додати репозиторій». The log says once
+which copies the agent has and at which commit, and warns when origin could not be asked. A
+copy that cannot be made is left out and the session starts without it. The copy is removed
+with its project. Native sessions, «Синергія» prototypes and discussion branches get none; a
+research session keeps reading the workspace's checkouts as before.
+
+(Spec: `docs/specs/2026-12-05-multi-repo-tasks.md`, which replaces
+`docs/specs/2026-12-02-cross-repo-cards.md` and keeps its PR, loop and finish decisions.)
 
 ### Agent findings («Знахідки»)
 
@@ -3058,19 +3130,41 @@ that document, with its skill inlined. The prompt goes out whatever the project'
 kind is, because the operator asked by name. The agent writes and commits the document,
 changes no code in that turn, and the task goes on. Every changed `docs/api-requests/` or
 `docs/handoffs/` document in that tab has «Задача →». It opens a dialog that creates a card in
-another project of the same workspace: by default the first one, and you pick the backend for
-a request or the frontend for a handoff. The card's title is the document's first heading. Its
-description is the document text, read from the worktree so an uncommitted document works too,
-headed by the project, branch and path it came from, then a paragraph for the agent on the
-other side: for a request, that the requirements bind and the contract and its assumptions are
-a proposal to check against the backend's architecture; for a handoff, that the contract is
-built and the client suggestions are not binding. The paragraph is in the description field,
-so you can edit it before creating the card. «Глибокий аналіз» in the same dialog is ticked
-for a request (the backend agent interviews you and writes the decisions before code) and clear
-for a handoff. The assignee is optional, as on the board, and model and effort are the target
-project's defaults. That side's agent starts from the card while this session keeps working.
-«Копіювати текст» copies the same text for pasting into a session that is already running.
-A design README's card gets neither the paragraph nor the checkbox.
+another project of the same workspace. The projects of the opposite role come first, so the
+default is usually right: a handoff describes what a back end built and goes to a web or mobile
+project, an API request is what a client needs and goes to a back end (the role is the
+project's platform); any other project of the workspace can be picked. The card's title is the
+document's first heading. Its description is the document text, read from the worktree so an
+uncommitted document works too. Its first line says where the document is — the project, the
+branch, the path, the commit it is at and the pull request, when there are any — and whether
+work on that branch is still going. Then comes a paragraph for the agent on the other side:
+for a request, that the requirements bind and the contract and its assumptions are a proposal
+to check against the backend's architecture; for a handoff, that the contract is built and the
+client suggestions are not binding. The paragraph is in the description field, so you can edit
+it before creating the card. «Глибокий аналіз» in the same dialog is ticked for a request (the
+backend agent interviews you and writes the decisions before code) and clear for a handoff.
+The assignee is optional, as on the board, and model and effort are the target project's
+defaults. «Створити задачу» files the card, and that side's agent starts from it whenever it is
+launched; «Створити й запустити» also starts it at once, in your default launch mode — offered
+when the target project is bound on this machine and the card is not assigned to somebody
+else. This session keeps working either way. «Копіювати текст» copies the same text for
+pasting into a session that is already running. A design README's card gets neither the
+paragraph nor the checkbox.
+
+«Задача →» also works after «Завершити»: the worktree is gone, so the document is read from
+the session's branch, which finishing keeps (`GET /sessions/:id/doc`), and the first line says
+the session on that branch is finished. A merged session's rows have no «Задача →».
+
+The card remembers where it came from (`tasks.source`: the project, the branch, the document,
+the commit and the card of the session that wrote it), set once when the card is filed.
+«Сесія» and the board's card editor show it as «Джерело». When such a card is launched,
+Kermanych asks origin for the source branch and ends the opening prompt with where the
+document and the code it describes are now: on `origin/<branch>`, to be read in that
+repository's read-only copy without checking it out, or — when origin no longer has the
+branch — merged or deleted, so on the default branch. The column comes with migration
+`20261205090000_task_source.sql`, which must be applied to the cloud before a client that
+knows it is shipped: the client selects the column by name. Cards filed before it keep no
+source.
 
 The instructions for each document are the default skills `task-spec`, `task-plan`,
 `frontend-handoff` and `api-request`. Like any default skill, a project, workspace or

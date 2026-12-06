@@ -51,12 +51,16 @@
 
         <!-- DOCUMENTATION POLICY — only for a project that switched it on: what the api will
              refuse PR / commit / finish over. A handoff or an API request the operator wants
-             on this branch is asked for from the «Документація» tab, not here. -->
+             on this branch is asked for from the «Документація» tab, not here. A multi-repo
+             session's is per repository: each one that lacks something, under its name. -->
         <section v-if="info?.docsGate.enabled && docsFailures.length" class="finish__alert" role="alert">
           <p class="finish__alert-title">{{ t('agents.finish.docsMissing') }}</p>
-          <ul class="finish__list">
-            <li v-for="f in docsFailures" :key="f">{{ t(DOCS_FAILURE_KEYS[f]) }}</li>
-          </ul>
+          <template v-for="r in docsRepos" :key="r.key">
+            <span v-if="r.name" class="finish__repo">{{ r.name }}</span>
+            <ul class="finish__list">
+              <li v-for="f in r.failures" :key="f">{{ t(DOCS_FAILURE_KEYS[f]) }}</li>
+            </ul>
+          </template>
           <p class="finish__hint">{{ t('agents.finish.docsBlocked') }}</p>
           <div class="finish__alert-actions">
             <KBtn
@@ -151,8 +155,10 @@ const DOCS_FAILURE_KEYS: Record<DocsGateFailure, string> = {
   handoff: 'agents.finish.docsFailure.handoff',
   'api-request': 'agents.finish.docsFailure.apiRequest',
 };
-// Documentation policy (project setting): the gate's failures, as the api reported them.
+// Documentation policy (project setting): the gate's failures, as the api reported them — one
+// unnamed group, or a multi-repo session's failing repositories.
 const docsFailures = computed<DocsGateFailure[]>(() => info.value?.docsGate.failures ?? []);
+const docsRepos = computed(() => info.value?.docsGate.repos?.map((r) => ({ key: r.projectId, name: r.name, failures: r.failures })) ?? [{ key: '', name: '', failures: docsFailures.value }]);
 // The session's repositories: its own, then a cross-repo session's linked ones
 // (docs/specs/2026-12-02-cross-repo-cards.md, decision 9). Each line of the sheet is per repository.
 const repos = computed(() => {

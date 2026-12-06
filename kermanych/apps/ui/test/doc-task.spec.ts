@@ -40,11 +40,24 @@ describe('docTaskTargets', () => {
     { id: 'other', workspaceId: 'w2' },
     { id: 'mobile', workspaceId: 'w1' },
   ];
+  // A workspace whose projects say what they are: the session's own back end, an admin with no
+  // platform set, a web front end, a mobile app and a second back end.
+  const typed = [
+    { id: 'be', workspaceId: 'w1', platform: 'backend' as const },
+    { id: 'admin', workspaceId: 'w1', platform: null },
+    { id: 'web', workspaceId: 'w1', platform: 'web' as const },
+    { id: 'app', workspaceId: 'w1', platform: 'mobile' as const },
+    { id: 'be2', workspaceId: 'w1', platform: 'backend' as const },
+  ];
 
   it('offers only the other projects of the workspace for a handoff', () =>
     expect(docTaskTargets(projects, home, 'docs/handoffs/x.md').map((p) => p.id)).toEqual(['api', 'mobile']));
   it('puts the own project first for a design, the rest of the workspace after it', () =>
     expect(docTaskTargets(projects, home, README).map((p) => p.id)).toEqual(['fe', 'api', 'mobile']));
+  it('puts the clients first for a handoff: it describes what a back end built', () =>
+    expect(docTaskTargets(typed, { id: 'be', workspaceId: 'w1' }, 'docs/handoffs/x.md').map((p) => p.id)).toEqual(['web', 'app', 'admin', 'be2']));
+  it('puts the back ends first for an API request: it is what a client needs', () =>
+    expect(docTaskTargets(typed, { id: 'web', workspaceId: 'w1' }, 'docs/api-requests/x.md').map((p) => p.id)).toEqual(['be', 'be2', 'admin', 'app']));
 });
 
 describe('docTaskScreensDir', () => {

@@ -59,7 +59,6 @@ const projectRow = {
   doc_folders: ["docs"],
   docs_required: true,
   docs_policy: { plan: "required" },
-  linked_project_ids: ["p2"],
   workspace_id: "w1",
   created_at: "2026-08-21T00:00:00.000Z",
 };
@@ -92,7 +91,6 @@ describe("listProjects", () => {
       docFolders: ["docs"],
       docsRequired: true,
       docsPolicy: { ...DEFAULT_DOCS_POLICY, plan: "required" },
-      linkedProjectIds: ["p2"],
       workspaceId: "w1",
       createdAt: "2026-08-21T00:00:00.000Z",
     });
@@ -107,7 +105,7 @@ describe("listProjects", () => {
     await listProjects(client);
     expect(queries[0]!.ops[0]).toEqual([
       "select",
-      "id, name, workspace_id, git_remote_url, conventions, platform, default_branch, default_model, default_effort, carry_files, env_keys, color, doc_folders, docs_required, docs_policy, linked_project_ids, created_at",
+      "id, name, workspace_id, git_remote_url, conventions, platform, default_branch, default_model, default_effort, carry_files, env_keys, color, doc_folders, docs_required, docs_policy, created_at",
     ]);
   });
 

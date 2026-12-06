@@ -112,10 +112,27 @@ export interface DocsGateInput {
   specBodies: readonly string[];
 }
 
+// One repository of a multi-repo session, as the documentation prompts name it: its project's
+// name and its folder inside the session folder (docs/specs/2026-12-05-multi-repo-tasks.md).
+export interface DocsRepo {
+  name: string;
+  folder: string;
+}
+
+// A repository of a multi-repo session whose gate fails, with what it lacks.
+export interface DocsGateRepo extends DocsRepo {
+  projectId: string;
+  failures: DocsGateFailure[];
+}
+
 export interface DocsGate {
   // False when the project's documentation switch is off: the gate then never fails.
   enabled: boolean;
   failures: DocsGateFailure[];
+  // A multi-repo session (decision 7): the gate is evaluated per repository, by its own
+  // project's policy, over that repository's changes. The repositories that fail; `failures` is
+  // the union of theirs, so «is anything missing» has one answer everywhere.
+  repos?: DocsGateRepo[];
 }
 
 // Documentation, not code: a doc-family file, or ANY file under a docs/ (doc/) directory —
@@ -206,21 +223,25 @@ function policyLine(key: DocsPolicyKey, rule: DocsRule, policy: DocsPolicy): str
 // Joined to the language append (appendSystemPrompt) for EVERY session of a project with the
 // switch on — chat, agent, discussion, review, resume, on both runtimes. Worded for "every
 // task that changes the repository", so a read-only session learns only where the docs live.
-// Empty when every kind is off: there is nothing to tell the agent.
-export function docsPolicyAppend(policy: DocsPolicy): string {
+// Empty when every kind is off: there is nothing to tell the agent. `repo`: one repository of a
+// multi-repo session, whose working directory is the folder above the repositories — the
+// section then names the repository and its folder, and there is one per repository whose
+// project has the switch on.
+export function docsPolicyAppend(policy: DocsPolicy, repo?: DocsRepo): string {
   const lines = DOCS_POLICY_KEYS.map((k) => policyLine(k, policy[k], policy)).filter((l): l is string => l !== undefined);
   if (!lines.length) return "";
   const blocks = DOCS_POLICY_KEYS.some((k) => policy[k] === "required");
+  const commit = repo ? "Commit the documents in this repository, on the session branch, with its code." : "Commit the documents on the session branch with the code.";
   return [
-    "## Documentation policy (this project)",
+    repo ? `## Documentation policy (repository ${repo.name})` : "## Documentation policy (this project)",
     "",
-    "This project keeps its task documentation in the repository, at these repository-relative paths:",
+    repo
+      ? `The repository **${repo.name}** keeps the documentation of the work done in it at these paths, relative to its folder \`${repo.folder}/\`:`
+      : "This project keeps its task documentation in the repository, at these repository-relative paths:",
     ...lines,
     "",
     "These locations override any skill or plugin default — in particular superpowers' `docs/superpowers/specs` and `docs/superpowers/plans`: write specs and plans to the paths above instead.",
-    blocks
-      ? "Commit the documents on the session branch with the code. Kermanych refuses to open a pull request, commit to it, or finish the session until the required documentation is in place."
-      : "Commit the documents on the session branch with the code.",
+    blocks ? `${commit} Kermanych refuses to open a pull request, commit to it, or finish the session until the required documentation is in place.` : commit,
   ].join("\n");
 }
 
@@ -261,13 +282,21 @@ const FAILURE_ASKS: Record<DocsGateFailure, string> = {
 };
 
 // The one Kermanych prompt «Доповнити документацію» sends: exactly the failing items, then
-// the delivery rule. The caller appends the resolved skill block (assignedForNames).
-export function docsCompletionPrompt(failures: readonly DocsGateFailure[]): string {
-  const asks = DOCS_GATE_FAILURES.filter((f) => failures.includes(f)).map((f) => FAILURE_ASKS[f]);
+// the delivery rule. The caller appends the resolved skill block (assignedForNames). `repos`: a
+// multi-repo session's failing repositories (DocsGate.repos) — each gets its own items.
+export function docsCompletionPrompt(failures: readonly DocsGateFailure[], repos?: readonly DocsGateRepo[]): string {
+  const asks = (list: readonly DocsGateFailure[]) => DOCS_GATE_FAILURES.filter((f) => list.includes(f)).map((f) => FAILURE_ASKS[f]);
+  if (repos?.length)
+    return [
+      "Kermanych cannot finish this session yet: its repositories require documentation that this branch is missing. Every path below is relative to the folder of the repository it is listed under.",
+      ...repos.flatMap((r) => ["", `In **${r.name}** (\`${r.folder}/\`), for the work this branch did in that repository:`, ...asks(r.failures)]),
+      "",
+      "Commit each document in its own repository; if that repository's branch already has an open pull request, push it; do not change code in this turn.",
+    ].join("\n");
   return [
     "Kermanych cannot finish this session yet: the project requires documentation that this branch is missing.",
     "",
-    ...asks,
+    ...asks(failures),
     "",
     "Commit these documents; if this branch already has an open pull request, push it; do not change code in this turn.",
   ].join("\n");

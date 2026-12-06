@@ -298,8 +298,8 @@ describe("agent slots", () => {
     settle(instances[0]);
     gate.resolve();
     await waking;
-    await vi.waitFor(() => expect(instances).toHaveLength(3));
-    expect(instances[2].prompts[0]).toContain("task c");
+    // The freed slot's launch runs beside the wake: its opening prompt lands a tick after its child exists.
+    await vi.waitFor(() => expect(instances[2]?.prompts[0]).toContain("task c"));
     expect(row(c.id).slotWait).toBeUndefined();
     expect(row(d.id).status).toBe("done");
   });

@@ -103,9 +103,11 @@ function service(r = reg): PrLoopService {
       const stored = prUrl ? parseGithubPrUrl(prUrl) : null;
       return { token, stored, remote: async () => ({ owner: "o", repo: "r" }) };
     },
+    // As SupervisorService.prRepos: in a multi-repo session no worktree is the agent's working
+    // directory, so every repository is `apart` — a round names the worktree it works in.
     prRepos: (s: Session) => [
-      { projectId: s.projectId, name: "g", repoPath: "/repo", dir: s.worktreePath, base: "dev", ...(s.prUrl ? { prUrl: s.prUrl } : {}), linked: false },
-      ...(s.extraRepos ?? []).map((x) => ({ projectId: x.projectId, name: "be", repoPath: "/be", dir: x.worktreePath, base: "main", ...(x.prUrl ? { prUrl: x.prUrl } : {}), linked: true })),
+      { projectId: s.projectId, name: "g", repoPath: "/repo", dir: s.worktreePath, base: "dev", ...(s.prUrl ? { prUrl: s.prUrl } : {}), linked: false, apart: !!s.extraRepos?.length },
+      ...(s.extraRepos ?? []).map((x) => ({ projectId: x.projectId, name: "be", repoPath: "/be", dir: x.worktreePath, base: "main", ...(x.prUrl ? { prUrl: x.prUrl } : {}), linked: true, apart: true })),
     ],
     sessionPulls: (_s: Session, _base: string, pulls: unknown[]) => pulls,
     syncBaseOf: (b: string) => b,
@@ -435,12 +437,12 @@ describe("persistence", () => {
   });
 });
 
-// docs/specs/2026-12-02-cross-repo-cards.md, decision 11.
-describe("cross-repo session", () => {
+// docs/specs/2026-12-05-multi-repo-tasks.md: one loop unit per repository's pull request.
+describe("multi-repo session", () => {
   const BE = "77777777-7777-4777-8777-777777777777";
   const linked = (prUrl?: string) => ({ extraRepos: [{ projectId: BE, worktreePath: "/be-wt", baseBranch: "main", ...(prUrl ? { prUrl } : {}) }] });
 
-  it("watches the linked repository's PR as its own unit, and its round works in that worktree", async () => {
+  it("watches every repository's PR as its own unit, and each round names the worktree it works in", async () => {
     const id = seed(linked("https://github.com/o/r2/pull/9"));
     const svc = service();
     await svc.tick();
@@ -454,8 +456,10 @@ describe("cross-repo session", () => {
     // Both PRs see the comment (the fake serves both); each round is its own.
     expect(sent).toHaveLength(2);
     const toLinked = sent.find((x) => x.text.includes("/be-wt"))!;
-    expect(toLinked.text).toContain("linked repository **be**");
+    expect(toLinked.text).toContain("repository **be** of this task");
     expect(toLinked.text).toContain("origin/main");
+    // The session's own repository is no working directory either: its round names its worktree.
+    expect(sent.find((x) => x !== toLinked)!.text).toContain("repository **g** of this task. Its worktree is `/wt`");
     expect(lastState(id, BE)!.loop.round).toBe(1);
 
     // A manual pass and a resume reach the linked PR by its repository.

@@ -34,6 +34,7 @@ import type {
   RpcExtensionUIResponse,
   TreeEntry,
   FileContent,
+  SessionDoc,
   DocLinkEmbedCheck,
   ModelOption,
   NailGameBoard,
@@ -1175,6 +1176,16 @@ export const api = {
   configurePreview: (id: string): Promise<{ sent: true }> =>
     post<{ sent: true }>(`/sessions/${id}/preview/configure`, {}),
 
+  // «Репозиторій» of the preview row: the repository of a multi-repo session its preview runs
+  // from (docs/specs/2026-12-05-multi-repo-tasks.md, decision 7). The running preview stops.
+  setPreviewRepo: (id: string, projectId: string): Promise<Session> =>
+    put<Session>(`/sessions/${id}/preview/repo`, { projectId }),
+
+  // «Додати репозиторій» (decision 8): one more project of the workspace joins a running session
+  // between its agent's turns. Refused with a coded reason.
+  addSessionRepo: (id: string, projectId: string): Promise<Session> =>
+    post<Session>(`/sessions/${id}/repos`, { projectId }),
+
   // Worktree setup (docs/specs/2026-12-02-worktree-setup.md): the worktree's `.kermanych/worktree.json`
   // and the latest run, read fresh; the run's log after the cursor `since` (a changed `run` means
   // a new run: clear); a rerun (refused with `worktree_setup_turn_running` during a turn); and
@@ -1242,8 +1253,15 @@ export const api = {
   sessionTree: (id: string, path: string): Promise<TreeEntry[]> =>
     get<TreeEntry[]>(`/sessions/${id}/tree${path ? `?path=${encodeURIComponent(path)}` : ''}`),
 
-  sessionFile: (id: string, path: string): Promise<FileContent> =>
-    get<FileContent>(`/sessions/${id}/file?path=${encodeURIComponent(path)}`),
+  // `repo`: one repository of a multi-repo session, by project id; absent = a «Файли» path.
+  sessionFile: (id: string, path: string, repo?: string): Promise<FileContent> =>
+    get<FileContent>(`/sessions/${id}/file?path=${encodeURIComponent(path)}${repoQuery(repo)}`),
+
+  // «Задача →»: the document with its repository's project and the commit it is at; read from the
+  // session's branch once its worktree is retired. Without `repo`, a multi-repo session's path
+  // starts with the repository's folder, as its card lists it.
+  sessionDoc: (id: string, path: string, repo?: string): Promise<SessionDoc> =>
+    get<SessionDoc>(`/sessions/${id}/doc?path=${encodeURIComponent(path)}${repoQuery(repo)}`),
 
   // Raw bytes for the viewer's preview mode — a PDF has no text body for sessionFile to carry.
   sessionRaw: (id: string, path: string, repo?: string): Promise<Blob> =>

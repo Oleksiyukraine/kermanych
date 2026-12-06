@@ -761,6 +761,16 @@ export const useOrchestrator = defineStore('orchestrator', () => {
     return api.configurePreview(id);
   }
 
+  // «Репозиторій» of the preview row (multi-repo decision 7); the pick arrives as `session_update`.
+  function setPreviewRepo(id: string, projectId: string) {
+    return api.setPreviewRepo(id, projectId);
+  }
+
+  // «Додати репозиторій» (multi-repo decision 8); the session with its new set arrives as `session_update`.
+  function addSessionRepo(id: string, projectId: string) {
+    return api.addSessionRepo(id, projectId);
+  }
+
   function worktreeSetup(id: string) {
     return api.worktreeSetup(id);
   }
@@ -821,7 +831,7 @@ export const useOrchestrator = defineStore('orchestrator', () => {
     return api.prCheck(id);
   }
 
-  // `repo`: a linked repository of a cross-repo session (its project id); absent = own.
+  // `repo`: one repository of a multi-repo session (its project id); absent = a «Файли» path.
   function fileDiff(id: string, path: string, repo?: string) {
     return api.fileDiff(id, path, repo);
   }
@@ -830,8 +840,8 @@ export const useOrchestrator = defineStore('orchestrator', () => {
     return api.sessionTree(id, path);
   }
 
-  function sessionFile(id: string, path: string) {
-    return api.sessionFile(id, path);
+  function sessionFile(id: string, path: string, repo?: string) {
+    return api.sessionFile(id, path, repo);
   }
 
   function sessionRaw(id: string, path: string, repo?: string) {
@@ -991,6 +1001,8 @@ export const useOrchestrator = defineStore('orchestrator', () => {
     previewInfo,
     previewLogs,
     configurePreview,
+    setPreviewRepo,
+    addSessionRepo,
     worktreeSetup,
     worktreeSetupLogs,
     rerunWorktreeSetup,
