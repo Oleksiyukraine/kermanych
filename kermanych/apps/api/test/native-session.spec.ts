@@ -568,6 +568,30 @@ describe("api start", () => {
     native.onModuleInit();
     expect(registry.listSessions().find((s) => s.id === parked.id)?.status).toBe("queued");
   });
+
+  // «Продовжити після перезапуску» (docs/specs/2026-12-05-resume-agents-after-restart.md,
+  // decision 3): the supervisor continues the turn of a row that is marked.
+  it("a row a crash caught mid-turn is marked for the continue; one at rest is not", () => {
+    const { native, create, row } = make();
+    const thinking = create("omp", { status: "thinking" });
+    const done = create("omp", { status: "done" });
+    native.onModuleInit();
+    expect(row(thinking.id).turnOpenAt).toBeDefined();
+    expect(row(done.id).turnOpenAt).toBeUndefined();
+  });
+
+  it("a quit marks the harness it caught mid-turn, not one idle at its input box", async () => {
+    const { native, create, row } = make();
+    const busy = create("claude-code");
+    const idle = create("claude-code");
+    await native.start(busy, { prompt: "fix the bug", resume: false });
+    await native.start(idle, { resume: false });
+    native.onModuleDestroy();
+    expect(row(busy.id).status).toBe("stopped");
+    expect(row(busy.id).turnOpenAt).toBeDefined();
+    expect(row(idle.id).status).toBe("stopped");
+    expect(row(idle.id).turnOpenAt).toBeUndefined();
+  });
 });
 
 describe("claude history", () => {

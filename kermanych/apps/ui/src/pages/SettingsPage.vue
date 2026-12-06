@@ -766,6 +766,24 @@
 
           <div class="set__rule"></div>
 
+          <!-- docs/specs/2026-12-05-resume-agents-after-restart.md, decision 12: machine-local (api
+               restart_resume_settings), read when Kermanych starts. -->
+          <div class="set__group">
+            <span class="set__label">{{ t('settings.restartResume.label') }}</span>
+            <KSkeleton v-if="restartResumePhase === 'skeleton'" variant="line" width="60%" />
+            <p v-else-if="restartResumeError" class="set__note" role="alert">{{ restartResumeError }}</p>
+            <KCheckbox
+              v-else-if="restartResumePhase === 'ready'"
+              :model-value="restartResumePick.value"
+              :loading="restartResumePick.pending"
+              :label="t('settings.restartResume.enabled')"
+              @update:model-value="restartResumePick.set"
+            />
+            <p class="set__note">{{ t('settings.restartResume.note') }}</p>
+          </div>
+
+          <div class="set__rule"></div>
+
           <div class="set__group">
             <span class="set__label">{{ t('settings.language.label') }}</span>
             <!-- Applies on selection: the language is written to the cloud immediately and
@@ -1199,7 +1217,7 @@ import { computed, effectScope, onBeforeUnmount, onMounted, reactive, ref, watch
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import { confirmAction } from '../lib/confirm';
-import type { EnvFileView, ThinkingLevel, AgentLanguage, DocsPolicyKey, DocsRule, LimitPauseSettings, MachineResources, NativeSettings, Platform, PrLoopSettings, ProjectWorktreeSetup, ProjectWorktreeSetupCard, QuestionnaireSettings, SessionStatus, SkillImprovementLevel } from '@kermanych/core';
+import type { EnvFileView, ThinkingLevel, AgentLanguage, DocsPolicyKey, DocsRule, LimitPauseSettings, MachineResources, NativeSettings, Platform, PrLoopSettings, ProjectWorktreeSetup, ProjectWorktreeSetupCard, QuestionnaireSettings, RestartResumeSettings, SessionStatus, SkillImprovementLevel } from '@kermanych/core';
 import {
   AGENT_LANGUAGES,
   AGENT_LANGUAGE_LABELS,
@@ -2202,6 +2220,33 @@ watch(
       limitPauseSettings.value = await api.limitPauseSettings();
     } catch (e) {
       limitPauseError.value = errorText(e);
+    }
+  },
+  { immediate: true },
+);
+
+// «Продовжити після перезапуску» on this machine (api restart_resume_settings,
+// docs/specs/2026-12-05-resume-agents-after-restart.md, decision 12), read on entering this section.
+const restartResumeSettings = ref<RestartResumeSettings | null>(null);
+const restartResumeError = ref('');
+const restartResumePhase = useLoadPhase(() => restartResumeSettings.value === null && !restartResumeError.value);
+const restartResumePick = reactive(
+  useOptimisticValue<boolean>(
+    () => restartResumeSettings.value?.autoResume ?? true,
+    async (next) => {
+      restartResumeSettings.value = await api.setRestartResumeSettings({ autoResume: next });
+    },
+  ),
+);
+watch(
+  () => section.value.key,
+  async (key) => {
+    if (key !== 'app-runtime') return;
+    restartResumeError.value = '';
+    try {
+      restartResumeSettings.value = await api.restartResumeSettings();
+    } catch (e) {
+      restartResumeError.value = errorText(e);
     }
   },
   { immediate: true },

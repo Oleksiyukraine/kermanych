@@ -27,8 +27,9 @@ worktrees, the RPC bridge — is shared.
 - **Quitting waits for the agents, up to 15 s.** The api stops every `omp` child (the agents', the
   Менеджмент, ЦУК and scheduled chats') and preview before the app exits: stdin EOF, then SIGTERM
   after 1 s and SIGKILL after 4 s to the child's whole process group, so its MCP servers and
-  workers go with it. A session caught mid-turn keeps its status and wakes on the next start; a
-  session waiting for a slot does not start during the quit.
+  workers go with it. A session caught mid-turn is continued after the next start
+  ([«Продовжити після перезапуску»](#restart-продовжити-після-перезапуску)); a session waiting for
+  a slot does not start during the quit.
 - **After a crash.** Every `omp` child and preview step is written to
   `~/.kermanych/children/<api pid>.json` until it exits. At start, the groups an api that is no
   longer running left there are stopped — only when the pid and its start time still match, so a
@@ -212,6 +213,38 @@ session's turn no longer settles at «готово» (spec: `docs/specs/2026-12-
   [Applying a migration](#applying-a-migration-to-the-teams-project)) before a build that writes it.
 - **API.** `GET`/`PUT /api/account/limit-pause` (`{ autoResume }`); `POST /api/sessions/:id/limit/resume`
   and `POST /api/sessions/:id/limit/cancel`.
+
+#### Restart («Продовжити після перезапуску»)
+
+Quitting, updating or a crash of Kermanych cuts every turn that is running. After the next start
+those turns go on by themselves (spec: `docs/specs/2026-12-05-resume-agents-after-restart.md`):
+
+- **What counts as cut.** A session's row is marked from the first frame of a turn to its end. A
+  mark still there when the api starts is a turn the restart cut — after a quit, an update, a crash
+  or a `kill -9` alike. Your own ■, a turn that ended and a child that died on its own leave none.
+- **It continues by itself.** Once the api listens, Kermanych wakes each such session on its saved
+  conversation and sends it «Kermanych, the app that runs this session, was restarted while you
+  were working… Check the state you left the work in, then continue from where you stopped.» — in
+  the order the turns started, through the agent slots, ahead of the sessions that were already
+  waiting for one. The log shows the message with a notice under it. A message of yours that
+  waited for a slot goes in instead of it.
+- **At most 3 times in a row** without you. The fourth cut in a row is not continued, and nothing
+  is while Settings → Застосунок → ШІ-провайдер → «Продовжити після перезапуску» is off (on by
+  default, this machine only, read when the app starts). Such a session rests «зупинено», never
+  «готово», and its log says why when you open it; your next message goes on from there. A turn
+  that ends by itself, or any message you write, starts the count over.
+- **Unattended work.** A «Посіпака» run goes on in the phase it was in, with the verdict it had
+  already reported and what was left of its 2-hour cap: the cap stands still while the app is
+  closed. A «Розклад» run with a project is continued the same way and ends like any run; one
+  without a project runs again from the start, once. Either is recorded «пропущено»
+  (`app_restart`) instead when the task's next occurrence is already due, so that one runs fresh.
+  With the switch off they end as before: the minion run stopped, the scheduled run failed.
+- **Native sessions.** A native harness the quit or crash caught mid-turn is started again on its
+  saved conversation with the same message, in its own terminal.
+- **Not continued.** A «Тестування» run (it is recorded as failed, its preview is gone), a hidden
+  or finished session, and a turn started by a build older than this feature. A launch cut before
+  omp saved its conversation starts again from its task.
+- **API.** `GET`/`PUT /api/account/restart-resume` (`{ autoResume }`).
 
 ### Agent communication language
 
@@ -1189,7 +1222,9 @@ in the background. A banner then says «Версія X готова» with **Щ�
 version between the running one and the new one) and **Перезапустити**. A real quit — ⌘Q, the app
 menu's Quit or the menu-bar icon's «Завершити» — installs the update too; with a scheduled task
 enabled, closing the window only hides it and installs nothing. The app never restarts on its own; «Перезапустити» while agents are working
-asks first, because the restart stops them (their conversations can be continued afterwards).
+asks first, because the restart cuts their turns: Kermanych continues them after the update, or —
+with [«Продовжити після перезапуску»](#restart-продовжити-після-перезапуску) off — you continue
+their conversations yourself.
 On the first launch of a new version a toast «Kermanych оновлено до X» offers **Що нового**, and
 the update stays as an entry in ЦУК's «Центр сповіщень» (see [ЦТ](#цт--the-avatars-central-terminal))
 to reread later. The column's «Оновлення» tab lists this build's changelog, newest version on
@@ -2555,7 +2590,9 @@ request with nobody watching.
   a crash, a turn that ends without a verdict, a `ready` with no changes or without a PR, a
   `not_needed` that left changes, or a card that runs past 2 hours. A turn the plan's usage limit
   cut is none of these: the session waits for the reset and continues
-  ([«Пауза на ліміті»](#plan-usage-limit-пауза-на-ліміті)). A signed-out AI provider
+  ([«Пауза на ліміті»](#plan-usage-limit-пауза-на-ліміті)), and neither is a turn a restart of the
+  app cut: the run goes on where it was
+  ([«Продовжити після перезапуску»](#restart-продовжити-після-перезапуску)). A signed-out AI provider
   pauses it at once, before it takes a card. «Продовжити» on the «Посіпака» card or ▶ on «Карта
   агентів» resumes it. Stopping a minion session yourself is not a failure, and the minion does
   not take that card again.
@@ -3274,7 +3311,9 @@ else sees them and nothing is written to the cloud apart from a run's hidden boa
 - **A scheduled agent only analyses.** It reads, runs tests and the preview and reports; it never
   commits or opens a pull request, cannot ask you anything, and stops at «Посіпака»'s time cap. A
   run the plan's usage limit stops waits for the reset, or is skipped when the next occurrence comes
-  first ([«Пауза на ліміті»](#plan-usage-limit-пауза-на-ліміті)).
+  first ([«Пауза на ліміті»](#plan-usage-limit-пауза-на-ліміті)). A run a restart of the app cut is
+  continued — or, without a project, run again once — unless the next occurrence is already due
+  ([«Продовжити після перезапуску»](#restart-продовжити-після-перезапуску)).
   The first line of its answer is the slip's summary; ideas and bugs arrive as findings. Each run
   starts in a fresh context but carries the task's memory
   (`docs/specs/2026-11-23-scheduled-task-run-memory.md`), so it neither repeats itself nor starts

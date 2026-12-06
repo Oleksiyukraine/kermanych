@@ -1670,6 +1670,7 @@ export const en: MessageSchema = {
     dismiss: 'Hide until the next launch',
     confirmTitle: 'Restart to update?',
     confirmBody: 'Agents running now: {count}. Restarting stops them; you can continue their conversations after the update.',
+    confirmBodyResume: 'Agents running now: {count}. Restarting cuts their turns, and after the update Kermanych continues their work by itself.',
     confirmRestart: 'Restart and update',
     cancel: 'Cancel',
     notesInstalled: 'What’s new in {version}',
@@ -2353,6 +2354,12 @@ export const en: MessageSchema = {
       label: '«Пауза на ліміті»',
       enabled: 'Continue agents’ work as soon as the plan’s limit resets',
       note: 'A session stopped by the plan’s usage limit pauses and frees its slot. Once the limit resets, Kermanych tells it to continue itself — in the order the sessions stopped, within the slots — at most 3 times in a row without you. Off, the session pauses and waits for you. This machine only. Native Claude Code sessions get the same switch when they next start.',
+    },
+    // docs/specs/2026-12-05-resume-agents-after-restart.md, decision 12.
+    restartResume: {
+      label: '«Продовжити після перезапуску»',
+      enabled: 'Continue the agents’ turns that a restart of Kermanych cut',
+      note: 'When Kermanych is quit, updated or crashes while an agent works, it tells that session to continue once it is running again: check where the work stopped and finish the turn. «Посіпака» and «Розклад» runs and native sessions continue the same way. These sessions start first, within the slots — at most 3 times in a row without you. Off, such a session rests «stopped» and waits for you. This machine only.',
     },
     // docs/specs/2026-11-06-skill-improvement-reflection.md, decision 3: the level of the
     // improve_skill tool and of the reflection step in Kermanych's turns.
@@ -4871,6 +4878,9 @@ export const en: MessageSchema = {
     usage_limit_resumed: 'the limit reset — Kermanych continued the work ({n} of {max} automatic continues)',
     usage_limit_resumed_now: 'usage limit: continued on your command',
     usage_limit_cancelled: 'automatic continue cancelled — write to the agent when you want to continue',
+    restart_resumed: 'Kermanych was restarted mid-turn — it continued the work ({n} of {max} automatic continues)',
+    restart_cut_off: 'a restart of Kermanych cut this turn · automatic continue is off in Settings — write to the agent to continue',
+    restart_cut_cap: 'a restart of Kermanych cut this turn · that is {max} automatic continues in a row already — write to the agent to continue',
     worktree_setup_wait: 'sent, waiting for the worktree setup to finish',
     worktree_setup_failed: 'Worktree setup failed: {reason}\n{tail}',
     slot_wait_background: 'sent, waiting for a slot · {running} of {limit} running, {background} of them background schedule runs · «Run now» starts it without waiting',
@@ -5221,6 +5231,7 @@ export const en: MessageSchema = {
         run_failed: 'The run ended with an error.',
         timeout: 'The run went over its time limit and was stopped.',
         usage_limit: 'Skipped: the plan’s usage limit ran out.',
+        app_restart: 'Skipped: Kermanych was restarted during the run, and the next one was already due.',
       },
       detail: {
         gone: 'This task is no longer in the schedule.',

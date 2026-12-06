@@ -36,6 +36,7 @@ const RUN_REASONS: Record<ScheduleRunReason, true> = {
   run_failed: true,
   timeout: true,
   usage_limit: true,
+  app_restart: true,
 };
 export const SCHEDULE_RUN_REASONS = Object.keys(RUN_REASONS) as ScheduleRunReason[];
 

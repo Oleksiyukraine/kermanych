@@ -79,4 +79,13 @@ describe("AccountController", () => {
     expect(() => controller.setSkillImprovement({ level: "eager" })).toThrow(BadRequestException);
     expect(() => make(undefined).setSkillImprovement({ level: "off" })).toThrow(BadRequestException);
   });
+
+  // docs/specs/2026-12-05-resume-agents-after-restart.md, decision 12.
+  it("«Продовжити після перезапуску» is on until switched off, and takes nothing but a boolean", () => {
+    const controller = new AccountController(new RegistryService(":memory:"), checks());
+    expect(controller.getRestartResume()).toEqual({ autoResume: true });
+    expect(controller.setRestartResume({ autoResume: false })).toEqual({ autoResume: false });
+    expect(() => controller.setRestartResume({ autoResume: "yes" })).toThrow(BadRequestException);
+    expect(controller.getRestartResume()).toEqual({ autoResume: false });
+  });
 });

@@ -6,8 +6,8 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { mkdirSync } from "node:fs";
 import { Subject } from "rxjs";
-import { isThinkingLevel, isNativeHarness, isAgentLanguage, isSkillImprovementLevel, DEFAULT_SKILL_IMPROVEMENT_LEVEL, isFindingKind, isPlatform, parseFindingTarget, docsPolicy, combineReportWrites, readMinionResult, isMinionPauseCode, clampMinionCap, MINION_CAP_DEFAULT, isDevicePlatform, ACTIVE_STATUSES, validateScheduleSpec, isScheduleRunReaction, SCHEDULE_RUNS_KEEP, SCHEDULE_SLIPS_KEEP, ACTIVITY_SPAN_KINDS, analyticsSessionClass, normalizePrLoopSettings, PR_LOOP_DEFAULTS } from "@kermanych/core";
-import type { AgentFinding, DeviceChoice, DocsPolicy, FindingReport, FindingTarget, LimitPause, LimitPauseSettings, MinionPause, MinionResult, NativeSettings, Platform, Project, QuestionnaireSettings, ResourceDecision, SelfInstall, Session, SessionDevice, SessionRepo, SessionStatus, ThinkingLevel, Usage, AgentLanguage, SkillImprovementLevel, TaskReportsWrite, TesterSettings, ScheduledTask, ScheduleRun, ScheduleRunReason, ScheduleRunStatus, ScheduleRunTrigger, ScheduleSlip, ActivitySpanKind, ActivitySpanRow, AnalyticsFindingRow, AnalyticsImportState, AnalyticsInput, AnalyticsSessionClass, AnalyticsSessionRow, UsageHourRow, PrLoopSettings, RemotePushSubscription, TestRunStatus, WorktreeSetupRun } from "@kermanych/core";
+import { isThinkingLevel, isNativeHarness, isAgentLanguage, isSkillImprovementLevel, DEFAULT_SKILL_IMPROVEMENT_LEVEL, isFindingKind, isPlatform, parseFindingTarget, docsPolicy, combineReportWrites, readMinionResult, isMinionPauseCode, clampMinionCap, MINION_CAP_DEFAULT, isDevicePlatform, ACTIVE_STATUSES, validateScheduleSpec, isScheduleRunReaction, SCHEDULE_RUNS_KEEP, SCHEDULE_SLIPS_KEEP, ACTIVITY_SPAN_KINDS, analyticsSessionClass, normalizePrLoopSettings, PR_LOOP_DEFAULTS, isRestartHold } from "@kermanych/core";
+import type { AgentFinding, DeviceChoice, DocsPolicy, FindingReport, FindingTarget, LimitPause, LimitPauseSettings, MinionPause, MinionResult, NativeSettings, Platform, Project, QuestionnaireSettings, ResourceDecision, RestartHold, RestartResumeSettings, SelfInstall, Session, SessionDevice, SessionRepo, SessionStatus, ThinkingLevel, Usage, AgentLanguage, SkillImprovementLevel, TaskReportsWrite, TesterSettings, ScheduledTask, ScheduleRun, ScheduleRunReason, ScheduleRunStatus, ScheduleRunTrigger, ScheduleSlip, ActivitySpanKind, ActivitySpanRow, AnalyticsFindingRow, AnalyticsImportState, AnalyticsInput, AnalyticsSessionClass, AnalyticsSessionRow, UsageHourRow, PrLoopSettings, RemotePushSubscription, TestRunStatus, WorktreeSetupRun } from "@kermanych/core";
 
 // A watched session's loop bookkeeping (docs/specs/2026-11-23-pr-feedback-loop.md).
 export type PrLoopRow = {
@@ -873,6 +873,19 @@ export class RegistryService {
         /* column already exists */
       }
     }
+    // Additive migration: «Продовжити після перезапуску» (docs/specs/2026-12-05-resume-agents-after-restart.md).
+    // `turn_open_at`: a turn runs, since when (ISO) — still set at start, it is a turn the restart
+    // cut. `restart_resumes`: the automatic continues in a row. `restart_hold`: why a cut turn was
+    // not continued. `run_state`: the durable half of what the supervisor keeps in memory for an
+    // unattended run (a «Посіпака» run's phase and clocks, a scheduled run's time cap) — its own
+    // JSON, opaque here. All written only by their targeted setters, like `pending_prompt`.
+    for (const col of ["turn_open_at TEXT", "restart_resumes INTEGER NOT NULL DEFAULT 0", "restart_hold TEXT", "run_state TEXT"]) {
+      try {
+        this.db.exec(`ALTER TABLE sessions ADD COLUMN ${col}`);
+      } catch {
+        /* column already exists */
+      }
+    }
     // Additive migration: the linked repositories of a cross-repo session
     // (docs/specs/2026-12-02-cross-repo-cards.md, decision 5), a JSON SessionRepo list; NULL for
     // every single-repository session.
@@ -998,6 +1011,10 @@ export class RegistryService {
     // docs/specs/2026-12-03-usage-limit-pause.md), single-row and machine-local like
     // questionnaire_settings; no row reads as on.
     this.db.exec(`CREATE TABLE IF NOT EXISTS limit_pause_settings (id INTEGER PRIMARY KEY CHECK (id = 1), auto_resume INTEGER NOT NULL DEFAULT 1)`);
+    // «Продовжити після перезапуску» on this machine (core RestartResumeSettings,
+    // docs/specs/2026-12-05-resume-agents-after-restart.md), single-row and machine-local like
+    // limit_pause_settings; no row reads as on.
+    this.db.exec(`CREATE TABLE IF NOT EXISTS restart_resume_settings (id INTEGER PRIMARY KEY CHECK (id = 1), auto_resume INTEGER NOT NULL DEFAULT 1)`);
     // «Тестувальник» settings (docs/specs/2026-11-04-qa-tester-agent.md, decision 4): per project,
     // THIS machine only and never synced — the Jira/Linear custody rule, passwords in plaintext.
     this.db.exec(`CREATE TABLE IF NOT EXISTS tester_settings (project_id TEXT PRIMARY KEY, login_path TEXT NOT NULL DEFAULT '', notes TEXT NOT NULL DEFAULT '')`);
@@ -1058,6 +1075,13 @@ export class RegistryService {
       }
     }
     this.db.exec(`UPDATE schedules SET prompt_changed_at = created_at WHERE prompt_changed_at IS NULL`);
+    // Additive: how many times an app restart cut a run without a project and it was run again
+    // (docs/specs/2026-12-05-resume-agents-after-restart.md, decision 10).
+    try {
+      this.db.exec(`ALTER TABLE schedule_runs ADD COLUMN restarts INTEGER NOT NULL DEFAULT 0`);
+    } catch {
+      /* column already exists */
+    }
     // «Аналітика»'s local ledger (docs/specs/2026-11-07-developer-analytics.md, decision 5):
     // personal, machine-local, never synced. No FK to `sessions` on purpose — the money was spent,
     // so the rows outlive a deleted session (removeSession leaves them); removeProject takes them.
@@ -1440,12 +1464,12 @@ export class RegistryService {
   }
 
   listSessions(projectId?: string): Session[] {
-    const sql = `SELECT id, project_id as projectId, task_id as taskId, name, task, worktree_path as worktreePath, branch, worktree, base_branch as baseBranch, omp_session_id as ompSessionId, omp_session_file as ompSessionFile, parent_session_id as parentSessionId, kind, model, prefix, runtime, native, deep_analysis, marketer, worktree_config, synergy, synergy_page, minion, minion_result, finding_kind, tester, test_run, schedule_id, schedule_name, effort, status, pr_opened as prOpened, pr_url, pr_opened_at, extra_repos, archived, usage, pending_prompt, worktree_setup, self_install, limit_pause, limit_resumes, created_at as createdAt, last_activity_at as lastActivityAt, (SELECT COUNT(*) FROM session_findings f WHERE f.session_id = sessions.id AND f.status = 'open') as open_findings FROM sessions`;
+    const sql = `SELECT id, project_id as projectId, task_id as taskId, name, task, worktree_path as worktreePath, branch, worktree, base_branch as baseBranch, omp_session_id as ompSessionId, omp_session_file as ompSessionFile, parent_session_id as parentSessionId, kind, model, prefix, runtime, native, deep_analysis, marketer, worktree_config, synergy, synergy_page, minion, minion_result, finding_kind, tester, test_run, schedule_id, schedule_name, effort, status, pr_opened as prOpened, pr_url, pr_opened_at, extra_repos, archived, usage, pending_prompt, worktree_setup, self_install, limit_pause, limit_resumes, turn_open_at, restart_resumes, restart_hold, created_at as createdAt, last_activity_at as lastActivityAt, (SELECT COUNT(*) FROM session_findings f WHERE f.session_id = sessions.id AND f.status = 'open') as open_findings FROM sessions`;
     const rows = (
       projectId
         ? this.db.prepare(sql + ` WHERE project_id = ? ORDER BY created_at`).all(projectId)
         : this.db.prepare(sql + ` ORDER BY created_at`).all()
-    ) as (Omit<Session, "archived" | "worktree" | "usage" | "effort" | "runtime" | "prOpened" | "prUrl" | "prOpenedAt" | "extraRepos" | "native" | "deepAnalysis" | "marketer" | "worktreeConfig" | "synergy" | "minion" | "minionResult" | "findingKind" | "tester" | "testRun" | "schedule" | "openFindings" | "pendingPrompt" | "worktreeSetup" | "selfInstall" | "limitPause" | "limitResumes"> & { archived: number; worktree: number; usage: string | null; effort: string | null; runtime: string | null; prOpened: number; pr_url: string | null; pr_opened_at: string | null; extra_repos: string | null; native: number; deep_analysis: number; marketer: number; worktree_config: number; synergy: number; synergy_page: string | null; minion: number; minion_result: string | null; finding_kind: string | null; tester: number; test_run: string | null; schedule_id: string | null; schedule_name: string | null; open_findings: number; pending_prompt: string | null; worktree_setup: string | null; self_install: string | null; limit_pause: string | null; limit_resumes: number | null })[];
+    ) as (Omit<Session, "archived" | "worktree" | "usage" | "effort" | "runtime" | "prOpened" | "prUrl" | "prOpenedAt" | "extraRepos" | "native" | "deepAnalysis" | "marketer" | "worktreeConfig" | "synergy" | "minion" | "minionResult" | "findingKind" | "tester" | "testRun" | "schedule" | "openFindings" | "pendingPrompt" | "worktreeSetup" | "selfInstall" | "limitPause" | "limitResumes" | "turnOpenAt" | "restartResumes" | "restartHold"> & { archived: number; worktree: number; usage: string | null; effort: string | null; runtime: string | null; prOpened: number; pr_url: string | null; pr_opened_at: string | null; extra_repos: string | null; native: number; deep_analysis: number; marketer: number; worktree_config: number; synergy: number; synergy_page: string | null; minion: number; minion_result: string | null; finding_kind: string | null; tester: number; test_run: string | null; schedule_id: string | null; schedule_name: string | null; open_findings: number; pending_prompt: string | null; worktree_setup: string | null; self_install: string | null; limit_pause: string | null; limit_resumes: number | null; turn_open_at: string | null; restart_resumes: number | null; restart_hold: string | null })[];
     // SQLite stores the flag as 0/1; hand callers a real boolean. `effort` is validated rather
     // than cast: a row written by an older build (or by hand) must degrade to "not known" —
     // typing an unknown word as a ThinkingLevel would send it straight back into omp's argv.
@@ -1461,14 +1485,16 @@ export class RegistryService {
     // `synergy` (with its start path, when there is one) only on a «Синергія» session,
     // `schedule` only on a scheduled run's session (docs/specs/2026-11-06-scheduled-tasks.md), and
     // `extraRepos` only on a cross-repo session (docs/specs/2026-12-02-cross-repo-cards.md), and
-    // `limitPause` / `limitResumes` only while there is one (docs/specs/2026-12-03-usage-limit-pause.md).
-    return rows.map(({ native, deep_analysis, marketer, worktree_config, synergy, synergy_page, minion, minion_result, finding_kind, tester, test_run, schedule_id, schedule_name, open_findings, pending_prompt, worktree_setup, self_install, limit_pause, limit_resumes, pr_url, pr_opened_at, extra_repos, ...r }) => {
+    // `limitPause` / `limitResumes` only while there is one (docs/specs/2026-12-03-usage-limit-pause.md),
+    // and `turnOpenAt` / `restartResumes` / `restartHold` only while set
+    // (docs/specs/2026-12-05-resume-agents-after-restart.md).
+    return rows.map(({ native, deep_analysis, marketer, worktree_config, synergy, synergy_page, minion, minion_result, finding_kind, tester, test_run, schedule_id, schedule_name, open_findings, pending_prompt, worktree_setup, self_install, limit_pause, limit_resumes, turn_open_at, restart_resumes, restart_hold, pr_url, pr_opened_at, extra_repos, ...r }) => {
       const minionResult = readMinionColumn(minion_result);
       const extraRepos = readExtraRepos(extra_repos);
       const worktreeSetup = readWorktreeSetupColumn(worktree_setup);
       const selfInstall = readSelfInstallColumn(self_install);
       const limitPause = readLimitPauseColumn(limit_pause);
-      return { ...r, ...(native ? { native: true } : {}), ...(deep_analysis ? { deepAnalysis: true } : {}), ...(marketer ? { marketer: true } : {}), ...(worktree_config ? { worktreeConfig: true } : {}), ...(synergy ? { synergy: synergy_page ? { page: synergy_page } : {} } : {}), ...(minion ? { minion: true } : {}), ...(minionResult ? { minionResult } : {}), ...(isFindingKind(finding_kind) ? { findingKind: finding_kind } : {}), ...(tester ? { tester: true } : {}), ...(test_run ? { testRun: test_run } : {}), ...(schedule_id ? { schedule: { id: schedule_id, name: schedule_name ?? "" } } : {}), ...(open_findings ? { openFindings: open_findings } : {}), ...(pending_prompt !== null ? { pendingPrompt: pending_prompt } : {}), ...(worktreeSetup ? { worktreeSetup } : {}), ...(selfInstall ? { selfInstall } : {}), ...(limitPause ? { limitPause } : {}), ...(limit_resumes ? { limitResumes: limit_resumes } : {}), ...(pr_url ? { prUrl: pr_url } : {}), ...(pr_opened_at ? { prOpenedAt: pr_opened_at } : {}), ...(extraRepos ? { extraRepos } : {}), archived: r.archived !== 0, worktree: r.worktree !== 0, prOpened: r.prOpened !== 0, taskId: r.taskId ?? undefined, model: r.model ?? undefined, prefix: r.prefix ?? undefined, runtime: isNativeHarness(r.runtime) ? r.runtime : undefined, effort: isThinkingLevel(r.effort) ? r.effort : undefined, usage: readUsage(r.usage) };
+      return { ...r, ...(native ? { native: true } : {}), ...(deep_analysis ? { deepAnalysis: true } : {}), ...(marketer ? { marketer: true } : {}), ...(worktree_config ? { worktreeConfig: true } : {}), ...(synergy ? { synergy: synergy_page ? { page: synergy_page } : {} } : {}), ...(minion ? { minion: true } : {}), ...(minionResult ? { minionResult } : {}), ...(isFindingKind(finding_kind) ? { findingKind: finding_kind } : {}), ...(tester ? { tester: true } : {}), ...(test_run ? { testRun: test_run } : {}), ...(schedule_id ? { schedule: { id: schedule_id, name: schedule_name ?? "" } } : {}), ...(open_findings ? { openFindings: open_findings } : {}), ...(pending_prompt !== null ? { pendingPrompt: pending_prompt } : {}), ...(worktreeSetup ? { worktreeSetup } : {}), ...(selfInstall ? { selfInstall } : {}), ...(limitPause ? { limitPause } : {}), ...(limit_resumes ? { limitResumes: limit_resumes } : {}), ...(turn_open_at ? { turnOpenAt: turn_open_at } : {}), ...(restart_resumes ? { restartResumes: restart_resumes } : {}), ...(isRestartHold(restart_hold) ? { restartHold: restart_hold } : {}), ...(pr_url ? { prUrl: pr_url } : {}), ...(pr_opened_at ? { prOpenedAt: pr_opened_at } : {}), ...(extraRepos ? { extraRepos } : {}), archived: r.archived !== 0, worktree: r.worktree !== 0, prOpened: r.prOpened !== 0, taskId: r.taskId ?? undefined, model: r.model ?? undefined, prefix: r.prefix ?? undefined, runtime: isNativeHarness(r.runtime) ? r.runtime : undefined, effort: isThinkingLevel(r.effort) ? r.effort : undefined, usage: readUsage(r.usage) };
     });
   }
 
@@ -1613,6 +1639,33 @@ export class RegistryService {
 
   setLimitResumes(id: string, n: number): void {
     this.db.prepare(`UPDATE sessions SET limit_resumes = ? WHERE id = ?`).run(n, id);
+  }
+
+  // «Продовжити після перезапуску» (docs/specs/2026-12-05-resume-agents-after-restart.md).
+  // Targeted like setPendingPrompt: updateSession never touches these columns. `undefined` says
+  // the turn has ended.
+  setTurnOpen(id: string, at: string | undefined): void {
+    this.db.prepare(`UPDATE sessions SET turn_open_at = ? WHERE id = ?`).run(at ?? null, id);
+  }
+
+  setRestartResumes(id: string, n: number): void {
+    this.db.prepare(`UPDATE sessions SET restart_resumes = ? WHERE id = ?`).run(n, id);
+  }
+
+  setRestartHold(id: string, hold: RestartHold | undefined): void {
+    this.db.prepare(`UPDATE sessions SET restart_hold = ? WHERE id = ?`).run(hold ?? null, id);
+  }
+
+  // The supervisor's own JSON for an unattended run (see the `run_state` column). `undefined`
+  // clears it.
+  setRunState(id: string, state: string | undefined): void {
+    this.db.prepare(`UPDATE sessions SET run_state = ? WHERE id = ?`).run(state ?? null, id);
+  }
+
+  // Every stored run state, by session, for the supervisor to rebuild its runs from at start.
+  runStates(): Map<string, string> {
+    const rows = this.db.prepare(`SELECT id, run_state FROM sessions WHERE run_state IS NOT NULL`).all() as { id: string; run_state: string }[];
+    return new Map(rows.map((r) => [r.id, r.run_state]));
   }
 
   // When each session holding a pending prompt was queued (ms), for re-enqueueing in order.
@@ -2121,6 +2174,16 @@ export class RegistryService {
     this.db.prepare(`INSERT OR REPLACE INTO limit_pause_settings (id, auto_resume) VALUES (1,?)`).run(s.autoResume ? 1 : 0);
   }
 
+  // No row yet reads as on: a turn the app's restart cut is continued after the start.
+  getRestartResumeSettings(): RestartResumeSettings {
+    const row = this.db.prepare(`SELECT auto_resume FROM restart_resume_settings WHERE id = 1`).get() as { auto_resume: number } | undefined;
+    return { autoResume: row?.auto_resume !== 0 };
+  }
+
+  setRestartResumeSettings(s: RestartResumeSettings): void {
+    this.db.prepare(`INSERT OR REPLACE INTO restart_resume_settings (id, auto_resume) VALUES (1,?)`).run(s.autoResume ? 1 : 0);
+  }
+
   // The projects «Посіпака» is activated for on this machine, in activation order.
   listMinionProjects(): string[] {
     const rows = this.db.prepare(`SELECT project_id FROM minion_projects ORDER BY activated_at, project_id`).all() as { project_id: string }[];
@@ -2501,6 +2564,14 @@ export class RegistryService {
   lastScheduledFor(scheduleId: string): string | undefined {
     const row = this.db.prepare(`SELECT MAX(scheduled_for) AS last FROM schedule_runs WHERE schedule_id = ?`).get(scheduleId) as { last: string | null } | undefined;
     return row?.last ?? undefined;
+  }
+
+  // A run without a project that an app restart cut is run again: how many times that happened
+  // to this run, counting this one (docs/specs/2026-12-05-resume-agents-after-restart.md, decision 10).
+  bumpScheduleRunRestarts(id: string): number {
+    this.db.prepare(`UPDATE schedule_runs SET restarts = restarts + 1 WHERE id = ?`).run(id);
+    const row = this.db.prepare(`SELECT restarts FROM schedule_runs WHERE id = ?`).get(id) as { restarts: number } | undefined;
+    return row?.restarts ?? 0;
   }
 
   // Retention: the newest SCHEDULE_RUNS_KEEP runs of a task. A run in flight is never dropped,

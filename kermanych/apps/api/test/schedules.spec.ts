@@ -17,6 +17,7 @@ import {
   ASSIGNED_BLOCK_HEADER,
   MINION_TIME_CAP_MS,
   LIMIT_RESUME_PROMPT,
+  RESTART_RESUME_PROMPT,
   SCHEDULE_TICK_MS,
   type RpcEvent,
   type ScheduleDraft,
@@ -162,8 +163,10 @@ import { setScheduleTray } from "../src/schedules/schedule-tray";
 import { stubSkills } from "./skills-stub";
 import { SkillsService } from "../src/skills/skills.service";
 
+// `null`: no limit on agent slots, as on a machine that declined the resource profile.
+let agentSlots: number | null = null;
 const resources = {
-  active: () => null,
+  active: () => (agentSlots === null ? null : { agents: agentSlots, subagents: 2, background: false, testWorkers: 1, lowerPriority: false, watchdog: false, criticalAction: "kill" }),
   ompOverlay: async () => undefined,
   claudeEnv: () => undefined,
   promptParagraph: () => undefined,
@@ -175,6 +178,11 @@ let signedIn = true;
 // Skill names the library knows; anything else is `missing`.
 let knownSkills = new Set<string>();
 let home = "";
+
+// One run of the app: its database and the two services a restart takes down and brings up.
+type Process = { registry: RegistryService; svc: ScheduleService; sup: SupervisorService };
+// The ones a test started with their timers: stopped when the test ends.
+const restarted: Process[] = [];
 
 function make(registry = new RegistryService(":memory:")) {
   const worktree = {
@@ -262,13 +270,18 @@ beforeEach(() => {
   deleted.length = 0;
   cardSeq = 0;
   signedIn = true;
+  agentSlots = null;
   knownSkills = new Set(["weekly-report"]);
   home = mkdtempSync(join(tmpdir(), "kmq-schedules-"));
   process.env.KERMANYCH_SKILLS_HOME = home;
   vi.useFakeTimers({ toFake: ["Date"] });
 });
 
-afterEach(() => {
+afterEach(async () => {
+  for (const p of restarted.splice(0)) {
+    await p.svc.onModuleDestroy();
+    await p.sup.onModuleDestroy();
+  }
   vi.useRealTimers();
   setKeepAwake(undefined);
   setScheduleTray(undefined);
@@ -904,6 +917,172 @@ describe("a run without a project", () => {
     const run = await svc.runNow(task.id);
     await vi.waitFor(() => expect(registry.getScheduleRun(run.id)).toMatchObject({ status: "failed", reason: "skill_missing" }));
     expect(spawns).toEqual([]);
+  });
+});
+
+// «Продовжити після перезапуску» (docs/specs/2026-12-05-resume-agents-after-restart.md, decision
+// 10): what becomes of the runs a start of the app finds `running`.
+describe("a restart during a run", () => {
+  const agentDraft = (over: Partial<ScheduleDraft> = {}) =>
+    draft({ kind: "agent", name: "Звіт", prompt: "Згенеруй звіт про стан проєкту", projectId: "p1", skills: [], ...over });
+
+  // The app goes down and comes up on the same database. The scheduler recovers its runs before
+  // the supervisor collects the cut turns, as in the app, where that waits for the api to listen.
+  async function restart(old: Process) {
+    await old.svc.onModuleDestroy();
+    await old.sup.onModuleDestroy();
+    const next = make(old.registry);
+    restarted.push(next);
+    next.svc.onModuleInit();
+    await next.sup.onModuleInit();
+    return next;
+  }
+
+  // A project run in flight, mid-turn, with its conversation saved — a real child records its
+  // session file within a poll of starting.
+  async function midTurn(p: Process, taskId: string) {
+    const run = await p.svc.runNow(taskId);
+    await vi.waitFor(() => expect(p.registry.getScheduleRun(run.id)?.sessionId).toBeDefined());
+    const session = p.registry.listSessions().find((s) => s.schedule?.id === taskId)!;
+    p.registry.updateSession(session.id, { ompSessionFile: `/tmp/${session.id}.jsonl` });
+    spawns.find((s) => s.opts.cwd === session.worktreePath)!.child.emit({ type: "agent_start" } as RpcEvent);
+    return { run, session };
+  }
+
+  it("continues a project run the restart cut mid-turn, still unattended, and records its answer", async () => {
+    const first = make();
+    first.bindProject("p1");
+    at("2026-11-06T18:00:00Z");
+    const task = await first.svc.create(agentDraft());
+    const { run, session } = await midTurn(first, task.id);
+
+    at("2026-11-06T18:10:00Z");
+    const second = await restart(first);
+    expect(second.registry.getScheduleRun(run.id)).toMatchObject({ status: "running" });
+    await vi.waitFor(() => expect(spawns.at(-1)!.child.prompts).toEqual([RESTART_RESUME_PROMPT]));
+    const { child, opts } = spawns.at(-1)!;
+    expect(opts.cwd).toBe(session.worktreePath);
+    expect(readFileSync((opts.configPaths as string[]).at(-1)!, "utf8")).toBe(NO_ASK_OVERLAY);
+
+    answer(child, "Звіт готовий");
+    await vi.waitFor(() => expect(second.registry.getScheduleRun(run.id)).toMatchObject({ status: "done", summary: "Звіт готовий", sessionId: session.id }));
+    expect(second.slips().map((s) => s.status)).toEqual(["done"]);
+    await vi.waitFor(() => expect(second.registry.listSessions().find((s) => s.id === session.id)).toMatchObject({ status: "merged", worktreePath: "" }));
+  });
+
+  it("skips a cut run as app_restart when its task's next occurrence is already due, and that one runs fresh", async () => {
+    const first = make();
+    first.bindProject("p1");
+    at("2026-11-06T18:00:00Z");
+    const task = await first.svc.create(agentDraft());
+    const { run, session } = await midTurn(first, task.id);
+
+    // Closed over 19:00, the task's next occurrence.
+    at("2026-11-06T19:00:30Z");
+    const second = await restart(first);
+    expect(second.registry.getScheduleRun(run.id)).toMatchObject({ status: "skipped", reason: "app_restart", sessionId: session.id });
+    expect(second.slips().at(-1)).toMatchObject({ kind: "run", status: "skipped", reason: "app_restart", sessionId: session.id, projectId: "p1" });
+    await vi.waitFor(() => expect(second.registry.listSessions().find((s) => s.id === session.id)).toMatchObject({ status: "merged", worktreePath: "" }));
+
+    await second.svc.tick();
+    expect(second.registry.listScheduleRuns(task.id)[0]).toMatchObject({ scheduledFor: "2026-11-06T19:00:00.000Z", status: "running" });
+    expect(spawns.flatMap((s) => s.child.prompts)).not.toContain(RESTART_RESUME_PROMPT);
+  });
+
+  it("with one slot continues the cut run first and then starts the run whose launch still waited", async () => {
+    agentSlots = 1;
+    const first = make();
+    first.bindProject("p1");
+    at("2026-11-06T18:00:00Z");
+    const report = await first.svc.create(agentDraft());
+    const audit = await first.svc.create(agentDraft({ name: "Аудит", prompt: "Перевір залежності" }));
+    const cut = await midTurn(first, report.id);
+    const waiting = await first.svc.runNow(audit.id);
+    await vi.waitFor(() => expect(first.registry.getScheduleRun(waiting.id)?.sessionId).toBeDefined());
+    expect(spawns).toHaveLength(1);
+
+    const second = await restart(first);
+    await vi.waitFor(() => expect(spawns.at(-1)!.child.prompts).toEqual([RESTART_RESUME_PROMPT]));
+    expect(spawns).toHaveLength(2);
+    answer(spawns[1]!.child, "Звіт готовий");
+    await vi.waitFor(() => expect(second.registry.getScheduleRun(cut.run.id)).toMatchObject({ status: "done", summary: "Звіт готовий" }));
+
+    await vi.waitFor(() => expect(spawns[2]?.child.prompts).toHaveLength(1));
+    expect(spawns[2]!.child.prompts[0]).toContain("Перевір залежності");
+    expect(readFileSync((spawns[2]!.opts.configPaths as string[]).at(-1)!, "utf8")).toBe(NO_ASK_OVERLAY);
+    answer(spawns[2]!.child, "Залежності свіжі");
+    await vi.waitFor(() => expect(second.registry.getScheduleRun(waiting.id)).toMatchObject({ status: "done", summary: "Залежності свіжі" }));
+  });
+
+  it("keeps a run the plan's usage limit paused, and continues it after the reset", async () => {
+    const first = make();
+    first.bindProject("p1");
+    at("2026-11-06T19:30:00Z");
+    const task = await first.svc.create(agentDraft());
+    const run = await first.svc.runNow(task.id);
+    await vi.waitFor(() => expect(first.registry.getScheduleRun(run.id)?.sessionId).toBeDefined());
+    const session = first.registry.listSessions().find((s) => s.schedule?.id === task.id)!;
+    first.registry.updateSession(session.id, { ompSessionFile: "/tmp/paused.jsonl" });
+    // Resets at 21:30, before tomorrow's 19:00.
+    limitStop(spawns[0]!.child, 2 * 3_600_000);
+    await vi.waitFor(() => expect(first.registry.listSessions().find((s) => s.id === session.id)?.status).toBe("paused_limit"));
+
+    at("2026-11-06T20:00:00Z");
+    const second = await restart(first);
+    expect(second.registry.getScheduleRun(run.id)).toMatchObject({ status: "running" });
+    expect(spawns).toHaveLength(1);
+
+    // The 30-second tick, driven here like in «a project run».
+    const ticking = second.sup as unknown as { limitTick(): void };
+    at("2026-11-06T21:32:00Z");
+    ticking.limitTick();
+    await vi.waitFor(() => expect(spawns.at(-1)!.child.prompts).toEqual([LIMIT_RESUME_PROMPT]));
+    answer(spawns.at(-1)!.child, "Звіт готовий");
+    await vi.waitFor(() => expect(second.registry.getScheduleRun(run.id)).toMatchObject({ status: "done", summary: "Звіт готовий" }));
+  });
+
+  it("runs a run without a project again from the start, once", async () => {
+    vi.useRealTimers();
+    // The turn budget of a run nobody answers is a timer: faked, it goes with the test.
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    const first = make();
+    at("2026-11-06T08:00:00Z");
+    const task = await first.svc.create(draft({ kind: "agent", name: "Новини", prompt: "Збери новини про TypeScript", skills: [] }));
+    const run = await first.svc.runNow(task.id);
+    await vi.waitFor(() => expect(childIn(scheduleDir(task.id))?.prompts).toHaveLength(1));
+
+    const second = await restart(first);
+    expect(second.registry.getScheduleRun(run.id)).toMatchObject({ status: "running" });
+    await vi.waitFor(() => expect(spawns[1]?.child.prompts).toHaveLength(1));
+    expect(spawns[1]!.opts.cwd).toBe(scheduleDir(task.id));
+    expect(spawns[1]!.child.prompts[0]).toContain("Збери новини про TypeScript");
+    expect(second.slips()).toEqual([]);
+
+    // Cut a second time: it is not started a third time.
+    const third = await restart(second);
+    expect(third.registry.getScheduleRun(run.id)).toMatchObject({ status: "failed", reason: "run_failed", detail: "Kermanych was restarted during the run" });
+    expect(third.slips().at(-1)).toMatchObject({ kind: "run", status: "failed", reason: "run_failed" });
+    expect(spawns).toHaveLength(2);
+  });
+
+  it("with the switch off fails both kinds of run and retires the project run's session", async () => {
+    vi.useRealTimers();
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    const first = make();
+    first.bindProject("p1");
+    first.registry.setRestartResumeSettings({ autoResume: false });
+    at("2026-11-06T08:00:00Z");
+    const inProject = await first.svc.create(agentDraft());
+    const alone = await first.svc.create(draft({ kind: "agent", name: "Новини", prompt: "Збери новини", skills: [] }));
+    const { run, session } = await midTurn(first, inProject.id);
+    const oneShot = await first.svc.runNow(alone.id);
+    await vi.waitFor(() => expect(childIn(scheduleDir(alone.id))?.prompts).toHaveLength(1));
+
+    const second = await restart(first);
+    for (const id of [run.id, oneShot.id])
+      expect(second.registry.getScheduleRun(id)).toMatchObject({ status: "failed", reason: "run_failed", detail: "Kermanych was restarted during the run" });
+    await vi.waitFor(() => expect(second.registry.listSessions().find((s) => s.id === session.id)).toMatchObject({ status: "merged", worktreePath: "" }));
+    expect(spawns).toHaveLength(2);
   });
 });
 
