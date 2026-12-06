@@ -2,7 +2,7 @@
 // docs/specs/2026-12-05-multi-repo-tasks.md: which repository a pull request URL belongs to, the
 // merged-PR answer over several PRs, and what the agent is told about the repositories.
 import { describe, expect, it } from "vitest";
-import { crossRepoCommitBlock, crossRepoPrBlock, crossRepoPrState, docsWriteRepo, previewProjectId, prRepoKey, remoteRepoKey, repoAddedNotice, repoScopeNote, reposBlock, type RepoPull } from "../src";
+import { crossRepoCommitBlock, crossRepoPrBlock, crossRepoPrState, docsWriteRepo, previewProjectId, prRepoKey, readReposBlock, remoteRepoKey, repoAddedNotice, repoScopeNote, reposBlock, type RepoPull } from "../src";
 
 describe("matching a PR URL to its repository", () => {
   it("names the same repository for every remote form and every forge's PR URL", () => {
@@ -73,6 +73,19 @@ describe("the prompts", () => {
     expect(joined).not.toContain("moved into it");
     expect(joined).toContain("`plat-back-end/`");
     expect(repoAddedNotice("feature/x", folder, repos, "Platinum OS - BE", true)).toContain("the worktree you worked in moved into it");
+  });
+
+  it("the rest of the workspace is named as read-only copies, each with its role, branch and commit", () => {
+    const text = readReposBlock([
+      { name: "Platinum OS - BE", path: "/code/plat-back-end/.worktrees/kermanych-read", platform: "backend", branch: "dev", sha: "abc1234" },
+      { name: "Docs", path: "/code/docs/.worktrees/kermanych-read", branch: "", sha: "def5678" },
+    ]);
+    expect(text).toContain("- **Platinum OS - BE** (back end): `/code/plat-back-end/.worktrees/kermanych-read` — `dev` at `abc1234`\n");
+    expect(text).toContain("- **Docs**: `/code/docs/.worktrees/kermanych-read` — `def5678`\n");
+    expect(text).toContain("not in the operator's own checkout");
+    expect(text).toContain("git -C <copy> show origin/<branch>:<file>");
+    expect(text).toContain("add the repository to this task");
+    expect(readReposBlock([])).toBe("");
   });
 
   it("the PR step opens one PR per repository with changes and links them to each other", () => {

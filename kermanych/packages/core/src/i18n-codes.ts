@@ -41,6 +41,9 @@ export type NoticeCode =
   // supervisor.service.ts — the same two for a linked repository of a cross-repo session (docs/specs/2026-12-02-cross-repo-cards.md):
   | "base_fetch_failed_repo" // launch — the linked repository's origin/<base> could not be refreshed (params: { repo, base, ref })
   | "pr_behind_base_repo" // after a PR/commit turn — the linked repository's PR head lacks commits of origin/<base> (params: { repo, base, count })
+  // supervisor.service.ts launch — the rest of the workspace, for reading (docs/specs/2026-12-05-multi-repo-tasks.md, decision 12):
+  | "read_repos" // the read-only copies the agent was given, each with its branch and commit (params: { repos })
+  | "read_repos_stale" // origin could not be asked for some of them: those copies may be behind (params: { repos })
   // runtime/*-runtime.ts — a runtime child that DIED MID-SESSION, long after its launch was
   // called a success. The launch-time twins of these live in `ApiErrorCode` below: the same
   // machine fault is a thrown error when it stops a session from starting, and a transcript
@@ -231,6 +234,8 @@ export const NOTICE_CODES = [
   "conflict_fix_push_failed",
   "base_fetch_failed_repo",
   "pr_behind_base_repo",
+  "read_repos",
+  "read_repos_stale",
   "omp_not_authenticated",
   "omp_binary_missing",
   "project_dir_missing",

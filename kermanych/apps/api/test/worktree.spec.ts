@@ -1,7 +1,7 @@
 // apps/api/test/worktree.spec.ts
-import { afterEach, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { WorktreeService, runGit } from "../src/worktree/worktree.service";
@@ -145,6 +145,62 @@ test("moveWorktree takes the tree elsewhere with its branch, its uncommitted and
   } finally {
     rmSync(join(to, "..", ".."), { recursive: true, force: true });
   }
+});
+
+// docs/specs/2026-12-05-multi-repo-tasks.md, decision 11: the copy of a repository that sessions
+// working elsewhere read.
+test("readCopy keeps one detached copy at the base's tip: shared for two minutes, then reset over whatever a reader left, and made anew when it is gone", async () => {
+  const clock = vi.spyOn(Date, "now");
+  const t0 = 1_800_000_000_000;
+  clock.mockReturnValue(t0);
+  const dir = join(repo, ".worktrees", "kermanych-read");
+  const tip = (): string => git(repo, "rev-parse", "dev").trim().slice(0, 10);
+  try {
+    const first = await wt.readCopy(repo, "dev");
+    expect(first).toEqual({ path: dir, sha: tip(), stale: false });
+    expect(git(dir, "branch", "--show-current").trim()).toBe("");
+
+    // A reader's leftovers, and the base moving on.
+    writeFileSync(join(dir, "file.txt"), "scribbled\n");
+    writeFileSync(join(dir, "junk.txt"), "junk\n");
+    writeFileSync(join(repo, "file.txt"), "next\n");
+    git(repo, "commit", "-aqm", "next");
+
+    clock.mockReturnValue(t0 + 60_000);
+    expect((await wt.readCopy(repo, "dev")).sha).toBe(first.sha);
+
+    clock.mockReturnValue(t0 + 121_000);
+    expect((await wt.readCopy(repo, "dev")).sha).toBe(tip());
+    expect(readFileSync(join(dir, "file.txt"), "utf8")).toBe("next\n");
+    expect(existsSync(join(dir, "junk.txt"))).toBe(false);
+    expect(git(repo, "branch", "--show-current").trim()).toBe("dev");
+
+    rmSync(dir, { recursive: true, force: true });
+    clock.mockReturnValue(t0 + 300_000);
+    expect(await wt.readCopy(repo, "dev")).toEqual({ path: dir, sha: tip(), stale: false });
+    expect(readFileSync(join(dir, "file.txt"), "utf8")).toBe("next\n");
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+test("removeReadCopy takes the copy away without running the repository's teardown in it", async () => {
+  mkdirSync(join(repo, ".kermanych"));
+  writeFileSync(join(repo, ".kermanych", "worktree.json"), JSON.stringify({ teardown: 'touch "$KERMANYCH_ROOT_PATH/torn-down"' }));
+  git(repo, "add", "-A");
+  git(repo, "commit", "-qm", "worktree config");
+  const copy = await wt.readCopy(repo, "dev");
+
+  await wt.removeReadCopy(repo);
+
+  expect(existsSync(copy.path)).toBe(false);
+  expect(existsSync(join(repo, ".worktrees", "kermanych-read"))).toBe(false);
+  expect(existsSync(join(repo, "torn-down"))).toBe(false);
+  expect(await wt.listWorktrees(repo)).toHaveLength(1);
+});
+
+test("readCopy rejects when the base names nothing, so the caller goes on without a copy", async () => {
+  await expect(wt.readCopy(repo, "no-such-branch")).rejects.toThrow("git worktree add failed");
 });
 
 test("listBranches returns the repo's local branch names", async () => {

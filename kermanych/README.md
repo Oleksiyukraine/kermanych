@@ -2484,6 +2484,24 @@ even when the two live in separate repositories (separate projects of one worksp
   «PR змерджено» / «Закрити задачу» appears only once all of them are merged, and only then does
   the card move to «Завершені».
 
+**The rest of the workspace, for reading.** A task of one repository often needs to know how
+the other side works. Every agent Kermanych's own harness runs — and its reviews and tester
+runs — gets a read-only copy of each other project of its workspace that is bound on this
+machine and is not a repository of the task: one detached worktree per repository,
+`<repo>/.worktrees/kermanych-read`, shared by all sessions, at the commit a session launched
+now would fork from (the default branch, refreshed from origin). It is refreshed when a session
+starts or wakes, at most once in two minutes per repository, and whatever a reader left in it
+is thrown away; it gets no `.env` and no worktree setup. The agent is given the copy's
+directory (`--add-dir`) and told, in its system prompt, each copy's path, role, branch and
+commit; to read there and not in your own checkout of that repository; never to edit, commit
+or switch branches there; how to look at a branch that is not merged yet (`git -C <copy> fetch
+origin <branch>`, then `git show origin/<branch>:<file>`); and to tell you when the task needs
+a change there, so that you add the repository with «Додати репозиторій». The log says once
+which copies the agent has and at which commit, and warns when origin could not be asked. A
+copy that cannot be made is left out and the session starts without it. The copy is removed
+with its project. Native sessions, «Синергія» prototypes and discussion branches get none; a
+research session keeps reading the workspace's checkouts as before.
+
 (Spec: `docs/specs/2026-12-05-multi-repo-tasks.md`, which replaces
 `docs/specs/2026-12-02-cross-repo-cards.md` and keeps its PR, loop and finish decisions.)
 

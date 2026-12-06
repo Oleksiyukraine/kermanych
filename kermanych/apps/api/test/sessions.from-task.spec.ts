@@ -111,6 +111,7 @@ function make(branchNames?: BranchNameService) {
     hasUncommitted: vi.fn().mockResolvedValue(false),
     listBranches: vi.fn().mockResolvedValue([]),
     moveWorktree: vi.fn().mockResolvedValue(undefined),
+    readCopy: vi.fn(async (repo: string) => ({ path: `${repo}/.worktrees/kermanych-read`, sha: "abc1234567", stale: false })),
   };
   // The launch path only forwards this client to @kermanych/cloud, which is mocked above.
   const auth = {
@@ -793,7 +794,8 @@ describe("multi-repo cards", () => {
         worktreePath: `${FOLDER}/proj`,
         extraRepos: [{ projectId: BE, worktreePath: `${FOLDER}/be`, baseBranch: "dev" }],
       });
-      expect(started.at(-1)).toMatchObject({ cwd: FOLDER, fork: "/tmp/old.jsonl", addDirs: [`${FOLDER}/proj`, `${FOLDER}/be`] });
+      // The workspace's third repository stays what it was: a copy to read.
+      expect(started.at(-1)).toMatchObject({ cwd: FOLDER, fork: "/tmp/old.jsonl", addDirs: [`${FOLDER}/proj`, `${FOLDER}/be`, "/srv/code/be/.worktrees/kermanych-read"] });
       const told = prompts.at(-1)![0] as string;
       expect(told).toContain("added the repository **BE**");
       expect(told).toContain("the worktree you worked in moved into it");
@@ -855,6 +857,61 @@ describe("multi-repo cards", () => {
       task({ assigneeId: USER });
       const launched = await sup.createSessionFromTask("task-1", USER);
       await expect(sup.addSessionRepo(launched.id, BE)).rejects.toMatchObject({ code: "repo_add_busy" });
+    });
+  });
+
+  // Decisions 10–12: the other repositories of the workspace, as read-only copies.
+  describe("the rest of the workspace, for reading", () => {
+    const WS = "00000000-0000-4000-8000-000000000ws1";
+    const COPY = "/tmp/be/.worktrees/kermanych-read";
+
+    // A card of one repository, in a workspace whose other repository is bound here too.
+    function neighbour(registry: RegistryService): void {
+      // The local rows carry their workspace, as the projects sync leaves them.
+      bind(registry);
+      registry.upsertProject({ id: PROJECT, name: "kermanych", workspaceId: WS, createdAt: NOW });
+      cloudProjects[0]!.docsRequired = true;
+      registry.upsertProject({ id: BE, name: "Platinum BE", localRepoPath: "/tmp/be", workspaceId: WS, platform: "backend", defaultBranch: "dev", createdAt: NOW });
+      task({ assigneeId: USER });
+    }
+
+    it("gives a single-repository agent the neighbour's copy, names it in the system prompt and the log, and keeps the project's documentation policy", async () => {
+      const { sup, registry, worktree } = make();
+      neighbour(registry);
+
+      const s = await sup.createSessionFromTask("task-1", USER);
+
+      expect(worktree.readCopy).toHaveBeenCalledWith("/tmp/be", "dev");
+      const opts = started[0] as { addDirs?: string[]; appendSystemPrompt: string };
+      expect(opts.addDirs).toEqual([COPY]);
+      expect(opts.appendSystemPrompt).toContain(`- **Platinum BE** (back end): \`${COPY}\` — \`dev\` at \`abc1234567\``);
+      expect(opts.appendSystemPrompt).toContain("## Documentation policy (this project)");
+      // The opening prompt is the task alone: a copy is not a repository of the task.
+      expect(prompts[0]![0]).not.toContain("kermanych-read");
+      expect(sup.getTranscript(s.id).find((e) => e.kind === "notice")).toMatchObject({ code: "read_repos", params: { repos: "Platinum BE (dev @ abc1234567)" } });
+    });
+
+    it("starts the agent without a copy that could not be made", async () => {
+      const { sup, registry, worktree } = make();
+      neighbour(registry);
+      worktree.readCopy.mockRejectedValue(new Error("git worktree add failed"));
+
+      await sup.createSessionFromTask("task-1", USER);
+
+      expect(started).toHaveLength(1);
+      expect(started[0]).toHaveProperty("addDirs", undefined);
+      expect(started[0]).toMatchObject({ appendSystemPrompt: expect.not.stringContaining("read-only copy") });
+    });
+
+    it("gives none to a repository the task works in", async () => {
+      const { sup, registry, worktree } = make();
+      bind(registry);
+      bindBe(registry);
+      task({ assigneeId: USER, linkedProjectIds: [BE] });
+
+      await sup.createSessionFromTask("task-1", USER);
+
+      expect(worktree.readCopy).not.toHaveBeenCalled();
     });
   });
 });

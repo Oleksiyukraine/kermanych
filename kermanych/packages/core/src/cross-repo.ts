@@ -71,6 +71,41 @@ export function repoAddedNotice(branch: string, folder: string, repos: readonly 
   ].join("");
 }
 
+/** A repository of the workspace the session does not work in, as its read-only copy (decision 11). */
+export type ReadRepoEntry = {
+  /** The project's name. */
+  name: string;
+  /** The copy: a detached worktree of the repository, shared by every session. */
+  path: string;
+  platform?: Platform;
+  /** The repository's default branch; "" when the copy is of whatever its checkout was on. */
+  branch: string;
+  /** The commit the copy is at, abbreviated. */
+  sha: string;
+};
+
+/**
+ * The rest of the workspace, for reading (decision 12). Ends the system-prompt append of every
+ * spawn that gets the copies. "" when there is nothing to read.
+ */
+export function readReposBlock(repos: readonly ReadRepoEntry[]): string {
+  if (!repos.length) return "";
+  return [
+    `The workspace has ${repos.length === 1 ? "another repository" : "other repositories"} this task does not work in. `,
+    "Kermanych keeps a read-only copy of each, at the latest commit of its default branch:\n",
+    ...repos.map((r) => {
+      const role = repoRole(r.platform);
+      return `- **${r.name}**${role ? ` (${role})` : ""}: \`${r.path}\` — ${r.branch ? `\`${r.branch}\` at ` : ""}\`${r.sha}\`\n`;
+    }),
+    "\nWhen you need to know how the other side works (an endpoint, a type, a contract), read it in that copy, not in the ",
+    "operator's own checkout of the repository. The copies are shared by every session and Kermanych refreshes them itself: ",
+    "never edit, commit, or create a branch or a worktree there, and never run `checkout`, `pull`, `reset` or `stash` in them. ",
+    "To look at a branch that is not merged yet, fetch it without checking it out — `git -C <copy> fetch origin <branch>` — and ",
+    "read it with `git -C <copy> show origin/<branch>:<file>` or `git -C <copy> diff HEAD...origin/<branch>`. If the task needs ",
+    "a change in one of these repositories, do not make it there: tell the operator, who can add the repository to this task.",
+  ].join("");
+}
+
 function repoTargets(repos: readonly CrossRepoEntry[]): string {
   return repos.map((r) => `- **${r.name}**: \`${r.path}\`${r.base ? `, base \`${r.base}\`` : ""}\n`).join("");
 }

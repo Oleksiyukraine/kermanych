@@ -806,6 +806,7 @@ export {
   repoRole,
   reposBlock,
   repoAddedNotice,
+  readReposBlock,
   repoScopeNote,
   docsWriteRepo,
   previewProjectId,
@@ -815,6 +816,7 @@ export {
   remoteRepoKey,
   crossRepoPrState,
   type CrossRepoEntry,
+  type ReadRepoEntry,
 } from "./cross-repo";
 export {
   PR_LOOP_MODES,

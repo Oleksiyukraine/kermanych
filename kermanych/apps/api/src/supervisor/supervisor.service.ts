@@ -157,6 +157,8 @@ import {
   type DecisionAnswer,
   type DecisionQuestion,
   reposBlock,
+  readReposBlock,
+  type ReadRepoEntry,
   repoScopeNote,
   docsWriteRepo,
   sessionFolderOf,
@@ -1384,12 +1386,51 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // the session folder's; `block`, the repositories' folders and roles, which also ends the
   // opening prompt; and `append` for the system prompt — the block, then the documentation policy
   // of every repository whose project has the switch on, each naming its repository's folder.
-  private crossRepoSpawn(s: Session): { addDirs?: string[]; block: string; append: string } {
+  // And what a session of any number of repositories gets of the rest of its workspace (decisions
+  // 10–12): `copies`, the read-only copies, their directories added too, and `read`, the
+  // paragraph that ends the system prompt. `kind`: what is being spawned, when it is not `s`
+  // itself (a discussion forked from it).
+  private async crossRepoSpawn(s: Session, kind: Session["kind"] = s.kind): Promise<{ addDirs?: string[]; block: string; append: string; read: string; copies: (ReadRepoEntry & { stale: boolean })[] }> {
     const { branch, folder, entries } = this.crossRepoEntries(s);
-    if (!entries.length) return { block: "", append: "" };
-    const block = reposBlock(branch, folder, entries);
+    const copies = await this.readCopies(s, kind);
+    const block = entries.length ? reposBlock(branch, folder, entries) : "";
     const docs = entries.flatMap((e) => (e.project.docsRequired ? [docsPolicyAppend(docsPolicy(e.project.docsPolicy), e)] : []));
-    return { addDirs: entries.map((e) => e.path), block, append: [block, ...docs].filter(Boolean).join("\n\n") };
+    const addDirs = [...entries.map((e) => e.path), ...copies.map((c) => c.path)];
+    return { ...(addDirs.length ? { addDirs } : {}), block, append: [block, ...docs].filter(Boolean).join("\n\n"), read: readReposBlock(copies), copies };
+  }
+
+  // The rest of the workspace, for reading (decisions 10 and 11): the read-only copy of every
+  // other project of the session's workspace bound on this machine — not of a repository the
+  // session works in, and one per checkout. For every session Kermanych's own harness runs with
+  // tools that can use it: not a native one, not a «Синергія» prototype, not a tool-less
+  // discussion, and not a research chat, which reads the workspace its own way (researchProjects).
+  // Each copy is refreshed first (WorktreeService.readCopy); one that cannot be made is left out,
+  // and the spawn goes on without it.
+  private async readCopies(s: Session, kind: Session["kind"]): Promise<(ReadRepoEntry & { stale: boolean })[]> {
+    const { owner, repos } = this.linkedRepos(s);
+    if (owner.native || owner.synergy || kind === "chat" || kind === "discussion") return [];
+    const projects = this.registry.listProjects();
+    const own = projects.find((p) => p.id === owner.projectId);
+    if (!own?.workspaceId) return [];
+    const seen = new Set([own.localRepoPath, ...repos.map((r) => r.project.localRepoPath)]);
+    const others = projects.filter((p) => {
+      if (p.workspaceId !== own.workspaceId || !p.localRepoPath || seen.has(p.localRepoPath)) return false;
+      seen.add(p.localRepoPath);
+      return true;
+    });
+    const copies = await Promise.all(
+      others.map(async (p) => {
+        try {
+          const branch = p.defaultBranch || (await this.worktree.currentBranch(p.localRepoPath));
+          const copy = await this.worktree.readCopy(p.localRepoPath, branch);
+          return [{ name: p.name, ...(p.platform ? { platform: p.platform } : {}), branch, ...copy }];
+        } catch (err) {
+          console.warn(`[supervisor] no read-only copy of ${p.name} for session ${s.id}: ${(err as Error).message}`);
+          return [];
+        }
+      }),
+    );
+    return copies.flat();
   }
 
   // The repository of a multi-repo session that is a checkout of `projectId`, as the prompts name
@@ -1446,6 +1487,10 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       await this.preview?.forget(c.id);
       if (repo) await this.worktree.removeWorktree(repo, c.worktreePath);
     }
+    // Its read-only copy goes too (docs/specs/2026-12-05-multi-repo-tasks.md, decision 11),
+    // unless another project is bound to the same checkout.
+    if (repo && !this.registry.listProjects().some((p) => p.id !== id && p.localRepoPath === repo))
+      await this.worktree.removeReadCopy(repo).catch((err: unknown) => console.warn(`[supervisor] could not remove the read-only copy of ${repo}: ${(err as Error).message}`));
     this.registry.removeProject(id);
     this.events.next({ type: "project_removed", projectId: id });
   }
@@ -2003,8 +2048,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // question per message over the skills and helpers that say «in waves»
   // (docs/specs/2026-12-02-decision-questionnaire-switch.md). `crossRepo`: a multi-repo session's
   // repositories and the documentation policy of each (crossRepoSpawn's `append`), which takes
-  // the single project's policy's place.
-  private systemAppendOpts(id: string, projectId: string, kind: Session["kind"], synergy?: string, crossRepo?: string): { appendSystemPrompt?: string } {
+  // the single project's policy's place. `readRepos`: the rest of the workspace as read-only
+  // copies (crossRepoSpawn's `read`).
+  private systemAppendOpts(id: string, projectId: string, kind: Session["kind"], synergy?: string, crossRepo?: string, readRepos?: string): { appendSystemPrompt?: string } {
     const language = languageAppendFor(this.registry.getAuthSession()?.agentLanguage);
     const projects = this.registry.listProjects();
     const project = projects.find((p) => p.id === projectId);
@@ -2013,8 +2059,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     const oneQuestion =
       kind !== "discussion" && !this.registry.getQuestionnaireSettings().enabled && !this.unattended(id) ? ONE_QUESTION_APPEND : undefined;
     // The machine resource paragraph (test workers, no watch mode) while limits apply; a
-    // multi-repo session's repositories, roles and documentation policies last.
-    const append = [language, docs, oneQuestion, this.resources?.promptParagraph(), launchAppendFor(kind, research), synergy, crossRepo].filter(Boolean).join("\n\n");
+    // multi-repo session's repositories, roles and documentation policies, then the repositories
+    // it may only read, last.
+    const append = [language, docs, oneQuestion, this.resources?.promptParagraph(), launchAppendFor(kind, research), synergy, crossRepo, readRepos].filter(Boolean).join("\n\n");
     return append ? { appendSystemPrompt: append } : {};
   }
 
@@ -2164,8 +2211,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     const configPath = saved.synergy ? undefined : await this.ompSkills(saved, cwd, id, fork ? id : undefined);
     const extensionPath = saved.synergy ? undefined : await this.ompTriggers(saved, cwd, id);
     const browserMcp = this.browser?.bindingFor(id);
-    const cross = this.crossRepoSpawn(saved);
-    const rpc = createRuntime({ cwd, addDirs: cross.addDirs, model, ...(effort ? { thinking: effort } : {}), ...(fork ? { fork } : {}), ...launchToolsFor(saved), ...(await this.spawnOpts(id, cwd, configPath)), ...(extensionPath ? { extensionPath } : {}), ...(browserMcp ? { mcp: browserMcp } : {}), ...this.systemAppendOpts(id, project.id, saved.kind, synergy, cross.append) });
+    const cross = await this.crossRepoSpawn(saved);
+    const rpc = createRuntime({ cwd, addDirs: cross.addDirs, model, ...(effort ? { thinking: effort } : {}), ...(fork ? { fork } : {}), ...launchToolsFor(saved), ...(await this.spawnOpts(id, cwd, configPath)), ...(extensionPath ? { extensionPath } : {}), ...(browserMcp ? { mcp: browserMcp } : {}), ...this.systemAppendOpts(id, project.id, saved.kind, synergy, cross.append, cross.read) });
     const live = this.wireLive(id, rpc, "queued");
     try {
       await this.startChild(id, rpc);
@@ -2174,6 +2221,14 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
         this.rehydrate(live, id, await rpc.getAllMessages());
         this.events.next({ type: "transcript_reset", sessionId: id, entries: live.transcript });
       }
+      // Decision 12: one row for what the agent may read of the rest of the workspace, and a
+      // warning for the copies origin could not be asked about.
+      const named = (copies: typeof cross.copies) => copies.map((c) => `${c.name} (${c.branch ? `${c.branch} @ ` : ""}${c.sha})`).join(", ");
+      const behind = cross.copies.filter((c) => c.stale);
+      if (cross.copies.length)
+        this.appendEntry(id, this.noticeEntry({ text: `Для читання агент має копії інших репозиторіїв воркспейсу: ${named(cross.copies)}.`, code: "read_repos", params: { repos: named(cross.copies) } }));
+      if (behind.length)
+        this.appendEntry(id, this.noticeEntry({ text: `Не вдалося оновити з origin: ${named(behind)} — копії на стані останнього вдалого fetch.`, code: "read_repos_stale", params: { repos: named(behind) } }, "warn"));
       if (staleFrom && baseBranch)
         this.appendEntry(
           id,
@@ -2407,8 +2462,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     const configPath = await this.ompSkills(s, cwd, child.id, parentId);
     const extensionPath = await this.ompTriggers(s, cwd, child.id);
     // A multi-repo parent's repositories, roles and policies reach the fork too.
-    const cross = this.crossRepoSpawn(s);
-    const rpc = createRuntime({ cwd, addDirs: cross.addDirs, fork: forkHandle, ...launchToolsFor({ kind: "discussion" }), ...(await this.spawnOpts(child.id, cwd, configPath)), ...(extensionPath ? { extensionPath } : {}), ...this.systemAppendOpts(child.id, s.projectId, "discussion", undefined, cross.append) });
+    const cross = await this.crossRepoSpawn(s, "discussion");
+    const rpc = createRuntime({ cwd, addDirs: cross.addDirs, fork: forkHandle, ...launchToolsFor({ kind: "discussion" }), ...(await this.spawnOpts(child.id, cwd, configPath)), ...(extensionPath ? { extensionPath } : {}), ...this.systemAppendOpts(child.id, s.projectId, "discussion", undefined, cross.append, cross.read) });
     const childLive = this.wireLive(child.id, rpc, "queued");
     try {
       await this.startChild(child.id, rpc);
@@ -2488,8 +2543,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
 
     const configPath = await this.ompSkills(s, cwd, child.id);
     const extensionPath = await this.ompTriggers(s, cwd, child.id);
-    const cross = this.crossRepoSpawn(s);
-    const rpc = createRuntime({ cwd, addDirs: cross.addDirs, ...launchToolsFor({ kind: "review" }), ...(await this.spawnOpts(child.id, cwd, configPath)), ...(extensionPath ? { extensionPath } : {}), ...this.systemAppendOpts(child.id, s.projectId, "review", undefined, cross.append) });
+    const cross = await this.crossRepoSpawn(s, "review");
+    const rpc = createRuntime({ cwd, addDirs: cross.addDirs, ...launchToolsFor({ kind: "review" }), ...(await this.spawnOpts(child.id, cwd, configPath)), ...(extensionPath ? { extensionPath } : {}), ...this.systemAppendOpts(child.id, s.projectId, "review", undefined, cross.append, cross.read) });
     const childLive = this.wireLive(child.id, rpc, "queued");
     try {
       await this.startChild(child.id, rpc);
@@ -2621,8 +2676,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     const configPath = await this.ompSkills(child, cwd, child.id);
     const extensionPath = await this.ompTriggers(child, cwd, child.id);
     const browserMcp = this.browser?.bindingFor(child.id);
-    const cross = this.crossRepoSpawn(child);
-    const rpc = createRuntime({ cwd, addDirs: cross.addDirs, ...(child.model ? { model: child.model } : {}), ...(child.effort ? { thinking: child.effort } : {}), ...launchToolsFor({ kind: "review" }), ...(await this.spawnOpts(child.id, cwd, configPath)), ...(extensionPath ? { extensionPath } : {}), ...(browserMcp ? { mcp: browserMcp } : {}), ...this.systemAppendOpts(child.id, child.projectId, "review", undefined, cross.append) });
+    const cross = await this.crossRepoSpawn(child);
+    const rpc = createRuntime({ cwd, addDirs: cross.addDirs, ...(child.model ? { model: child.model } : {}), ...(child.effort ? { thinking: child.effort } : {}), ...launchToolsFor({ kind: "review" }), ...(await this.spawnOpts(child.id, cwd, configPath)), ...(extensionPath ? { extensionPath } : {}), ...(browserMcp ? { mcp: browserMcp } : {}), ...this.systemAppendOpts(child.id, child.projectId, "review", undefined, cross.append, cross.read) });
     const childLive = this.wireLive(child.id, rpc, "queued");
     try {
       await this.startChild(child.id, rpc);
@@ -6325,9 +6380,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // run (docs/specs/2026-11-04-qa-tester-agent.md, decision 8) do.
     const browserMcp = (s.kind === "discussion" || s.kind === "review") && s.tester !== true ? undefined : this.browser?.bindingFor(id);
     // A multi-repo session (or a fork of one) wakes with its repositories, roles and policies again.
-    const cross = this.crossRepoSpawn(s);
+    const cross = await this.crossRepoSpawn(s);
     const seed = fork && resumeHandle ? { fork: resumeHandle, ...(s.model ? { model: s.model } : {}) } : {};
-    const rpc = createRuntime({ cwd: dir, addDirs: cross.addDirs, ...seed, ...launchToolsFor(s), ...(await this.spawnOpts(id, dir, configPath)), ...(extensionPath ? { extensionPath } : {}), ...(browserMcp ? { mcp: browserMcp } : {}), ...this.systemAppendOpts(id, s.projectId, s.kind, synergy, cross.append) });
+    const rpc = createRuntime({ cwd: dir, addDirs: cross.addDirs, ...seed, ...launchToolsFor(s), ...(await this.spawnOpts(id, dir, configPath)), ...(extensionPath ? { extensionPath } : {}), ...(browserMcp ? { mcp: browserMcp } : {}), ...this.systemAppendOpts(id, s.projectId, s.kind, synergy, cross.append, cross.read) });
     const live = this.wireLive(id, rpc, s.status);
     try {
       await this.startChild(id, rpc);

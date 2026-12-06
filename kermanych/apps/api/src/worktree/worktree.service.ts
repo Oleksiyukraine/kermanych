@@ -4,7 +4,7 @@ import { spawn } from "node:child_process";
 import { mkdir, readdir, readFile, realpath, rm, rmdir, stat } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { addedFileDiff, splitDiff, type SplitDiff } from "./split-diff";
-import { isGitBranchName, WORKTREE_FOLDERS, type TreeEntry, type FileContent, type ReleaseCommit } from "@kermanych/core";
+import { isGitBranchName, worktreeDir, WORKTREE_FOLDERS, type TreeEntry, type FileContent, type ReleaseCommit } from "@kermanych/core";
 import { credentialEnv } from "../git/git-credentials";
 import { ompServices, within } from "../runtime/omp-services";
 import { runWorktreeTeardown } from "./worktree-config";
@@ -42,6 +42,15 @@ const BRANCH_FETCH_TIMEOUT_MS = 15_000;
 // Ceiling on the api's own push of a «Синергія» branch: a prototype is small, but the operator
 // waits on it in the «Задача →» dialog.
 const PUSH_TIMEOUT_MS = 60_000;
+
+// A repository's read-only copy (docs/specs/2026-12-05-multi-repo-tasks.md, decision 11): its
+// folder under the repository's worktrees folder, and how long a refresh is good for — sessions
+// that start within it share one.
+export const READ_COPY_FOLDER = "kermanych-read";
+const READ_COPY_REFRESH_MS = 120_000;
+
+/** A read-only copy as it stands: where, at which commit, and whether origin could not be asked. */
+export type ReadCopy = { path: string; sha: string; stale: boolean };
 
 // A small extension→MIME table for the docs raw route. Anything not listed streams as
 // application/octet-stream, which a browser downloads rather than mis-renders.
@@ -203,6 +212,52 @@ export class WorktreeService {
     if (!r.ok) throw new Error(`git checkout failed: ${r.out}`);
     const c = await git(dir, ["clean", "-fd"]);
     if (!c.ok) throw new Error(`git clean failed: ${c.out}`);
+  }
+
+  // The repository's read-only copy (docs/specs/2026-12-05-multi-repo-tasks.md, decision 11): one
+  // detached worktree, `<repo>/.worktrees/kermanych-read`, shared by every session that reads
+  // this repository without working in it — so no agent has a reason to fetch, switch or scan
+  // branches in the operator's own checkout. Made, or reset to the commit a session launched now
+  // would fork from (forkStart of `base`, the default branch; HEAD when there is none), with
+  // whatever a reader left in it thrown away. No carried files, no setup: it is read, never run.
+  // Refreshes of one repository run one after another, and a result is good for two minutes:
+  // sessions that start together share one fetch. Rejects when the copy cannot be made; the
+  // caller starts its session without it.
+  private readCopies = new Map<string, { at: number; copy: Promise<ReadCopy> }>();
+
+  readCopy(repoDir: string, base: string): Promise<ReadCopy> {
+    const known = this.readCopies.get(repoDir);
+    if (known && Date.now() - known.at < READ_COPY_REFRESH_MS) return known.copy;
+    const refresh = () => this.refreshReadCopy(repoDir, base);
+    const copy = known ? known.copy.then(refresh, refresh) : refresh();
+    this.readCopies.set(repoDir, { at: Date.now(), copy });
+    return copy;
+  }
+
+  private async refreshReadCopy(repoDir: string, base: string): Promise<ReadCopy> {
+    const dir = worktreeDir(repoDir, READ_COPY_FOLDER);
+    const from = base ? await this.forkStart(repoDir, base) : { ref: "HEAD", stale: false };
+    const there = await stat(join(dir, ".git")).then(() => true, () => false);
+    if (!there || !(await this.resetDetached(dir, from.ref).then(() => true, () => false))) {
+      // No copy yet, or one git no longer takes (removed by hand, its registration gone): anew.
+      await this.dropReadCopy(repoDir, dir);
+      await this.addDetachedWorktree(repoDir, dir, from.ref);
+    }
+    return { path: dir, sha: (await this.revParse(dir, "HEAD")).slice(0, 10), stale: from.stale };
+  }
+
+  // Not removeWorktree: the copy holds the repository's `.kermanych/worktree.json`, and a
+  // `teardown` must never run in a tree whose `setup` never did.
+  private async dropReadCopy(repoDir: string, dir: string): Promise<void> {
+    await git(repoDir, ["worktree", "remove", "--force", dir]);
+    await rm(dir, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
+    await git(repoDir, ["worktree", "prune"]);
+  }
+
+  // The copy goes with its project.
+  async removeReadCopy(repoDir: string): Promise<void> {
+    this.readCopies.delete(repoDir);
+    await this.dropReadCopy(repoDir, worktreeDir(repoDir, READ_COPY_FOLDER));
   }
 
   // Push a local branch to origin and set its upstream (docs/specs/2026-11-09-merge-design-into-

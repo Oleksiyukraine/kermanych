@@ -4932,6 +4932,9 @@ export const en: MessageSchema = {
     conflict_fix_push_failed: 'Could not push {branch}: {reason}. Press “Fix” again or “Commit” in the “Finish the session” window.',
     base_fetch_failed_repo: 'Repository “{repo}”: could not update origin/{base} — the branch was created from {ref} as of the last successful fetch, so the base may not be the latest.',
     pr_behind_base_repo: 'The PR in repository “{repo}” is missing {count} commit from origin/{base}: the agent did not merge the base or did not push the merge. Press “Commit” in the “Finish the session” window. | The PR in repository “{repo}” is missing {count} commits from origin/{base}: the agent did not merge the base or did not push the merge. Press “Commit” in the “Finish the session” window.',
+    // The rest of the workspace, for reading (2026-12-05-multi-repo-tasks spec, decision 12).
+    read_repos: 'For reading, the agent has copies of the workspace’s other repositories: {repos}.',
+    read_repos_stale: 'Could not update from origin: {repos} — these copies are as of the last successful fetch.',
     // The backend child died MID-SESSION — its launch succeeded long ago, so there is nobody to
     // throw to and this transcript row is the only account of it. The same fault at launch time
     // becomes a `runtime_*` error above instead.
