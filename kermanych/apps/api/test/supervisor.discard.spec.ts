@@ -28,7 +28,7 @@ import type { WorktreeService } from "../src/worktree/worktree.service";
 function make() {
   const registry = new RegistryService(":memory:");
   const worktree = {
-    removeWorktree: vi.fn(), removeBranch: vi.fn(), checkout: vi.fn(),
+    removeWorktree: vi.fn(), removeBranch: vi.fn(), checkout: vi.fn(), removeReadCopy: vi.fn().mockResolvedValue(undefined),
     currentBranch: vi.fn().mockResolvedValue("main"),
   } as any;
   // docs/specs/2026-11-03-session-browser-preview.md, decision 7: the lifecycle stops the preview.
@@ -106,7 +106,7 @@ describe("discard + cascade", () => {
   it("archive keeps the device clones; every delete path removes them", async () => {
     const registry = new RegistryService(":memory:");
     // The delete paths' git calls only; this test is about the device.
-    const worktree = { removeWorktree: vi.fn(), removeBranch: vi.fn(), checkout: vi.fn(), currentBranch: vi.fn().mockResolvedValue("main") } as unknown as WorktreeService;
+    const worktree = { removeWorktree: vi.fn(), removeBranch: vi.fn(), checkout: vi.fn(), removeReadCopy: vi.fn().mockResolvedValue(undefined), currentBranch: vi.fn().mockResolvedValue("main") } as unknown as WorktreeService;
     const fake = fakeDevice();
     const preview = new PreviewService(registry, fake.device);
     preview.opts.root = mkdtempSync(join(tmpdir(), "kmq-discard-preview-"));
