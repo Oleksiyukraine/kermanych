@@ -4325,7 +4325,7 @@ export const en: MessageSchema = {
         kanbanMinion: 'auto-run: «minion» — the Minion on the author’s machine may take the task by itself; «decision needed» in review — the run awaits your answer; «not needed» in done — the problem is already fixed, the card repeats another, or the code is gone',
         splitButton: 'split: a click runs the default action, ▾ lists the other ways, each with a caption',
       },
-      userTitle: '@oleksii-motornyi · sign out',
+      userTitle: "{'@'}oleksii-motornyi · sign out",
       subNavAria: 'Section demo',
       skillsHint: 'skills library',
       modal: {
