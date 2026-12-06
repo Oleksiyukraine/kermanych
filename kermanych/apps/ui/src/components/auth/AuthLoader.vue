@@ -36,15 +36,16 @@
 import { onMounted, onUnmounted } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { PIXEL_CELL, pixelWord } from '../../lib/pixel-word';
-import { SIGN_IN_QUOTES, markSignInLoader } from '../../lib/sign-in-loader';
+import { markSignInLoader, signInQuote } from '../../lib/sign-in-loader';
 
 // `status`: the screen-reader line; the splash passes its start-up step, the rest sign in.
 defineProps<{ status?: string }>();
 
 const { t } = useI18n();
 const word = pixelWord('КЕРМАНИЧ');
-// One quote per showing: it does not change while the loader is on screen.
-const quote = SIGN_IN_QUOTES[Math.floor(Math.random() * SIGN_IN_QUOTES.length)];
+// One quote per launch (lib/sign-in-loader.ts): the splash and any sign-in wait after it show
+// the same one, so it does not change before it can be read.
+const quote = signInQuote();
 
 onMounted(() => markSignInLoader(performance.now()));
 onUnmounted(() => markSignInLoader(null));

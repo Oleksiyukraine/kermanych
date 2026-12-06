@@ -1125,7 +1125,8 @@ starts the API in-process — no browser, no separate dev servers.
 
 The window opens as soon as the API's port is chosen, while the API is still starting. The
 splash is the sign-in loader: the word КЕРМАНИЧ gathering from pixels and a random engineer's
-quote (`boot/splash.ts`, spec `docs/specs/2026-11-15-sign-in-pixel-loader.md`). It stays at
+quote (`boot/splash.ts`, spec `docs/specs/2026-11-15-sign-in-pixel-loader.md`). The quote is
+picked once per launch: the sign-in screens after the splash show the same one. It stays at
 least 3 seconds and fades out once the app has mounted. Screen readers hear what is happening
 («Запускаю локальний сервіс…», then «Входимо…»). The window background follows the last theme
 you used (`window-theme.json` in Electron's `userData`), so a light-theme user does not get a
