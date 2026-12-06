@@ -31,7 +31,15 @@ vi.mock("../src/rpc/rpc-session", () => {
     async getAllMessages() {
       return [];
     }
-    async stop() {}
+    private alive = true;
+    isAlive() {
+      return this.alive;
+    }
+    async stop() {
+      this.alive = false;
+    }
+    async switchSession() {}
+    async setThinkingLevel() {}
     prompt(...args: unknown[]) {
       prompts.push(args);
     }
@@ -69,6 +77,11 @@ vi.mock("@kermanych/cloud", () => ({
     if (!t) throw new Error("task not found");
     cloudTasks.set(taskId, { ...t, status: previous.status, ...(previous.assigneeId ? {} : { assigneeId: undefined }) });
   },
+  patchTask: async (_client: unknown, taskId: string, patch: Partial<Task>) => {
+    const t = cloudTasks.get(taskId);
+    if (!t) throw new Error("task not found");
+    cloudTasks.set(taskId, { ...t, ...patch });
+  },
   listProjects: async () => cloudProjects,
 }));
 
@@ -97,6 +110,7 @@ function make(branchNames?: BranchNameService) {
     attachRemoteBranch: vi.fn().mockResolvedValue(undefined),
     hasUncommitted: vi.fn().mockResolvedValue(false),
     listBranches: vi.fn().mockResolvedValue([]),
+    moveWorktree: vi.fn().mockResolvedValue(undefined),
   };
   // The launch path only forwards this client to @kermanych/cloud, which is mocked above.
   const auth = {
@@ -743,5 +757,104 @@ describe("multi-repo cards", () => {
     expect(worktree.removeBranch).toHaveBeenCalledWith("/tmp/proj", expect.any(String));
     expect(registry.listSessions()).toHaveLength(0);
     expect(started).toHaveLength(0);
+  });
+
+  // Decision 8: «Додати репозиторій» to a session that rests between its agent's turns.
+  describe("a repository added to a running session", () => {
+    const ADMIN = "55555555-5555-4555-8555-555555555555";
+    const WS = "00000000-0000-4000-8000-000000000ws1";
+    const FOLDER = "/tmp/.worktrees/feature/add-repo";
+
+    // A resting session with its saved conversation, as an api restart leaves it: of one
+    // repository in its own worktree, or (`multi`) of two in their session folder.
+    function seed(registry: RegistryService, multi = false): string {
+      registry.upsertProject({ id: PROJECT, name: "FE", localRepoPath: "/tmp/proj", workspaceId: WS, platform: "web", createdAt: NOW });
+      registry.upsertProject({ id: BE, name: "BE", localRepoPath: "/tmp/be", workspaceId: WS, defaultBranch: "dev", createdAt: NOW });
+      registry.upsertProject({ id: ADMIN, name: "Admin", localRepoPath: "/srv/code/be", workspaceId: WS, createdAt: NOW });
+      const s = registry.createSession({
+        projectId: PROJECT, name: "task", task: "t", branch: "feature/add-repo", baseBranch: "main",
+        worktreePath: multi ? `${FOLDER}/proj` : "/tmp/proj/.worktrees/feature/add-repo",
+        ...(multi ? { extraRepos: [{ projectId: BE, worktreePath: `${FOLDER}/be`, baseBranch: "dev" }] } : {}),
+      });
+      registry.updateSession(s.id, { status: "done", taskId: "task-1", ompSessionFile: "/tmp/old.jsonl" });
+      task({ assigneeId: USER });
+      return s.id;
+    }
+
+    it("moves a single-repository session into a session folder and starts its agent there on a fork of the conversation", async () => {
+      const { sup, registry, worktree } = make();
+      const id = seed(registry);
+
+      await sup.addSessionRepo(id, BE);
+
+      expect(worktree.addWorktree).toHaveBeenCalledWith("/tmp/be", `${FOLDER}/be`, "feature/add-repo", "dev");
+      expect(worktree.moveWorktree).toHaveBeenCalledWith("/tmp/proj", "/tmp/proj/.worktrees/feature/add-repo", `${FOLDER}/proj`);
+      expect(registry.listSessions()[0]).toMatchObject({
+        worktreePath: `${FOLDER}/proj`,
+        extraRepos: [{ projectId: BE, worktreePath: `${FOLDER}/be`, baseBranch: "dev" }],
+      });
+      expect(started.at(-1)).toMatchObject({ cwd: FOLDER, fork: "/tmp/old.jsonl", addDirs: [`${FOLDER}/proj`, `${FOLDER}/be`] });
+      const told = prompts.at(-1)![0] as string;
+      expect(told).toContain("added the repository **BE**");
+      expect(told).toContain("the worktree you worked in moved into it");
+      // A relaunch of the card takes the same repositories.
+      expect(cloudTasks.get("task-1")!.linkedProjectIds).toEqual([BE]);
+    });
+
+    it("gives a multi-repo session the new worktree in its folder, under a folder name of its own, and resumes its conversation", async () => {
+      const { sup, registry, worktree } = make();
+      const id = seed(registry, true);
+
+      await sup.addSessionRepo(id, ADMIN);
+
+      // Its checkout's folder is `be` too; with no default branch its base is the branch it is on.
+      expect(worktree.addWorktree).toHaveBeenCalledWith("/srv/code/be", `${FOLDER}/be-2`, "feature/add-repo", "main");
+      expect(worktree.moveWorktree).not.toHaveBeenCalled();
+      expect(registry.listSessions()[0]!.extraRepos!.map((r) => r.worktreePath)).toEqual([`${FOLDER}/be`, `${FOLDER}/be-2`]);
+      expect(started.at(-1)).toMatchObject({ cwd: FOLDER, addDirs: [`${FOLDER}/proj`, `${FOLDER}/be`, `${FOLDER}/be-2`] });
+      expect(started.at(-1)).not.toHaveProperty("fork");
+      expect(prompts.at(-1)![0]).not.toContain("moved into it");
+      expect(cloudTasks.get("task-1")!.linkedProjectIds).toEqual([BE, ADMIN]);
+    });
+
+    it("refuses, before any git, a repository the task has, one of another workspace, one not bound here and one that has the branch", async () => {
+      const { sup, registry, worktree } = make();
+      const id = seed(registry, true);
+      await expect(sup.addSessionRepo(id, BE)).rejects.toMatchObject({ code: "repo_already_added" });
+      registry.upsertProject({ id: "66666666-6666-4666-8666-666666666666", name: "Elsewhere", localRepoPath: "/tmp/else", workspaceId: "00000000-0000-4000-8000-000000000ws2", createdAt: NOW });
+      await expect(sup.addSessionRepo(id, "66666666-6666-4666-8666-666666666666")).rejects.toMatchObject({ code: "repo_other_workspace" });
+      registry.upsertProject({ id: "77777777-7777-4777-8777-777777777777", name: "Unbound", workspaceId: WS, createdAt: NOW });
+      await expect(sup.addSessionRepo(id, "77777777-7777-4777-8777-777777777777")).rejects.toMatchObject({ code: "repo_not_bound" });
+      worktree.listBranches.mockResolvedValue(["feature/add-repo"]);
+      await expect(sup.addSessionRepo(id, ADMIN)).rejects.toMatchObject({ code: "repo_branch_taken", params: { project: "Admin", branch: "feature/add-repo" } });
+
+      expect(worktree.addWorktree).not.toHaveBeenCalled();
+      expect(registry.listSessions()[0]!.extraRepos).toHaveLength(1);
+    });
+
+    it("leaves the session as it was when its worktree cannot be moved", async () => {
+      const { sup, registry, worktree } = make();
+      const id = seed(registry);
+      worktree.moveWorktree.mockRejectedValueOnce(new Error("git worktree move failed: locked"));
+
+      await expect(sup.addSessionRepo(id, BE)).rejects.toThrow("locked");
+
+      expect(worktree.removeWorktree).toHaveBeenCalledWith("/tmp/be", `${FOLDER}/be`);
+      expect(worktree.removeBranch).toHaveBeenCalledWith("/tmp/be", "feature/add-repo");
+      const row = registry.listSessions()[0]!;
+      expect(row).toMatchObject({ worktreePath: "/tmp/proj/.worktrees/feature/add-repo", status: "done", ompSessionFile: "/tmp/old.jsonl" });
+      expect(row.extraRepos).toBeUndefined();
+      expect(cloudTasks.get("task-1")!.linkedProjectIds).toBeUndefined();
+      expect(started).toHaveLength(0);
+    });
+
+    it("refuses while the agent's turn runs", async () => {
+      const { sup, registry } = make();
+      bind(registry);
+      bindBe(registry);
+      task({ assigneeId: USER });
+      const launched = await sup.createSessionFromTask("task-1", USER);
+      await expect(sup.addSessionRepo(launched.id, BE)).rejects.toMatchObject({ code: "repo_add_busy" });
+    });
   });
 });

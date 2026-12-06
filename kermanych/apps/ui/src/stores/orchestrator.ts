@@ -766,6 +766,11 @@ export const useOrchestrator = defineStore('orchestrator', () => {
     return api.setPreviewRepo(id, projectId);
   }
 
+  // «Додати репозиторій» (multi-repo decision 8); the session with its new set arrives as `session_update`.
+  function addSessionRepo(id: string, projectId: string) {
+    return api.addSessionRepo(id, projectId);
+  }
+
   function worktreeSetup(id: string) {
     return api.worktreeSetup(id);
   }
@@ -997,6 +1002,7 @@ export const useOrchestrator = defineStore('orchestrator', () => {
     previewLogs,
     configurePreview,
     setPreviewRepo,
+    addSessionRepo,
     worktreeSetup,
     worktreeSetupLogs,
     rerunWorktreeSetup,

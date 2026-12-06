@@ -1,7 +1,7 @@
 // apps/api/src/worktree/worktree.service.ts
 import { Injectable } from "@nestjs/common";
 import { spawn } from "node:child_process";
-import { readdir, readFile, realpath, rm, rmdir, stat } from "node:fs/promises";
+import { mkdir, readdir, readFile, realpath, rm, rmdir, stat } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { addedFileDiff, splitDiff, type SplitDiff } from "./split-diff";
 import { isGitBranchName, WORKTREE_FOLDERS, type TreeEntry, type FileContent, type ReleaseCommit } from "@kermanych/core";
@@ -250,6 +250,20 @@ export class WorktreeService {
     if (!dotGit?.isDirectory()) await rm(wtDir, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
     await git(repoDir, ["worktree", "prune"]);
     await this.dropEmptyParents(wtDir);
+  }
+
+  // `git worktree move`: the tree goes to `to` with its branch, its index and its untracked and
+  // ignored files (docs/specs/2026-12-05-multi-repo-tasks.md, decision 8: a single-repository
+  // session's worktree moves into its session folder). The services omp's daemon runs from the
+  // old path stop first — they would keep serving a directory that is gone — and the folders the
+  // old path leaves empty go, like after a removal.
+  async moveWorktree(repoDir: string, from: string, to: string): Promise<void> {
+    const roots = [resolve(from), await realpath(from).catch(() => resolve(from))];
+    await ompServices()?.stopWhere((dir) => roots.some((root) => within(resolve(dir), root)), "its worktree is being moved");
+    await mkdir(dirname(to), { recursive: true });
+    const r = await git(repoDir, ["worktree", "move", from, to]);
+    if (!r.ok) throw new Error(`git worktree move failed: ${r.out}`);
+    await this.dropEmptyParents(from);
   }
 
   // A branch-named worktree nests (`.worktrees/feature/x`, worktreeDir): the prefix folders it

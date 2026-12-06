@@ -1,7 +1,7 @@
 // apps/api/test/worktree.spec.ts
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { WorktreeService, runGit } from "../src/worktree/worktree.service";
@@ -121,6 +121,29 @@ test("addWorktree without a base forks from the project's current HEAD", async (
     expect(git(repo, "rev-parse", "feature/y").trim()).toBe(git(repo, "rev-parse", "dev").trim());
   } finally {
     rmSync(wtDir, { recursive: true, force: true });
+  }
+});
+
+// docs/specs/2026-12-05-multi-repo-tasks.md, decision 8: a single-repository session's worktree
+// goes into its session folder when a second repository joins it.
+test("moveWorktree takes the tree elsewhere with its branch, its uncommitted and its ignored files, and leaves no empty folder behind", async () => {
+  const from = join(repo, ".worktrees", "feature", "z");
+  const to = join(tmpdir(), "kmq-wtmove-" + Math.random().toString(36).slice(2), "session", "repo");
+  try {
+    await wt.addWorktree(repo, from, "feature/z");
+    writeFileSync(join(from, "file.txt"), "edited\n");
+    writeFileSync(join(from, ".env"), "SECRET=1\n");
+
+    await wt.moveWorktree(repo, from, to);
+
+    expect(existsSync(join(repo, ".worktrees", "feature"))).toBe(false);
+    expect(git(to, "branch", "--show-current").trim()).toBe("feature/z");
+    expect(git(to, "status", "--porcelain").trim()).toBe("M file.txt\n?? .env");
+    expect((await wt.listWorktrees(repo)).map((t) => t.branch)).toEqual(["dev", "feature/z"]);
+    // A tree git cannot move is an error, not a silent no-op.
+    await expect(wt.moveWorktree(repo, from, to)).rejects.toThrow("git worktree move failed");
+  } finally {
+    rmSync(join(to, "..", ".."), { recursive: true, force: true });
   }
 });
 

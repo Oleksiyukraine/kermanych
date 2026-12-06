@@ -1177,6 +1177,11 @@ export const api = {
   setPreviewRepo: (id: string, projectId: string): Promise<Session> =>
     put<Session>(`/sessions/${id}/preview/repo`, { projectId }),
 
+  // «Додати репозиторій» (decision 8): one more project of the workspace joins a running session
+  // between its agent's turns. Refused with a coded reason.
+  addSessionRepo: (id: string, projectId: string): Promise<Session> =>
+    post<Session>(`/sessions/${id}/repos`, { projectId }),
+
   // Worktree setup (docs/specs/2026-12-02-worktree-setup.md): the worktree's `.kermanych/worktree.json`
   // and the latest run, read fresh; the run's log after the cursor `since` (a changed `run` means
   // a new run: clear); a rerun (refused with `worktree_setup_turn_running` during a turn); and

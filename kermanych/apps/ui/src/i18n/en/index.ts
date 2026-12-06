@@ -978,6 +978,13 @@ export const en: MessageSchema = {
     managedOnly: 'A task of several repositories launches only in Kermanych mode.',
     branchHint: 'the same branch in every repository, off its own default branch',
     filesMulti: 'In a task of several repositories, write a file’s path from its repository’s folder.',
+    add: 'Add a repository…',
+    addTitle: 'Add “{project}” to the task?',
+    addMulti: 'The agent gets a worktree of “{project}” on the branch {branch} in the session folder, and is told about the new repository.',
+    addSingle:
+      'The task becomes a task of several repositories: the session’s worktree moves into a session folder, a worktree of “{project}” on the branch {branch} appears beside it, the agent starts again there with the same conversation, and the preview stops.',
+    addConfirm: 'Add',
+    added: 'The repository “{project}” was added — the agent has been told.',
   },
   // «Тестувальник» (docs/specs/2026-11-04-qa-tester-agent.md): the run button, its refusals, the
   // per-item verdicts and the hand-off to the doer. Its settings are `testing.settings`.
@@ -4817,6 +4824,12 @@ export const en: MessageSchema = {
     repo_other_workspace:
       'The project “{project}” is not in this task’s workspace — remove it from “Repositories”.',
     session_folder_taken: 'The session folder {path} is already taken — remove it or change the branch name.',
+    repo_add_native: 'A native session works in one repository: several repositories need Kermanych mode.',
+    repo_add_no_worktree: 'A repository can be added only to a session that works in a worktree of its own.',
+    repo_add_busy: 'The agent is working — add the repository once its turn ends.',
+    repo_already_added: 'The repository “{project}” is already in this task.',
+    repo_branch_taken:
+      'The repository “{project}” already has the branch {branch} — delete it, or add the repository to another task.',
     voice_key_missing: 'No OpenAI key: Settings → App → “Voice”.',
     voice_key_invalid: 'OpenAI refused the key — check it in Settings → “Voice”.',
     voice_no_access: 'This OpenAI key has no access to {model}.',

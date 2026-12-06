@@ -170,6 +170,12 @@ export type ApiErrorCode =
   | "repo_not_bound" // a repository the card names is not bound on this machine (params: { project })
   | "repo_other_workspace" // the card names a project of another workspace, or one the cloud no longer has (params: { project })
   | "session_folder_taken" // the session folder for the branch already holds something (params: { path })
+  // supervisor.service.ts addSessionRepo — «Додати репозиторій» refused (decision 8):
+  | "repo_add_native" // a native session works in one repository (params: none)
+  | "repo_add_no_worktree" // the session works in the project's checkout or is finished (params: none)
+  | "repo_add_busy" // a turn, a worktree setup or a tester run is in flight (params: none)
+  | "repo_already_added" // the session already works in that repository (params: { project })
+  | "repo_branch_taken" // the repository already has the session's branch (params: { project, branch })
   // voice/voice.service.ts — a voice conversation that could not start, or a key check:
   | "voice_key_missing" // no OpenAI key stored and no OPENAI_API_KEY (params: none)
   | "voice_key_invalid" // OpenAI refused the key, 401 (params: none)
@@ -324,6 +330,11 @@ export const API_ERROR_CODES = [
   "repo_not_bound",
   "repo_other_workspace",
   "session_folder_taken",
+  "repo_add_native",
+  "repo_add_no_worktree",
+  "repo_add_busy",
+  "repo_already_added",
+  "repo_branch_taken",
   "voice_key_missing",
   "voice_key_invalid",
   "voice_no_access",

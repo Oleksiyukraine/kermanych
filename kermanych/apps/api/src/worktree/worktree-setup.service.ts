@@ -91,7 +91,9 @@ export class WorktreeSetupService implements OnModuleDestroy {
   // ends); false when there is nothing to wait for — no worktree, no file, a file without
   // `setup`, or an invalid file, which is recorded at once as a failed run (the agent gets the
   // file's error to fix). A file without `setup` clears an earlier run: the stage goes.
-  async start(id: string): Promise<boolean> {
+  // `only`: a repository that joined a running session (its project's id) — the trees prepared
+  // before it are left as they are, and so is their run when the newcomer has nothing to run.
+  async start(id: string, only?: string): Promise<boolean> {
     if (this.active.has(id)) return true;
     const s = this.registry.listSessions().find((x) => x.id === id);
     const projects = this.registry.listProjects();
@@ -104,14 +106,15 @@ export class WorktreeSetupService implements OnModuleDestroy {
     // Decision 16: a cross-repo session's every worktree, the main one first, each with its own
     // file, checkout and `.env`. A linked repository whose project is gone from this machine has
     // nothing to prepare.
-    const trees = [
-      { name: own.name, repo: own.localRepoPath, dir: s.worktreePath },
+    const all = [
+      { projectId: own.id, name: own.name, repo: own.localRepoPath, dir: s.worktreePath },
       ...(s.extraRepos ?? []).flatMap((r) => {
         const p = projects.find((x) => x.id === r.projectId);
-        return p?.localRepoPath && r.worktreePath ? [{ name: p.name, repo: p.localRepoPath, dir: r.worktreePath }] : [];
+        return p?.localRepoPath && r.worktreePath ? [{ projectId: p.id, name: p.name, repo: p.localRepoPath, dir: r.worktreePath }] : [];
       }),
     ];
-    const cross = trees.length > 1;
+    const trees = only ? all.filter((t) => t.projectId === only) : all;
+    const cross = all.length > 1;
     const files = await Promise.all(trees.map((t) => readWorktreeConfig(t.dir)));
     const startedAt = new Date().toISOString();
     const invalid = files.findIndex((f) => f.status.kind === "invalid");
@@ -128,7 +131,7 @@ export class WorktreeSetupService implements OnModuleDestroy {
         this.save(id, { state: "failed", command: "", ...(repo ? { repo } : {}), startedAt, finishedAt: startedAt, exitCode: null, error });
         const ring = this.openLog(id, entry.run);
         for (const text of repo ? [`── ${repo} ──`, error] : [error]) ring.lines.push({ seq: ++this.seq, text });
-      } else if (s.worktreeSetup) this.save(id, undefined);
+      } else if (s.worktreeSetup && !only) this.save(id, undefined);
       finish();
       this.changes.next({ sessionId: id, ended: true });
       return false;

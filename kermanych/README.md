@@ -2425,6 +2425,19 @@ even when the two live in separate repositories (separate projects of one worksp
   repositories: the folder, the role from the project's platform (web front end, back end,
   mobile app) and the base its PR targets. Discussions, reviews and tester runs of the session
   start in the same folder with the same directories.
+- **«Додати репозиторій».** A task that turns out to need one more repository takes it without
+  being relaunched: «Сесія» → «Репозиторії» lists the session's repositories and offers the
+  workspace's other projects bound on this machine (`POST /sessions/:id/repos`). The new
+  repository gets a worktree on the session's branch off its own default branch, its
+  `carryFiles` and its worktree setup, and the agent is told the repositories as they are now.
+  A session of one repository becomes a multi-repo one: its worktree is moved into a session
+  folder with everything in it (`git worktree move`), its preview stops, and its agent starts
+  again there with the same conversation. The card takes the new set, so a relaunch uses the
+  same repositories. It works between the agent's turns and is refused, with the reason, for a
+  native session, a session without a worktree of its own, a repository that already has the
+  branch, and a project of another workspace or not bound here. If anything fails on the way,
+  the session is left as it was. There is no «remove»: a repository the task did not change
+  gets no PR, and its worktree goes with «Завершити».
 - **«Файли».** A multi-repo session's file tree is its session folder: one folder per
   repository.
 - **Skills.** The session's skill library is the libraries of its projects merged (the first

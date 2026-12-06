@@ -160,6 +160,8 @@ import {
   repoScopeNote,
   docsWriteRepo,
   sessionFolderOf,
+  repoFolderNames,
+  repoAddedNotice,
   crossRepoPrBlock,
   crossRepoCommitBlock,
   prRepoKey,
@@ -3394,12 +3396,12 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // flag on the session: a genuine operator message arriving while this send is still in
   // flight is treated as normal, because a trigger that silently does not fire is the failure
   // this feature exists to remove.
-  // `replay`: see deliver.
-  private async sendAsKermanych(id: string, text: string, mode: "prompt" | "follow_up" | "steer", replay?: () => Promise<unknown>): Promise<boolean> {
+  // `replay`: see deliver. `notice`: a row the log shows right above the message.
+  private async sendAsKermanych(id: string, text: string, mode: "prompt" | "follow_up" | "steer", replay?: () => Promise<unknown>, notice?: Notice): Promise<boolean> {
     // A turn Kermanych starts on its own (or on an operator's button) is not the PR loop's: its
     // settle notifies as usual (docs/specs/2026-11-23-pr-feedback-loop.md, decision 10).
     if (this.loopTurns.delete(id)) this.pushUpdate(id);
-    return this.deliver(id, text, mode, undefined, false, replay);
+    return this.deliver(id, text, mode, undefined, false, replay, notice ? { notice } : {});
   }
 
   // False when the message waits for an agent slot (docs/specs/2026-10-21-machine-resource-profile.md,
@@ -4851,6 +4853,114 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     return this.merge(saved);
   }
 
+  // «Додати репозиторій» (docs/specs/2026-12-05-multi-repo-tasks.md, decision 8): one more project
+  // of the workspace joins a running session, between its agent's turns. The new worktree gets
+  // the session's branch off that repository's own base, its `carryFiles` and its setup. A
+  // multi-repo session takes it into its session folder; a single-repository one becomes a
+  // multi-repo one — its worktree moves into a session folder (`git worktree move`), and its
+  // agent starts again there on a fork of the same conversation, the preview stopped first. The
+  // agent is then told the repositories as they are now (repoAddedNotice), and the card names the
+  // new set, so a relaunch takes the same repositories. Refused with a reason: a native session,
+  // one without a worktree of its own, a turn or a setup in flight, a project of another
+  // workspace or not bound here, a repository that already has the branch.
+  async addSessionRepo(id: string, projectId: string): Promise<Session> {
+    const row = this.registry.listSessions().find((x) => x.id === id);
+    if (!row) throw new Error("session not found");
+    if (row.kind !== "agent" || row.synergy || row.worktreeConfig) throw new Error("only a task's agent session takes another repository");
+    if (row.native) throw new CodedError("repo_add_native", "Нативна сесія працює в одному репозиторії: кілька репозиторіїв потребують режиму «Керманич».");
+    if (!row.worktree || !row.worktreePath) throw new CodedError("repo_add_no_worktree", "Додати репозиторій можна лише до сесії, яка працює у власному worktree.");
+    if (this.turnRunning(row) || this.waiting.has(id) || this.resuming.has(id) || this.setup?.running(id) || activeTesterOf(this.registry.listSessions(), id))
+      throw new CodedError("repo_add_busy", "Агент зараз працює — додайте репозиторій, коли хід завершиться.");
+    const g = this.boundProject(row.projectId);
+    const added = this.project(projectId);
+    const others = row.extraRepos ?? [];
+    if (projectId === row.projectId || others.some((r) => r.projectId === projectId))
+      throw new CodedError("repo_already_added", `Репозиторій «${added.name}» уже є в цій задачі.`, { project: added.name });
+    if (!g.workspaceId || added.workspaceId !== g.workspaceId)
+      throw new CodedError("repo_other_workspace", `Проєкт «${added.name}» не належить воркспейсу цієї задачі — приберіть його з поля «Репозиторії».`, { project: added.name });
+    if (!added.localRepoPath)
+      throw new CodedError("repo_not_bound", `Репозиторій «${added.name}» не прив'язано на цій машині — прив'яжіть його теку або приберіть його із задачі.`, { project: added.name });
+    if ((await this.worktree.listBranches(added.localRepoPath)).includes(row.branch))
+      throw new CodedError("repo_branch_taken", `У репозиторії «${added.name}» вже є гілка ${row.branch} — видаліть її або додайте репозиторій до іншої задачі.`, { project: added.name, branch: row.branch });
+
+    // Where the trees go: a multi-repo session's folder is the one it has; a single-repository
+    // session gets one now, laid out as a launch of the two repositories would have it.
+    const move = others.length ? undefined : sessionLayout([g, added], row.branch);
+    if (move && (await readdir(move.folder).catch(() => [])).length)
+      throw new CodedError("session_folder_taken", `Тека сесії ${move.folder} уже зайнята — приберіть її або змініть назву гілки.`, { path: move.folder });
+    const taken = [row.worktreePath, ...others.map((r) => r.worktreePath)].filter(Boolean).map((p) => basename(p));
+    const dir = move?.dirs[1] ?? join(sessionFolderOf(row)!, repoFolderNames([added.localRepoPath], taken)[0]!);
+    const baseBranch = added.defaultBranch || (await this.worktree.currentBranch(added.localRepoPath)) || undefined;
+    const from = baseBranch ? await this.worktree.forkStart(added.localRepoPath, baseBranch) : undefined;
+
+    // The new worktree first: until it stands, nothing of the session has changed.
+    await this.worktree.addWorktree(added.localRepoPath, dir, row.branch, from?.ref);
+    const old = row.ompSessionFile;
+    let moved = false;
+    try {
+      await copyCarryFiles(added.localRepoPath, dir, added.carryFiles ?? [".env"]);
+      // The agent rests: its child goes, and the next start reads the repositories anew — the
+      // roots it may work in, their rules and skills, the system prompt.
+      await this.dropChild(id);
+      if (move) {
+        await this.preview?.stop(id);
+        await this.worktree.moveWorktree(g.localRepoPath, row.worktreePath, move.dirs[0]!);
+        moved = true;
+      }
+      this.registry.updateSession(id, {
+        ...(move ? { worktreePath: move.dirs[0]! } : {}),
+        extraRepos: [...others, { projectId, worktreePath: dir, ...(baseBranch ? { baseBranch } : {}) }],
+      });
+      // Its directory changed under it: the conversation continues as a fork of the saved one in
+      // the session folder (like a chat promoted to an agent).
+      if (move && old) await this.resumeSession(id, true);
+    } catch (err) {
+      // Back as it was: the worktree in its repository, the row of one repository, the new
+      // worktree and its branch gone. The saved conversation was never touched, and a start
+      // that failed has already taken its child down (doResume).
+      if (moved)
+        moved = await this.worktree.moveWorktree(g.localRepoPath, move!.dirs[0]!, row.worktreePath).then(
+          () => false,
+          (e: unknown) => (console.warn(`[supervisor] could not move the worktree of ${id} back: ${(e as Error).message}`), true),
+        );
+      this.registry.updateSession(id, { worktreePath: moved ? move!.dirs[0]! : row.worktreePath, extraRepos: others, status: row.status });
+      await this.removeLinkedGit([{ projectId, worktreePath: dir }], row.branch);
+      this.pushUpdate(id);
+      throw err;
+    }
+    const saved = this.registry.listSessions().find((x) => x.id === id)!;
+    if (old && saved.ompSessionFile !== old) await removeOmpSessionFiles(old);
+    // The card names the new set, so a relaunch takes the same repositories.
+    if (row.taskId)
+      await patchTask(this.auth.cloudClient(), row.taskId, { linkedProjectIds: saved.extraRepos!.map((r) => r.projectId) }).catch((err: unknown) =>
+        console.warn(`[supervisor] could not add the repository to card ${row.taskId}: ${(err as Error).message}`),
+      );
+    await this.setup?.start(id, projectId);
+    this.pushUpdate(id);
+    const ref = from?.stale ? from.ref.replace(/^refs\/remotes\//, "") : "";
+    const stale: Notice | undefined =
+      ref && baseBranch
+        ? { text: `${added.name}: не вдалося оновити origin/${baseBranch} — гілку створено від ${ref} станом на останній вдалий fetch, тож база може бути не найсвіжішою.`, code: "base_fetch_failed_repo", params: { repo: added.name, base: baseBranch, ref } }
+        : undefined;
+    const { branch, folder, entries } = this.crossRepoEntries(saved);
+    await this.sendAsKermanych(id, repoAddedNotice(branch, folder, entries, added.name, !!move), "prompt", undefined, stale);
+    return this.merge(this.registry.listSessions().find((x) => x.id === id) ?? saved);
+  }
+
+  // A resting session's child goes, so that its next start is a fresh spawn: another directory,
+  // other roots, another system prompt. The row keeps its status (`stopped` here only tells the
+  // exit handler the stop is ours), and the log is rebuilt from omp's history on the wake.
+  private async dropChild(id: string): Promise<void> {
+    const l = this.map.get(id);
+    if (!l) return;
+    l.live.status = "stopped";
+    this.stopPoll(l);
+    await l.rpc.stop().catch(() => {});
+    this.map.delete(id);
+    this.toolDetails.dropSession(id);
+    this.skillLabels.delete(id);
+  }
+
   // GET /sessions/:id/worktree-setup (docs/specs/2026-12-02-worktree-setup.md, decision 13).
   async worktreeSetupInfo(id: string): Promise<WorktreeSetupInfo> {
     if (!this.setup) throw new Error("worktree setup is not available");
@@ -6173,11 +6283,13 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // Bring a session's omp process back after an api restart or crash: respawn in its
   // worktree, reload the saved omp session, rehydrate the transcript. Deduped so
   // concurrent sends resume once.
-  private resumeSession(id: string): Promise<Live> {
+  // `fork`: the conversation continues as a NEW omp session seeded from the saved one — the
+  // session's directory changed under it (addSessionRepo), and the saved one belongs to the old.
+  private resumeSession(id: string, fork = false): Promise<Live> {
     const inflight = this.resuming.get(id);
     if (inflight) return inflight;
     // A wake holds no slot, but while it ran a waiting session may have been passed over.
-    const p = this.doResume(id).finally(() => {
+    const p = this.doResume(id, fork).finally(() => {
       this.resuming.delete(id);
       this.drainSlots();
     });
@@ -6185,7 +6297,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     return p;
   }
 
-  private async doResume(id: string): Promise<Live> {
+  private async doResume(id: string, fork: boolean): Promise<Live> {
     const s = this.registry.listSessions().find((x) => x.id === id);
     if (!s) throw new Error("session not found");
     this.refuseManagedClaude(s);
@@ -6214,13 +6326,16 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     const browserMcp = (s.kind === "discussion" || s.kind === "review") && s.tester !== true ? undefined : this.browser?.bindingFor(id);
     // A multi-repo session (or a fork of one) wakes with its repositories, roles and policies again.
     const cross = this.crossRepoSpawn(s);
-    const rpc = createRuntime({ cwd: dir, addDirs: cross.addDirs, ...launchToolsFor(s), ...(await this.spawnOpts(id, dir, configPath)), ...(extensionPath ? { extensionPath } : {}), ...(browserMcp ? { mcp: browserMcp } : {}), ...this.systemAppendOpts(id, s.projectId, s.kind, synergy, cross.append) });
+    const seed = fork && resumeHandle ? { fork: resumeHandle, ...(s.model ? { model: s.model } : {}) } : {};
+    const rpc = createRuntime({ cwd: dir, addDirs: cross.addDirs, ...seed, ...launchToolsFor(s), ...(await this.spawnOpts(id, dir, configPath)), ...(extensionPath ? { extensionPath } : {}), ...(browserMcp ? { mcp: browserMcp } : {}), ...this.systemAppendOpts(id, s.projectId, s.kind, synergy, cross.append) });
     const live = this.wireLive(id, rpc, s.status);
     try {
       await this.startChild(id, rpc);
       if (resumeHandle) {
-        await rpc.switchSession(resumeHandle);
+        if (!fork) await rpc.switchSession(resumeHandle);
         this.rehydrate(live, id, await rpc.getAllMessages());
+        // The fork is a new omp session: the row names its file at once, not on the next poll.
+        if (fork) await this.refreshState(id);
       }
       // Re-assert the chosen effort AFTER switch_session: the reloaded session file carries its
       // own thinking level, so setting it at spawn (`--thinking`) would be overwritten here.

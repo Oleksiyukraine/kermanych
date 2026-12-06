@@ -746,6 +746,26 @@
               <dt class="agents__meta-label">{{ t('agents.session.branch') }}</dt>
               <dd class="agents__meta-value mono">{{ selectedSession.branch || '—' }}</dd>
             </div>
+            <!-- The repositories of the task (docs/specs/2026-12-05-multi-repo-tasks.md, decisions
+                 4 and 8): every one the session works in, and «Додати репозиторій» — another
+                 project of the workspace bound on this machine — for an agent that can take one.
+                 The api refuses with its reason (a turn in flight, a branch already there). -->
+            <div v-if="sessionRepos.length > 1 || addRepoOptions.length" class="agents__meta-row">
+              <dt class="agents__meta-label">{{ t('repos.label') }}</dt>
+              <dd class="agents__meta-value mono agents__pulls">
+                <span>{{ repoNames(sessionRepos, projectName) }}</span>
+                <KSelect
+                  v-if="addRepoOptions.length"
+                  inline
+                  model-value=""
+                  :label="t('repos.add')"
+                  :placeholder="t('repos.add')"
+                  :options="addRepoOptions"
+                  :loading="addRepoAction.busy.value"
+                  @update:model-value="(id: string) => addRepoAction.run(id)"
+                />
+              </dd>
+            </div>
             <div class="agents__meta-row">
               <dt class="agents__meta-label">Worktree</dt>
               <!-- Worktree setup (docs/specs/2026-12-02-worktree-setup.md, decision 13): agents with
@@ -2101,6 +2121,30 @@ const engineSessionIdHint = computed(() => {
 const selectedSession = computed(() =>
   store.sessions.find((s) => s.id === store.selectedSessionId),
 );
+// «Сесія» → «Репозиторії» (docs/specs/2026-12-05-multi-repo-tasks.md, decisions 4 and 8): the
+// session's repositories, and the ones it can still take — the other projects of its workspace
+// bound on this machine. Offered to a managed agent with a worktree of its own; what only the
+// api knows (a turn in flight, a branch already in that repository) it refuses with its reason.
+const sessionRepos = computed(() => (selectedSession.value ? sessionRepoIds(selectedSession.value) : []));
+const addRepoOptions = computed(() => {
+  const s = selectedSession.value;
+  const workspace = s ? store.projectWorkspace[s.projectId] : undefined;
+  if (!s || !workspace || s.kind !== 'agent' || s.native || s.synergy || !s.worktree || !s.worktreePath) return [];
+  return store.projects
+    .filter((p) => p.localRepoPath && store.projectWorkspace[p.id] === workspace && !sessionRepos.value.includes(p.id))
+    .map((p) => ({ value: p.id, label: p.name }));
+});
+// A single-repository session becomes a multi-repo one: its worktree moves and its agent starts
+// again in the session folder, so the operator is asked first, in those words.
+const addRepoAction = useAsyncAction(async (projectId: string) => {
+  const s = selectedSession.value;
+  if (!s) return;
+  const project = projectName(projectId);
+  const message = t(s.extraRepos?.length ? 'repos.addMulti' : 'repos.addSingle', { project, branch: s.branch });
+  if (!(await confirmAction({ title: t('repos.addTitle', { project }), message, confirmLabel: t('repos.addConfirm') }))) return;
+  await store.addSessionRepo(s.id, projectId);
+  store.notify(t('repos.added', { project }), 'info');
+});
 // Voice from the detail panel: local dictation into its composer, or the Live conversation
 // (docs/specs/2026-11-14-local-voice-dictation.md, decision 2; 2026-11-02-voice-conversation.md).
 // The composer clears on send and the store shows the «надсилаю…» bubble at once; the panel

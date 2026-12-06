@@ -332,6 +332,18 @@ export class SessionsController {
     }
   }
 
+  // «Додати репозиторій» (decision 8): one more project of the workspace joins the session,
+  // between its agent's turns. Every refusal is a coded 4xx.
+  @Post(":id/repos")
+  async addRepo(@Param("id") id: string, @Body() b: { projectId?: unknown } = {}) {
+    if (typeof b.projectId !== "string" || !b.projectId) throw new BadRequestException("projectId is required");
+    try {
+      return await this.sup.addSessionRepo(id, b.projectId);
+    } catch (err) {
+      throw sessionFailure(err);
+    }
+  }
+
   // Worktree setup (docs/specs/2026-12-02-worktree-setup.md): the file and the latest run, the
   // run's log, «Запустити ще раз» (refused with a code during a turn) and «Налаштувати».
   @Get(":id/worktree-setup")
