@@ -74,12 +74,15 @@
         </div>
       </div>
 
-      <!-- «Анкета рішень» — the agent's questions in one form, in the decision block's place -->
+      <!-- «Анкета рішень» — the agent's questions in one form, in the decision block's place.
+           Keyed by the request: a new form starts on its first question with no field open. -->
       <KDecisionForm
         v-if="questionnaire"
+        :key="questionnaire.id"
         :request="questionnaire"
         :answering="answering"
         @answer="(res) => emit('answer', res)"
+        @open="showQuestion"
       />
 
       <!-- decision block — the ONE accent block-strip in the log -->
@@ -442,7 +445,7 @@ function attachImages(files: File[]): boolean {
   composer.field()?.focus();
   return true;
 }
-defineExpose({ restoreDraft, dictationHost, attachImages });
+defineExpose({ restoreDraft, dictationHost, attachImages, focusForm });
 // The option or button a dictated phrase picked, lit until the countdown answers with it.
 const picked = computed(() => props.dictation?.highlight ?? null);
 
@@ -478,6 +481,35 @@ function onKeyScroll(e: KeyboardEvent): void {
 function scrollToBottom(): void {
   const el = logEl.value;
   if (el) el.scrollTop = el.scrollHeight;
+}
+// An «Анкета рішень» is shown from its first line, not from the log's last one
+// (docs/specs/2026-12-05-decision-form-layout.md, decision 9): a form taller than the log would
+// open on its last question. The browser clamps the scroll, so a form that fits still ends at
+// the log's bottom.
+const FORM_GAP_PX = 10;
+function alignTop(selector: string): boolean {
+  const el = logEl.value;
+  const target = el?.querySelector<HTMLElement>(selector);
+  if (!el || !target) return false;
+  el.scrollTop += target.getBoundingClientRect().top - el.getBoundingClientRect().top - FORM_GAP_PX;
+  return true;
+}
+/** The end of the log as the follow shows it: a waiting form's first line, else the last entry. */
+function scrollToEnd(): void {
+  if (!alignTop('.k-decision')) scrollToBottom();
+}
+// The operator opened a question of the form: its first line comes to the top of the view, so
+// in a log shorter than the form the list scrolls away and the question is what is read.
+function showQuestion(): void {
+  void nextTick(() => alignTop('.k-decision__detail'));
+}
+// «Відповісти» for a waiting form (AgentsPage): its open question at the top of the view and the
+// focus on that question's chosen option, so the digits and Enter answer it
+// (docs/specs/2026-12-05-decision-form-layout.md, decision 8). False when no form waits.
+function focusForm(): boolean {
+  if (!alignTop('.k-decision__detail')) return false;
+  logEl.value?.querySelector<HTMLElement>('.k-decision__radio:checked')?.focus({ preventScroll: true });
+  return true;
 }
 function onLogScroll(): void {
   const el = logEl.value;
@@ -597,13 +629,15 @@ function onNavKeydown(e: KeyboardEvent): void {
 onMounted(() => {
   const el = logEl.value;
   if (!el) return;
-  scrollToBottom();
+  scrollToEnd();
   refreshUserCount();
   logObserver = new MutationObserver(() => {
     refreshUserCount();
-    // Re-checked in the frame: the operator may have scrolled up since this was queued.
+    // Re-checked in the frame: the operator may have scrolled up since this was queued. Not
+    // while a form waits: nothing arrives under it, and what changes is the form itself, which
+    // the operator is reading.
     if (stick) requestAnimationFrame(() => {
-      if (stick) scrollToBottom();
+      if (stick && !questionnaire.value) scrollToBottom();
     });
   });
   logObserver.observe(el, { childList: true, subtree: true });
@@ -631,7 +665,7 @@ watch(
     userIndex.value = -1;
     hideSelectionButton();
     void nextTick(() => {
-      scrollToBottom();
+      scrollToEnd();
       refreshUserCount();
     });
   },
@@ -641,6 +675,13 @@ const req = computed(() => props.session.pendingUiRequest);
 // Kermanych's questionnaire (docs/specs/2026-12-02-decision-questionnaire.md) takes the decision
 // block's place; dictation leaves it alone (its block methods are the extension ones only).
 const questionnaire = computed(() => (isQuestionnaire(req.value) ? req.value : null));
+// A form that appears is shown from its first line; once it is gone the log follows its end again.
+watch(
+  () => questionnaire.value?.id,
+  () => {
+    if (stick) void nextTick(scrollToEnd);
+  },
+);
 
 const running = computed(
   () => props.session.status === 'thinking' || props.session.status === 'tool',
@@ -885,7 +926,10 @@ function answerCancel() {
 .k-panel__log {
   flex: 1 1 auto;
   overflow-y: auto;
-  padding: 14px 12px 16px;
+  // The bottom breathing room by name: a bar stuck to the log's bottom (KDecisionForm's action
+  // bar) sits on the log's edge, over this padding, or the rows scrolling under it show below.
+  --k-panel-log-end: 16px;
+  padding: 14px 12px var(--k-panel-log-end);
 }
 
 // live reasoning placeholder — muted, gently pulsing; replaced by the collapsed

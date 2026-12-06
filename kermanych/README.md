@@ -523,19 +523,29 @@ selects it, so apply it before shipping a client that knows it
 **«Анкета рішень»: an agent's questions in one form.** An agent of a «Керманич» session asks you
 to decide through its `ask_decisions` tool: 1–6 independent questions at once, each with a
 header, 2–4 options with a description, and its recommendation. The form opens at the end of
-«Лог», where the «Потрібне рішення» block appears, with every recommendation already selected
-and marked «рекомендовано», so «Надіслати» on an untouched form accepts them all. Under each
-question «Свій варіант / коментар» adds a comment to the chosen option; the last option, «Свій
-варіант», answers with that text alone. <kbd>⌘Enter</kbd> sends. The session waits as «потребує
-уваги» on «Агенти», on «Пульт» and in the voice conversation meanwhile. A message you write
-instead — in the composer, from the phone or by voice — closes the form and reaches the agent in
-its place, so you can ask what a question means; there is no «Скасувати», ■ stops the agent as
-usual. A stopped child (app quit, crash, `/minion`) takes its pending form with it and the agent
-asks again. «Посіпака», a scheduled run in flight, discussion branches and native sessions do not
-get the tool (native sessions ask through their harness's own form in the terminal). The default
-`deep-analysis` skill, the «Глибокий аналіз» prompt and the `/ask` helper tell agents to put
-independent questions into one form and to go back to one question at a time when you ask for
-it. Spec: `docs/specs/2026-12-02-decision-questionnaire.md`.
+«Лог», where the «Потрібне рішення» block appears, and «Лог» shows it from its first line. It is
+a list of the decisions — a row per question: its header and the chosen option, which is the
+agent's recommendation («рек.») until you change it — and one open question: its text (Markdown,
+like the agent's messages), the options with «рекомендовано» on the agent's pick, «Свій варіант»
+and «+ коментар». The question stands beside the list when the form is at least 840 px wide and
+under it otherwise; a form of one question has no list. «Надіслати» sends the form as it stands,
+so on an untouched form it accepts every recommendation, and «Далі» opens the next question;
+both stay at the bottom of «Лог» while the form is in view. Once the focus is in the form (click
+an option, or «Відповісти» in the status line) <kbd>1</kbd>–<kbd>4</kbd> pick an option, the next
+digit picks «Свій варіант», <kbd>Enter</kbd> opens the next question and <kbd>⌘Enter</kbd> sends.
+«+ коментар» adds a comment to the chosen option; «Свій варіант» answers with your text alone.
+The session waits as «потребує уваги» on «Агенти», on «Пульт» and in the voice conversation
+meanwhile. A message you write instead — in the composer, from the phone or by voice — closes
+the form and reaches the agent in its place, so you can ask what a question means; there is no
+«Скасувати», ■ stops the agent as usual. A stopped child (app quit, crash, `/minion`) takes its
+pending form with it and the agent asks again. «Посіпака», a scheduled run in flight, discussion
+branches and native sessions do not get the tool (native sessions ask through their harness's
+own form in the terminal). The default `deep-analysis` skill, the «Глибокий аналіз» prompt and
+the `/ask` helper tell agents to put independent questions into one form and to go back to one
+question at a time when you ask for it; the tool's own description tells them how the form shows
+what they write (no numbers in the labels: the form numbers the options; Markdown in the
+question and the descriptions). Specs: `docs/specs/2026-12-02-decision-questionnaire.md`,
+`docs/specs/2026-12-05-decision-form-layout.md` (the form's layout).
 
 **Switching «Анкета рішень» off.** «Налаштування → ШІ-провайдер → «Анкета рішень»» (on by default,
 this machine only) brings back the way agents asked before the form: with it off, no session gets

@@ -17,7 +17,7 @@ vi.mock('../src/lib/socket', () => ({
 }));
 vi.mock('../src/boot/i18n', () => ({ globalTr: { t: (k: string) => k } }));
 
-import { isSendShortcut } from '../src/lib/decision-form';
+import { decisionKey, isSendShortcut } from '../src/lib/decision-form';
 import { useDecisionDrafts } from '../src/stores/decision-drafts';
 import { useOrchestrator } from '../src/stores/orchestrator';
 
@@ -74,6 +74,27 @@ describe('the questionnaire form', () => {
     expect(drafts.answers(req)).toEqual([{ option: 1 }, { option: 0 }]);
   });
 
+  // docs/specs/2026-12-05-decision-form-layout.md, decision 12: where the operator is in the form.
+  it('opens on the first question and remembers the open one and the ones opened', () => {
+    const drafts = useDecisionDrafts();
+    expect(drafts.place(req)).toEqual({ open: 0, seen: [0] });
+    drafts.open(req, 1);
+    drafts.open(req, 0);
+    drafts.open(req, 1);
+    expect(drafts.place(req)).toEqual({ open: 1, seen: [0, 1] });
+  });
+
+  it('forgets the place with the draft: the next form starts on its first question', async () => {
+    const orchestrator = useOrchestrator();
+    orchestrator.connect();
+    reduce!({ type: 'session_update', session: session({ pendingUiRequest: req }) });
+    const drafts = useDecisionDrafts();
+    drafts.open(req, 1);
+    reduce!({ type: 'session_update', session: session({ status: 'thinking' }) });
+    await nextTick();
+    expect(drafts.place(req)).toEqual({ open: 0, seen: [0] });
+  });
+
   it('sends on ⌘Enter and Ctrl+Enter only', () => {
     const key = (k: Partial<KeyboardEvent>) => ({ key: 'Enter', metaKey: false, ctrlKey: false, isComposing: false, ...k });
     expect(isSendShortcut(key({ metaKey: true }))).toBe(true);
@@ -81,5 +102,42 @@ describe('the questionnaire form', () => {
     expect(isSendShortcut(key({}))).toBe(false);
     expect(isSendShortcut(key({ metaKey: true, isComposing: true }))).toBe(false);
     expect(isSendShortcut(key({ key: 'a', metaKey: true }))).toBe(false);
+  });
+
+  // Decision 8: the keys once the focus is inside the form.
+  describe('keys', () => {
+    const key = (k: string, mods: Partial<KeyboardEvent> = {}) => ({
+      key: k, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, isComposing: false, ...mods,
+    });
+
+    it('picks an option by its digit, «Свій варіант» by the next one, and nothing past it', () => {
+      expect(decisionKey(key('1'), 'other', 3)).toEqual({ pick: 0 });
+      expect(decisionKey(key('3'), 'control', 3)).toEqual({ pick: 2 });
+      expect(decisionKey(key('4'), 'other', 3)).toBe('own');
+      expect(decisionKey(key('5'), 'other', 3)).toBeUndefined();
+      expect(decisionKey(key('0'), 'other', 3)).toBeUndefined();
+    });
+
+    it('leaves digits to the text field, and Shift+Enter there breaks the line', () => {
+      expect(decisionKey(key('2'), 'field', 3)).toBeUndefined();
+      expect(decisionKey(key('Enter', { shiftKey: true }), 'field', 3)).toBeUndefined();
+      expect(decisionKey(key('Enter'), 'field', 3)).toBe('next');
+    });
+
+    it('goes on with Enter, except on a button or a link, which take it themselves', () => {
+      expect(decisionKey(key('Enter'), 'other', 2)).toBe('next');
+      expect(decisionKey(key('Enter'), 'control', 2)).toBeUndefined();
+    });
+
+    it('sends on ⌘Enter from anywhere, a button and the field included', () => {
+      expect(decisionKey(key('Enter', { metaKey: true }), 'control', 2)).toBe('send');
+      expect(decisionKey(key('Enter', { ctrlKey: true }), 'field', 2)).toBe('send');
+    });
+
+    it('ignores a digit typed with a modifier or while an IME composes', () => {
+      expect(decisionKey(key('1', { metaKey: true }), 'other', 2)).toBeUndefined();
+      expect(decisionKey(key('1', { altKey: true }), 'other', 2)).toBeUndefined();
+      expect(decisionKey(key('Enter', { isComposing: true }), 'other', 2)).toBeUndefined();
+    });
   });
 });

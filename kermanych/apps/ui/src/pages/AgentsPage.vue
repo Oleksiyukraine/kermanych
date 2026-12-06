@@ -4084,16 +4084,18 @@ async function onLineResume(): Promise<void> {
   else await onRefreshChat();
 }
 
-// «Відповісти»: the answer goes where the Лог takes it — the decision block when the agent asked
+// «Відповісти»: the answer goes where the Лог takes it — an «Анкета рішень» when one waits (its
+// open question, the focus on the chosen option), the decision block when the agent asked
 // through one, else the composer; a native session's answer is typed into its terminal.
 function onLineAnswer(): void {
   const s = selectedSession.value;
   if (!s) return;
   detailTab.value = 'log';
   void nextTick(() => {
-    const host = panelRef.value?.dictationHost;
+    const panel = panelRef.value;
+    const host = panel?.dictationHost;
     if (s.native) logTermRef.value?.focus();
-    else (host?.request() ? host.blockField() : host?.field())?.focus();
+    else if (!panel?.focusForm()) (host?.request() ? host.blockField() : host?.field())?.focus();
   });
 }
 
