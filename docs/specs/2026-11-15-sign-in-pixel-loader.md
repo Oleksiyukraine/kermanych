@@ -38,7 +38,8 @@ quote on the right.
    picture. Reduced motion shows the word assembled and still.
 3. **Same glyphs and seed as the landing** (`lib/pixel-word.ts`), so the app and the site draw the
    same picture.
-4. **A random quote from a set of 15, one per showing.** The first version had one quote, Theodore
+4. **A random quote from a set of 15, one per launch** (one per showing before the follow-up
+   below). The first version had one quote, Theodore
    von Kármán's, which the operator gave as an example. The operator then supplied 14 more:
    Корольов, Євген Патон, Кондратюк, Борис Патон, Глушков, Люлька, Романків, Лебедєв, Сенека,
    Леонардо да Вінчі, Едісон, Форд, Алан Кей, Стів Джобс. The texts are the operator's; the
@@ -137,6 +138,26 @@ flips the splash status), `App.vue` (`closeSplash`), `quasar.config.ts` (boot or
 - `vue-tsc --noEmit`: no errors. `vitest run test/i18n-completeness.spec.ts`: 10 passed.
 
 Not verified: the desktop build (Electron) launch with the «Запускаю локальний сервіс…» step.
+
+## Follow-up: one quote per launch (2026-12-06)
+
+The operator: «Під час завантаження керманича сплеш скрін(фраза) міняється 2-а рази і люди не
+встигають їх прочитати. Давай замість 2-х фраз буде одна». Every `AuthLoader` picked its own
+random quote, so each loader that followed another during start-up — the splash, the sign-in
+wait on `/login`, `/auth/callback` (a new page load after GitHub in the browser), a reload —
+showed a different one.
+
+**Decisions**
+
+12. **One quote per launch.** `signInQuote()` (`lib/sign-in-loader.ts`) picks at random on the
+    first call and returns the same id after that; `AuthLoader` takes its quote from it. The id is
+    kept in `sessionStorage` (`kermanych.signInQuote`), so a page load in the same window or tab
+    keeps it; a new launch of the desktop app, or a new browser tab, picks again. Storage refused:
+    the quote holds for the page load.
+    - Rejected: hiding the later loaders' quote. Each sign-in wait still needs its picture.
+
+**Changes:** `apps/ui/src/lib/sign-in-loader.ts` (`signInQuote`), `AuthLoader.vue`,
+`kermanych/README.md`.
 
 ## Documentation impact
 

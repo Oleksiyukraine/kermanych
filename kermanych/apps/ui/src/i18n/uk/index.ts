@@ -14,7 +14,7 @@ export const uk = {
       startingBackend: 'Запускаю локальний сервіс…',
       signIn: 'Увійти через GitHub',
       // The sign-in loader (components/auth/AuthLoader.vue): a quote under the pixel word, one
-      // picked at random. The ids are SIGN_IN_QUOTES in lib/sign-in-loader.ts.
+      // picked at random per launch. The ids are SIGN_IN_QUOTES in lib/sign-in-loader.ts.
       quotes: {
         vonKarman: {
           text: '«Науковець вивчає світ, який є; інженер творить світ, якого ніколи не було».',
