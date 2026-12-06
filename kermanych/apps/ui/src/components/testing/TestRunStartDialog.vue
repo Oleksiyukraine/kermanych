@@ -1,8 +1,10 @@
 <template>
   <!-- «▶ Запустити»: what the run tests — a fresh testing copy of a branch, or an open agent
-       session of the project (decision 1). -->
-  <KModal v-model="open" :title="t('testing.start.title', { title: scenario.title })" width="560px" :persistent="starting">
+       session of the project (decision 1). With no scenario it is «✦ Дослідити застосунок»
+       (docs/specs/2026-12-06-exploratory-testing.md): the same target, and what to look at. -->
+  <KModal v-model="open" :title="scenario ? t('testing.start.title', { title: scenario.title }) : t('testing.explore.startTitle')" width="560px" :persistent="starting">
     <div class="trs">
+      <p v-if="!scenario" class="trs__lead">{{ t('testing.explore.lead') }}</p>
       <KToggle v-model="modeLabel" :options="[branchLabel, sessionLabel]" :disabled="starting" />
       <template v-if="mode === 'branch'">
         <KSelect
@@ -36,6 +38,18 @@
         <p v-else class="trs__hint mono">{{ t('testing.start.noSessions') }}</p>
         <p class="trs__hint mono">{{ t('testing.start.sessionHint') }}</p>
       </template>
+      <template v-if="!scenario">
+        <KField
+          v-model="hint"
+          :label="t('testing.explore.hint')"
+          :multiline="true"
+          :rows="3"
+          :placeholder="t('testing.explore.hintPlaceholder')"
+          :disabled="starting"
+        />
+        <p v-if="hintTooLong" class="trs__error mono" role="alert">{{ t('testing.explore.hintLong', { max: TEST_EXPLORATION_HINT_MAX }) }}</p>
+        <p v-else class="trs__hint mono">{{ t('testing.explore.hintNote') }}</p>
+      </template>
       <!-- The project's testing settings on this machine (docs/specs/2026-12-03-testing-settings-on-testing-page.md,
            decision 5): nothing while they are read, a warning when there is no account. -->
       <p v-if="settingsError" class="trs__error mono">{{ t('testing.start.settingsFailed', { error: settingsError }) }}</p>
@@ -49,7 +63,7 @@
     </div>
     <template #controls>
       <KBtn variant="ghost" :disabled="starting" @click="open = false">{{ t('testing.start.cancel') }}</KBtn>
-      <KBtn variant="primary" :loading="starting" :disabled="!canStart" @click="start">{{ t('testing.start.submit') }}</KBtn>
+      <KBtn variant="primary" :loading="starting" :disabled="!canStart" @click="start">{{ scenario ? t('testing.start.submit') : t('testing.explore.submit') }}</KBtn>
     </template>
   </KModal>
 </template>
@@ -58,11 +72,12 @@
 // The start form of a «Тестування» run (docs/specs/2026-12-02-testing-scenarios.md, decisions 1,
 // 7, 12, 16). The branch list and the project's testing copies are read on every open; a session
 // is picked from this machine's open agent sessions of the project. The api's refusal shows in
-// the form, which stays open; a started run is handed to the page, which opens it.
+// the form, which stays open; a started run is handed to the page, which opens it. Without a
+// scenario the form starts an exploratory run and adds «На що звернути увагу».
 import { computed, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
-import { testRunRefusal, type Platform, type TestRun, type TestScenario } from '@kermanych/core';
+import { TEST_EXPLORATION_HINT_MAX, testRunRefusal, type Platform, type TestRun, type TestScenario } from '@kermanych/core';
 import { useOrchestrator } from 'stores/orchestrator';
 import { useTesting } from 'stores/testing';
 import { useSessionBrowser } from 'stores/browser';
@@ -76,8 +91,16 @@ import KModal from 'components/kit/KModal.vue';
 import KToggle from 'components/kit/KToggle.vue';
 import KSelect, { type KSelectOption } from 'components/kit/KSelect.vue';
 import KBtn from 'components/kit/KBtn.vue';
+import KField from 'components/kit/KField.vue';
 
-const props = defineProps<{ modelValue: boolean; scenario: TestScenario; platform: Platform | null | undefined; bound: boolean }>();
+const props = defineProps<{
+  modelValue: boolean;
+  projectId: string;
+  /** The scenario to run; absent for an exploratory run. */
+  scenario?: TestScenario | undefined;
+  platform: Platform | null | undefined;
+  bound: boolean;
+}>();
 const emit = defineEmits<{ 'update:modelValue': [open: boolean]; started: [run: TestRun] }>();
 const { t } = useI18n();
 const store = useOrchestrator();
@@ -114,7 +137,7 @@ let openGen = 0;
 // This machine's open agent sessions of the project: a finished one has nothing to test.
 const sessions = computed(() =>
   store.sessions.filter(
-    (s) => s.kind === 'agent' && s.projectId === props.scenario.projectId && !s.archived && s.status !== 'merged' && !(s.worktree && !s.worktreePath),
+    (s) => s.kind === 'agent' && s.projectId === props.projectId && !s.archived && s.status !== 'merged' && !(s.worktree && !s.worktreePath),
   ),
 );
 const sessionOptions = computed<KSelectOption[]>(() => sessions.value.map((s) => ({ value: s.id, label: `${s.name} · ${s.branch}` })));
@@ -143,7 +166,7 @@ async function readSettings(projectId: string, gen: number): Promise<void> {
 
 function openSettings(): void {
   open.value = false;
-  void router.push(testingSettingsRoute(props.scenario.projectId));
+  void router.push(testingSettingsRoute(props.projectId));
 }
 
 watch(
@@ -151,7 +174,7 @@ watch(
   async (isOpen) => {
     if (!isOpen) return;
     const gen = ++openGen;
-    const projectId = props.scenario.projectId;
+    const projectId = props.projectId;
     error.value = null;
     branches.value = null;
     branchesError.value = null;
@@ -197,18 +220,20 @@ const refusal = computed(() =>
   }),
 );
 const refusalText = computed(() => (refusal.value ? t(`testing.refusal.${refusal.value}`) : ''));
+// «На що звернути увагу»: an exploratory run's optional hint.
+const hint = ref('');
+const hintTooLong = computed(() => hint.value.trim().length > TEST_EXPLORATION_HINT_MAX);
 const canStart = computed(
-  () => !refusal.value && (mode.value === 'branch' ? !!branch.value : !!session.value),
+  () => !refusal.value && !hintTooLong.value && (mode.value === 'branch' ? !!branch.value : !!session.value),
 );
 
 const { run: start, busy: starting } = useAsyncAction(
   async () => {
     error.value = null;
-    const run = await testing.startRun(
-      props.scenario.projectId,
-      props.scenario.id,
-      mode.value === 'branch' ? { kind: 'branch', branch: branch.value } : { kind: 'session', sessionId: sessionId.value },
-    );
+    const target = mode.value === 'branch' ? ({ kind: 'branch', branch: branch.value } as const) : ({ kind: 'session', sessionId: sessionId.value } as const);
+    const run = props.scenario
+      ? await testing.startRun(props.projectId, props.scenario.id, target)
+      : await testing.startExploration(props.projectId, target, hint.value.trim());
     open.value = false;
     emit('started', run);
   },
@@ -230,6 +255,13 @@ const { run: clean, busy: cleaning } = useAsyncAction(
   display: flex;
   flex-direction: column;
   gap: 14px;
+}
+
+.trs__lead {
+  margin: 0;
+  font-size: var(--k-fs-sm);
+  line-height: 1.5;
+  color: var(--k-text);
 }
 
 .trs__hint {

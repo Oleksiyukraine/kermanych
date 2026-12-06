@@ -104,6 +104,22 @@ export const agentAbout: typeof uk = {
     adds: 'The reporting rules: an outcome per step through report_step_result, a screenshot for every failure, side problems (a console error, a broken layout, a slow page) through report_test_problem. The `[kermanych-test]` mark in the name of everything the agent creates, so test data is easy to find and remove. The “After the run” block always runs, also after a failure. It asks no questions and waits for no answer: whatever stops it becomes the reason of a blocked step, and it goes on. It edits no files and commits nothing; passwords only through browser_type_credential (device_type_credential on a device). The model, effort, accounts and notes come from the “Tester” settings page; without them, Claude Sonnet 5.5 at a low effort.',
     ends: '✓ / ✗ / ⏸ outcomes beside the run’s steps on the “Testing” page, its problems and the agent’s summary. Failed steps and problems can be filed as a task on the board, in Jira or in Plane; Kermanych closes the agent’s session itself.',
   },
+  'exploratory-tester': {
+    tagline: 'Walks the live app by itself like a person who sees it for the first time, builds one user flow and records its steps',
+    when: 'The “Explore the app” button on the “Testing” page: the exploration runs either on a fresh testing copy of a branch or in an open agent session while that agent is idle. It needs no scenario — only, if you like, what to look at. Needs a set-up preview; a web project also needs the desktop app. A back-end project cannot be explored. A trigger cannot run it.',
+    steps:
+      'Prepares the target the way a scenario run does: resets the branch’s testing copy and restarts its preview, or starts the session’s preview.\nOpens a separate “дослідження: …” session, shown only on the “Testing” page, in a clean browser of its own (on the device in a Mobile project).\nLooks around the app as a new user: follows the menus and buttons it sees, with no direct addresses and no peeking into the code.\nPicks one flow that the saved scenarios and earlier explorations do not cover, walks it and after each action records a step: what the user did, what the app showed and whether that was right.\nRecords what a newcomer would stumble over, removes what it created and gives the flow a title and a description.\nChanges no code and commits nothing.',
+    inputs: {
+      loginPath: 'The sign-in page from this project’s testing settings; in a Mobile project, a deep link to the sign-in screen.',
+      target: 'What is explored: a branch (and its commit) or an agent session with its branch.',
+      focus: 'What the operator asked it to look at — or that the agent chooses itself.',
+      accounts: 'The project’s test accounts on this machine: names, logins and notes — no passwords.',
+      notes: 'The notes for the tester from the project’s testing settings.',
+      flows: 'What is covered already: the project’s saved scenarios and the titles of the flows earlier explorations built.',
+    },
+    adds: 'The recording rules: each step of the flow through record_flow_step (the action, what the app showed, the outcome; a screenshot for a failure), the title and description through describe_flow, anything else a user would trip over through report_test_problem. One flow, at most 40 steps; a step names the kind of value to type, not the value typed. The `[kermanych-test]` mark in the name of everything it creates. It leaves other data alone: it deletes and changes only what this run created, sends no messages, invitations or payments to real people, and does not change the account it signed in with. The steps that clean up after it are marked apart and become the “After the run” block. It asks no questions, edits no files and commits nothing; passwords only through browser_type_credential (device_type_credential on a device). The model, accounts and notes come from the testing settings; the effort, when none is chosen there, is medium.',
+    ends: 'The steps with ✓ / ✗ / ⏸ outcomes, the problems and the agent’s summary on the “Testing” page, in the “Explorations” group. “Save as a scenario” opens the editor with the recorded steps; failed steps and problems can be filed as a task on the board, in Jira or in Plane. Kermanych closes the agent’s session itself.',
+  },
   'pull-request': {
     tagline: 'Commits, pushes the branch and opens a pull request',
     when: 'The “Create PR” button in the finish sheet, while the branch has no PR. Also started by a trigger, and by the Minion after a ready verdict.',

@@ -228,6 +228,64 @@ describe.skipIf(!URL || !ANON || !SERVICE)("«Тестування» — RLS and
     expect(forged.error).not.toBeNull();
   });
 
+  // docs/specs/2026-12-06-exploratory-testing.md (20261206090000_testing_explorations.sql).
+  const exploring = { scenarioTitle: "", target: { kind: "branch" as const, branch: "main" }, status: "queued" as const, plan: { main: [], cleanup: [] }, exploration: { hint: "розділ Товари", description: "" } };
+
+  it("an exploratory run has no scenario; only its starter names the flow; a run walks a scenario or explores", async () => {
+    const run = await insertTestRun(member.client, { projectId, ...exploring });
+    expect(run).not.toHaveProperty("scenarioId");
+    expect(run.exploration).toEqual({ hint: "розділ Товари", description: "" });
+
+    const named = await updateTestRun(member.client, run.id, { scenarioTitle: "Товар: створити", exploration: { hint: "розділ Товари", description: "Створити товар." }, plan });
+    expect(named.scenarioTitle).toBe("Товар: створити");
+    expect(named.exploration?.description).toBe("Створити товар.");
+    expect(named.plan).toEqual(plan);
+    await expect(updateTestRun(colleague.client, run.id, { scenarioTitle: "x" })).rejects.toThrow();
+    expect((await listTestRuns(colleague.client, projectId)).find((r) => r.id === run.id)?.scenarioTitle).toBe("Товар: створити");
+
+    const bare = await member.client.from("test_runs").insert({ project_id: projectId, scenario_title: "", target: { kind: "branch", branch: "main" }, status: "queued", plan });
+    expect(bare.error?.code).toBe("23514");
+  });
+
+  it("a scenario remembers the exploratory run it was saved from, until that run is deleted", async () => {
+    const run = await insertTestRun(member.client, { projectId, ...exploring });
+    const saved = await createTestScenario(colleague.client, projectId, { title: "З дослідження", description: "", steps: [action("a")], cleanup: [] }, run.id);
+    expect(saved.sourceRunId).toBe(run.id);
+
+    // A run of another project is no origin: the scenario is saved without one.
+    const elsewhere = await insertTestRun(owner.client, { projectId: otherProjectId, ...exploring });
+    const stray = await createTestScenario(member.client, projectId, { title: "Без джерела", description: "", steps: [action("a")], cleanup: [] }, elsewhere.id);
+    expect(stray).not.toHaveProperty("sourceRunId");
+
+    // The origin is not the client's to rewrite.
+    const moved = await colleague.client.from("test_scenarios").update({ source_run_id: null }).eq("id", saved.id);
+    expect(moved.error?.code).toBe("42501");
+
+    // A second scenario of the same run goes without taking the run with it.
+    const twin = await createTestScenario(member.client, projectId, { title: "Ще один", description: "", steps: [action("a")], cleanup: [] }, run.id);
+    await deleteTestScenario(member.client, twin.id);
+    expect(await getTestRun(member.client, run.id)).toBeDefined();
+
+    // Deleting the run leaves the scenario: no origin, and not «changed» by whoever deleted the run.
+    await deleteTestRun(member.client, run);
+    const after = (await listTestScenarios(member.client, projectId)).find((s) => s.id === saved.id);
+    expect(after).toBeDefined();
+    expect(after).not.toHaveProperty("sourceRunId");
+    expect(after?.updatedAt).toBe(saved.updatedAt);
+    expect(after?.updatedBy).toBeNull();
+  });
+
+  it("deleting the project takes an exploratory run and the scenario saved from it", async () => {
+    const ws = await owner.client.from("workspaces").insert({ name: "testing-ws-explored", owner_id: owner.id }).select("id").single();
+    if (ws.error) throw ws.error;
+    const doomed = await makeProject(ws.data.id as string, "testing-explored");
+    const run = await insertTestRun(owner.client, { projectId: doomed, ...exploring });
+    await createTestScenario(owner.client, doomed, { title: "З дослідження", description: "", steps: [action("a")], cleanup: [] }, run.id);
+    const dropped = await owner.client.from("projects").delete().eq("id", doomed);
+    expect(dropped.error).toBeNull();
+    expect(await listTestRuns(owner.client, doomed)).toEqual([]);
+  });
+
   it("screenshots are readable by members only and go with their run", async () => {
     const s = await createTestScenario(member.client, projectId, { title: "Скріни", description: "", steps: [action("a")], cleanup: [] });
     const run = await insertTestRun(member.client, { projectId, scenarioId: s.id, scenarioTitle: s.title, target: { kind: "branch", branch: "main" }, status: "running", plan });
