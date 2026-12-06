@@ -68,6 +68,10 @@ export type NoticeCode =
   | "usage_limit_resumed" // supervisor.service.ts — Kermanych continued the session after the reset (params: { n, max })
   | "usage_limit_resumed_now" // supervisor.service.ts — the operator pressed «Продовжити зараз» (params: none)
   | "usage_limit_cancelled" // supervisor.service.ts — the operator cancelled the automatic continue (params: none)
+  // supervisor.service.ts — «Продовжити після перезапуску» (docs/specs/2026-12-05-resume-agents-after-restart.md):
+  | "restart_resumed" // supervisor.service.ts — Kermanych continued a turn its own restart cut (params: { n, max })
+  | "restart_cut_off" // supervisor.service.ts — a cut turn was not continued: the switch in Settings is off (params: none)
+  | "restart_cut_cap" // supervisor.service.ts — a cut turn was not continued: the automatic continues in a row ran out (params: { max })
   // transcript-reducer.ts — omp's «Tool commands: added …; removed …» notice, one entry per
   // direction: MCP/extension tools mounted or unmounted as bash commands mid-session:
   | "tool_commands_added" // transcript-reducer.ts — tools mounted as commands (params: { names, count } — comma-joined names)
@@ -252,6 +256,9 @@ export const NOTICE_CODES = [
   "usage_limit_resumed",
   "usage_limit_resumed_now",
   "usage_limit_cancelled",
+  "restart_resumed",
+  "restart_cut_off",
+  "restart_cut_cap",
   "tool_commands_added",
   "tool_commands_removed",
   "jira_issue_created",

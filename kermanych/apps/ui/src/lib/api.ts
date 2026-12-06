@@ -70,6 +70,7 @@ import type {
   NativeSettings,
   QuestionnaireSettings,
   LimitPauseSettings,
+  RestartResumeSettings,
   PrCheck,
   RepoChanges,
   QaRunScope,
@@ -887,6 +888,13 @@ export const api = {
 
   setLimitPauseSettings: (s: LimitPauseSettings): Promise<LimitPauseSettings> =>
     put<LimitPauseSettings>('/account/limit-pause', s),
+
+  // «Продовжити після перезапуску» (docs/specs/2026-12-05-resume-agents-after-restart.md, decision
+  // 12): whether a turn the app's restart cut is continued after the start; local-only, read at start.
+  restartResumeSettings: (): Promise<RestartResumeSettings> => get<RestartResumeSettings>('/account/restart-resume'),
+
+  setRestartResumeSettings: (s: RestartResumeSettings): Promise<RestartResumeSettings> =>
+    put<RestartResumeSettings>('/account/restart-resume', s),
 
   // «Тестувальник» settings of a project on this machine (docs/specs/2026-11-04-qa-tester-agent.md,
   // decisions 4 and 14). Local only and passwords included: the agent never gets them, the

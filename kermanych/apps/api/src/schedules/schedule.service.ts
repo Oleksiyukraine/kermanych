@@ -70,6 +70,9 @@ const NO_PROJECT = "00000000-0000-0000-0000-000000000000";
 // Every one-shot run of the machine queues on this key, so they run one at a time («Slots»).
 const ONE_SHOT_QUEUE = "schedule:one-shot";
 
+// The detail of a run a restart of the app ended.
+const RESTARTED = "Kermanych was restarted during the run";
+
 // The folder a one-shot run of task `id` works in (decision 9), under the same home the minion's
 // overlay uses so a spec's override covers both.
 export function scheduleDir(id: string): string {
@@ -123,6 +126,8 @@ function reasonText(reason: ScheduleRunReason, detail?: string): string {
       return "Не виконано: вичерпано час на запуск";
     case "usage_limit":
       return "Пропущено: вичерпано ліміт плану";
+    case "app_restart":
+      return "Пропущено: Керманич перезапускався під час запуску, а вже настав час наступного";
   }
 }
 
@@ -652,16 +657,36 @@ export class ScheduleService implements OnModuleInit, OnModuleDestroy {
     scheduleTray()?.(state);
   }
 
-  // Runs left `running` by a previous process: their child died with it. Each is failed and
+  // Runs left `running` by a previous process (docs/specs/2026-12-05-resume-agents-after-restart.md,
+  // decision 10). A project run whose session goes on by itself — its launch still waits for a
+  // slot, the plan's limit paused it, or Kermanych continues the turn the restart cut — stays
+  // `running` and ends like any run. A run without a project lost its child and whatever it had
+  // found: it runs again from the start, once per run, unless «Продовжити після перезапуску» is
+  // off. Either one is skipped as `app_restart` instead when a newer occurrence of its task is
+  // already due to fire: that one runs fresh, not as an overlap. Every other run is failed and
   // announced, and a project run's session is retired like any ended run.
   private recoverInterrupted(): void {
+    const now = new Date();
+    const rerun = this.registry.getRestartResumeSettings().autoResume;
     for (const run of this.registry.listRunningScheduleRuns()) {
       const t = this.registry.getSchedule(run.scheduleId);
-      const detail = "Kermanych was restarted during the run";
-      if (t) this.fail(t, run, run.trigger === "catch-up", "run_failed", detail);
-      else this.registry.updateScheduleRun(run.id, { status: "failed", reason: "run_failed", detail, endedAt: new Date().toISOString() });
+      const late = run.trigger === "catch-up";
+      const oneShot = !!t && t.kind === "agent" && !t.projectId && !run.sessionId;
+      if (t && (run.sessionId ? this.supervisor.scheduledRunGoesOn(run.sessionId) : oneShot && rerun)) {
+        const last = this.registry.lastScheduledFor(t.id);
+        if (dueOccurrence(t, last ? new Date(last) : undefined, now)?.fire === "run") {
+          const projectId = this.registry.listSessions().find((s) => s.id === run.sessionId)?.projectId ?? t.projectId;
+          if (this.finish(run, { status: "skipped", reason: "app_restart" }))
+            this.slip(t, { ...run, status: "skipped", reason: "app_restart" }, { text: reasonText("app_restart"), late, ...(run.sessionId ? { sessionId: run.sessionId } : {}), ...(projectId ? { projectId } : {}) });
+        } else if (run.sessionId) continue;
+        else if (this.registry.bumpScheduleRunRestarts(run.id) === 1) {
+          void this.pool.enqueue(ONE_SHOT_QUEUE, () => this.oneShot(t, run, late));
+          continue;
+        } else this.fail(t, run, late, "run_failed", RESTARTED);
+      } else if (t) this.fail(t, run, late, "run_failed", RESTARTED);
+      else this.registry.updateScheduleRun(run.id, { status: "failed", reason: "run_failed", detail: RESTARTED, endedAt: now.toISOString() });
       if (run.sessionId) void this.supervisor.retireScheduledRun(run.sessionId).catch(() => {});
     }
-    holdAwake("schedule", false);
+    this.awake();
   }
 }

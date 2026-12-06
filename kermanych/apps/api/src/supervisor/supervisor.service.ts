@@ -16,6 +16,7 @@ import { languageAppendFor, resolveLanguage } from "../runtime/resolve-language"
 import { messagesToTranscript } from "./messages-to-transcript";
 import { reduceRpcEvents, toolRowMatches, type SkillLabel, type SkillSource } from "./transcript-reducer";
 import { ToolDetailCache } from "./tool-detail-cache";
+import { clockLeft, readRunState, type FrozenClocks, type MinionPhase, type MinionRunState, type ScheduledRunState } from "./run-state";
 import { HandedSkills, SkillsService, libraryDir, type AiScopeSet } from "../skills/skills.service";
 import { copyCarryFiles } from "../env/carry-files";
 import { UsageService } from "../usage/usage.service";
@@ -63,6 +64,9 @@ import {
   type LimitHold,
   type LimitPause,
   type LimitStop,
+  RESTART_RESUME_MAX,
+  RESTART_RESUME_PROMPT,
+  type RestartHold,
   slugify,
   taskNameFromText,
   branchName,
@@ -319,6 +323,10 @@ type Live = {
   // «Пауза на ліміті» (docs/specs/2026-12-03-usage-limit-pause.md): the plan's usage limit cut the
   // turn's last assistant message. Read and cleared by the terminal `agent_end`.
   limitStop?: LimitStop;
+  // «Продовжити після перезапуску» (docs/specs/2026-12-05-resume-agents-after-restart.md): the
+  // row's `turnOpenAt` is written for the turn this child runs. Set by its first frame, cleared
+  // by its terminal `agent_end`.
+  turnOpen?: boolean;
 };
 
 // The longest message an operator trigger's pattern is run against. Operator patterns arrive
@@ -356,17 +364,24 @@ type SlotWaiter = {
   // A scheduled run's launch (docs/specs/2026-11-06-scheduled-tasks.md, «Slots»): it waits behind
   // every operator session, whatever their enqueue times.
   background: boolean;
+  // A turn the app's restart cut, waiting to be continued
+  // (docs/specs/2026-12-05-resume-agents-after-restart.md, decision 5): it held a slot before the
+  // restart, so among the sessions of its kind it goes first. Nothing of it is written to
+  // `pending_prompt`: the row's `turnOpenAt` is what the next start reads.
+  cut: boolean;
 };
 
 // A «Посіпака» run's place in the protocol of docs/specs/2026-10-23-minion-auto-run.md
 // (decisions 9-10). Kept beside the Live map, not on a Live: a run outlives its child (the reaper,
 // the time cap's stop, a wake for the operator's answer) and its phase must survive the respawn.
-// Memory-only: after an api restart a run starts over at `work`, attended, with no clock.
+// Its durable half (run-state.ts) is written to the row on every change and rebuilt at start
+// (docs/specs/2026-12-05-resume-agents-after-restart.md, decision 9); a row without one — a run of
+// an older build — starts over at `work`, attended, with no clock.
 type MinionRun = {
   // `work`: the card's own work, ended by a verdict. `docs`: the one «Доповнити документацію»
   // turn after `ready`. `pr`: the «Створити ПР» turn. `idle`: the run waits on a person (its
   // own needs_decision, a failure, a stop) until the operator writes to it.
-  phase: "work" | "docs" | "pr" | "idle";
+  phase: MinionPhase;
   // The last verdict report_outcome recorded; the turn's end consumes it.
   verdict?: MinionVerdictReport;
   // The operator wrote to the run: no time cap from then on, and a turn they started that ends
@@ -390,7 +405,9 @@ type MinionRun = {
   // of them (docs/specs/2026-12-03-usage-limit-pause.md, decision 10).
   capDeadline?: number;
   graceDeadline?: number;
-  frozen?: { cap?: number; grace?: number };
+  frozen?: FrozenClocks;
+  // What the row's `run_state` holds, so a change that moved nothing durable writes nothing.
+  saved?: string;
 };
 
 // A minion run's result as MinionService counts it toward the pause (decision 9).
@@ -407,7 +424,9 @@ export type MinionRunResult = {
 };
 
 // A scheduled run in a project (docs/specs/2026-11-06-scheduled-tasks.md), kept like MinionRun
-// beside the Live map. Memory-only: after an api restart ScheduleService fails what was running.
+// beside the Live map. Its time cap is written to the row and the run rebuilt at start while
+// ScheduleService still holds it `running` (docs/specs/2026-12-05-resume-agents-after-restart.md,
+// decision 10).
 type ScheduledRun = {
   scheduleId: string;
   // The launch has not returned yet: a child that dies now is the launch's failure, which
@@ -417,6 +436,8 @@ type ScheduledRun = {
   // When the cap fires (ms), and what was left of it while the plan's usage limit pauses the run.
   capDeadline?: number;
   capLeft?: number;
+  // What the row's `run_state` holds (see MinionRun.saved).
+  saved?: string;
 };
 
 // How a scheduled run ended, told once on scheduleRunEnd$. `done`: its first turn settled, and
@@ -548,6 +569,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   readonly scheduleRunPause$: Observable<ScheduleRunPause> = this.scheduleRunPauses.asObservable();
   private limitResuming = new Set<string>();
   private limitTimer?: NodeJS.Timeout;
+  // «Продовжити після перезапуску»: the scheduled runs being retired. Their rows stay as they were
+  // until the worktree is gone, and nothing may start them meanwhile.
+  private retiring = new Set<string>();
   // «Петля після ПР» (docs/specs/2026-11-23-pr-feedback-loop.md, decisions 8 and 10). `loopTurns`:
   // the sessions whose running or last settled turn the loop started — `Session.loopTurn` on the
   // merged row, managed and native alike; live-only. `operatorPrompt$`: the id of every session the
@@ -643,6 +667,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       }
       if (e.type === "settled") {
         this.onNativeChange(e.sessionId);
+        // A native turn that ended by itself: the continues after a restart count from zero again.
+        if (this.registry.listSessions().find((x) => x.id === e.sessionId)?.restartResumes) this.registry.setRestartResumes(e.sessionId, 0);
         void this.checkTurnEnd(e.sessionId, e.status, false).catch((err: unknown) =>
           console.warn(`[supervisor] turn-end check skipped for session ${e.sessionId}: ${(err as Error).message}`),
         );
@@ -803,6 +829,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // A setup the previous api left running runs again first (decision 11): the restored queue
     // then waits for it like any launch.
     if (this.setup) await this.setup.restartInterrupted();
+    // The unattended runs of the previous process first: a restored launch or a continued turn of
+    // theirs then starts as the run it was.
+    this.restoreRuns();
     this.restoreSlotQueue();
   }
 
@@ -823,22 +852,23 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     );
   }
 
-  // Stop the resident omp child of every SETTLED session ("done", "in_review" or "paused_limit")
-  // that has been silent past CHILD_IDLE_TTL_MS. The Live stays, so getTranscript still serves the
-  // rendered history with no rehydrate; the next send respawns through liveOrResume, exactly as a
-  // dormant session does. Only these three: the isAlive guard already skips stopped/merged/most
-  // errored children (their child is gone), and stopping a still-live conflict/error child would
-  // make wireLive's onExit wrongly flip the row to "error" — which is also why `in_review` and
-  // `paused_limit` are named in that guard. "done" is the state a big finished run rests at and
-  // "in_review" is where a pushed PR rests, so both are the memory target, and a session waiting
-  // on a human reviewer is by definition idle for as long as the review takes — as is one waiting
-  // hours for the plan's usage limit to reset. Idempotent (a reaped child reads !isAlive) and never
-  // mid-resume.
+  // Stop the resident omp child of every SETTLED session ("done", "in_review", "paused_limit" or
+  // "stopped") that has been silent past CHILD_IDLE_TTL_MS. The Live stays, so getTranscript still
+  // serves the rendered history with no rehydrate; the next send respawns through liveOrResume,
+  // exactly as a dormant session does. Only these four: the isAlive guard already skips
+  // merged/most errored children and the ones ■ stopped (their child is gone), and stopping a
+  // still-live conflict/error child would make wireLive's onExit wrongly flip the row to "error" —
+  // which is also why these four are named in that guard. "done" is the state a big finished run
+  // rests at and "in_review" is where a pushed PR rests, so both are the memory target, and a
+  // session waiting on a human reviewer is by definition idle for as long as the review takes — as
+  // is one waiting hours for the plan's usage limit to reset. "stopped" with a live child is a
+  // session whose turn the app's restart cut, opened to read its log. Idempotent (a reaped child
+  // reads !isAlive) and never mid-resume.
   private reapIdleChildren(now = Date.now()): void {
     const cutoff = now - SupervisorService.CHILD_IDLE_TTL_MS;
     for (const [id, l] of this.map) {
       if (!l.rpc.isAlive()) continue;
-      if (l.live.status !== "done" && l.live.status !== "in_review" && l.live.status !== "paused_limit") continue;
+      if (l.live.status !== "done" && l.live.status !== "in_review" && l.live.status !== "paused_limit" && l.live.status !== "stopped") continue;
       if (this.resuming.has(id)) continue;
       if ((l.live.lastEventAt ?? now) > cutoff) continue;
       this.stopPoll(l);
@@ -930,11 +960,11 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     return limit >= 2 ? limit - 1 : limit;
   }
 
-  // The queue in the order slots are granted: operator sessions first, then background runs,
-  // each FIFO by enqueue time.
+  // The queue in the order slots are granted: operator sessions first, then background runs; in
+  // each, the turns the restart cut and then the rest, FIFO by enqueue time.
   private slotQueue(): string[] {
     return [...this.waiting]
-      .sort(([, a], [, b]) => Number(a.background) - Number(b.background) || a.at - b.at)
+      .sort(([, a], [, b]) => Number(a.background) - Number(b.background) || Number(b.cut) - Number(a.cut) || a.at - b.at)
       .map(([id]) => id);
   }
 
@@ -1038,16 +1068,17 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // Put a call on the session's wait. Its message shows in the log at once, «надіслано, чекає
   // на слот» (the entries are served by getTranscript, never appended to a Live), and its text is
   // written to the row so a restart does not lose it. The notice names the slots background runs
-  // hold, the ones «Запустити зараз» is worth skipping.
+  // hold, the ones «Запустити зараз» is worth skipping. `cut`: see SlotWaiter.
   private park(
     id: string,
     job: () => Promise<unknown>,
     message?: { text: string; images?: ImageInput[] },
     at = Date.now(),
     background = this.background(id),
+    cut = false,
   ): void {
     const first = !this.waiting.has(id);
-    const w = this.waiting.get(id) ?? { at, jobs: [], texts: [], entries: [], background };
+    const w = this.waiting.get(id) ?? { at, jobs: [], texts: [], entries: [], background, cut };
     this.waiting.set(id, w);
     w.jobs.push(job);
     const added: TranscriptEntry[] = [];
@@ -1074,7 +1105,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     }
     w.entries.push(...added);
     for (const entry of added) this.events.next({ type: "transcript_append", sessionId: id, entry });
-    this.registry.setPendingPrompt(id, w.texts.join("\n\n"), w.at);
+    if (!w.cut || w.texts.length) this.registry.setPendingPrompt(id, w.texts.join("\n\n"), w.at);
     this.pushUpdate(id);
   }
 
@@ -1166,7 +1197,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     const at = (s: Session) => queuedAt.get(s.id) ?? Date.parse(s.createdAt);
     const rows = this.registry.listSessions().filter((s) => {
       // A «Синергія» launch takes no slot, but waits here for a setup run again (decision 11).
-      if ((!this.countsForSlot(s) && s.worktreeSetup?.state !== "running") || this.waiting.has(s.id) || this.managedClaude(s)) return false;
+      if ((!this.countsForSlot(s) && s.worktreeSetup?.state !== "running") || this.waiting.has(s.id) || this.managedClaude(s) || this.retiring.has(s.id)) return false;
       // A «Тестувальник» run waits with its whole opening prompt on the row (runTester parks it
       // with it); without one there is nothing to start it with.
       if (s.tester === true) return s.status === "queued" && !!s.pendingPrompt?.trim();
@@ -1189,10 +1220,16 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
             : () => this.deliver(s.id, text, "prompt", undefined, true);
       this.park(s.id, job, { text }, at(s), !!s.schedule && s.status === "queued");
     }
-    // Started once the api listens, not here: a native harness is handed the api's port.
+    // Started once the api listens, not here: a native harness is handed the api's port, and a
+    // managed child its `kermanych` MCP server. The turns the restart cut join the queue then, when
+    // every service has had its say about the run each belonged to.
+    const start = () => {
+      this.resumeCutTurns();
+      this.drainSlots();
+    };
     const server = this.http?.httpAdapter?.getHttpServer() as { listening?: boolean; once(e: "listening", cb: () => void): void } | undefined;
-    if (server && !server.listening) server.once("listening", () => this.drainSlots());
-    else this.drainSlots();
+    if (server && !server.listening) server.once("listening", start);
+    else start();
   }
 
   // ── Machine resource profile at spawn (decision 6) and the memory watchdog (decision 7) ──────
@@ -1837,6 +1874,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       if (run) run.starting = false;
       const scheduled = this.scheduleRuns.get(session.id);
       if (scheduled) scheduled.starting = false;
+      this.saveMinionRun(session.id);
+      this.saveScheduleRun(session.id);
       return launched;
     } catch (err) {
       this.forgetMinionRun(session.id);
@@ -3031,6 +3070,13 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     l.state = reduceStatus(l.state, e);
     // The child reported on the turn it was sent: its status alone says whether it holds a slot.
     if (l.state.status !== before) l.turnPending = false;
+    // «Продовжити після перезапуску» (docs/specs/2026-12-05-resume-agents-after-restart.md): the
+    // row says a turn runs from the child's first frame of it to its terminal `agent_end`, so a
+    // start that still finds the mark knows the restart cut that turn.
+    if (!l.turnOpen && (l.state.status === "thinking" || l.state.status === "tool")) {
+      l.turnOpen = true;
+      this.registry.setTurnOpen(id, new Date().toISOString());
+    }
     // «Пауза на ліміті»: whether the plan's usage limit cut the turn is told by its last assistant message.
     if (e.type === "message_end") {
       const m = (e as Extract<RpcEvent, { type: "message_end" }>).message;
@@ -3137,6 +3183,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       const paused = limit !== undefined && row !== undefined;
       let settled: Session["status"] = "paused_limit";
       let review = false;
+      // A «Посіпака» run goes on with its docs or PR turn: its work is not over (onMinionTurnEnd).
+      let held = false;
       if (paused) this.pauseOnLimit(id, l, row, limit);
       else {
         // A turn the operator opened with «Створити ПР» settles at `in_review` once the branch
@@ -3158,9 +3206,11 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
         // A «Посіпака» run decides from its verdict whether this turn waits on a person (decided
         // before the settle, so the row, the session_update and the card all read `in_review`).
         const minionStep = row?.minion ? this.onMinionTurnEnd(id, hasPr) : undefined;
+        if (minionStep) this.saveMinionRun(id);
         review = hasPr || l.reviewPending === true || minionStep?.review === true;
+        held = !review && minionStep?.hold === true;
         // A minion run that goes on with its docs or PR turn holds `queued` instead (onMinionTurnEnd).
-        settled = review ? "in_review" : minionStep?.hold ? "queued" : "done";
+        settled = review ? "in_review" : held ? "queued" : "done";
         if (review) {
           l.prRequested = false;
           l.prOpened = false;
@@ -3173,6 +3223,14 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
         minionStep?.after();
         // A scheduled run ends with its turn: what it answered is the run's result.
         if (row?.schedule) this.onScheduleTurnEnd(id, l.transcript);
+      }
+      // «Продовжити після перезапуску»: the turn is over, so no restart can cut it, and the
+      // continues in a row count from zero again. Not a held minion run's: a restart between its
+      // turns cuts the run just the same. Nor an end the quit itself made (omp closing the turn
+      // as it goes down): that turn is the one to continue.
+      if (!held && !this.destroyed) {
+        this.closeTurn(id);
+        if (row?.restartResumes) this.registry.setRestartResumes(id, 0);
       }
       this.refreshState(id);
       this.stopPoll(l);
@@ -3385,7 +3443,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     const s = this.registry.listSessions().find((x) => x.id === id);
     if (s?.native) {
       // Starts the harness on its saved conversation; a running one is left alone. «Продовжити»
-      // of a native agent starts its TUI, so it takes an agent slot.
+      // of a native agent starts its TUI, so it takes an agent slot. The operator goes on by hand:
+      // the note about a turn the restart cut has been read.
+      if (s.restartHold) this.registry.setRestartHold(id, undefined);
       await this.withSlot(s, () => this.requireNative().start(s, { resume: true }), () => this.resume(id));
       return { ok: true };
     }
@@ -3399,8 +3459,11 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // `voice`: said in a voice conversation (docs/specs/2026-11-02-voice-conversation.md, decision 6).
   async sendMessage(id: string, text: string, mode: "prompt" | "follow_up" | "steer", images?: ImageInput[], opts: { voice?: boolean } = {}) {
     // A human wrote: the automatic continues after the plan's usage limit count from zero again
-    // (docs/specs/2026-12-03-usage-limit-pause.md, decision 5).
-    if (this.registry.listSessions().find((x) => x.id === id)?.limitResumes) this.registry.setLimitResumes(id, 0);
+    // (docs/specs/2026-12-03-usage-limit-pause.md, decision 5), and so do the ones after a restart
+    // (docs/specs/2026-12-05-resume-agents-after-restart.md, decision 6).
+    const written = this.registry.listSessions().find((x) => x.id === id);
+    if (written?.limitResumes) this.registry.setLimitResumes(id, 0);
+    if (written?.restartResumes) this.registry.setRestartResumes(id, 0);
     // `/minion` hands the session to «Посіпака» instead of taking it back: it must not attend the
     // run first. A voice transcript is never a command (deliverNow).
     const cmd = opts.voice ? null : parseCommand(text);
@@ -3488,8 +3551,10 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       // Nothing went in: the session goes back to what it was, and a child woken in the minion's
       // mode is dropped, so the operator's next message respawns it as before.
       this.registry.updateSession(id, { minion: row.minion, minionResult: row.minionResult });
-      if (row.minion) Object.assign(run, { phase: "idle", attended: true });
-      else this.forgetMinionRun(id);
+      if (row.minion) {
+        Object.assign(run, { phase: "idle", attended: true });
+        this.saveMinionRun(id);
+      } else this.forgetMinionRun(id);
       const woken = this.map.get(id);
       if (woken) {
         woken.live.status = "stopped";
@@ -3555,6 +3620,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     opts: { voice?: boolean; notice?: Notice } = {},
   ): Promise<void> {
     const id = row.id;
+    // A message goes in: what the restart left unfinished is behind it, and the note about it
+    // has done its work (docs/specs/2026-12-05-resume-agents-after-restart.md, decision 8).
+    if (row.restartHold) this.registry.setRestartHold(id, undefined);
     if (row.native) return this.deliverNative(id, text, images, fromOperator);
     const l = await this.liveOrResume(id);
     try {
@@ -3579,8 +3647,10 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // A chat's opening message IS the ask. Record it once, so promoting the chat can name the
     // agent and its branch after the thing being built, and so review/PR prompts have a task.
     if (text.trim() && s?.kind === "chat" && !s.task.trim()) this.registry.updateSession(id, { task: text.trim() });
-    if (opts.notice) this.appendEntry(id, this.noticeEntry(opts.notice));
     if (text.trim() || images?.length) this.appendEntry(id, this.userEntry(text, images, opts.voice));
+    // After the message it explains, not before: the log folds every turn but the last, and a
+    // notice above the message would sit at the end of the folded one.
+    if (opts.notice) this.appendEntry(id, this.noticeEntry(opts.notice));
     // «Синергія» (docs/specs/2026-11-06-synergy.md, decision 4): the operator's words — without
     // the page/picks block the UI appends — name the checkpoint this turn will end with.
     if (s?.synergy && fromOperator) {
@@ -4524,12 +4594,15 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     this.endScheduleRun(id, { outcome: "failed", detail: "stopped by the operator", byOperator: true });
     // …and so does a pause on the plan's usage limit: nothing continues it any more.
     const paused = this.dropLimitPause(id);
+    // …and a turn the app's restart cut, whose continue waits for a slot, is not continued either.
+    const cut = this.registry.listSessions().find((x) => x.id === id)?.turnOpenAt !== undefined;
     // A session waiting for a slot has nothing running: stopping it takes it off the queue and
     // drops its pending message. A parked launch never got a child, so its row rests `stopped`,
-    // like a paused session whose continue was waiting.
+    // like a paused session whose continue was waiting, and like a cut turn's.
     if (this.unpark(id)) {
+      if (cut) this.closeTurn(id);
       const row = this.registry.listSessions().find((x) => x.id === id);
-      if (paused || (row?.status === "queued" && !this.map.has(id) && !this.native?.isRunning(id))) this.settleStopped(id);
+      if (paused || cut || (row?.status === "queued" && !this.map.has(id) && !this.native?.isRunning(id))) this.settleStopped(id);
       this.pushUpdate(id);
       this.drainSlots();
       return;
@@ -5681,8 +5754,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     if (!s?.native || !this.native) return this.getTranscript(id);
     const { entries, full } = await this.native.transcript(s);
     for (const [callId, lines] of full) this.toolDetails.put(id, callId, lines);
-    // A native agent waiting for a slot shows what it waits to send after its history.
-    return [...entries, ...(this.waiting.get(id)?.entries ?? [])];
+    // A turn the restart cut and nothing continued says so after the history, and a native agent
+    // waiting for a slot shows what it waits to send.
+    return [...entries, ...(s.restartHold ? [this.restartCutNotice(s.restartHold)] : []), ...(this.waiting.get(id)?.entries ?? [])];
   }
 
   getTranscript(id: string): TranscriptEntry[] {
@@ -5969,9 +6043,15 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     const row = this.registry.listSessions().find((x) => x.id === id);
     if (row?.limitPause) this.registry.setLimitPause(id, undefined);
     const minion = this.minionRuns.get(id);
-    if (minion) minion.frozen = undefined;
+    if (minion) {
+      minion.frozen = undefined;
+      this.saveMinionRun(id);
+    }
     const scheduled = this.scheduleRuns.get(id);
-    if (scheduled) scheduled.capLeft = undefined;
+    if (scheduled) {
+      scheduled.capLeft = undefined;
+      this.saveScheduleRun(id);
+    }
     return row?.status === "paused_limit";
   }
 
@@ -5987,12 +6067,14 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       };
       this.clearMinionClock(minion);
       minion.frozen = frozen;
+      this.saveMinionRun(id);
     }
     const scheduled = this.scheduleRuns.get(id);
     if (scheduled?.capTimer && scheduled.capDeadline !== undefined) {
       scheduled.capLeft = Math.max(0, scheduled.capDeadline - now);
       clearTimeout(scheduled.capTimer);
       scheduled.capTimer = undefined;
+      this.saveScheduleRun(id);
     }
   }
 
@@ -6003,6 +6085,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       minion.frozen = undefined;
       if (cap !== undefined) this.startMinionClock(id, cap);
       if (grace !== undefined && !minion.attended) this.startMinionGrace(id, minion, grace);
+      this.saveMinionRun(id);
     }
     const scheduled = this.scheduleRuns.get(id);
     if (scheduled?.capLeft !== undefined) {
@@ -6010,6 +6093,199 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       scheduled.capLeft = undefined;
       this.startScheduleClock(id, left);
     }
+  }
+
+  // ── «Продовжити після перезапуску» (docs/specs/2026-12-05-resume-agents-after-restart.md) ─────
+  //
+  // A row's `turnOpenAt` is set while a turn runs (onRpcEvent; a native row's by
+  // NativeSessionService as the app goes down). Still set when the api starts, it marks a turn the
+  // restart cut. resumeCutTurns puts each one on the slot queue ahead of the restored waiters, and
+  // continueCutTurn wakes the session and sends it RESTART_RESUME_PROMPT — at most
+  // RESTART_RESUME_MAX times in a row. One that is not continued rests at `stopped` with the reason
+  // on the row (`restartHold`), which the log shows when the session is opened.
+
+  // The turn of this session has ended, or will never be continued: the row's mark goes.
+  private closeTurn(id: string): void {
+    const l = this.map.get(id);
+    if (l) l.turnOpen = false;
+    this.registry.setTurnOpen(id, undefined);
+  }
+
+  // What becomes of a turn the restart cut. `resume`: Kermanych continues it. A hold: it is not
+  // continued, and the session waits for the operator. `drop`: there is nothing to continue — the
+  // session is finished or hidden, its conversation was never saved, its backend is gone, or it is
+  // a «Тестування» run, which TestingService ends itself. Undefined when the row holds no cut turn.
+  // Pure in the row and the switch: ScheduleService asks before the cut turns are collected, and
+  // must hear what they are then collected by.
+  private cutTurnOf(s: Session, autoResume = this.registry.getRestartResumeSettings().autoResume): "resume" | "drop" | RestartHold | undefined {
+    if (!s.turnOpenAt) return undefined;
+    if (s.archived || s.status === "merged" || s.status === "backlog" || s.testRun || this.managedClaude(s)) return "drop";
+    // The conversation a wake reloads: omp's session file, a native claude's or codex's session id.
+    const harness: NativeHarness = s.native ? (s.runtime ?? "omp") : "omp";
+    if (!(harness === "omp" ? s.ompSessionFile : s.ompSessionId)) return "drop";
+    if (!autoResume) return "setting";
+    return (s.restartResumes ?? 0) >= RESTART_RESUME_MAX ? "cap" : "resume";
+  }
+
+  // Whether a scheduled run's session goes on by itself after this start, so ScheduleService keeps
+  // the run instead of failing it (decision 10): its launch still waits for a slot
+  // (restoreSlotQueue replays it), the plan's usage limit paused it and its continue is due
+  // (limitTick), or the restart cut its turn and Kermanych continues that.
+  scheduledRunGoesOn(id: string): boolean {
+    const s = this.registry.listSessions().find((x) => x.id === id);
+    if (!s?.schedule || this.retiring.has(id)) return false;
+    if (s.status === "queued" && (s.pendingPrompt !== undefined || (!s.ompSessionFile && (!s.worktree || !!s.worktreePath)))) return true;
+    if (s.status === "paused_limit" && s.limitPause && !s.limitPause.hold) return true;
+    return this.cutTurnOf(s) === "resume";
+  }
+
+  // The api listens: every turn the restart cut joins the slot queue in the order the turns
+  // started, ahead of the sessions restoreSlotQueue put there — they held their slots before the
+  // restart — or is settled for good.
+  private resumeCutTurns(): void {
+    const autoResume = this.registry.getRestartResumeSettings().autoResume;
+    const cut = this.registry.listSessions().flatMap((s) => (s.turnOpenAt && !this.retiring.has(s.id) ? [{ s, at: Date.parse(s.turnOpenAt) }] : []));
+    for (const { s, at } of cut.sort((a, b) => a.at - b.at)) {
+      // A message already waits on the row, and restoreSlotQueue replays it: that is what the
+      // turn goes on with. A waiting message is a human's, so the continues count from zero.
+      if (this.waiting.has(s.id)) {
+        if (s.restartResumes) this.registry.setRestartResumes(s.id, 0);
+        continue;
+      }
+      const fate = this.cutTurnOf(s, autoResume);
+      if (fate === "resume") this.park(s.id, () => this.continueCutTurn(s.id), undefined, at, this.background(s.id), true);
+      else if (fate === "drop") this.closeTurn(s.id);
+      else if (fate) this.holdCutTurn(s, fate);
+    }
+  }
+
+  // A cut turn nothing continues (decision 8): the session rests at `stopped` — never `done`, the
+  // work is not finished — with the reason on the row for the log (restartCutNotice). A «Посіпака»
+  // run in flight ends the way the operator's stop ends it.
+  private holdCutTurn(s: Session, hold: RestartHold): void {
+    void this.endMinionRun(s.id).catch((err: unknown) => console.warn(`[supervisor] minion run of session ${s.id} not ended: ${(err as Error).message}`));
+    this.closeTurn(s.id);
+    this.registry.setRestartHold(s.id, hold);
+    if (s.status !== "stopped") this.registry.updateSession(s.id, { status: "stopped" });
+    this.pushUpdate(s.id);
+  }
+
+  // The slot is granted: wake the session and tell it to go on (decision 4). Kermanych's own prompt
+  // through deliverNow, not the operator's message: no trigger or helper runs, and a «Посіпака» or
+  // scheduled run stays unattended. A native harness is started on its saved conversation with it.
+  private async continueCutTurn(id: string): Promise<void> {
+    const row = this.registry.listSessions().find((x) => x.id === id);
+    // Stopped, finished or deleted while it waited.
+    if (!row?.turnOpenAt) return;
+    const n = (row.restartResumes ?? 0) + 1;
+    try {
+      await this.deliverNow(row, RESTART_RESUME_PROMPT, "prompt", undefined, false, {
+        notice: {
+          text: `Керманич перезапустився посеред ходу — агент продовжує роботу (${n} з ${RESTART_RESUME_MAX} автопродовжень поспіль).`,
+          code: "restart_resumed",
+          params: { n, max: RESTART_RESUME_MAX },
+        },
+      });
+    } catch (err) {
+      // Cut short by the app quitting again: the mark stays, and the next start tries once more.
+      if (this.destroyed) return;
+      // The session would not wake (doResume left it at `error`): nothing tries again, and a run
+      // that was in flight has failed.
+      const reason = (err as Error).message;
+      this.closeTurn(id);
+      this.onMinionDeath(id, reason, false);
+      this.endScheduleRun(id, { outcome: "failed", detail: reason });
+      throw err;
+    }
+    this.registry.setRestartResumes(id, n);
+    // A native harness reports its own turns, and its row is marked only as the app goes down:
+    // the continue is in, so that mark has done its work.
+    if (row.native) this.closeTurn(id);
+  }
+
+  // What the log says of a cut turn that was not continued (decision 8). Synthesised where the log
+  // is built — after a wake's rehydrate, after a native session's history — so a fixed id is enough.
+  private restartCutNotice(hold: RestartHold): TranscriptEntry {
+    const notice: Notice =
+      hold === "cap"
+        ? {
+            text: `Перезапуск Керманича обірвав цей хід. Автопродовжень після перезапуску вже було ${RESTART_RESUME_MAX} поспіль — напиши агенту, щоб продовжити.`,
+            code: "restart_cut_cap",
+            params: { max: RESTART_RESUME_MAX },
+          }
+        : { text: "Перезапуск Керманича обірвав цей хід. Автопродовження вимкнено в налаштуваннях — напиши агенту, щоб продовжити.", code: "restart_cut_off" };
+    return { kind: "notice", id: "restart-cut", at: this.stamp(), level: "warn", text: notice.text, code: notice.code, ...(notice.params ? { params: notice.params } : {}) };
+  }
+
+  // The unattended runs the previous process left on their rows (run-state.ts; decisions 9-10): a
+  // «Посіпака» run is back where it was in its protocol, and a scheduled run ScheduleService still
+  // holds `running` is in flight again — unattended, behind the operator in the slot queue, under
+  // its time cap. What a clock had left when the app went down is kept frozen, the way a pause on
+  // the plan's usage limit keeps it: the delivery that goes on with the run arms it (thawClocks).
+  private restoreRuns(): void {
+    const states = this.registry.runStates();
+    const rows = new Map(this.registry.listSessions().map((s) => [s.id, s]));
+    const cutAt = (s: Session) => {
+      const at = Date.parse(s.lastActivityAt ?? "");
+      return Number.isFinite(at) ? at : Date.now();
+    };
+    for (const [id, raw] of states) {
+      const s = rows.get(id);
+      const state = readRunState(raw);
+      if (!s?.minion || s.status === "merged" || state?.kind !== "minion" || this.minionRuns.has(id)) continue;
+      const { kind: _kind, capDeadline, graceDeadline, frozen, ...run } = state;
+      const cap = frozen ? frozen.cap : clockLeft(capDeadline, cutAt(s));
+      const grace = frozen ? frozen.grace : clockLeft(graceDeadline, cutAt(s));
+      this.minionRuns.set(id, {
+        ...run,
+        ...(cap !== undefined || grace !== undefined ? { frozen: { ...(cap !== undefined ? { cap } : {}), ...(grace !== undefined ? { grace } : {}) } } : {}),
+      });
+    }
+    for (const run of this.registry.listRunningScheduleRuns()) {
+      const s = run.sessionId ? rows.get(run.sessionId) : undefined;
+      if (!s?.schedule || s.status === "merged" || this.scheduleRuns.has(s.id)) continue;
+      const state = readRunState(states.get(s.id));
+      const capLeft = state?.kind === "schedule" ? (state.capLeft ?? clockLeft(state.capDeadline, cutAt(s))) : undefined;
+      this.scheduleRuns.set(s.id, { scheduleId: run.scheduleId, ...(capLeft !== undefined ? { capLeft } : {}) });
+    }
+  }
+
+  // The durable half of an unattended run goes to its row whenever it moves. Not for a launch
+  // that has not returned (it may still be undone with its row), and not while the app quits: the
+  // timers are cleared on the way out, and the row must keep what the run looked like until then.
+  private saveRunState(id: string, run: MinionRun | ScheduledRun, state: MinionRunState | ScheduledRunState): void {
+    if (run.starting || this.destroyed) return;
+    const json = JSON.stringify(state);
+    if (json === run.saved) return;
+    run.saved = json;
+    this.registry.setRunState(id, json);
+  }
+
+  private saveMinionRun(id: string): void {
+    const run = this.minionRuns.get(id);
+    if (!run) return;
+    this.saveRunState(id, run, {
+      kind: "minion",
+      phase: run.phase,
+      ...(run.verdict ? { verdict: run.verdict } : {}),
+      ...(run.attended ? { attended: true } : {}),
+      ...(run.docsSent ? { docsSent: true } : {}),
+      ...(run.capped ? { capped: true } : {}),
+      ...(run.takeover ? { takeover: true } : {}),
+      ...(run.capTimer && run.capDeadline !== undefined ? { capDeadline: run.capDeadline } : {}),
+      ...(run.graceTimer && run.graceDeadline !== undefined ? { graceDeadline: run.graceDeadline } : {}),
+      ...(run.frozen ? { frozen: run.frozen } : {}),
+    });
+  }
+
+  private saveScheduleRun(id: string): void {
+    const run = this.scheduleRuns.get(id);
+    if (!run) return;
+    this.saveRunState(id, run, {
+      kind: "schedule",
+      ...(run.capTimer && run.capDeadline !== undefined ? { capDeadline: run.capDeadline } : {}),
+      ...(run.capLeft !== undefined ? { capLeft: run.capLeft } : {}),
+    });
   }
 
   // ── Scheduled runs (docs/specs/2026-11-06-scheduled-tasks.md) ───────────────────────────────
@@ -6020,8 +6296,11 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
 
   private forgetScheduleRun(id: string): void {
     const run = this.scheduleRuns.get(id);
-    if (run) clearTimeout(run.capTimer);
+    if (!run) return;
+    clearTimeout(run.capTimer);
     this.scheduleRuns.delete(id);
+    // A run forgotten because the app is quitting is still the row's: the next start rebuilds it.
+    if (!this.destroyed) this.registry.setRunState(id, undefined);
   }
 
   // Once per run: whatever comes second (the child's exit after the cap, a stop after the end)
@@ -6048,37 +6327,46 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     run.capDeadline = Date.now() + ms;
     run.capTimer = setTimeout(() => this.endScheduleRun(id, { outcome: "timeout" }), ms);
     run.capTimer.unref();
+    this.saveScheduleRun(id);
   }
 
   // Decision 10: the run committed nothing, so its worktree and temporary branch go, and the
   // session keeps its row and transcript, retired as after «Завершити» — reopenSession forks a
   // fresh worktree off the base for a follow-up. No commit and no documentation gate: there is
-  // nothing to keep. Never throws; a tree git refuses to remove is logged and left.
+  // nothing to keep. Never throws; a tree git refuses to remove is logged and left. From its first
+  // line nothing starts the session again: its turn, if the app's restart cut one, is not
+  // continued, and a launch of it still on the row is not replayed (`retiring`).
   async retireScheduledRun(id: string): Promise<void> {
     const s = this.registry.listSessions().find((x) => x.id === id);
     if (!s) return;
-    this.forgetScheduleRun(id);
-    this.dropLimitPause(id);
-    this.unpark(id);
-    await this.queueTaskReport(id, this.map.get(id)?.transcript);
-    await this.preview?.retire(id).catch(() => {});
-    await this.setup?.stop(id);
-    const l = this.map.get(id);
-    if (l) {
-      l.live.status = "stopped";
-      this.stopPoll(l);
-      await l.rpc.stop().catch(() => {});
-      this.map.delete(id);
-      this.toolDetails.dropSession(id);
-      this.skillLabels.delete(id);
+    this.retiring.add(id);
+    try {
+      this.forgetScheduleRun(id);
+      this.dropLimitPause(id);
+      this.closeTurn(id);
+      this.unpark(id);
+      await this.queueTaskReport(id, this.map.get(id)?.transcript);
+      await this.preview?.retire(id).catch(() => {});
+      await this.setup?.stop(id);
+      const l = this.map.get(id);
+      if (l) {
+        l.live.status = "stopped";
+        this.stopPoll(l);
+        await l.rpc.stop().catch(() => {});
+        this.map.delete(id);
+        this.toolDetails.dropSession(id);
+        this.skillLabels.delete(id);
+      }
+      const g = this.registry.listProjects().find((p) => p.id === s.projectId);
+      if (g?.localRepoPath && s.worktree) {
+        const warn = (err: unknown) => console.warn(`[supervisor] retiring scheduled run ${id}: ${(err as Error).message}`);
+        if (s.worktreePath) await this.worktree.removeWorktree(g.localRepoPath, s.worktreePath).catch(warn);
+        if (s.branch) await this.worktree.removeBranch(g.localRepoPath, s.branch).catch(warn);
+      }
+      if (this.registry.listSessions().some((x) => x.id === id)) this.registry.updateSession(id, { status: "merged", worktreePath: "" });
+    } finally {
+      this.retiring.delete(id);
     }
-    const g = this.registry.listProjects().find((p) => p.id === s.projectId);
-    if (g?.localRepoPath && s.worktree) {
-      const warn = (err: unknown) => console.warn(`[supervisor] retiring scheduled run ${id}: ${(err as Error).message}`);
-      if (s.worktreePath) await this.worktree.removeWorktree(g.localRepoPath, s.worktreePath).catch(warn);
-      if (s.branch) await this.worktree.removeBranch(g.localRepoPath, s.branch).catch(warn);
-    }
-    if (this.registry.listSessions().some((x) => x.id === id)) this.registry.updateSession(id, { status: "merged", worktreePath: "" });
     this.pushUpdate(id);
     this.drainSlots();
   }
@@ -6092,8 +6380,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // result is persisted on the row, sent to the card's session report and told to MinionService
   // (minionResult$), which counts the failures and pauses.
 
-  // The run of a minion session. A run this process did not launch (an api restart) starts over
-  // at `work`, attended: nobody knows when it was spawned, and the operator is the one to act.
+  // The run of a minion session. One whose row carries no state — a run of an older build — starts
+  // over at `work`, attended: nobody knows when it was spawned, and the operator is the one to act.
+  // The others were rebuilt at start (restoreRuns).
   private minionRun(id: string): MinionRun | undefined {
     let run = this.minionRuns.get(id);
     if (!run && this.registry.listSessions().find((x) => x.id === id)?.minion) {
@@ -6105,8 +6394,10 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
 
   private forgetMinionRun(id: string): void {
     const run = this.minionRuns.get(id);
-    if (run) this.clearMinionClock(run);
+    if (!run) return;
+    this.clearMinionClock(run);
     this.minionRuns.delete(id);
+    if (!this.destroyed) this.registry.setRunState(id, undefined);
   }
 
   private clearMinionClock(run: MinionRun): void {
@@ -6124,6 +6415,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     if (!run) return;
     run.verdict = report;
     this.clearMinionClock(run);
+    this.saveMinionRun(id);
   }
 
   // `ms`: what is left of the cap after a pause on the plan's usage limit.
@@ -6134,12 +6426,14 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     run.capDeadline = Date.now() + ms;
     run.capTimer = setTimeout(() => void this.minionTimeCap(id), ms);
     run.capTimer.unref();
+    this.saveMinionRun(id);
   }
 
   private startMinionGrace(id: string, run: MinionRun, ms = MINION_GRACE_MS): void {
     run.graceDeadline = Date.now() + ms;
     run.graceTimer = setTimeout(() => void this.minionAbort(id), ms);
     run.graceTimer.unref();
+    this.saveMinionRun(id);
   }
 
   // The cap: tell the run to stop and report where it stands, the way the watchdog tells a
@@ -6148,6 +6442,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     const run = this.minionRuns.get(id);
     if (!run) return;
     run.capTimer = undefined;
+    this.saveMinionRun(id);
     const s = this.registry.listSessions().find((x) => x.id === id);
     if (!s || run.attended || run.verdict || run.phase !== "work") return;
     run.capped = true;
@@ -6164,6 +6459,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     const run = this.minionRuns.get(id);
     if (!run) return;
     run.graceTimer = undefined;
+    this.saveMinionRun(id);
     if (run.attended || run.verdict || !this.registry.listSessions().some((x) => x.id === id)) return;
     run.phase = "idle";
     const l = this.map.get(id);
@@ -6190,6 +6486,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     run.phase = phase;
     run.advancing = false;
     this.clearMinionClock(run);
+    this.saveMinionRun(id);
   }
 
   // At a minion turn's end, before the settle: whether the turn waits on a person (`review`),
@@ -6288,6 +6585,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       await this.recordMinionResult(id, { outcome: "failed", code: "session_error", reason: (err as Error).message }, "failure");
     } finally {
       run.advancing = false;
+      this.saveMinionRun(id);
       this.pushUpdate(id);
     }
   }
@@ -6314,6 +6612,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       await this.recordMinionResult(id, { outcome: "failed", code: "session_error", reason: (err as Error).message }, "failure");
     } finally {
       run.advancing = false;
+      this.saveMinionRun(id);
       this.pushUpdate(id);
     }
   }
@@ -6335,7 +6634,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // A run that rests between turns (`queued` while Kermanych checks its branch or sends its next
   // turn) settles where it ended: on review when it waits on a person, at `done` when a
   // `not_needed` closed it — unless a turn has started meanwhile. `turnRunning` cannot tell: the
-  // `queued` hold itself reads as a running turn. The hold held an agent slot, which is free now.
+  // `queued` hold itself reads as a running turn. The hold held an agent slot, which is free now,
+  // and the mark its last turn left on the row (onRpcEvent) goes: nothing is left to cut.
   private settleMinionRest(id: string, to: "in_review" | "done"): void {
     const s = this.registry.listSessions().find((x) => x.id === id);
     if (!s) return;
@@ -6348,6 +6648,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       l.live.status = to;
     }
     this.registry.updateSession(id, { status: to });
+    this.closeTurn(id);
     this.pushUpdate(id);
     this.drainSlots();
   }
@@ -6358,7 +6659,10 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     const row = this.registry.listSessions().find((x) => x.id === id);
     if (!row?.minion) return;
     const run = this.minionRuns.get(id);
-    if (run) this.clearMinionClock(run);
+    if (run) {
+      this.clearMinionClock(run);
+      this.saveMinionRun(id);
+    }
     this.registry.updateSession(id, { minionResult: result });
     this.pushUpdate(id);
     const counted = run?.takeover ? { effect: "neutral" as const } : { effect, ...(signedOut ? { signedOut } : {}) };
@@ -6391,6 +6695,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     run.advancing = false;
     run.verdict = undefined;
     this.clearMinionClock(run);
+    this.saveMinionRun(id);
     if (inFlight) await this.recordMinionResult(id, { outcome: "stopped" }, "neutral");
   }
 
@@ -6408,6 +6713,11 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
         this.untrackChild(sessionId, live.pid);
         return;
       }
+      // The child is gone while the app goes on: whatever turn it ran ended with it — the
+      // operator's stop, the reaper, a crash — and no restart cut it. Not when a newer child of
+      // the session has already taken its place (a reaped one exits late).
+      const current = this.map.get(sessionId);
+      if (!current || current === live) this.closeTurn(sessionId);
       // A sign-out is never a clean end, whatever the row said a moment ago: a chat sits at
       // `done` between turns, so its first turn on a signed-out CLI died «done» and the operator
       // saw nothing. Only `stopped` (the operator's own stop) outranks it.
@@ -6516,8 +6826,10 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       this.map.delete(id);
       this.toolDetails.dropSession(id);
       this.skillLabels.delete(id);
-      // A wake cut short by the app quitting leaves the row as it was, for the next start.
+      // A wake cut short by the app quitting leaves the row as it was, for the next start. One
+      // that failed is not tried again: a turn the restart cut ends here.
       if (!this.destroyed) {
+        this.closeTurn(id);
         this.registry.updateSession(id, { status: "error" });
         this.pushUpdate(id);
       }
@@ -6527,14 +6839,20 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // «thinking» forever), but a session that came to rest on review keeps that: resuming to
     // read its transcript or hand it a follow-up must not demote a pushed PR back to `done`.
     // A pause on the plan's usage limit keeps too: opening the session must not end it.
+    // A turn the app's restart cut is not `done` either
+    // (docs/specs/2026-12-05-resume-agents-after-restart.md, decision 8): the row rests `stopped`
+    // — for the moment before its continue goes in, or, when nothing continues it, until the
+    // operator writes — and the log then says why.
     // The reducer state rests too, not just the displayed status: onRpcEvent copies
     // `state.status` over `live.status` on every frame, and omp sends one (a `setWidget` UI
     // request) while shutting down. Left at wireLive's INITIAL `queued`, a reaped resumed child
     // would flip to `queued` mid-stop and onExit would mark the finished session `error`.
-    const rested: Session["status"] = s.status === "in_review" || s.status === "paused_limit" ? s.status : "done";
+    const cut = s.turnOpenAt !== undefined || s.restartHold !== undefined;
+    const rested: Session["status"] = cut ? "stopped" : s.status === "in_review" || s.status === "paused_limit" ? s.status : "done";
     live.state = { status: rested };
     live.live.status = rested;
     this.registry.updateSession(id, { status: rested });
+    if (s.restartHold) live.transcript.push(this.restartCutNotice(s.restartHold));
     this.events.next({ type: "transcript_reset", sessionId: id, entries: live.transcript });
     this.pushUpdate(id);
     return live;

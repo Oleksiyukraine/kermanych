@@ -1,5 +1,5 @@
 import { BadRequestException, Body, Controller, Get, Post, Put } from "@nestjs/common";
-import { isAgentLanguage, isSkillImprovementLevel, SKILL_IMPROVEMENT_LEVELS, type AgentLanguage, type LimitPauseSettings, type QuestionnaireSettings, type SkillImprovementLevel } from "@kermanych/core";
+import { isAgentLanguage, isSkillImprovementLevel, SKILL_IMPROVEMENT_LEVELS, type AgentLanguage, type LimitPauseSettings, type QuestionnaireSettings, type RestartResumeSettings, type SkillImprovementLevel } from "@kermanych/core";
 import { RegistryService } from "../registry/registry.service";
 import { RuntimeCheckService, type RuntimeCheck } from "../runtime/runtime-check.service";
 
@@ -80,5 +80,20 @@ export class AccountController {
     if (typeof b?.autoResume !== "boolean") throw new BadRequestException("autoResume must be a boolean");
     this.registry.setLimitPauseSettings({ autoResume: b.autoResume });
     return this.registry.getLimitPauseSettings();
+  }
+
+  // «Продовжити після перезапуску» on this machine (docs/specs/2026-12-05-resume-agents-after-restart.md,
+  // decision 12): machine-local like the two above, read at start, when the turns the restart cut
+  // are collected.
+  @Get("restart-resume")
+  getRestartResume(): RestartResumeSettings {
+    return this.registry.getRestartResumeSettings();
+  }
+
+  @Put("restart-resume")
+  setRestartResume(@Body() b: { autoResume?: unknown }): RestartResumeSettings {
+    if (typeof b?.autoResume !== "boolean") throw new BadRequestException("autoResume must be a boolean");
+    this.registry.setRestartResumeSettings({ autoResume: b.autoResume });
+    return this.registry.getRestartResumeSettings();
   }
 }

@@ -1,0 +1,487 @@
+// apps/api/test/supervisor.restart-resume.spec.ts
+// «Продовжити після перезапуску» (docs/specs/2026-12-05-resume-agents-after-restart.md): a row is
+// marked while its turn runs, and a start that still finds the mark continues that turn with
+// Kermanych's own prompt — in the order the turns started, within the slots, at most
+// RESTART_RESUME_MAX times in a row — or rests the session at `stopped` with the reason in its
+// log. A restart is a second supervisor on the first one's registry; the omp child is a FakeRpc
+// the test drives.
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Subject } from "rxjs";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  MINION_TIME_CAP_MS,
+  MINION_TIME_CAP_PROMPT,
+  RESTART_RESUME_MAX,
+  RESTART_RESUME_PROMPT,
+  type MinionVerdictReport,
+  type RpcEvent,
+  type Session,
+  type TranscriptEntry,
+} from "@kermanych/core";
+import type { WorktreeService } from "../src/worktree/worktree.service";
+import type { MachineResourcesService } from "../src/machine/machine-resources.service";
+import type { NativeEvent, NativeSessionService } from "../src/native/native-session.service";
+
+type FakeChild = {
+  cwd: string;
+  prompts: string[];
+  alive: boolean;
+  emit: (e: RpcEvent) => void;
+  exit: (code: number | null, reason: string) => void;
+};
+const instances: FakeChild[] = [];
+// The next child dies at its start, as an omp that cannot load the conversation does.
+let startFailure: string | undefined;
+// omp closes the turn it was running when it is told to stop, as it may while the app quits.
+let endsTurnOnStop = false;
+
+vi.mock("../src/rpc/rpc-session", () => {
+  class FakeRpc {
+    prompts: string[] = [];
+    alive = true;
+    cwd: string;
+    emit: (e: RpcEvent) => void = () => {};
+    exit: (code: number | null, reason: string) => void = () => {};
+    constructor(opts: { cwd: string }) {
+      this.cwd = opts.cwd;
+      instances.push(this as unknown as FakeChild);
+    }
+    onEvent(cb: (e: RpcEvent) => void) {
+      this.emit = cb;
+    }
+    onExit(cb: (code: number | null, reason: string) => void) {
+      this.exit = cb;
+    }
+    async start() {
+      const reason = startFailure;
+      if (!reason) return;
+      startFailure = undefined;
+      this.alive = false;
+      this.exit(1, reason);
+      throw new Error(reason);
+    }
+    async getState() {
+      return { isStreaming: false };
+    }
+    async getAllMessages() {
+      return [];
+    }
+    async switchSession() {}
+    async setThinkingLevel() {}
+    async stop() {
+      if (!this.alive) return;
+      if (endsTurnOnStop) this.emit({ type: "agent_end", isTerminal: true } as unknown as RpcEvent);
+      this.alive = false;
+      this.exit(0, "stopped");
+    }
+    isAlive() {
+      return this.alive;
+    }
+    prompt(text: string) {
+      this.prompts.push(text);
+    }
+    followUp(text: string) {
+      this.prompts.push(text);
+    }
+    steer(text: string) {
+      this.prompts.push(text);
+    }
+  }
+  return { RpcSession: FakeRpc };
+});
+
+import { SupervisorService, type MinionRunResult } from "../src/supervisor/supervisor.service";
+import { RegistryService } from "../src/registry/registry.service";
+import { clockLeft, readRunState } from "../src/supervisor/run-state";
+import { offlineAuth } from "./offline-auth";
+import { stubSkills } from "./skills-stub";
+
+let agents: number | null = null;
+const resources = {
+  active: () => (agents === null ? null : { agents, subagents: 2, background: false, testWorkers: 1, lowerPriority: false, watchdog: false, criticalAction: "kill" }),
+  ompOverlay: async () => undefined,
+  claudeEnv: () => undefined,
+  promptParagraph: () => undefined,
+  renice: () => {},
+  onChange: () => {},
+} as unknown as MachineResourcesService;
+
+// The supervisor's private parts a spec drives: a «Посіпака» run and its clock, the reaper.
+type Internals = {
+  minionRuns: Map<string, { phase: "work" | "docs" | "pr" | "idle"; attended?: boolean }>;
+  startMinionClock(id: string): void;
+  onMinionVerdict(id: string, report: MinionVerdictReport): void;
+  reapIdleChildren(now?: number): void;
+};
+
+const HOUR = 3_600_000;
+const T0 = Date.parse("2026-12-05T10:00:00Z");
+
+// Every supervisor a test made: its timers go and its children stop when the test ends.
+const supervisors: SupervisorService[] = [];
+let home = "";
+
+function make(registry = new RegistryService(":memory:"), native?: NativeSessionService) {
+  const worktree = {
+    isGitRepo: vi.fn().mockResolvedValue(true),
+    currentBranch: vi.fn(async () => "main"),
+    unmergedFiles: vi.fn().mockResolvedValue([]),
+    workingBranch: vi.fn().mockResolvedValue(undefined),
+  } as unknown as WorktreeService;
+  const sup = new SupervisorService(registry, worktree, offlineAuth(), stubSkills(), undefined as never, native, undefined, resources);
+  supervisors.push(sup);
+  const inner = sup as unknown as Internals;
+  const project = registry.upsertProject({ id: "p1", name: "g", localRepoPath: "/tmp/proj" });
+  // A session in its own worktree whose child is gone and whose conversation is saved.
+  const agent = (name: string, patch: Partial<Session> = {}) => {
+    const s = registry.createSession({ projectId: project.id, name, task: `task ${name}`, worktreePath: `/tmp/wt-${name}`, branch: `feature/${name}` });
+    return registry.updateSession(s.id, { ompSessionFile: `/tmp/${name}.jsonl`, status: "done", ...patch });
+  };
+  // …and one whose turn the previous process never saw end.
+  const cut = (name: string, startedAt: number, patch: Partial<Session> = {}) => {
+    const s = agent(name, patch);
+    registry.setTurnOpen(s.id, new Date(startedAt).toISOString());
+    return s;
+  };
+  const row = (id: string) => sup.snapshot().sessions.find((s) => s.id === id)!;
+  const notices = (id: string) => sup.getTranscript(id).filter((e): e is Extract<TranscriptEntry, { kind: "notice" }> => e.kind === "notice");
+  // A «Посіпака» session whose child a Kermanych prompt woke, its run at `work` under its clock.
+  const minionAtWork = async () => {
+    const m = agent("m", { minion: true });
+    await sup.sendLoopFeedback(m.id, "go on", { loopTurn: false });
+    inner.minionRuns.set(m.id, { phase: "work" });
+    inner.startMinionClock(m.id);
+    return m;
+  };
+  return { sup, inner, registry, agent, cut, minionAtWork, row, notices };
+}
+
+// The child of the session whose worktree is named after it.
+const childOf = (name: string) => instances.find((c) => c.cwd === `/tmp/wt-${name}` && c.alive);
+
+function settle(child: FakeChild) {
+  child.emit({ type: "agent_start" } as RpcEvent);
+  child.emit({ type: "message_end", message: { role: "assistant", stopReason: "stop" } } as unknown as RpcEvent);
+  child.emit({ type: "agent_end", isTerminal: true } as unknown as RpcEvent);
+}
+
+beforeEach(() => {
+  instances.length = 0;
+  startFailure = undefined;
+  endsTurnOnStop = false;
+  agents = null;
+  // A «Посіпака» child is spawned with the no-ask overlay, written under this home.
+  home = mkdtempSync(join(tmpdir(), "kmq-restart-"));
+  process.env.KERMANYCH_SKILLS_HOME = home;
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(T0);
+});
+afterEach(async () => {
+  endsTurnOnStop = false;
+  for (const sup of supervisors.splice(0)) await sup.onModuleDestroy();
+  vi.useRealTimers();
+  delete process.env.KERMANYCH_SKILLS_HOME;
+  rmSync(home, { recursive: true, force: true });
+});
+
+describe("the mark of a running turn", () => {
+  it("is on the row from the turn's first frame to its end", async () => {
+    const { sup, agent, row } = make();
+    const a = agent("a");
+    await sup.sendMessage(a.id, "go on", "follow_up");
+    // Sent, but omp has not said it took the turn yet.
+    expect(row(a.id).turnOpenAt).toBeUndefined();
+    instances[0].emit({ type: "agent_start" } as RpcEvent);
+    expect(row(a.id).turnOpenAt).toBe(new Date(T0).toISOString());
+    instances[0].emit({ type: "agent_end", isTerminal: true } as unknown as RpcEvent);
+    expect(row(a.id).turnOpenAt).toBeUndefined();
+  });
+
+  it("goes with the operator's stop and with a child that dies: no restart cut those turns", async () => {
+    const { sup, agent, row } = make();
+    const a = agent("a");
+    await sup.sendMessage(a.id, "go on", "follow_up");
+    instances[0].emit({ type: "agent_start" } as RpcEvent);
+    await sup.stopSession(a.id);
+    expect(row(a.id).status).toBe("stopped");
+    expect(row(a.id).turnOpenAt).toBeUndefined();
+
+    const b = agent("b");
+    await sup.sendMessage(b.id, "go on", "follow_up");
+    instances[1].emit({ type: "agent_start" } as RpcEvent);
+    instances[1].alive = false;
+    instances[1].exit(1, "boom");
+    expect(row(b.id).status).toBe("error");
+    expect(row(b.id).turnOpenAt).toBeUndefined();
+  });
+
+  it("stays through a quit, even when omp closes the turn on its way down, and the next start continues it", async () => {
+    const registry = new RegistryService(":memory:");
+    const first = make(registry);
+    const a = first.agent("a");
+    await first.sup.sendMessage(a.id, "go on", "follow_up");
+    instances[0].emit({ type: "agent_start" } as RpcEvent);
+    endsTurnOnStop = true;
+    await first.sup.onModuleDestroy();
+    endsTurnOnStop = false;
+    expect(registry.listSessions().find((s) => s.id === a.id)?.turnOpenAt).toBe(new Date(T0).toISOString());
+
+    const second = make(registry);
+    await second.sup.onModuleInit();
+    await vi.waitFor(() => expect(instances[1]?.prompts).toEqual([RESTART_RESUME_PROMPT]));
+  });
+});
+
+describe("a start that finds cut turns", () => {
+  it("continues them in the order the turns started, within the slots and ahead of what waited for one", async () => {
+    agents = 1;
+    const { sup, registry, agent, cut, row, notices } = make();
+    const b = cut("b", T0 - 60_000);
+    const a = cut("a", T0 - 120_000);
+    // A message that waited for a slot since before either turn started.
+    const w = agent("w");
+    registry.setPendingPrompt(w.id, "add the tests", T0 - HOUR);
+    const idle = agent("idle");
+
+    await sup.onModuleInit();
+    await vi.waitFor(() => expect(childOf("a")?.prompts).toEqual([RESTART_RESUME_PROMPT]));
+    expect(instances).toHaveLength(1);
+    expect(notices(a.id).at(-1)).toMatchObject({ code: "restart_resumed", params: { n: 1, max: RESTART_RESUME_MAX } });
+    expect(row(a.id).restartResumes).toBe(1);
+    expect(row(b.id)).toMatchObject({ status: "queued", slotWait: { position: 1 } });
+    expect(row(w.id)).toMatchObject({ status: "queued", slotWait: { position: 2 } });
+    expect(row(idle.id).status).toBe("done");
+
+    // The continued turn ends by itself: the session is done, and its count starts over.
+    settle(childOf("a")!);
+    expect(row(a.id).status).toBe("done");
+    expect(row(a.id).restartResumes).toBeUndefined();
+    await vi.waitFor(() => expect(childOf("b")?.prompts).toEqual([RESTART_RESUME_PROMPT]));
+    expect(childOf("w")).toBeUndefined();
+    settle(childOf("b")!);
+    await vi.waitFor(() => expect(childOf("w")?.prompts).toEqual(["add the tests"]));
+    expect(childOf("idle")).toBeUndefined();
+  });
+
+  it("counts the continues in a row and rests the session at the cap, until the operator writes", async () => {
+    const registry = new RegistryService(":memory:");
+    const a = make(registry).cut("a", T0);
+    for (let n = 1; n <= RESTART_RESUME_MAX; n++) {
+      const run = make(registry);
+      await run.sup.onModuleInit();
+      await vi.waitFor(() => expect(instances[n - 1]?.prompts).toEqual([RESTART_RESUME_PROMPT]));
+      expect(run.notices(a.id).at(-1)).toMatchObject({ code: "restart_resumed", params: { n, max: RESTART_RESUME_MAX } });
+      // The continued turn runs when the app goes down again.
+      instances[n - 1].emit({ type: "agent_start" } as RpcEvent);
+      await run.sup.onModuleDestroy();
+    }
+
+    const { sup, row, notices } = make(registry);
+    await sup.onModuleInit();
+    expect(instances).toHaveLength(RESTART_RESUME_MAX);
+    expect(row(a.id)).toMatchObject({ status: "stopped", restartHold: "cap" });
+    expect(row(a.id).turnOpenAt).toBeUndefined();
+
+    // Opened: the log says why nothing went on, and the session is still not `done`.
+    await sup.resume(a.id);
+    expect(notices(a.id).at(-1)).toMatchObject({ code: "restart_cut_cap", level: "warn", params: { max: RESTART_RESUME_MAX } });
+    expect(row(a.id).status).toBe("stopped");
+
+    await sup.sendMessage(a.id, "carry on", "follow_up");
+    expect(instances.at(-1)!.prompts).toEqual(["carry on"]);
+    expect(row(a.id).restartResumes).toBeUndefined();
+    expect(row(a.id).restartHold).toBeUndefined();
+  });
+
+  it("with the switch off rests a cut session `stopped` with the reason, and opening it does not write `done`", async () => {
+    const { sup, registry, cut, row, notices } = make();
+    registry.setRestartResumeSettings({ autoResume: false });
+    // Cut in its first turn: the row never left `queued`.
+    const a = cut("a", T0 - 1_000, { status: "queued" });
+
+    await sup.onModuleInit();
+    expect(instances).toHaveLength(0);
+    expect(row(a.id)).toMatchObject({ status: "stopped", restartHold: "setting" });
+
+    await sup.resume(a.id);
+    expect(notices(a.id).at(-1)).toMatchObject({ code: "restart_cut_off", level: "warn" });
+    expect(registry.listSessions().find((s) => s.id === a.id)?.status).toBe("stopped");
+    expect(instances[0].prompts).toEqual([]);
+  });
+
+  it("lets a message the operator had waiting go in instead of the continue", async () => {
+    const { sup, registry, cut, row } = make();
+    const a = cut("a", T0 - 1_000);
+    registry.setRestartResumes(a.id, 2);
+    registry.setPendingPrompt(a.id, "skip the migration", T0 - 500);
+
+    await sup.onModuleInit();
+    await vi.waitFor(() => expect(instances[0]?.prompts).toEqual(["skip the migration"]));
+    // A human's message: the continues in a row count from zero.
+    expect(row(a.id).restartResumes).toBeUndefined();
+    settle(instances[0]);
+    expect(row(a.id).turnOpenAt).toBeUndefined();
+    expect(instances).toHaveLength(1);
+  });
+
+  it("forgets a turn there is nothing to continue with: no saved conversation, a hidden session", async () => {
+    const { sup, cut, row } = make();
+    const unsaved = cut("unsaved", T0 - 2_000, { ompSessionFile: undefined });
+    const hidden = cut("hidden", T0 - 1_000, { archived: true });
+
+    await sup.onModuleInit();
+    expect(instances).toHaveLength(0);
+    for (const s of [unsaved, hidden]) {
+      expect(row(s.id)).toMatchObject({ status: "done" });
+      expect(row(s.id).turnOpenAt).toBeUndefined();
+      expect(row(s.id).restartHold).toBeUndefined();
+    }
+  });
+
+  it("does not try again when the session will not wake", async () => {
+    const registry = new RegistryService(":memory:");
+    const { sup, cut, row } = make(registry);
+    const a = cut("a", T0 - 1_000);
+    startFailure = "the session file is gone";
+
+    await sup.onModuleInit();
+    await vi.waitFor(() => expect(row(a.id).status).toBe("error"));
+    expect(row(a.id).turnOpenAt).toBeUndefined();
+    await sup.onModuleDestroy();
+
+    await make(registry).sup.onModuleInit();
+    expect(instances).toHaveLength(1);
+  });
+
+  it("takes a continue that still waits for a slot off the queue when the operator stops the session", async () => {
+    agents = 1;
+    const { sup, cut, row } = make();
+    const a = cut("a", T0 - 2_000);
+    const b = cut("b", T0 - 1_000);
+
+    await sup.onModuleInit();
+    await vi.waitFor(() => expect(childOf("a")?.prompts).toEqual([RESTART_RESUME_PROMPT]));
+    await sup.stopSession(b.id);
+    expect(row(b.id).status).toBe("stopped");
+    expect(row(b.id).turnOpenAt).toBeUndefined();
+
+    settle(childOf("a")!);
+    expect(row(a.id).status).toBe("done");
+    expect(sup.slotCounts()).toEqual({ running: 0, waiting: 0 });
+    expect(childOf("b")).toBeUndefined();
+  });
+
+  // Opened to read why it stopped, the session has a resident child and nothing to do with it.
+  it("lets the reaper take the child of a session that rests `stopped` after a cut turn", async () => {
+    const { sup, inner, registry, cut, row } = make();
+    registry.setRestartResumeSettings({ autoResume: false });
+    const a = cut("a", T0 - 1_000);
+    await sup.onModuleInit();
+    await sup.resume(a.id);
+    expect(instances[0].alive).toBe(true);
+
+    inner.reapIdleChildren(T0 + HOUR);
+    expect(instances[0].alive).toBe(false);
+    expect(row(a.id).status).toBe("stopped");
+  });
+
+  it("starts a native harness on its saved conversation with the continue", async () => {
+    const send = vi.fn(async () => {});
+    const native = { events$: new Subject<NativeEvent>(), isRunning: () => false, live: () => undefined, pid: () => undefined, send } as unknown as NativeSessionService;
+    const { sup, registry, row } = make(undefined, native);
+    // As NativeSessionService leaves a harness the app's quit caught mid-turn.
+    const n = registry.createSession({ projectId: "p1", name: "n", task: "t", worktreePath: "/tmp/wt-n", branch: "feature/n", runtime: "claude-code", native: true, status: "stopped" });
+    registry.updateSession(n.id, { ompSessionId: "11111111-2222-3333-4444-555555555555" });
+    registry.setTurnOpen(n.id, new Date(T0 - 1_000).toISOString());
+
+    await sup.onModuleInit();
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith(n.id, RESTART_RESUME_PROMPT));
+    await vi.waitFor(() => expect(row(n.id).restartResumes).toBe(1));
+    expect(row(n.id).turnOpenAt).toBeUndefined();
+    expect(instances).toHaveLength(0);
+  });
+});
+
+describe("a «Посіпака» run the restart cut", () => {
+  it("is back where it was: unattended, with the verdict its cut turn had reported", async () => {
+    const registry = new RegistryService(":memory:");
+    const first = make(registry);
+    const m = await first.minionAtWork();
+    instances[0].emit({ type: "agent_start" } as RpcEvent);
+    first.inner.onMinionVerdict(m.id, { outcome: "needs_decision", summary: "the API key is missing" });
+    await first.sup.onModuleDestroy();
+
+    const second = make(registry);
+    const results: MinionRunResult[] = [];
+    second.sup.minionResult$.subscribe((r) => results.push(r));
+    await second.sup.onModuleInit();
+    await vi.waitFor(() => expect(instances[1]?.prompts).toEqual([RESTART_RESUME_PROMPT]));
+    settle(instances[1]);
+    await vi.waitFor(() => expect(results).toHaveLength(1));
+    expect(results[0]).toMatchObject({ sessionId: m.id, effect: "success", result: { outcome: "needs_decision", reason: "the API key is missing" } });
+    expect(second.row(m.id).status).toBe("in_review");
+  });
+
+  it("gets what was left of its time cap when the app went down, however long the app stayed closed", async () => {
+    vi.useRealTimers();
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.setSystemTime(T0);
+    const registry = new RegistryService(":memory:");
+    const first = make(registry);
+    await first.minionAtWork();
+    // Half an hour in, mid-turn, the app quits…
+    vi.setSystemTime(T0 + HOUR / 2);
+    instances[0].emit({ type: "agent_start" } as RpcEvent);
+    await first.sup.onModuleDestroy();
+
+    // …and stays closed for five hours.
+    vi.setSystemTime(T0 + 5 * HOUR);
+    const second = make(registry);
+    await second.sup.onModuleInit();
+    await vi.waitFor(() => expect(instances[1]?.prompts).toEqual([RESTART_RESUME_PROMPT]));
+    instances[1].emit({ type: "agent_start" } as RpcEvent);
+    vi.advanceTimersByTime(MINION_TIME_CAP_MS - HOUR / 2 - 60_000);
+    expect(instances[1].prompts).toEqual([RESTART_RESUME_PROMPT]);
+    vi.advanceTimersByTime(2 * 60_000);
+    await vi.waitFor(() => expect(instances[1].prompts.at(-1)).toBe(MINION_TIME_CAP_PROMPT));
+  });
+
+  it("ends like a stopped run when the switch is off", async () => {
+    const registry = new RegistryService(":memory:");
+    const first = make(registry);
+    const m = await first.minionAtWork();
+    instances[0].emit({ type: "agent_start" } as RpcEvent);
+    await first.sup.onModuleDestroy();
+    registry.setRestartResumeSettings({ autoResume: false });
+
+    const second = make(registry);
+    const results: MinionRunResult[] = [];
+    second.sup.minionResult$.subscribe((r) => results.push(r));
+    await second.sup.onModuleInit();
+    await vi.waitFor(() => expect(results).toHaveLength(1));
+    expect(results[0]).toMatchObject({ sessionId: m.id, effect: "neutral", result: { outcome: "stopped" } });
+    expect(second.row(m.id)).toMatchObject({ status: "stopped", restartHold: "setting" });
+    expect(instances).toHaveLength(1);
+  });
+});
+
+describe("a stored run state", () => {
+  it("reads back what was saved, and nothing from a value it does not know", () => {
+    const saved = { kind: "minion", phase: "docs", docsSent: true, verdict: { outcome: "ready", summary: "done" }, capDeadline: T0 + HOUR };
+    expect(readRunState(JSON.stringify(saved))).toEqual(saved);
+    expect(readRunState(JSON.stringify({ kind: "schedule", capLeft: 60_000 }))).toEqual({ kind: "schedule", capLeft: 60_000 });
+    expect(readRunState(undefined)).toBeUndefined();
+    expect(readRunState("{not json")).toBeUndefined();
+    expect(readRunState(JSON.stringify({ kind: "minion", phase: "flying" }))).toBeUndefined();
+    // A verdict or a clock of the wrong shape is dropped, the rest of the run kept.
+    expect(readRunState(JSON.stringify({ kind: "minion", phase: "work", verdict: { outcome: "maybe" }, capDeadline: "soon" }))).toEqual({ kind: "minion", phase: "work" });
+  });
+
+  it("gives a clock what it had left at the cut, never less than nothing", () => {
+    expect(clockLeft(T0 + HOUR, T0 + HOUR / 4)).toBe((3 * HOUR) / 4);
+    expect(clockLeft(T0, T0 + HOUR)).toBe(0);
+    expect(clockLeft(undefined, T0)).toBeUndefined();
+  });
+});

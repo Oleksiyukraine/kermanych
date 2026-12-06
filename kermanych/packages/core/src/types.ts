@@ -16,6 +16,7 @@ import type { RemoteState } from "./remote";
 import type { SelfInstall, WorktreeSetupRun } from "./worktree-setup";
 import type { TestRun } from "./testing";
 import type { LimitPause } from "./usage-limit";
+import type { RestartHold } from "./restart-resume";
 
 // `in_review` is the PR hand-off state: the operator asked for a pull request, the agent
 // pushed it, and the work now waits on a HUMAN reviewer. It is settled (nothing moves on
@@ -181,6 +182,14 @@ export type Session = {
   // to it (LIMIT_AUTO_RESUME_MAX caps them); absent means none.
   limitPause?: LimitPause;
   limitResumes?: number;
+  // «Продовжити після перезапуску» (docs/specs/2026-12-05-resume-agents-after-restart.md).
+  // `turnOpenAt`: a turn runs, since then (ISO) — still set after a start, it is a turn the
+  // restart cut. `restartResumes`: the automatic continues it got in a row (RESTART_RESUME_MAX
+  // caps them); absent means none. `restartHold`: why its cut turn was not continued — the
+  // session then rests at `stopped` until the operator writes to it. All persisted.
+  turnOpenAt?: string;
+  restartResumes?: number;
+  restartHold?: RestartHold;
   // "task" is no longer produced: a task is a cloud card and `from-task` is the only way an
   // agent is born. Rows with this kind are pre-cutover backlog leftovers whose project is
   // not in the cloud, so lib/publish-backlog.ts could not move them; AgentsPage lists them
@@ -538,3 +547,9 @@ export type QuestionnaireSettings = { enabled: boolean };
 // usage limit stopped is continued by Kermanych once the limit resets. Off: it still pauses, and
 // waits for the operator.
 export type LimitPauseSettings = { autoResume: boolean };
+
+// «Продовжити після перезапуску» on this machine (machine-local, never synced;
+// docs/specs/2026-12-05-resume-agents-after-restart.md). `autoResume` (the default): a turn the
+// app's restart cut is continued by Kermanych after the start. Off: the session rests at
+// `stopped` and waits for the operator.
+export type RestartResumeSettings = { autoResume: boolean };

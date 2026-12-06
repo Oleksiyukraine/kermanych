@@ -116,7 +116,8 @@ export type ScheduleRunReason =
   | "launch_failed"
   | "run_failed"
   | "timeout" // «Посіпака»'s time cap
-  | "usage_limit"; // the plan's usage limit stopped the run and resets only after the next occurrence (docs/specs/2026-12-03-usage-limit-pause.md, decision 9)
+  | "usage_limit" // the plan's usage limit stopped the run and resets only after the next occurrence (docs/specs/2026-12-03-usage-limit-pause.md, decision 9)
+  | "app_restart"; // Kermanych's restart cut the run, and a newer occurrence was due by the time it was up again (docs/specs/2026-12-05-resume-agents-after-restart.md, decision 10)
 
 // One firing. «Запустити зараз» has no `scheduledFor` («Exactly once»: the claim is the unique
 // `(schedule_id, scheduled_for)` pair).

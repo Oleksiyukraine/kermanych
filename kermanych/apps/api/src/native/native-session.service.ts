@@ -464,18 +464,29 @@ export class NativeSessionService implements OnModuleInit, OnModuleDestroy {
 
   // A native row left active by the previous api process: its pty died with that process. A row
   // holding a pending prompt is the supervisor's: it waits for an agent slot and is re-enqueued
-  // there (SupervisorService.onModuleInit), so it keeps its `queued`.
+  // there (SupervisorService.onModuleInit), so it keeps its `queued`. Any other was mid-turn when
+  // the app crashed: marked like one a quit catches (onModuleDestroy), then `stopped`.
   onModuleInit(): void {
     for (const s of this.registry.listSessions()) {
-      if (s.native && s.pendingPrompt === undefined && ACTIVE_STATUSES.includes(s.status)) this.registry.updateSession(s.id, { status: "stopped" });
+      if (!s.native || s.pendingPrompt !== undefined || !ACTIVE_STATUSES.includes(s.status)) continue;
+      this.registry.setTurnOpen(s.id, s.lastActivityAt ?? new Date().toISOString());
+      this.registry.updateSession(s.id, { status: "stopped" });
     }
   }
 
   // App close: TerminalService kills every pty, and their exit events may never be processed,
   // so the rows are written `stopped` here — reopening shows «Продовжити», not a stale state.
+  // A harness caught mid-turn (working, or waiting on the operator inside a turn) is marked first:
+  // the next start continues that turn (docs/specs/2026-12-05-resume-agents-after-restart.md,
+  // decision 3). A managed row is marked while its turn runs; a native one only here, from the
+  // status its hooks last reported.
   onModuleDestroy(): void {
     this.sub.unsubscribe();
-    for (const id of this.runs.keys()) this.persist(id, "stopped");
+    const rows = new Map(this.registry.listSessions().map((s) => [s.id, s]));
+    for (const [id, run] of this.runs) {
+      if (ACTIVE_STATUSES.includes(run.status)) this.registry.setTurnOpen(id, rows.get(id)?.lastActivityAt ?? new Date().toISOString());
+      this.persist(id, "stopped");
+    }
     this.runs.clear();
   }
 
