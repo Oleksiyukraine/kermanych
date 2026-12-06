@@ -3,9 +3,10 @@ import { Injectable, type OnModuleInit } from "@nestjs/common";
 import { lstat, readdir, readFile, realpath, rm, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
-import { worktreeDir, WORKTREE_FOLDERS } from "@kermanych/core";
+import { worktreeDir, WORKTREE_FOLDERS, type Project, type Session } from "@kermanych/core";
 import { RegistryService } from "../registry/registry.service";
 import { WorktreeService } from "../worktree/worktree.service";
+import { sessionLayout } from "../worktree/session-folder";
 import { ompServices } from "../runtime/omp-services";
 
 export type StartupGcOptions = {
@@ -104,6 +105,10 @@ export class StartupGcService implements OnModuleInit {
       const repo = repos.get(s.projectId);
       if (!repo) continue;
       try {
+        if (s.extraRepos?.length) {
+          await this.adoptMulti(s, owned);
+          continue;
+        }
         const trees = await this.worktrees.listWorktrees(repo);
         for (const folder of WORKTREE_FOLDERS) {
           const dir = worktreeDir(repo, s.branch, folder);
@@ -122,7 +127,43 @@ export class StartupGcService implements OnModuleInit {
     }
   }
 
-  // Paths no sweep may delete: every row's worktree (a cross-repo session's linked ones too),
+  // A multi-repo session's trees, where the launch lays them out (worktree/session-folder.ts):
+  // project id → tree, side by side in the session folder. `rootOf` picks the form of each
+  // repository's path the layout is told from. Empty for a single-repository session, and when a
+  // repository of the session is not bound here any more — the layout cannot be told then.
+  private multiTrees(s: Session, rootOf: (p: Project) => string = (p) => p.localRepoPath): Map<string, string> {
+    const projects = this.registry.listProjects();
+    const all = [s.projectId, ...(s.extraRepos ?? []).map((r) => r.projectId)].map((id) => projects.find((p) => p.id === id));
+    if (!s.extraRepos?.length || all.some((p) => !p?.localRepoPath)) return new Map();
+    try {
+      const { dirs } = sessionLayout(all.map((p) => ({ ...p!, localRepoPath: rootOf(p!) })), s.branch);
+      return new Map(all.map((p, i) => [p!.id, dirs[i]!] as const));
+    } catch {
+      return new Map(); // not a branch name the layout accepts: Kermanych never made a tree for it
+    }
+  }
+
+  // The same crash window of a multi-repo launch: its trees sit side by side in the session folder
+  // and the row stores none of them. Each one found there on the row's branch goes back onto the
+  // row — once the row's own repository's is among them, since the session folder hangs off it.
+  private async adoptMulti(s: Session, owned: Set<string>): Promise<void> {
+    const projects = this.registry.listProjects();
+    const found = new Map<string, string>();
+    for (const [projectId, dir] of this.multiTrees(s)) {
+      const want = await canon(dir);
+      if (owned.has(want)) continue;
+      const trees = await this.worktrees.listWorktrees(projects.find((p) => p.id === projectId)!.localRepoPath);
+      const match = await Promise.all(trees.map(async (t) => t.branch === s.branch && (await canon(t.path)) === want));
+      if (match.includes(true) && (await stat(dir).catch(() => undefined))?.isDirectory()) found.set(projectId, dir);
+    }
+    const own = found.get(s.projectId);
+    if (!own) return;
+    this.registry.updateSession(s.id, { worktreePath: own, extraRepos: s.extraRepos!.map((r) => ({ ...r, worktreePath: found.get(r.projectId) ?? r.worktreePath })) });
+    for (const dir of found.values()) owned.add(await canon(dir));
+    console.warn(`[gc] session ${s.id} adopted its worktrees in ${dirname(own)}, left unrecorded by an interrupted launch`);
+  }
+
+  // Paths no sweep may delete: every row's worktree (each repository's of a multi-repo session),
   // every «Тестування» testing copy (its tree sits in the worktrees folder on no session's branch,
   // docs/specs/2026-12-02-testing-scenarios.md) and every bound checkout — a project can be bound
   // to a linked worktree of another project's
@@ -145,7 +186,8 @@ export class StartupGcService implements OnModuleInit {
   // omp and other tools put their own worktrees there too, under any folder name and on any
   // branch. So a tree no row names is NOT an orphan by itself — only one Kermanych provably made:
   // it sits at `worktreeDir(repo, branch)`, in either folder, of a session row of this repository
-  // that does not own it any more (a finished session whose retirement left the tree behind).
+  // — or, for a multi-repo session, at the repository's place in the session folder — and that
+  // row does not own it any more (a finished session whose retirement left the tree behind).
   // Never the main checkout, a locked tree, or a tree with uncommitted work. A deleted session's
   // tree is not provable once its row is gone; deleteSession removes it before the row, so only
   // a crash in between could leave one.
@@ -162,15 +204,19 @@ export class StartupGcService implements OnModuleInit {
         seen.add(key);
         if (!(await this.worktrees.isGitRepo(repo))) continue;
         await this.worktrees.pruneWorktrees(repo);
-        // Every project bound to this checkout, and the trees their agents would have been given —
-        // a cross-repo session's linked tree in this repository too
-        // (docs/specs/2026-12-02-cross-repo-cards.md).
+        // Every project bound to this checkout, and the trees their agents would have been given:
+        // inside the repository for a single-repository session, in the session folder for a
+        // multi-repo one (docs/specs/2026-12-05-multi-repo-tasks.md, decision 5).
         const projects = new Set<string>();
         for (const p of this.registry.listProjects()) if (p.localRepoPath && (await canon(p.localRepoPath)) === key) projects.add(p.id);
         const made = new Set<string>();
         for (const s of sessions) {
           if (!s.worktree || !s.branch) continue;
           if (!projects.has(s.projectId) && !s.extraRepos?.some((r) => projects.has(r.projectId))) continue;
+          if (s.extraRepos?.length) {
+            for (const [id, dir] of this.multiTrees(s)) if (projects.has(id)) made.add(await canon(dir));
+            continue;
+          }
           try {
             for (const folder of WORKTREE_FOLDERS) made.add(await canon(worktreeDir(repo, s.branch, folder)));
           } catch {
@@ -230,9 +276,9 @@ export class StartupGcService implements OnModuleInit {
   // can still have services omp's daemon runs from it (runtime/omp-services.ts): they hold their
   // ports and run a deleted branch's code. Only a tree Kermanych provably made counts, by
   // sweepProjects' rule (`worktreeDir(repo, branch)` of a session row of that repository, in
-  // either folder) or a folder of the legacy root; a service of any other scope stays. A tree
-  // still on disk keeps its services: a live session may use them, and the sweeps above stopped
-  // those of every tree they removed.
+  // either folder; a multi-repo session's trees and its session folder) or a folder of the legacy
+  // root; a service of any other scope stays. A tree still on disk keeps its services: a live
+  // session may use them, and the sweeps above stopped those of every tree they removed.
   private async stopServicesOfRemovedTrees(): Promise<void> {
     const omp = ompServices();
     if (!omp) return;
@@ -240,11 +286,24 @@ export class StartupGcService implements OnModuleInit {
     // the cwd it was given, and a gone tree no longer resolves through a link (`/var` →
     // `/private/var`).
     const bases = new Map<string, Set<string>>();
-    for (const p of this.registry.listProjects()) if (p.localRepoPath) bases.set(p.id, new Set([p.localRepoPath, await canon(p.localRepoPath)]));
+    const resolved = new Map<string, string>();
+    for (const p of this.registry.listProjects()) {
+      if (!p.localRepoPath) continue;
+      resolved.set(p.id, await canon(p.localRepoPath));
+      bases.set(p.id, new Set([p.localRepoPath, resolved.get(p.id)!]));
+    }
     const made = new Set<string>();
     for (const s of this.registry.listSessions()) {
       if (!s.worktree || !s.branch) continue;
-      for (const base of [s.projectId, ...(s.extraRepos ?? []).map((r) => r.projectId)].flatMap((id) => [...(bases.get(id) ?? [])])) {
+      if (s.extraRepos?.length) {
+        // A multi-repo session's agent runs in the session folder itself, so that counts too.
+        for (const dir of [...this.multiTrees(s).values(), ...this.multiTrees(s, (p) => resolved.get(p.id)!).values()]) {
+          made.add(resolve(dir));
+          made.add(dirname(resolve(dir)));
+        }
+        continue;
+      }
+      for (const base of bases.get(s.projectId) ?? []) {
         for (const folder of WORKTREE_FOLDERS) {
           try {
             made.add(resolve(worktreeDir(base, s.branch, folder)));

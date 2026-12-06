@@ -1,24 +1,24 @@
-// Cross-repo cards (docs/specs/2026-12-02-cross-repo-cards.md): one card, one session, one
-// branch in several repositories — the card's own project and the linked projects the launcher
-// picked. The api creates a worktree per repository and passes the linked ones to omp as
-// `--add-dir`; this module owns what the agent is told about them, and how a pull request URL is
-// matched to the repository it belongs to. Pure: no git, no fs.
+// Multi-repo tasks (docs/specs/2026-12-05-multi-repo-tasks.md): one card, one session, one branch
+// in several repositories of a workspace. The api makes a session folder that holds a worktree of
+// each repository and starts the agent in it; this module owns what the agent is told about the
+// repositories, and how a pull request URL is matched to the repository it belongs to. Pure: no
+// git, no fs.
 
 import { KERMANYCH_COAUTHOR } from "./agents";
 import type { Platform } from "./platform";
 import type { PrCheckState, RepoPull } from "./types";
 
-/** One repository of a cross-repo session, as the prompts name it. */
+/** One repository of a multi-repo session, as the prompts name it. */
 export type CrossRepoEntry = {
   /** The project's name. */
   name: string;
   /** The worktree the agent works in for this repository. */
   path: string;
+  /** The worktree's folder inside the session folder. */
+  folder: string;
   /** The branch its pull request targets, when one is known. */
   base?: string;
   platform?: Platform;
-  /** The session's own repository: the working directory. */
-  main: boolean;
 };
 
 /** What the repository is for, from its project's platform; "" when the project does not say. */
@@ -31,24 +31,40 @@ export function repoRole(platform: Platform | undefined): string {
 
 function repoLine(r: CrossRepoEntry): string {
   const role = repoRole(r.platform);
-  const what = [r.main ? "your working directory" : "linked repository", role].filter(Boolean).join(", ");
-  return `- **${r.name}** (${what}): \`${r.path}\`${r.base ? ` — pull requests target \`${r.base}\`` : ""}\n`;
+  return `- **${r.name}**${role ? ` (${role})` : ""}: \`${r.folder}/\`${r.base ? ` — pull requests target \`${r.base}\`` : ""}\n`;
 }
 
 /**
- * The repositories of the session, their roles and paths (decision 6). Ends the opening prompt and
- * the system-prompt append of every spawn of the session and its children, so the roles survive
- * `/compact` and a resume.
+ * The repositories of the session, their folders and roles (decision 6). Ends the opening prompt
+ * and the system-prompt append of every spawn of the session and its children, so it survives
+ * `/compact` and a resume. `folder` is the session folder, the agent's working directory.
  */
-export function crossRepoBlock(branch: string, repos: readonly CrossRepoEntry[]): string {
+export function reposBlock(branch: string, folder: string, repos: readonly CrossRepoEntry[]): string {
   return [
-    `This task spans ${repos.length} repositories. Each has its own git worktree on the same branch \`${branch}\`; `,
-    "the linked ones are added to your workspace beside your working directory:\n",
+    `This task spans ${repos.length} ${repos.length === 1 ? "repository" : "repositories"}. Your working directory \`${folder}\` is the session `,
+    `folder, not a repository: it holds a git worktree of each repository, all on the same branch \`${branch}\`:\n`,
     ...repos.map(repoLine),
-    "\nMake each change in the repository it belongs to. Run git in the worktree of that repository ",
-    "(`git -C <path> …`), commit in each repository separately, and never switch, rename or delete the branch ",
-    "in any of them. Each worktree has its own `.env` (with its own `GIT_TOKEN`) and its own checks: run the ",
-    "checks of every repository you changed.",
+    "\nNo repository is the main one. Make each change in the repository it belongs to, and follow that repository's ",
+    "own `AGENTS.md` / `CLAUDE.md`. Run git, package managers, tests and other checks inside the repository's folder ",
+    "(`git -C <folder> …`), never from the session folder. Commit in each repository separately, and never switch, ",
+    "rename or delete the branch in any of them. Each repository has its own `.env` (with its own `GIT_TOKEN`) and ",
+    "its own checks: run the checks of every repository you changed. Create no files in the session folder itself.",
+  ].join("");
+}
+
+/**
+ * What the agent of a running session is told when a repository joins it (decision 8). `moved`: a
+ * single-repository session became a multi-repo one, so its worktree and its working directory
+ * changed their paths.
+ */
+export function repoAddedNotice(branch: string, folder: string, repos: readonly CrossRepoEntry[], added: string, moved: boolean): string {
+  return [
+    `The operator added the repository **${added}** to this task. `,
+    moved
+      ? `Your working directory is now the session folder \`${folder}\`, and the worktree you worked in moved into it: every path you used before now starts there. `
+      : "",
+    "The repositories of the task are now:\n\n",
+    reposBlock(branch, folder, repos),
   ].join("");
 }
 
@@ -57,14 +73,15 @@ function repoTargets(repos: readonly CrossRepoEntry[]): string {
 }
 
 /**
- * Kermanych's own step for «Створити ПР» of a cross-repo session (decision 8): one pull request
- * per repository with changes, each base-synced and pushed from its own worktree, then linked to
- * the others. Appended after the base-sync block, which it extends to every repository.
+ * Kermanych's own step for «Створити ПР» of a multi-repo session: one pull request per repository
+ * with changes, each base-synced and pushed from its own worktree, then linked to the others.
+ * Appended after the base-sync block, which it extends to every repository.
  */
 export function crossRepoPrBlock(repos: readonly CrossRepoEntry[]): string {
   return [
-    "This session works in several repositories, so the steps above apply to EACH repository below that has ",
-    "commits or uncommitted changes against its base — not just to your working directory:\n",
+    "This session works in several repositories and your working directory is none of them, so the steps above ",
+    "apply to EACH repository below that has commits or uncommitted changes against its base, with ITS base in ",
+    "place of any base named above:\n",
     repoTargets(repos),
     "\nFor each such repository: `cd` into its worktree, read `GIT_TOKEN` from THAT worktree's `.env`, commit, ",
     "bring its own base in exactly as described above (with its base, not another repository's), push the branch ",
@@ -78,13 +95,14 @@ export function crossRepoPrBlock(repos: readonly CrossRepoEntry[]): string {
 }
 
 /**
- * The same for «Закоміти» (decision 8): every repository with changes is committed, synced and
- * pushed; one that has changes but no pull request yet gets one, linked as above.
+ * The same for «Закоміти»: every repository with changes is committed, synced and pushed; one
+ * that has changes but no pull request yet gets one, linked as above.
  */
 export function crossRepoCommitBlock(repos: readonly CrossRepoEntry[]): string {
   return [
-    "This session works in several repositories, so the steps above apply to EACH repository below that has ",
-    "commits or uncommitted changes — not just to your working directory:\n",
+    "This session works in several repositories and your working directory is none of them, so the steps above ",
+    "apply to EACH repository below that has commits or uncommitted changes, with ITS base in place of any base ",
+    "named above:\n",
     repoTargets(repos),
     "\nFor each such repository: `cd` into its worktree, read `GIT_TOKEN` from THAT worktree's `.env`, commit ",
     `(ending every message with \`Co-Authored-By: ${KERMANYCH_COAUTHOR}\`), bring its own base in as described above `,

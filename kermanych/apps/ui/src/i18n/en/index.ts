@@ -4806,11 +4806,12 @@ export const en: MessageSchema = {
       'An agent without a worktree is already running in this project — finish or delete it, or turn “Isolate in a worktree” back on.',
     inplace_detached_head:
       'The project repository is on a detached HEAD — check out a branch, or turn “Isolate in a worktree” back on.',
-    // A cross-repo card (2026-12-02-cross-repo-cards spec, decision 3).
-    linked_project_not_bound:
-      'The linked project “{project}” is not bound on this machine — bind its folder or uncheck it.',
-    linked_project_not_linked:
-      'The project “{project}” is no longer linked to the card’s project — uncheck it in the launcher.',
+    // A multi-repo task (2026-12-05-multi-repo-tasks spec, decisions 2 and 5).
+    repo_not_bound:
+      'The repository “{project}” is not bound on this machine — bind its folder or remove it from the task.',
+    repo_other_workspace:
+      'The project “{project}” is not in this task’s workspace — remove it from “Repositories”.',
+    session_folder_taken: 'The session folder {path} is already taken — remove it or change the branch name.',
     voice_key_missing: 'No OpenAI key: Settings → App → “Voice”.',
     voice_key_invalid: 'OpenAI refused the key — check it in Settings → “Voice”.',
     voice_no_access: 'This OpenAI key has no access to {model}.',

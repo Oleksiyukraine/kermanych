@@ -821,7 +821,7 @@ export const useOrchestrator = defineStore('orchestrator', () => {
     return api.prCheck(id);
   }
 
-  // `repo`: a linked repository of a cross-repo session (its project id); absent = own.
+  // `repo`: one repository of a multi-repo session (its project id); absent = a «Файли» path.
   function fileDiff(id: string, path: string, repo?: string) {
     return api.fileDiff(id, path, repo);
   }
@@ -830,8 +830,8 @@ export const useOrchestrator = defineStore('orchestrator', () => {
     return api.sessionTree(id, path);
   }
 
-  function sessionFile(id: string, path: string) {
-    return api.sessionFile(id, path);
+  function sessionFile(id: string, path: string, repo?: string) {
+    return api.sessionFile(id, path, repo);
   }
 
   function sessionRaw(id: string, path: string, repo?: string) {

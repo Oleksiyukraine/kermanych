@@ -2,8 +2,8 @@
 import { GoneException, Injectable, Optional, type OnModuleDestroy, type OnModuleInit } from "@nestjs/common";
 import { HttpAdapterHost } from "@nestjs/core";
 import { spawn } from "node:child_process";
-import { rm, rmdir, unlink } from "node:fs/promises";
-import { dirname, join, posix } from "node:path";
+import { readdir, rm, rmdir, unlink } from "node:fs/promises";
+import { basename, dirname, join, posix } from "node:path";
 import { Observable, Subject } from "rxjs";
 import { RegistryService } from "../registry/registry.service";
 import { WorktreeService, type ChangedFile } from "../worktree/worktree.service";
@@ -153,7 +153,8 @@ import {
   readDecisionQuestions,
   type DecisionAnswer,
   type DecisionQuestion,
-  crossRepoBlock,
+  reposBlock,
+  sessionFolderOf,
   crossRepoPrBlock,
   crossRepoCommitBlock,
   prRepoKey,
@@ -201,6 +202,7 @@ import { scrubToken } from "../git/git-credentials";
 import { PreviewService } from "../preview/preview.service";
 import { PREVIEW_CONFIG_SKILL, previewConfigPrompt } from "../preview/preview-prompt";
 import { WorktreeSetupService } from "../worktree/worktree-setup.service";
+import { sessionLayout } from "../worktree/session-folder";
 import { previewSetupOf, projectWorktreeConfig, readProjectSetupFiles, readWorktreeConfig } from "../worktree/worktree-config";
 import { recordSelfInstall, selfInstallEligible } from "../worktree/self-install";
 import {
@@ -426,10 +428,13 @@ export type GithubPrSource = {
   remote: () => Promise<{ owner: string; repo: string } | null>;
 };
 
-// One repository a session's pull request lives in (prRepos): its own, or a linked one of a
-// cross-repo session (docs/specs/2026-12-02-cross-repo-cards.md). `repoPath` is the bound checkout
+// One repository a session's pull request lives in (prRepos): its own, or another one of a
+// multi-repo session (docs/specs/2026-12-05-multi-repo-tasks.md). `repoPath` is the bound checkout
 // (its origin and `GIT_TOKEN`), `dir` the session's worktree in it, `base` its PR's base ("" unknown).
-export type SessionPrRepo = { projectId: string; name: string; repoPath: string; dir: string; base: string; prUrl?: string; linked: boolean };
+// `linked` is only how the loop keys it: the session's own repository under the session id, any
+// other under `<session id>#<project id>`. `apart`: the agent does not start in `dir` (a
+// multi-repo session starts in its session folder), so a prompt about this repository names it.
+export type SessionPrRepo = { projectId: string; name: string; repoPath: string; dir: string; base: string; prUrl?: string; linked: boolean; apart: boolean };
 
 // The transcript badge for a library skill: where the text the agent read comes from. A
 // library row names its owner scope, and one that replaces a Kermanych default says so too —
@@ -1305,9 +1310,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     return project;
   }
 
-  // ── Cross-repo sessions (docs/specs/2026-12-02-cross-repo-cards.md) ──────────────────────────
+  // ── Multi-repo sessions (docs/specs/2026-12-05-multi-repo-tasks.md) ──────────────────────────
 
-  // The linked repositories a session works in, each with its project: the session's own, or for
+  // The other repositories a session works in, each with its project: the session's own, or for
   // a discussion, review or tester the agent it forked from (`owner`). A repository whose project
   // is no longer bound here is left out: nothing on this machine can reach it.
   private linkedRepos(s: Session): { owner: Session; repos: { repo: SessionRepo; project: Project }[] } {
@@ -1320,29 +1325,33 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     return { owner, repos };
   }
 
-  // The repositories as the prompts name them (decision 6): the owner's own first, then every
-  // linked one whose worktree is on disk. Empty for a single-repository session, and for a
-  // finished one (its linked worktrees are gone).
-  private crossRepoEntries(s: Session): { branch: string; entries: CrossRepoEntry[] } {
-    const { owner, repos } = this.linkedRepos(s);
-    const live = repos.filter((r) => r.repo.worktreePath);
-    if (!live.length) return { branch: owner.branch, entries: [] };
-    const g = this.registry.listProjects().find((p) => p.id === owner.projectId);
-    return {
-      branch: owner.branch,
-      entries: [
-        { name: g?.name ?? "", path: owner.worktreePath || g?.localRepoPath || "", base: this.syncBaseOf(owner.baseBranch || g?.defaultBranch), platform: g?.platform, main: true },
-        ...live.map(({ repo, project }) => ({ name: project.name, path: repo.worktreePath, base: this.syncBaseOf(repo.baseBranch), platform: project.platform, main: false })),
-      ],
-    };
+  // The session folder of a multi-repo session, or of the agent a child forked from (decision 5):
+  // where its agent starts and its «Файли» are rooted. Undefined for a single-repository session.
+  private sessionFolder(s: Session): string | undefined {
+    return sessionFolderOf(this.linkedRepos(s).owner);
   }
 
-  // What every spawn of a cross-repo session (and of its children) adds (decisions 6 and 7):
-  // `--add-dir` for each linked worktree, and the repositories' roles for the system append.
+  // The repositories as the prompts name them (decision 6), all equal, each under its folder in
+  // the session folder. Empty for a single-repository session, and for a finished one (its
+  // worktrees are gone).
+  private crossRepoEntries(s: Session): { branch: string; folder: string; entries: CrossRepoEntry[] } {
+    const { owner, repos } = this.linkedRepos(s);
+    const folder = sessionFolderOf(owner);
+    if (!folder) return { branch: owner.branch, folder: "", entries: [] };
+    const g = this.registry.listProjects().find((p) => p.id === owner.projectId);
+    const all = [
+      ...(g && owner.worktreePath ? [{ name: g.name, path: owner.worktreePath, base: this.syncBaseOf(owner.baseBranch || g.defaultBranch), platform: g.platform }] : []),
+      ...repos.filter((r) => r.repo.worktreePath).map(({ repo, project }) => ({ name: project.name, path: repo.worktreePath, base: this.syncBaseOf(repo.baseBranch), platform: project.platform })),
+    ];
+    return { branch: owner.branch, folder, entries: all.map((e) => ({ ...e, folder: basename(e.path) })) };
+  }
+
+  // What every spawn of a multi-repo session (and of its children) adds (decisions 5 and 6):
+  // `--add-dir` for each repository's worktree, so omp loads that repository's own rules beside
+  // the session folder's, and the repositories' folders and roles for the system append.
   private crossRepoSpawn(s: Session): { addDirs?: string[]; block: string } {
-    const { branch, entries } = this.crossRepoEntries(s);
-    const linked = entries.filter((e) => !e.main);
-    return linked.length ? { addDirs: linked.map((e) => e.path), block: crossRepoBlock(branch, entries) } : { block: "" };
+    const { branch, folder, entries } = this.crossRepoEntries(s);
+    return entries.length ? { addDirs: entries.map((e) => e.path), block: reposBlock(branch, folder, entries) } : { block: "" };
   }
 
   // The local row of a cloud project, refreshed from the cloud while we are demonstrably online
@@ -1362,29 +1371,21 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
-  // The linked repositories a cross-repo card takes along (decision 3), checked against the
-  // cloud: each must still be linked to the card's project and be bound on this machine. Its local
-  // row is refreshed like the card's own project's, and its base is its own default branch, else
-  // the branch its checkout is on — the card's `branch` is the base of the card's own repository.
-  private async linkedLaunch(task: Task, own: CloudProject | undefined, cloud: CloudProject[]): Promise<{ project: Project; repo: SessionRepo }[]> {
+  // The other repositories a multi-repo card names (decisions 1–3), checked before any git: each
+  // is a project of the card's own workspace that the cloud still has, bound on this machine. Its
+  // local row is refreshed like the card's own project's, and its base is its own default branch,
+  // else the branch its checkout is on — the card's `branch` is the base of a single repository.
+  private async taskRepos(task: Task, own: CloudProject | undefined, cloud: CloudProject[]): Promise<{ project: Project; repo: SessionRepo }[]> {
     const out: { project: Project; repo: SessionRepo }[] = [];
     for (const id of new Set(task.linkedProjectIds ?? [])) {
       if (id === task.projectId) continue;
       const row = cloud.find((p) => p.id === id);
       const local = this.registry.listProjects().find((p) => p.id === id);
       const name = row?.name ?? local?.name ?? id;
-      if (!row || !own?.linkedProjectIds.includes(id))
-        throw new CodedError(
-          "linked_project_not_linked",
-          `Проєкт «${name}» більше не пов'язаний із проєктом картки — зніміть позначку в лончері.`,
-          { project: name },
-        );
+      if (!row || !own || row.workspaceId !== own.workspaceId)
+        throw new CodedError("repo_other_workspace", `Проєкт «${name}» не належить воркспейсу цієї задачі — приберіть його з поля «Репозиторії».`, { project: name });
       if (!local?.localRepoPath)
-        throw new CodedError(
-          "linked_project_not_bound",
-          `Пов'язаний проєкт «${name}» не прив'язано на цій машині — прив'яжіть його теку або зніміть позначку.`,
-          { project: name },
-        );
+        throw new CodedError("repo_not_bound", `Репозиторій «${name}» не прив'язано на цій машині — прив'яжіть його теку або приберіть його із задачі.`, { project: name });
       const project = this.cacheCloudConfig(local.id, row);
       const baseBranch = project.defaultBranch || (await this.worktree.currentBranch(project.localRepoPath)) || undefined;
       out.push({ project, repo: { projectId: id, worktreePath: "", ...(baseBranch ? { baseBranch } : {}) } });
@@ -1637,10 +1638,10 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       throw new Error(`the card names an invalid «Синергія» branch: ${synergyBranch}`);
     if (synergyBranch && this.registry.listSessions().some((x) => x.projectId === project.id && x.branch === synergyBranch))
       throw new Error(`branch ${synergyBranch} is already open in another session on this machine`);
-    // A cross-repo card (docs/specs/2026-12-02-cross-repo-cards.md, decision 3): its linked
+    // A multi-repo card (docs/specs/2026-12-05-multi-repo-tasks.md, decisions 1–3): its other
     // repositories, checked now so a refused launch leaves no git behind. Never for a «Синергія»
-    // continuation or a scheduled run, and never native: `--add-dir` is omp's.
-    const linked = synergyBranch || schedule ? [] : await this.linkedLaunch(task, cloudProject, cloudProjects);
+    // continuation or a scheduled run, and never native: the session folder is an omp launch.
+    const linked = synergyBranch || schedule ? [] : await this.taskRepos(task, cloudProject, cloudProjects);
     if (linked.length && native) throw nativeUnsupported();
     const prefix: BranchPrefix = synergyBranch
       ? "synergy"
@@ -1653,7 +1654,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // survives exactly for the person who filed the card — for anybody else the card is
     // isolated, whatever it says. A minion or scheduled run is always isolated: the operator
     // works in that checkout.
-    // A cross-repo card always gets worktrees: a linked repository has no in-place slot.
+    // A multi-repo card always gets worktrees: its session folder holds one per repository.
     const inPlace = !linked.length && !synergyBranch && !unattended && task.worktree === false && task.createdBy === userId;
     const worktree = !inPlace;
 
@@ -2007,8 +2008,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // Origin could not be asked before the fork: the transcript says the base may be stale.
     let staleFrom = "";
     const staleRepos: { repo: string; base: string; ref: string }[] = [];
-    // A cross-repo session's linked worktrees, as they get made (docs/specs/2026-12-02-cross-repo-cards.md,
-    // decision 4): the same branch in each repository, forked from that repository's base.
+    // A multi-repo session's other worktrees, as they get made (docs/specs/2026-12-05-multi-repo-tasks.md,
+    // decision 5): the same branch in each repository, forked from that repository's base.
     const made: SessionRepo[] = [];
     try {
       if (worktree && opts.continueBranch) {
@@ -2019,7 +2020,14 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
         branchCreated = true;
         await copyCarryFiles(project.localRepoPath, wtDir, project.carryFiles ?? [".env"]);
       } else if (worktree) {
-        wtDir = worktreeDir(project.localRepoPath, branch);
+        // A multi-repo session's worktrees sit side by side in its session folder, each under the
+        // name of its repository's own folder (worktree/session-folder.ts); a single-repository
+        // one stays inside its repository.
+        const others = (session.extraRepos ?? []).map((r) => ({ r, linked: this.boundProject(r.projectId) }));
+        const layout = others.length ? sessionLayout([project, ...others.map((o) => o.linked)], branch) : undefined;
+        if (layout && (await readdir(layout.folder).catch(() => [])).length)
+          throw new CodedError("session_folder_taken", `Тека сесії ${layout.folder} уже зайнята — приберіть її або змініть назву гілки.`, { path: layout.folder });
+        wtDir = layout?.dirs[0] ?? worktreeDir(project.localRepoPath, branch);
         // docs/specs/2026-10-14-create-pr-base-sync.md, decision 4: the fresher of `<base>` and
         // `origin/<base>`, after asking origin.
         const start = baseBranch ? await this.worktree.forkStart(project.localRepoPath, baseBranch) : undefined;
@@ -2027,9 +2035,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
         await this.worktree.addWorktree(project.localRepoPath, wtDir, branch, start?.ref);
         branchCreated = true;
         await copyCarryFiles(project.localRepoPath, wtDir, project.carryFiles ?? [".env"]);
-        for (const r of session.extraRepos ?? []) {
-          const linked = this.boundProject(r.projectId);
-          const dir = worktreeDir(linked.localRepoPath, branch);
+        for (const [i, { r, linked }] of others.entries()) {
+          const dir = layout!.dirs[i + 1]!;
           const from = r.baseBranch ? await this.worktree.forkStart(linked.localRepoPath, r.baseBranch) : undefined;
           if (from?.stale && r.baseBranch) staleRepos.push({ repo: linked.name, base: r.baseBranch, ref: from.ref.replace(/^refs\/remotes\//, "") });
           await this.worktree.addWorktree(linked.localRepoPath, dir, branch, from?.ref);
@@ -2080,7 +2087,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   ): Promise<Session> {
     const { id, worktree, baseBranch, model, effort } = saved;
     const { images, fork, firstPrompt, staleFrom, staleRepos = [] } = opts;
-    const cwd = worktree ? saved.worktreePath : project.localRepoPath;
+    // A multi-repo session's agent starts in its session folder (decision 5).
+    const cwd = this.sessionFolder(saved) ?? (worktree ? saved.worktreePath : project.localRepoPath);
 
     // A native session gets nothing of Kermanych's: no skills, triggers, system append or
     // directives — its harness starts in the worktree with the task text as its first prompt.
@@ -2335,7 +2343,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
 
     this.assertTurnEnded(parentId, "branching");
 
-    const cwd = s.worktreePath || g.localRepoPath;
+    const cwd = this.sessionFolder(s) ?? (s.worktreePath || g.localRepoPath);
     const child = this.registry.createSession({
       projectId: s.projectId,
       name: `гілка: ${s.name}`,
@@ -2400,10 +2408,14 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       throw new Error("wait for the agent to finish its turn before requesting a review");
 
     // The session's own base and fork point, the same as «Зміни» — not whatever branch the
-    // project checkout happens to be on. A cross-repo session's linked repositories follow, each
-    // under its own heading (docs/specs/2026-12-02-cross-repo-cards.md).
-    const { dir: cwd, target: base, from } = await this.branchBase(s, g);
-    let diff = await this.worktree.diff(cwd, from);
+    // project checkout happens to be on. A multi-repo session's repositories each go under their
+    // own heading, and the reviewer starts in the session folder
+    // (docs/specs/2026-12-05-multi-repo-tasks.md).
+    const { dir, target: base, from } = await this.branchBase(s, g);
+    const folder = this.sessionFolder(s);
+    const cwd = folder ?? dir;
+    let diff = await this.worktree.diff(dir, from);
+    if (folder && diff.trim()) diff = `# ${g.name} (${dir})\n\n${diff}`;
     for (const r of await this.linkedBases(s)) {
       const more = await this.worktree.diff(r.dir, r.from);
       if (more.trim()) diff += `${diff.trim() ? "\n\n" : ""}# ${r.project.name} (${r.dir})\n\n${more}`;
@@ -2495,7 +2507,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       this.events.next({ type: "qa_checklist_update", taskId, checklist });
     }
 
-    const cwd = s.worktreePath || g.localRepoPath;
+    const cwd = this.sessionFolder(s) ?? (s.worktreePath || g.localRepoPath);
     const settings = this.registry.getTesterSettings(s.projectId);
     // A card with no checklist yet: the tester composes one by the `qa-tester` skill first.
     const { template, block } = await this.agentPrompt(s.projectId, TESTER_AGENT_ID, cwd, items.length ? [] : ["qa-tester"]);
@@ -2541,12 +2553,12 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     return this.merge(child);
   }
 
-  // Where a tester run works: its parent's worktree, the project checkout of an in-place parent,
-  // or — a «Тестування» run on a branch — its testing copy's worktree.
+  // Where a tester run works: its parent's session folder or worktree, the project checkout of an
+  // in-place parent, or — a «Тестування» run on a branch — its testing copy's worktree.
   private testerCwd(child: Session): string {
     const parent = this.registry.listSessions().find((x) => x.id === child.parentSessionId);
     const copy = parent || !child.parentSessionId ? undefined : this.registry.getTestingCopy(child.parentSessionId);
-    return parent?.worktreePath || copy?.worktreePath || this.boundProject(child.projectId).localRepoPath;
+    return (parent && sessionFolderOf(parent)) || parent?.worktreePath || copy?.worktreePath || this.boundProject(child.projectId).localRepoPath;
   }
 
   // Spawn a tester child with its opening prompt; a failed spawn removes the row like «Ревізор».
@@ -3501,7 +3513,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     try {
       const triggers = await this.skills.operatorTriggers(this.aiScope(s.projectId));
       if (!triggers.length) return undefined;
-      const cwd = s.worktreePath || this.registry.listProjects().find((p) => p.id === s.projectId)?.localRepoPath || "";
+      const cwd = this.sessionFolder(s) ?? (s.worktreePath || this.registry.listProjects().find((p) => p.id === s.projectId)?.localRepoPath || "");
       for (const trigger of triggers) {
         // Case-insensitive: the pattern is matched against prose an operator typed, where the
         // capitalisation of a sentence is not a decision they made. An unparseable pattern
@@ -3677,8 +3689,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     const g = this.boundProject(s.projectId);
     const dir = s.worktreePath || g.localRepoPath;
     const files = await this.worktree.unmergedFiles(dir);
-    // A cross-repo session's linked worktrees (docs/specs/2026-12-02-cross-repo-cards.md,
-    // decision 9): their files by absolute path, so the agent knows which repository's merge it is.
+    // A multi-repo session's other worktrees (docs/specs/2026-12-05-multi-repo-tasks.md): their
+    // files by absolute path, so the agent knows which repository's merge it is.
     const linked: { path: string; files: string[] }[] = [];
     for (const { repo } of this.linkedRepos(s).repos) {
       if (!repo.worktreePath) continue;
@@ -3697,9 +3709,13 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     linked: readonly { path: string; files: string[] }[] = [],
   ): Promise<void> {
     const { template, block } = await this.agentPrompt(s.projectId, "resolve-conflict", dir);
-    const all = [...files, ...linked.flatMap((r) => r.files)];
-    const where = linked.length
-      ? `\n\nThe absolute paths above are in linked repositories of this task: resolve and commit each repository's merge in its own worktree (${linked.map((r) => `\`git -C ${r.path} …\``).join(", ")}).`
+    // A multi-repo session's agent works from its session folder, so the files of `dir` go by
+    // absolute path like every other repository's.
+    const multi = !!sessionFolderOf(s);
+    const repos = multi && files.length ? [{ path: dir, files: files.map((f) => join(dir, f)) }, ...linked] : linked;
+    const all = [...(multi ? [] : files), ...repos.flatMap((r) => r.files)];
+    const where = repos.length
+      ? `\n\nThe absolute paths above are in repositories of this task: resolve and commit each repository's merge in its own worktree (${repos.map((r) => `\`git -C ${r.path} …\``).join(", ")}).`
       : "";
     const prompt =
       renderInstruction(agentById("resolve-conflict")!, { files: all.map((f) => `- ${f}`).join("\n") }, template) +
@@ -4838,49 +4854,64 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     return f;
   }
 
+  // A «Файли» path of a multi-repo session is relative to its session folder
+  // (docs/specs/2026-12-05-multi-repo-tasks.md, decision 7): its first segment is a repository's
+  // folder. The repository and the path inside it; undefined when the path names no repository.
+  private folderPath(s: Session, path: string): { repo: string; path: string } | undefined {
+    const [head, ...rest] = path.trim().split("/");
+    const hit = [{ id: s.projectId, dir: s.worktreePath }, ...this.linkedRepos(s).repos.map((r) => ({ id: r.repo.projectId, dir: r.repo.worktreePath }))].find(
+      (r) => r.dir && basename(r.dir) === head,
+    );
+    return hit && { repo: hit.id, path: rest.join("/") };
+  }
+
+  // Where the paths of a session's files start. `repo` names one repository's worktree: the
+  // session's own project id or another repository's. Without it: the session folder of a
+  // multi-repo session, else the worktree, else the project checkout of an in-place session.
+  private sessionDir(s: Session, g: Project, repo?: string): string {
+    if (s.worktree && !s.worktreePath) throw new Error("session has no worktree — reopen it to continue");
+    if (repo && repo !== s.projectId) {
+      const linked = this.linkedRepos(s).repos.find((r) => r.repo.projectId === repo)?.repo.worktreePath;
+      if (!linked) throw new Error("the session has no worktree in that repository");
+      return linked;
+    }
+    return (repo ? undefined : sessionFolderOf(s)) ?? (s.worktreePath || g.localRepoPath);
+  }
+
   // The Зміни tab opens one of the files `finishInfo` listed. Same worktree and same fork
   // point, so the summary and the diff can never disagree about what the session changed.
-  // `repo`: a linked repository's project id (docs/specs/2026-12-02-cross-repo-cards.md).
+  // `repo`: the repository's project id. Without it the path is a «Файли» one: relative to the
+  // worktree, or for a multi-repo session to its session folder.
   async fileDiff(id: string, path: string, repo?: string): Promise<SplitDiff> {
     const s = this.registry.listSessions().find((x) => x.id === id);
     if (!s) throw new Error("session not found");
     const g = this.boundProject(s.projectId);
     if (s.worktree && !s.worktreePath) throw new Error("session has no worktree — reopen it to continue");
-    const { dir, from } = await this.repoBase(s, g, repo);
-    return this.worktree.fileDiff(dir, from, path);
+    const at = !repo && sessionFolderOf(s) ? this.folderPath(s, path) : undefined;
+    if (!repo && sessionFolderOf(s) && !at) throw new Error("the path names no repository of the session");
+    const { dir, from } = await this.repoBase(s, g, at?.repo ?? repo);
+    return this.worktree.fileDiff(dir, from, at?.path ?? path);
   }
 
-  // The Файли tab's two reads. Same directory resolution as fileDiff — the worktree, or the
-  // project repo for an in-place session — and the path guard lives in the worktree service.
+  // The Файли tab's reads: the path guard lives in the worktree service.
   async sessionTree(id: string, path: string): Promise<TreeEntry[]> {
     const s = this.registry.listSessions().find((x) => x.id === id);
     if (!s) throw new Error("session not found");
-    const g = this.boundProject(s.projectId);
-    if (s.worktree && !s.worktreePath) throw new Error("session has no worktree — reopen it to continue");
-    const dir = s.worktreePath || g.localRepoPath;
-    return this.worktree.listTree(dir, path);
+    return this.worktree.listTree(this.sessionDir(s, this.boundProject(s.projectId)), path);
   }
 
-  async sessionFile(id: string, path: string): Promise<FileContent> {
+  // `repo`: one repository's file by its path in that repository («Зміни», «Документація»).
+  async sessionFile(id: string, path: string, repo?: string): Promise<FileContent> {
     const s = this.registry.listSessions().find((x) => x.id === id);
     if (!s) throw new Error("session not found");
-    const g = this.boundProject(s.projectId);
-    if (s.worktree && !s.worktreePath) throw new Error("session has no worktree — reopen it to continue");
-    const dir = s.worktreePath || g.localRepoPath;
-    return this.worktree.readFileContent(dir, path);
+    return this.worktree.readFileContent(this.sessionDir(s, this.boundProject(s.projectId), repo), path);
   }
 
-  // Same resolution as sessionFile; the bytes back the viewer's preview mode (PDF). `repo`: a
-  // linked repository's file, as fileDiff.
+  // Same resolution as sessionFile; the bytes back the viewer's preview mode (PDF).
   async sessionRaw(id: string, path: string, repo?: string): Promise<{ bytes: Buffer; contentType: string } | null> {
     const s = this.registry.listSessions().find((x) => x.id === id);
     if (!s) throw new Error("session not found");
-    const g = this.boundProject(s.projectId);
-    if (s.worktree && !s.worktreePath) throw new Error("session has no worktree — reopen it to continue");
-    const linked = repo && repo !== s.projectId ? this.linkedRepos(s).repos.find((r) => r.repo.projectId === repo)?.repo.worktreePath : undefined;
-    if (repo && repo !== s.projectId && !linked) throw new Error("the session has no worktree in that repository");
-    const dir = linked || s.worktreePath || g.localRepoPath;
-    return this.worktree.readFileBytes(dir, path);
+    return this.worktree.readFileBytes(this.sessionDir(s, this.boundProject(s.projectId), repo), path);
   }
 
   // Decisions 7–8: the first install the agent made itself, or `node_modules` it borrowed, on
@@ -5078,13 +5109,14 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     return { state, ...(own?.url ? { url: own.url } : {}), ...(own?.number ? { number: own.number } : {}), ...(state === "merged" ? { leftover } : {}), pulls };
   }
 
-  // The repositories a session's pull requests live in: its own, then each linked one whose
-  // worktree is on disk (docs/specs/2026-12-02-cross-repo-cards.md). Shared with «Петля після ПР».
+  // The repositories a session's pull requests live in: its own, then every other one whose
+  // worktree is on disk (docs/specs/2026-12-05-multi-repo-tasks.md). Shared with «Петля після ПР».
   prRepos(s: Session): SessionPrRepo[] {
     const g = this.registry.listProjects().find((p) => p.id === s.projectId);
     if (!g?.localRepoPath) return [];
+    const apart = !!sessionFolderOf(s);
     return [
-      { projectId: g.id, name: g.name, repoPath: g.localRepoPath, dir: s.worktreePath || g.localRepoPath, base: s.baseBranch || g.defaultBranch || "", ...(s.prUrl ? { prUrl: s.prUrl } : {}), linked: false },
+      { projectId: g.id, name: g.name, repoPath: g.localRepoPath, dir: s.worktreePath || g.localRepoPath, base: s.baseBranch || g.defaultBranch || "", ...(s.prUrl ? { prUrl: s.prUrl } : {}), linked: false, apart },
       ...this.linkedRepos(s)
         .repos.filter((r) => r.repo.worktreePath)
         .map(({ repo, project }) => ({
@@ -5095,6 +5127,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
           base: repo.baseBranch || project.defaultBranch || "",
           ...(repo.prUrl ? { prUrl: repo.prUrl } : {}),
           linked: true,
+          apart: true,
         })),
     ];
   }
@@ -5206,20 +5239,22 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     const { branch, baseBranch } = kept
       ? { branch: s.branch, baseBranch: s.baseBranch }
       : await this.resolveLaunchParams(g, { title: s.name, description: s.task }, s.prefix ?? "feature", true, id, s.baseBranch);
-    const wtDir = worktreeDir(g.localRepoPath, branch);
+    // A multi-repo session's worktrees come back into its session folder, on the same branch
+    // (docs/specs/2026-12-05-multi-repo-tasks.md, decision 9); a project unbound since stays out.
+    const others = this.linkedRepos(s).repos;
+    const layout = s.extraRepos?.length ? sessionLayout([g, ...others.map((o) => o.project)], branch) : undefined;
+    const wtDir = layout?.dirs[0] ?? worktreeDir(g.localRepoPath, branch);
     // The row owns no worktree, so anything at its path is what the retirement left behind — a
     // tree from before removeWorktree cleaned up after itself, or one a stray process (a dev
     // server the agent started) wrote back into. `git worktree add` refuses an existing path.
     await this.worktree.removeWorktree(g.localRepoPath, wtDir);
-    // A cross-repo session's linked worktrees come back the same way, on the same branch
-    // (docs/specs/2026-12-02-cross-repo-cards.md, decision 12); a project unbound since stays out.
     const made: { repo: SessionRepo; repoPath: string; created: boolean }[] = [];
     try {
       if (kept) await this.worktree.attachWorktree(g.localRepoPath, wtDir, branch);
       else await this.worktree.addWorktree(g.localRepoPath, wtDir, branch, baseBranch ? (await this.worktree.forkStart(g.localRepoPath, baseBranch)).ref : undefined);
       await copyCarryFiles(g.localRepoPath, wtDir, g.carryFiles ?? [".env"]);
-      for (const { repo, project } of this.linkedRepos(s).repos) {
-        const dir = worktreeDir(project.localRepoPath, branch);
+      for (const [i, { repo, project }] of others.entries()) {
+        const dir = layout!.dirs[i + 1]!;
         await this.worktree.removeWorktree(project.localRepoPath, dir);
         const has = await this.worktree.refExists(project.localRepoPath, `refs/heads/${branch}`);
         if (has) await this.worktree.attachWorktree(project.localRepoPath, dir, branch);
@@ -5250,7 +5285,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     const s = this.registry.listSessions().find((x) => x.id === id);
     if (!s) throw new Error("session not found");
     const g = this.registry.listProjects().find((x) => x.id === s.projectId);
-    const dir = s.worktreePath || g?.localRepoPath;
+    const dir = sessionFolderOf(s) ?? (s.worktreePath || g?.localRepoPath);
     if (!dir) throw new Error("project not bound");
     const editor = process.env.KERMANYCH_EDITOR || "code";
     const child = spawn(editor, [dir], { detached: true, stdio: "ignore" });
@@ -6056,7 +6091,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       (s.kind === "discussion" || s.kind === "review") && s.parentSessionId
         ? this.registry.listSessions().find((x) => x.id === s.parentSessionId)
         : undefined;
-    const dir = s.worktreePath || (s.tester === true ? this.testerCwd(s) : parent?.worktreePath || g.localRepoPath);
+    const dir = this.sessionFolder(s) ?? (s.worktreePath || (s.tester === true ? this.testerCwd(s) : parent?.worktreePath || g.localRepoPath));
     if (s.kind === "agent" && !s.worktree && (await this.worktree.currentBranch(g.localRepoPath)) !== s.branch)
       throw new Error(`project is not on ${s.branch} — switch to it or delete the agent`);
     // omp reloads the saved session FILE through switch_session, re-rendering its transcript.

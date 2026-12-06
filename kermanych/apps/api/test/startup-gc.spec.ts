@@ -9,6 +9,7 @@ import { worktreeDir, WORKTREE_FOLDERS } from "@kermanych/core";
 import { RegistryService } from "../src/registry/registry.service";
 import { WorktreeService } from "../src/worktree/worktree.service";
 import { StartupGcService } from "../src/gc/startup-gc.service";
+import { sessionLayout } from "../src/worktree/session-folder";
 
 const git = (cwd: string, ...args: string[]): string =>
   execFileSync("git", args, { cwd, encoding: "utf8" });
@@ -204,4 +205,67 @@ test("conversations of legacy trees nothing names go; a row's and a living tree'
   expect(existsSync(conv(retired))).toBe(true);
   expect(existsSync(conv(living))).toBe(true);
   expect(existsSync(projectRoot)).toBe(true);
+});
+
+// A multi-repo session's trees sit side by side in its session folder, not inside the
+// repositories (docs/specs/2026-12-05-multi-repo-tasks.md, decision 5).
+async function twoRepos(): Promise<{ fe: string; be: string }> {
+  const root = mkdtempSync(join(tmpdir(), "kmq-gc-multi-"));
+  trash.push(root);
+  const make = (name: string): string => {
+    const dir = join(root, name);
+    mkdirSync(dir);
+    execFileSync("git", ["-c", "init.defaultBranch=dev", "init", "-q"], { cwd: dir });
+    git(dir, "config", "user.email", "t@t");
+    git(dir, "config", "user.name", "t");
+    writeFileSync(join(dir, "file.txt"), "base\n");
+    git(dir, "add", "-A");
+    git(dir, "commit", "-q", "-m", "base");
+    return dir;
+  };
+  const [fe, be] = [make("fe"), make("be")];
+  reg.upsertProject({ id: "fe", name: "FE", localRepoPath: fe });
+  reg.upsertProject({ id: "be", name: "BE", localRepoPath: be });
+  return { fe, be };
+}
+
+test("a multi-repo launch interrupted before its row was written adopts every tree in its session folder", async () => {
+  const { fe, be } = await twoRepos();
+  const { dirs } = sessionLayout(reg.listProjects().filter((p) => p.id !== "p1"), "feature/both");
+  await wt.addWorktree(fe, dirs[0]!, "feature/both", "dev");
+  await wt.addWorktree(be, dirs[1]!, "feature/both", "dev");
+  const id = reg.createSession({
+    projectId: "fe", name: "both", task: "t", worktreePath: "", branch: "feature/both", baseBranch: "dev",
+    extraRepos: [{ projectId: "be", worktreePath: "", baseBranch: "dev" }],
+  }).id;
+
+  await gc.run();
+
+  const row = reg.listSessions().find((s) => s.id === id)!;
+  expect(row.worktreePath).toBe(dirs[0]);
+  expect(row.extraRepos).toEqual([{ projectId: "be", worktreePath: dirs[1], baseBranch: "dev" }]);
+  expect(existsSync(dirs[0]!)).toBe(true);
+  expect(existsSync(dirs[1]!)).toBe(true);
+});
+
+test("a finished multi-repo session's leftover tree goes with its session folder; another branch's tree beside it stays", async () => {
+  const { fe, be } = await twoRepos();
+  const projects = reg.listProjects().filter((p) => p.id !== "p1");
+  const { folder, dirs } = sessionLayout(projects, "feature/done-both");
+  await wt.addWorktree(be, dirs[1]!, "feature/done-both", "dev");
+  const id = reg.createSession({
+    projectId: "fe", name: "both", task: "t", worktreePath: "", branch: "feature/done-both", baseBranch: "dev",
+    extraRepos: [{ projectId: "be", worktreePath: "", baseBranch: "dev" }],
+  }).id;
+  reg.updateSession(id, { status: "merged" });
+  // Not a session's: the operator's own tree in the same worktrees folder.
+  const own = join(folder, "..", "operators-own");
+  await wt.addWorktree(fe, own, "feature/operators-own", "dev");
+
+  await gc.run();
+
+  expect(existsSync(dirs[1]!)).toBe(false);
+  expect(existsSync(folder)).toBe(false);
+  expect(await wt.refExists(be, "refs/heads/feature/done-both")).toBe(true);
+  expect(existsSync(own)).toBe(true);
 });

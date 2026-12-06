@@ -390,7 +390,8 @@ export class SessionsController {
   }
 
   // A read, so GET; the path rides in the query, where its slashes need no route gymnastics.
-  // `repo`: a linked repository of a cross-repo session (docs/specs/2026-12-02-cross-repo-cards.md).
+  // `repo`: one repository of a multi-repo session, by project id; without it the path is a
+  // «Файли» one (docs/specs/2026-12-05-multi-repo-tasks.md, decision 7).
   @Get(":id/diff")
   async fileDiff(@Param("id") id: string, @Query("path") path?: string, @Query("repo") repo?: string) {
     try {
@@ -412,9 +413,9 @@ export class SessionsController {
   }
 
   @Get(":id/file")
-  async file(@Param("id") id: string, @Query("path") path?: string) {
+  async file(@Param("id") id: string, @Query("path") path?: string, @Query("repo") repo?: string) {
     try {
-      return await this.sup.sessionFile(id, path ?? "");
+      return await this.sup.sessionFile(id, path ?? "", repo || undefined);
     } catch (err) {
       throw sessionFailure(err);
     }

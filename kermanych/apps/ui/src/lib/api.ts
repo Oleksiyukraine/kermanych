@@ -1239,8 +1239,9 @@ export const api = {
   sessionTree: (id: string, path: string): Promise<TreeEntry[]> =>
     get<TreeEntry[]>(`/sessions/${id}/tree${path ? `?path=${encodeURIComponent(path)}` : ''}`),
 
-  sessionFile: (id: string, path: string): Promise<FileContent> =>
-    get<FileContent>(`/sessions/${id}/file?path=${encodeURIComponent(path)}`),
+  // `repo`: one repository of a multi-repo session, by project id; absent = a «Файли» path.
+  sessionFile: (id: string, path: string, repo?: string): Promise<FileContent> =>
+    get<FileContent>(`/sessions/${id}/file?path=${encodeURIComponent(path)}${repoQuery(repo)}`),
 
   // Raw bytes for the viewer's preview mode — a PDF has no text body for sessionFile to carry.
   sessionRaw: (id: string, path: string, repo?: string): Promise<Blob> =>

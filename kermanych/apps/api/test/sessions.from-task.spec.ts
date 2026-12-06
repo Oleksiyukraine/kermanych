@@ -625,11 +625,11 @@ describe("createSessionFromTask", () => {
   });
 });
 
-// docs/specs/2026-12-02-cross-repo-cards.md: a card that takes its project's linked repositories.
-describe("cross-repo cards", () => {
+// docs/specs/2026-12-05-multi-repo-tasks.md: a card that names several repositories of its workspace.
+describe("multi-repo cards", () => {
   const BE = "44444444-4444-4444-8444-444444444444";
-  function bindBe(registry: RegistryService, opts: { linked?: boolean; bound?: boolean } = {}): void {
-    registry.upsertProject({ id: BE, name: "local BE", localRepoPath: opts.bound === false ? "" : "/tmp/be", carryFiles: [".env"], createdAt: NOW });
+  function bindBe(registry: RegistryService, opts: { path?: string; workspaceId?: string } = {}): void {
+    registry.upsertProject({ id: BE, name: "local BE", localRepoPath: opts.path ?? "/tmp/be", carryFiles: [".env"], createdAt: NOW });
     cloudProjects.push({
       id: BE,
       name: "Platinum BE",
@@ -640,18 +640,18 @@ describe("cross-repo cards", () => {
       docsRequired: false,
       docsPolicy: DEFAULT_DOCS_POLICY,
       defaultBranch: "dev",
-      linkedProjectIds: [PROJECT],
-      workspaceId: "00000000-0000-4000-8000-000000000ws1",
+      linkedProjectIds: [],
+      workspaceId: opts.workspaceId ?? "00000000-0000-4000-8000-000000000ws1",
       createdAt: NOW,
     });
-    if (opts.linked !== false) cloudProjects[0]!.linkedProjectIds = [BE];
   }
 
-  it("forks the same branch in the linked repository from its own base and hands its worktree to omp as --add-dir", async () => {
+  it("puts a worktree of each repository side by side in one session folder and starts the agent there", async () => {
     const { sup, registry, worktree } = make();
     bind(registry);
     bindBe(registry);
-    // The card asks for no worktree: a cross-repo card gets them anyway.
+    // The card asks for no worktree, and the projects are not linked in any way: a multi-repo
+    // card gets worktrees anyway, and one workspace is all the repositories need to share.
     task({ assigneeId: USER, createdBy: USER, worktree: false, linkedProjectIds: [BE] });
 
     await sup.createSessionFromTask("task-1", USER);
@@ -659,26 +659,50 @@ describe("cross-repo cards", () => {
     expect(worktree.createBranchHere).not.toHaveBeenCalled();
     expect(worktree.addWorktree).toHaveBeenCalledTimes(2);
     const [own, be] = worktree.addWorktree.mock.calls as [string, string, string, string][];
-    expect(be[0]).toBe("/tmp/be");
-    expect(be[2]).toBe(own[2]);
-    expect(be[3]).toBe("dev");
     const row = registry.listSessions()[0]!;
+    // Both repositories sit in /tmp, so the session folder is /tmp's own `.worktrees/<branch>`.
+    const folder = `/tmp/.worktrees/${row.branch}`;
+    expect(own).toEqual(["/tmp/proj", `${folder}/proj`, row.branch, "main"]);
+    expect(be).toEqual(["/tmp/be", `${folder}/be`, row.branch, "dev"]);
     expect(row.worktree).toBe(true);
-    expect(row.extraRepos).toEqual([{ projectId: BE, worktreePath: be[1], baseBranch: "dev" }]);
-    // The linked project's local cache was refreshed from the cloud like the card's own.
+    expect(row.extraRepos).toEqual([{ projectId: BE, worktreePath: `${folder}/be`, baseBranch: "dev" }]);
+    // The other project's local cache was refreshed from the cloud like the card's own.
     expect(registry.listProjects().find((p) => p.id === BE)).toMatchObject({ name: "Platinum BE", carryFiles: [".env", ".env.test"] });
-    expect(started.at(-1)).toMatchObject({ addDirs: [be[1]], appendSystemPrompt: expect.stringContaining(be[1]) });
+    expect(started.at(-1)).toMatchObject({ cwd: folder, addDirs: [`${folder}/proj`, `${folder}/be`], appendSystemPrompt: expect.stringContaining("No repository is the main one") });
     const opening = prompts.at(-1)![0] as string;
-    expect(opening).toContain(`**Platinum BE** (linked repository, back end): \`${be[1]}\` — pull requests target \`dev\``);
-    expect(opening).toContain(`**kermanych** (your working directory, web front end): \`${own[1]}\``);
+    expect(opening).toContain(`Your working directory \`${folder}\` is the session folder`);
+    expect(opening).toContain("**kermanych** (web front end): `proj/` — pull requests target `main`");
+    expect(opening).toContain("**Platinum BE** (back end): `be/` — pull requests target `dev`");
   });
 
-  it("refuses a project that is no longer linked to the card's, and one not bound here, before any git", async () => {
+  it("keeps the session folder under Kermanych's home, by workspace, when the repositories sit in different folders", async () => {
+    vi.stubEnv("KERMANYCH_SKILLS_HOME", "/tmp/kmq-home");
+    try {
+      const { sup, registry, worktree } = make();
+      bind(registry);
+      // The local row knows its workspace, as the UI's project sync leaves it.
+      registry.upsertProject({ id: PROJECT, name: "kermanych", localRepoPath: "/tmp/proj", workspaceId: "00000000-0000-4000-8000-000000000ws1", createdAt: NOW });
+      bindBe(registry, { path: "/srv/code/be" });
+      task({ assigneeId: USER, linkedProjectIds: [BE] });
+
+      await sup.createSessionFromTask("task-1", USER);
+
+      const [own, be] = worktree.addWorktree.mock.calls as [string, string, string, string][];
+      const folder = `/tmp/kmq-home/multi-repo/00000000-0000-4000-8000-000000000ws1/.worktrees/${registry.listSessions()[0]!.branch}`;
+      expect(own[1]).toBe(`${folder}/proj`);
+      expect(be[1]).toBe(`${folder}/be`);
+      expect(started.at(-1)).toMatchObject({ cwd: folder });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("refuses a project of another workspace, and one not bound here, before any git", async () => {
     const first = make();
     bind(first.registry);
-    bindBe(first.registry, { linked: false });
+    bindBe(first.registry, { workspaceId: "00000000-0000-4000-8000-000000000ws2" });
     task({ assigneeId: USER, linkedProjectIds: [BE] });
-    await expect(first.sup.createSessionFromTask("task-1", USER)).rejects.toMatchObject({ code: "linked_project_not_linked", params: { project: "Platinum BE" } });
+    await expect(first.sup.createSessionFromTask("task-1", USER)).rejects.toMatchObject({ code: "repo_other_workspace", params: { project: "Platinum BE" } });
     expect(first.worktree.addWorktree).not.toHaveBeenCalled();
     expect(first.registry.listSessions()).toHaveLength(0);
     // The claim went back: the card is launchable again.
@@ -687,12 +711,12 @@ describe("cross-repo cards", () => {
     cloudProjects.length = 0;
     const second = make();
     bind(second.registry);
-    bindBe(second.registry, { bound: false });
-    await expect(second.sup.createSessionFromTask("task-1", USER)).rejects.toMatchObject({ code: "linked_project_not_bound" });
+    bindBe(second.registry, { path: "" });
+    await expect(second.sup.createSessionFromTask("task-1", USER)).rejects.toMatchObject({ code: "repo_not_bound" });
     expect(second.worktree.addWorktree).not.toHaveBeenCalled();
   });
 
-  it("rolls back both repositories when the linked worktree cannot be made", async () => {
+  it("rolls back both repositories when the second worktree cannot be made", async () => {
     const { sup, registry, worktree } = make();
     bind(registry);
     bindBe(registry);

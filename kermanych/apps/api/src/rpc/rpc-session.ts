@@ -52,8 +52,9 @@ export class RpcSession implements AgentRuntime {
 
   async start(): Promise<void> {
     const argv = ["omp", "--mode", "rpc", "--cwd", this.opts.cwd];
-    // A cross-repo session's linked worktrees (docs/specs/2026-12-02-cross-repo-cards.md,
-    // decision 7): workspace directories beyond the cwd. Launch-time only.
+    // Workspace directories beyond the cwd (docs/specs/2026-12-05-multi-repo-tasks.md): each
+    // repository's worktree of a multi-repo session, whose cwd is the session folder; the
+    // read-only copies of the workspace's other repositories. Launch-time only.
     for (const dir of this.opts.addDirs ?? []) argv.push("--add-dir", dir);
     // Config overlays, in order (omp accepts the flag repeated; later files win): the project's
     // skill library and the machine resource limits. Launch-time only: no RPC command can add

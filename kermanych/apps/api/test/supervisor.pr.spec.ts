@@ -375,26 +375,28 @@ describe("the reflection step in Kermanych's turns", () => {
   });
 });
 
-// docs/specs/2026-12-02-cross-repo-cards.md, decision 8.
-describe("a cross-repo session's pull requests", () => {
+// docs/specs/2026-12-05-multi-repo-tasks.md: one pull request per repository of the session.
+describe("a multi-repo session's pull requests", () => {
   it("asks for one PR per repository, and stores each PR URL on the repository it belongs to", async () => {
     const { sup, registry, worktree } = make();
     Object.assign(worktree, { originUrl: vi.fn(async (dir: string) => (dir === "/tmp/be" ? "https://github.com/o/be.git" : "git@github.com:o/r.git")) });
     const g = registry.upsertProject({ id: "p1", name: "FE", localRepoPath: "/tmp/proj" });
     registry.upsertProject({ id: "p2", name: "BE", localRepoPath: "/tmp/be", platform: "backend" });
+    // Both worktrees in the session folder /tmp/s, as the launch lays them out.
     const s = registry.createSession({
-      projectId: g.id, name: "AAA", task: "t", worktreePath: "/tmp/wt", branch: "feature/aaa", baseBranch: "dev",
-      extraRepos: [{ projectId: "p2", worktreePath: "/tmp/be-wt", baseBranch: "main" }],
+      projectId: g.id, name: "AAA", task: "t", worktreePath: "/tmp/s/proj", branch: "feature/aaa", baseBranch: "dev",
+      extraRepos: [{ projectId: "p2", worktreePath: "/tmp/s/be", baseBranch: "main" }],
     });
     registry.updateSession(s.id, { status: "done" });
 
     await sup.createPullRequest(s.id);
 
     const p = prompts.at(-1)!;
-    expect(p).toContain("- **BE**: `/tmp/be-wt`, base `main`");
+    expect(p).toContain("- **FE**: `/tmp/s/proj`, base `dev`");
+    expect(p).toContain("- **BE**: `/tmp/s/be`, base `main`");
     expect(p).toContain("## Related pull requests");
-    // The woken agent works in both worktrees.
-    expect(started.at(-1)).toMatchObject({ addDirs: ["/tmp/be-wt"] });
+    // The woken agent starts in the session folder, with every repository's own rules loaded.
+    expect(started.at(-1)).toMatchObject({ cwd: "/tmp/s", addDirs: ["/tmp/s/proj", "/tmp/s/be"] });
 
     emitPrUrl("https://github.com/o/be/pull/12");
     emitPrUrl("https://github.com/someone/else/pull/1");
@@ -403,7 +405,7 @@ describe("a cross-repo session's pull requests", () => {
     expect(registry.listSessions().find((x) => x.id === s.id)).toMatchObject({
       prOpened: true,
       prUrl: "https://github.com/o/r/pull/7",
-      extraRepos: [{ projectId: "p2", worktreePath: "/tmp/be-wt", baseBranch: "main", prUrl: "https://github.com/o/be/pull/12" }],
+      extraRepos: [{ projectId: "p2", worktreePath: "/tmp/s/be", baseBranch: "main", prUrl: "https://github.com/o/be/pull/12" }],
     });
   });
 });

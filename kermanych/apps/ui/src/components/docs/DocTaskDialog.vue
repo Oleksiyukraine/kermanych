@@ -226,7 +226,8 @@ async function load(gen: number): Promise<void> {
   if (screensDir.value) void loadScreens(gen, s.id, designDirOf(path)!);
   reading.value = true;
   try {
-    const file = await api.sessionFile(s.id, path);
+    // A multi-repo session's document is its own repository's file, named by project id.
+    const file = await api.sessionFile(s.id, path, s.extraRepos?.length ? s.projectId : undefined);
     if (gen !== generation) return;
     if (file.binary || file.truncated) {
       error.value = t('agents.docTask.unreadable');

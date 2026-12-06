@@ -2833,16 +2833,20 @@ onBeforeUnmount(() => {
 // non-worktree session or a git error surfaces as a message rather than throwing.
 const changesInfo = ref<Awaited<ReturnType<typeof store.finishInfo>> | null>(null);
 type ChangedFile = { path: string; added: number; removed: number };
-// One «Зміни» section per repository: the session's own, then each linked repository of a
-// cross-repo session (docs/specs/2026-12-02-cross-repo-cards.md, decision 9). `repo` is the
-// linked project's id; undefined = the session's own. A single-repo session has one section.
+// One «Зміни» section per repository of the session (docs/specs/2026-12-05-multi-repo-tasks.md,
+// decision 7). `repo` is the repository's project id; undefined only for a single-repository
+// session, which has one section.
 type ChangesRepo = { repo: string | undefined; name: string; branch: string; target: string; ahead: number; dirty: boolean; conflicts: string[]; files: ChangedFile[] };
+// A multi-repo session's agent and «Файли» work from its session folder, so a file of ONE
+// repository always travels with that repository's project id — the session's own project's
+// included. Undefined for a single-repository session: its paths are its worktree's.
+const ownRepo = computed(() => (selectedSession.value?.extraRepos?.length ? selectedSession.value.projectId : undefined));
 const changesRepos = computed<ChangesRepo[]>(() => {
   const info = changesInfo.value;
   if (!info) return [];
   const s = selectedSession.value;
   const own: ChangesRepo = {
-    repo: undefined,
+    repo: ownRepo.value,
     name: s ? projectName(s.projectId) : '',
     branch: info.branch,
     target: info.target,
@@ -2854,9 +2858,9 @@ const changesRepos = computed<ChangesRepo[]>(() => {
   return [own, ...(info.repos ?? []).map((r) => ({ ...r, repo: r.projectId }))];
 });
 const changesFileCount = computed(() => changesRepos.value.reduce((n, r) => n + r.files.length, 0));
-// The changed files of one repository of the listing: `repo` undefined = the session's own.
+// The changed files of one repository of the listing.
 function changedFilesOf(info: NonNullable<typeof changesInfo.value>, repo: string | undefined): ChangedFile[] {
-  return (repo ? info.repos?.find((r) => r.projectId === repo)?.files : info.files) ?? [];
+  return (repo && repo !== ownRepo.value ? info.repos?.find((r) => r.projectId === repo)?.files : info.files) ?? [];
 }
 const changesError = ref<string | null>(null);
 const changesLoading = ref(false);
@@ -2864,14 +2868,15 @@ const docsPhase = useLoadPhase(() => docsNotLoaded.value);
 // Orders overlapping loads: a reply that lands after a newer request is discarded.
 let changesRun = 0;
 
-// One file's diff, opened by clicking its row above: its path and its repository (`repo`
-// undefined = the session's own; a linked repository's project id otherwise). The request is
-// ordered the same way the listing is: a reply that lands after a newer click, a session switch
-// or a collapse is dropped. `reset` separates opening a file (spinner) from re-reading the one
-// already open, where blanking first would flash the pane on every refresh below.
+// One file's diff, opened by clicking its row above: its path and its repository (`repo`: the
+// project id, undefined in a single-repository session; a row that names none is the session's
+// own repository's). The request is ordered the same way the listing is: a reply that lands after
+// a newer click, a session switch or a collapse is dropped. `reset` separates opening a file
+// (spinner) from re-reading the one already open, where blanking first would flash the pane on
+// every refresh below.
 type OpenFile = { path: string; repo: string | undefined };
 const openFile = ref<OpenFile | null>(null);
-const isOpenFile = (path: string, repo?: string): boolean => openFile.value?.path === path && openFile.value.repo === repo;
+const isOpenFile = (path: string, repo: string | undefined = ownRepo.value): boolean => openFile.value?.path === path && openFile.value.repo === repo;
 const fileDiff = ref<FileDiff | null>(null);
 const fileDiffError = ref<string | null>(null);
 const fileDiffLoading = ref(false);
@@ -2959,7 +2964,7 @@ function loadSessionRaw(path: string): Promise<Blob> {
   return store.sessionRaw(id, path, openFile.value?.repo);
 }
 
-function toggleFile(path: string, repo?: string): void {
+function toggleFile(path: string, repo: string | undefined = ownRepo.value): void {
   const id = store.selectedSessionId;
   if (!id || isOpenFile(path, repo)) {
     closeFile(true);

@@ -276,8 +276,9 @@ export type PrFeedbackInput = {
   failed: PrLoopCheck[];
   comments: PrLoopComment[];
   /**
-   * A linked repository's PR of a cross-repo session (docs/specs/2026-12-02-cross-repo-cards.md,
-   * decision 11): its name and the worktree every command of the round runs in.
+   * A PR of a multi-repo session (docs/specs/2026-12-05-multi-repo-tasks.md): the repository's
+   * name and the worktree every command of the round runs in — the agent's working directory is
+   * the session folder, not a repository.
    */
   repo?: { name: string; path: string };
 };
@@ -298,7 +299,7 @@ export function prFeedbackPrompt(i: PrFeedbackInput): string {
   ];
   if (i.repo)
     out.push(
-      `This pull request belongs to the linked repository **${i.repo.name}**, not to your working directory. `,
+      `This pull request belongs to the repository **${i.repo.name}** of this task. `,
       `Its worktree is \`${i.repo.path}\`: \`cd\` there first and run every step below — the \`.env\`, the commits `,
       "and the push — in that worktree.\n\n",
     );

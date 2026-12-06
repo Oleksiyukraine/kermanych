@@ -1,8 +1,8 @@
 // packages/core/test/cross-repo.spec.ts
-// docs/specs/2026-12-02-cross-repo-cards.md: which repository a pull request URL belongs to, the
+// docs/specs/2026-12-05-multi-repo-tasks.md: which repository a pull request URL belongs to, the
 // merged-PR answer over several PRs, and what the agent is told about the repositories.
 import { describe, expect, it } from "vitest";
-import { crossRepoBlock, crossRepoPrBlock, crossRepoPrState, prRepoKey, remoteRepoKey, type RepoPull } from "../src";
+import { crossRepoPrBlock, crossRepoPrState, prRepoKey, remoteRepoKey, repoAddedNotice, reposBlock, type RepoPull } from "../src";
 
 describe("matching a PR URL to its repository", () => {
   it("names the same repository for every remote form and every forge's PR URL", () => {
@@ -52,21 +52,32 @@ describe("crossRepoPrState", () => {
 });
 
 describe("the prompts", () => {
+  const folder = "/w/.worktrees/feature/x";
   const repos = [
-    { name: "Platinum OS - FE", path: "/w/fe/.worktrees/feature/x", base: "dev", platform: "web" as const, main: true },
-    { name: "Platinum OS - BE", path: "/w/be/.worktrees/feature/x", base: "main", platform: "backend" as const, main: false },
+    { name: "Platinum OS - FE", path: `${folder}/plat-front-end`, folder: "plat-front-end", base: "dev", platform: "web" as const },
+    { name: "Platinum OS - BE", path: `${folder}/plat-back-end`, folder: "plat-back-end", base: "main", platform: "backend" as const },
   ];
 
-  it("the opening names the branch, each worktree, its role and its base", () => {
-    const text = crossRepoBlock("feature/x", repos);
+  it("the opening names the session folder, the branch, and each repository's folder, role and base as equals", () => {
+    const text = reposBlock("feature/x", folder, repos);
+    expect(text).toContain(`Your working directory \`${folder}\` is the session folder`);
     expect(text).toContain("same branch `feature/x`");
-    expect(text).toContain("**Platinum OS - FE** (your working directory, web front end): `/w/fe/.worktrees/feature/x` — pull requests target `dev`");
-    expect(text).toContain("**Platinum OS - BE** (linked repository, back end): `/w/be/.worktrees/feature/x` — pull requests target `main`");
+    expect(text).toContain("**Platinum OS - FE** (web front end): `plat-front-end/` — pull requests target `dev`");
+    expect(text).toContain("**Platinum OS - BE** (back end): `plat-back-end/` — pull requests target `main`");
+    expect(text).toContain("No repository is the main one");
+  });
+
+  it("a repository added later is announced with the whole set, and with the move of a single-repository session", () => {
+    const joined = repoAddedNotice("feature/x", folder, repos, "Platinum OS - BE", false);
+    expect(joined).toContain("added the repository **Platinum OS - BE**");
+    expect(joined).not.toContain("moved into it");
+    expect(joined).toContain("`plat-back-end/`");
+    expect(repoAddedNotice("feature/x", folder, repos, "Platinum OS - BE", true)).toContain("the worktree you worked in moved into it");
   });
 
   it("the PR step opens one PR per repository with changes and links them to each other", () => {
     const text = crossRepoPrBlock(repos);
-    expect(text).toContain("`/w/be/.worktrees/feature/x`, base `main`");
+    expect(text).toContain(`\`${folder}/plat-back-end\`, base \`main\``);
     expect(text).toContain("## Related pull requests");
     expect(text).toContain("never open an empty pull request");
   });

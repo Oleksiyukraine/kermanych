@@ -166,9 +166,10 @@ export type ApiErrorCode =
   | "inplace_tree_dirty" // the project checkout has uncommitted changes (params: { count, files } — files: the first few paths, comma-joined, `…` when cut)
   | "inplace_already_active" // another in-place agent already owns the project checkout (params: none)
   | "inplace_detached_head" // the project checkout is on no branch (params: none)
-  // supervisor.service.ts launchTask — a cross-repo card refused (docs/specs/2026-12-02-cross-repo-cards.md, decision 3):
-  | "linked_project_not_bound" // a linked project the card names is not bound on this machine (params: { project })
-  | "linked_project_not_linked" // the card names a project not linked to its own any more (params: { project })
+  // supervisor.service.ts launchTask — a multi-repo card refused (docs/specs/2026-12-05-multi-repo-tasks.md, decisions 2 and 5):
+  | "repo_not_bound" // a repository the card names is not bound on this machine (params: { project })
+  | "repo_other_workspace" // the card names a project of another workspace, or one the cloud no longer has (params: { project })
+  | "session_folder_taken" // the session folder for the branch already holds something (params: { path })
   // voice/voice.service.ts — a voice conversation that could not start, or a key check:
   | "voice_key_missing" // no OpenAI key stored and no OPENAI_API_KEY (params: none)
   | "voice_key_invalid" // OpenAI refused the key, 401 (params: none)
@@ -320,8 +321,9 @@ export const API_ERROR_CODES = [
   "inplace_tree_dirty",
   "inplace_already_active",
   "inplace_detached_head",
-  "linked_project_not_bound",
-  "linked_project_not_linked",
+  "repo_not_bound",
+  "repo_other_workspace",
+  "session_folder_taken",
   "voice_key_missing",
   "voice_key_invalid",
   "voice_no_access",

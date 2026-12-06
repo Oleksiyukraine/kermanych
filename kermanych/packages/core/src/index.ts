@@ -60,6 +60,9 @@ export {
   branchName,
   uniqueSlug,
   worktreeDir,
+  multiRepoFolder,
+  repoFolderNames,
+  sessionFolderOf,
   WORKTREE_FOLDERS,
   isGitBranchName,
   BRANCH_PREFIXES,
@@ -799,7 +802,8 @@ export {
 } from "./minion";
 export {
   repoRole,
-  crossRepoBlock,
+  reposBlock,
+  repoAddedNotice,
   crossRepoPrBlock,
   crossRepoCommitBlock,
   prRepoKey,

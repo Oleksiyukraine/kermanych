@@ -64,12 +64,13 @@ export type DocLinkEmbedCheck = {
   status?: number;
 };
 
-// One linked repository of a cross-repo session (docs/specs/2026-12-02-cross-repo-cards.md):
-// another project of the card's workspace that the session works in beside its own, on the same
-// branch, in a worktree of its own passed to omp as `--add-dir`. `worktreePath` is "" once the
-// session was finished (like `Session.worktreePath`); `baseBranch` is the base of THIS repository
-// (its project's default, else its checkout's branch); `prUrl` is this repository's pull request
-// once one surfaced in the session's output.
+// One more repository of a multi-repo session (docs/specs/2026-12-05-multi-repo-tasks.md): another
+// project of the card's workspace the session works in, on the same branch. The session's
+// `projectId` / `worktreePath` and these rows together are its repositories, all equal; every
+// worktree sits in the session folder (`sessionFolderOf`). `worktreePath` is "" once the session
+// was finished (like `Session.worktreePath`); `baseBranch` is the base of THIS repository (its
+// project's default, else its checkout's branch); `prUrl` is this repository's pull request once
+// one surfaced in the session's output.
 export type SessionRepo = { projectId: string; worktreePath: string; baseBranch?: string; prUrl?: string };
 
 // What «Зміни» shows for one linked repository of a cross-repo session: the same figures
@@ -204,8 +205,9 @@ export type Session = {
   // decision 5). Absent on sessions that opened their PR before it was stored and whose harness
   // file the history import could not date it from.
   prOpenedAt?: string;
-  // The linked repositories of a cross-repo card (docs/specs/2026-12-02-cross-repo-cards.md),
-  // stamped at launch. Absent for every single-repository session.
+  // The other repositories of a multi-repo card (docs/specs/2026-12-05-multi-repo-tasks.md),
+  // stamped at launch or when one is added to the running session. Absent for every
+  // single-repository session.
   extraRepos?: SessionRepo[];
   // Live-only: the running (or the last settled) turn was started by «Петля після ПР»
   // (docs/specs/2026-11-23-pr-feedback-loop.md, decision 10), so its settle at `in_review` is not
