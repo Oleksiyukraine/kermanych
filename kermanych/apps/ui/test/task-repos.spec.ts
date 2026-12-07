@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Project, Session } from '@kermanych/core';
-import { previewProjectOf, repoNames, repoOptions, sessionRepoIds, taskRepoIds, type RepoChoice } from '../src/lib/task-repos';
+import { listedUnder, previewProjectOf, repoNames, repoOptions, sessionRepoIds, sharedWith, taskRepoIds, type RepoChoice } from '../src/lib/task-repos';
 
 // docs/specs/2026-12-05-multi-repo-tasks.md, decisions 1, 3 and 4.
 
@@ -24,6 +24,16 @@ describe('the repositories of a card and of a session', () => {
 
   it('names them as equals', () => {
     expect(repoNames(['fe', 'be'], nameOf)).toBe('shop-web · shop-api');
+  });
+
+  // Decision 4 as amended on 2026-12-07: a task of several repositories is the workspace's.
+  it('lists a task under a project only when it is its one repository, and counts it as shared otherwise', () => {
+    expect(listedUnder(['fe'], 'fe')).toBe(true);
+    expect(listedUnder(['fe', 'be'], 'fe')).toBe(false);
+    expect(listedUnder(['be'], 'fe')).toBe(false);
+    expect(sharedWith(['fe', 'be'], 'be')).toBe(true);
+    expect(sharedWith(['fe'], 'fe')).toBe(false);
+    expect(sharedWith(['fe', 'be'], 'other')).toBe(false);
   });
 
   // Decision 7: the «Браузер» tab, the device and the tester follow the previewed repository.

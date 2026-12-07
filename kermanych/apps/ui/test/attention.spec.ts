@@ -66,14 +66,19 @@ describe('attentionByProject', () => {
     expect(attentionByProject([done], noneUnseen).has('p1')).toBe(false);
   });
 
-  // docs/specs/2026-12-05-multi-repo-tasks.md, decision 4: a project's own row marks a multi-repo
-  // session under each of its repositories, while the figures that get summed count it once.
-  it('counts a multi-repo session under every repository only when asked to', () => {
+  // docs/specs/2026-12-05-multi-repo-tasks.md, decision 4 as amended on 2026-12-07: a multi-repo
+  // session is listed under its workspace only, so a project's own row leaves it — and what hangs
+  // off it — out, while the figures that get summed into the workspace count it once.
+  it('leaves a multi-repo session and its fork out of the project rows, counting it once in the sums', () => {
     const both = session({ id: 'a', status: 'waiting_input', extraRepos: [{ projectId: 'p2', worktreePath: '/w/p2' }] });
-    expect(attentionByProject([both], allUnseen).has('p2')).toBe(false);
-    const shown = attentionByProject([both], allUnseen, true);
-    expect(shown.get('p1')?.input).toBe(1);
-    expect(shown.get('p2')?.input).toBe(1);
+    const fork = session({ id: 'b', status: 'error', parentSessionId: 'a' });
+    const own = session({ id: 'c', status: 'done' });
+    const summed = attentionByProject([both, fork, own], allUnseen);
+    expect(summed.get('p1')).toEqual({ input: 1, error: 1, running: 0, result: 1 });
+    expect(summed.has('p2')).toBe(false);
+    const rows = attentionByProject([both, fork, own], allUnseen, true);
+    expect(rows.get('p1')).toEqual({ input: 0, error: 0, running: 0, result: 1 });
+    expect(rows.has('p2')).toBe(false);
   });
 
   it('leaves stopped, chats, archived, merged and backlog rows unmarked', () => {

@@ -105,6 +105,17 @@
     </header>
 
     <p v-if="loadHint" class="board__hint mono">{{ loadHint }}</p>
+    <!-- «Проєкти» naming a project leaves out the cards of several repositories it is one of:
+         they are listed under the workspace only (docs/specs/2026-12-05-multi-repo-tasks.md,
+         decision 4 as amended on 2026-12-07). This line says so and widens to the workspace. -->
+    <p v-if="sharedCards" class="board__hint">
+      <button
+        type="button"
+        class="board__more mono"
+        v-tip="t('agents.board.sharedTip')"
+        @click="showWorkspace"
+      >{{ t('agents.board.sharedHint', { n: sharedCards }) }}</button>
+    </p>
     <!-- Five empty columns under a «Дошка команди» heading read as breakage, so a scope
          that is legitimately empty names itself. -->
     <p v-if="localOnlyHint" class="board__hint mono">{{ localOnlyHint }}</p>
@@ -510,7 +521,7 @@ import {
 import { cardDecisionReason, cardNotNeededReason } from '../lib/minion';
 import { defaultLaunchMode, nativeRuntimeFor } from '../lib/native-session';
 import { newTaskDraftKey, taskDraftKey, useDraft } from '../lib/drafts';
-import { repoNames, repoOptions, taskRepoIds } from '../lib/task-repos';
+import { repoNames, repoOptions, sharedWith, taskRepoIds } from '../lib/task-repos';
 import { taskSourceLabel } from '../lib/doc-task';
 import JiraBoardView from 'components/jira/JiraBoardView.vue';
 import LinearBoardView from 'components/linear/LinearBoardView.vue';
@@ -816,6 +827,19 @@ const visibleTasks = computed(() =>
     assigneeFilter: assigneeFilter.value,
   }),
 );
+
+// The cards «Проєкти» leaves out because they span several repositories, this one among them —
+// the scope and the assignee filter still apply — and the way to them: the whole workspace.
+const sharedCards = computed(() => {
+  const project = projectFilter.value;
+  if (!project) return 0;
+  return filterTasks(boardTasks(board.tasks), { scopedProjectIds: scoped.value, assigneeFilter: assigneeFilter.value })
+    .filter((t) => sharedWith(taskRepoIds(t), project)).length;
+});
+function showWorkspace(): void {
+  projectFilter.value = '';
+  if (local.selectedProjectId) local.selectWorkspace(local.selectedWorkspaceId);
+}
 
 const byColumn = computed<Record<string, Task[]>>(() => {
   const out: Record<string, Task[]> = {};
@@ -1526,7 +1550,12 @@ const revealCard = useAsyncAction(async (id: string) => {
     local.notify(t('board.notify.cardGone'), 'error');
     return;
   }
-  if (!scoped.value.includes(card.projectId) || (projectFilter.value && !taskRepoIds(card).includes(projectFilter.value))) {
+  // A card of several repositories is listed under its workspace only, with no project filter.
+  const workspaceId = local.projectWorkspace[card.projectId];
+  if (taskRepoIds(card).length > 1 && workspaceId) {
+    if (local.selectedProjectId || local.selectedWorkspaceId !== workspaceId) local.selectWorkspace(workspaceId);
+    projectFilter.value = '';
+  } else if (!scoped.value.includes(card.projectId) || (projectFilter.value && projectFilter.value !== card.projectId)) {
     local.selectProject(card.projectId);
   }
   await board.settled();

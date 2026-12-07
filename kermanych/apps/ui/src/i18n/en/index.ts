@@ -283,6 +283,8 @@ export const en: MessageSchema = {
       unknownProject: 'Unknown project',
       removeTask: 'Delete task “{title}”',
       removeStranded: 'Delete local task “{name}”',
+      sharedHint: 'Tasks shared with other repositories: {n} — in the workspace →',
+      sharedTip: 'A task across several repositories is one session for all of them, so it shows in the workspace only',
     },
     bucket: {
       agents: 'Agents',

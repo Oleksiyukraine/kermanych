@@ -151,7 +151,7 @@
           :ungrouped-label="localOnlyLabel"
           :project-id="store.selectedProjectId"
           :workspace-id="store.selectedWorkspaceId"
-          :attention-of="attentionOf"
+          :attention-of="rowAttention"
           :workspace-attention="workspaceAttention"
           :minion="minionProjects"
           :outside="outsideAttention"
@@ -716,12 +716,12 @@ const voiceClock = computed(() => {
 function openVoiceSession(): void {
   const s = store.sessions.find((x) => x.id === voice.sessionId);
   if (!s) return;
-  store.selectProject(s.projectId);
   if (s.kind === 'chat') {
+    store.selectProject(s.projectId);
     research.open(s.id);
     return;
   }
-  store.selectSession(s.id);
+  store.revealSession(s);
   void router.push({ name: 'agents' });
 }
 const auth = useAuth();
@@ -1142,10 +1142,10 @@ function attentionOf(projectId: string): Attention {
   return attentionById.value.get(projectId) ?? NO_ATTENTION;
 }
 
-// The marks beside a project's OWN row count a multi-repo session under each of its repositories
-// (docs/specs/2026-12-05-multi-repo-tasks.md, decision 4): the task is listed in every one of
-// them. `attentionById` counts it once, under its own project, which is what a workspace's sum
-// and the Dock's number need.
+// The marks beside a project's OWN row — in the sidebar and in the header switcher — leave a
+// multi-repo session out (docs/specs/2026-12-05-multi-repo-tasks.md, decision 4 as amended on
+// 2026-12-07): it is listed under its workspace only, so the workspace's sum of `attentionById`
+// is its one mark, as it is the Dock's.
 const attentionShown = computed(() => attentionByProject(store.sessions, seen.isUnseen, true));
 function rowAttention(projectId: string): Attention {
   return attentionShown.value.get(projectId) ?? NO_ATTENTION;

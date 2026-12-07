@@ -2471,9 +2471,14 @@ even when the two live in separate repositories (separate projects of one worksp
   worktrees, forks each repository from its own default branch, and only in «Керманич» (native
   harnesses are refused). The launch refuses a project of another workspace or one not bound
   here before it touches git.
-- **Where it shows.** The card and its session are listed under each of their repositories: the
-  board's project filter, «Задачі», the «Агенти» list and the marks beside a project in the
-  sidebar. The card names its repositories («FE · BE»).
+- **Where it shows.** The card and its session are listed under their workspace only, as one
+  row, and never under one of their repositories: picking a project in the sidebar leaves them
+  out of «Агенти» and «Задачі», and «Проєкти» on the board leaves the card out. Its marks count
+  in the workspace's row (and the Dock), not beside a project. Where a project's view leaves
+  some out, a line above the list says how many («Спільні задачі з іншими репозиторіями: N —
+  у воркспейсі →») and opens the workspace. A notification, the voice pill, a launch or a
+  «на дошці» link that opens such a session or card moves the scope to the workspace. The card
+  names its repositories («FE · BE»).
 - **The session folder.** The launch makes a worktree on the same branch in every repository
   and puts them side by side in one folder, the session folder, each under its repository's own
   folder name. Repositories that sit in one parent folder get `<parent>/.worktrees/<branch>/`

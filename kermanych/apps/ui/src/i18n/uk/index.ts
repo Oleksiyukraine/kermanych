@@ -291,6 +291,10 @@ export const uk = {
       unknownProject: 'Невідомий проєкт',
       removeTask: 'Видалити задачу «{title}»',
       removeStranded: 'Видалити локальну задачу «{name}»',
+      // A project's scope leaves out the tasks of several repositories it is one of: they are
+      // listed under the workspace only. The row above the list (and on Дошка under «Проєкти»).
+      sharedHint: 'Спільні задачі з іншими репозиторіями: {n} — у воркспейсі →',
+      sharedTip: 'Задача на кілька репозиторіїв — одна сесія для всіх, тому її видно лише у воркспейсі',
     },
     bucket: {
       agents: 'Агенти',
