@@ -148,6 +148,7 @@ import {
   testerItemsBlock,
   testerAccountsBlock,
   testerLoginPathLine,
+  sessionAccountsAppend,
   testerNotesBlock,
   type QaChecklist,
   type QaRunScope,
@@ -2111,11 +2112,24 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     const research = kind === "chat" && project ? researchProjects(project, projects) : undefined;
     const oneQuestion =
       kind !== "discussion" && !this.registry.getQuestionnaireSettings().enabled && !this.unattended(id) ? ONE_QUESTION_APPEND : undefined;
-    // The machine resource paragraph (test workers, no watch mode) while limits apply; a
-    // multi-repo session's repositories, roles and documentation policies, then the repositories
-    // it may only read, last.
-    const append = [language, docs, oneQuestion, this.resources?.promptParagraph(), launchAppendFor(kind, research), synergy, crossRepo, readRepos].filter(Boolean).join("\n\n");
+    // The machine resource paragraph (test workers, no watch mode) while limits apply; the
+    // project's test accounts for a session that reaches the live preview; a multi-repo session's
+    // repositories, roles and documentation policies, then the repositories it may only read, last.
+    const append = [language, docs, oneQuestion, this.resources?.promptParagraph(), launchAppendFor(kind, research), this.accountsAppend(id, kind), synergy, crossRepo, readRepos].filter(Boolean).join("\n\n");
     return append ? { appendSystemPrompt: append } : {};
+  }
+
+  // The project's test accounts (docs/specs/2026-12-07-test-accounts-for-session-agent.md) for an
+  // operator's session handed the `kermanych` server: an agent or research chat with the session
+  // browser, or an agent with a Mobile project's device — the surfaces whose credential tool it
+  // gets. A tester run carries the accounts in its own prompt. Read per spawn, like the rest.
+  private accountsAppend(id: string, kind: Session["kind"]): string | undefined {
+    if (kind !== "agent" && kind !== "chat") return undefined;
+    const session = this.registry.listSessions().find((s) => s.id === id);
+    if (!session || !this.browser?.bindingFor(id)) return undefined;
+    const project = previewProject(this.registry, session);
+    const surface = platformHasBrowser(project?.platform) ? (browserHost() ? "browser" : undefined) : kind === "agent" && platformHasDevice(project?.platform) ? "device" : undefined;
+    return surface && sessionAccountsAppend(this.registry.getTesterSettings(project?.id ?? session.projectId), surface);
   }
 
   // The «Синергія» instruction for the system append: the «ШІ-команда» override when the team

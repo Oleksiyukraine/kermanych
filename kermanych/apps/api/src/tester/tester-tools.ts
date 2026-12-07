@@ -210,7 +210,7 @@ export function credentialValue(registry: RegistryService, projectId: string, ar
     throw new Error(
       accounts.length
         ? `No test account named «${name}». Configured: ${accounts.map((a) => `«${a.name}»`).join(", ")}.`
-        : "No test accounts are configured for this project. Report the item `blocked` with that reason.",
+        : "No test accounts are configured for this project: the operator adds them in «Тестування» → «⚙ Налаштування тестування». A tester run reports the item `blocked` with that reason.",
     );
   return { account, field, value: field === "login" ? account.login : account.password };
 }

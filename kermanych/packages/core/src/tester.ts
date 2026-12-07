@@ -188,6 +188,44 @@ export function testerNotesBlock(notes: string): string {
   return notes.trim() || "None.";
 }
 
+/**
+ * The system-prompt section of an operator's session — an agent, a «Посіпака» run, a research
+ * chat — that can reach the live preview through `surface`
+ * (docs/specs/2026-12-07-test-accounts-for-session-agent.md): the project's test accounts by
+ * name, login and note, never a password, and the credential tool that types one. The browser
+ * keeps one sign-in per project, shared with the operator, so the session must never sign out of
+ * a sign-in it did not make. With no accounts it says where the operator adds them.
+ */
+export function sessionAccountsAppend(settings: Pick<TesterSettings, "loginPath" | "accounts">, surface: "browser" | "device"): string {
+  const device = surface === "device";
+  const head = "## Test accounts (this project)\n\n";
+  const where = "«Тестування» → «⚙ Налаштування тестування»";
+  if (settings.accounts.length === 0)
+    return [
+      head,
+      `No test accounts are configured for this project, so you cannot sign in to the live preview yourself. When a check `,
+      `needs a signed-in user, say so in your reply: the operator can ${device ? "sign in on the device" : "sign in with «Увійти як» in the session browser"}, `,
+      `or add test accounts in ${where} — a session started after that signs in by itself.`,
+    ].join("");
+  const tool = device ? DEVICE_CREDENTIAL_TOOL : CREDENTIAL_TOOL;
+  const page = device ? "screen" : "page";
+  return [
+    head,
+    `When the live preview asks for a sign-in, sign in yourself with one of these accounts (from ${where} on this machine): `,
+    "do not stop to ask the operator to sign in, and do not skip a check in the preview because of a sign-in. You see ",
+    `names, logins and notes, never a password: type the login and the password with \`${tool}\`${device ? " (tap the field first)" : ""} — name `,
+    `the account and the field, and Kermanych types the value — and never read a password back from the ${page}.\n\n`,
+    `${testerAccountsBlock(settings.accounts)}\n\n`,
+    `Sign-in ${page}: ${testerLoginPathLine(settings.loginPath, device ? "mobile" : "web")}\n\n`,
+    device
+      ? "A sign-in the app on the device already holds may be the operator's. "
+      : "The session browser keeps one sign-in per project, shared with the operator and the project's other sessions. ",
+    "A preview that is already signed in stays so: work as that user, and never sign out of a sign-in you did not make ",
+    "in this session, nor change any account's password, e-mail or roles. When the signed-in user cannot do what the check ",
+    "needs, say so instead of signing out.",
+  ].join("");
+}
+
 /** Where a run's screenshots go: `docs/qa/<YYYY-MM-DD>-<branch tail>`. */
 export function qaScreenshotDir(date: Date, branch: string): string {
   const day = date.toISOString().slice(0, 10);

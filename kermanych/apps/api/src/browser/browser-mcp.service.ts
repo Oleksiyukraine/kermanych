@@ -923,16 +923,20 @@ export class BrowserMcpService {
         const tester = isTesterSession(session);
         const testRun = tester && !!session.testRun;
         const device = platformHasDevice(platform);
+        // The credential tools follow the surface: a tester run always has them, and an agent or
+        // research session once its project has test accounts on this machine
+        // (docs/specs/2026-12-07-test-accounts-for-session-agent.md); its system prompt lists them.
+        const credentials = tester || (!!session && this.registry.getTesterSettings(previewProject(this.registry, session)?.id ?? session.projectId).accounts.length > 0);
         const level = this.registry.skillImprovementLevel();
         const improve = level !== "off" && this.improvesSkills(session) ? level : undefined;
         if (improve) this.improveWithheld.delete(sessionId);
         else this.improveWithheld.add(sessionId);
         const tools = [
           ...(browserHost() && platformHasBrowser(platform) ? TOOLS : []),
-          ...(browserHost() && platformHasBrowser(platform) && tester ? [CREDENTIAL_TOOL_DEF] : []),
+          ...(browserHost() && platformHasBrowser(platform) && credentials ? [CREDENTIAL_TOOL_DEF] : []),
           ...((agent || tester) && platformHasPreview(platform) ? previewTools(device, tester) : []),
           ...((agent || tester) && device ? DEVICE_TOOLS : []),
-          ...(tester && device ? [DEVICE_CREDENTIAL_TOOL_DEF] : []),
+          ...((agent || tester) && device && credentials ? [DEVICE_CREDENTIAL_TOOL_DEF] : []),
           // A «Синергія» prototype gets the browser and the preview only (decision 7): findings
           // belong to the agent that implements it.
           ...(session?.synergy || testRun ? [] : findings),
@@ -1069,7 +1073,8 @@ export class BrowserMcpService {
         return text(acted(await host.type(target, str(args, "ref"), typed, { clear: bool(args, "clear", true), submit: bool(args, "submit", false) })));
       }
       case CREDENTIAL_TOOL: {
-        if (!isTesterSession(session)) throw new Error(`${CREDENTIAL_TOOL} is only for «Тестувальник» runs.`);
+        // Any session the browser tools serve may type a test account's credential; the value
+        // never reaches the transcript or the answer.
         const ref = str(args, "ref");
         const { account, field, value } = credentialValue(this.registry, previewProject(this.registry, session)?.id ?? session.projectId, args);
         let r: BrowserActionResult;
@@ -1336,7 +1341,7 @@ export class BrowserMcpService {
         return text(`typed ${[...typed].length} characters${submit ? " and pressed Enter" : ""}`);
       }
       case DEVICE_CREDENTIAL_TOOL: {
-        if (!tester) throw new Error(`${DEVICE_CREDENTIAL_TOOL} is only for «Тестувальник» runs.`);
+        // Device tools serve only agents and tester runs (checked above).
         const { account, field, value } = credentialValue(this.registry, previewProject(this.registry, session)?.id ?? session.projectId, args);
         const submit = bool(args, "submit", false);
         try {

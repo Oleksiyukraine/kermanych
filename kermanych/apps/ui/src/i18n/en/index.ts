@@ -1058,7 +1058,7 @@ export const en: MessageSchema = {
     settings: {
       rail: '⚙ Testing settings',
       title: 'Testing settings',
-      lead: 'This project’s test accounts, sign-in page, notes and model — for «Tester», «Scenario tester», «Exploratory tester» and «Sign in as». On this machine only: never sent to the cloud. The agent never sees passwords — Kermanych types them into the field itself.',
+      lead: 'This project’s test accounts, sign-in page, notes and model — for «Tester», «Scenario tester», «Exploratory tester» and «Sign in as». The project’s agent and research sessions see the accounts and the sign-in page too, and sign in to the preview with them. On this machine only: never sent to the cloud. The agent never sees passwords — Kermanych types them into the field itself.',
       accounts: 'Accounts',
       noAccounts: 'None — the tester will check without signing in.',
       add: '+ Add account',
