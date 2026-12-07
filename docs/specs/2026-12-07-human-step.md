@@ -61,13 +61,18 @@ itself.
    *Rejected (filed as findings instead):* `!команда` and `@terminal` in the composer (point 4,
    finding `f73c619b`); post-merge steps on the board card (point 5, a cloud migration, finding
    `ad7a825e`).
-2. **Each step runs in its own pty: `$SHELL -l -c '<command>'`**, through the same login shell and
+2. **Each step runs in its own pty: `$SHELL -l -i -c '<command>'`**, through the same login shell and
    environment as the project terminal (`TERM_PROGRAM=kermanych`, no `ELECTRON_*` / `npm_*`), plus
    `PAGER=cat`, `GIT_PAGER=cat`, `AWS_PAGER=` so `aws …` / `git …` never stop on `:`. The process
    exit is the step's end and its exit code is exact. A real pty, so password prompts, `sudo`,
    SSO device flows, `psql` and `aws ssm start-session` work; an interactive session ends when the
    operator leaves it. Nothing is added to the operator's shell profile; zsh, bash and fish work
-   alike.
+   alike. *Changed during implementation:* `-i` was added to the spec's `-l -c`. The project
+   terminal is an interactive shell, so it reads `.zshrc`; measured on this machine,
+   `zsh -l -c 'whence -p node'` found Homebrew's node and `zsh -l -i -c` nvm's — the one the
+   operator's own terminal runs. A command killed by a signal is reported as `128 + signal`, the
+   way a shell reports it: node-pty gives zsh's exec'd command as exit 0 with signal 2 and sh's as
+   exit 130, and both reach the agent as 130.
    *Rejected:* pasting into a live shell with OSC 133 shell integration — Kermanych would inject
    prompt markers into zsh/bash (`ZDOTDIR` / `--init-file`, as VS Code does), which collides with
    p10k / starship / oh-my-zsh, needs a separate fish path, and still needs «Готово / Не вийшло»
@@ -151,46 +156,65 @@ itself.
 - **No «Скасувати» / «Готово» / «Не вийшло» buttons:** the exit code is always known (decision 2),
   and the way to decline is a message (decision 7) or ■.
 
-## Design of the change (to build)
+## Design of the change (as built)
 
-- **core:** `HumanStep` type and `readHumanStep(args)` (validation, limits) in a new
-  `human-step.ts`; `handToOperatorTool(language)` beside `askDecisionsTool`; `humanStepResultText`
-  / `humanStepMessageResultText`; `RpcExtensionUIRequest` `method: "human_step"` with `step`;
-  `RpcExtensionUIResponse` `{id, run: {command}}`; `TerminalInfo.stepOf?`; `status.ts`
-  `INTERACTIVE_UI_METHODS.human_step`; `voice-bridge.ts` line; i18n codes `human_step_closed`,
-  `human_step_cwd`.
-- **api:** `terminal.service.ts` `openStep({sessionId, projectId, cwd, command, cols, rows})`
-  (login shell `-c`, pager env) and a way to read the final screen tail on exit;
-  `supervisor.service.ts`: `spawnOpts` adds the tool (decision 8), `onHostToolFrame` dispatches by
-  name, `Live.humanStep`, cwd roots check, `answerUi` `run`, the exit → result, `deliverNow`
-  before-run replace / during-run queue, stop / cancel cleanup.
-- **ui:** `KHumanStepCard.vue` in `KPanel.vue` where `KDecisionForm` renders (editable command,
-  directory label, purpose, expected, the «output goes to the agent» note, «Запустити в
-  терміналі», then the embedded `KTerminalView` with expand); `stores/terminal.ts` ignores
-  `stepOf` terminals in panel lists; `KitGalleryPage.vue`; `i18n/{uk,en}`.
-- **remote:** `SessionScreen.vue` renders no form for `human_step`.
-- **docs:** README — a «Крок для людини» paragraph next to «Анкета рішень», and a line in
-  «Integrated terminal» that session steps run in their own pty inside the Лог.
+- **core:** new `human-step.ts` — `HAND_TO_OPERATOR_TOOL`, `HUMAN_STEP_METHOD`, `readHumanStep(args)`
+  (non-empty command and purpose, absolute `cwd` without `..`), `humanStepPlace(cwd, roots)` (the
+  deepest root wins: a worktree sits inside its checkout), `humanStepTail(lines)` (ANSI stripped,
+  last 200 lines, 16 KB from the end), `humanStepExitCode`, `humanStepResultText`,
+  `humanStepMessageResultText`, `isHumanStep`; `handToOperatorTool(language)` beside
+  `askDecisionsTool` in `decision-tool.ts` (its description also tells the agent the shell is
+  usually zsh, after the live run below wrote bash's `read -p`); `types.ts` `HumanStep`,
+  `HumanStepPlace`, `RpcExtensionUIRequest.step`, `RpcExtensionUIResponse` `{id, run: {command,
+  cols?, rows?}}`, `TerminalInfo.stepOf`; `status.ts` `INTERACTIVE_UI_METHODS.human_step`;
+  `voice-bridge.ts` `describeUiRequest` line; i18n codes `human_step_closed`, `human_step_empty`,
+  `human_step_failed`.
+- **api:** `terminal.service.ts` `openStep({sessionId, projectId, stepOf, cwd, command, cols, rows,
+  onEnd})` and the screen's lines handed to `onEnd` once the headless screen has parsed the last
+  output; `supervisor.service.ts`: `spawnOpts` (decision 8), `onHostToolFrame` dispatches by name,
+  `onHumanStepCall` (roots check with symlinks resolved), `humanStepRoots`, `showHumanStep`,
+  `runHumanStep` (from `answerUi`), `endHumanStep`, `dropHumanStep` (tool end, terminal
+  `agent_end`, `host_tool_cancel`, the child's exit), `deliverNow` before-run replace; the supervisor
+  takes `TerminalService` as an optional dependency. Nothing changed for a message during the run:
+  it goes as the usual steer, which omp holds until the tool's result.
+- **ui:** `KHumanStepCard.vue` in `KPanel.vue` after `KDecisionForm`; `AgentsPage.vue`'s answer
+  pending mark ends for a `run` once the step carries its `terminalId`; `KitGalleryPage.vue` (the
+  card before its run); `i18n/{uk,en}` `kit.humanStep`, `kit.gallery.humanStep`, the three codes.
+  The step's pty carries `sessionId`, so `panelTerminals` already keeps it out of the project panel.
+- **remote:** `SessionScreen.vue` renders no form for `human_step`; `readAnswer` already refuses a
+  `run` from the phone.
+- **docs:** README — the «Крок для людини» paragraph after «Анкета рішень», and a line in
+  «Integrated terminal».
 
-## Verification (planned)
+## Verification
 
-- core spec: `readHumanStep` refusals (empty command, relative or foreign `cwd`), result text
-  (edited command, exit code, signal, tail cut to 200 lines / 16 KB, ANSI stripped).
-- api spec with a fake child (pattern of `test/questionnaire.spec.ts`): the tool is registered for
-  an operator session and not for an unattended one or a discussion branch, and stays registered
-  with the questionnaire switched off; a call outside the roots gets `isError`; a call then its
-  tool start leaves the session `waiting_input`; `run` opens a real pty (`echo`, `exit 3`) and the
-  host call gets exit code 3 and the output; an edited command is reported as edited; a message
-  before the run replaces the step; a message during the run arrives after the result; stop kills
-  the pty. `test/terminal.spec.ts`: `openStep` runs in the cwd with `AWS_PAGER` empty and is not
-  in a project's panel list.
-- Live omp with `hostTools: [handToOperatorTool()]` through the real `RpcSession`: the agent hands
-  `read -s -p 'pw: ' p; echo ok-$#p` over, the step is run with typed input, and the agent quotes
-  the exit code and output from the result.
-- Live preview: the card on the «Kit» page and in a seeded session — before the run, during
-  (typing into the embedded terminal, Ctrl+C → 130), after; screenshots into
-  `docs/design/2026-12-07-human-step/screens/`.
-- `tsc --noEmit` (api), `vue-tsc --noEmit` (ui, remote).
+- core `test/human-step.spec.ts` (14): the refusals, the deepest root and a sibling with a shared
+  prefix, the tail's ANSI / line / byte cuts, the result text (edited command, Ctrl+C as 130, no
+  output, the message). Whole core suite: 618 passed.
+- api `test/human-step.spec.ts` (7, fake omp child, real pty with `SHELL=/bin/sh`): the tool is
+  registered beside `ask_decisions`, alone with the questionnaire off, and not for a «Посіпака»;
+  a `cwd` outside the roots is refused naming the checkout; the step waits on the operator; an
+  edited command runs in the checkout (`pwd -P`), `AWS_PAGER` empty and `PAGER=cat`, exit 3 and its
+  output reach the agent, a second run is `human_step_closed`; a message before the run replaces
+  the step; a message during the run is steered and the result still arrives; Ctrl+C gives 130;
+  the child's exit hangs the pty up and answers nobody. With `questionnaire.spec.ts` (updated tool
+  lists), `terminal.spec.ts`, `rpc-session.host-tools.spec.ts`, `remote-server.spec.ts`: 40 passed.
+- ui: `i18n-completeness`, `terminal-store`, `decision-form`, `voice-store` specs: 37 passed.
+- `tsc --noEmit` (api), `vue-tsc --noEmit` (ui, remote): clean.
+- Live omp 19.4.7 (`anthropic/claude-haiku-4-5`) through the real `RpcSession` with
+  `hostTools: [handToOperatorTool()]` and a real `openStep`: the agent called `hand_to_operator`
+  with valid fields; the first run showed it writing bash's `read -p`, which zsh refused (the
+  description now names zsh); the second time it wrote `printf 'Password: '; read -s p`, the
+  password typed into the pty was not echoed, and the agent reported «Exit code: 4, `ok-9`» from
+  the result.
+- Live preview: the card before the run on «Kit»
+  (`docs/design/2026-12-07-human-step/screens/step-edited@640.png`: an edited command, «змінено»,
+  ⌘Enter emitted `run` with the edited text) and in a seeded session (`step-waiting@1280.png`); the
+  running state with a live pty of the preview's api in the card, «Розгорнути» 280 → 480 px and
+  back (`step-running@640.png`; the seed has no agent, so the request was set in the page's store
+  and the pty was a project shell).
+- Not verified: a whole step through a real session in the preview (no omp agent in the seeded
+  preview), and Linux.
 
 ## Measurement
 

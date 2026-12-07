@@ -3920,6 +3920,22 @@ export const en: MessageSchema = {
         comment: '+ comment',
       },
     },
+    humanStep: {
+      head: 'STEP FOR A HUMAN',
+      waiting: 'the agent waits for you to run it',
+      running: 'the command is running',
+      worktree: 'session worktree',
+      checkout: 'main checkout',
+      command: 'Command',
+      edited: 'edited — the agent gets your version',
+      restore: 'restore',
+      expected: 'What success looks like',
+      note: 'The command runs in a terminal right here; once it ends, the agent gets its exit code and output by itself.',
+      runningHint: 'Type a password or sign in in the terminal. The output goes to the agent once the command ends · Ctrl+C stops it',
+      run: 'Run in terminal',
+      expand: 'Expand',
+      collapse: 'Collapse',
+    },
     panel: {
       sending: 'sending…',
       outgoingImages: 'images: {count}',
@@ -4391,6 +4407,10 @@ export const en: MessageSchema = {
         title: 'Where should the session logic go?',
         optMerge: 'Merge into session.ts',
         optKeep: 'Leave as is, add a test',
+      },
+      humanStep: {
+        purpose: "Apply the new migration to the shared Supabase project. The agent has no access to the cloud database, and you type its password yourself.",
+        expected: '`Finished supabase db push.` with no errors',
       },
       questionnaire: {
         storageHeader: 'Where drafts live',
@@ -4898,6 +4918,9 @@ export const en: MessageSchema = {
     // Decision questionnaire (2026-12-02-decision-questionnaire spec).
     questionnaire_closed: 'This questionnaire is already closed: the agent no longer waits for it.',
     questionnaire_invalid: 'The questionnaire is not complete: pick an option or write your own answer in every question.',
+    human_step_closed: 'This step is already closed: the agent no longer waits for it, or its command already runs.',
+    human_step_empty: 'The command is empty: write what to run.',
+    human_step_failed: 'Could not start the command in a terminal: {reason}',
     // An in-place agent works in the project checkout itself — the refusals name what blocks
     // it and the two ways out: clean the checkout, or keep the worktree isolation on.
     inplace_tree_dirty:

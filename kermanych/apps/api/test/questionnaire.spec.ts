@@ -116,7 +116,7 @@ async function chat(questionnaire = true) {
 describe("«Анкета рішень» in a managed session", () => {
   it("registers ask_decisions for a session with an operator, and not for an unattended run", async () => {
     const { sup, id, registry, child } = await chat();
-    expect(child.opts.hostTools?.map((t) => t.name)).toEqual(["ask_decisions"]);
+    expect(child.opts.hostTools?.map((t) => t.name)).toEqual(["ask_decisions", "hand_to_operator"]);
 
     registry.updateSession(id, { minion: true });
     const opts = await (sup as unknown as { spawnOpts(id: string, cwd: string, skills: undefined): Promise<{ hostTools?: unknown }> }).spawnOpts(id, "/tmp/proj", undefined);
@@ -124,10 +124,11 @@ describe("«Анкета рішень» in a managed session", () => {
   });
 
   // docs/specs/2026-12-02-decision-questionnaire-switch.md: the machine's switch off is the
-  // previous behaviour — no form, and the agent told to ask one question per message.
-  it("with the switch off, registers no tool and asks one question per message", async () => {
+  // previous behaviour — no form, and the agent told to ask one question per message. «Крок для
+  // людини» stays (docs/specs/2026-12-07-human-step.md, decision 8).
+  it("with the switch off, registers no ask_decisions and asks one question per message", async () => {
     const { sup, id, registry, child } = await chat(false);
-    expect(child.opts.hostTools).toBeUndefined();
+    expect(child.opts.hostTools?.map((t) => t.name)).toEqual(["hand_to_operator"]);
     expect(child.opts.appendSystemPrompt).toContain(ONE_QUESTION_APPEND);
 
     // An unattended run asks nobody: it gets neither.

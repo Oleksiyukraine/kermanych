@@ -1,6 +1,8 @@
-// The `ask_decisions` host tool of «Анкета рішень» (docs/specs/2026-12-02-decision-questionnaire.md).
-// Apart from decision-questionnaire.ts because it reads the agent language (language.ts → ste.ts),
-// which the phone bundle must not pull in with the form helpers.
+// The host tools of a managed session: `ask_decisions` of «Анкета рішень»
+// (docs/specs/2026-12-02-decision-questionnaire.md) and `hand_to_operator` of «Крок для людини»
+// (docs/specs/2026-12-07-human-step.md). Apart from decision-questionnaire.ts because they read the
+// agent language (language.ts → ste.ts), which the phone bundle must not pull in with the form
+// helpers.
 import { agentLanguageEnglishName, type AgentLanguage } from "./language";
 import {
   ASK_DECISIONS_TOOL,
@@ -10,6 +12,7 @@ import {
   DECISION_QUESTIONS_MAX,
   DECISION_QUESTIONS_MIN,
 } from "./decision-questionnaire";
+import { HAND_TO_OPERATOR_TOOL, HUMAN_STEP_TAIL_LINES } from "./human-step";
 
 /** One omp host tool as `set_host_tools` takes it. */
 export type HostToolDefinition = {
@@ -77,6 +80,39 @@ export function askDecisionsTool(language: AgentLanguage | undefined): HostToolD
         },
       },
       required: ["questions"],
+      additionalProperties: false,
+    },
+  };
+}
+
+/** The `hand_to_operator` tool, its prose fields asked for in `language` (English when none is chosen). */
+export function handToOperatorTool(language: AgentLanguage | undefined): HostToolDefinition {
+  const lang = language ? agentLanguageEnglishName(language) : "English";
+  return {
+    name: HAND_TO_OPERATOR_TOOL,
+    label: "Крок для людини",
+    loadMode: "essential",
+    description:
+      "Hand the operator a shell command you cannot or must not run yourself, and get its result back: the operator sees the command in the session («Крок для людини»), may edit it, and runs it in a terminal inside Kermanych; the call returns once the command has ended. " +
+      "Use it for a command that needs what you do not have: a password or passphrase typed at a prompt, `sudo`, an SSO or browser sign-in (`aws sso login`), credentials or production access withheld from you, an interactive client (`psql`, `aws ssm start-session`, `ssh`), or an action the operator must run themselves (`terraform apply`, `supabase db push` to a shared project). " +
+      "Never use it for a command you could run with your own shell tool, and never instead of asking a question: to let the operator choose, ask. " +
+      "When the command can only run somewhere this machine's terminal cannot reach (another machine's console, a web page), say so in a message instead. " +
+      "One step per call. `command` is run as given by the operator's login shell (`$SHELL -l -i -c`; zsh on macOS unless the operator changed it, so write commands that run in zsh as well as bash, e.g. `printf 'Password: '; read -s p` rather than bash's `read -p`), several lines allowed; pagers are off (`PAGER=cat`, `AWS_PAGER=`). " +
+      "`cwd` is an absolute directory: the session's worktree (the default), the project's main checkout, or a folder inside either — the main checkout is where git-ignored state such as `supabase/.temp` or `.terraform/` lives. Any other directory is refused. To work on a remote server, the command itself connects (`aws ssm start-session …`, `ssh …`). " +
+      "`purpose` says in a sentence why the operator should run it and what it will change; `expected` (optional) says what output means it worked. " +
+      `The result gives the command as actually run (and says when the operator edited it), its exit code, and the last ${HUMAN_STEP_TAIL_LINES} lines of what it printed; a non-zero exit code is a normal result, read it. ` +
+      "The operator may write you a message instead of running the command: the result then says so and carries the message — answer it. " +
+      "If the call fails because the session was interrupted, hand the step over again. " +
+      `Write \`purpose\` and \`expected\` in ${lang}; the command stays as it is.`,
+    parameters: {
+      type: "object",
+      properties: {
+        command: { type: "string", description: "The shell command to run, exactly as the operator should run it." },
+        cwd: { type: "string", description: "The absolute directory to run it in: the session's worktree, the project's main checkout, or a folder inside either." },
+        purpose: { type: "string", description: "Why the operator should run it and what it changes, in a sentence or two. Shown as Markdown." },
+        expected: { type: "string", description: "What output means it worked. Optional." },
+      },
+      required: ["command", "cwd", "purpose"],
       additionalProperties: false,
     },
   };

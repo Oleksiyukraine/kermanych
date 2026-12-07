@@ -15,6 +15,10 @@ export type TerminalEvent =
   | { type: "data"; id: string; data: string }
   | { type: "exit"; id: string; exitCode: number; signal?: number };
 
+// How a «Крок для людини» pty ended: its exit and the screen's lines as plain text, read once
+// the screen has parsed everything the command printed (docs/specs/2026-12-07-human-step.md).
+export type StepEnd = { exitCode: number; signal?: number; lines: string[] };
+
 // A refusal the gateway hands back to the client as `{ error: code, message }`.
 export class TerminalRefusal extends Error {
   constructor(
@@ -43,6 +47,7 @@ type Running = {
   pending: number;
   paused: boolean;
   exited: boolean;
+  onEnd?: (end: StepEnd) => void;
 };
 
 // The serializer restores mouse tracking (?1000h/?1002h…) but not the encoding the reports
@@ -111,6 +116,34 @@ export class TerminalService implements OnModuleDestroy {
     return this.register(proc, { projectId: opts.projectId, cwd: opts.cwd, shell: basename(opts.file), sessionId: opts.sessionId });
   }
 
+  // A «Крок для людини» (docs/specs/2026-12-07-human-step.md, decision 2): the agent's command,
+  // as the operator left it, run by the user's login shell as the project terminal's — interactive
+  // too, so `.zshrc`'s PATH (nvm and friends) applies — in its own pty, so its exit is the step's
+  // end with an exact code, and a password prompt, `sudo` or SSO still has a terminal to ask on.
+  // Pagers are off: `aws …` would otherwise stop on `:` with nobody knowing why. The caller
+  // checked `cwd` against the session's roots. `onEnd` gets the screen's lines with the exit.
+  openStep(opts: {
+    sessionId: string;
+    projectId: string;
+    stepOf: string;
+    cwd: string;
+    command: string;
+    cols?: number;
+    rows?: number;
+    onEnd: (end: StepEnd) => void;
+  }): TerminalInfo {
+    if (process.platform === "win32") throw new TerminalRefusal("spawn_failed", "steps are not supported on Windows");
+    if (!isDirectory(opts.cwd)) throw new TerminalRefusal("cwd_missing", `${opts.cwd} does not exist`);
+    const shell = loginShell().file;
+    const env = { ...shellEnv(), PAGER: "cat", GIT_PAGER: "cat", AWS_PAGER: "" };
+    const proc = this.spawnPty(shell, ["-l", "-i", "-c", opts.command], opts.cwd, opts.cols ?? 0, opts.rows ?? 0, env);
+    return this.register(
+      proc,
+      { projectId: opts.projectId, cwd: opts.cwd, shell: basename(shell), sessionId: opts.sessionId, stepOf: opts.stepOf },
+      opts.onEnd,
+    );
+  }
+
   private spawnPty(file: string, args: string[], cwd: string, cols: number, rows: number, env: Record<string, string>): IPty {
     ensureSpawnHelperExecutable();
     try {
@@ -126,7 +159,11 @@ export class TerminalService implements OnModuleDestroy {
     }
   }
 
-  private register(proc: IPty, base: Pick<TerminalInfo, "projectId" | "cwd" | "shell" | "sessionId">): TerminalInfo {
+  private register(
+    proc: IPty,
+    base: Pick<TerminalInfo, "projectId" | "cwd" | "shell" | "sessionId" | "stepOf">,
+    onEnd?: (end: StepEnd) => void,
+  ): TerminalInfo {
     const info: TerminalInfo = {
       id: randomUUID(),
       projectId: base.projectId,
@@ -135,11 +172,12 @@ export class TerminalService implements OnModuleDestroy {
       pid: proc.pid,
       createdAt: new Date().toISOString(),
       ...(base.sessionId ? { sessionId: base.sessionId } : {}),
+      ...(base.stepOf ? { stepOf: base.stepOf } : {}),
     };
     const screen = new Terminal({ cols: proc.cols, rows: proc.rows, scrollback: TERMINAL_SCROLLBACK, allowProposedApi: true });
     const serializer = new SerializeAddon();
     screen.loadAddon(serializer);
-    const term: Running = { info, pty: proc, screen, serializer, pending: 0, paused: false, exited: false };
+    const term: Running = { info, pty: proc, screen, serializer, pending: 0, paused: false, exited: false, ...(onEnd ? { onEnd } : {}) };
     this.terms.set(info.id, term);
     proc.onData((data) => {
       this.events$.next({ type: "data", id: info.id, data });
@@ -161,8 +199,12 @@ export class TerminalService implements OnModuleDestroy {
     proc.onExit(({ exitCode, signal }) => {
       this.terms.delete(info.id);
       term.exited = true;
-      // Behind any attach still waiting for its snapshot.
-      screen.write("", () => screen.dispose());
+      // Behind any attach still waiting for its snapshot, and behind the last output a step's
+      // result reads.
+      screen.write("", () => {
+        term.onEnd?.({ exitCode, ...(signal ? { signal } : {}), lines: screenLines(screen) });
+        screen.dispose();
+      });
       this.events$.next({ type: "exit", id: info.id, exitCode, signal: signal || undefined });
     });
     this.events$.next({ type: "opened", terminal: info });
@@ -219,6 +261,22 @@ export class TerminalService implements OnModuleDestroy {
 
 function dimension(n: number, fallback: number): number {
   return Number.isInteger(n) && n > 0 && n <= 1000 ? n : fallback;
+}
+
+// The normal buffer's lines as text, scrollback included, wrapped rows joined back into the line
+// the program printed. The alternate screen is a TUI's (`less`, `vim`) and gone once it quit.
+function screenLines(screen: Terminal): string[] {
+  const buf = screen.buffer.normal;
+  const lines: string[] = [];
+  for (let i = 0; i < buf.length; i++) {
+    const line = buf.getLine(i);
+    if (!line) continue;
+    // A row the next one continues keeps its trailing blanks: they are the printed line's.
+    const text = line.translateToString(!buf.getLine(i + 1)?.isWrapped);
+    if (line.isWrapped && lines.length) lines[lines.length - 1] += text;
+    else lines.push(text);
+  }
+  return lines;
 }
 
 function isDirectory(path: string): boolean {

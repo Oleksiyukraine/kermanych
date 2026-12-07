@@ -590,6 +590,29 @@ and the «Глибокий аналіз» prompt asks one question per message i
 when a session next starts or resumes; a form already open stays until you answer it. Spec:
 `docs/specs/2026-12-02-decision-questionnaire-switch.md`.
 
+**«Крок для людини»: a command the agent cannot run, run by you in Kermanych.** When a «Керманич»
+agent needs a command it cannot or must not run itself — a password at a prompt, `sudo`, an SSO
+sign-in (`aws sso login`), `psql` or `aws ssm start-session`, `terraform apply` or `supabase db
+push` to a shared project — it hands it over with its `hand_to_operator` tool instead of asking you
+to run it elsewhere and paste the output back. A card opens at the end of «Лог», where «Анкета
+рішень» does: why to run it, where (the session's worktree or the project's main checkout, with the
+path — the checkout is where git-ignored state such as `supabase/.temp` or `.terraform/` lives), the
+command in an editable field, and what output means it worked. «Запустити в терміналі»
+(<kbd>⌘Enter</kbd> in the field) runs the command as you left it in a terminal inside the card:
+your login shell (`$SHELL -l -i -c`, so your profile's `PATH` applies), in its own pty, with pagers
+off (`PAGER=cat`, `AWS_PAGER=`) so `aws …` does not stop on `:`. You type a password or finish the
+sign-in right there; «Розгорнути» gives the terminal most of the window for a long interactive
+session, and <kbd>Ctrl</kbd>+<kbd>C</kbd> stops the command. Once the command ends, the agent gets
+the command as run (and that you edited it, if you did), its exit code (130 after
+<kbd>Ctrl</kbd>+<kbd>C</kbd>) and the last 200 lines of its output, at most 16 KB, by itself and
+goes on. A message you write before running it closes the card and reaches the agent instead;
+one written while the command runs reaches the agent after the result. ■, a stopped child (app
+quit, crash) or an aborted turn hang the command up; a resumed agent hands the step over again. The tool goes to the
+sessions that get «Анкета рішень», whether that switch is on or off; «Посіпака», scheduled runs in
+flight, discussion branches and native sessions do not get it. «Пульт» shows the session as
+«потребує уваги» but no card: the command runs only on the computer. Spec:
+`docs/specs/2026-12-07-human-step.md`.
+
 **«Маркетолог» analyses how people use the product, or sets its tracking up.** It is the third
 item of the «Нова задача» ▾ menu and a checkbox in the launcher, and it is stored on the card
 (`tasks.marketer`), so any launch of the card runs it. Kermanych collects no user data itself: the
@@ -1438,6 +1461,8 @@ edge to resize (the height and whether it is open are remembered).
   desktop app) started in the project's bound folder. An unbound project has no terminal.
 - Tabs belong to the selected project. Switching project shows that project's terminals;
   the others keep running.
+- A «Крок для людини» (above) runs in a terminal of its own inside the session's card, not
+  in this panel.
 - Terminals live in the local API, not in the window: reloading the UI re-attaches to
   them and repaints the last 256 KiB of output. They end when the shell exits, when you
   kill them, or when the API (the desktop app) quits.

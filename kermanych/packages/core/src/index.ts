@@ -367,7 +367,21 @@ export {
   isQuestionnaire,
   readDecisionQuestions,
 } from "./decision-questionnaire";
-export { askDecisionsTool, type HostToolDefinition } from "./decision-tool";
+export { askDecisionsTool, handToOperatorTool, type HostToolDefinition } from "./decision-tool";
+export {
+  HAND_TO_OPERATOR_TOOL,
+  HUMAN_STEP_METHOD,
+  HUMAN_STEP_TAIL_BYTES,
+  HUMAN_STEP_TAIL_LINES,
+  humanStepExitCode,
+  humanStepMessageResultText,
+  humanStepPlace,
+  humanStepResultText,
+  humanStepTail,
+  isHumanStep,
+  readHumanStep,
+  type HumanStepEnd,
+} from "./human-step";
 export { researchAppend, type ResearchProject } from "./research";
 export { DESIGN_SCREENS_DIR, designReadmePath, designDirOf, designScreenshots } from "./design";
 export {

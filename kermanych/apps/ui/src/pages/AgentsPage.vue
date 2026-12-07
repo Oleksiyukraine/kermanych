@@ -2782,11 +2782,16 @@ const restartAction = useAsyncAction(async (s: Session) => {
 // A decision card stays «answering» until the session drops that request, not just until the
 // POST answers — the card would otherwise come back clickable for a beat. Its own pending key
 // (`answer:<id>`), not `session:<id>`: the rest of the session's actions stay usable meanwhile,
-// and the 15 s cap frees the card if the session never reports the request gone.
+// and the 15 s cap frees the card if the session never reports the request gone. A «Крок для
+// людини» keeps its request while its command runs: its «Запустити» is done once the step
+// carries its terminal.
 const answerKey = (id: string): string => `answer:${id}`;
 const answerAction = useAsyncAction(async (s: Session, res: RpcExtensionUIResponse) => {
   await store.answerUi(s.id, res);
-  pending.mark(answerKey(s.id), () => findSession(s.id)?.pendingUiRequest?.id !== res.id);
+  pending.mark(answerKey(s.id), () => {
+    const req = findSession(s.id)?.pendingUiRequest;
+    return req?.id !== res.id || ('run' in res && !!req.step?.terminalId);
+  });
 });
 const answering = computed(
   () => answerAction.busy.value || (!!selectedSession.value && pending.isPending(answerKey(selectedSession.value.id))),

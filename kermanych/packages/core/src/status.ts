@@ -2,9 +2,10 @@ import type { RpcEvent, SessionStatus } from "./types";
 
 export type StatusState = { status: SessionStatus; currentTool?: string; prior?: SessionStatus };
 export const INITIAL_STATUS: StatusState = { status: "queued" };
-// `questionnaire`: Kermanych's «Анкета рішень», fed to the reducer by the api when an
-// `ask_decisions` host call starts (docs/specs/2026-12-02-decision-questionnaire.md).
-export const INTERACTIVE_UI_METHODS: Record<string, true> = { select: true, confirm: true, input: true, editor: true, questionnaire: true };
+// `questionnaire` / `human_step`: Kermanych's «Анкета рішень» and «Крок для людини», fed to the
+// reducer by the api when an `ask_decisions` / `hand_to_operator` host call starts
+// (docs/specs/2026-12-02-decision-questionnaire.md, docs/specs/2026-12-07-human-step.md).
+export const INTERACTIVE_UI_METHODS: Record<string, true> = { select: true, confirm: true, input: true, editor: true, questionnaire: true, human_step: true };
 
 // Active = the omp process is mid-work or blocked on the user; archiving these is refused.
 // Broader than a "running" bucket: waiting_input counts as active here. Check with

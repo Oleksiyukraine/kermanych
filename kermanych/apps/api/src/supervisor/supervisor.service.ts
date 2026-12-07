@@ -3,6 +3,7 @@ import { GoneException, Injectable, Optional, type OnModuleDestroy, type OnModul
 import { HttpAdapterHost } from "@nestjs/core";
 import { spawn } from "node:child_process";
 import { readdir, rm, rmdir, unlink } from "node:fs/promises";
+import { realpathSync } from "node:fs";
 import { basename, dirname, join, posix } from "node:path";
 import { Observable, Subject } from "rxjs";
 import { RegistryService } from "../registry/registry.service";
@@ -13,6 +14,7 @@ import { createRuntime, type AgentRuntime, type HostToolContent, type RuntimeLau
 import { BrowserMcpService } from "../browser/browser-mcp.service";
 import { browserHost } from "../browser/browser-host";
 import { languageAppendFor, resolveLanguage } from "../runtime/resolve-language";
+import { TerminalRefusal, TerminalService, type StepEnd } from "../terminal/terminal.service";
 import { messagesToTranscript } from "./messages-to-transcript";
 import { reduceRpcEvents, toolRowMatches, type SkillLabel, type SkillSource } from "./transcript-reducer";
 import { ToolDetailCache } from "./tool-detail-cache";
@@ -163,6 +165,17 @@ import {
   readDecisionQuestions,
   type DecisionAnswer,
   type DecisionQuestion,
+  HAND_TO_OPERATOR_TOOL,
+  HUMAN_STEP_METHOD,
+  handToOperatorTool,
+  humanStepExitCode,
+  humanStepMessageResultText,
+  humanStepPlace,
+  humanStepResultText,
+  humanStepTail,
+  readHumanStep,
+  type HumanStep,
+  type HumanStepPlace,
   reposBlock,
   readReposBlock,
   type ReadRepoEntry,
@@ -321,6 +334,10 @@ type Live = {
   // call this child waits on. omp sends the call before the tool's `tool_execution_start`, and the
   // form opens on that start (`started`), so the tool row is in the log above it.
   questionnaire?: { callId: string; toolCallId: string; questions: DecisionQuestion[]; started: boolean };
+  // «Крок для людини» (docs/specs/2026-12-07-human-step.md): the `hand_to_operator` host call this
+  // child waits on, shown on its tool's start like the questionnaire. `terminalId`: the pty the
+  // operator started its command in; `ran`: that command as run.
+  humanStep?: { callId: string; toolCallId: string; step: HumanStep; started: boolean; terminalId?: string; ran?: string };
   // «Пауза на ліміті» (docs/specs/2026-12-03-usage-limit-pause.md): the plan's usage limit cut the
   // turn's last assistant message. Read and cleared by the terminal `agent_end`.
   limitStop?: LimitStop;
@@ -496,6 +513,16 @@ function skillStat(v: Pick<SkillView, "name" | "source">): string {
   return `${stat} · замість дефолту`;
 }
 
+// A path with its symlinks resolved, so a step's directory and the session's roots compare alike
+// (`/tmp` is `/private/tmp` on macOS); as given when it does not exist.
+function realPath(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return path;
+  }
+}
+
 // The start path of «Змінити сторінку» (docs/specs/2026-11-06-synergy.md, decision 5), as the
 // preview opens it: a path from the app's root with its query and hash. A full URL is accepted
 // (an operator pastes one from the address bar) and keeps only that part, because the preview
@@ -654,6 +681,10 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // (docs/specs/2026-12-03-usage-limit-pause.md, decision 3). Optional so specs construct the
     // supervisor without it — then such a pause waits LIMIT_RESUME_FALLBACK_MS.
     @Optional() private usage?: UsageService,
+    // «Крок для людини» (docs/specs/2026-12-07-human-step.md): the step's command runs in a pty of
+    // the integrated terminal. Optional so specs construct the supervisor without it — then a step
+    // is shown and can be answered by a message, but not run.
+    @Optional() private terminals?: TerminalService,
   ) {
     this.native?.events$.subscribe((e) => {
       if (e.type === "changed") {
@@ -1248,17 +1279,22 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // and so does a discussion branch: it runs with no tools at all, and its append says so. The
   // operator's machine-local switch withholds it from every session
   // (docs/specs/2026-12-02-decision-questionnaire-switch.md); systemAppendOpts then asks one
-  // question per message.
+  // question per message. `hand_to_operator` («Крок для людини», docs/specs/2026-12-07-human-step.md,
+  // decision 8) goes to the same sessions, whatever that switch says.
   private async spawnOpts(id: string, cwd: string, skillsConfig: string | undefined): Promise<Pick<RuntimeLaunchOpts, "configPaths" | "onSpawn" | "hostTools">> {
     const row = this.registry.listSessions().find((x) => x.id === id);
     const unattended = this.unattended(id);
     const overlay = await this.resources?.ompOverlay(cwd);
     const noAsk = unattended ? await noAskOverlay() : undefined;
     const configPaths = [skillsConfig, overlay, noAsk].filter((p): p is string => !!p);
-    const asks = !unattended && row?.kind !== "discussion" && this.registry.getQuestionnaireSettings().enabled;
+    const operated = !unattended && row?.kind !== "discussion";
+    const language = resolveLanguage(process.env.KERMANYCH_LANGUAGE, this.registry.getAuthSession()?.agentLanguage);
+    const hostTools = operated
+      ? [...(this.registry.getQuestionnaireSettings().enabled ? [askDecisionsTool(language)] : []), handToOperatorTool(language)]
+      : [];
     return {
       ...(configPaths.length ? { configPaths } : {}),
-      ...(asks ? { hostTools: [askDecisionsTool(resolveLanguage(process.env.KERMANYCH_LANGUAGE, this.registry.getAuthSession()?.agentLanguage))] } : {}),
+      ...(hostTools.length ? { hostTools } : {}),
       onSpawn: (pid) => {
         this.resources?.renice(pid);
         // wireLive ran before start(), so this is the Live of the child just spawned.
@@ -3270,19 +3306,29 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       }
       // A settled turn frees its agent slot.
       this.drainSlots();
-      // A turn cannot end waiting on a tool: a form still held here belongs to an aborted call.
+      // A turn cannot end waiting on a tool: a form or a step still held here belongs to an
+      // aborted call, and a step's command still running is stopped with it.
       l.questionnaire = undefined;
+      this.dropHumanStep(l);
     }
     if ((l.state.status === "thinking" || l.state.status === "tool") && !l.poll)
       l.poll = setInterval(() => this.refreshState(id), 2000);
     if (before !== l.state.status || e.type === "tool_execution_start" || spent) this.pushUpdate(id);
-    // The questionnaire opens once its tool row is in the log, and closes with that tool.
+    // The questionnaire and the step open once their tool row is in the log, and close with that tool.
     const q = l.questionnaire;
     if (q && (e.type === "tool_execution_start" || e.type === "tool_execution_end") && "toolCallId" in e && e.toolCallId === q.toolCallId) {
       if (e.type === "tool_execution_end") l.questionnaire = undefined;
       else if (!q.started) {
         q.started = true;
         this.showQuestionnaire(id, q);
+      }
+    }
+    const step = l.humanStep;
+    if (step && (e.type === "tool_execution_start" || e.type === "tool_execution_end") && "toolCallId" in e && e.toolCallId === step.toolCallId) {
+      if (e.type === "tool_execution_end") this.dropHumanStep(l);
+      else if (!step.started) {
+        step.started = true;
+        this.showHumanStep(id, step);
       }
     }
   }
@@ -3703,6 +3749,16 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       l.questionnaire = undefined;
       const pictures: HostToolContent[] = (images ?? []).map((i) => ({ type: "image", data: i.data, mimeType: i.mimeType }));
       l.rpc.hostToolResult(q.callId, [{ type: "text", text: decisionMessageResultText(body) }, ...pictures], { details: { message: true } });
+      return;
+    }
+    // …and so does a «Крок для людини» the operator has not run (docs/specs/2026-12-07-human-step.md,
+    // decision 7). Once its command runs, the message goes on as usual: omp holds the steer until
+    // the step's result is in, so the agent reads the result first.
+    const step = fromOperator && !l.humanStep?.terminalId ? l.humanStep : undefined;
+    if (step) {
+      l.humanStep = undefined;
+      const pictures: HostToolContent[] = (images ?? []).map((i) => ({ type: "image", data: i.data, mimeType: i.mimeType }));
+      l.rpc.hostToolResult(step.callId, [{ type: "text", text: humanStepMessageResultText(body) }, ...pictures], { details: { message: true } });
       return;
     }
     // A turn goes in, so a pause on the plan's usage limit is over: the clocks it froze run again
@@ -4557,6 +4613,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     const l = this.map.get(id);
     if (!l) return;
     if ("decisions" in res) return this.answerQuestionnaire(l, res.id, res.decisions);
+    if ("run" in res) return this.runHumanStep(id, l, res.id, res.run);
     l.rpc.answerUi(res);
   }
 
@@ -4573,15 +4630,19 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
-  // omp's host tool frames: `ask_decisions` is the only host tool Kermanych registers. A call it
-  // cannot show is answered at once with the reason, so the agent fixes it instead of waiting.
+  // omp's host tool frames: `ask_decisions` and `hand_to_operator` are the host tools Kermanych
+  // registers. A call it cannot show is answered at once with the reason, so the agent fixes it
+  // instead of waiting.
   private onHostToolFrame(id: string, l: Live, e: RpcEvent) {
     if (e.type === "host_tool_cancel") {
-      // The turn was aborted: the tool's end frame (or agent_end) clears the request.
+      // The turn was aborted: the tool's end frame (or agent_end) clears the request. A step's
+      // command still running is stopped now: nobody waits for its result any more.
       if ("targetId" in e && l.questionnaire?.callId === e.targetId) l.questionnaire = undefined;
+      if ("targetId" in e && l.humanStep?.callId === e.targetId) this.dropHumanStep(l);
       return;
     }
     const call = e as Extract<RpcEvent, { type: "host_tool_call" }>;
+    if (call.toolName === HAND_TO_OPERATOR_TOOL) return this.onHumanStepCall(id, l, call);
     if (call.toolName !== ASK_DECISIONS_TOOL) {
       l.rpc.hostToolResult(call.id, [{ type: "text", text: `Kermanych has no host tool «${call.toolName}».` }], { isError: true });
       return;
@@ -4601,6 +4662,101 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   private showQuestionnaire(id: string, q: NonNullable<Live["questionnaire"]>) {
     this.onRpcEvent(id, { type: "extension_ui_request", id: q.callId, method: QUESTIONNAIRE_METHOD, questions: q.questions });
   }
+
+  // ── «Крок для людини» (docs/specs/2026-12-07-human-step.md) ───────────────────────────────
+
+  // A `hand_to_operator` call: its directory must lie in one of the session's roots (decision 5),
+  // else the agent hears which ones it may use and the operator sees nothing.
+  private onHumanStepCall(id: string, l: Live, call: Extract<RpcEvent, { type: "host_tool_call" }>) {
+    const read = readHumanStep(call.arguments);
+    const refuse = (reason: string) =>
+      l.rpc.hostToolResult(call.id, [{ type: "text", text: `The step was not shown to the operator: ${reason} Fix the call and hand the step over again.` }], { isError: true });
+    if ("error" in read) return refuse(read.error);
+    const s = this.registry.listSessions().find((x) => x.id === id);
+    const roots = s ? this.humanStepRoots(s) : [];
+    const place = humanStepPlace(realPath(read.step.cwd), roots.map((r) => ({ path: realPath(r.path), place: r.place })));
+    if (!place) {
+      const allowed = roots.map((r) => `${r.path} (${r.place === "checkout" ? "main checkout" : "worktree"})`).join(", ");
+      return refuse(`\`cwd\` ${read.step.cwd} is outside the session's directories; use one of ${allowed || "none: this session has no directory on this machine"}, or a folder inside one.`);
+    }
+    const step = { callId: call.id, toolCallId: call.toolCallId, step: { ...read.step, place }, started: l.toolStarted.has(call.toolCallId) };
+    l.humanStep = step;
+    if (step.started) this.showHumanStep(id, step);
+  }
+
+  // Where a step may run: the session's worktrees (its own, its repositories', the session folder
+  // of a multi-repo session, and for a fork the agent's it forked from) and those projects' main
+  // checkouts.
+  private humanStepRoots(s: Session): { path: string; place: HumanStepPlace }[] {
+    const { owner, repos } = this.linkedRepos(s);
+    const projects = this.registry.listProjects();
+    const checkouts = [s.projectId, owner.projectId, ...repos.map((r) => r.project.id)].map((pid) => projects.find((p) => p.id === pid)?.localRepoPath ?? "");
+    const worktrees = [s.worktreePath, owner.worktreePath, sessionFolderOf(owner) ?? "", ...repos.map((r) => r.repo.worktreePath)];
+    const roots = [...worktrees.map((path) => ({ path, place: "worktree" as const })), ...checkouts.map((path) => ({ path, place: "checkout" as const }))];
+    return roots.filter((r, i) => r.path && roots.findIndex((x) => x.path === r.path) === i);
+  }
+
+  // The step as the card reads it: `terminalId` set once its command runs.
+  private showHumanStep(id: string, step: NonNullable<Live["humanStep"]>) {
+    this.onRpcEvent(id, {
+      type: "extension_ui_request",
+      id: step.callId,
+      method: HUMAN_STEP_METHOD,
+      step: { ...step.step, ...(step.terminalId ? { terminalId: step.terminalId, ran: step.ran ?? step.step.command } : {}) },
+    });
+  }
+
+  // «Запустити в терміналі»: the command as the operator left it, in its own pty (decision 2). The
+  // card attaches to the pty through the `/terminal` socket once the step carries its id.
+  private runHumanStep(id: string, l: Live, requestId: string, run: { command: string; cols?: number; rows?: number }) {
+    const step = l.humanStep;
+    if (!step || step.callId !== requestId || step.terminalId)
+      throw new CodedError("human_step_closed", "Цей крок уже закритий: агент більше на нього не чекає, або команда вже запущена.");
+    const command = typeof run.command === "string" ? run.command.trim() : "";
+    if (!command) throw new CodedError("human_step_empty", "Команда порожня: впишіть, що запустити.");
+    const s = this.registry.listSessions().find((x) => x.id === id);
+    if (!this.terminals || !s) throw new CodedError("human_step_failed", "no terminal on this machine", { reason: "no terminal on this machine" });
+    try {
+      const info = this.terminals.openStep({
+        sessionId: id,
+        projectId: s.projectId,
+        stepOf: step.callId,
+        cwd: step.step.cwd,
+        command,
+        ...(typeof run.cols === "number" ? { cols: run.cols } : {}),
+        ...(typeof run.rows === "number" ? { rows: run.rows } : {}),
+        onEnd: (end) => this.endHumanStep(l, step.callId, end),
+      });
+      step.terminalId = info.id;
+      step.ran = command;
+    } catch (err) {
+      const reason = err instanceof TerminalRefusal ? err.message : (err as Error).message;
+      throw new CodedError("human_step_failed", reason, { reason });
+    }
+    this.showHumanStep(id, step);
+    this.pushUpdate(id);
+  }
+
+  // The command ended: its result goes to the agent at once (decision 4). Nothing when the step
+  // was dropped meanwhile (the turn aborted, the child gone) — its pty was killed for that.
+  private endHumanStep(l: Live, callId: string, end: StepEnd) {
+    const step = l.humanStep;
+    if (!step || step.callId !== callId) return;
+    l.humanStep = undefined;
+    const ran = step.ran ?? step.step.command;
+    const tail = humanStepTail(end.lines);
+    l.rpc.hostToolResult(callId, [{ type: "text", text: humanStepResultText(step.step, ran, { exitCode: end.exitCode, ...(end.signal ? { signal: end.signal } : {}), tail }) }], {
+      details: { exitCode: humanStepExitCode(end), ...(end.signal ? { signal: end.signal } : {}), edited: ran !== step.step.command, cwd: step.step.cwd },
+    });
+  }
+
+  // The step is over without a result: its pty, if the command runs, is hung up.
+  private dropHumanStep(l: Live) {
+    const step = l.humanStep;
+    l.humanStep = undefined;
+    if (step?.terminalId) this.terminals?.kill(step.terminalId);
+  }
+
   async stopSession(id: string) {
     // The operator's stop ends a «Посіпака» run; the result is written while the turn still runs.
     await this.endMinionRun(id);
@@ -6720,6 +6876,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     this.map.set(sessionId, live);
     rpc.onExit((_code, reason, cause) => {
       this.stopPoll(live);
+      // A step's command dies with the child that waits for it: nobody would read its result.
+      this.dropHumanStep(live);
       // The app is quitting and stopped this child itself: not a failure, and the row keeps the
       // status it had — the next start wakes a session caught mid-turn the way it wakes one after
       // a crash (doResume settles it). No slot is handed on either: nothing may start now.
