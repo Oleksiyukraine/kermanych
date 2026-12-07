@@ -1784,6 +1784,19 @@ instead. Switching a project away from Web stops its web previews and closes its
   sessions get only those, a Mobile project's get the preview and device tools instead of the
   browser ones. An API started without the desktop app still hands the server out, but it lists
   no browser tools.
+- **The agent signs in itself.** When the project has test accounts («Тестування» → «⚙ Налаштування
+  тестування»), agent and research sessions — and «Посіпака» runs — get `browser_type_credential`
+  too (a Mobile project's agent: `device_type_credential`), and a «Test accounts» section of their
+  managed system prompt lists the accounts' names, logins and notes and the sign-in page, never a
+  password (spec: `docs/specs/2026-12-07-test-accounts-for-session-agent.md`; a native session gets
+  the tool, and its errors name the configured accounts). The agent signs in
+  to the preview on its own instead of asking you to: the tool types the value on the api side,
+  into the project's shared browser, the same one **Увійти як** signs in to, and neither the
+  transcript nor the tool result carries it. Since that sign-in is shared with you, the prompt
+  forbids signing out of a sign-in the agent did not make or changing an account. With no accounts
+  the tool is not listed, and the prompt tells the agent to say where you add them. The list is
+  read when the session starts or resumes: accounts added later reach a running session on its
+  next resume.
 - **Cookies** are kept per project (Electron partition `persist:kermanych-browser-<projectId>`):
   sessions of one project share logins, projects do not. A «Тестувальник» run is the exception:
   its page lives in a temporary in-memory partition of its own (`kermanych-tester-<sessionId>`),
@@ -2764,7 +2777,8 @@ project, on the session's device — item by item, and records a verdict for eac
   into the page on the api side, and neither the transcript nor the tool result carries it. The
   instruction and skills are the «Тестувальник» agent's on the workspace scope, as for every agent.
   The same accounts and sign-in page serve your own **Увійти як** in every session browser of the
-  project (see [Session browser](#session-browser)).
+  project (see [Session browser](#session-browser)), and the agent and research sessions of the
+  project, which sign in to the preview with them on their own.
 - **Model and speed.** A run starts on Claude Sonnet 5.5 (`claude-sonnet-5-5`) at effort «Низький»
   (spec: `docs/specs/2026-11-18-faster-tester-runs.md`): it walks a known flow in many short turns, so
   its time is the model's per-turn latency. «Модель» and «Зусилля» on the same settings page choose

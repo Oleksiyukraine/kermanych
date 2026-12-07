@@ -371,6 +371,78 @@ describe("a Mobile project's tester (docs/specs/2026-11-04-tester-mobile-device.
   });
 });
 
+// docs/specs/2026-12-07-test-accounts-for-session-agent.md: an agent or research session signs in
+// to the preview itself with the project's test accounts, never seeing a password.
+describe("an operator's session and the project's test accounts", () => {
+  const account = { id: "a1", name: "Адмін", login: "admin@x.io", password: "s3cret-pw", note: "бачить усе" };
+  const settings = (accounts: (typeof account)[]) => ({ loginPath: "/login", notes: "", accounts, model: "", effort: "" });
+  // systemAppendOpts is private: the spec reads the append a spawn would get, as questionnaire.spec does.
+  type WithAppend = { systemAppendOpts(id: string, projectId: string, kind: string): { appendSystemPrompt?: string } };
+  const append = (sup: SupervisorService, id: string, kind: string) => {
+    const spawner = sup as unknown as WithAppend;
+    return spawner.systemAppendOpts(id, "p1", kind).appendSystemPrompt ?? "";
+  };
+
+  it("without accounts: no credential tool, and the prompt says where the operator adds them", async () => {
+    const { sup, browser, doer } = make();
+    expect(await list(browser, doer.id)).not.toContain("browser_type_credential");
+    const text = append(sup, doer.id, "agent");
+    expect(text).toContain("No test accounts are configured for this project");
+    expect(text).toContain("«Тестування» → «⚙ Налаштування тестування»");
+    expect(text).not.toContain("browser_type_credential");
+  });
+
+  it("with accounts: an agent and a research chat list them without the password and type it into the project's shared browser", async () => {
+    const { sup, browser, doer, registry, host } = make();
+    registry.setTesterSettings("p1", settings([account]));
+    const chat = registry.createSession({ projectId: "p1", name: "c", task: "t", worktreePath: "", branch: "", worktree: false, kind: "chat" });
+
+    for (const [id, kind] of [[doer.id, "agent"], [chat.id, "chat"]] as const) {
+      const text = append(sup, id, kind);
+      expect(text).toContain("- «Адмін» — login `admin@x.io` — бачить усе");
+      expect(text).toContain("Sign-in page: /login");
+      expect(text).toMatch(/never sign out of a sign-in you did not make/);
+      expect(text).not.toContain("s3cret-pw");
+      expect(await list(browser, id)).toContain("browser_type_credential");
+    }
+    const review = registry.createSession({ projectId: "p1", name: "r", task: "t", worktreePath: "", branch: "", worktree: false, kind: "discussion", parentSessionId: doer.id });
+    expect(append(sup, review.id, "discussion")).not.toContain("Test accounts");
+
+    const out = await call(browser, doer.id, "browser_type_credential", { ref: "e3", account: "адмін", field: "password", submit: true });
+    expect(out.isError).toBeFalsy();
+    // The persistent partition of the project, the one «Увійти як» signs in to — not a tester's.
+    expect(host.type).toHaveBeenCalledWith({ sessionId: doer.id, projectId: "p1" }, "e3", "s3cret-pw", { clear: true, submit: true });
+    expect(JSON.stringify(out)).not.toContain("s3cret-pw");
+
+    host.type.mockRejectedValueOnce(new Error("could not type s3cret-pw into e3"));
+    expect(JSON.stringify(await call(browser, doer.id, "browser_type_credential", { ref: "e3", account: "Адмін", field: "password" }))).not.toContain("s3cret-pw");
+
+    // Accounts removed mid-session: a call still listed refuses without a value.
+    registry.setTesterSettings("p1", settings([]));
+    const none = await call(browser, doer.id, "browser_type_credential", { ref: "e3", account: "Адмін", field: "login" });
+    expect(none.isError).toBe(true);
+    expect(none.content[0].text).toContain("No test accounts are configured");
+  });
+
+  it("in a Mobile project an agent types a credential on its own device", async () => {
+    const runtime: DeviceRuntime = { platform: "ios", serial: "SIM-UDID-1", name: "iPhone 16", screen: { width: 393, height: 852 } };
+    const { sup, browser, doer, registry, fake } = make({ platform: "mobile", host: false });
+    registry.setTesterSettings("p1", settings([account]));
+    fake.boot(doer.id, runtime);
+
+    const text = append(sup, doer.id, "agent");
+    expect(text).toContain("`device_type_credential` (tap the field first)");
+    expect(text).toContain("Sign-in screen: not set");
+    expect(text).not.toContain("browser_type_credential");
+    expect(await list(browser, doer.id)).toContain("device_type_credential");
+
+    const out = await call(browser, doer.id, "device_type_credential", { account: "Адмін", field: "password" });
+    expect(out.isError).toBeFalsy();
+    expect(fake.device.type).toHaveBeenCalledWith(doer.id, "s3cret-pw", { secret: true });
+    expect(JSON.stringify(out)).not.toContain("s3cret-pw");
+  });
+});
+
 describe("createPullRequest and the QA directive", () => {
   it("asks for a checklist only when the card has none, and not when the card cannot be read", async () => {
     const { sup, doer } = make();

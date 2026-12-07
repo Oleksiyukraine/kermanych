@@ -653,6 +653,7 @@ export {
   testerAccountsBlock,
   testerLoginPathLine,
   testerNotesBlock,
+  sessionAccountsAppend,
   testerContract,
   testerRefusal,
   type TesterRefusal,
