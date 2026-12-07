@@ -169,6 +169,24 @@ describe("«Анкета рішень» in a managed session", () => {
     );
   });
 
+  // The agent sends `browser_press` and `ask_decisions` in one message: the press ends first.
+  it("keeps the form open while a tool run in parallel with it ends", async () => {
+    const { sup, id, child, session } = await chat();
+    child.emit({ type: "agent_start" });
+    child.emit({ type: "tool_execution_start", toolName: "browser_press", toolCallId: "t0", args: {} });
+    child.emit({ type: "host_tool_call", id: "h1", toolCallId: "t1", toolName: "ask_decisions", arguments: { questions } });
+    child.emit({ type: "tool_execution_start", toolName: "ask_decisions", toolCallId: "t1", args: { questions } });
+    child.emit({ type: "tool_execution_end", toolName: "browser_press", toolCallId: "t0", result: { content: [] } });
+
+    expect(session().status).toBe("waiting_input");
+    expect(session().pendingUiRequest).toMatchObject({ id: "h1", method: "questionnaire" });
+
+    sup.answerUi(id, { type: "extension_ui_response", id: "h1", decisions: [{ option: 1 }, { option: 1 }] });
+    child.emit({ type: "tool_execution_end", toolName: "ask_decisions", toolCallId: "t1", result: { content: [] } });
+    expect(session().status).toBe("thinking");
+    expect(session().pendingUiRequest).toBeUndefined();
+  });
+
   it("refuses answers that leave a question open", async () => {
     const { sup, id, child, ask } = await chat();
     ask({ questions });

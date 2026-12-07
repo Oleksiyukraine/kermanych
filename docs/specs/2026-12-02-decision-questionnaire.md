@@ -190,7 +190,9 @@ recommendation already selected, and get every answer back in one go.
     `host_tool_call`: an invalid call is answered at once with `isError` and the reason; otherwise
     `Live.questionnaire` remembers `{callId, toolCallId, questions}` and, on that tool's
     `tool_execution_start`, a synthesized `extension_ui_request {method: "questionnaire"}` goes
-    through `onRpcEvent`, so the session is `waiting_input` with `pendingUiRequest`. `answerUi`
+    through `onRpcEvent`, so the session is `waiting_input` with `pendingUiRequest`. Frames of
+    tools the agent ran in parallel with `ask_decisions` keep it there: only the form's own end
+    frame or `agent_end` take the session off `waiting_input`. `answerUi`
     with `decisions` checks them (`questionnaire_closed` / `questionnaire_invalid`) and answers the
     host call with `decisionResultText`. An operator message delivered while the form waits
     (`deliverNow`, any surface) answers the host call with `decisionMessageResultText` and its
