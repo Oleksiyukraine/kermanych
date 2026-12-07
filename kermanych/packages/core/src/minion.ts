@@ -150,21 +150,20 @@ export const MINION_OUTCOME_CONTRACT = [
   "counts as a failed run.",
 ].join("");
 
-/** What a minion run's pull-request title starts with, so a reviewer or a PR search tells it apart. */
+/**
+ * What a minion run's pull-request title starts with, so a reviewer or a PR search tells it apart:
+ * the title is the one mark every Git host shows in its PR list without labels or permissions. The
+ * session's `open_pull_request` and `edit_pull_request` tools add it themselves in a minion session
+ * (docs/specs/2026-12-07-git-providers.md, decision 14), whatever the instruction or the
+ * repository's conventions say — no prompt rule asks the agent for it.
+ */
 export const MINION_PR_TITLE_PREFIX = "[Minion]";
 
-/**
- * Appended to the PR turn of a minion session (SupervisorService.createPullRequest), after the
- * base sync, whatever the pull-request agent's instruction or the repository's conventions say:
- * the title is the one mark every Git host shows in its PR list without labels or permissions.
- */
-export const MINION_PR_TITLE_RULE = [
-  "The pull request's title — this rule is Kermanych's own and applies whatever the instruction above ",
-  "and the repository's conventions say: this branch was worked by «Посіпака», Kermanych's unattended ",
-  `agent, so the title starts with \`${MINION_PR_TITLE_PREFIX} \` followed by the title the conventions `,
-  `give, e.g. \`${MINION_PR_TITLE_PREFIX} fix(api): handle an empty list\`. Pass it to \`gh pr create --title\`; `,
-  "if this branch already has a pull request whose title lacks it, add it with `gh pr edit --title`.",
-].join("");
+/** `title` with the minion prefix in front, unless it already starts with it. */
+export function minionPrTitle(title: string): string {
+  const t = title.trim();
+  return t.startsWith(MINION_PR_TITLE_PREFIX) ? t : `${MINION_PR_TITLE_PREFIX} ${t}`;
+}
 
 /**
  * Kermanych's own line in a run of a card filed from a «Знахідка», right after the card: what kind

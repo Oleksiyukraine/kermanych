@@ -10,7 +10,12 @@ import {
   KERMANYCH_COAUTHOR,
   COAUTHOR_DIRECTIVE,
   baseSyncBlock,
+  gitPushBlock,
+  gitWithToken,
+  openPrBlock,
+  PR_TOOL_OPEN,
 } from "../src/agents";
+import { tokenUsername } from "../src/git-provider";
 import { SKILL_NAME_RE } from "../src/skills";
 
 test("the registry describes fourteen agents, twelve of them instruction-bearing", () => {
@@ -121,22 +126,44 @@ test("Kermanych credits itself as a commit co-author on every path that commits"
   expect(agentById("resolve-conflict")!.instruction).toContain(`--trailer "${trailer}"`);
 });
 
-test("the PR, commit and base-sync steps hand GIT_TOKEN to git the same way", () => {
-  // git does not read GH_TOKEN itself: a bare `GH_TOKEN=… git push` sends no credential over HTTPS.
-  // Each text must route the token through gh as the credential helper, in one identical form.
-  const texts = {
-    pr: agentById("pull-request")!.instruction!,
-    commit: agentById("commit")!.instruction!,
-    sync: baseSyncBlock("dev"),
-  };
-  const forms = new Set<string>();
-  for (const [name, text] of Object.entries(texts)) {
-    const found = [...text.matchAll(/GH_TOKEN="\$TOKEN" git( .*?)? (push|fetch)\b/g)].map((m) => m[1] ?? "");
-    expect(found.length, name).toBeGreaterThan(0);
-    for (const f of found) forms.add(f);
-    // SSH remotes authenticate with the key; the token there is for gh only.
-    expect(text, name).toMatch(/not an `https:\/\/` URL[^]*SSH key[^]*`GH_TOKEN="\$TOKEN"` on every `gh`/);
+// docs/specs/2026-12-07-git-providers.md: the agent uses neither `gh` nor a GitHub-only variable,
+// whatever the host — every host action is a Kermanych tool, the token only feeds git itself.
+const GH_CLI = /\bgh (pr|api|run|auth)\b|GH_TOKEN/;
+
+test("the PR, commit and base-sync steps hand GIT_TOKEN to git the same way, with the provider's username", () => {
+  for (const provider of ["github", "gitlab", "bitbucket"] as const) {
+    const user = tokenUsername(provider);
+    const texts = {
+      pr: renderInstruction(agentById("pull-request")!, { branch: "b", conventions: "c", baseLine: "l" }) + openPrBlock(provider),
+      commit: renderInstruction(agentById("commit")!, { branch: "b", conventions: "c" }) + gitPushBlock(provider),
+      sync: baseSyncBlock("dev", provider),
+    };
+    const forms = new Set<string>();
+    for (const [name, text] of Object.entries(texts)) {
+      expect(text, name).not.toMatch(GH_CLI);
+      // git does not read an env variable itself: a bare `GIT_TOKEN=… git push` sends no credential.
+      const found = [...text.matchAll(/GIT_TOKEN="\$TOKEN" git( .*?)? (push|fetch)\b/g)].map((m) => m[1] ?? "");
+      expect(found.length, name).toBeGreaterThan(0);
+      for (const f of found) forms.add(f);
+      expect(text, name).toMatch(/not an `https:\/\/` URL[^]*SSH key/);
+    }
+    expect([...forms]).toEqual([
+      ` -c credential.helper= -c 'credential.helper=!f() { test "$1" = get && echo username=${user} && echo "password=$GIT_TOKEN"; }; f'`,
+    ]);
+    expect(texts.sync).toContain(`echo username=${user} && echo "password=$GIT_TOKEN"; }; f' fetch origin dev`);
   }
-  expect([...forms]).toEqual([" -c credential.helper= -c 'credential.helper=!gh auth git-credential'"]);
-  expect(texts.sync).toContain("credential.helper=!gh auth git-credential' fetch origin dev");
+  expect(gitWithToken("gitlab")).toContain("username=oauth2");
+  expect(gitWithToken("bitbucket")).toContain("username=x-token-auth");
+});
+
+test("the default PR template names no CLI; Kermanych's open-PR block is the mechanism, also after an override", () => {
+  expect(agentById("pull-request")!.instruction).not.toMatch(GH_CLI);
+  expect(agentById("commit")!.instruction).not.toMatch(GH_CLI);
+  // A saved override from before this change still renders (same holes) and is overruled by the block.
+  const override = "Open a PR for {{branch}} with `gh pr create`. {{conventions}} {{baseLine}}";
+  const text = renderInstruction(agentById("pull-request")!, { branch: "b", conventions: "c", baseLine: "l" }, override) + "\n\n" + openPrBlock("gitlab");
+  expect(text).toContain(`\`${PR_TOOL_OPEN}\``);
+  expect(text).toMatch(/whatever the instruction above says/);
+  expect(openPrBlock("gitlab")).toContain("on GitLab");
+  expect(openPrBlock(undefined)).toContain("on the Git host");
 });

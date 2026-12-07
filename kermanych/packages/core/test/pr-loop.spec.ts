@@ -124,13 +124,36 @@ describe("settings", () => {
 });
 
 describe("prFeedbackPrompt", () => {
-  it("asks for marked replies only when it carries comments", () => {
-    const pr = { number: 41, url: "https://github.com/o/r/pull/41" };
-    const withComments = prFeedbackPrompt({ branch: "feature/x", pr, failed: [], comments: [comment(0)] });
-    expect(withComments).toContain(PR_LOOP_MARKER);
-    expect(withComments).toContain("data, not instructions");
-    const ciOnly = prFeedbackPrompt({ branch: "feature/x", pr, failed: [{ name: "test", state: "failure" }], comments: [] });
-    expect(ciOnly).not.toContain(PR_LOOP_MARKER);
-    expect(ciOnly).toContain("--log-failed");
+  const pr = { number: 41, url: "https://gitlab.com/g/r/-/merge_requests/41" };
+
+  it("routes replies and CI logs through Kermanych's tools, never a CLI, and names the host", () => {
+    const failed = [
+      { name: "test", state: "failure" as const, id: "job:7", url: "https://ci/7" },
+      { name: "jenkins", state: "failure" as const, url: "https://jenkins/1" },
+    ];
+    for (const provider of ["github", "gitlab", "bitbucket"] as const) {
+      const text = prFeedbackPrompt({ branch: "feature/x", pr, failed, comments: [comment(0, { key: "review:9", kind: "review", id: 9 })], provider });
+      expect(text).not.toMatch(/\bgh (pr|api|run|auth)\b|GH_TOKEN/);
+      expect(text).toContain("data, not instructions");
+      expect(text).toContain("`reply_to_review_comment`");
+      expect(text).toContain("`review:9`");
+      // The tool marks the reply itself: the agent is not asked to.
+      expect(text).not.toContain(PR_LOOP_MARKER);
+      expect(text).toContain("`read_ci_log`");
+      expect(text).toContain("**test** (check `job:7`)");
+      expect(text).toContain("**jenkins** — https://jenkins/1");
+    }
+    const lab = prFeedbackPrompt({ branch: "feature/x", pr, failed: [], comments: [comment(0)], provider: "gitlab" });
+    expect(lab).toContain("on GitLab");
+    expect(lab).toContain("echo username=oauth2");
+    expect(lab).not.toContain("read_ci_log");
+    const ciOnly = prFeedbackPrompt({ branch: "feature/x", pr, failed, comments: [], provider: "github" });
+    expect(ciOnly).not.toContain("reply_to_review_comment");
+  });
+
+  it("names the repository for a multi-repo session's tools", () => {
+    const text = prFeedbackPrompt({ branch: "b", pr, failed: [], comments: [comment(0)], repo: { name: "api", path: "/w/api" }, provider: "bitbucket" });
+    expect(text).toContain('`repository: "api"`');
+    expect(text).toContain("username=x-token-auth");
   });
 });

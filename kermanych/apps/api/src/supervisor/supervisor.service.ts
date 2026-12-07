@@ -45,6 +45,8 @@ import {
   type TaskAction,
   agentById,
   baseSyncBlock,
+  gitPushBlock,
+  openPrBlock,
   prSizeBlock,
   renderInstruction,
   expandHelpers,
@@ -123,7 +125,6 @@ import {
   MINION_AGENT_ID,
   MINION_OUTCOME_CONTRACT,
   MINION_TIME_CAP_PROMPT,
-  MINION_PR_TITLE_RULE,
   MINION_FINDINGS_SKILL,
   minionFindingLine,
   minionTakeoverAllowed,
@@ -200,6 +201,13 @@ import {
   WORKTREE_SETUP_CARD_KIND,
   detectSelfInstall,
   type ProjectWorktreeSetup,
+  GIT_PROVIDER_DEFAULT_HOST,
+  gitProviderOf,
+  parsePullUrl,
+  parseRemote,
+  type GitProvider,
+  type PullRef,
+  type RepoRef,
 } from "@kermanych/core";
 import { claimTaskForLaunch, createTask, deleteTask, findOpenTaskOfKind, getTask, listProjects, patchQaItems, patchTask, releaseLaunchClaim, setQaChecklistIfEmpty, type CloudProject, type AiTrigger, type Task, type TaskSource } from "@kermanych/cloud";
 import { AuthService } from "../auth/auth.service";
@@ -218,7 +226,7 @@ import { BranchNameService, type BranchContext } from "./branch-name.service";
 import { noAskOverlay } from "../minion/ask-overlay";
 import { EARLIER_FINDINGS_MAX, runMemoryBlock, scheduledRunPrompt } from "../schedules/schedule-prompt";
 import { EnvFileService } from "../env/env-file.service";
-import { GithubClient, githubFailure, parseGithubPrUrl, parseGithubRemote, type GithubPull } from "../github/github-client";
+import { createGitHost, hostFailure, type GitHost, type GitHostEtagCache, type HostPull } from "../git-host";
 import { scrubToken } from "../git/git-credentials";
 import { PreviewService } from "../preview/preview.service";
 import { PREVIEW_CONFIG_SKILL, previewConfigPrompt } from "../preview/preview-prompt";
@@ -460,12 +468,11 @@ export type ScheduleRunEnd = {
 // it at `resumeAt`; false when nothing will.
 export type ScheduleRunPause = { sessionId: string; scheduleId: string; resumeAt: string; auto: boolean };
 
-// Where a session's pull request lives on GitHub (githubPrSource). `remote` reads `origin`.
-export type GithubPrSource = {
-  token: string;
-  stored: { owner: string; repo: string; number: number } | null;
-  remote: () => Promise<{ owner: string; repo: string } | null>;
-};
+// Where a session's pull request lives (prSource, docs/specs/2026-12-07-git-providers.md): the
+// project's provider (set on it, else said by `origin`, else by the stored PR URL), the bound repo's
+// `GIT_TOKEN` ("" without one), the stored PR, the repository `origin` names (else the stored PR's),
+// and the host to ask. No `provider`: nothing says which host it is, so nothing can be asked.
+export type PrSource = { provider?: GitProvider; token: string; stored: PullRef | null; remote: RepoRef | null; host?: GitHost };
 
 // One repository a session's pull request lives in (prRepos): its own, or another one of a
 // multi-repo session (docs/specs/2026-12-05-multi-repo-tasks.md). `repoPath` is the bound checkout
@@ -685,6 +692,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     this.browser?.findingReported$.subscribe((id) => this.pushUpdate(id));
     // «Посіпака»: a run's verdict waits for the end of its turn (onMinionTurnEnd).
     this.browser?.outcomeReported$.subscribe(({ sessionId, report }) => this.onMinionVerdict(sessionId, report));
+    // The pull-request tools (docs/specs/2026-12-07-git-providers.md, decision 3) read and record
+    // through this service: the browser server cannot inject it, since this one depends on it.
+    this.browser?.usePrTools(this);
     // «Тестувальник»: a verdict or a composed checklist reaches every open card view.
     this.browser?.qaChecklistChanged$.subscribe(({ taskId, checklist }) => this.events.next({ type: "qa_checklist_update", taskId, checklist }));
     // A raised limit starts waiting sessions at once, a lowered one stops nothing (decision 5);
@@ -1491,6 +1501,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       name: c.name,
       color: c.color,
       platform: c.platform ?? null,
+      gitProvider: c.gitProvider ?? null,
       carryFiles: c.carryFiles,
       docsRequired: c.docsRequired,
       docsPolicy: c.docsPolicy,
@@ -1540,7 +1551,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     this.events.next({ type: "project_removed", projectId: id });
   }
 
-  async updateProject(id: string, patch: { name?: string; color?: string; carryFiles?: string[]; docFolders?: string[]; docsRequired?: boolean; docsPolicy?: DocsPolicy; defaultBranch?: string; defaultModel?: string; defaultEffort?: ThinkingLevel | ""; conventions?: string }): Promise<Project> {
+  async updateProject(id: string, patch: { name?: string; color?: string; carryFiles?: string[]; docFolders?: string[]; docsRequired?: boolean; docsPolicy?: DocsPolicy; defaultBranch?: string; defaultModel?: string; defaultEffort?: ThinkingLevel | ""; conventions?: string; gitProvider?: GitProvider | null }): Promise<Project> {
     if (patch.name !== undefined) {
       const name = patch.name.trim();
       if (!name) throw new Error("project name cannot be empty");
@@ -1574,6 +1585,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
         name: c.name,
         color: c.color,
         platform: c.platform,
+        gitProvider: c.gitProvider,
         carryFiles: c.carryFiles,
         docFolders: c.docFolders,
         docsRequired: c.docsRequired,
@@ -3142,9 +3154,10 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       }
     }
     // A PR-requested session records the moment its branch actually gets a pull request: a
-    // GitHub/GitLab/Bitbucket PR URL surfacing in the agent's reply or in a `gh pr create`
-    // tool result. `agent_end` reads this to choose `in_review` over `done`; scanning here
-    // (not there) catches the URL even when the PR turn is followed by more turns.
+    // GitHub/GitLab/Bitbucket PR URL surfacing in the agent's reply or in a tool result (a PR
+    // opened by hand; `open_pull_request` records its own at once, recordPullRequest). `agent_end`
+    // reads this to choose `in_review` over `done`; scanning here (not there) catches the URL even
+    // when the PR turn is followed by more turns.
     // A cross-repo session (docs/specs/2026-12-02-cross-repo-cards.md, decision 8) opens one per
     // repository: every URL of a «Створити ПР» or «Закоміти» turn is matched to its repository.
     if (l.repoKeys && (l.prRequested === true || l.reviewPending === true)) this.capturePrUrls(id, l, l.repoKeys, allPrUrls(reduced.entries, reduced.full));
@@ -4012,7 +4025,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
           { count: dirty.length, files },
         );
       }
-      const fetched = await this.worktree.fetchBranch(g.localRepoPath, base, await this.gitToken(g.localRepoPath));
+      const fetched = await this.worktree.fetchBranch(g.localRepoPath, base, await this.gitToken(g.localRepoPath), g.gitProvider);
       if (fetched === "absent" || fetched === "skipped")
         throw new CodedError("pr_conflict_no_base", `на origin немає гілки ${base}`, { base });
       if (fetched === "failed")
@@ -4044,7 +4057,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     let ok = true;
     try {
       if (await this.worktree.mergeInProgress(dir)) await this.worktree.commitMerge(dir, KERMANYCH_COAUTHOR);
-      await this.worktree.pushBranch(g.localRepoPath, s.branch, token);
+      await this.worktree.pushBranch(g.localRepoPath, s.branch, token, g.gitProvider);
       notice = clean
         ? { text: `Базу origin/${base} злито без конфліктів, гілку ${s.branch} запушено.`, code: "conflict_fix_merged_clean", params: { base, branch: s.branch } }
         : { text: `Конфлікти з origin/${base} розвʼязано, гілку ${s.branch} запушено.`, code: "conflict_fix_pushed", params: { base, branch: s.branch } };
@@ -4091,7 +4104,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // Open a pull request for the session's branch by delegating to its own omp agent: it already
   // has the repo's CLAUDE.md/AGENTS.md (auto-loaded) in context, so it honours the repo's own
   // ### PR/Commit Conventions when present and Kermanych's fallback otherwise, then commits,
-  // pushes, and opens the PR via `gh`. Async — progress streams on the session's normal feed,
+  // pushes, and opens the PR with the `open_pull_request` tool. Async — progress streams on the session's normal feed,
   // mirroring resolveConflict; the branch/worktree are left intact (the PR lives on the remote).
   //
   // The card's status is NOT moved here. Committing and pushing is real work and has to read
@@ -4131,11 +4144,12 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     }
     // Kermanych's base sync (docs/specs/2026-10-14-create-pr-base-sync.md, decision 8) goes right
     // after the instruction, whatever its source, so an overridden PR agent still brings the base in.
+    // Then how the branch is pushed and the PR opened (docs/specs/2026-12-07-git-providers.md,
+    // decision 6): the token form of the project's provider and the `open_pull_request` tool, which
+    // also prefixes a «Посіпака» session's title (decision 14).
     const base = this.syncBase(s, g);
-    const sync = base ? `\n\n${baseSyncBlock(base)}` : "";
-    // A «Посіпака» session's PR is told apart by its title (docs/specs/2026-10-23-minion-auto-run.md,
-    // decision 10); appended like the sync, so neither an override nor the repo's conventions drop it.
-    const title = s.minion ? `\n\n${MINION_PR_TITLE_RULE}` : "";
+    const provider = await this.repoProvider(g, s.prUrl);
+    const sync = (base ? `\n\n${baseSyncBlock(base, provider)}` : "") + `\n\n${openPrBlock(provider)}`;
     // The size warning (docs/specs/2026-11-26-agentic-maturity-quick-wins.md) is measured here over
     // the same listing the «Завершити» sheet shows. A listing that fails only loses the warning:
     // it must never stop the pull request.
@@ -4143,7 +4157,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // A cross-repo session opens one PR per repository with changes, cross-linked
     // (docs/specs/2026-12-02-cross-repo-cards.md, decision 8); its URLs are matched to their
     // repositories by `origin`, read before the send so the turn's first URL already matches.
-    const cross = this.crossRepoEntries(s).entries;
+    const cross = await this.withProviders(this.crossRepoEntries(s).entries);
     const repos = cross.length ? `\n\n${crossRepoPrBlock(cross)}` : "";
     const repoKeys = cross.length ? await this.repoKeys(s) : undefined;
     // The reflection step (docs/specs/2026-11-06-skill-improvement-reflection.md) goes last, after
@@ -4158,7 +4172,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
           baseLine,
         },
         template,
-      ) + sync + repos + title + size + block + artifacts + reflect;
+      ) + sync + repos + size + block + artifacts + reflect;
 
     // A send parked for an agent slot replays this whole call later, so the flags below are armed
     // for the turn that call starts, not now on a child that is not running it.
@@ -4213,8 +4227,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // The same base sync as createPullRequest: «Закоміти» is the one-click update for an open PR
     // whose base moved.
     const base = this.syncBase(s, g);
+    const provider = await this.repoProvider(g, s.prUrl);
     // Every repository of a cross-repo session (docs/specs/2026-12-02-cross-repo-cards.md, decision 8).
-    const cross = this.crossRepoEntries(s).entries;
+    const cross = await this.withProviders(this.crossRepoEntries(s).entries);
     const repoKeys = cross.length ? await this.repoKeys(s) : undefined;
     const prompt =
       renderInstruction(
@@ -4225,7 +4240,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
         },
         template,
       ) +
-      (base ? `\n\n${baseSyncBlock(base)}` : "") +
+      (base ? `\n\n${baseSyncBlock(base, provider)}` : "") +
+      `\n\n${gitPushBlock(provider)}` +
       (cross.length ? `\n\n${crossRepoCommitBlock(cross)}` : "") +
       block +
       (this.browser?.skillReflection(id) ?? "");
@@ -4264,33 +4280,59 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // A URL of no known repository still marks the session as having a PR, as for a single-repo
   // session; it is never stored.
   private capturePrUrls(id: string, l: Live, keys: Map<string, string>, urls: string[]): void {
-    if (!urls.length) return;
+    const stored = this.storePrUrls(
+      id,
+      l,
+      urls.map((url) => {
+        const key = prRepoKey(url);
+        return { owner: key ? keys.get(key) : undefined, url };
+      }),
+      false,
+    );
+    // A linked repository's PR is news to «Петля після ПР» even when the session already had one.
+    if (stored === "stored") this.pushUpdate(id);
+  }
+
+  // A pull request `open_pull_request` opened (or found open) for the session's repository of
+  // `projectId` (docs/specs/2026-12-07-git-providers.md, decision 15): recorded at once, the same
+  // way a URL in the transcript is, and replacing the repository's earlier URL — the host just
+  // answered with this one. The regex capture of the turn then finds nothing new.
+  recordPullRequest(sessionId: string, projectId: string, url: string): void {
+    const written = this.storePrUrls(sessionId, this.map.get(sessionId), [{ owner: projectId, url }], true);
+    if (written) this.pushUpdate(sessionId);
+  }
+
+  // Store PR URLs on the session row and its live state: each on its owner repository, the
+  // session's own (`prUrl`) or a linked one (its `extraRepos` row); `replace` overwrites a
+  // repository's URL instead of keeping its first. Marks the session `prOpened`. Answers
+  // "stored" when a repository's URL changed, "opened" when only the flag did, "" for nothing.
+  private storePrUrls(id: string, l: Live | undefined, urls: { owner: string | undefined; url: string }[], replace: boolean): "stored" | "opened" | "" {
+    if (!urls.length) return "";
     const row = this.registry.listSessions().find((x) => x.id === id);
-    if (!row) return;
+    if (!row) return "";
     let prUrl = row.prUrl;
     const extraRepos = (row.extraRepos ?? []).map((r) => ({ ...r }));
-    for (const url of urls) {
-      const key = prRepoKey(url);
-      const owner = key ? keys.get(key) : undefined;
-      if (owner === row.projectId) prUrl ||= url;
+    for (const { owner, url } of urls) {
+      if (owner === row.projectId) prUrl = replace ? url : prUrl || url;
       else {
         const r = extraRepos.find((x) => x.projectId === owner);
-        if (r && !r.prUrl) r.prUrl = url;
+        if (r && (replace || !r.prUrl)) r.prUrl = url;
       }
     }
     const stored = prUrl !== row.prUrl || extraRepos.some((r, i) => r.prUrl !== row.extraRepos?.[i]?.prUrl);
-    if (row.prOpened && !stored) return;
-    l.prOpened = true;
-    l.live.prOpened = true;
-    if (prUrl) l.live.prUrl = prUrl;
+    if (row.prOpened && !stored) return "";
+    if (l) {
+      l.prOpened = true;
+      l.live.prOpened = true;
+      if (prUrl) l.live.prUrl = prUrl;
+    }
     this.registry.updateSession(id, {
       prOpened: true,
       ...(prUrl ? { prUrl } : {}),
       ...(extraRepos.length ? { extraRepos } : {}),
       ...(row.prOpened ? {} : { prOpenedAt: new Date().toISOString() }),
     });
-    // A linked repository's PR is news to «Петля після ПР» even when the session already had one.
-    if (stored) this.pushUpdate(id);
+    return stored ? "stored" : "opened";
   }
 
   // ── «Синергія» (docs/specs/2026-11-06-synergy.md) ─────────────────────────────────────────────
@@ -4512,7 +4554,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       return this.readSynergySteps(s, dir);
     });
     if (!view.steps.some((x) => x.kind === "change")) throw new Error("nothing to hand over yet: the prototype has no checkpoint");
-    await this.worktree.pushBranch(project.localRepoPath, s.branch, await this.gitToken(project.localRepoPath));
+    await this.worktree.pushBranch(project.localRepoPath, s.branch, await this.gitToken(project.localRepoPath), project.gitProvider);
     return { branch: s.branch, base: view.base };
   }
 
@@ -5602,42 +5644,43 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
 
   // One repository's merged-PR check (the single-repo answer, decision 4 above).
   private async repoPrCheck(s: Session, r: SessionPrRepo): Promise<PrCheck> {
-    const src = await this.githubPrSource(r.prUrl, r.repoPath);
-    const gh = new GithubClient(src.token);
-    const stored = src.stored;
-    const report = (p: GithubPull, state: PrCheckState): PrCheck => ({ state, url: p.html_url, number: p.number });
-    const merged = async (p: GithubPull): Promise<PrCheck> => ({ ...report(p, "merged"), leftover: await this.prLeftover(r.dir, s.branch, p.head.sha) });
+    const src = await this.prSource(r);
+    const gh = src.host;
+    if (!gh) return { state: "unsupported" };
+    const provider = src.provider;
+    const report = (p: HostPull, state: PrCheckState): PrCheck => ({ state, url: p.url, number: p.number, provider });
+    const merged = async (p: HostPull): Promise<PrCheck> => ({ ...report(p, "merged"), leftover: await this.prLeftover(r.dir, s.branch, p.headSha) });
     try {
-      let storedPull: GithubPull | undefined;
-      if (stored) {
-        storedPull = await gh.pull(stored.owner, stored.repo, stored.number);
-        if (storedPull.merged_at) return await merged(storedPull);
+      let storedPull: HostPull | undefined;
+      if (src.stored) {
+        storedPull = await gh.pull(src.stored);
+        if (storedPull.state === "merged") return await merged(storedPull);
       }
-      const remote = await src.remote();
-      if (!remote || !s.branch) return storedPull ? report(storedPull, storedPull.state) : { state: "unsupported" };
-      let closed: GithubPull[];
+      const remote = src.remote;
+      if (!remote || !s.branch) return storedPull ? report(storedPull, storedPull.state) : { state: "unsupported", provider };
+      let closed: HostPull[];
       try {
-        closed = await gh.closedPullsByHead(remote.owner, remote.repo, `${remote.owner}:${s.branch}`);
+        closed = await gh.pullsByBranch(remote, s.branch, "closed");
       } catch (err) {
         // The stored PR's own answer stands when only the fallback failed.
         if (storedPull) return report(storedPull, storedPull.state);
         throw err;
       }
       const ours = this.sessionPulls(s, r.base, closed).sort(
-        (a, b) => Date.parse(b.merged_at ?? b.created_at) - Date.parse(a.merged_at ?? a.created_at),
+        (a, b) => Date.parse(b.mergedAt ?? b.createdAt) - Date.parse(a.mergedAt ?? a.createdAt),
       );
-      const replacement = ours.find((p) => p.merged_at);
+      const replacement = ours.find((p) => p.state === "merged");
       if (replacement) return await merged(replacement);
       if (storedPull) return report(storedPull, storedPull.state);
       // No closed PR: an open one (the listing above holds closed ones only) is the stored URL's,
       // or — a cross-repo repository whose URL was never matched — found by its branch.
       if (!ours[0] && r.linked) {
-        const open = this.sessionPulls(s, r.base, await gh.pullsByHead(remote.owner, remote.repo, `${remote.owner}:${s.branch}`, "open"));
+        const open = this.sessionPulls(s, r.base, await gh.pullsByBranch(remote, s.branch, "open"));
         if (open[0]) return report(open[0], "open");
       }
-      return ours[0] ? report(ours[0], "closed") : { state: "not_found" };
+      return ours[0] ? report(ours[0], "closed") : { state: "not_found", provider };
     } catch (err) {
-      return { state: githubFailure(err) };
+      return { state: hostFailure(err), provider };
     }
   }
 
@@ -5647,21 +5690,75 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     return this.worktree.hasUncommitted(r.dir);
   }
 
-  // The GitHub side of a pull request, shared by the merged-PR check and «Петля після
-  // ПР» (docs/specs/2026-11-23-pr-feedback-loop.md, decision 11): the bound repo's `GIT_TOKEN`
-  // ("" without one), the stored GitHub PR URL, and the owner/repo a branch lookup reads — from
-  // `origin`, read only when asked, else from the stored URL when the remote is not a GitHub one.
-  async githubPrSource(prUrl: string | undefined, repoPath: string): Promise<GithubPrSource> {
-    const token = await this.gitToken(repoPath);
-    const stored = prUrl ? parseGithubPrUrl(prUrl) : null;
-    return { token, stored, remote: async () => parseGithubRemote(await this.worktree.originUrl(repoPath)) ?? stored };
+  // The host side of a pull request, shared by the merged-PR check, «Петля після ПР»
+  // (docs/specs/2026-11-23-pr-feedback-loop.md, decision 11) and the session's PR tools
+  // (docs/specs/2026-12-07-git-providers.md). `etags`: the loop's conditional-request cache
+  // (GitHub only).
+  async prSource(r: { prUrl?: string; repoPath: string; projectId: string }, etags?: GitHostEtagCache): Promise<PrSource> {
+    const override = this.registry.listProjects().find((p) => p.id === r.projectId)?.gitProvider;
+    const origin = await this.worktree.originUrl(r.repoPath).catch(() => "");
+    const provider = gitProviderOf(override, origin) ?? parsePullUrl(r.prUrl)?.provider;
+    const token = await this.gitToken(r.repoPath);
+    if (!provider) return { token, stored: null, remote: null };
+    const stored = parsePullUrl(r.prUrl, provider);
+    const remote = parseRemote(origin, provider) ?? (stored ? { provider, host: stored.host, path: stored.path } : null);
+    const host = remote?.host ?? stored?.host ?? GIT_PROVIDER_DEFAULT_HOST[provider];
+    return { provider, token, stored, remote, host: createGitHost(provider, host, token, { etags }) };
   }
 
   // The session's own PRs of a branch listing: into the repository's base (when one is known),
   // opened since the session — an old PR from a reused branch name is somebody else's history.
-  sessionPulls(s: Session, base: string, pulls: GithubPull[]): GithubPull[] {
+  sessionPulls(s: Session, base: string, pulls: HostPull[]): HostPull[] {
     const since = Date.parse(s.createdAt);
-    return pulls.filter((p) => (!base || p.base.ref === base) && Date.parse(p.created_at) >= since);
+    return pulls.filter((p) => (!base || p.base === base) && Date.parse(p.createdAt) >= since);
+  }
+
+  // Whether `branch` reached `origin`: the remote-tracking ref a push leaves in the worktree
+  // (`open_pull_request` refuses before it, docs/specs/2026-12-07-git-providers.md).
+  async branchPushed(dir: string, branch: string): Promise<boolean> {
+    return !!(await this.worktree.revParse(dir, `refs/remotes/origin/${branch}`).catch(() => ""));
+  }
+
+  // The provider a repository's PR and commit turns are written for: the project's, else the one
+  // its origin says, else the one its stored PR URL says (as prSource). Undefined: the prompts name
+  // no host and use GitHub's token username.
+  private async repoProvider(g: Project, prUrl?: string): Promise<GitProvider | undefined> {
+    let origin = "";
+    try {
+      origin = await this.worktree.originUrl(g.localRepoPath);
+    } catch {
+      /* no readable origin: the override or the stored URL decides */
+    }
+    return gitProviderOf(g.gitProvider, origin) ?? parsePullUrl(prUrl)?.provider;
+  }
+
+  // A multi-repo session's entries with each repository's own provider, so a task across GitHub
+  // and GitLab repositories pushes each with its own token username.
+  private withProviders(entries: RepoEntry[]): Promise<RepoEntry[]> {
+    return Promise.all(entries.map(async (e) => ({ ...e, provider: await this.repoProvider(e.project) })));
+  }
+
+  // Local mergeability (prMergeable) by `<base commit>:<head commit>`: merge-tree runs once per
+  // change of either side, not on every loop tick. Bounded; the oldest answer goes first.
+  private localMergeable = new Map<string, "clean" | "conflict">();
+
+  // Whether a PR's head merges into its base, for a host that does not say (Bitbucket,
+  // docs/specs/2026-12-07-git-providers.md, decision 12): both branches fetched into the bound
+  // repo with its `GIT_TOKEN`, as «Виправити» fetches the base, then merged in the object store
+  // (WorktreeService.mergeTreeConflict). A failed fetch or an old git: unknown.
+  async prMergeable(r: { repoPath: string }, base: string, head: string, provider: GitProvider): Promise<"clean" | "conflict" | "unknown"> {
+    const token = await this.gitToken(r.repoPath);
+    for (const branch of [base, head]) if ((await this.worktree.fetchBranch(r.repoPath, branch, token, provider)) !== "fetched") return "unknown";
+    const [b, h] = await Promise.all([this.worktree.revParse(r.repoPath, `refs/remotes/origin/${base}`), this.worktree.revParse(r.repoPath, `refs/remotes/origin/${head}`)]);
+    if (!b || !h) return "unknown";
+    const key = `${b}:${h}`;
+    const known = this.localMergeable.get(key);
+    if (known) return known;
+    const answer = await this.worktree.mergeTreeConflict(r.repoPath, base, head);
+    if (answer === "unknown") return answer;
+    if (this.localMergeable.size >= 500) this.localMergeable.delete(this.localMergeable.keys().next().value!);
+    this.localMergeable.set(key, answer);
+    return answer;
   }
 
   // «Закрити задачу»: the server re-checks the merge itself, so the UI cannot use this route to

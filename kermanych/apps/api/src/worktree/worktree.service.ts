@@ -4,7 +4,7 @@ import { spawn } from "node:child_process";
 import { appendFile, mkdir, readdir, readFile, realpath, rm, rmdir, stat } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { addedFileDiff, splitDiff, type SplitDiff } from "./split-diff";
-import { isGitBranchName, worktreeDir, WORKTREE_FOLDERS, type TreeEntry, type FileContent, type ReleaseCommit } from "@kermanych/core";
+import { isGitBranchName, worktreeDir, WORKTREE_FOLDERS, type GitProvider, type TreeEntry, type FileContent, type ReleaseCommit } from "@kermanych/core";
 import { credentialEnv } from "../git/git-credentials";
 import { ompServices, within } from "../runtime/omp-services";
 import { runWorktreeTeardown } from "./worktree-config";
@@ -74,8 +74,8 @@ function git(
   cwd: string,
   args: string[],
   opts: { env?: NodeJS.ProcessEnv; timeoutMs?: number } = {},
-): Promise<{ ok: boolean; out: string }> {
-  const { promise, resolve } = Promise.withResolvers<{ ok: boolean; out: string }>();
+): Promise<{ ok: boolean; out: string; code?: number | null }> {
+  const { promise, resolve } = Promise.withResolvers<{ ok: boolean; out: string; code?: number | null }>();
   const group = opts.timeoutMs !== undefined && process.platform !== "win32";
   const p = spawn("git", ["-C", cwd, ...args], { env: opts.env, detached: group });
   const chunks: Buffer[] = [];
@@ -102,7 +102,7 @@ function git(
   });
   p.on("close", (code) => {
     clearTimeout(timer);
-    resolve({ ok: code === 0, out: output() });
+    resolve({ ok: code === 0, out: output(), code });
   });
   return promise;
 }
@@ -279,9 +279,10 @@ export class WorktreeService {
   // synergy.md, decision 2). `token`, the project's GIT_TOKEN, reaches git as a credential helper
   // (credentialEnv), so an https origin authenticates as the project's account; without one, and
   // over SSH, the machine's own credentials do. No prompt, a timeout; git's own message on failure.
-  async pushBranch(repoDir: string, branch: string, token: string): Promise<void> {
+  // `provider`, the project's git provider, picks the token's username; without it, origin's host.
+  async pushBranch(repoDir: string, branch: string, token: string, provider?: GitProvider): Promise<void> {
     if (!isGitBranchName(branch)) throw new Error(`not a branch name: ${branch}`);
-    const env = credentialEnv(token);
+    const env = await this.remoteEnv(repoDir, token, provider);
     const r = await this.serialRemote(repoDir, () =>
       git(repoDir, ["push", "--quiet", "--set-upstream", "origin", `refs/heads/${branch}:refs/heads/${branch}`], { env, timeoutMs: PUSH_TIMEOUT_MS }),
     );
@@ -840,19 +841,26 @@ export class WorktreeService {
   // — «Виправити» on a PR conflict fetches the base this way (docs/specs/2026-12-02-status-line-
   // conflict-fix.md). The explicit refspec writes the remote-tracking ref even in a clone whose
   // configured refspec does not cover the branch, and a `+refs/heads/…` argument can never be
-  // read as an option.
-  async fetchBranch(repoDir: string, branch: string, token = ""): Promise<BranchFetch> {
+  // read as an option. `provider` as in pushBranch.
+  async fetchBranch(repoDir: string, branch: string, token = "", provider?: GitProvider): Promise<BranchFetch> {
     const remotes = await git(repoDir, ["remote"]);
     const hasOrigin = remotes.ok && remotes.out.split("\n").some((name) => name.trim() === "origin");
     if (!hasOrigin || !isGitBranchName(branch)) return "skipped";
+    const env = await this.remoteEnv(repoDir, token, provider);
     const r = await this.serialRemote(repoDir, () =>
       git(repoDir, ["fetch", "--quiet", "--no-tags", "origin", `+refs/heads/${branch}:refs/remotes/origin/${branch}`], {
-        env: credentialEnv(token),
+        env,
         timeoutMs: BRANCH_FETCH_TIMEOUT_MS,
       }),
     );
     if (r.ok) return "fetched";
     return /couldn't find remote ref/i.test(r.out) ? "absent" : "failed";
+  }
+
+  // credentialEnv for a call to origin. Only a token needs a username, and only then is origin's
+  // URL read for the provider the caller did not name.
+  private async remoteEnv(repoDir: string, token: string, provider: GitProvider | undefined): Promise<NodeJS.ProcessEnv> {
+    return credentialEnv(token, token && !provider ? await this.originUrl(repoDir) : undefined, provider);
   }
 
   // «Виправити» on a PR conflict: `origin/<base>` merged into the session's branch without a
@@ -862,6 +870,17 @@ export class WorktreeService {
   async mergeBase(dir: string, base: string): Promise<{ ok: boolean; out: string }> {
     if (!isGitBranchName(base)) return { ok: false, out: `not a branch name: ${base}` };
     return git(dir, ["merge", "--no-commit", `refs/remotes/origin/${base}`]);
+  }
+
+  // Whether `origin/<head>` merges into `origin/<base>` as the refs stand (fetch both first), for a
+  // host that says nothing of a PR's conflict — Bitbucket (docs/specs/2026-12-07-git-providers.md,
+  // decision 12). `git merge-tree --write-tree` (git 2.38+) merges in the object store alone, no
+  // tree or index touched: exit 0 clean, 1 conflicted. Anything else — an older git that knows no
+  // `--write-tree`, a ref that does not resolve — is unknown.
+  async mergeTreeConflict(repoDir: string, base: string, head: string): Promise<"clean" | "conflict" | "unknown"> {
+    if (!isGitBranchName(base) || !isGitBranchName(head)) return "unknown";
+    const r = await git(repoDir, ["merge-tree", "--write-tree", "--no-messages", `refs/remotes/origin/${base}`, `refs/remotes/origin/${head}`]);
+    return r.code === 0 ? "clean" : r.code === 1 ? "conflict" : "unknown";
   }
 
   // True while a merge waits for its commit (`MERGE_HEAD` exists), conflicted or not.

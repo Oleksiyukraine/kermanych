@@ -2,6 +2,7 @@ import type { MessageSchema } from '../schema';
 import { agentAbout } from './agent-about';
 export const en: MessageSchema = {
   common: {
+    gitHost: 'the git host',
     login: {
       hint: 'The shared team task board. Sign in to see projects and tasks.',
       signingIn: 'Signing in…',
@@ -741,15 +742,15 @@ export const en: MessageSchema = {
         merged: 'merged',
         closed: 'closed without merging',
         notFound: 'PR not found',
-        unsupported: 'not a GitHub remote',
+        unsupported: 'unknown git provider',
         noAccess: 'no access (check GIT_TOKEN)',
-        rateLimited: 'GitHub API rate limit',
+        rateLimited: '{host} API rate limit',
         offline: 'no network',
         error: 'could not check',
       },
       mergedTitle: 'PR merged',
-      mergedLead: '{pr} is merged on GitHub. Close the task? The session finishes as with “Finish”: the worktree goes, the branch stays, the card moves to “Done”.',
-      mergedLeadAll: 'Every PR of the task is merged on GitHub. Close the task? The session finishes as with “Finish”: the worktrees go, the branches stay, the card moves to “Done”.',
+      mergedLead: '{pr} is merged on {host}. Close the task? The session finishes as with “Finish”: the worktree goes, the branch stays, the card moves to “Done”.',
+      mergedLeadAll: 'Every PR of the task is merged. Close the task? The session finishes as with “Finish”: the worktrees go, the branches stay, the card moves to “Done”.',
       leftoverDirty: 'The worktree has uncommitted changes.',
       leftoverUnpushed: 'The branch has commits that are not in the PR.',
       leftoverBranch: 'After closing they will remain only on the branch {branch}. To deliver them, press “Not now” and open a new PR.',
@@ -1510,11 +1511,16 @@ export const en: MessageSchema = {
       pick: 'Choose a folder…',
       quick: 'Quick create: no folder on this machine',
       token: {
-        lead: 'The token is the key the agent uses to send its work to GitHub and open pull requests. It is kept only on this machine, in the project’s .env file.',
+        lead: 'The token is the key the agent uses to send its work to {host} and open pull requests. It is kept only on this machine, in the project’s .env file.',
+        provider: 'Where the repository lives',
+        server: 'Server',
+        serverHint: 'Your GitLab’s address if it is not gitlab.com: for example, gitlab.company.com.',
         label: 'Git token (GIT_TOKEN)',
         check: 'Check',
-        create: 'Create a token on GitHub',
+        create: 'Create a token on {host}',
         rights: 'Pick “Fine-grained token” with access to the repositories you need and the rights: Contents — Read and write, Pull requests — Read and write, Metadata — Read; for the PR feedback loop also Actions and Commit statuses — Read.',
+        rightsGitlab: 'A personal, project or group access token with the “api” scope (a merge request cannot be opened without it: read_api and write_repository are not enough) and the Developer role or higher in the project.',
+        rightsBitbucket: 'An Atlassian API token with the Bitbucket scopes read:user, read:workspace, read:repository, write:repository, read:pullrequest, write:pullrequest, read:pipeline. App passwords no longer work.',
         belongs: "The token belongs to {'@'}{login}",
         reuse: 'Use the token from project “{name}”',
         skipWarn: 'You can skip this, but without a token the agent cannot push changes or open pull requests.',
@@ -1522,12 +1528,11 @@ export const en: MessageSchema = {
       },
       repo: {
         tabs: {
-          github: 'GitHub',
           url: 'By URL',
           remote: 'Project repository',
           local: 'Already on this machine',
         },
-        githubNeedsToken: 'To see your GitHub repositories, you need the token from step 1.',
+        hostNeedsToken: 'To see your {host} repositories, you need the token from step 1.',
         toToken: 'Back to the token',
         search: 'Search repositories',
         noRepos: 'This token sees no repository. Check which repositories it has access to.',
@@ -1577,8 +1582,8 @@ export const en: MessageSchema = {
         toSettings: 'Done',
       },
       errors: {
-        tokenInvalid: 'GitHub did not accept this token. Check that it was copied in full and has not expired.',
-        rateLimited: 'GitHub is limiting requests for now. Wait a minute and try again.',
+        tokenInvalid: '{host} did not accept this token. Check that it was copied in full and has not expired.',
+        rateLimited: '{host} is limiting requests for now. Wait a minute and try again.',
         targetNotEmpty: 'A folder with this name already exists and is not empty. Go back and pick another folder or name.',
         invalidClone: 'Check the repository URL, the folder and the name: one of them is empty or invalid.',
         unreachable: 'The local Kermanych isn’t responding — check that it’s running.',
@@ -2125,6 +2130,11 @@ export const en: MessageSchema = {
       noCloudRowPending: 'The cloud has not responded yet, so shared settings have nowhere to be saved.',
     },
     git: {
+      provider: 'Git provider',
+      providerAuto: 'Automatic ({detected})',
+      providerNone: 'not detected',
+      providerNote: 'Where the repository lives: PRs, the PR feedback loop and the merge check work through its API. “Automatic” goes by the project’s repository URL. Shared with the team, saved at once.',
+      providerUnknown: 'The repository URL does not say where it lives. Pick the provider — without it PRs, the PR feedback loop and the merge check do not work.',
       defaultBranch: 'Default branch',
       branchPlaceholder: '— current repository branch —',
       branchBindHint:
@@ -3674,7 +3684,7 @@ export const en: MessageSchema = {
   statusLine: {
     label: 'Task stages',
     details: 'Details of the «{stage}» stage',
-    openPr: 'Open the PR on GitHub',
+    openPr: 'Open the PR on {host}',
     minimize: 'Fold the stages to bars',
     expand: 'Unfold the task stages',
     fixBusy: 'The agent is working — fix it once its turn ends',
@@ -3750,11 +3760,11 @@ export const en: MessageSchema = {
   },
   prLoop: {
     unavailable: {
-      not_github: 'loop unavailable: the PR is not on GitHub',
+      unsupported_host: 'loop unavailable: the project’s git provider is unknown — set it in settings → Git',
       no_token: 'loop unavailable: no GIT_TOKEN',
       no_access: 'loop unavailable: the token has no access to the repository',
-      rate_limited: 'loop waiting: GitHub rate limit reached',
-      offline: 'loop waiting: GitHub does not answer',
+      rate_limited: 'loop waiting: {host} rate limit reached',
+      offline: 'loop waiting: {host} does not answer',
       error: 'loop unavailable: could not read the PR',
     },
     busy: 'The session is busy — pass it on once it is free',
@@ -3768,6 +3778,7 @@ export const en: MessageSchema = {
       failure: '✗ {n} of {total} failed | ✗ {n} of {total} failed',
       stuck: 'CI hangs for {min} min',
       checksDenied: 'the token cannot read the CI of the PR: give it «Actions: read» and «Commit statuses: read» (a fine-grained token has no «Checks» permission)',
+      checksDeniedHost: 'the token cannot read the CI of the PR on {host}: GitLab needs the “api” scope, Bitbucket read:pipeline',
       viaActions: 'CI read from GitHub Actions: check runs are closed to a fine-grained token, so checks of other apps are not seen here',
     },
     review: {
@@ -3776,6 +3787,7 @@ export const en: MessageSchema = {
       none: 'review required',
       pending: '{n} new comment for the agent | {n} new comments for the agent',
       untrusted: 'not passed: the author has no access',
+      trustUnknown: 'the token cannot see the Bitbucket workspace’s members: comments are passed by hand',
       pass: 'Pass on',
     },
     mode: {

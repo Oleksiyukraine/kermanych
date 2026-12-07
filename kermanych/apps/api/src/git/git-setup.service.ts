@@ -14,7 +14,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readdir, realpath, rm, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
-import type { GitCloneState, GitInspect } from "@kermanych/core";
+import type { GitCloneState, GitInspect, GitProvider } from "@kermanych/core";
 import { SupervisorService } from "../supervisor/supervisor.service";
 import { WorktreeService } from "../worktree/worktree.service";
 import { credentialEnv, scrubToken } from "./git-credentials";
@@ -54,7 +54,7 @@ export function parseCloneProgress(line: string): { stage: string; percent: numb
   return { stage: m[1]!, percent: m[2] === undefined ? null : Math.min(100, Number(m[2])) };
 }
 
-export type CloneRequest = { url: string; parentDir: string; dirName: string; token?: string };
+export type CloneRequest = { url: string; parentDir: string; dirName: string; token?: string; provider?: GitProvider };
 
 type Job = {
   state: GitCloneState;
@@ -99,12 +99,13 @@ export class GitSetupService implements OnModuleDestroy {
   }
 
   // The branch `url`'s HEAD points at, read without cloning; null when the remote names none
-  // (an empty repository). A refusal carries git's own message, token masked.
-  async remoteHead(url: string, token = ""): Promise<string | null> {
+  // (an empty repository). A refusal carries git's own message, token masked. `provider` (the
+  // wizard's switch) picks the token's username; without it, the URL's host does.
+  async remoteHead(url: string, token = "", provider?: GitProvider): Promise<string | null> {
     const remote = url.trim();
     if (!remote) throw new Error("remote URL cannot be empty");
     const r = await runGit(homedir(), ["ls-remote", "--symref", "--", remote, "HEAD"], {
-      env: credentialEnv(token, remote),
+      env: credentialEnv(token, remote, provider),
       timeoutMs: REMOTE_HEAD_TIMEOUT_MS,
     });
     if (!r.ok) throw new Error(scrubToken(r.out.trim() || "git ls-remote timed out", token));
@@ -148,7 +149,7 @@ export class GitSetupService implements OnModuleDestroy {
     // left running would hold the stderr pipe open and the job would never settle.
     const child = spawn("git", ["clone", "--progress", "--", url, target], {
       cwd: parent,
-      env: credentialEnv(token, url),
+      env: credentialEnv(token, url, req.provider),
       stdio: ["ignore", "ignore", "pipe"],
       detached: true,
     });

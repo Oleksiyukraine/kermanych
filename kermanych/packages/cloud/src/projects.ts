@@ -5,10 +5,10 @@
 // surface; refusals surface as thrown postgrest messages.
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { CloudProject } from "./types";
-import { docsPolicy, isPlatform, type Platform, type ThinkingLevel } from "@kermanych/core";
+import { docsPolicy, isGitProvider, isPlatform, type GitProvider, type Platform, type ThinkingLevel } from "@kermanych/core";
 
 const PROJECT_COLUMNS =
-  "id, name, workspace_id, git_remote_url, conventions, platform, default_branch, default_model, default_effort, carry_files, env_keys, color, doc_folders, docs_required, docs_policy, created_at";
+  "id, name, workspace_id, git_remote_url, conventions, platform, git_provider, default_branch, default_model, default_effort, carry_files, env_keys, color, doc_folders, docs_required, docs_policy, created_at";
 
 type ProjectRow = {
   id: string;
@@ -17,6 +17,7 @@ type ProjectRow = {
   git_remote_url: string | null;
   conventions: string | null;
   platform: string | null;
+  git_provider: string | null;
   default_branch: string | null;
   default_model: string | null;
   default_effort: string | null;
@@ -37,7 +38,7 @@ export type CloudProjectPatch = Partial<
     CloudProject,
     "name" | "workspaceId" | "gitRemoteUrl" | "conventions" | "defaultBranch" | "defaultModel" | "carryFiles" | "envKeys" | "docFolders" | "docsRequired" | "docsPolicy" | "color"
   >
-> & { defaultEffort?: ThinkingLevel | ""; platform?: Platform | "" };
+> & { defaultEffort?: ThinkingLevel | ""; platform?: Platform | ""; gitProvider?: GitProvider | "" };
 
 export function toCloudProject(row: ProjectRow): CloudProject {
   const p: CloudProject = {
@@ -62,6 +63,8 @@ export function toCloudProject(row: ProjectRow): CloudProject {
   // Plain text with no CHECK in Postgres (20261103090000): a value this build does not know
   // reads as «Не визначено», the same as NULL, rather than leaking into the gate.
   if (isPlatform(row.platform)) p.platform = row.platform;
+  // The CHECK keeps the column to the three ids; the guard keeps a row from a newer schema out.
+  if (isGitProvider(row.git_provider)) p.gitProvider = row.git_provider;
   if (row.default_branch !== null) p.defaultBranch = row.default_branch;
   if (row.default_model !== null) p.defaultModel = row.default_model;
   if (row.default_effort !== null) p.defaultEffort = row.default_effort as ThinkingLevel;
@@ -81,6 +84,8 @@ export function toProjectRow(patch: CloudProjectPatch): Record<string, unknown> 
   if (patch.gitRemoteUrl !== undefined) row.git_remote_url = patch.gitRemoteUrl.trim() || null;
   if (patch.conventions !== undefined) row.conventions = patch.conventions.trim() || null;
   if (patch.platform !== undefined) row.platform = patch.platform || null;
+  // "" = back to «Автоматично»: the provider the remote says.
+  if (patch.gitProvider !== undefined) row.git_provider = patch.gitProvider || null;
   if (patch.defaultBranch !== undefined) row.default_branch = patch.defaultBranch.trim() || null;
   if (patch.defaultModel !== undefined) row.default_model = patch.defaultModel.trim() || null;
   if (patch.defaultEffort !== undefined) row.default_effort = patch.defaultEffort.trim() || null;

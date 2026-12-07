@@ -347,16 +347,26 @@ skills and the team.
 on its first step opens the old short form instead (name, git remote, platform): a project in
 the cloud that this machine does not connect.
 
-1. **Доступ до git.** `GIT_TOKEN`, with a link to create a fine-grained GitHub token (Contents
-   and Pull requests read/write, Metadata read; for the PR feedback loop also Actions and Commit
-   statuses read — GitHub offers fine-grained tokens no «Checks» permission). «Використати токен
-   з проєкту X» copies the token of another project connected on this machine. «Перевірити» asks
-   GitHub whose token it
-   is. «Пропустити» goes on without one: cloning a public repository or picking an existing
-   folder works, but the agents cannot push or open pull requests until a token is set.
-2. **Репозиторій.** «GitHub» lists the repositories the token can read, with a search; «За URL»
-   takes any https or ssh URL; «Вже є на цій машині» picks a folder that is already a clone and
-   reads its `origin`, branch and name — nothing is cloned then.
+1. **Доступ до git.** A switch picks the git provider — GitHub, GitLab or Bitbucket (Cloud) —
+   and GitLab adds «Сервер» (`gitlab.com` by default, or your self-managed host). Then
+   `GIT_TOKEN`, with a link to create one and the permissions it needs:
+   - **GitHub:** a fine-grained token (Contents and Pull requests read/write, Metadata read; for
+     the PR feedback loop also Actions and Commit statuses read — GitHub offers fine-grained
+     tokens no «Checks» permission);
+   - **GitLab:** a personal, project or group access token with scope `api` (creating a merge
+     request needs it), role Developer or higher;
+   - **Bitbucket:** an Atlassian API token with scopes `read:user`, `read:workspace`,
+     `read:repository`, `write:repository`, `read:pullrequest`, `write:pullrequest`,
+     `read:pipeline` (all `…:bitbucket`). App passwords no longer work.
+
+   «Використати токен з проєкту X» copies the token of another project connected on this machine.
+   «Перевірити» asks the provider whose token it is. «Пропустити» goes on without one: cloning a
+   public repository or picking an existing folder works, but the agents cannot push or open pull
+   requests until a token is set.
+2. **Репозиторій.** The provider's tab («GitHub», «GitLab» or «Bitbucket») lists the
+   repositories the token can read, with a search; «За URL» takes any https or ssh URL; «Вже є на
+   цій машині» picks a folder that is already a clone and reads its `origin`, branch and name —
+   nothing is cloned then. Both set the provider switch from the URL.
 3. **Куди і як.** The parent folder (by default the one holding the last connected project,
    else `~/Projects`), the final path, the name, colour, platform and default branch (from the
    remote's `HEAD`). A path that exists and is not empty is refused.
@@ -378,13 +388,21 @@ not ignore that file, writing `GIT_TOKEN` (from the wizard or from Settings) app
 repository's `.git/info/exclude`, a local rule that is never committed, so an agent cannot
 commit the token.
 
-Routes: `POST /api/git/inspect` (`{ path }`), `POST /api/git/remote-head` (`{ url, token? }`),
-`POST /api/git/clone` (`{ url, parentDir, dirName, token? }`; progress through the `git_clone`
+Routes: `POST /api/git/inspect` (`{ path }`), `POST /api/git/remote-head` (`{ url, token?, provider? }`),
+`POST /api/git/clone` (`{ url, parentDir, dirName, token?, provider? }`; progress through the `git_clone`
 socket event), `GET /api/git/clone/:jobId`, `POST /api/git/clone/:jobId/cancel`,
-`POST /api/github/token-check` and `POST /api/github/repos` (`{ token }`; the token is only ever
-in the request body). A clone authenticates the way a «Синергія» push does: the token reaches
-git as a credential helper through the environment, never in the URL, the command line or the
-clone's `origin`.
+`POST /api/git-host/token-check` and `POST /api/git-host/repos` (`{ provider, server?, token }`; the
+token is only ever in the request body). A clone authenticates the way a «Синергія» push does: the
+token reaches git as a credential helper through the environment, never in the URL, the command
+line or the clone's `origin`; the username it pairs with is the provider's (`x-access-token`,
+`oauth2`, `x-token-auth`).
+
+**The git provider belongs to the project** (spec: `docs/specs/2026-12-07-git-providers.md`). It
+is read from the project's remote — `github.com`, a host starting with `gitlab.`, `bitbucket.org` —
+and Settings → project → «Git» → «Git-провайдер» sets it for a host whose name says nothing (a
+self-managed GitLab at `git.company.com`). The choice is the team's, stored on the project. Pull
+requests, the merged-PR check, the PR feedback loop and «Виправити» on a PR conflict work the same
+on all three; without a known provider they are unavailable and say so.
 
 **Membership is per workspace.** In a workspace's settings its owner invites a
 colleague by the email address their account signed in with, and that one
@@ -1783,7 +1801,9 @@ instead. Switching a project away from Web stops its web previews and closes its
   `report_finding` and `list_findings` (see «Agent findings» below); a Back-end project's
   sessions get only those, a Mobile project's get the preview and device tools instead of the
   browser ones. An API started without the desktop app still hands the server out, but it lists
-  no browser tools.
+  no browser tools. Agent sessions of a project with a known git provider also get the pull
+  request tools `open_pull_request`, `edit_pull_request`, `reply_to_review_comment` and
+  `read_ci_log` (see «Git providers» under «Base sync» below).
 - **The agent signs in itself.** When the project has test accounts («Тестування» → «⚙ Налаштування
   тестування»), agent and research sessions — and «Посіпака» runs — get `browser_type_credential`
   too (a Mobile project's agent: `device_type_credential`), and a «Test accounts» section of their
@@ -2336,23 +2356,25 @@ developer's machine. The direction is always task → session.
    that follow-up work onto the same branch, updating the open PR.
 
    **Merged PR.** The merge itself is not watched in the background. When you select a session in
-   «Агенти» that opened a PR and is not running a turn, it asks GitHub about that PR: the URL
-   the agent replied with, or, for a session from before the URL was kept or when that PR was
-   not merged, the closed PRs of the session's branch on `origin` (targeting its base, opened
-   after the session started). It authenticates with the project's `GIT_TOKEN`, or anonymously
-   when there is none (public repositories only); GitLab and Bitbucket PRs are not checked.
-   «Сесія» shows the PR and the answer — open, merged, closed without merge, or why it could
-   not tell (no access, GitHub API limit, no network). A merged PR opens «PR змерджено» with
+   «Агенти» that opened a PR and is not running a turn, it asks the project's git provider about
+   that PR: the URL the agent got back, or, for a session from before the URL was kept or when
+   that PR was not merged, the closed PRs of the session's branch on `origin` (targeting its base,
+   opened after the session started). It authenticates with the project's `GIT_TOKEN`, or
+   anonymously when there is none (public repositories only); a project whose provider is
+   unknown is not checked. «Сесія» shows the PR and the answer — open, merged, closed without
+   merge, or why it could not tell (no access, the provider's API limit, no network). A merged PR opens «PR змерджено» with
    «Закрити задачу»: the API checks the merge again and retires the session as «Завершити»
    does, without the documentation gate (the code is already in the base), so the card lands
    in «Завершені». The popup warns when uncommitted changes or commits made after the PR's
    last push would stay only on the branch. «Не зараз» closes it until you select the session
    again. (Spec: `docs/specs/2026-10-26-pr-merged-close-prompt.md`.)
 
-   **PR feedback loop.** While a session's GitHub PR is open, the local API polls it every
-   2 minutes (conditional requests, so an unchanged PR does not spend the GitHub API limit): the
-   CI of the PR's head commit (check runs and commit statuses) and its review comments. It needs
-   the project's `GIT_TOKEN`; without one the loop says so and does nothing. GitHub refuses a
+   **PR feedback loop.** While a session's PR is open, the local API polls it every
+   2 minutes (on GitHub with conditional requests, so an unchanged PR does not spend the API
+   limit): the CI of the PR's head commit and its review comments. It needs the project's
+   `GIT_TOKEN`; without one the loop says so and does nothing. CI is the head's check runs and
+   commit statuses on GitHub, its commit statuses (pipeline jobs and external CI) on GitLab and
+   Bitbucket. GitHub refuses a
    fine-grained token the check runs (it offers such tokens no «Checks» permission); the loop then
    reads the head's GitHub Actions jobs through the Actions API instead («Actions: read»), and the
    CI tooltip says checks of other GitHub Apps are not seen. A token that can read neither, or
@@ -2363,10 +2385,13 @@ developer's machine. The direction is always task → session.
    message to the agent with the failed checks and every new comment: it goes once every check
    of the head has finished (a check running over 60 minutes counts as hung and holds nothing),
    no new comment came for 5 minutes, and the session is not running a turn. The agent fixes,
-   pushes to the same branch, reads CI logs itself with `gh`, and replies on GitHub in each
-   comment's thread, marking its replies with `<!-- kermanych -->` so the loop never feeds them
-   back; it does not resolve threads. Only comments from people with write access (`OWNER`,
-   `MEMBER`, `COLLABORATOR`) and GitHub App bots reach the agent; others are shown with
+   pushes to the same branch, reads the failed jobs' logs with the `read_ci_log` tool, and answers
+   each comment in its thread with `reply_to_review_comment`, which marks the reply with
+   `<!-- kermanych -->` so the loop never feeds it back; it does not resolve threads. Only
+   comments from people with write access reach the agent — on GitHub `OWNER`, `MEMBER`,
+   `COLLABORATOR` and GitHub App bots, on GitLab project members with role Developer or higher and
+   bots, on Bitbucket members of the repository's workspace (a token without `read:workspace`
+   sees none, so every comment waits for you, and the tooltip says why); others are shown with
    «Передати» for you to pass by hand. Comments and CI results already there when the loop first
    sees a PR are not sent. After 3 rounds in a row without you the loop pauses and notifies you;
    writing to the session, passing feedback by hand or «Продовжити петлю» resets the count.
@@ -2375,8 +2400,10 @@ developer's machine. The direction is always task → session.
    round limit (1–10). A loop round does not notify you when it settles on «На ревʼю»; you are
    notified when the loop pauses, the PR is ready to merge (CI green, approved, no conflicts),
    manual mode has something to pass, or CI hangs. A merged or closed PR ends the loop; the
-   merge prompt above is unchanged. GitHub only. (Spec:
-   `docs/specs/2026-11-23-pr-feedback-loop.md`.)
+   merge prompt above is unchanged. Bitbucket does not say whether a PR conflicts with its base:
+   the API fetches the base and the PR's branch and asks `git merge-tree` once per new pair of
+   commits. (Specs: `docs/specs/2026-11-23-pr-feedback-loop.md`,
+   `docs/specs/2026-12-07-git-providers.md`.)
 
    **Status line.** Under the session's tabs in «Агенти», on every tab, the task's stages run
    left to right like a GitLab pipeline: `Задача → Агент → ПР → CI → Ревʼю → Злиття`, with
@@ -2390,7 +2417,7 @@ developer's machine. The direction is always task → session.
    strip unfolds it. The fold is one choice for the device (`kermanych.statusLine.minimized`
    in localStorage) and hides the action buttons. «Виправити» shows on either conflict the line
    marks ✗: a turn that ended mid-merge hands the unmerged files to «Вирішувач конфліктів»; an
-   open PR that GitHub reports as conflicting with its base makes the api fetch `origin/<base>`
+   open PR that its git host reports (on Bitbucket, `git merge-tree` finds) conflicting with its base makes the api fetch `origin/<base>`
    with the project's `GIT_TOKEN` and merge it into the branch — a clean merge is committed and
    pushed at once, conflicts go to «Вирішувач конфліктів» and the api pushes after the turn that
    completes the merge, however many turns that takes. It refuses while the agent works or the
@@ -2446,6 +2473,16 @@ developer's machine. The direction is always task → session.
    the measured size and asks for a `## Size` section in the PR body: the numbers and how the
    change could be split into smaller PRs. The PR still opens as it is; the warning is for the
    reviewer. Like the base sync, it rides any «Провізор» instruction, an override included.
+
+   **Git providers.** GitHub, GitLab (gitlab.com or self-managed) and Bitbucket Cloud work
+   alike. The agent pushes with git — the project's `GIT_TOKEN` passed inline as a credential
+   helper with the provider's username, or the machine's SSH key for an ssh `origin` — and opens
+   the PR only with the `open_pull_request` tool of its `kermanych` MCP server, never `gh`,
+   `glab` or curl: the local API asks the provider with the project's token and records the PR's
+   URL on the session at once. That step is Kermanych's own, appended after the «Провізор»
+   instruction even when a project overrides it. Without a `GIT_TOKEN`, a GitHub project falls
+   back to this machine's `gh` login (`gh auth token`), as before; GitLab and Bitbucket need the
+   token. (Spec: `docs/specs/2026-12-07-git-providers.md`.)
 
 Nothing else leaves your machine. Transcripts, the current tool, context usage, todo
 phases, interactive prompts and the provider-plan spend under the account name (read from
@@ -2532,15 +2569,17 @@ even when the two live in separate repositories (separate projects of one worksp
   session folder, keeping the branch in each repository; reopening brings them all back; deleting
   the session removes them and their branches.
 - **Pull requests.** «Створити ПР» asks the agent for one PR per repository that has changes,
-  each base-synced and pushed with that repository's own `GIT_TOKEN`, then a
-  `## Related pull requests` section in each PR linking the others. The PR URLs the agent prints
-  are matched to repositories by `origin`. After the turn, every repository's pushed branch is
+  each base-synced and pushed with that repository's own `GIT_TOKEN` and opened on that
+  repository's own git provider, then a `## Related pull requests` section in each PR linking the
+  others (`edit_pull_request` with `repository`). The PR URLs are matched to repositories by
+  `origin`. After the turn, every repository's pushed branch is
   checked against its base. «Петля після ПР» watches every PR of the session separately: the
   status line lists each other repository's PR with its CI, review and its own «Продовжити
   петлю» / «Передати агенту»; a round for one of them tells the agent which repository to work
   in.
-- **Done only when all are merged.** The merged-PR check asks GitHub about every repository
-  that needs a PR (one whose URL was captured, or whose branch carries work past its base).
+- **Done only when all are merged.** The merged-PR check asks each repository's git provider
+  about every repository that needs a PR (one whose URL was captured, or whose branch carries
+  work past its base).
   «Сесія» lists each PR with its state, so a partly merged card shows which are still open;
   «PR змерджено» / «Закрити задачу» appears only once all of them are merged, and only then does
   the card move to «Завершені».

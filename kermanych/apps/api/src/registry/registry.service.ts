@@ -6,8 +6,8 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { mkdirSync } from "node:fs";
 import { Subject } from "rxjs";
-import { isThinkingLevel, isNativeHarness, isAgentLanguage, isSkillImprovementLevel, DEFAULT_SKILL_IMPROVEMENT_LEVEL, isFindingKind, isPlatform, parseFindingTarget, docsPolicy, combineReportWrites, readMinionResult, isMinionPauseCode, clampMinionCap, MINION_CAP_DEFAULT, isDevicePlatform, ACTIVE_STATUSES, validateScheduleSpec, isScheduleRunReaction, SCHEDULE_RUNS_KEEP, SCHEDULE_SLIPS_KEEP, ACTIVITY_SPAN_KINDS, analyticsSessionClass, normalizePrLoopSettings, PR_LOOP_DEFAULTS, isRestartHold } from "@kermanych/core";
-import type { AgentFinding, DeviceChoice, DocsPolicy, FindingReport, FindingTarget, LimitPause, LimitPauseSettings, MinionPause, MinionResult, NativeSettings, Platform, Project, QuestionnaireSettings, ResourceDecision, RestartHold, RestartResumeSettings, SelfInstall, Session, SessionDevice, SessionRepo, SessionStatus, ThinkingLevel, Usage, AgentLanguage, SkillImprovementLevel, TaskReportsWrite, TesterSettings, ScheduledTask, ScheduleRun, ScheduleRunReason, ScheduleRunStatus, ScheduleRunTrigger, ScheduleSlip, ActivitySpanKind, ActivitySpanRow, AnalyticsFindingRow, AnalyticsImportState, AnalyticsInput, AnalyticsSessionClass, AnalyticsSessionRow, UsageHourRow, PrLoopSettings, RemotePushSubscription, TestRunStatus, WorktreeSetupRun } from "@kermanych/core";
+import { isThinkingLevel, isNativeHarness, isAgentLanguage, isSkillImprovementLevel, DEFAULT_SKILL_IMPROVEMENT_LEVEL, isFindingKind, isGitProvider, isPlatform, parseFindingTarget, docsPolicy, combineReportWrites, readMinionResult, isMinionPauseCode, clampMinionCap, MINION_CAP_DEFAULT, isDevicePlatform, ACTIVE_STATUSES, validateScheduleSpec, isScheduleRunReaction, SCHEDULE_RUNS_KEEP, SCHEDULE_SLIPS_KEEP, ACTIVITY_SPAN_KINDS, analyticsSessionClass, normalizePrLoopSettings, PR_LOOP_DEFAULTS, isRestartHold } from "@kermanych/core";
+import type { AgentFinding, DeviceChoice, DocsPolicy, FindingReport, FindingTarget, GitProvider, LimitPause, LimitPauseSettings, MinionPause, MinionResult, NativeSettings, Platform, Project, QuestionnaireSettings, ResourceDecision, RestartHold, RestartResumeSettings, SelfInstall, Session, SessionDevice, SessionRepo, SessionStatus, ThinkingLevel, Usage, AgentLanguage, SkillImprovementLevel, TaskReportsWrite, TesterSettings, ScheduledTask, ScheduleRun, ScheduleRunReason, ScheduleRunStatus, ScheduleRunTrigger, ScheduleSlip, ActivitySpanKind, ActivitySpanRow, AnalyticsFindingRow, AnalyticsImportState, AnalyticsInput, AnalyticsSessionClass, AnalyticsSessionRow, UsageHourRow, PrLoopSettings, RemotePushSubscription, TestRunStatus, WorktreeSetupRun } from "@kermanych/core";
 
 // A watched session's loop bookkeeping (docs/specs/2026-11-23-pr-feedback-loop.md).
 export type PrLoopRow = {
@@ -623,6 +623,12 @@ export class RegistryService {
     } catch {
       /* column already exists */
     }
+    // Additive migration: the project's git provider override (docs/specs/2026-12-07-git-providers.md).
+    try {
+      this.db.exec(`ALTER TABLE projects ADD COLUMN git_provider TEXT`);
+    } catch {
+      /* column already exists */
+    }
     // Additive migration: per-project PR/commit convention fallback arrived after the initial schema.
     try {
       this.db.exec(`ALTER TABLE projects ADD COLUMN conventions TEXT`);
@@ -1190,13 +1196,13 @@ export class RegistryService {
   listProjects(): Project[] {
     const rows = this.db
       .prepare(
-        `SELECT id, name, local_repo_path as localRepoPath, workspace_id as workspaceId, color, platform, carry_files as carryFiles, doc_folders as docFolders, docs_required as docsRequired, docs_policy as docsPolicy, default_branch as defaultBranch, default_model as defaultModel, default_effort as defaultEffort, conventions, created_at as createdAt FROM projects ORDER BY created_at`,
+        `SELECT id, name, local_repo_path as localRepoPath, workspace_id as workspaceId, color, platform, carry_files as carryFiles, doc_folders as docFolders, docs_required as docsRequired, docs_policy as docsPolicy, git_provider as gitProvider, default_branch as defaultBranch, default_model as defaultModel, default_effort as defaultEffort, conventions, created_at as createdAt FROM projects ORDER BY created_at`,
       )
-      .all() as (Omit<Project, "carryFiles" | "docFolders" | "docsRequired" | "docsPolicy" | "platform"> & { carryFiles: string; docFolders: string; docsRequired: number; docsPolicy: string; platform: string | null })[];
+      .all() as (Omit<Project, "carryFiles" | "docFolders" | "docsRequired" | "docsPolicy" | "platform" | "gitProvider"> & { carryFiles: string; docFolders: string; docsRequired: number; docsPolicy: string; platform: string | null; gitProvider: string | null })[];
     // An unbound project stores NULL/"" for its path; hand callers a plain "" so a
     // `!project.localRepoPath` check is all the launch path ever needs. An unknown platform (a
     // newer build's value) reads as «Не визначено», like NULL.
-    return rows.map(({ platform, ...r }) => ({ ...r, ...(isPlatform(platform) ? { platform } : {}), localRepoPath: r.localRepoPath ?? "", workspaceId: r.workspaceId ?? undefined, carryFiles: JSON.parse(r.carryFiles) as string[], docFolders: JSON.parse(r.docFolders) as string[], docsRequired: r.docsRequired === 1, docsPolicy: docsPolicy(JSON.parse(r.docsPolicy)), color: r.color ?? undefined, defaultBranch: r.defaultBranch ?? undefined, defaultModel: r.defaultModel ?? undefined, defaultEffort: r.defaultEffort ?? undefined, conventions: r.conventions ?? undefined }));
+    return rows.map(({ platform, gitProvider, ...r }) => ({ ...r, ...(isPlatform(platform) ? { platform } : {}), ...(isGitProvider(gitProvider) ? { gitProvider } : {}), localRepoPath: r.localRepoPath ?? "", workspaceId: r.workspaceId ?? undefined, carryFiles: JSON.parse(r.carryFiles) as string[], docFolders: JSON.parse(r.docFolders) as string[], docsRequired: r.docsRequired === 1, docsPolicy: docsPolicy(JSON.parse(r.docsPolicy)), color: r.color ?? undefined, defaultBranch: r.defaultBranch ?? undefined, defaultModel: r.defaultModel ?? undefined, defaultEffort: r.defaultEffort ?? undefined, conventions: r.conventions ?? undefined }));
   }
 
   // Local project rows MIRROR cloud projects, so the id always comes from the caller —
@@ -1214,8 +1220,8 @@ export class RegistryService {
     };
     this.db
       .prepare(
-        `INSERT INTO projects (id, name, local_repo_path, workspace_id, color, platform, carry_files, doc_folders, docs_required, docs_policy, default_branch, default_model, default_effort, conventions, created_at)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        `INSERT INTO projects (id, name, local_repo_path, workspace_id, color, platform, carry_files, doc_folders, docs_required, docs_policy, git_provider, default_branch, default_model, default_effort, conventions, created_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
          ON CONFLICT(id) DO UPDATE SET
            name = excluded.name,
            local_repo_path = CASE WHEN excluded.local_repo_path = '' THEN projects.local_repo_path ELSE excluded.local_repo_path END,
@@ -1226,25 +1232,26 @@ export class RegistryService {
            doc_folders = excluded.doc_folders,
            docs_required = excluded.docs_required,
            docs_policy = excluded.docs_policy,
+           git_provider = excluded.git_provider,
            default_branch = excluded.default_branch,
            default_model = excluded.default_model,
            default_effort = excluded.default_effort,
            conventions = excluded.conventions`,
       )
-      .run(row.id, row.name, row.localRepoPath, row.workspaceId || null, row.color || null, row.platform ?? null, JSON.stringify(row.carryFiles), JSON.stringify(row.docFolders), row.docsRequired ? 1 : 0, JSON.stringify(row.docsPolicy), row.defaultBranch || null, row.defaultModel || null, row.defaultEffort || null, row.conventions || null, row.createdAt);
+      .run(row.id, row.name, row.localRepoPath, row.workspaceId || null, row.color || null, row.platform ?? null, JSON.stringify(row.carryFiles), JSON.stringify(row.docFolders), row.docsRequired ? 1 : 0, JSON.stringify(row.docsPolicy), isGitProvider(row.gitProvider) ? row.gitProvider : null, row.defaultBranch || null, row.defaultModel || null, row.defaultEffort || null, row.conventions || null, row.createdAt);
     // Re-read: the CASE may have kept a binding (and the original created_at) the caller
     // never sent, so the in-memory `row` is not the truth.
     return this.listProjects().find((x) => x.id === row.id)!;
   }
 
-  // `platform: null` clears it (the cloud row has none); absent keeps it.
-  patchProject(id: string, patch: { name?: string; localRepoPath?: string; color?: string; platform?: Platform | null; carryFiles?: string[]; docFolders?: string[]; docsRequired?: boolean; docsPolicy?: DocsPolicy; defaultBranch?: string; defaultModel?: string; defaultEffort?: ThinkingLevel | ""; conventions?: string }): Project {
+  // `platform: null` / `gitProvider: null` clears it (the cloud row has none); absent keeps it.
+  patchProject(id: string, patch: { name?: string; localRepoPath?: string; color?: string; platform?: Platform | null; gitProvider?: GitProvider | null; carryFiles?: string[]; docFolders?: string[]; docsRequired?: boolean; docsPolicy?: DocsPolicy; defaultBranch?: string; defaultModel?: string; defaultEffort?: ThinkingLevel | ""; conventions?: string }): Project {
     const cur = this.listProjects().find((p) => p.id === id);
     if (!cur) throw new Error("project not found");
-    const next: Project = { ...cur, ...patch, platform: patch.platform === undefined ? cur.platform : (patch.platform ?? undefined), color: (patch.color ?? cur.color) || undefined, docsRequired: patch.docsRequired ?? cur.docsRequired, docsPolicy: docsPolicy(patch.docsPolicy ?? cur.docsPolicy), defaultBranch: (patch.defaultBranch ?? cur.defaultBranch) || undefined, defaultModel: (patch.defaultModel ?? cur.defaultModel) || undefined, defaultEffort: (patch.defaultEffort ?? cur.defaultEffort) || undefined, conventions: (patch.conventions ?? cur.conventions) || undefined };
+    const next: Project = { ...cur, ...patch, platform: patch.platform === undefined ? cur.platform : (patch.platform ?? undefined), gitProvider: patch.gitProvider === undefined ? cur.gitProvider : isGitProvider(patch.gitProvider) ? patch.gitProvider : undefined, color: (patch.color ?? cur.color) || undefined, docsRequired: patch.docsRequired ?? cur.docsRequired, docsPolicy: docsPolicy(patch.docsPolicy ?? cur.docsPolicy), defaultBranch: (patch.defaultBranch ?? cur.defaultBranch) || undefined, defaultModel: (patch.defaultModel ?? cur.defaultModel) || undefined, defaultEffort: (patch.defaultEffort ?? cur.defaultEffort) || undefined, conventions: (patch.conventions ?? cur.conventions) || undefined };
     this.db
-      .prepare(`UPDATE projects SET name=?, local_repo_path=?, color=?, platform=?, carry_files=?, doc_folders=?, docs_required=?, docs_policy=?, default_branch=?, default_model=?, default_effort=?, conventions=? WHERE id=?`)
-      .run(next.name, next.localRepoPath, next.color || null, next.platform ?? null, JSON.stringify(next.carryFiles ?? [".env"]), JSON.stringify(next.docFolders ?? []), next.docsRequired ? 1 : 0, JSON.stringify(next.docsPolicy), next.defaultBranch || null, next.defaultModel || null, next.defaultEffort || null, next.conventions || null, id);
+      .prepare(`UPDATE projects SET name=?, local_repo_path=?, color=?, platform=?, carry_files=?, doc_folders=?, docs_required=?, docs_policy=?, git_provider=?, default_branch=?, default_model=?, default_effort=?, conventions=? WHERE id=?`)
+      .run(next.name, next.localRepoPath, next.color || null, next.platform ?? null, JSON.stringify(next.carryFiles ?? [".env"]), JSON.stringify(next.docFolders ?? []), next.docsRequired ? 1 : 0, JSON.stringify(next.docsPolicy), next.gitProvider ?? null, next.defaultBranch || null, next.defaultModel || null, next.defaultEffort || null, next.conventions || null, id);
     return next;
   }
 

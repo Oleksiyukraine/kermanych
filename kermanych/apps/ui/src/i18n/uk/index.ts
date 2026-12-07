@@ -7,6 +7,9 @@ import { agentAbout } from './agent-about';
 
 export const uk = {
   common: {
+    // A git host the PR texts name when the project's provider is unknown
+    // (docs/specs/2026-12-07-git-providers.md); a known one is named as itself.
+    gitHost: 'Git-хостинг',
     login: {
       hint: 'Спільна дошка задач команди. Увійдіть, щоб побачити проєкти та задачі.',
       signingIn: 'Входимо…',
@@ -750,15 +753,15 @@ export const uk = {
         merged: 'змерджено',
         closed: 'закритий без мерджу',
         notFound: 'PR не знайдено',
-        unsupported: 'не GitHub-ремоут',
+        unsupported: 'невідомий git-провайдер',
         noAccess: 'немає доступу (перевірте GIT_TOKEN)',
-        rateLimited: 'ліміт GitHub API',
+        rateLimited: 'ліміт API {host}',
         offline: 'немає мережі',
         error: 'не вдалося перевірити',
       },
       mergedTitle: 'PR змерджено',
-      mergedLead: '{pr} змерджено на GitHub. Закрити задачу? Сесія завершиться, як після «Завершити»: worktree прибирається, гілка лишається, картка переходить у «Завершені».',
-      mergedLeadAll: 'Усі ПР задачі змерджено на GitHub. Закрити задачу? Сесія завершиться, як після «Завершити»: worktree прибираються, гілки лишаються, картка переходить у «Завершені».',
+      mergedLead: '{pr} змерджено на {host}. Закрити задачу? Сесія завершиться, як після «Завершити»: worktree прибирається, гілка лишається, картка переходить у «Завершені».',
+      mergedLeadAll: 'Усі ПР задачі змерджено. Закрити задачу? Сесія завершиться, як після «Завершити»: worktree прибираються, гілки лишаються, картка переходить у «Завершені».',
       leftoverDirty: 'У worktree є незакомічені зміни.',
       leftoverUnpushed: 'На гілці є коміти, яких немає в PR.',
       leftoverBranch: 'Після закриття вони лишаться тільки на гілці {branch}. Щоб їх доставити, натисніть «Не зараз» і відкрийте новий PR.',
@@ -1522,11 +1525,16 @@ export const uk = {
       pick: 'Обрати теку…',
       quick: 'Швидке створення: без теки на цій машині',
       token: {
-        lead: 'Токен — це ключ, з яким агент відправляє свою роботу на GitHub і відкриває пул-реквести. Він зберігається лише на цій машині, у файлі .env проєкту.',
+        lead: 'Токен — це ключ, з яким агент відправляє свою роботу на {host} і відкриває пул-реквести. Він зберігається лише на цій машині, у файлі .env проєкту.',
+        provider: 'Де лежить репозиторій',
+        server: 'Сервер',
+        serverHint: 'Адреса вашого GitLab, якщо це не gitlab.com: наприклад, gitlab.company.com.',
         label: 'Git-токен (GIT_TOKEN)',
         check: 'Перевірити',
-        create: 'Створити токен на GitHub',
+        create: 'Створити токен на {host}',
         rights: 'Оберіть «Fine-grained token» з доступом до потрібних репозиторіїв і правами: Contents — Read and write, Pull requests — Read and write, Metadata — Read; для петлі після ПР ще Actions і Commit statuses — Read.',
+        rightsGitlab: 'Personal, project або group access token зі scope «api» (без нього merge request не відкрити: read_api і write_repository не вистачить) і роллю Developer або вищою в проєкті.',
+        rightsBitbucket: 'Atlassian API token зі scopes для Bitbucket: read:user, read:workspace, read:repository, write:repository, read:pullrequest, write:pullrequest, read:pipeline. App passwords більше не працюють.',
         belongs: "Токен належить {'@'}{login}",
         reuse: 'Використати токен з проєкту «{name}»',
         skipWarn: 'Можна пропустити, але без токена агент не зможе відправляти зміни й відкривати пул-реквести.',
@@ -1534,12 +1542,11 @@ export const uk = {
       },
       repo: {
         tabs: {
-          github: 'GitHub',
           url: 'За адресою',
           remote: 'Репозиторій проєкту',
           local: 'Вже є на цій машині',
         },
-        githubNeedsToken: 'Щоб побачити свої репозиторії з GitHub, потрібен токен з кроку 1.',
+        hostNeedsToken: 'Щоб побачити свої репозиторії з {host}, потрібен токен з кроку 1.',
         toToken: 'Повернутися до токена',
         search: 'Пошук репозиторію',
         noRepos: 'Цей токен не бачить жодного репозиторію. Перевірте, до яких репозиторіїв він має доступ.',
@@ -1589,8 +1596,8 @@ export const uk = {
         toSettings: 'Готово',
       },
       errors: {
-        tokenInvalid: 'GitHub не прийняв цей токен. Перевірте, чи його скопійовано повністю і чи не минув його строк.',
-        rateLimited: 'GitHub тимчасово обмежив запити. Зачекайте хвилину й спробуйте ще раз.',
+        tokenInvalid: '{host} не прийняв цей токен. Перевірте, чи його скопійовано повністю і чи не минув його строк.',
+        rateLimited: '{host} тимчасово обмежив запити. Зачекайте хвилину й спробуйте ще раз.',
         targetNotEmpty: 'Тека з такою назвою вже існує і в ній щось є. Поверніться назад і оберіть іншу теку або назву.',
         invalidClone: 'Перевірте адресу репозиторію, теку й назву: щось із них порожнє або некоректне.',
         unreachable: 'Локальний Керманич не відповідає — перевірте, чи він запущений.',
@@ -2142,6 +2149,11 @@ export const uk = {
       noCloudRowPending: 'Хмара ще не відповіла, тому спільні налаштування зберігати нікуди.',
     },
     git: {
+      provider: 'Git-провайдер',
+      providerAuto: 'Автоматично ({detected})',
+      providerNone: 'не визначено',
+      providerNote: 'Де лежить репозиторій: з його API працюють ПР, петля після ПР і перевірка мерджу. «Автоматично» — за адресою репозиторію проєкту. Спільне для команди, зберігається одразу.',
+      providerUnknown: 'Адреса репозиторію не каже, де він лежить. Оберіть провайдера — без нього ПР, петля після ПР і перевірка мерджу не працюють.',
       defaultBranch: 'Гілка за замовчуванням',
       branchPlaceholder: '— поточна гілка репозиторію —',
       branchBindHint:
@@ -3696,7 +3708,7 @@ export const uk = {
   statusLine: {
     label: 'Етапи задачі',
     details: 'Подробиці етапу «{stage}»',
-    openPr: 'Відкрити PR на GitHub',
+    openPr: 'Відкрити PR на {host}',
     minimize: 'Згорнути етапи в смужки',
     expand: 'Розгорнути етапи задачі',
     fixBusy: 'Агент зараз працює — виправити можна, коли він завершить хід',
@@ -3774,11 +3786,11 @@ export const uk = {
   // status line, its notifications and its switch in Налаштування → проєкт → Git.
   prLoop: {
     unavailable: {
-      not_github: 'петля недоступна: PR не на GitHub',
+      unsupported_host: 'петля недоступна: невідомий git-провайдер проєкту — вкажіть його в налаштуваннях → Git',
       no_token: 'петля недоступна: немає GIT_TOKEN',
       no_access: 'петля недоступна: токен не має доступу до репозиторію',
-      rate_limited: 'петля чекає: вичерпано ліміт запитів GitHub',
-      offline: 'петля чекає: GitHub не відповідає',
+      rate_limited: 'петля чекає: вичерпано ліміт запитів {host}',
+      offline: 'петля чекає: {host} не відповідає',
       error: 'петля недоступна: не вдалося прочитати PR',
     },
     busy: 'Сесія зайнята — передати можна, коли вона звільниться',
@@ -3792,6 +3804,7 @@ export const uk = {
       failure: '✗ {n} з {total} впала | ✗ {n} з {total} впали | ✗ {n} з {total} впали',
       stuck: 'CI висить {min} хв',
       checksDenied: 'токен не бачить CI цього PR: дайте йому права «Actions: read» і «Commit statuses: read» (права «Checks» fine-grained токен не має)',
+      checksDeniedHost: 'токен не бачить CI цього PR на {host}: на GitLab потрібен scope «api», на Bitbucket — read:pipeline',
       viaActions: 'CI прочитано з GitHub Actions: check runs fine-grained токену недоступні, тож перевірок інших застосунків тут не видно',
     },
     review: {
@@ -3800,6 +3813,7 @@ export const uk = {
       none: 'потрібне ревʼю',
       pending: '{n} новий коментар для агента | {n} нові коментарі для агента | {n} нових коментарів для агента',
       untrusted: 'не передано: автор без доступу',
+      trustUnknown: 'токен не бачить учасників воркспейсу Bitbucket: коментарі передаються вручну',
       pass: 'Передати',
     },
     mode: {

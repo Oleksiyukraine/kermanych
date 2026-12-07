@@ -1,9 +1,10 @@
 // packages/core/src/git-setup.ts
-// The contract between the project wizard (apps/ui) and the api's git and GitHub routes
-// (docs/specs/2026-11-18-first-run-and-project-wizard.md): what a folder on this machine is,
-// a GitHub repository the token can see, and a clone job's state as `POST /api/git/clone` answers
-// it and the `git_clone` event streams it. Plus the two pure helpers both sides need: the folder
-// name a clone gets, and whether two remote URLs name the same repository.
+// The contract between the project wizard (apps/ui) and the api's git and git-host routes
+// (docs/specs/2026-11-18-first-run-and-project-wizard.md, docs/specs/2026-12-07-git-providers.md):
+// what a folder on this machine is, a repository the token can see on its host, and a clone job's
+// state as `POST /api/git/clone` answers it and the `git_clone` event streams it. Plus the two pure
+// helpers both sides need: the folder name a clone gets, and whether two remote URLs name the same
+// repository.
 
 /** `POST /api/git/inspect`: a folder on this machine. `origin` / `branch` are null on a non-repo. */
 export type GitInspect = {
@@ -15,8 +16,8 @@ export type GitInspect = {
   name: string;
 };
 
-/** One entry of `POST /api/github/repos`: a repository the token can read. */
-export type GithubRepo = {
+/** One entry of `POST /api/git-host/repos`: a repository the token can read on its host. */
+export type GitRepo = {
   fullName: string;
   cloneUrl: string;
   private: boolean;
@@ -65,7 +66,7 @@ export function remoteIdentity(url: string): string | null {
   s = s.replace(/^([^/:]+):\d+\//, "$1/").replace(/\/+$/, "").replace(/\.git$/i, "");
   const slash = s.indexOf("/");
   if (slash <= 0 || slash === s.length - 1) return null;
-  const host = s.slice(0, slash).replace(/^(github\.com)-[\w-]+$/i, "$1");
+  const host = s.slice(0, slash).replace(/^(github\.com|gitlab\.com|bitbucket\.org)-[\w-]+$/i, "$1");
   return `${host}/${s.slice(slash + 1)}`.toLowerCase();
 }
 

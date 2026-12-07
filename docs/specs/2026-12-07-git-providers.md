@@ -123,15 +123,22 @@ Settled with the operator in two rounds.
 
 13. **Rate limits.** GitLab.com allows 2,000 authenticated requests a minute: no concern. Bitbucket
     Cloud allows 1,000 requests an hour for repository data
-    (<https://support.atlassian.com/bitbucket-cloud/docs/api-request-limits/>). A loop poll is
-    ~5 calls per PR every 2 minutes ≈ 150 an hour per PR (estimate), so about 6 open PRs on one
-    token reach the limit. Same 2-minute interval for every provider; a 429 shows the existing
-    `rate_limited` state. Measured in implementation by counting the calls one poll makes in the
-    adapter test. Only GitHub keeps conditional requests (`GithubEtagCache`).
+    (<https://support.atlassian.com/bitbucket-cloud/docs/api-request-limits/>). Measured in the
+    adapter tests («one poll costs»): a Bitbucket poll is 4 requests per PR (3 when the PR has no
+    comments) ≈ 120 an hour per PR every 2 minutes, so about 8 open PRs on one token reach the
+    limit; a GitLab poll is 5 plus one membership check per distinct human commenter. Same
+    2-minute interval for every provider; a 429 shows the existing `rate_limited` state. Only
+    GitHub keeps conditional requests (`GitHostEtagCache`). A Bitbucket PR also costs two
+    `git fetch`es per poll for the local conflict check (`git merge-tree` itself runs once per new
+    pair of commits).
 14. **The minion prefix moves into the tool.** `open_pull_request` and `edit_pull_request`
     prefix `[Minion]` themselves in a minion session; the prompt rule about `--title` goes.
 15. **Regex capture stays** for PRs opened by hand and old transcripts; the tool's result sets
     `prUrl`/`prOpened` directly.
+16. **The machine's `gh` login stays a fallback for GitHub tools.** Today a project without
+    `GIT_TOKEN` opens PRs with the machine's `gh` login. To keep that working, the PR tools of a
+    GitHub project without `GIT_TOKEN` use `gh auth token`; GitLab and Bitbucket need the token.
+    The merged-PR check and the loop keep their current token rules (anonymous / `no_token`).
 
 ### Out of scope
 
@@ -140,33 +147,72 @@ from forks; new MCP-catalog entries for GitLab/Bitbucket.
 
 ## Changes
 
-- **`packages/core`.** `git-provider.ts`: `GIT_PROVIDERS = ["github","gitlab","bitbucket"]`,
-  `GitProvider`, `isGitProvider`, `detectGitProvider(url)`, `gitProvider(project)` (override,
-  else detected), remote and PR-URL parsing per provider, token username. `agents.ts`:
-  `GIT_WITH_TOKEN`/`GIT_TOKEN_HOWTO` without `gh`, rendered per provider; `PULL_REQUEST` and
-  `COMMIT` without `gh`; new appended `openPrBlock`. `minion.ts`, `cross-repo.ts`, `pr-loop.ts`:
-  tool calls instead of `gh`; comment/CI inputs host-neutral; `PrLoopUnavailable` `not_github`
-  → `unsupported_host` (provider unknown).
-- **`packages/cloud` + `supabase/migrations`.** `projects.git_provider text null` with a check on
-  the three ids; `CloudProject.gitProvider?`; read/write with the rest of the project config.
-- **`apps/api`.** `git-host/`: `GitHost` interface (`user`, `repos`, `pull`, `pullsByBranch`,
-  `checks`, `ciLog`, `reviews`, `comments`, `trusted`, `openPull`, `editPull`, `reply`) with
-  `GithubHost` (today's `GithubClient`), `GitlabHost`, `BitbucketHost`; `githubPrSource` becomes
-  a provider-neutral source. Merged check, PR loop, conflict fix and cross-repo read through it.
+- **`packages/core`.** `git-provider.ts`: `GIT_PROVIDERS`, `GitProvider`, `isGitProvider`,
+  `providerOfHost`, `detectGitProvider(url)`, `gitProviderOf(override, remote)`, `parseRemote`,
+  `parsePullUrl`, `repoWebUrl`, `pullWebUrl`, `tokenUsername(provider)`. `agents.ts`:
+  `gitWithToken(provider?)` (an inline credential helper, no `gh`) and `GIT_TOKEN_HOWTO`;
+  `PULL_REQUEST` and `COMMIT` name no provider and no tool (holes unchanged, saved overrides stay
+  valid); appended blocks `openPrBlock(provider?)` (push, then `open_pull_request` only) and
+  `gitPushBlock(provider?)` («Закоміти»); `baseSyncBlock(base, provider?)`; tool names
+  `PR_TOOL_OPEN/EDIT/REPLY/CI_LOG`. `pr-loop.ts`: `prFeedbackPrompt` names the provider, lists each
+  failed check's id for `read_ci_log`, answers through `reply_to_review_comment`;
+  `PrLoopCheck.id`, `PrLoopState.provider`, `review.trustUnknown`; `not_github` →
+  `unsupported_host`. `minion.ts`: the title rule leaves the prompt (`minionPrTitle()` for the
+  tool). `cross-repo.ts`: open/link through the tools with `repository`; a task whose repositories
+  sit on different providers gets each one's push form. The built-in `kermanych-pull-request`
+  skill opens the PR with the tool. `GithubRepo` → `GitRepo`.
+- **`packages/cloud` + `supabase/migrations/20261207090000_project_git_provider.sql`.**
+  `projects.git_provider text null` checked against the three ids; `CloudProject.gitProvider?`
+  read and written with the rest of the project config (`""` clears). No backfill.
+- **`apps/api`.** `git-host/`: `GitHost` (`user`, `repos`, `pull`, `pullsByBranch`, `checks`,
+  `reviews`, `comments`, `openPull`, `editPull`, `reply`, `ciLog`) with `GithubHost` (the former
+  `github/github-client.ts`, deleted), `GitlabHost`, `BitbucketHost`, `createGitHost`;
+  `pr-tools.ts`: the four session tools, the `gh auth token` fallback (decision 16).
+  `SupervisorService.prSource` replaces `githubPrSource`; the merged-PR check, the loop and
+  «Виправити» read through it; `prMergeable` + `WorktreeService.mergeTreeConflict` for Bitbucket
+  (cached per pair of commits); `recordPullRequest` shares the transcript capture's write path.
+  The local registry mirrors `git_provider`; `PATCH /api/projects/:id` takes `gitProvider`.
   `http/git.controller.ts`: `POST /api/git-host/token-check` and `/api/git-host/repos`
-  (`{ provider, server?, token }`) replace the `/api/github/*` pair. The four tools on the
-  `kermanych` MCP server, listed for agent sessions whose project has a known provider.
-  `git-credentials.ts`: username by provider.
-- **`apps/ui`.** `ProjectWizard.vue`: provider switch, «Сервер», per-provider token help, repo
-  list. Settings → project → «Git»: «Git-провайдер» (`Автоматично (<detected>)` or explicit).
-  Merged-PR, loop, status-line and CI-tooltip texts name the project's provider instead of
-  GitHub; the «checks of other GitHub Apps» note stays GitHub-only. `uk` and `en` i18n.
-- **Tests.** Per-adapter specs on recorded-shape fixtures (PR states, CI, comments, trust,
-  conflict, errors 401/403/404/429, pagination); core specs for detection, parsing and the
-  rendered instructions; existing GitHub specs updated, not re-pinned.
+  (`{ provider, server?, token }`) replace `/api/github/*`; `remote-head` and `clone` take
+  `provider`. `credentialEnv(token, url?, provider?)`; `pushBranch`/`fetchBranch` take the
+  provider («Синергія», conflict fix).
+- **`apps/ui`.** `ProjectWizard.vue`: provider switch, «Сервер», per-provider token link and
+  rights, the provider's repository tab; «За адресою» / «Вже є на цій машині» set the switch; the
+  project gets `gitProvider` only when the remote says otherwise. Settings → project → «Git»:
+  «Git-провайдер» (`Автоматично (<detected>)` or explicit), saved on change. Merged-PR, loop,
+  status-line and CI-tooltip texts name the provider; the «other GitHub Apps» note is
+  GitHub-only; a Bitbucket token without workspace access says why every comment waits.
+  «ШІ-команда → Агенти» previews the push / PR-tool step after the base sync. `uk` and `en`.
+
+## Verification
+
+Run after the last change:
+
+- `pnpm --filter @kermanych/core build`, `pnpm --filter @kermanych/cloud build`; `tsc --noEmit`
+  in `apps/api` and `vue-tsc --noEmit` in `apps/ui`: clean.
+- `packages/core`: `git-provider`, `agents`, `pr-loop`, `cross-repo`, `skills` specs — 96 passed.
+  `packages/cloud`: `projects.spec` — 24 passed.
+- `apps/api`: `git-host-github`, `git-host-gitlab`, `git-host-bitbucket`, `git-setup`,
+  `pr-loop`, `supervisor.pr-merged`, `pr-conflict-fix`, `browser-mcp`, `supervisor.pr`, `minion`,
+  `cross-repo`, `base-sync`, `finish`, `registry`, `supervisor.docs-gate` — 325 passed; `schedules`,
+  `seed`, `sessions.from-task`, `supervisor.native`, `supervisor.synergy`, `tester`,
+  `worktree-setup`, `native-session`, `triggers`, `management-prompt` — 231 passed.
+- `apps/ui`: `status-line`, `settings`, `git-pull`, `i18n-*` — 102 passed.
+- Live preview (no cloud account): the wizard's provider switch, GitLab «Сервер», Bitbucket
+  rights and link; «Перевірити» with a fake GitLab token reached `/api/git-host/token-check` and
+  showed GitLab's refusal; a `bitbucket.org` URL in «За адресою» moved the switch.
+
+Not verified (decision 9): nothing ran against gitlab.com or bitbucket.org — the adapters are
+tested on fixtures shaped from the providers' documentation only. Unconfirmed in particular:
+Bitbucket's `GET /pipelines/{n}` taking the build number (`read_ci_log` on Bitbucket), GitLab's
+job-status link shape for check ids, and the token scopes listed in decision 11. The settings
+override's save and reload and a full wizard run with a real GitLab or Bitbucket account need a
+signed-in cloud account. The `gh auth token` fallback with a real `gh` login is not unit-tested.
 
 ## Documentation impact
 
-`kermanych/README.md`: the project wizard (step 1, routes), «Merged PR», «PR feedback loop»,
-«Status line» and the cross-repo section — «GitHub only» becomes the three providers with their
-token permissions; the settings → «Git» provider choice.
+`kermanych/README.md`: the project wizard (provider switch, token permissions per provider,
+routes) and «The git provider belongs to the project»; the session MCP tools list; «Git
+providers» after «Size warning»; «Merged PR», «PR feedback loop», «Status line» and the
+multi-repo «Pull requests» / «Done only when all are merged» — «GitHub only» becomes the three
+providers.

@@ -111,6 +111,10 @@ describe("the prompts", () => {
     expect(text).toContain(`\`${folder}/plat-back-end\`, base \`main\``);
     expect(text).toContain("## Related pull requests");
     expect(text).toContain("never open an empty pull request");
+    // Opened and linked through the session's tools, by repository name, on any host.
+    expect(text).toContain("`open_pull_request`, passing `repository`");
+    expect(text).toContain("`edit_pull_request` (`repository` and the whole new `body`)");
+    for (const t of [text, crossRepoCommitBlock(repos)]) expect(t).not.toMatch(/\bgh (pr|api|run|auth)\b|GH_TOKEN/);
   });
 
   // The instruction above the block carries one set of conventions: the first repository's.
@@ -121,6 +125,17 @@ describe("the prompts", () => {
     for (const text of [crossRepoPrBlock(own), crossRepoCommitBlock(own)]) {
       expect(text).toContain("**Platinum OS - FE**:\nConventional commits.");
       expect(text).toContain("**Platinum OS - BE**:\nJira key first.");
+    }
+  });
+
+  // docs/specs/2026-12-07-git-providers.md: one task across GitHub and GitLab repositories.
+  it("each repository on another git provider gets its own push username", () => {
+    const one = repos.map((r) => ({ ...r, provider: "github" as const }));
+    expect(crossRepoPrBlock(one)).not.toContain("push with");
+    const mixed = [{ ...repos[0]!, provider: "github" as const }, { ...repos[1]!, provider: "gitlab" as const }];
+    for (const text of [crossRepoPrBlock(mixed), crossRepoCommitBlock(mixed)]) {
+      expect(text).toMatch(/plat-front-end`.*username=x-access-token/);
+      expect(text).toMatch(/plat-back-end`.*username=oauth2/);
     }
   });
 

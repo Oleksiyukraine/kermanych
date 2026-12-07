@@ -184,6 +184,22 @@
 
         <!-- ── PROJECT · GIT НАЛАШТУВАННЯ ────────────────────────────────────── -->
         <div v-else-if="section.key === 'project-git' && draft" class="set__form">
+          <!-- The git provider (docs/specs/2026-12-07-git-providers.md, decision 2): which host's
+               API every PR feature calls. «Автоматично» is what the saved remote says; an
+               explicit pick is the override a host like git.company.com needs. Team-shared and
+               saved on change, outside the draft and its save bar. -->
+          <div class="set__group">
+            <KSelect
+              :label="t('settings.git.provider')"
+              :model-value="gitProviderPick.value"
+              :options="gitProviderOptions"
+              :loading="gitProviderPick.pending"
+              :disabled="cloudLocked"
+              @update:model-value="gitProviderPick.set"
+            />
+            <p v-if="!cloudLocked && !cloudRow?.gitProvider && !detectedGitProvider" class="set__note" role="note">{{ t('settings.git.providerUnknown') }}</p>
+            <p v-else class="set__note">{{ t('settings.git.providerNote') }}</p>
+          </div>
           <!-- `searchable` for the same reason the launcher's fork base is: the list is the
                repo's whole `refs/heads`, so the default branch is found by typing it, not by
                scrolling past every feature branch anybody ever left behind. -->
@@ -1205,6 +1221,8 @@ import {
   DEFAULT_SKILL_IMPROVEMENT_LEVEL,
   DOCS_LAYOUT,
   DOCS_RULES,
+  GIT_PROVIDERS,
+  GIT_PROVIDER_NAMES,
   SKILL_IMPROVEMENT_LEVELS,
   PR_LOOP_DEFAULTS,
   PR_LOOP_MAX_ROUNDS_MAX,
@@ -1212,7 +1230,9 @@ import {
   WORKTREE_CONFIG_PATH,
   WORKTREE_SETUP_DEFAULT_MINUTES,
   VOICE_IDS,
+  detectGitProvider,
   isAgentProvider,
+  isGitProvider,
   isSkillImprovementLevel,
   isPrLoopMode,
 } from '@kermanych/core';
@@ -2200,6 +2220,29 @@ watch(
     }
   },
   { immediate: true },
+);
+
+// «Git-провайдер»: the cloud project's override, saved on change (any member, like the rest of
+// the project config). 'auto' is no override — the provider the saved remote says.
+const detectedGitProvider = computed(() => detectGitProvider(cloudRow.value?.gitRemoteUrl));
+const gitProviderOptions = computed<KSelectOption[]>(() => [
+  {
+    value: 'auto',
+    label: t('settings.git.providerAuto', {
+      detected: detectedGitProvider.value ? GIT_PROVIDER_NAMES[detectedGitProvider.value] : t('settings.git.providerNone'),
+    }),
+  },
+  ...GIT_PROVIDERS.map((p) => ({ value: p, label: GIT_PROVIDER_NAMES[p] })),
+]);
+const gitProviderPick = reactive(
+  useOptimisticValue<string>(
+    () => cloudRow.value?.gitProvider ?? 'auto',
+    async (next) => {
+      const id = projectId.value;
+      if (!id || !isInCloud.value) return;
+      await projects.patch(id, { gitProvider: isGitProvider(next) ? next : '' });
+    },
+  ),
 );
 
 // «Петля після ПР» per project, on this machine only: read on entering «Git». Held with the

@@ -52,6 +52,8 @@ function make(skills: SkillsService = stubSkills()) {
     behindCount: vi.fn().mockResolvedValue(0),
     forkPoint: vi.fn().mockResolvedValue("abc123"),
     changedFiles: vi.fn().mockResolvedValue([{ path: "src/a.ts", added: 10, removed: 2 }]),
+    // The project's Git provider is read off `origin` (docs/specs/2026-12-07-git-providers.md).
+    originUrl: vi.fn().mockResolvedValue("git@github.com:o/r.git"),
   };
   // Partial mock: createPullRequest only resumes the agent — the DI seam is cast once.
   const sup = new SupervisorService(registry, worktree as unknown as WorktreeService, offlineAuth(), skills);
@@ -91,7 +93,10 @@ describe("createPullRequest", () => {
     const p = prompts.at(-1)!;
     expect(p).toContain("feature/aaa"); // the head branch to push
     expect(p).toContain("dev"); // base-branch hint from session.baseBranch
-    expect(p).toMatch(/gh pr create/); // opens the PR via gh
+    // Opens the PR with Kermanych's tool, never a CLI (docs/specs/2026-12-07-git-providers.md).
+    expect(p).toContain("`open_pull_request`");
+    expect(p).not.toMatch(/\bgh (pr|api|run|auth)\b|GH_TOKEN/);
+    expect(p).toContain("echo username=x-access-token"); // GitHub's token username for the push
     expect(p).toMatch(/push/i); // pushes the branch first
     expect(p).toMatch(/Conventional Commits/); // Kermanych's built-in fallback conventions
     expect(p).toContain("GIT_TOKEN"); // reads the project's configured token from .env first
@@ -129,7 +134,9 @@ describe("createPullRequest", () => {
     expect(p).toContain("git fetch origin dev");
     expect(p).toContain("git merge --no-commit origin/dev");
     expect(p).toMatch(/never rebase/);
-    expect(p.indexOf("git merge --no-commit")).toBeGreaterThan(p.indexOf("gh pr create")); // after the instruction
+    // After the instruction, before the PR is opened.
+    expect(p.indexOf("git merge --no-commit")).toBeGreaterThan(p.indexOf("Open the PR as described below"));
+    expect(p.indexOf("`open_pull_request`")).toBeGreaterThan(p.indexOf("git merge --no-commit"));
   });
 
   // The name goes into shell commands the agent runs; a project's default branch is typed by a
@@ -163,7 +170,9 @@ describe("createPullRequest", () => {
     const p = prompts.at(-1)!;
     expect(p.startsWith("Відкрий ПР для feature/aaa.")).toBe(true);
     expect(p).toContain("Target the PR at `dev`");
-    expect(p).not.toMatch(/gh pr create/); // the default text is gone, not appended to
+    expect(p).not.toContain("Open the PR as described below"); // the default text is gone, not appended to
+    // How the PR is opened is Kermanych's own block, appended to an override too (decision 6).
+    expect(p).toContain("`open_pull_request`");
     // Kermanych's base sync rides any instruction, an override included (decision 8).
     expect(p).toContain("git merge --no-commit origin/dev");
     expect(p.endsWith("SKILL BLOCK")).toBe(true);
@@ -206,9 +215,47 @@ describe("createPullRequest", () => {
 
     await sup.createPullRequest(s.id);
 
-    expect(prompts.at(-1)!).toMatch(/gh pr create/);
+    expect(prompts.at(-1)!).toContain("`open_pull_request`");
     expect(prompts.at(-1)!).not.toContain("## Size");
     warn.mockRestore();
+  });
+
+  // docs/specs/2026-12-07-git-providers.md, decision 10: the push and the base fetch take the
+  // provider's token username, read off `origin` or the project's own setting.
+  it("writes the PR and commit turns for the project's Git provider", async () => {
+    const { sup, registry, worktree } = make();
+    worktree.originUrl.mockResolvedValue("https://gitlab.example.com/g/sub/r.git");
+    const g = registry.upsertProject({ id: "p1", name: "g", localRepoPath: "/tmp/proj" });
+    const s = registry.createSession({ projectId: g.id, name: "AAA", task: "t", worktreePath: "/tmp/wt", branch: "feature/aaa", baseBranch: "dev" });
+    registry.updateSession(s.id, { status: "done" });
+
+    await sup.createPullRequest(s.id);
+    const pr = prompts.at(-1)!;
+    expect(pr).toContain("echo username=oauth2");
+    expect(pr).toContain("on GitLab");
+    expect(pr).not.toContain("x-access-token");
+
+    registry.upsertProject({ id: "p1", name: "g", localRepoPath: "/tmp/proj", gitProvider: "bitbucket" });
+    registry.updateSession(s.id, { status: "in_review" });
+    await sup.commitChanges(s.id);
+    expect(prompts.at(-1)!).toContain("echo username=x-token-auth");
+  });
+
+  // docs/specs/2026-12-07-git-providers.md, decision 15: `open_pull_request` records its PR at once.
+  it("records a PR the tool opened on the session, replacing an earlier URL", () => {
+    const { sup, registry } = make();
+    const g = registry.upsertProject({ id: "p1", name: "g", localRepoPath: "/tmp/proj" });
+    const s = registry.createSession({ projectId: g.id, name: "AAA", task: "t", worktreePath: "/tmp/wt", branch: "feature/aaa", baseBranch: "dev" });
+
+    sup.recordPullRequest(s.id, "p1", "https://gitlab.com/g/r/-/merge_requests/1");
+    const row = registry.listSessions().find((x) => x.id === s.id)!;
+    expect(row).toMatchObject({ prOpened: true, prUrl: "https://gitlab.com/g/r/-/merge_requests/1" });
+    expect(row.prOpenedAt).toBeTruthy();
+
+    sup.recordPullRequest(s.id, "p1", "https://gitlab.com/g/r/-/merge_requests/2");
+    const next = registry.listSessions().find((x) => x.id === s.id)!;
+    expect(next.prUrl).toBe("https://gitlab.com/g/r/-/merge_requests/2");
+    expect(next.prOpenedAt).toBe(row.prOpenedAt);
   });
 
   it("settles the session on in_review only once the PR turn reports a PR URL", async () => {
@@ -298,7 +345,7 @@ describe("commitChanges", () => {
     const p = prompts.at(-1)!;
     expect(p).toContain("feature/aaa"); // the branch to push
     expect(p).toMatch(/push/i); // pushes the branch
-    expect(p).not.toMatch(/gh pr create/); // never opens a second PR
+    expect(p).not.toContain("open_pull_request"); // never opens a second PR
     expect(p).toMatch(/do NOT open a new one/i); // explicit about the existing PR
     expect(p).toMatch(/Conventional Commits/); // built-in commit conventions fallback
     expect(p).toContain("GIT_TOKEN"); // reads the project's configured token from .env

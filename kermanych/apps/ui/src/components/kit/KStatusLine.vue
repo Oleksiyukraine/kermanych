@@ -48,7 +48,7 @@
           :href="prUrl"
           target="_blank"
           rel="noopener"
-          v-tip="[t('statusLine.openPr'), renderNote(t, s.note)].filter(Boolean).join(' · ')"
+          v-tip="[t('statusLine.openPr', { host: hostName(loop?.provider, prUrl) }), renderNote(t, s.note)].filter(Boolean).join(' · ')"
         >
           <span class="k-sl__node">{{ NODE[s.state] }}</span>
           <span class="k-sl__name">{{ t(`statusLine.stage.${s.key}`) }}</span>
@@ -115,7 +115,7 @@
     <ul v-if="repoRows.length" class="k-sl__repos" :aria-label="t('prLoop.repos.label')">
       <li v-for="r in repoRows" :key="r.repo" class="k-sl__repo">
         <span class="k-sl__repo-name">{{ r.name }}</span>
-        <a v-if="r.state.pr" class="k-sl__pop-link mono" :href="r.state.pr.url" target="_blank" rel="noopener" v-tip="t('statusLine.openPr')">#{{ r.state.pr.number }}</a>
+        <a v-if="r.state.pr" class="k-sl__pop-link mono" :href="r.state.pr.url" target="_blank" rel="noopener" v-tip="t('statusLine.openPr', { host: hostName(r.state.provider, r.state.pr.url) })">#{{ r.state.pr.number }}</a>
         <span v-else class="k-sl__muted">{{ t('prLoop.repos.noPr') }}</span>
         <template v-for="s in r.stages" :key="s.key">
           <button
@@ -183,14 +183,19 @@
             </li>
           </ul>
           <p v-if="popLoop.ci.stuckMin !== undefined" class="k-sl__pop-row k-sl__warn">{{ t('prLoop.ci.stuck', { min: popLoop.ci.stuckMin }) }}</p>
-          <p v-if="popLoop.ci.checksDenied" class="k-sl__pop-row k-sl__warn">{{ t('prLoop.ci.checksDenied') }}</p>
-          <p v-else-if="popLoop.ci.checksVia" class="k-sl__pop-row">{{ t('prLoop.ci.viaActions') }}</p>
+          <!-- The rights it names and the «other GitHub Apps» note are GitHub's own. -->
+          <template v-if="(popLoop.provider ?? 'github') === 'github'">
+            <p v-if="popLoop.ci.checksDenied" class="k-sl__pop-row k-sl__warn">{{ t('prLoop.ci.checksDenied') }}</p>
+            <p v-else-if="popLoop.ci.checksVia" class="k-sl__pop-row">{{ t('prLoop.ci.viaActions') }}</p>
+          </template>
+          <p v-else-if="popLoop.ci.checksDenied" class="k-sl__pop-row k-sl__warn">{{ t('prLoop.ci.checksDeniedHost', { host: hostName(popLoop.provider) }) }}</p>
         </template>
 
         <template v-else>
           <p class="k-sl__pop-row">
             {{ t(`prLoop.review.${popLoop.review.decision}`) }}<template v-if="popLoop.review.pending"> · {{ t('prLoop.review.pending', { n: popLoop.review.pending }, popLoop.review.pending) }}</template>
           </p>
+          <p v-if="popLoop.review.trustUnknown" class="k-sl__pop-row k-sl__warn">{{ t('prLoop.review.trustUnknown') }}</p>
           <ul v-if="popLoop.review.untrusted.length" class="k-sl__pop-list">
             <li v-for="c in popLoop.review.untrusted" :key="c.key" class="k-sl__pop-item">
               <a class="k-sl__pop-link" :href="c.url" target="_blank" rel="noopener">@{{ c.author }}</a>
@@ -215,7 +220,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch, type ComponentPublicInstance } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { PrLoopState, Session } from '@kermanych/core';
+import type { GitProvider, PrLoopState, Session } from '@kermanych/core';
 // Directly from core's status module, like lib/attention.ts (see the note there).
 import { ACTIVE_STATUSES } from '@kermanych/core/status';
 import KBtn from './KBtn.vue';
@@ -229,6 +234,7 @@ import { relativeTime, renderTime } from '../../lib/time';
 import { needsSignIn } from '../../lib/session-auth';
 import {
   conflictFix,
+  gitHostPart,
   pipelineLoop,
   pipelineOf,
   prStagesOf,
@@ -328,6 +334,9 @@ const loop = computed(() => (props.session.prOpened || props.session.status === 
 const isWatching = (l: PrLoopState): boolean => !l.unavailable && l.loop.phase !== 'ended';
 const watching = computed(() => !!loop.value && isWatching(loop.value));
 const prUrl = computed(() => loop.value?.pr?.url ?? props.session.prUrl);
+// The PR's host by name for «Відкрити PR на …» and the CI notes: GitHub, GitLab, Bitbucket or
+// «Git-хостинг» (docs/specs/2026-12-07-git-providers.md).
+const hostName = (provider: GitProvider | undefined, url?: string): string => renderNote(t, [gitHostPart(provider, url)]);
 
 // «Передати агенту»: manual mode with something to pass, or a loop paused on its limit (the
 // manual pass works past it). The api refuses a pass with nothing in it and says so.

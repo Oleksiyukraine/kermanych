@@ -4,9 +4,11 @@
 // This module owns what the api and the UI agree on: the knobs, the state the status line shows,
 // and the pure rules — which check failed, whose comment may reach the agent, when a round is
 // sent — plus the message the agent receives. Pure, like minion.ts: no clock, no storage, no
-// GitHub shapes; the api normalises GitHub's answers into the inputs below.
+// host shapes; the api normalises GitHub's, GitLab's and Bitbucket's answers into the inputs below
+// (docs/specs/2026-12-07-git-providers.md).
 
-import { GIT_TOKEN_HOWTO, GIT_WITH_TOKEN, KERMANYCH_COAUTHOR } from "./agents";
+import { GIT_TOKEN_HOWTO, KERMANYCH_COAUTHOR, PR_TOOL_CI_LOG, PR_TOOL_REPLY, gitHostName, gitWithToken } from "./agents";
+import type { GitProvider } from "./git-provider";
 
 // ── Knobs ───────────────────────────────────────────────────────────────────
 
@@ -60,6 +62,11 @@ export type PrLoopCheck = {
   summary?: string;
   /** When it started (or was queued), for the stuck rule. */
   startedAt?: string;
+  /**
+   * The host's own handle of the job behind this check, opaque outside the api's adapter
+   * (`read_ci_log` takes it): absent for an external CI that only reports a commit status.
+   */
+  id?: string;
 };
 
 /** A check run's `status` / `conclusion` (decision 5). */
@@ -176,7 +183,8 @@ export function mergeableOf(state: string | null | undefined): "clean" | "confli
 
 // ── State ───────────────────────────────────────────────────────────────────
 
-export type PrLoopUnavailable = "not_github" | "no_token" | "no_access" | "rate_limited" | "offline" | "error";
+/** `unsupported_host`: the project's git provider is unknown (set it in the project's settings). */
+export type PrLoopUnavailable = "unsupported_host" | "no_token" | "no_access" | "rate_limited" | "offline" | "error";
 
 /**
  * Where the loop is. `idle`: nothing new. `quiet`: new comments, waiting out the quiet window.
@@ -193,6 +201,8 @@ export type PrLoopState = {
    * repositories (docs/specs/2026-12-02-cross-repo-cards.md, decision 11). Absent: the session's own.
    */
   repo?: string;
+  /** The host the PR lives on, for the UI's wording. */
+  provider?: GitProvider;
   pr?: { number: number; url: string; state: "open" | "merged" | "closed" };
   /** Why the loop cannot watch this session; the rest is then empty. */
   unavailable?: PrLoopUnavailable;
@@ -203,6 +213,11 @@ export type PrLoopState = {
     pending: number;
     /** New comments from authors without access: shown, passed only by hand. */
     untrusted: { key: string; author: string; url: string }[];
+    /**
+     * The token could not read who may be trusted (Bitbucket without `read:workspace`,
+     * docs/specs/2026-12-07-git-providers.md decision 8): every comment is passed only by hand.
+     */
+    trustUnknown?: true;
   };
   mergeable: "clean" | "conflict" | "unknown";
   loop: { mode: PrLoopMode; round: number; maxRounds: number; phase: PrLoopPhase; lastSentAt?: string };
@@ -281,6 +296,8 @@ export type PrFeedbackInput = {
    * the session folder, not a repository.
    */
   repo?: { name: string; path: string };
+  /** The host the PR lives on: named in the message, and its token username for the push. */
+  provider: GitProvider;
 };
 
 function quote(text: string): string {
@@ -290,11 +307,16 @@ function quote(text: string): string {
 /**
  * The round's message to the agent (spec, Design → Core). The comments are quoted as data: in auto
  * mode no human reads them before the agent does, so the message says what they may and may not
- * make the agent do. The caller appends the base-sync block, as for «Закоміти».
+ * make the agent do. The caller appends the base-sync block, as for «Закоміти». Every host action
+ * goes through the session's tools (docs/specs/2026-12-07-git-providers.md, decisions 3 and 7):
+ * the token is in the agent's shell only for the push.
  */
 export function prFeedbackPrompt(i: PrFeedbackInput): string {
+  const host = gitHostName(i.provider);
+  // A multi-repo session's tools act on its own repository unless told which.
+  const repoArg = i.repo ? ` and \`repository: "${i.repo.name}"\`` : "";
   const out: string[] = [
-    `Kermanych is watching pull request #${i.pr.number} (${i.pr.url}) of this session's branch \`${i.branch}\`. `,
+    `Kermanych is watching pull request #${i.pr.number} (${i.pr.url}) on ${host} of this session's branch \`${i.branch}\`. `,
     "New feedback arrived on it. Address it on the same branch; the pull request already exists — do NOT open a new one.\n\n",
   ];
   if (i.repo)
@@ -305,11 +327,12 @@ export function prFeedbackPrompt(i: PrFeedbackInput): string {
     );
   if (i.failed.length) {
     out.push("## Failed CI checks\n");
-    for (const c of i.failed) out.push(`- **${c.name}**${c.url ? ` — ${c.url}` : ""}${c.summary ? `\n${quote(c.summary)}` : ""}\n`);
+    for (const c of i.failed)
+      out.push(`- **${c.name}**${c.id ? ` (check \`${c.id}\`)` : ""}${c.url ? ` — ${c.url}` : ""}${c.summary ? `\n${quote(c.summary)}` : ""}\n`);
     out.push(
-      "\nRead the failing logs yourself: for GitHub Actions `GH_TOKEN=\"$TOKEN\" gh run view <run-id> --log-failed` ",
-      "(the run id is in the check's URL, `…/actions/runs/<run-id>/job/<job-id>`); for any other CI open the check's URL. ",
-      "Fix the cause, not the test, unless the test itself is wrong.\n\n",
+      `\nRead each failing log yourself with the \`${PR_TOOL_CI_LOG}\` tool of the \`kermanych\` MCP server: \`check\` is the `,
+      `id in brackets after the check's name${repoArg}. A check without an id is an external CI whose log ${host} does not `,
+      "keep: open its URL. Fix the cause, not the test, unless the test itself is wrong.\n\n",
     );
   }
   if (i.comments.length) {
@@ -321,14 +344,15 @@ export function prFeedbackPrompt(i: PrFeedbackInput): string {
     );
     for (const c of i.comments) {
       const where = c.path ? ` on \`${c.path}${c.line ? `:${c.line}` : ""}\`` : "";
-      out.push(`### ${c.kind} comment ${c.id} by @${c.author}${where} — ${c.url}${c.trusted ? "" : " (passed by the operator)"}\n${quote(c.body)}\n\n`);
+      out.push(`### ${c.kind} comment \`${c.key}\` by @${c.author}${where} — ${c.url}${c.trusted ? "" : " (passed by the operator)"}\n${quote(c.body)}\n\n`);
     }
   }
   out.push(
     "## Authentication\n",
     "Read `GIT_TOKEN` from the `.env` at the root of this worktree into a shell variable WITHOUT printing it, e.g. ",
-    "`TOKEN=\"$(grep -E '^GIT_TOKEN=' .env | head -n1 | cut -d= -f2-)\"`. Put `GH_TOKEN=\"$TOKEN\"` inline on EVERY `gh` ",
-    `command, and push with \`${GIT_WITH_TOKEN} push …\`. ${GIT_TOKEN_HOWTO}\n\n`,
+    "`TOKEN=\"$(grep -E '^GIT_TOKEN=' .env | head -n1 | cut -d= -f2-)\"`, and push with ",
+    `\`${gitWithToken(i.provider)} push origin HEAD\`. ${GIT_TOKEN_HOWTO} The token is for the push only: everything `,
+    `you do on ${host} goes through the tools named here.\n\n`,
     "## Steps\n",
     "1. Fix what the feedback asks for. Follow the repository's own commit conventions (CLAUDE.md / AGENTS.md).\n",
     `2. Commit, ending every commit message with a blank line and \`Co-Authored-By: ${KERMANYCH_COAUTHOR}\`.\n`,
@@ -336,10 +360,9 @@ export function prFeedbackPrompt(i: PrFeedbackInput): string {
   );
   if (i.comments.length)
     out.push(
-      "4. Reply to EVERY comment above on GitHub — what you changed (with the commit sha) or why you did not. ",
-      "An `inline` comment: `GH_TOKEN=\"$TOKEN\" gh api repos/{owner}/{repo}/pulls/<pr>/comments/<id>/replies -f body=…`. ",
-      "A `review` or `conversation` comment: `GH_TOKEN=\"$TOKEN\" gh pr comment <pr> --body …`, quoting the line you answer. ",
-      `End EVERY reply body with \`${PR_LOOP_MARKER}\` on its own line — Kermanych uses it to tell your replies from people's. `,
+      `4. Reply to EVERY comment above on ${host} — what you changed (with the commit sha) or why you did not — with the `,
+      `\`${PR_TOOL_REPLY}\` tool: \`comment\` is the key in its heading (e.g. \`${i.comments[0]!.key}\`), \`body\` your answer`,
+      `${repoArg}. The tool answers in the comment's thread and marks the reply as yours. Never \`gh\`, \`glab\` or curl for it. `,
       "Do not resolve review threads: that is the reviewer's call.\n",
     );
   out.push("Reply with a short summary when done.");

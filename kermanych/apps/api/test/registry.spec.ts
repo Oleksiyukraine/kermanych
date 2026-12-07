@@ -239,6 +239,23 @@ test("project platform round-trips through upsert and patch; absent and unknown 
   expect(r.listProjects()[0]).not.toHaveProperty("platform");
 });
 
+// docs/specs/2026-12-07-git-providers.md, decision 2: the provider override mirrors the cloud
+// row's; a refresh without one clears it, and an unknown id reads as none.
+test("project gitProvider round-trips through upsert and patch; absent and unknown read as none", () => {
+  const r = new RegistryService(":memory:");
+  expect(r.upsertProject({ id: "p-app", name: "app", localRepoPath: "/tmp/app" })).not.toHaveProperty("gitProvider");
+  expect(r.upsertProject({ id: "p-app", name: "app", gitProvider: "gitlab" }).gitProvider).toBe("gitlab");
+  expect(r.patchProject("p-app", { name: "app 2" }).gitProvider).toBe("gitlab");
+  r.patchProject("p-app", { gitProvider: "bitbucket" });
+  expect(r.listProjects()[0].gitProvider).toBe("bitbucket");
+  r.patchProject("p-app", { gitProvider: null });
+  expect(r.listProjects()[0]).not.toHaveProperty("gitProvider");
+  r.upsertProject({ id: "p-app", name: "app", gitProvider: "github" });
+  expect(r.upsertProject({ id: "p-app", name: "app" })).not.toHaveProperty("gitProvider");
+  (r as unknown as { db: { exec(sql: string): void } }).db.exec(`UPDATE projects SET git_provider = 'gitea'`);
+  expect(r.listProjects()[0]).not.toHaveProperty("gitProvider");
+});
+
 test("updateSession moves a session to another project and round-trips", () => {
   const r = new RegistryService(":memory:");
   const a = r.upsertProject({ id: "p-be", name: "backend", localRepoPath: "/tmp/be" });

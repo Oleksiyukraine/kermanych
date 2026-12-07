@@ -1,6 +1,7 @@
 import type { DocsPolicy } from "./doc-policy";
 import type { BranchPrefix } from "./worktree-names";
 import type { Platform } from "./platform";
+import type { GitProvider } from "./git-provider";
 import type { PreviewState } from "./preview";
 import type { ThinkingLevel } from "./thinking";
 import type { Notice, NoticeCode, NoticeParams } from "./i18n-codes";
@@ -36,7 +37,9 @@ export type TodoPhase = { id: string; name: string; tasks: TodoTask[] };
 // needs the network (design D1 / Requirement 7).
 // `docsRequired` is the documentation switch, `docsPolicy` its per-kind rules (doc-policy.ts).
 // `platform` gates the session browser and the live preview (platform.ts); absent = «Не визначено».
-export type Project = { id: string; name: string; localRepoPath: string; workspaceId?: string; color?: string; platform?: Platform; carryFiles?: string[]; docFolders?: string[]; docsRequired?: boolean; docsPolicy?: DocsPolicy; defaultBranch?: string; defaultModel?: string; defaultEffort?: ThinkingLevel; conventions?: string; createdAt: string };
+// `gitProvider` is the provider set on the project (docs/specs/2026-12-07-git-providers.md,
+// decision 2); absent = the one its remote says (gitProviderOf).
+export type Project = { id: string; name: string; localRepoPath: string; workspaceId?: string; color?: string; platform?: Platform; carryFiles?: string[]; docFolders?: string[]; docsRequired?: boolean; docsPolicy?: DocsPolicy; defaultBranch?: string; defaultModel?: string; defaultEffort?: ThinkingLevel; conventions?: string; gitProvider?: GitProvider; createdAt: string };
 
 export type EnvEntry = { key: string; value: string };
 export type EnvFileView = { entries: EnvEntry[]; ignored: boolean };
@@ -240,16 +243,18 @@ export type Session = {
 };
 
 // The merged-PR check of a session (docs/specs/2026-10-26-pr-merged-close-prompt.md): the PR's
-// state on GitHub, or why it could not be learned. `unsupported` covers a non-GitHub remote and
-// a session that is not eligible for the check. `leftover` is set only for `merged`: work on the
-// local branch the merged PR does not carry (uncommitted changes, commits after its head).
+// state on its git host, or why it could not be learned. `unsupported` covers a remote whose
+// provider is unknown and a session that is not eligible for the check. `leftover` is set only for
+// `merged`: work on the local branch the merged PR does not carry (uncommitted changes, commits
+// after its head).
 export type PrCheckState = "open" | "merged" | "closed" | "not_found" | "unsupported" | "no_access" | "rate_limited" | "offline" | "error";
 // One repository's pull request of a cross-repo session (docs/specs/2026-12-02-cross-repo-cards.md,
 // decision 10). `projectId` is the session's own project for its own repository.
-export type RepoPull = { projectId: string; state: PrCheckState; url?: string; number?: number };
+export type RepoPull = { projectId: string; state: PrCheckState; url?: string; number?: number; provider?: GitProvider };
 // `pulls`: set for a cross-repo session — every repository that needs a pull request, the
-// session's own first. `state` is then `merged` only when every one of them is merged.
-export type PrCheck = { state: PrCheckState; url?: string; number?: number; leftover?: { dirty: boolean; unpushed: boolean }; pulls?: RepoPull[] };
+// session's own first. `state` is then `merged` only when every one of them is merged. `provider`:
+// the host that was asked (docs/specs/2026-12-07-git-providers.md), for the UI's wording.
+export type PrCheck = { state: PrCheckState; url?: string; number?: number; leftover?: { dirty: boolean; unpushed: boolean }; pulls?: RepoPull[]; provider?: GitProvider };
 
 // One selectable model, as the local omp catalog reports it (`omp models --json`): only
 // providers this machine has credentials for appear, so the list is what can actually run

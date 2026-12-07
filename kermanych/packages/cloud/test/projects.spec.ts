@@ -50,6 +50,7 @@ const projectRow = {
   git_remote_url: "git@github.com:acme/web.git",
   conventions: null,
   platform: "web",
+  git_provider: null,
   default_branch: "main",
   default_model: "claude-opus-4-1",
   default_effort: "high",
@@ -105,7 +106,7 @@ describe("listProjects", () => {
     await listProjects(client);
     expect(queries[0]!.ops[0]).toEqual([
       "select",
-      "id, name, workspace_id, git_remote_url, conventions, platform, default_branch, default_model, default_effort, carry_files, env_keys, color, doc_folders, docs_required, docs_policy, created_at",
+      "id, name, workspace_id, git_remote_url, conventions, platform, git_provider, default_branch, default_model, default_effort, carry_files, env_keys, color, doc_folders, docs_required, docs_policy, created_at",
     ]);
   });
 
@@ -222,6 +223,14 @@ describe("patchProject", () => {
     expect(queries[0]!.ops[0]).toEqual(["update", { platform: null }]);
   });
 
+  it("sets the git provider and clears it to null with an empty string", async () => {
+    const { client, queries } = fakeClient({ data: { ...projectRow, git_provider: "gitlab" }, error: null });
+    const p = await patchProject(client, "p1", { gitProvider: "gitlab" });
+    expect(queries[0]!.ops[0]).toEqual(["update", { git_provider: "gitlab" }]);
+    expect(p.gitProvider).toBe("gitlab");
+    expect(toProjectRow({ gitProvider: "" })).toEqual({ git_provider: null });
+  });
+
   it("moves a project by patching workspace_id", async () => {
     const { client, queries } = fakeClient({ data: projectRow, error: null });
     await patchProject(client, "p1", { workspaceId: "w2" });
@@ -250,7 +259,7 @@ describe("doc_folders mapping", () => {
   it("maps a doc_folders row to docFolders", () => {
     const p = toCloudProject({
       id: "p1", name: "P", workspace_id: "w1", git_remote_url: null,
-      conventions: null, platform: null,
+      conventions: null, platform: null, git_provider: null,
       default_branch: null, default_model: null, default_effort: null,
       carry_files: [".env"], env_keys: [], color: null,
       doc_folders: ["docs", "packages/core/docs"], docs_required: false, docs_policy: {}, created_at: "t",
@@ -261,7 +270,7 @@ describe("doc_folders mapping", () => {
   it("defaults a null doc_folders to []", () => {
     const p = toCloudProject({
       id: "p1", name: "P", workspace_id: "w1", git_remote_url: null,
-      conventions: null, platform: null,
+      conventions: null, platform: null, git_provider: null,
       default_branch: null, default_model: null, default_effort: null,
       carry_files: null, env_keys: null, color: null,
       doc_folders: null, docs_required: null, docs_policy: null, created_at: "t",

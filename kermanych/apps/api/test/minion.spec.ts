@@ -19,7 +19,6 @@ import {
   MINION_POLL_MS,
   MINION_TIME_CAP_MS,
   MINION_TIME_CAP_PROMPT,
-  MINION_PR_TITLE_RULE,
   agentById,
   minionFindingLine,
   minionTakeoverPrompt,
@@ -539,9 +538,7 @@ describe("the run protocol", () => {
     gate = [];
     turn(child);
     await vi.waitFor(() => expect(child.prompts).toHaveLength(3));
-    expect(child.prompts[2]).toMatch(/gh pr create/);
-    // The PR is told apart by its title, whatever the PR agent's instruction says.
-    expect(child.prompts[2]).toContain(MINION_PR_TITLE_RULE);
+    expect(child.prompts[2]).toMatch(/open_pull_request/);
     await flush();
 
     turn(child, ...prReply);
@@ -621,7 +618,7 @@ describe("the run protocol", () => {
     child.emit({ type: "agent_start" } as RpcEvent);
     await report(s!.id, { outcome: "ready", summary: "OAuth it is." });
     child.emit({ type: "agent_end" } as RpcEvent);
-    await vi.waitFor(() => expect(child.prompts.at(-1)).toMatch(/gh pr create/));
+    await vi.waitFor(() => expect(child.prompts.at(-1)).toMatch(/open_pull_request/));
   });
 
   // The PR turn's own report write (queued at `agent_end`, before the result) can finish its
@@ -640,7 +637,7 @@ describe("the run protocol", () => {
     child.emit({ type: "agent_start" } as RpcEvent);
     await report(s!.id, { outcome: "ready", summary: "Done." });
     child.emit({ type: "agent_end" } as RpcEvent);
-    await vi.waitFor(() => expect(child.prompts.at(-1)).toMatch(/gh pr create/));
+    await vi.waitFor(() => expect(child.prompts.at(-1)).toMatch(/open_pull_request/));
 
     const slowDiff = Promise.withResolvers<[]>();
     worktree.changedFiles.mockImplementationOnce(() => slowDiff.promise);
@@ -766,7 +763,7 @@ describe("the run protocol", () => {
     await advance.mock.results[0]!.value;
 
     expect(row(s!.id)).toMatchObject({ status: "stopped", minionResult: { outcome: "stopped" } });
-    expect(spawns.flatMap((x) => x.child.prompts).some((p) => /gh pr create/.test(p))).toBe(false);
+    expect(spawns.flatMap((x) => x.child.prompts).some((p) => /open_pull_request/.test(p))).toBe(false);
     expect(minion.state().running).toBe(0);
   });
 
@@ -803,7 +800,7 @@ describe("the run protocol", () => {
     child.emit({ type: "agent_start" } as RpcEvent);
     await report(second.id, { outcome: "ready", summary: "done" });
     child.emit({ type: "agent_end" } as RpcEvent);
-    await vi.waitFor(() => expect(child.prompts.at(-1)).toMatch(/gh pr create/));
+    await vi.waitFor(() => expect(child.prompts.at(-1)).toMatch(/open_pull_request/));
     await flush();
     turn(child);
 
@@ -937,8 +934,7 @@ describe("`/minion` hands a session over (docs/specs/2026-11-09-minion-takeover.
     child.emit({ type: "agent_start" } as RpcEvent);
     expect((await report(s.id, { outcome: "ready", summary: "Done; kept the old endpoint." })).isError).toBeFalsy();
     child.emit({ type: "agent_end" } as RpcEvent);
-    await vi.waitFor(() => expect(child.prompts.at(-1)).toMatch(/gh pr create/));
-    expect(child.prompts.at(-1)).toContain(MINION_PR_TITLE_RULE);
+    await vi.waitFor(() => expect(child.prompts.at(-1)).toMatch(/open_pull_request/));
     await flush();
     turn(child, ...prReply);
 

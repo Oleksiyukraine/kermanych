@@ -83,7 +83,8 @@ import type {
   ScheduleRunReaction,
   ScheduleSlip,
   GitInspect,
-  GithubRepo,
+  GitRepo,
+  GitProvider,
   GitCloneState,
   DraftedSteps,
   RefinedSteps,
@@ -1102,18 +1103,23 @@ export const api = {
   // The project wizard (docs/specs/2026-11-18-first-run-and-project-wizard.md). A token only
   // ever travels in a request BODY, never in a URL, so it cannot end up in an access log.
   gitInspect: (path: string): Promise<GitInspect> => post<GitInspect>('/git/inspect', { path }),
-  gitRemoteHead: (url: string, token?: string): Promise<{ defaultBranch: string | null }> =>
-    post<{ defaultBranch: string | null }>('/git/remote-head', token ? { url, token } : { url }),
+  // `provider` picks the username git presents the token under (docs/specs/2026-12-07-git-providers.md,
+  // decision 10): a self-managed GitLab's host does not say it.
+  gitRemoteHead: (url: string, token?: string, provider?: GitProvider): Promise<{ defaultBranch: string | null }> =>
+    post<{ defaultBranch: string | null }>('/git/remote-head', { url, ...(token ? { token } : {}), ...(provider ? { provider } : {}) }),
   // Answers the job in `cloning`; every later state arrives as the `git_clone` server event.
-  gitClone: (body: { url: string; parentDir: string; dirName: string; token?: string }): Promise<GitCloneState> =>
+  gitClone: (body: { url: string; parentDir: string; dirName: string; token?: string; provider?: GitProvider }): Promise<GitCloneState> =>
     post<GitCloneState>('/git/clone', body),
   gitCloneState: (jobId: string): Promise<GitCloneState> =>
     get<GitCloneState>(`/git/clone/${encodeURIComponent(jobId)}`),
   gitCloneCancel: (jobId: string): Promise<GitCloneState> =>
     post<GitCloneState>(`/git/clone/${encodeURIComponent(jobId)}/cancel`, {}),
-  githubTokenCheck: (token: string): Promise<{ login: string }> =>
-    post<{ login: string }>('/github/token-check', { token }),
-  githubRepos: (token: string): Promise<GithubRepo[]> => post<GithubRepo[]>('/github/repos', { token }),
+  // The wizard's «Перевірити» and step 2's repository list, on the chosen provider. `server` is a
+  // GitLab host (gitlab.com when absent); the api ignores it for the other two.
+  gitHostTokenCheck: (body: { provider: GitProvider; server?: string; token: string }): Promise<{ login: string }> =>
+    post<{ login: string }>('/git-host/token-check', body),
+  gitHostRepos: (body: { provider: GitProvider; server?: string; token: string }): Promise<GitRepo[]> =>
+    post<GitRepo[]>('/git-host/repos', body),
 
   // The «Навички» import picker: this machine's skill folders, read by the local api.
   skillImportRoots: (): Promise<SkillImportRoot[]> => get<SkillImportRoot[]>('/skills/import/roots'),
@@ -1313,7 +1319,7 @@ export const api = {
   createPr: (id: string): Promise<{ ok: boolean }> =>
     post<{ ok: boolean }>(`/sessions/${id}/pr`, {}),
 
-  // Whether this session's pull request is merged on GitHub. Never fails for a GitHub problem:
+  // Whether this session's pull request is merged on its git host. Never fails for a host problem:
   // the api maps it to a state (no access, rate limit, offline …) the «Сесія» tab can show.
   prCheck: (id: string): Promise<PrCheck> => get<PrCheck>(`/sessions/${id}/pr`),
 

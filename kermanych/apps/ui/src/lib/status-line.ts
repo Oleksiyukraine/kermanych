@@ -5,8 +5,8 @@
 // so the mapping is testable without vue-i18n. Also the stall threshold KPanel's banner uses on
 // the surfaces that have no status line, and the device's choice to fold the line to bars.
 import type { Ref } from 'vue';
-import { isReadyToMerge, limitClock, LIMIT_AUTO_RESUME_MAX, type PrLoopState, type Session, type WorktreeSetupRun } from '@kermanych/core';
-import { dur, relativeTime, renderTime, type TimeLabel } from './time';
+import { detectGitProvider, GIT_PROVIDER_NAMES, isReadyToMerge, limitClock, LIMIT_AUTO_RESUME_MAX, type GitProvider, type PrLoopState, type Session, type WorktreeSetupRun } from '@kermanych/core';
+import { dur, relativeTime } from './time';
 import { needsSignIn } from './session-auth';
 import { persisted } from './persisted';
 
@@ -30,9 +30,19 @@ export function silentMs(s: Pick<Session, 'status' | 'lastEventAt'>, now: number
   return running && s.lastEventAt ? Math.max(0, now - s.lastEventAt) : 0;
 }
 
-/** The PR number from its URL (`…/pull/41`), for a session whose loop state has not arrived. */
+/**
+ * The git host a PR lives on, as a note's `host` param (docs/specs/2026-12-07-git-providers.md):
+ * the provider the api reported, else the one the PR's URL says, else «Git-хостинг».
+ */
+export function gitHostPart(provider: GitProvider | undefined, url?: string): NotePart {
+  const p = provider ?? detectGitProvider(url);
+  return p ? { text: GIT_PROVIDER_NAMES[p] } : { key: 'common.gitHost' };
+}
+
+/** The PR number from its URL (GitHub `…/pull/41`, GitLab `…/-/merge_requests/41`, Bitbucket
+ *  `…/pull-requests/41`), for a session whose loop state has not arrived. */
 export function prNumberFromUrl(url: string | undefined): number | undefined {
-  const m = url ? /\/pull\/(\d+)/.exec(url) : null;
+  const m = url ? /\/(?:pull|merge_requests|pull-requests)\/(\d+)/.exec(url) : null;
   return m ? Number(m[1]) : undefined;
 }
 
@@ -268,13 +278,14 @@ export function setupStage(run: WorktreeSetupRun, now: number): Stage {
 /** A vue-i18n `t`, structural so this module stays free of the composer (as lib/time.ts). */
 type Translate = (key: string, named?: Record<string, unknown>, plural?: number) => string;
 
-/** A note's parts, `·`-joined. A param that is itself a time label is rendered first. */
+/** A note's parts, `·`-joined. A param that is itself a note part (a time label is one: a key
+ *  with an `n`) is rendered first. */
 export function renderNote(t: Translate, parts: readonly NotePart[]): string {
   return parts
     .map((p) => {
       if ('text' in p) return p.text;
       const params = Object.fromEntries(
-        Object.entries(p.params ?? {}).map(([name, v]) => [name, v && typeof v === 'object' && 'key' in v ? renderTime(t, v as TimeLabel) : v]),
+        Object.entries(p.params ?? {}).map(([name, v]) => [name, v && typeof v === 'object' && ('key' in v || 'text' in v) ? renderNote(t, [v as NotePart]) : v]),
       );
       const n = p.n ?? (typeof params.n === 'number' ? params.n : undefined);
       return n === undefined ? t(p.key, params) : t(p.key, params, n);
@@ -309,7 +320,7 @@ function prStages(
   loop: PrLoopState | null | undefined,
 ): void {
   if (!loop || loop.unavailable) {
-    const tip = [k(loop?.unavailable ? `prLoop.unavailable.${loop.unavailable}` : 'statusLine.note.notPolled')];
+    const tip = [k(loop?.unavailable ? `prLoop.unavailable.${loop.unavailable}` : 'statusLine.note.notPolled', loop?.unavailable ? { host: gitHostPart(loop.provider, loop.pr?.url) } : undefined)];
     set('ci', 'unknown', [k('statusLine.note.noData')], tip);
     set('review', 'unknown', [k('statusLine.note.noData')], tip);
     return;
@@ -317,7 +328,14 @@ function prStages(
 
   const ci = loop.ci;
   // A CI source the token may not read, or check runs read through GitHub Actions: the tip says so.
-  const ciTip = ci.checksDenied ? [k('prLoop.ci.checksDenied')] : ci.checksVia ? [k('prLoop.ci.viaActions')] : undefined;
+  // The rights to name and the «other GitHub Apps» note are GitHub's own (a state from before the
+  // providers carries no `provider` and is GitHub's).
+  const github = (loop.provider ?? 'github') === 'github';
+  const ciTip = ci.checksDenied
+    ? [github ? k('prLoop.ci.checksDenied') : k('prLoop.ci.checksDeniedHost', { host: gitHostPart(loop.provider) })]
+    : ci.checksVia && github
+      ? [k('prLoop.ci.viaActions')]
+      : undefined;
   if (ci.state === 'failure') set('ci', 'failed', [k('statusLine.note.ciFailed', { n: ci.failed.length, total: ci.total }, ci.failed.length)], ciTip);
   else if (ci.stuckMin !== undefined) set('ci', 'waiting', [k('statusLine.note.ciStuck', { min: ci.stuckMin })], ciTip);
   else if (ci.state === 'pending') set('ci', 'running', [{ text: `${ci.done}/${ci.total}` }], ciTip);
@@ -327,11 +345,14 @@ function prStages(
 
   const r = loop.review;
   const comments = r.pending + r.untrusted.length;
-  if (loop.loop.phase === 'paused') set('review', 'failed', [k('statusLine.note.paused')]);
-  else if (comments) set('review', 'waiting', [k('statusLine.note.comments', { n: comments }, comments)]);
-  else if (r.decision === 'approved') set('review', 'done', [k('statusLine.note.approved')]);
-  else if (r.decision === 'changes_requested') set('review', 'waiting', [k('statusLine.note.changesRequested')]);
-  else set('review', 'waiting', [k('statusLine.note.awaitingReview')]);
+  // Bitbucket with a token that cannot read the workspace's members (decision 8): every comment
+  // waits for «Передати», and the tip says why.
+  const reviewTip = r.trustUnknown ? [k('prLoop.review.trustUnknown')] : undefined;
+  if (loop.loop.phase === 'paused') set('review', 'failed', [k('statusLine.note.paused')], reviewTip);
+  else if (comments) set('review', 'waiting', [k('statusLine.note.comments', { n: comments }, comments)], reviewTip);
+  else if (r.decision === 'approved') set('review', 'done', [k('statusLine.note.approved')], reviewTip);
+  else if (r.decision === 'changes_requested') set('review', 'waiting', [k('statusLine.note.changesRequested')], reviewTip);
+  else set('review', 'waiting', [k('statusLine.note.awaitingReview')], reviewTip);
 
   // A merged PR is past review whatever the last poll said about it.
   if (loop.pr?.state === 'merged') {

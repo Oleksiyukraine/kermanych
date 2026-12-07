@@ -118,7 +118,7 @@ describe("the documentation gate", () => {
 
     await sup.createPullRequest(id);
 
-    expect(prompts.at(-1)).toMatch(/gh pr create/);
+    expect(prompts.at(-1)).toMatch(/open_pull_request/);
   });
 
   it("accepts a living-doc change instead of the declaration, and demands a handoff only when required", async () => {
@@ -160,7 +160,7 @@ describe("the documentation gate", () => {
 
     write(wtDir, "docs/plans/2026-09-30-x.md", "# Plan\n");
     await sup.createPullRequest(id);
-    expect(prompts.at(-1)).toMatch(/gh pr create/);
+    expect(prompts.at(-1)).toMatch(/open_pull_request/);
   });
 });
 

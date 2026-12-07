@@ -4,7 +4,8 @@
 // repositories, and how a pull request URL is matched to the repository it belongs to. Pure: no
 // git, no fs.
 
-import { KERMANYCH_COAUTHOR } from "./agents";
+import { KERMANYCH_COAUTHOR, PR_TOOL_EDIT, PR_TOOL_OPEN, gitWithToken } from "./agents";
+import type { GitProvider } from "./git-provider";
 import type { DocsWriteKind } from "./doc-policy";
 import { platformHasPreview, type Platform } from "./platform";
 import type { PrCheckState, RepoPull, Session } from "./types";
@@ -22,6 +23,8 @@ export type CrossRepoEntry = {
   platform?: Platform;
   /** The PR and commit conventions its commits follow: its project's own, else Kermanych's fallback. */
   conventions?: string;
+  /** Its git provider (docs/specs/2026-12-07-git-providers.md): the token username its push uses. */
+  provider?: GitProvider;
 };
 
 /** What the repository is for, from its project's platform; "" when the project does not say. */
@@ -132,8 +135,13 @@ export function taskSourceBlock(src: {
   return `${head} Kermanych could not ask origin about that branch now. \`${git} fetch origin ${src.branch}\` tells whether it still exists; if it does, ${read}.`;
 }
 
+// A task whose repositories live on different git providers pushes each with its own token
+// username, so each one's push form is spelled out; one provider for all reads as before.
 function repoTargets(repos: readonly CrossRepoEntry[]): string {
-  return repos.map((r) => `- **${r.name}**: \`${r.path}\`${r.base ? `, base \`${r.base}\`` : ""}\n`).join("");
+  const mixed = repos.some((r) => r.provider !== repos[0]?.provider);
+  return repos
+    .map((r) => `- **${r.name}**: \`${r.path}\`${r.base ? `, base \`${r.base}\`` : ""}${mixed ? ` — push with \`${gitWithToken(r.provider)} push -u origin HEAD\`` : ""}\n`)
+    .join("");
 }
 
 // The instruction above these blocks carries one set of PR and commit conventions — the first
@@ -193,12 +201,13 @@ export function crossRepoPrBlock(repos: readonly CrossRepoEntry[]): string {
     repoTargets(repos),
     "\nFor each such repository: `cd` into its worktree, read `GIT_TOKEN` from THAT worktree's `.env`, commit, ",
     "bring its own base in exactly as described above (with its base, not another repository's), push the branch ",
-    "and open one pull request into its base. Skip a repository with nothing to push and say so — never open an ",
+    `and open one pull request into its base with \`${PR_TOOL_OPEN}\`, passing \`repository\` (the repository's name `,
+    "as listed) and `base` (its base). Skip a repository with nothing to push and say so — never open an ",
     "empty pull request.\n",
     conventions && `\n${conventions}\n\n`,
     "Once every pull request is open, edit the description of each one so that it ends with a ",
-    "`## Related pull requests` section linking every OTHER pull request of this task (e.g. ",
-    "`GH_TOKEN=\"$TOKEN\" gh pr edit <number> --body-file <file>`), so a reviewer of one sees the rest. ",
+    "`## Related pull requests` section linking every OTHER pull request of this task, with ",
+    `\`${PR_TOOL_EDIT}\` (\`repository\` and the whole new \`body\`), so a reviewer of one sees the rest. `,
     "List every pull request URL in your final reply.",
   ].join("");
 }
@@ -216,8 +225,9 @@ export function crossRepoCommitBlock(repos: readonly CrossRepoEntry[]): string {
     repoTargets(repos),
     "\nFor each such repository: `cd` into its worktree, read `GIT_TOKEN` from THAT worktree's `.env`, commit ",
     `(ending every message with \`Co-Authored-By: ${KERMANYCH_COAUTHOR}\`), bring its own base in as described above `,
-    "and push. A repository that has changes but no pull request yet gets one into its base; then add it to the ",
-    "`## Related pull requests` section of every other pull request of this task, and link them in its own. ",
+    `and push. A repository that has changes but no pull request yet gets one into its base with \`${PR_TOOL_OPEN}\` `,
+    "(`repository` and `base` as listed); then add it to the `## Related pull requests` section of every other pull ",
+    `request of this task with \`${PR_TOOL_EDIT}\`, and link them in its own. `,
     "List every pull request URL you opened or pushed to in your final reply.",
     conventions && `\n\n${conventions}`,
   ].join("");
