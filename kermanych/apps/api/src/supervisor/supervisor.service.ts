@@ -3118,6 +3118,18 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     }
     const before = l.state.status;
     l.state = reduceStatus(l.state, e);
+    // A tool the agent ran in parallel with `ask_decisions` (one assistant message, several
+    // calls) ends while the form still waits: its frames must not take the session off
+    // `waiting_input`, or `pendingUiRequest` is cleared and the form vanishes behind «Думаю…»
+    // while the call blocks forever. Only the form's own end frame or the turn's end close it.
+    const open = l.questionnaire;
+    if (
+      open?.started &&
+      l.state.status !== "waiting_input" &&
+      e.type !== "agent_end" &&
+      !(e.type === "tool_execution_end" && "toolCallId" in e && e.toolCallId === open.toolCallId)
+    )
+      l.state = { status: "waiting_input", prior: l.state.status };
     // The child reported on the turn it was sent: its status alone says whether it holds a slot.
     if (l.state.status !== before) l.turnPending = false;
     // «Продовжити після перезапуску» (docs/specs/2026-12-05-resume-agents-after-restart.md): the
