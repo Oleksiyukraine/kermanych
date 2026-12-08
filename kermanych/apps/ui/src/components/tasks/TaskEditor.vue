@@ -140,8 +140,9 @@
           </div>
         </div>
 
-        <!-- The three card modes (docs/specs/2026-12-02-marketer-agent.md, decision 10): checking
-             one clears the others. Auto-run is switched on only by the card's author. -->
+        <!-- The card modes (docs/specs/2026-12-02-marketer-agent.md, decision 10): checking one
+             clears the others. Auto-run is switched on only by the card's author. «Маркетолог» has
+             no checkbox here: a card becomes one only from the «Нова задача» ▾ menu. -->
         <div v-if="onBoard" class="task-editor__block task-editor__block--stack">
           <div class="task-editor__check-row">
             <KCheckbox
@@ -151,15 +152,6 @@
               @update:model-value="flipModes(withDeepAnalysis, $event)"
             />
             <KInfoTip :text="marketer ? t('taskEditor.notWithMarketer') : t('taskEditor.deepDesc')" />
-          </div>
-          <div class="task-editor__check-row">
-            <KCheckbox
-              :model-value="marketer"
-              :label="t('taskEditor.marketerLabel')"
-              :disabled="deepAnalysis || autoRun"
-              @update:model-value="flipModes(withMarketer, $event)"
-            />
-            <KInfoTip :text="deepAnalysis || autoRun ? t('taskEditor.marketerExcluded') : t('taskEditor.marketerDesc')" />
           </div>
           <div class="task-editor__check-row">
             <KCheckbox
@@ -209,23 +201,22 @@
       <div class="task-editor__side">
         <!-- «Куди» (decision 8): a finding or a test run's problems may go to Jira or Plane. -->
         <div v-if="tracker">
-          <div class="task-editor__label">{{ t('taskEditor.tracker.target') }}</div>
-          <div class="task-editor__with-info">
-            <div class="task-editor__seg" role="radiogroup" :aria-label="t('taskEditor.tracker.target')">
-              <button
-                v-for="opt in TARGETS"
-                :key="opt"
-                type="button"
-                role="radio"
-                class="task-editor__seg-btn mono"
-                :class="{ 'task-editor__seg-btn--active': targets.target.value === opt }"
-                :aria-checked="targets.target.value === opt"
-                :disabled="(opt === 'jira' && !targets.jiraBoards.value.length) || (opt === 'plane' && !targets.planeProjects.value.length)"
-                @click="targets.target.value = opt"
-              >{{ opt === 'board' ? t('taskEditor.tracker.board') : opt === 'jira' ? 'Jira' : 'Plane' }}</button>
-            </div>
+          <div class="task-editor__label-group">
+            <span class="task-editor__label">{{ t('taskEditor.tracker.target') }}</span>
             <KInfoTip v-if="trackerInfo" :text="trackerInfo" />
-            <span v-else class="task-editor__info-gap" aria-hidden="true" />
+          </div>
+          <div class="task-editor__seg" role="radiogroup" :aria-label="t('taskEditor.tracker.target')">
+            <button
+              v-for="opt in TARGETS"
+              :key="opt"
+              type="button"
+              role="radio"
+              class="task-editor__seg-btn mono"
+              :class="{ 'task-editor__seg-btn--active': targets.target.value === opt }"
+              :aria-checked="targets.target.value === opt"
+              :disabled="(opt === 'jira' && !targets.jiraBoards.value.length) || (opt === 'plane' && !targets.planeProjects.value.length)"
+              @click="targets.target.value = opt"
+            >{{ opt === 'board' ? t('taskEditor.tracker.board') : opt === 'jira' ? 'Jira' : 'Plane' }}</button>
           </div>
         </div>
 
@@ -250,42 +241,43 @@
         </template>
 
         <template v-else>
-          <!-- «Репозиторії» (docs/specs/2026-12-05-multi-repo-tasks.md, decision 3): one is an
-               ordinary task; several make one agent work in all of them. -->
+          <!-- «Репозиторії» (docs/specs/2026-12-05-multi-repo-tasks.md, decision 3) and «Виконавець»
+               (decision 5), one row: where the card lands and who holds it. -->
           <div>
-            <div class="task-editor__label">{{ t('repos.label') }}</div>
-            <div class="task-editor__with-info">
-              <KSelect
-                multiple
-                :values="repos"
-                :options="repoPickOptions"
-                :summary="reposSummary"
-                :disabled="!!reposLocked"
-                :loading="cloudReading"
-                @update:values="onRepos"
-              />
-              <KInfoTip :text="reposLocked ?? (linked.length ? t('repos.hintMulti') : t('repos.hint'))" />
+            <div class="task-editor__pair">
+              <div>
+                <div class="task-editor__label-group">
+                  <span class="task-editor__label">{{ t('repos.label') }}</span>
+                  <KInfoTip :text="reposLocked ?? (linked.length ? t('repos.hintMulti') : t('repos.hint'))" />
+                </div>
+                <KSelect
+                  multiple
+                  :values="repos"
+                  :options="repoPickOptions"
+                  :summary="reposSummary"
+                  :disabled="!!reposLocked"
+                  :loading="cloudReading"
+                  @update:values="onRepos"
+                />
+              </div>
+              <!-- Editing writes the assignee at once, as the board always did: an active card
+                   cannot be reassigned, and tasks_guard says who may. -->
+              <div>
+                <div class="task-editor__label-group">
+                  <span class="task-editor__label">{{ t('taskEditor.assignee') }}</span>
+                </div>
+                <KSelect
+                  :model-value="assigneeId"
+                  :options="assigneeOptions"
+                  :placeholder="t('taskEditor.unassigned')"
+                  :loading="membersLoading || cloudReading"
+                  :disabled="!!card && (isActive(card) || !canAssign(card))"
+                  @update:model-value="onAssignee"
+                />
+              </div>
             </div>
             <!-- «Джерело»: the document the card was filed from (multi-repo spec, decision 14). -->
             <div v-if="card?.source" class="task-editor__hint mono">{{ t('taskEditor.source', { source: taskSourceLabel(card.source, projectName) }) }}</div>
-          </div>
-
-          <!-- «Виконавець» (decision 5). Editing writes it at once, as the board always did:
-               an active card cannot be reassigned, and tasks_guard says who may. -->
-          <div>
-            <div class="task-editor__label">{{ t('taskEditor.assignee') }}</div>
-            <!-- No ⓘ of its own; the gap keeps its right edge in line with the fields around it. -->
-            <div class="task-editor__with-info">
-              <KSelect
-                :model-value="assigneeId"
-                :options="assigneeOptions"
-                :placeholder="t('taskEditor.unassigned')"
-                :loading="membersLoading || cloudReading"
-                :disabled="!!card && (isActive(card) || !canAssign(card))"
-                @update:model-value="onAssignee"
-              />
-              <span class="task-editor__info-gap" aria-hidden="true" />
-            </div>
           </div>
 
           <!-- Folded in a context flow (decision 4): one line says what the launch will be. -->
@@ -301,11 +293,15 @@
           </button>
 
           <template v-else>
-            <!-- «Гілка»: the branch name as it lands, `<prefix>/<slug>`, edited where it is read.
-                 Left blank, the launch names it from the task with a model. -->
-            <div>
-              <div class="task-editor__label">{{ t('taskEditor.branch') }}</div>
-              <div class="task-editor__with-info">
+            <!-- «Гілка» and where it is checked out, one section: the branch name as it lands,
+                 `<prefix>/<slug>`, edited where it is read (left blank, the launch names it from the
+                 task with a model), then the worktree and the base it forks from. -->
+            <div class="task-editor__branch">
+              <div>
+                <div class="task-editor__label-group">
+                  <span class="task-editor__label">{{ t('taskEditor.branch') }}</span>
+                  <KInfoTip :text="branchInfo" />
+                </div>
                 <label for="task-editor-branch-slug" class="task-editor__box task-editor__box--edit task-editor__box--prefixed mono">
                   <KSelect
                     :model-value="prefix"
@@ -324,54 +320,9 @@
                     autocomplete="off"
                   />
                 </label>
-                <KInfoTip :text="branchInfo" />
+                <!-- Not in the ⓘ: what the typed name turns into is news the operator has to see. -->
+                <div v-if="branchSlugged" class="task-editor__hint mono">{{ branchSlugged }}</div>
               </div>
-              <!-- Not in the ⓘ: what the typed name turns into is news the operator has to see. -->
-              <div v-if="branchSlugged" class="task-editor__hint mono">{{ branchSlugged }}</div>
-            </div>
-
-            <!-- «Оцінка, год» (docs/specs/2026-11-09-task-estimate.md): optional; a refused
-                 value says so here and stops the save. -->
-            <div>
-              <div class="task-editor__label">{{ t('taskEditor.estimate') }}</div>
-              <div class="task-editor__with-info">
-                <label class="task-editor__box task-editor__box--edit mono">
-                  <input
-                    v-model="estimate"
-                    class="task-editor__box-input"
-                    inputmode="decimal"
-                    :placeholder="t('taskEditor.estimatePlaceholder')"
-                    :aria-invalid="estimateInvalid || undefined"
-                    autocomplete="off"
-                  />
-                </label>
-                <KInfoTip :text="t('taskEditor.estimateHint')" />
-              </div>
-              <div v-if="estimateInvalid" class="task-editor__hint task-editor__hint--error mono" role="alert">{{ t('taskEditor.estimateInvalid') }}</div>
-            </div>
-
-            <!-- «Режим» — a launch choice, not a card field: Kermanych's managed session, or the
-                 harness's own TUI in a terminal. -->
-            <div v-if="launchOffered">
-              <div class="task-editor__label">{{ t('agents.native.modeLabel') }}</div>
-              <div class="task-editor__with-info">
-                <div class="task-editor__seg task-editor__seg--fit">
-                  <button
-                    v-for="opt in LAUNCH_MODES"
-                    :key="opt"
-                    type="button"
-                    class="task-editor__seg-btn mono"
-                    :class="{ 'task-editor__seg-btn--active': opt === mode, 'task-editor__seg-btn--blocked': !!modeBlockReason(opt) }"
-                    :aria-disabled="!!modeBlockReason(opt) || undefined"
-                    v-tip="modeBlockReason(opt)"
-                    @click="pickMode(opt)"
-                  >{{ opt === 'managed' ? t('agents.native.modeManaged') : opt }}</button>
-                </div>
-                <KInfoTip :text="t('agents.native.modeHint')" />
-              </div>
-            </div>
-
-            <div class="task-editor__block task-editor__block--stack">
               <div class="task-editor__check-row">
                 <!-- Forced on while several repositories are picked: each gets its worktree. -->
                 <KCheckbox
@@ -380,13 +331,53 @@
                   :label="t('taskEditor.worktreeLabel')"
                   @update:model-value="(on: boolean) => (worktree = on)"
                 />
-                <KInfoTip :text="linked.length ? t('repos.worktreeForced') : t('taskEditor.worktreeDesc')" />
+                <KInfoTip :text="linked.length ? t('repos.worktreeForced') : worktreeOn ? t('taskEditor.worktreeDesc') : t('taskEditor.branchHintInplace')" />
               </div>
               <!-- The fork base is one repository's: several fork each from its own default branch. -->
               <div v-if="worktreeOn && !linked.length" class="task-editor__from">
                 <span class="task-editor__from-label mono">{{ t('taskEditor.from') }}</span>
                 <KSelect v-model="baseBranch" :options="branches" :loading="branchesLoading" searchable />
-                <span class="task-editor__info-gap" aria-hidden="true" />
+              </div>
+            </div>
+
+            <!-- «Оцінка, год» (docs/specs/2026-11-09-task-estimate.md): optional; a refused
+                 value says so here and stops the save. -->
+            <div>
+              <div class="task-editor__label-group">
+                <span class="task-editor__label">{{ t('taskEditor.estimate') }}</span>
+                <KInfoTip :text="t('taskEditor.estimateHint')" />
+              </div>
+              <label class="task-editor__box task-editor__box--edit mono">
+                <input
+                  v-model="estimate"
+                  class="task-editor__box-input"
+                  inputmode="decimal"
+                  :placeholder="t('taskEditor.estimatePlaceholder')"
+                  :aria-invalid="estimateInvalid || undefined"
+                  autocomplete="off"
+                />
+              </label>
+              <div v-if="estimateInvalid" class="task-editor__hint task-editor__hint--error mono" role="alert">{{ t('taskEditor.estimateInvalid') }}</div>
+            </div>
+
+            <!-- «Режим» — a launch choice, not a card field: Kermanych's managed session, or the
+                 harness's own TUI in a terminal. -->
+            <div v-if="launchOffered">
+              <div class="task-editor__label-group">
+                <span class="task-editor__label">{{ t('agents.native.modeLabel') }}</span>
+                <KInfoTip :text="t('agents.native.modeHint')" />
+              </div>
+              <div class="task-editor__seg task-editor__seg--fit">
+                <button
+                  v-for="opt in LAUNCH_MODES"
+                  :key="opt"
+                  type="button"
+                  class="task-editor__seg-btn mono"
+                  :class="{ 'task-editor__seg-btn--active': opt === mode, 'task-editor__seg-btn--blocked': !!modeBlockReason(opt) }"
+                  :aria-disabled="!!modeBlockReason(opt) || undefined"
+                  v-tip="modeBlockReason(opt)"
+                  @click="pickMode(opt)"
+                >{{ opt === 'managed' ? t('agents.native.modeManaged') : opt }}</button>
               </div>
             </div>
 
@@ -486,7 +477,6 @@ import {
   isStaleTask,
   withAutoRun,
   withDeepAnalysis,
-  withMarketer,
   type CardModes,
 } from '../../lib/tasks-view';
 import {
@@ -747,16 +737,9 @@ const branchSlugged = computed(() => {
   return typed && slug !== typed ? t('taskEditor.branchNameSlugged', { branch: branchName(slug, prefix.value) }) : '';
 });
 const baseShown = computed(() => baseBranch.value || localProject.value?.defaultBranch || 'HEAD');
-// «Гілка»'s ⓘ: who names the branch, and where it is checked out.
+// «Гілка»'s ⓘ: who names the branch; where it is checked out is the worktree row's ⓘ below it.
 const branchInfo = computed(() =>
-  [
-    branchSlug.value.trim() ? t('taskEditor.branchNameOwn') : t('taskEditor.branchNameGenerated'),
-    linked.value.length
-      ? t('repos.branchHint')
-      : worktreeOn.value
-        ? t('taskEditor.branchHintWorktree', { base: baseShown.value })
-        : t('taskEditor.branchHintInplace'),
-  ].join('\n'),
+  [branchSlug.value.trim() ? t('taskEditor.branchNameOwn') : t('taskEditor.branchNameGenerated'), ...(linked.value.length ? [t('repos.branchHint')] : [])].join('\n'),
 );
 // «Куди»'s ⓘ: why Jira or Plane is off, when one is.
 const trackerInfo = computed(() => [targets.jiraHint.value, targets.planeHint.value].filter(Boolean).join('\n'));
@@ -1387,26 +1370,35 @@ function close(open: boolean): void {
 .task-editor__label-row .task-editor__label {
   margin-bottom: 0;
 }
+// A section's name and the ⓘ that explains it. Every name in the right column is one, so a row
+// of two (the pair) lines its fields up whether or not a name has an ⓘ.
 .task-editor__label-group {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-// A field, a dropdown or a segmented control with its ⓘ on the right: the control takes the
-// width, the mark sits beside it instead of a caption under it.
-.task-editor__with-info {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
+  min-height: 18px;
+  margin-bottom: 8px;
 }
-.task-editor__with-info > :first-child {
-  flex: 1;
-  min-width: 0;
+.task-editor__label-group .task-editor__label,
+.task-editor__label-row .task-editor__label-group {
+  margin-bottom: 0;
 }
-// A row with no ⓘ keeps the mark's width, so its control ends where its neighbours' do.
-.task-editor__info-gap {
-  flex: none;
-  width: 22px;
+// «Репозиторії» and «Виконавець» side by side.
+.task-editor__pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+}
+.task-editor__pair .task-editor__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+// «Гілка» and the worktree it is checked out in, as one section.
+.task-editor__branch {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 .task-editor__hint-inline {
   font-size: 11px;
@@ -1598,8 +1590,6 @@ function close(open: boolean): void {
   font-size: 12.5px;
   color: var(--k-text);
   overflow-wrap: anywhere;
-  // The ⓘ column's width (22px mark + 6px gap): the box ends where the fields above it do.
-  margin-right: 28px;
 }
 .task-editor__fold:hover .task-editor__fold-line,
 .task-editor__fold:focus-visible .task-editor__fold-line {
@@ -1680,8 +1670,7 @@ function close(open: boolean): void {
 .task-editor__from {
   display: flex;
   align-items: center;
-  // 6, as in a row with an ⓘ: the gap after the select then lines it up with the fields above.
-  gap: 6px;
+  gap: 10px;
 }
 .task-editor__from-label {
   flex: 0 0 auto;

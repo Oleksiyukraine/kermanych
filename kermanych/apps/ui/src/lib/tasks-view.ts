@@ -34,10 +34,6 @@ export function withDeepAnalysis(modes: CardModes, on: boolean): CardModes {
   return on ? { deepAnalysis: true, marketer: false, autoRun: false } : { ...modes, deepAnalysis: false };
 }
 
-export function withMarketer(modes: CardModes, on: boolean): CardModes {
-  return on ? { deepAnalysis: false, marketer: true, autoRun: false } : { ...modes, marketer: false };
-}
-
 export function withAutoRun(modes: CardModes, on: boolean): CardModes {
   return on ? { deepAnalysis: false, marketer: false, autoRun: true } : { ...modes, autoRun: false };
 }

@@ -12,7 +12,6 @@ import {
   estimateTextFromMinutes,
   withAutoRun,
   withDeepAnalysis,
-  withMarketer,
 } from '../src/lib/tasks-view';
 
 const ME = 'u-me';
@@ -66,11 +65,8 @@ describe('the card modes', () => {
     expect(withAutoRun({ ...none, marketer: true }, true)).toEqual({ ...none, autoRun: true });
     expect(withDeepAnalysis({ ...none, autoRun: true }, true)).toEqual({ ...none, deepAnalysis: true });
     expect(withDeepAnalysis({ ...none, marketer: true }, true)).toEqual({ ...none, deepAnalysis: true });
-    expect(withMarketer({ ...none, deepAnalysis: true }, true)).toEqual({ ...none, marketer: true });
-    expect(withMarketer({ ...none, autoRun: true }, true)).toEqual({ ...none, marketer: true });
     expect(withAutoRun({ ...none, autoRun: true }, false)).toEqual(none);
     expect(withDeepAnalysis({ ...none, deepAnalysis: true }, false)).toEqual(none);
-    expect(withMarketer({ ...none, marketer: true }, false)).toEqual(none);
   });
 
   it('reads the triple from a card, and seeds a new one from the menu', () => {

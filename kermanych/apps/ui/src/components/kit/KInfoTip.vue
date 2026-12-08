@@ -23,14 +23,16 @@ defineProps<{ text: string }>();
   flex: none;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
+  // 18px, the icon at `sm`: it sits beside an 11px section name or a 13px checkbox label, and
+  // a bigger mark would push that row taller than the text it explains.
+  width: 18px;
+  height: 18px;
   padding: 0;
   border: 0;
   border-radius: 50%;
   background: transparent;
   color: var(--k-muted);
-  --k-icon-size: var(--k-icon-md);
+  --k-icon-size: var(--k-icon-sm);
   cursor: help;
   transition: color 0.12s;
 

@@ -543,14 +543,14 @@ finding or on a test run's problems, and a ЦТ slip's «Створити зад
 `docs/specs/2026-12-08-unified-task-form.md`.
 
 - **Left, what to do:** the task text (Хелпери, @Файл, images, dictation), the name (taken from
-  the text's first line until you edit it), model and effort, the three modes, and — on a card that
-  has one — its QA checklist, whose ticks are saved at once.
-- **Right, where it lands:** «Репозиторії», «Виконавець», «Гілка», «Оцінка, год», «Режим»,
-  worktree and its base, «Приховати з дошки». Opened from a selection, a document, a prototype, a
-  finding, a test run or a slip, everything from the model to «Приховати» folds into one line,
+  the text's first line until you edit it), model and effort, «Глибокий аналіз» and «Дозволити
+  автовиконання», and — on a card that has one — its QA checklist, whose ticks are saved at once.
+- **Right, where it lands:** «Репозиторії» and «Виконавець» in one row, «Гілка» with its worktree
+  and base, «Оцінка, год», «Режим», «Приховати з дошки». Opened from a selection, a document, a
+  prototype, a finding, a test run or a slip, everything from the model to «Приховати» folds into one line,
   «Параметри запуску ▸ fix/… · worktree від main · Керманич», which opens on a click.
-- **Explanations sit behind ⓘ.** What a field, a checkbox or «Режим» means is in the ⓘ to its
-  right — hover, focus or click it — not in a caption under it. Only what has to be seen without
+- **Explanations sit behind ⓘ.** What a section, a checkbox or «Режим» means is in the ⓘ right of
+  its name — hover, focus or click it — not in a caption under it. Only what has to be seen without
   asking stays visible: an invalid estimate, the branch a typed name turns into, «Джерело».
 - **Who holds a new card:** you, when the form opened from «Агенти», a selection or a slip; nobody,
   when it opened from «Дошка», a document, a prototype, a finding or a test run. Pick anyone in
@@ -667,7 +667,7 @@ flight, discussion branches and native sessions do not get it. «Пульт» sh
 `docs/specs/2026-12-07-human-step.md`.
 
 **«Маркетолог» analyses how people use the product, or sets its tracking up.** It is the third
-item of the «Нова задача» ▾ menu and a checkbox in the task form, and it is stored on the card
+item of the «Нова задача» ▾ menu (the task form itself has no checkbox for it), and it is stored on the card
 (`tasks.marketer`), so any launch of the card runs it. Kermanych collects no user data itself: the
 agent reads the project's own PostHog or Google Analytics through the analytics MCP servers in the
 repository's `.mcp.json` («ШІ-команда → MCP-сервери» → «Додати сервер» → «Аналітика»). Its opening
