@@ -37,67 +37,71 @@
 
       <!-- The open question and, under it in the same grid cell, an invisible copy of every
            question: the cell is as tall as the tallest of them, so opening another question
-           never moves the list, the bar or the log around the form. -->
+           never moves the list, the bar or the log around the form. Opening another question
+           scrolls the cell: the old one leaves the way the list goes, the new one comes in from
+           the other side; both share the cell while they pass. -->
       <div class="k-decision__stage">
         <!-- Keyed by the question: its radios and field start clean, never patched from the last one. -->
-        <fieldset :key="current.id" class="k-decision__detail" :disabled="answering">
-          <legend class="k-decision__title">{{ current.header }}</legend>
-          <!-- The agent's prose through markdown-it with raw HTML off, as the log renders it. -->
-          <div class="k-decision__question k-log__markdown" v-html="html[place.open]!.question" />
+        <Transition :name="`k-decision-${direction}`">
+          <fieldset :key="current.id" ref="detailEl" class="k-decision__detail" :disabled="answering">
+            <legend class="k-decision__title">{{ current.header }}</legend>
+            <!-- The agent's prose through markdown-it with raw HTML off, as the log renders it. -->
+            <div class="k-decision__question k-log__markdown" v-html="html[place.open]!.question" />
 
-          <div class="k-decision__options">
-            <label
-              v-for="(opt, j) in current.options"
-              :key="j"
-              class="k-decision__option"
-              :class="{ 'k-decision__option--on': answer.option === j }"
-            >
-              <input
-                type="radio"
-                class="k-decision__radio"
-                :name="group"
-                :checked="answer.option === j"
-                @change="drafts.pick(request, place.open, j)"
-              />
-              <span class="k-decision__key mono" aria-hidden="true">{{ j + 1 }}</span>
-              <span class="k-decision__option-body">
-                <span class="k-decision__label">
-                  {{ opt.label }}
-                  <span v-if="j === current.recommended" class="k-decision__rec mono">{{ t('kit.decisionForm.recommended') }}</span>
+            <div class="k-decision__options">
+              <label
+                v-for="(opt, j) in current.options"
+                :key="j"
+                class="k-decision__option"
+                :class="{ 'k-decision__option--on': answer.option === j }"
+              >
+                <input
+                  type="radio"
+                  class="k-decision__radio"
+                  :name="group"
+                  :checked="answer.option === j"
+                  @change="drafts.pick(request, place.open, j)"
+                />
+                <span class="k-decision__key mono" aria-hidden="true">{{ j + 1 }}</span>
+                <span class="k-decision__option-body">
+                  <span class="k-decision__label">
+                    {{ opt.label }}
+                    <span v-if="j === current.recommended" class="k-decision__rec mono">{{ t('kit.decisionForm.recommended') }}</span>
+                  </span>
+                  <span class="k-decision__desc k-log__markdown" v-html="html[place.open]!.options[j]" />
                 </span>
-                <span class="k-decision__desc k-log__markdown" v-html="html[place.open]!.options[j]" />
-              </span>
-            </label>
-          </div>
+              </label>
+            </div>
 
-          <div class="k-decision__extra">
-            <label class="k-decision__own" :class="{ 'k-decision__own--on': own }" @click="onOwnClick">
-              <input
-                type="radio"
-                class="k-decision__radio"
-                :name="group"
-                :checked="own"
-                @change="drafts.pick(request, place.open, undefined)"
-              />
-              <span class="k-decision__key mono" aria-hidden="true">{{ current.options.length + 1 }}</span>
-              <span>{{ t('kit.decisionForm.own') }}</span>
-            </label>
-            <button v-if="!fieldShown" type="button" class="k-decision__add mono" @click="addComment">
-              {{ t('kit.decisionForm.addComment') }}
-            </button>
-          </div>
+            <div class="k-decision__extra">
+              <label class="k-decision__own" :class="{ 'k-decision__own--on': own }" @click="onOwnClick">
+                <input
+                  type="radio"
+                  class="k-decision__radio"
+                  :name="group"
+                  :checked="own"
+                  @change="drafts.pick(request, place.open, undefined)"
+                />
+                <span class="k-decision__key mono" aria-hidden="true">{{ current.options.length + 1 }}</span>
+                <span>{{ t('kit.decisionForm.own') }}</span>
+              </label>
+              <button v-if="!fieldShown" type="button" class="k-decision__add mono" @click="addComment">
+                {{ t('kit.decisionForm.addComment') }}
+              </button>
+            </div>
 
-          <textarea
-            v-if="fieldShown"
-            class="k-decision__field mono"
-            :class="{ 'k-decision__field--missing': own && !answer.text?.trim() }"
-            rows="2"
-            :value="answer.text ?? ''"
-            :placeholder="t(own ? 'kit.decisionForm.ownField' : 'kit.decisionForm.commentField')"
-            :aria-label="t('kit.decisionForm.fieldAria', { header: current.header })"
-            @input="drafts.write(request, place.open, ($event.target as HTMLTextAreaElement).value)"
-          />
-        </fieldset>
+            <textarea
+              v-if="fieldShown"
+              class="k-decision__field mono"
+              :class="{ 'k-decision__field--missing': own && !answer.text?.trim() }"
+              rows="2"
+              :value="answer.text ?? ''"
+              :placeholder="t(own ? 'kit.decisionForm.ownField' : 'kit.decisionForm.commentField')"
+              :aria-label="t('kit.decisionForm.fieldAria', { header: current.header })"
+              @input="drafts.write(request, place.open, ($event.target as HTMLTextAreaElement).value)"
+            />
+          </fieldset>
+        </Transition>
 
         <fieldset
           v-for="(q, i) in questions"
@@ -144,7 +148,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { decisionInvalidIndex, decisionRow, type DecisionQuestion, type RpcExtensionUIResponse } from '@kermanych/core';
 import KBtn from './KBtn.vue';
@@ -204,9 +208,21 @@ function fieldOpen(i: number): boolean {
 }
 
 const rootEl = ref<HTMLElement | null>(null);
-function focus(selector: string): void {
-  void nextTick(() => rootEl.value?.querySelector<HTMLElement>(selector)?.focus());
+// The open question's fieldset. While another question scrolls out, the old fieldset is still
+// in the DOM ahead of this one, so its controls are looked up here, never in the whole form.
+const detailEl = ref<HTMLElement | null>(null);
+function focus(selector: string, scope = detailEl): void {
+  void nextTick(() => scope.value?.querySelector<HTMLElement>(selector)?.focus());
 }
+
+// Which way the question pane scrolls: down the list, the new question comes from below.
+const direction = ref<'next' | 'prev'>('next');
+watch(
+  () => place.value.open,
+  (now, before) => {
+    direction.value = now < before ? 'prev' : 'next';
+  },
+);
 
 // Opening a question puts the focus on its chosen option, so the keys go on from there.
 function openQuestion(index: number): void {
@@ -217,7 +233,7 @@ function openQuestion(index: number): void {
 
 function next(): void {
   if (place.value.open < questions.value.length - 1) openQuestion(place.value.open + 1);
-  else focus('.k-decision__send');
+  else focus('.k-decision__send', rootEl);
 }
 
 function pickOwn(): void {
@@ -397,13 +413,58 @@ function onKeydown(e: KeyboardEvent): void {
 
 // ── the open question ──
 // One grid cell for the open question and the invisible copies of all of them (the template).
+// The cell clips top and bottom, so a question scrolling in or out shows only inside it; the
+// 4px of padding taken back by the margin keep the focus outlines of the edge rows uncut.
 .k-decision__stage {
   display: grid;
   min-width: 0;
   max-width: 720px;
+  overflow-x: visible;
+  overflow-y: clip;
+  padding-block: 4px;
+  margin-block: -4px;
 
   > * {
     grid-area: 1 / 1;
+  }
+}
+
+// Opening another question scrolls the pane: forward, the open question goes up and the next
+// one comes from below; back, the other way. The two pass in the same grid cell.
+.k-decision-next-enter-active,
+.k-decision-prev-enter-active {
+  transition:
+    transform 0.24s cubic-bezier(0.2, 0.8, 0.2, 1),
+    opacity 0.24s ease-out;
+}
+
+.k-decision-next-leave-active,
+.k-decision-prev-leave-active {
+  transition:
+    transform 0.16s ease-in,
+    opacity 0.16s ease-in;
+  pointer-events: none;
+}
+
+.k-decision-next-enter-from,
+.k-decision-prev-leave-to {
+  opacity: 0;
+  transform: translateY(32px);
+}
+
+.k-decision-next-leave-to,
+.k-decision-prev-enter-from {
+  opacity: 0;
+  transform: translateY(-32px);
+}
+
+// Reduced motion: the questions cross-fade in place.
+@media (prefers-reduced-motion: reduce) {
+  .k-decision-next-enter-from,
+  .k-decision-next-leave-to,
+  .k-decision-prev-enter-from,
+  .k-decision-prev-leave-to {
+    transform: none;
   }
 }
 
@@ -436,10 +497,14 @@ function onKeydown(e: KeyboardEvent): void {
   line-height: 1.55;
 }
 
+// The options read as a list, like the decisions beside them: no box per option, the chosen
+// one on the same tint as the open row of the list, and its number key the only accent. The
+// rows hang into the form's padding, so their text lines up with the question's.
 .k-decision__options {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 2px;
+  margin: 0 -10px;
 }
 
 .k-decision__option {
@@ -447,20 +512,18 @@ function onKeydown(e: KeyboardEvent): void {
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  padding: 8px 11px;
-  border: 1px solid var(--k-line-strong);
-  border-radius: var(--k-r);
+  padding: 8px 10px;
+  border-radius: var(--k-r-sm);
   cursor: pointer;
-  transition: border-color 0.12s, background 0.12s;
+  transition: background 0.12s;
 
   &:hover {
-    border-color: var(--k-text);
+    background: color-mix(in srgb, var(--k-surface2) 50%, transparent);
   }
 
   &--on,
   &--on:hover {
-    border-color: var(--k-accent);
-    background: color-mix(in srgb, var(--k-accent) 6%, transparent);
+    background: var(--k-surface2);
   }
 }
 
@@ -516,12 +579,13 @@ function onKeydown(e: KeyboardEvent): void {
   color: var(--k-text);
 }
 
+// Muted, as «рек.» in the list: the agent's pick is a note, not a second accent.
 .k-decision__rec {
   margin-left: 6px;
   font-size: 10.5px;
   font-weight: 400;
   letter-spacing: 0.06em;
-  color: var(--k-accent);
+  color: var(--k-muted);
 }
 
 .k-decision__desc {
@@ -541,7 +605,6 @@ function onKeydown(e: KeyboardEvent): void {
   justify-content: space-between;
   gap: 12px;
   margin-top: 4px;
-  padding: 0 12px;
 }
 
 .k-decision__own {
