@@ -94,6 +94,15 @@ describe("isTracked", () => {
     expect(isTracked(chat, resolver(chat))).toBe(false);
   });
 
+  // «Агенти» does not list a «Синергія» prototype, so neither the sidebar's mark nor the phone
+  // may count one; once «Імплементувати» clears `synergy` it is an ordinary agent again.
+  it("never tracks a «Синергія» prototype, and tracks it once implemented", () => {
+    const prototype = session({ id: "s", status: "error", synergy: { page: "/" } });
+    expect(isTracked(prototype, resolver(prototype))).toBe(false);
+    const implemented = session({ id: "s", status: "error" });
+    expect(isTracked(implemented, resolver(implemented))).toBe(true);
+  });
+
   it("follows a fork's parent", () => {
     const parent = session({ id: "p", status: "merged" });
     const fork = session({ id: "f", status: "waiting_input", kind: "discussion", parentSessionId: "p" });

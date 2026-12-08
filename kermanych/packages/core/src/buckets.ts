@@ -39,9 +39,12 @@ export function bucketOf(s: Session, parent: (id: string) => Session | undefined
 // Whether a session is work the operator tracks. Chats are the operator's own conversations,
 // not work to track, and anything `bucketOf` files as completed or as a backlog card is out:
 // archived and merged work (with the forks that hang off it) needs nothing. A «Тестування» run
-// lives on its own page (docs/specs/2026-12-02-testing-scenarios.md) and is out too.
+// lives on its own page (docs/specs/2026-12-02-testing-scenarios.md) and is out too, and so is a
+// «Синергія» prototype: «Агенти» does not list it, and a mark that points at a session the list
+// under it hides cannot be cleared from there (docs/specs/2026-12-08-synergy-out-of-attention-marks.md).
+// «Імплементувати» clears `synergy`, and from then on the session is tracked like any agent.
 export function isTracked(s: Session, parent: (id: string) => Session | undefined): boolean {
-  if (s.kind === "chat" || s.testRun) return false;
+  if (s.kind === "chat" || s.testRun || s.synergy) return false;
   const bucket = bucketOf(s, parent);
   return bucket !== "completed" && bucket !== "tasks";
 }
