@@ -63,7 +63,8 @@ export type KIconName =
   | 'agentScenarioTester'
   | 'agentExploratoryTester'
   | 'clock'
-  | 'feedback';
+  | 'feedback'
+  | 'info';
 </script>
 
 <script setup lang="ts">
@@ -276,6 +277,8 @@ const ICONS: Record<KIconName, readonly string[]> = {
   // «Надіслати відгук» in the header (docs/specs/2026-11-13-feedback-form.md): Lucide's
   // message-square-text. A glyph would need a font that has a speech balloon.
   feedback: ['M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z', 'M13 8H7', 'M17 12H7'],
+  // KInfoTip — an «i» in a disc (Lucide's info): the explanation of a field, one hover away.
+  info: ['M2 12a10 10 0 1 0 20 0a10 10 0 1 0-20 0', 'M12 16v-4', 'M12 8h.01'],
 };
 
 const props = defineProps<{ name: KIconName }>();

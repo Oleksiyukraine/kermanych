@@ -549,6 +549,9 @@ finding or on a test run's problems, and a ЦТ slip's «Створити зад
   worktree and its base, «Приховати з дошки». Opened from a selection, a document, a prototype, a
   finding, a test run or a slip, everything from the model to «Приховати» folds into one line,
   «Параметри запуску ▸ fix/… · worktree від main · Керманич», which opens on a click.
+- **Explanations sit behind ⓘ.** What a field, a checkbox or «Режим» means is in the ⓘ to its
+  right — hover, focus or click it — not in a caption under it. Only what has to be seen without
+  asking stays visible: an invalid estimate, the branch a typed name turns into, «Джерело».
 - **Who holds a new card:** you, when the form opened from «Агенти», a selection or a slip; nobody,
   when it opened from «Дошка», a document, a prototype, a finding or a test run. Pick anyone in
   «Виконавець» either way; on an existing card the pick is saved at once.

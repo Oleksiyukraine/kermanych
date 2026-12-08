@@ -160,6 +160,14 @@ interview delegated to the implementation; they are written here so the review c
 14. **The fold is not remembered.** Each context open starts folded; «Нова задача» and editing
     start unfolded.
 
+15. **Captions become an ⓘ beside the control** (the operator, after the first preview). A caption
+    is read once or twice and then only takes room, so each field's, checkbox's and «Режим»'s
+    explanation moved into a `KInfoTip` on its right: the app tooltip (`v-tip`) on hover, focus or
+    click — `v-tip.sticky` keeps it on the click that asked for it. What must be seen without
+    asking stays a visible line: an invalid estimate, the branch a typed name turns into,
+    «Джерело», the images note. Rows without an ⓘ keep its width, so the right column ends on
+    one edge.
+
 ### Out of scope
 
 - The Jira, Linear and Plane issue editors and launch dialogs (decision 3).
