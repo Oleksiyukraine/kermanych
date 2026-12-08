@@ -28,14 +28,18 @@ import { globalTr } from '../boot/i18n';
 // protected fields (no @kermanych/cloud helper would then accept `auth.client`) and
 // put a Proxy around the realtime socket. Consumers — including Plan C's channels —
 // must use it raw and must not re-wrap it.
-const client = markRaw(
-  createCloudClient(cloudEnv('ui', import.meta.env as unknown as Record<string, string | undefined>)),
-);
+const env = cloudEnv('ui', import.meta.env as unknown as Record<string, string | undefined>);
+const client = markRaw(createCloudClient(env));
 
 // Must match OAUTH_REDIRECT in src-electron/oauth-loopback.ts and the entry in
 // supabase/config.toml additional_redirect_urls. A fixed port, because Supabase
 // matches redirect URLs exactly.
 const LOOPBACK_REDIRECT = 'http://127.0.0.1:53170/callback';
+
+// The git hosts the login screen can offer, in display order. Each is a Supabase Auth OAuth
+// provider; the screen shows only those the Supabase project has switched on.
+export type SignInProvider = 'github' | 'gitlab' | 'bitbucket';
+const SIGN_IN_PROVIDERS: readonly SignInProvider[] = ['github', 'gitlab', 'bitbucket'];
 
 export const useAuth = defineStore('auth', () => {
   // `email` is what a workspace owner invites by (stores/projects.ts inviteMember), so the
@@ -60,6 +64,10 @@ export const useAuth = defineStore('auth', () => {
   // The user the current `provider` was read for. A failed re-read (a token refresh while the
   // cloud is unreachable) keeps that user's provider instead of dropping launches to «Керманич».
   let providerFor: string | undefined;
+  // The providers the Supabase project has switched on, read from its public GET
+  // /auth/v1/settings. GitHub until that read answers, and after a failed or empty one: it is
+  // the provider every Kermanych backend has had from the start, so the screen always has a way in.
+  const signInProviders = ref<SignInProvider[]>(['github']);
 
   let resolveReady: () => void = () => undefined;
   // Resolves once the initial session (if any) has been read and handed to the
@@ -118,7 +126,9 @@ export const useAuth = defineStore('auth', () => {
       profile.value = {
         id: session.user.id,
         // `exactOptionalPropertyTypes` is on: an explicit `undefined` is not the
-        // same as an absent key, so only spread in what GitHub actually sent.
+        // same as an absent key, so only spread in what the provider actually sent. Only GitHub
+        // sends `user_name`; GitLab and Bitbucket send a name and an avatar, and the UI falls
+        // back to the name wherever it would show the @handle.
         ...(meta.user_name ? { githubUsername: meta.user_name } : {}),
         ...(meta.full_name ? { displayName: meta.full_name } : {}),
         ...(meta.avatar_url ? { avatarUrl: meta.avatar_url } : {}),
@@ -179,6 +189,18 @@ export const useAuth = defineStore('auth', () => {
     setAuthToken(undefined);
   }
 
+  async function loadSignInProviders(): Promise<void> {
+    try {
+      const res = await fetch(`${env.url}/auth/v1/settings`, { headers: { apikey: env.apiKey } });
+      if (!res.ok) return;
+      const { external } = (await res.json()) as { external?: Partial<Record<string, boolean>> };
+      const on = SIGN_IN_PROVIDERS.filter((p) => external?.[p] === true);
+      if (on.length) signInProviders.value = on;
+    } catch {
+      // Offline or the project is down: GitHub stays, and signing in fails with its own error.
+    }
+  }
+
   async function init(): Promise<void> {
     if (initialized) return ready;
     initialized = true;
@@ -197,6 +219,8 @@ export const useAuth = defineStore('auth', () => {
       resolveReady();
       return ready;
     }
+    // Not awaited: the login screen renders GitHub at once and adds the others when this lands.
+    void loadSignInProviders();
     // Resolved here, not inside the handler, so the toast surface exists before
     // the first 401 can land. The orchestrator store holds only refs until
     // connect() is called, which AuthLayout never does.
@@ -242,14 +266,14 @@ export const useAuth = defineStore('auth', () => {
     return ready;
   }
 
-  async function signInWithGithub(): Promise<void> {
+  async function signIn(provider: SignInProvider): Promise<void> {
     const startOAuth = window.kermanych?.startOAuth;
     if (startOAuth) {
       // Desktop: build the authorize URL here (the PKCE verifier must stay in
       // this renderer's storage), let main open the system browser and catch the
       // loopback redirect, then finish the exchange here.
       const { data, error } = await client.auth.signInWithOAuth({
-        provider: 'github',
+        provider,
         options: { redirectTo: LOOPBACK_REDIRECT, skipBrowserRedirect: true },
       });
       if (error) throw error;
@@ -269,7 +293,7 @@ export const useAuth = defineStore('auth', () => {
     // Browser: a plain redirect. detectSessionInUrl finishes the exchange when
     // the tab comes back (the code arrives as ?code=… ahead of the hash route).
     const { error } = await client.auth.signInWithOAuth({
-      provider: 'github',
+      provider,
       options: { redirectTo: `${window.location.origin}/#/auth/callback` },
     });
     if (error) throw error;
@@ -320,7 +344,8 @@ export const useAuth = defineStore('auth', () => {
     skillImprovementLevel,
     ready,
     init,
-    signInWithGithub,
+    signInProviders,
+    signIn,
     signOut,
     chooseProvider,
     chooseLanguage,

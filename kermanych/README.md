@@ -302,6 +302,13 @@ you.
 manage. What a new account is *not* given is content — it owns no workspace and
 sees nothing at all until it creates one or is invited to one.
 
+The login screen also offers **GitLab** and **Bitbucket** once the Supabase project
+has them switched on (see [Sign-in with GitLab and Bitbucket](#sign-in-with-gitlab-and-bitbucket)):
+it reads the enabled providers from the project's public `GET /auth/v1/settings` and
+shows one button per provider. A GitLab or Bitbucket account whose verified email
+matches an existing account signs in to that same account (Supabase links identities
+by email). Such an account has no GitHub `@handle`: the UI shows its name instead.
+
 ### Workspaces, projects and tasks
 
 Three levels, and the first one is the newest:
@@ -948,7 +955,9 @@ not credentials, so they are committed:
 | project URL | public | `DEFAULT_CLOUD` in `packages/cloud/src/client.ts` |
 | `Publishable key` (`sb_publishable_…`, formerly `anon`) | public — shipped inside the browser bundle by design | same |
 | `GITHUB_CLIENT_ID` | public | Supabase dashboard (hosted), `.env` (local stack only) |
-| `GITHUB_SECRET` | **secret** — the only real one in this repo | Supabase dashboard (hosted), your own `.env` (local stack only) |
+| `GITHUB_SECRET` | **secret** | Supabase dashboard (hosted), your own `.env` (local stack only) |
+| `GITLAB_CLIENT_ID` / `BITBUCKET_CLIENT_ID` | public | same as GitHub's, only when that provider is switched on |
+| `GITLAB_SECRET` / `BITBUCKET_SECRET` | **secret** | same as GitHub's, only when that provider is switched on |
 | `Secret key` (`sb_secret_…`, formerly `service_role`) | **secret** — never used by Kermanych | the dashboard, and nowhere else |
 
 What protects the project is not the obscurity of those two values but **RLS**,
@@ -1094,6 +1103,26 @@ For your own hosted project, set the same pair under Authentication → Provider
 GitHub, and add both redirect URLs (`http://localhost:5317/**` and
 `http://127.0.0.1:53170/callback`) under Authentication → URL Configuration.
 The second one is the fixed loopback the desktop app listens on.
+
+#### Sign-in with GitLab and Bitbucket
+
+Optional. Each provider needs its own OAuth app with the same callback URL as GitHub's
+(`https://<project-ref>.supabase.co/auth/v1/callback`, or
+`http://127.0.0.1:54421/auth/v1/callback` for the local stack):
+
+| provider | where to create the app | what it needs |
+|---|---|---|
+| GitLab | <https://gitlab.com/-/user_settings/applications> | scope `read_user`, «Confidential» on |
+| Bitbucket | Workspace settings → OAuth consumers → Add consumer | permissions Account → Email and Read |
+
+Hosted project: paste the app's key and secret under Authentication → Providers →
+GitLab / Bitbucket and switch the provider on. Its button appears on the login screen
+on the next launch, with no release. Local stack: export
+`GITLAB_CLIENT_ID`/`GITLAB_SECRET` or `BITBUCKET_CLIENT_ID`/`BITBUCKET_SECRET` and set
+`enabled = true` under `[auth.external.gitlab]` / `[auth.external.bitbucket]` in
+`supabase/config.toml` before `supabase start`. A self-managed GitLab goes in the
+provider's «GitLab URL» (dashboard) or `url` (config.toml); Supabase takes one
+GitLab instance per project.
 
 **Two consumers, two spellings** — the API and the UI each need the same URL and
 the same public API key under different names, because Vite only inlines

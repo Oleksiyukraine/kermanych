@@ -15,7 +15,8 @@ export const uk = {
       signingIn: 'Входимо…',
       // The start-up splash's screen-reader status while the desktop's local api starts.
       startingBackend: 'Запускаю локальний сервіс…',
-      signIn: 'Увійти через GitHub',
+      // {provider}: GitHub, GitLab or Bitbucket (LoginPage.vue PROVIDER_LABEL).
+      signInWith: 'Увійти через {provider}',
       // The sign-in loader (components/auth/AuthLoader.vue): a quote under the pixel word, one
       // picked at random per launch. The ids are SIGN_IN_QUOTES in lib/sign-in-loader.ts.
       quotes: {
