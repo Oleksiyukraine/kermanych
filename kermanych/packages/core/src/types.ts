@@ -326,21 +326,31 @@ export type TranscriptEntry =
   | { kind: "notice"; id: string; at: number; level: "info" | "warn" | "error"; text: string; code?: NoticeCode; params?: NoticeParams }
   | { kind: "turn"; id: string; at: number; model?: string; ms?: number; usage?: Usage };
 
-// `questionnaire` is Kermanych's own method, never sent by omp: the api builds it from an
-// `ask_decisions` host tool call (decision-questionnaire.ts) and carries the call's `questions`.
+// `questionnaire` and `human_step` are Kermanych's own methods, never sent by omp: the api builds
+// them from an `ask_decisions` / `hand_to_operator` host tool call (decision-questionnaire.ts,
+// human-step.ts) and carries the call's `questions` / `step`.
 export type RpcExtensionUIRequest = {
   type: "extension_ui_request"; id: string;
-  method: "select" | "confirm" | "input" | "editor" | "cancel" | "notify" | "questionnaire" | string;
+  method: "select" | "confirm" | "input" | "editor" | "cancel" | "notify" | "questionnaire" | "human_step" | string;
   title?: string; message?: string; placeholder?: string; options?: string[]; timeout?: number;
   questions?: DecisionQuestion[];
+  step?: HumanStep;
 };
-// `decisions` answers a `questionnaire`; the api turns it into the host tool's result and never
-// writes it to omp.
+// `decisions` answers a `questionnaire`, `run` starts a `human_step`'s command (as the operator
+// left it in the card, in a pty of `cols` × `rows`); the api handles both and never writes them
+// to omp.
 export type RpcExtensionUIResponse =
   | { type: "extension_ui_response"; id: string; value: string }
   | { type: "extension_ui_response"; id: string; confirmed: boolean }
   | { type: "extension_ui_response"; id: string; cancelled: true }
-  | { type: "extension_ui_response"; id: string; decisions: DecisionAnswer[] };
+  | { type: "extension_ui_response"; id: string; decisions: DecisionAnswer[] }
+  | { type: "extension_ui_response"; id: string; run: { command: string; cols?: number; rows?: number } };
+
+// «Крок для людини» (docs/specs/2026-12-07-human-step.md): the command the agent handed over,
+// where it runs and why. `place`: which of the session's roots `cwd` lies in. `terminalId` and
+// `ran`: the pty the command runs in and the command as the operator ran it, once they started it.
+export type HumanStepPlace = "worktree" | "checkout";
+export type HumanStep = { command: string; cwd: string; place: HumanStepPlace; purpose: string; expected?: string; terminalId?: string; ran?: string };
 
 // «Анкета рішень» (docs/specs/2026-12-02-decision-questionnaire.md).
 export type DecisionOption = { label: string; description: string };
@@ -511,9 +521,12 @@ export type TerminalInfo = {
   shell: string;
   pid: number;
   createdAt: string;
-  // Set when the pty runs a native session's harness rather than a shell. Such a terminal
-  // belongs to its session's panel, never to the project's terminal panel.
+  // Set when the pty runs a native session's harness, or a «Крок для людини» of a managed
+  // session, rather than a project shell. Such a terminal belongs to its session, never to the
+  // project's terminal panel.
   sessionId?: string;
+  // The `hand_to_operator` host call whose command this pty runs (docs/specs/2026-12-07-human-step.md).
+  stepOf?: string;
 };
 
 // Why an `open` or `attach` was refused. The ui translates these (i18n `terminal.errors`).

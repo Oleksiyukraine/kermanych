@@ -1,4 +1,5 @@
 import { decisionDefaults, isQuestionnaire } from "./decision-questionnaire";
+import { isHumanStep } from "./human-step";
 import type { DecisionAnswer, RpcExtensionUIRequest, RpcExtensionUIResponse, TranscriptEntry } from "./types";
 
 // The bridge between GPT-Live and the session's agent (docs/specs/2026-11-02-voice-conversation.md,
@@ -178,6 +179,10 @@ export function parseUiAnswer(req: RpcExtensionUIRequest, utterance: string): Rp
 
 /** The decision block as GPT-Live should say it. */
 export function describeUiRequest(req: RpcExtensionUIRequest): string {
+  // «Крок для людини» (docs/specs/2026-12-07-human-step.md, decision 9): nothing to answer by voice;
+  // a phrase goes to the agent as a message, which before the run replaces the step.
+  if (isHumanStep(req))
+    return `The agent waits for the operator to run a command in Kermanych on the computer: ${req.step.purpose} Tell the operator so; it cannot be run by voice, and anything they say goes to the agent as a message instead.`;
   if (isQuestionnaire(req)) {
     const parts = [`The agent asks the operator ${req.questions.length} questions in one form and waits for the answers. Each has the agent's recommendation already selected on screen.`];
     for (const [i, q] of req.questions.entries()) parts.push(`${i + 1}) ${q.header}: ${q.question} Recommended: ${q.options[q.recommended]!.label}.`);

@@ -169,6 +169,10 @@ export type ApiErrorCode =
   // supervisor.service.ts answerQuestionnaire — «Анкета рішень» (docs/specs/2026-12-02-decision-questionnaire.md):
   | "questionnaire_closed" // the agent no longer waits on this form (answered, replaced by a message, or its child stopped) (params: none)
   | "questionnaire_invalid" // the answers do not cover every question with an option or an own answer (params: none)
+  // supervisor.service.ts runHumanStep — «Крок для людини» (docs/specs/2026-12-07-human-step.md):
+  | "human_step_closed" // the agent no longer waits on this step, or its command already runs (params: none)
+  | "human_step_empty" // the card's command is empty (params: none)
+  | "human_step_failed" // the step's pty could not start (params: { reason })
   // supervisor.service.ts resolveLaunchParams — an in-place (non-worktree) launch refused:
   | "inplace_tree_dirty" // the project checkout has uncommitted changes (params: { count, files } — files: the first few paths, comma-joined, `…` when cut)
   | "inplace_already_active" // another in-place agent already owns the project checkout (params: none)
@@ -336,6 +340,9 @@ export const API_ERROR_CODES = [
   "minion_takeover_running",
   "questionnaire_closed",
   "questionnaire_invalid",
+  "human_step_closed",
+  "human_step_empty",
+  "human_step_failed",
   "inplace_tree_dirty",
   "inplace_already_active",
   "inplace_detached_head",

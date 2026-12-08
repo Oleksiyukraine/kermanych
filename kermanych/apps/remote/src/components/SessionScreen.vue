@@ -29,10 +29,13 @@ const phase = useLoadPhase(() => entries.value === undefined && !loadError.value
 onMounted(() => void load());
 
 const active = computed(() => !!session.value && ACTIVE_STATUSES.includes(session.value.status));
+// A «Крок для людини» («human_step») runs only in the computer's terminal: the phone shows no form
+// for it, and a message from here replaces it like any other (docs/specs/2026-12-07-human-step.md,
+// decision 9).
 const question = computed(() => {
   const s = session.value;
   const req = s?.pendingUiRequest;
-  return s && s.status === "waiting_input" && !s.native && req && INTERACTIVE_UI_METHODS[req.method] ? req : undefined;
+  return s && s.status === "waiting_input" && !s.native && req && req.method !== "human_step" && INTERACTIVE_UI_METHODS[req.method] ? req : undefined;
 });
 const nativeAsks = computed(() => session.value?.native === true && session.value.status === "waiting_input");
 

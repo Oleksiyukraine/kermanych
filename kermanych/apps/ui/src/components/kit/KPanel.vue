@@ -85,6 +85,17 @@
         @open="showQuestion"
       />
 
+      <!-- «Крок для людини» — a command the agent handed over, its terminal inside the card
+           (docs/specs/2026-12-07-human-step.md). Keyed by the request: a new step starts with the
+           agent's command in the field. -->
+      <KHumanStepCard
+        v-else-if="humanStep"
+        :key="humanStep.id"
+        :request="humanStep"
+        :answering="answering"
+        @answer="(res) => emit('answer', res)"
+      />
+
       <!-- decision block — the ONE accent block-strip in the log -->
       <div v-else-if="req" class="k-panel__decision">
         <div class="k-panel__decision-head mono">{{ t('kit.panel.decisionNeeded') }}</div>
@@ -265,7 +276,8 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import KDecisionForm from './KDecisionForm.vue';
-import { isQuestionnaire, limitClock, type Session, type RpcExtensionUIResponse, type ImageInput, type ModelOption, type ThinkingLevel } from '@kermanych/core';
+import KHumanStepCard from './KHumanStepCard.vue';
+import { isHumanStep, isQuestionnaire, limitClock, type Session, type RpcExtensionUIResponse, type ImageInput, type ModelOption, type ThinkingLevel } from '@kermanych/core';
 import KStatusDot from './KStatusDot.vue';
 import KTag from './KTag.vue';
 import KBtn from './KBtn.vue';
@@ -675,9 +687,11 @@ const req = computed(() => props.session.pendingUiRequest);
 // Kermanych's questionnaire (docs/specs/2026-12-02-decision-questionnaire.md) takes the decision
 // block's place; dictation leaves it alone (its block methods are the extension ones only).
 const questionnaire = computed(() => (isQuestionnaire(req.value) ? req.value : null));
-// A form that appears is shown from its first line; once it is gone the log follows its end again.
+const humanStep = computed(() => (isHumanStep(req.value) ? req.value : null));
+// A form or a step that appears is shown from its first line; once it is gone the log follows its
+// end again.
 watch(
-  () => questionnaire.value?.id,
+  () => questionnaire.value?.id ?? humanStep.value?.id,
   () => {
     if (stick) void nextTick(scrollToEnd);
   },

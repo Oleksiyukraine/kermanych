@@ -204,6 +204,15 @@
           <KLogBlock v-for="(e, i) in waitingLog" :key="i" :entry="e" session-id="kit-demo" :expand-all="galleryExpandAll" />
         </KPanel>
         <KPanel
+          :session="humanStepSession"
+          @send="onSend"
+          @answer="onAnswer"
+          @stop="onStop"
+          @expand-all="onGalleryExpandAll"
+        >
+          <KLogBlock v-for="(e, i) in waitingLog" :key="i" :entry="e" session-id="kit-demo" :expand-all="galleryExpandAll" />
+        </KPanel>
+        <KPanel
           :session="stalledSession"
           @send="onSend"
           @restart="onRestart"
@@ -1089,6 +1098,21 @@ const questionnaireOneSession = mkSession({
   pendingUiRequest: {
     type: 'extension_ui_request', id: 'req-q-one', method: 'questionnaire',
     questions: [galleryQuestion('go', 0, ['goYes', 'goNo'])],
+  },
+});
+// «Крок для людини» before its run (docs/specs/2026-12-07-human-step.md); the running state needs a
+// live pty of the api, so the gallery shows only this one.
+const humanStepSession = mkSession({
+  id: 's4h', status: 'waiting_input', branch: 'feat/db-push',
+  pendingUiRequest: {
+    type: 'extension_ui_request', id: 'req-step', method: 'human_step',
+    step: {
+      command: 'supabase db push --linked',
+      cwd: '/Users/me/Projects/acme-web',
+      place: 'checkout',
+      purpose: t('kit.gallery.humanStep.purpose'),
+      expected: t('kit.gallery.humanStep.expected'),
+    },
   },
 });
 const agentColumns: KTableColumn[] = [
