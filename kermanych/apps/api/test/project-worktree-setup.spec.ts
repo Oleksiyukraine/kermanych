@@ -247,4 +247,12 @@ describe("the setup card's instruction", () => {
     expect(change).toContain("Ask them what to change");
     expect(change).not.toContain("preview.json");
   });
+
+  // The project's documentation policy requires a task document on every branch that changes the
+  // repository; an instruction that forbids every other file costs the session an extra turn.
+  it("lets the branch carry the documentation the project's policy requires", () => {
+    const prompt = projectWorktreeConfigPrompt({});
+    expect(prompt).toContain("together with the documents the project's documentation policy requires");
+    expect(prompt).not.toContain("Commit only");
+  });
 });
