@@ -604,8 +604,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   readonly scheduleRunPause$: Observable<ScheduleRunPause> = this.scheduleRunPauses.asObservable();
   private limitResuming = new Set<string>();
   private limitTimer?: NodeJS.Timeout;
-  // «Продовжити після перезапуску»: the scheduled runs being retired. Their rows stay as they were
-  // until the worktree is gone, and nothing may start them meanwhile.
+  // The sessions being retired — a scheduled run's retirement, or finishSession's. Their rows stay
+  // as they were until the worktree is gone, and nothing may start them meanwhile (refuseRetiring).
   private retiring = new Set<string>();
   // «Петля після ПР» (docs/specs/2026-11-23-pr-feedback-loop.md, decisions 8 and 10). `loopTurns`:
   // the sessions whose running or last settled turn the loop started — `Session.loopTurn` on the
@@ -3519,12 +3519,21 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     return this.resumeSession(id);
   }
 
+  // A session whose retirement is under way: its child is stopped and its worktree is going.
+  // Removing a tree with its dependencies installed takes long, and the row only says `merged`
+  // once it is gone: a wake or a message meanwhile would start a fresh child in the tree being
+  // deleted, and the wake's settle would put the row back on `in_review` with no worktree under it.
+  private refuseRetiring(id: string): void {
+    if (this.retiring.has(id)) throw new Error("session is being finished — wait for it to end");
+  }
+
   // Wake a session without prompting it: the omp child respawns, switch_session reloads its
   // saved transcript and doResume broadcasts `transcript_reset`, which is the whole point —
   // after an app restart getTranscript() has nothing but the "dormant" notice to serve, so the
   // chat reads empty until something rehydrates it. Deliberately NOT restartSession: this must
   // never kill a live child, so pressing it mid-turn cannot destroy the running turn.
   async resume(id: string): Promise<{ ok: true }> {
+    this.refuseRetiring(id);
     const s = this.registry.listSessions().find((x) => x.id === id);
     if (s?.native) {
       // Starts the harness on its saved conversation; a running one is left alone. «Продовжити»
@@ -3687,6 +3696,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   ): Promise<boolean> {
     const row = this.registry.listSessions().find((x) => x.id === id);
     if (!row) throw new Error("session not found");
+    this.refuseRetiring(id);
     // Refused now, not after a wait: a parked message the harness cannot take would vanish on
     // replay with nobody left to tell (deliverNative's own check).
     if (row.native && (images?.length || (fromOperator && parseCommand(text)))) throw nativeUnsupported();
@@ -5684,14 +5694,22 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // `skipDocsGate` is internal: only closeMerged passes it, after GitHub confirmed the merge —
   // documentation commits would land on a branch that is already merged. The public finish
   // route keeps the gate.
+  // From the checks on, the session is `retiring`: nothing wakes or prompts it until the row
+  // rests at `merged` (refuseRetiring). A wake already under way is let finish, so its child is
+  // the one stopped below.
+  // A worktree session whose tree is gone but whose row never came to rest at `merged` (a wake
+  // raced its retirement before `retiring` guarded it) finishes too: there is nothing left to
+  // commit, check or remove, so only the rest runs — and no gate, which guards commits this
+  // branch can no longer get from Kermanych.
   async finishSession(id: string, opts: { skipDocsGate?: boolean } = {}): Promise<{ finished: true; branch: string }> {
     const s = this.registry.listSessions().find((x) => x.id === id);
     if (!s) throw new Error("session not found");
     const g = this.boundProject(s.projectId);
     if (s.kind !== "agent")
       throw new Error(`${s.kind} branches can't be finished — merge or discard instead`);
-    if (s.worktree && !s.worktreePath) throw new Error("session has no worktree");
-    if (!opts.skipDocsGate) await this.assertDocsGate(id);
+    const treeGone = s.worktree && !s.worktreePath;
+    if (treeGone && s.status === "merged") throw new Error("session is already finished");
+    if (!opts.skipDocsGate && !treeGone) await this.assertDocsGate(id);
 
     const dir = s.worktreePath || g.localRepoPath;
     const base = s.worktree ? "" : (s.baseBranch ?? "");
@@ -5704,45 +5722,53 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // A cross-repo session's linked worktrees retire with it (docs/specs/2026-12-02-cross-repo-cards.md,
     // decision 12): the same checks and the same safety commit in each.
     const linked = this.linkedRepos(s).repos.filter((r) => r.repo.worktreePath);
-    const dirs = [dir, ...linked.map((r) => r.repo.worktreePath)];
+    const dirs = [...(treeGone ? [] : [dir]), ...linked.map((r) => r.repo.worktreePath)];
     // A tree mid-merge (the agent folded the base in and hit conflicts) has no committable
     // state: retiring it would strand the half-done resolution. Resolve first, then finish.
     for (const d of dirs)
       if ((await this.worktree.unmergedFiles(d)).length) throw new Error("unresolved merge conflicts - resolve them before finishing");
-    for (const d of dirs)
-      if (await this.worktree.hasUncommitted(d)) await this.worktree.commitAll(d, `session work: ${s.name}\n\nCo-Authored-By: ${KERMANYCH_COAUTHOR}`);
 
-    // The card's reports take their last listing NOW: below, the worktree is removed (or the
-    // in-place checkout handed back to its base) and the Live with its transcript dropped. A
-    // session dormant after a restart has no Live; its write carries no reads or skills and
-    // the card keeps the ones earlier turns sent.
-    // A «Посіпака» run still in flight ends `stopped`; one that already ended keeps its result.
-    await this.endMinionRun(id);
-    this.endScheduleRun(id, { outcome: "failed", detail: "finished by the operator", byOperator: true });
-    this.dropLimitPause(id);
-    // A «Тестувальник» run of this session stops before the worktree it tests in goes
-    // (docs/specs/2026-11-04-qa-tester-agent.md, decision 13). closeMerged finishes through here.
-    for (const t of this.registry.listSessions().filter((x) => x.parentSessionId === id && x.tester === true && x.status !== "merged"))
-      await this.retireTester(t.id);
-    await this.queueTaskReport(id, this.map.get(id)?.transcript);
+    this.refuseRetiring(id);
+    this.retiring.add(id);
+    try {
+      await this.resuming.get(id)?.catch(() => {});
+      for (const d of dirs)
+        if (await this.worktree.hasUncommitted(d)) await this.worktree.commitAll(d, `session work: ${s.name}\n\nCo-Authored-By: ${KERMANYCH_COAUTHOR}`);
 
-    // A finished session waits for nothing: its parked calls and pending message go.
-    this.unpark(id);
-    // Before the worktree goes: the preview runs in it (decision 7). The device's clone goes
-    // with it (mobile decision 4). So does a worktree setup still running there.
-    await this.preview?.retire(id);
-    await this.setup?.stop(id);
-    if (s.native) await this.native?.stop(id);
-    const l = this.map.get(id);
-    if (l) { l.live.status = "stopped"; this.stopPoll(l); await l.rpc.stop(); this.map.delete(id); this.toolDetails.dropSession(id); this.skillLabels.delete(id); }
-    for (const { repo, project } of linked) await this.worktree.removeWorktree(project.localRepoPath, repo.worktreePath);
-    const extraRepos = s.extraRepos?.map((r) => ({ ...r, worktreePath: "" }));
-    if (s.worktree) {
-      await this.worktree.removeWorktree(g.localRepoPath, s.worktreePath);
-      this.registry.updateSession(id, { status: "merged", worktreePath: "", ...(extraRepos ? { extraRepos } : {}) });
-    } else {
-      await this.worktree.checkout(g.localRepoPath, base);
-      this.registry.updateSession(id, { status: "merged" });
+      // The card's reports take their last listing NOW: below, the worktree is removed (or the
+      // in-place checkout handed back to its base) and the Live with its transcript dropped. A
+      // session dormant after a restart has no Live; its write carries no reads or skills and
+      // the card keeps the ones earlier turns sent.
+      // A «Посіпака» run still in flight ends `stopped`; one that already ended keeps its result.
+      await this.endMinionRun(id);
+      this.endScheduleRun(id, { outcome: "failed", detail: "finished by the operator", byOperator: true });
+      this.dropLimitPause(id);
+      // A «Тестувальник» run of this session stops before the worktree it tests in goes
+      // (docs/specs/2026-11-04-qa-tester-agent.md, decision 13). closeMerged finishes through here.
+      for (const t of this.registry.listSessions().filter((x) => x.parentSessionId === id && x.tester === true && x.status !== "merged"))
+        await this.retireTester(t.id);
+      await this.queueTaskReport(id, this.map.get(id)?.transcript);
+
+      // A finished session waits for nothing: its parked calls and pending message go.
+      this.unpark(id);
+      // Before the worktree goes: the preview runs in it (decision 7). The device's clone goes
+      // with it (mobile decision 4). So does a worktree setup still running there.
+      await this.preview?.retire(id);
+      await this.setup?.stop(id);
+      if (s.native) await this.native?.stop(id);
+      const l = this.map.get(id);
+      if (l) { l.live.status = "stopped"; this.stopPoll(l); await l.rpc.stop(); this.map.delete(id); this.toolDetails.dropSession(id); this.skillLabels.delete(id); }
+      for (const { repo, project } of linked) await this.worktree.removeWorktree(project.localRepoPath, repo.worktreePath);
+      const extraRepos = s.extraRepos?.map((r) => ({ ...r, worktreePath: "" }));
+      if (s.worktree) {
+        await this.worktree.removeWorktree(g.localRepoPath, s.worktreePath);
+        this.registry.updateSession(id, { status: "merged", worktreePath: "", ...(extraRepos ? { extraRepos } : {}) });
+      } else {
+        await this.worktree.checkout(g.localRepoPath, base);
+        this.registry.updateSession(id, { status: "merged" });
+      }
+    } finally {
+      this.retiring.delete(id);
     }
     this.pushUpdate(id);
     this.drainSlots();
@@ -7053,6 +7079,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   private async doResume(id: string, fork: boolean): Promise<Live> {
     const s = this.registry.listSessions().find((x) => x.id === id);
     if (!s) throw new Error("session not found");
+    this.refuseRetiring(id);
     this.refuseManagedClaude(s);
     const g = this.boundProject(s.projectId);
     if (s.kind === "agent" && s.worktree && !s.worktreePath)

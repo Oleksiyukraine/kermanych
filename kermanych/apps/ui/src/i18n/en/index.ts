@@ -783,6 +783,7 @@ export const en: MessageSchema = {
       commit: 'Commit',
       action: 'Finish',
       retireNote: 'The worktree is retired; the branch stays for its PR.',
+      treeGone: 'This session’s worktree is already gone, so there is nothing left to commit or test. “Finish” stops the agent and moves the session to the finished ones; the branch stays.',
       docsMissing: 'This project requires documentation, and some is missing:',
       docsFailure: {
         taskSpec: 'no task document in docs/specs',
