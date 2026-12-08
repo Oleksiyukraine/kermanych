@@ -60,6 +60,7 @@ import type {
   DevicePlatform,
   AgentFinding,
   FindingTarget,
+  ProjectFinding,
   MachineResources,
   ResourcesUpdate,
   MinionState,
@@ -1087,6 +1088,16 @@ export const api = {
     post<AgentFinding>(`/sessions/${id}/findings/${encodeURIComponent(findingId)}/filed`, target),
   dismissFinding: (id: string, findingId: string): Promise<AgentFinding> =>
     post<AgentFinding>(`/sessions/${id}/findings/${encodeURIComponent(findingId)}/dismiss`, {}),
+
+  // The project-wide «Знахідки» inbox (docs/specs/2026-12-08-findings-inbox.md): every session's
+  // findings in those projects, newest first. `projectIds` absent = every project on this machine,
+  // present-but-empty = none (as `analytics`); `all` adds the filed and dismissed ones. Decisions
+  // go through each finding's own session (`fileFinding` / `dismissFinding`).
+  findings: (params: { projectIds?: readonly string[] | undefined; status: 'open' | 'all' }): Promise<ProjectFinding[]> => {
+    const q = new URLSearchParams({ status: params.status });
+    if (params.projectIds) q.set('projectIds', params.projectIds.join(','));
+    return get<ProjectFinding[]>(`/findings?${q.toString()}`);
+  },
 
   getSubagentTranscript: (id: string, subagentId: string): Promise<TranscriptEntry[]> =>
     get<TranscriptEntry[]>(`/sessions/${id}/subagents/${encodeURIComponent(subagentId)}/transcript`),

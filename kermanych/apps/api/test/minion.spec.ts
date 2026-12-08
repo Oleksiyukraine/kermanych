@@ -5,7 +5,7 @@
 // failure count and the pause, the provider preflight, the time cap, a finding card's rules, the
 // `report_outcome` tool and the routes. Real in-memory registry, a stubbed cloud, and a fake
 // runtime the test drives through each turn.
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { HttpAdapterHost } from "@nestjs/core";
@@ -35,6 +35,7 @@ import type { PreviewService } from "../src/preview/preview.service";
 import type { DeviceApi } from "../src/device/device.contract";
 import type { MachineResourcesService } from "../src/machine/machine-resources.service";
 import type { RuntimeCheck, RuntimeCheckService } from "../src/runtime/runtime-check.service";
+import { runGit } from "../src/git/run-git";
 
 // Every managed spawn: the launch options and the child.
 type FakeChild = {
@@ -1006,6 +1007,42 @@ describe("a card filed from a finding", () => {
     const plain = childOf(byCard("plain").id).prompts[0]!;
     expect(plain).not.toContain("«Знахідка»");
     expect(plain).not.toContain("## security");
+  });
+
+  it("checks the base for the finding's files first: the run is told the commits, the finding keeps them", async () => {
+    const { minion, bindProject, minionSessions, registry, worktree, childOf } = make();
+    bindProject("p1");
+    const reporter = registry.createSession({ projectId: "p1", name: "r", task: "t", worktreePath: "", branch: "r" });
+    const f = registry.addFinding(reporter.id, { title: "Login drops the typed email", kind: "bug", context: "c", evidence: ["src/login.ts:4"], acceptanceCriteria: ["a"] });
+    registry.resolveFinding(reporter.id, f.id, { status: "filed", target: { kind: "board", taskId: "finding" } });
+    // The run's worktree: a real repository whose base fixed the file after the report.
+    const roots: string[] = [];
+    worktree.addWorktree.mockImplementation(async (_repo: string, dir: string) => {
+      roots.push(dir);
+      mkdirSync(join(dir, "src"), { recursive: true });
+      writeFileSync(join(dir, "src/login.ts"), "fixed");
+      const later = new Date(Date.now() + 3_600_000).toISOString();
+      const env = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t", GIT_AUTHOR_DATE: later, GIT_COMMITTER_DATE: later };
+      await runGit(dir, ["init", "-q"]);
+      await runGit(dir, ["add", "-A"], { env });
+      await runGit(dir, ["commit", "-q", "-m", "fix: keep the typed email"], { env });
+    });
+    try {
+      card({ id: "finding", projectId: "p1", findingKind: "bug" });
+      await minion.poll();
+      const prompt = childOf(minionSessions()[0]!.id).prompts[0]!;
+      expect(prompt).toMatch(/Kermanych checked the base branch: since the finding was reported on \d{4}-\d\d-\d\d, 1 commit changed files its evidence names \(`src\/login.ts`\):\n- [0-9a-f]{10} \S+ fix: keep the typed email/);
+      expect(prompt.indexOf("Kermanych checked the base branch")).toBeGreaterThan(prompt.indexOf(minionFindingLine("bug")));
+      expect(registry.findingForTask("finding")?.baseCheck).toEqual({
+        at: expect.any(String),
+        paths: ["src/login.ts"],
+        commits: [expect.objectContaining({ subject: "fix: keep the typed email" })],
+      });
+    } finally {
+      // The fake repository root too: nothing else in this file writes under it.
+      for (const dir of roots) rmSync(dir, { recursive: true, force: true });
+      rmSync("/tmp/kmq-minion-p1", { recursive: true, force: true });
+    }
   });
 });
 

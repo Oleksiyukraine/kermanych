@@ -2,6 +2,9 @@
 // «Знахідки» (docs/specs/2026-10-13-agent-findings.md): the agent reports over the session's MCP
 // server (no desktop app needed), the registry keeps the findings with their session, the
 // session row carries the open count to the UI, and the operator's decision is recorded once.
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import type { HttpAdapterHost } from "@nestjs/core";
 import { describe, expect, it } from "vitest";
 import { OPEN_FINDINGS_LIMIT, type ServerEvent } from "@kermanych/core";
@@ -13,6 +16,9 @@ import type { DeviceApi } from "../src/device/device.contract";
 import { SupervisorService } from "../src/supervisor/supervisor.service";
 import { WorktreeService } from "../src/worktree/worktree.service";
 import { SessionsController } from "../src/http/sessions.controller";
+import { FindingsController } from "../src/findings/findings.controller";
+import { findingBaseCheck } from "../src/findings/finding-base-check";
+import { runGit } from "../src/git/run-git";
 import { offlineAuth } from "./offline-auth";
 import { stubSkills } from "./skills-stub";
 
@@ -69,12 +75,12 @@ describe("report_finding / list_findings", () => {
 
   it("stops at the open limit; a decided finding frees a slot", async () => {
     const { registry, s, call } = make();
-    for (let i = 0; i < OPEN_FINDINGS_LIMIT; i++) await call("report_finding", { ...report, title: `Finding ${i}` });
-    const refused = await call("report_finding", { ...report, title: "One too many" });
+    for (let i = 0; i < OPEN_FINDINGS_LIMIT; i++) await call("report_finding", { ...report, title: `Finding ${i}`, distinct: true });
+    const refused = await call("report_finding", { ...report, title: "One too many", distinct: true });
     expect(refused.isError).toBe(true);
     expect(refused.content[0]!.text).toMatch(/already wait for the operator/);
     registry.resolveFinding(s.id, registry.listFindings(s.id)[0]!.id, { status: "dismissed" });
-    expect((await call("report_finding", { ...report, title: "Now it fits" })).isError).toBeUndefined();
+    expect((await call("report_finding", { ...report, title: "Now it fits", distinct: true })).isError).toBeUndefined();
   });
 
   it("lists every state with the filed target", async () => {
@@ -90,11 +96,73 @@ describe("report_finding / list_findings", () => {
     registry.resolveFinding(s.id, d!.id, { status: "filed", target: { kind: "plane", key: "WEB-12", url: "https://app.plane.so/team/browse/WEB-12/" } });
     const text = (await call("list_findings")).content[0]!.text.split("\n");
     expect(text).toEqual([
-      expect.stringMatching(/^- \[filed → Jira KRM-7\] \(bug\) A {2}id=/),
+      "Reported by this session:",
+      expect.stringMatching(/^- \[filed → Jira KRM-7\] \(bug\) A {2}id=\S+ {2}reported \d{4}-\d\d-\d\d$/),
       expect.stringMatching(/^- \[dismissed\] \(docs\) B {2}id=/),
       expect.stringMatching(/^- \[open\] \(bug\) C {2}id=/),
       expect.stringMatching(/^- \[filed → Plane WEB-12\] \(security\) D {2}id=/),
     ]);
+  });
+
+  it("lists the other sessions of the project too, never another project's, and searches them", async () => {
+    const { registry, s, other, call } = make();
+    registry.upsertProject({ id: "p2", name: "q", localRepoPath: "/tmp/p2" });
+    const stranger = registry.createSession({ projectId: "p2", name: "x", task: "t", worktreePath: "", branch: "x" });
+    await call("report_finding", report, other.id);
+    await call("report_finding", { ...report, title: "Login form loses the typed email", evidence: ["src/login.ts:4"] }, other.id);
+    await call("report_finding", { ...report, title: "Foreign project secret" }, stranger.id);
+    const text = (await call("list_findings")).content[0]!.text;
+    expect(text).toMatch(/^Reported by other sessions of this project, newest first:\n- \[open\] \(bug\) Login form/);
+    expect(text).toContain(report.title);
+    expect(text).not.toContain("Foreign");
+    const found = (await call("list_findings", { search: "login.ts" })).content[0]!.text.split("\n");
+    expect(found).toEqual(["Reported by other sessions of this project, newest first:", expect.stringMatching(/Login form/)]);
+    expect((await call("list_findings", { search: "kubernetes" })).content[0]!.text).toBe("No finding of this project matches «kubernetes».");
+  });
+
+  it("names a similar finding instead of recording; duplicateOf joins it, distinct records anew", async () => {
+    const { registry, s, other, call, updates } = make();
+    await call("report_finding", report, other.id);
+    const [first] = registry.listFindings(other.id);
+    const again = { ...report, title: "Preview port stays bound once a session is deleted", evidence: ["apps/api/src/supervisor/supervisor.service.ts:1900"] };
+
+    const refused = await call("report_finding", again);
+    expect(refused.isError).toBe(true);
+    expect(refused.content[0]!.text).toContain(`id=${first!.id}`);
+    expect(refused.content[0]!.text).toMatch(/`duplicateOf`.*`distinct: true`/s);
+    expect(registry.listFindings(s.id)).toEqual([]);
+    expect(updates()).toHaveLength(1);
+
+    const joined = await call("report_finding", { ...again, duplicateOf: first!.id });
+    expect(joined.isError).toBeUndefined();
+    expect(joined.content[0]!.text).toMatch(/2 sessions have seen it now/);
+    expect(registry.listFindings(s.id)).toEqual([]);
+    expect(registry.listFindings(other.id)[0]!.sightings).toEqual([
+      { sessionId: s.id, evidence: again.evidence, createdAt: expect.any(String) },
+    ]);
+    expect((await call("list_findings")).content[0]!.text).toMatch(/seen by 2 sessions/);
+    // Nothing new waits for the operator, so no counter moved.
+    expect(updates()).toHaveLength(1);
+
+    expect((await call("report_finding", { ...again, distinct: true })).isError).toBeUndefined();
+    expect(registry.listFindings(s.id)).toHaveLength(1);
+  });
+
+  it("refuses duplicateOf of another project's finding or a bad flag, and ignores its own", async () => {
+    const { registry, s, call } = make();
+    registry.upsertProject({ id: "p2", name: "q", localRepoPath: "/tmp/p2" });
+    const stranger = registry.createSession({ projectId: "p2", name: "x", task: "t", worktreePath: "", branch: "x" });
+    await call("report_finding", report, stranger.id);
+    const [foreign] = registry.listFindings(stranger.id);
+    expect(await call("report_finding", { ...report, duplicateOf: foreign!.id })).toEqual({
+      content: [{ type: "text", text: `Not recorded: this project has no finding ${foreign!.id}.` }],
+      isError: true,
+    });
+    expect((await call("report_finding", { ...report, distinct: "yes" })).content[0]!.text).toMatch(/`distinct` must be true or false/);
+    await call("report_finding", report);
+    const [mine] = registry.listFindings(s.id);
+    expect((await call("report_finding", { ...report, duplicateOf: mine!.id })).content[0]!.text).toMatch(/reported by this session already/);
+    expect(registry.listFindings(s.id)[0]!.sightings).toBeUndefined();
   });
 
   it("answers a deleted session with a tool error", async () => {
@@ -109,12 +177,58 @@ describe("registry ownership", () => {
   it("findings go with their session and with their project", async () => {
     const { registry, s, other, call } = make();
     await call("report_finding", report);
-    await call("report_finding", report, other.id);
+    await call("report_finding", { ...report, distinct: true }, other.id);
     registry.removeSession(s.id);
     expect(registry.listFindings(s.id)).toEqual([]);
     expect(registry.listFindings(other.id)).toHaveLength(1);
     registry.removeProject("p1");
     expect(registry.listFindings(other.id)).toEqual([]);
+  });
+
+  it("a sighting goes with the session that added it and with the finding it joined", async () => {
+    const { registry, s, other, call } = make();
+    const third = registry.createSession({ projectId: "p1", name: "3", task: "t", worktreePath: "", branch: "c" });
+    await call("report_finding", report);
+    const [f] = registry.listFindings(s.id);
+    await call("report_finding", { ...report, duplicateOf: f!.id }, other.id);
+    await call("report_finding", { ...report, duplicateOf: f!.id }, third.id);
+    registry.removeSession(other.id);
+    expect(registry.listFindings(s.id)[0]!.sightings?.map((x) => x.sessionId)).toEqual([third.id]);
+    registry.removeSession(s.id);
+    // The finding is gone; so is the third session's sighting of it, and nothing else broke.
+    expect(registry.listProjectFindings(["p1"], "all")).toEqual([]);
+    await call("report_finding", report, third.id);
+    expect(registry.listFindings(third.id)[0]!.sightings).toBeUndefined();
+  });
+});
+
+describe("GET /findings", () => {
+  it("lists the scope's findings newest first with their session, open only unless asked", async () => {
+    const { registry, s, other, call } = make();
+    registry.upsertProject({ id: "p2", name: "q", localRepoPath: "/tmp/p2" });
+    const stranger = registry.createSession({ projectId: "p2", name: "x", task: "t", worktreePath: "", branch: "x" });
+    registry.updateSession(other.id, { status: "merged", archived: true });
+    await call("report_finding", report);
+    await call("report_finding", { ...report, title: "Archived session report", distinct: true }, other.id);
+    await call("report_finding", { ...report, title: "Other project", distinct: true }, stranger.id);
+    const ctl = new FindingsController(registry);
+    const [first] = registry.listFindings(s.id);
+    registry.resolveFinding(s.id, first!.id, { status: "dismissed" });
+
+    expect(ctl.list("p1")).toEqual([
+      expect.objectContaining({ title: "Archived session report", projectId: "p1", sessionId: other.id, sessionName: "o", sessionBranch: "o", status: "open" }),
+    ]);
+    expect(ctl.list("p1", "all").map((f) => f.title)).toEqual(["Archived session report", report.title]);
+    expect(ctl.list(undefined, "all")).toHaveLength(3);
+    expect(ctl.list("")).toEqual([]);
+    expect(() => ctl.list("p1", "closed")).toThrow(expect.objectContaining({ status: 400 }));
+  });
+
+  it("marks a finding of a «Посіпака» or «Розклад» run", async () => {
+    const { registry, call } = make();
+    const minion = registry.createSession({ projectId: "p1", name: "m", task: "t", worktreePath: "", branch: "m", minion: true });
+    await call("report_finding", report, minion.id);
+    expect(new FindingsController(registry).list("p1")[0]).toMatchObject({ sessionOrigin: "minion" });
   });
 });
 
@@ -140,5 +254,48 @@ describe("findings routes", () => {
     expect(() => ctl.findingFiled(s.id, f!.id, { kind: "plane", key: "WEB-1", url: "javascript:alert(1)" })).toThrow(expect.objectContaining({ status: 400 }));
     expect(() => ctl.findingFiled(s.id, f!.id, { kind: "board" })).toThrow(expect.objectContaining({ status: 400 }));
     expect(ctl.listFindings(s.id)[0]!.status).toBe("open");
+  });
+});
+
+describe("findingBaseCheck", () => {
+  // A commit of `files` dated `at`, so `--since` has something on either side of the report.
+  async function commit(dir: string, files: Record<string, string>, subject: string, at: string): Promise<void> {
+    for (const [path, body] of Object.entries(files)) {
+      mkdirSync(dirname(join(dir, path)), { recursive: true });
+      writeFileSync(join(dir, path), body);
+    }
+    const env = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t", GIT_AUTHOR_DATE: at, GIT_COMMITTER_DATE: at };
+    await runGit(dir, ["add", "-A"], { env });
+    await runGit(dir, ["commit", "-q", "-m", subject], { env });
+  }
+
+  it("names the base commits that changed the evidence's files after the report, sightings included", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "kmq-base-check-"));
+    try {
+      await runGit(dir, ["init", "-q"]);
+      await commit(dir, { "src/login.ts": "a", "src/other.ts": "a" }, "start", "2026-01-01T00:00:00Z");
+      await commit(dir, { "src/login.ts": "b" }, "login before the report", "2026-01-15T00:00:00Z");
+      await commit(dir, { "src/login.ts": "c" }, "fix: keep the typed email", "2026-03-01T00:00:00Z");
+      await commit(dir, { "src/other.ts": "b" }, "unrelated", "2026-03-02T00:00:00Z");
+      await commit(dir, { "lib/session.ts": "a" }, "touch the sighting's file", "2026-03-03T00:00:00Z");
+      const check = await findingBaseCheck(dir, {
+        evidence: ["src/login.ts:4 — the email is cleared", "pnpm test"],
+        sightings: [{ sessionId: "x", evidence: ["lib/session.ts:9", "src/gone.ts:1"], createdAt: "2026-02-02T00:00:00.000Z" }],
+        createdAt: "2026-02-01T00:00:00.000Z",
+      });
+      expect(check).toEqual({
+        at: expect.any(String),
+        paths: ["src/login.ts", "lib/session.ts", "src/gone.ts"],
+        commits: [
+          { sha: expect.stringMatching(/^[0-9a-f]{40}$/), at: expect.stringMatching(/^2026-03-03T/), subject: "touch the sighting's file" },
+          { sha: expect.stringMatching(/^[0-9a-f]{40}$/), at: expect.stringMatching(/^2026-03-01T/), subject: "fix: keep the typed email" },
+        ],
+      });
+      // Nothing changed since: the check holds no commits. No file named: no check at all.
+      expect((await findingBaseCheck(dir, { evidence: ["src/other.ts:1"], createdAt: "2026-04-01T00:00:00.000Z" }))?.commits).toEqual([]);
+      expect(await findingBaseCheck(dir, { evidence: ["pnpm test"], createdAt: "2026-02-01T00:00:00.000Z" })).toBeUndefined();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

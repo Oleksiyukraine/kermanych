@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { AgentFinding } from "@kermanych/core";
-import { pickFindingIssueType, pickPlaneFindingIssueType, seedWithFindings } from "../src/lib/findings";
+import {
+  filterFindings,
+  pickFindingIssueType,
+  pickPlaneFindingIssueType,
+  scopeOpenFindings,
+  seedWithFindings,
+  type FindingFilter,
+} from "../src/lib/findings";
 
 const types = [
   { id: "10", name: "Sub-task", subtask: true },
@@ -63,4 +70,62 @@ describe("seedWithFindings", () => {
 
   it("leaves the text as it is without findings", () =>
     expect(seedWithFindings("Результат", [], origin, (t) => t)).toBe("Результат"));
+});
+
+// The project-wide inbox (spec 2026-12-08-findings-inbox): kind, project and age filter the rows
+// the api answered; age is by when the agent reported it.
+describe("filterFindings", () => {
+  const DAY = 24 * 60 * 60 * 1000;
+  const now = Date.parse("2026-12-08T12:00:00.000Z");
+  const ago = (days: number) => new Date(now - days * DAY).toISOString();
+  const rows = [
+    { id: "fresh", kind: "bug", projectId: "a", createdAt: ago(0.5) },
+    { id: "twoDays", kind: "docs", projectId: "b", createdAt: ago(2) },
+    { id: "tenDays", kind: "bug", projectId: "b", createdAt: ago(10) },
+    { id: "month", kind: "security", projectId: "a", createdAt: ago(30) },
+    { id: "broken", kind: "bug", projectId: "a", createdAt: "not a date" },
+  ] as const;
+  const ids = (filter: Partial<FindingFilter>) =>
+    filterFindings(rows, { kind: "all", projectId: "", age: "any", ...filter }, now).map((r) => r.id);
+
+  it("keeps every row with no filter", () => expect(ids({})).toEqual(["fresh", "twoDays", "tenDays", "month", "broken"]));
+  it("filters by kind and by project together", () => expect(ids({ kind: "bug", projectId: "b" })).toEqual(["tenDays"]));
+  it("keeps only rows reported at least that long ago", () => {
+    expect(ids({ age: "day" })).toEqual(["twoDays", "tenDays", "month"]);
+    expect(ids({ age: "week" })).toEqual(["tenDays", "month"]);
+    expect(ids({ age: "weeks3" })).toEqual(["month"]);
+  });
+  it("counts a row exactly that old as older", () =>
+    expect(filterFindings([{ kind: "bug", projectId: "a", createdAt: ago(7) }], { kind: "all", projectId: "", age: "week" }, now)).toHaveLength(1));
+});
+
+// The «Знахідки» tab's count and the inbox's reload signal, from the sessions alone.
+describe("scopeOpenFindings", () => {
+  const sessions = [
+    { id: "s1", projectId: "a", openFindings: 2 },
+    { id: "s2", projectId: "b", openFindings: 1 },
+    { id: "s3", projectId: "a" },
+    { id: "s4", projectId: "c", openFindings: 0 },
+  ];
+
+  it("sums the open findings of the scope's sessions; no scope is every project", () => {
+    expect(scopeOpenFindings(sessions, ["a"]).total).toBe(2);
+    expect(scopeOpenFindings(sessions, undefined).total).toBe(3);
+    expect(scopeOpenFindings(sessions, []).total).toBe(0);
+  });
+
+  it("changes the signature when a decision and a new report leave the total as it was", () => {
+    const before = scopeOpenFindings(sessions, undefined);
+    const after = scopeOpenFindings(
+      sessions.map((s) => (s.id === "s1" ? { ...s, openFindings: 1 } : s.id === "s2" ? { ...s, openFindings: 2 } : s)),
+      undefined,
+    );
+    expect(after.total).toBe(before.total);
+    expect(after.signature).not.toBe(before.signature);
+  });
+
+  it("ignores sessions outside the scope", () =>
+    expect(scopeOpenFindings([...sessions, { id: "s5", projectId: "c", openFindings: 4 }], ["a", "b"]).signature).toBe(
+      scopeOpenFindings(sessions, ["a", "b"]).signature,
+    ));
 });

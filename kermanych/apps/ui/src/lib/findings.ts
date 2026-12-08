@@ -1,8 +1,17 @@
 // «Знахідки» filing dialog: the Jira issue type and the Plane type/priority it picks before the
 // operator edits anything (docs/specs/2026-10-13-agent-findings.md, Decision 8;
 // docs/specs/2026-11-04-plane-integration.md, Decision 14), and the board card it files. Pure,
-// so the dialog stays wiring.
-import { findingIssueTypeName, renderFindingDescription, type AgentFinding, type FindingKind, type FindingOrigin } from '@kermanych/core';
+// so the dialog stays wiring. Also the project-wide «Знахідки» inbox's filters and its live
+// open count (docs/specs/2026-12-08-findings-inbox.md).
+import {
+  findingIssueTypeName,
+  renderFindingDescription,
+  type AgentFinding,
+  type FindingKind,
+  type FindingOrigin,
+  type ProjectFinding,
+  type Session,
+} from '@kermanych/core';
 import type { CloudProject, TaskInsert } from '@kermanych/cloud';
 
 type IssueType = { id: string; name: string; subtask: boolean };
@@ -75,4 +84,58 @@ export function seedWithFindings(
   heading: (title: string) => string,
 ): string {
   return [text, ...findings.map((f) => `# ${heading(f.title)}\n\n${renderFindingDescription(f, origin)}`)].join('\n\n');
+}
+
+// ── The project-wide «Знахідки» inbox (docs/specs/2026-12-08-findings-inbox.md) ───────────────
+
+/** The age filter: any, or reported at least this long ago. */
+export const FINDING_AGES = ['any', 'day', 'week', 'weeks3'] as const;
+export type FindingAge = (typeof FINDING_AGES)[number];
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const AGE_MS: Record<Exclude<FindingAge, 'any'>, number> = { day: DAY_MS, week: 7 * DAY_MS, weeks3: 21 * DAY_MS };
+
+/** The inbox's client-side filters; `kind: 'all'` and `projectId: ''` filter nothing. */
+export type FindingFilter = { kind: FindingKind | 'all'; projectId: string; age: FindingAge };
+
+/**
+ * The rows the inbox shows: the kind, the project and the age the operator picked. Age is by
+ * `createdAt` — when the agent reported it; a row whose date does not parse is old by no
+ * measure, so only «будь-яка» keeps it.
+ */
+export function filterFindings<F extends Pick<ProjectFinding, 'kind' | 'projectId' | 'createdAt'>>(
+  list: readonly F[],
+  filter: FindingFilter,
+  nowMs: number,
+): F[] {
+  const cutoff = filter.age === 'any' ? undefined : nowMs - AGE_MS[filter.age];
+  return list.filter((f) => {
+    if (filter.kind !== 'all' && f.kind !== filter.kind) return false;
+    if (filter.projectId && f.projectId !== filter.projectId) return false;
+    if (cutoff === undefined) return true;
+    const at = Date.parse(f.createdAt);
+    return !Number.isNaN(at) && at <= cutoff;
+  });
+}
+
+/**
+ * The open findings of a scope as the sessions already report them (`Session.openFindings`),
+ * without a request: `total` is the «Знахідки» tab's count, `signature` changes whenever any
+ * in-scope session's count does — a new report or a decision made elsewhere — even when the
+ * total stays the same. `projectIds` undefined is every project.
+ */
+export function scopeOpenFindings(
+  sessions: readonly Pick<Session, 'id' | 'projectId' | 'openFindings'>[],
+  projectIds: readonly string[] | undefined,
+): { total: number; signature: string } {
+  const scope = projectIds ? new Set(projectIds) : undefined;
+  let total = 0;
+  const parts: string[] = [];
+  for (const s of sessions) {
+    const n = s.openFindings ?? 0;
+    if (n <= 0 || (scope && !scope.has(s.projectId))) continue;
+    total += n;
+    parts.push(`${s.id}:${n}`);
+  }
+  return { total, signature: parts.sort().join(',') };
 }

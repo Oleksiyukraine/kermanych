@@ -57,15 +57,59 @@ export function parseFindingTarget(v: unknown): FindingTarget | undefined {
   return undefined;
 }
 
+/**
+ * Another session's agent saw the same problem and added its evidence here instead of reporting
+ * it again (docs/specs/2026-12-08-findings-inbox.md, decision 4).
+ */
+export type FindingSighting = { sessionId: string; evidence: string[]; createdAt: string };
+
+/** One commit of the base branch that touched a file the finding's evidence names. */
+export type FindingBaseCommit = { sha: string; subject: string; at: string };
+
+/**
+ * What Kermanych saw on the base branch right before «Посіпака» took the finding's card
+ * (docs/specs/2026-12-08-findings-inbox.md, decision 6): the files the evidence names, and the
+ * commits that changed them since the finding was reported. No commits means those files stayed
+ * as the agent saw them; it does not prove the problem is still there, nor do commits prove it gone.
+ */
+export type FindingBaseCheck = { at: string; paths: string[]; commits: FindingBaseCommit[] };
+
 /** One stored finding. `target` is present exactly when `status` is `filed`. */
 export type AgentFinding = FindingReport & {
   id: string;
   sessionId: string;
   status: FindingStatus;
   target?: FindingTarget;
+  // Other sightings of the same problem, oldest first; absent when there are none.
+  sightings?: FindingSighting[];
+  baseCheck?: FindingBaseCheck;
   createdAt: string;
   updatedAt: string;
 };
+
+/** How a session that reported a finding was run: the inbox names autonomous runs. */
+export type FindingSessionOrigin = "minion" | "schedule";
+
+/**
+ * A finding as the project-wide «Знахідки» list reads it: with the session that reported it,
+ * which the operator may never open again (docs/specs/2026-12-08-findings-inbox.md).
+ */
+export type ProjectFinding = AgentFinding & {
+  projectId: string;
+  sessionName: string;
+  sessionBranch: string;
+  sessionOrigin?: FindingSessionOrigin;
+};
+
+/** How many sessions saw the problem: the reporter and every session that added a sighting. */
+export function findingSeenBy(f: Pick<AgentFinding, "sessionId" | "sightings">): number {
+  return new Set([f.sessionId, ...(f.sightings ?? []).map((s) => s.sessionId)]).size;
+}
+
+/** The finding's evidence followed by what its sightings added, without repeats. */
+export function findingEvidence(f: Pick<AgentFinding, "evidence" | "sightings">): string[] {
+  return [...new Set([...f.evidence, ...(f.sightings ?? []).flatMap((s) => s.evidence)])];
+}
 
 export type FindingValidation = { ok: true; report: FindingReport } | { ok: false; error: string };
 
@@ -116,16 +160,129 @@ export type FindingOrigin = { project: string; branch: string; session: string }
  * Evidence and Suggested fix, then the origin. English like the fields themselves; the
  * operator edits it in the filing dialog before anything is created.
  */
-export function renderFindingDescription(f: FindingReport, origin: FindingOrigin): string {
+export function renderFindingDescription(f: FindingReport & Pick<AgentFinding, "sightings">, origin: FindingOrigin): string {
   const out = [renderTicketDescription({ title: f.title, context: f.context, acceptanceCriteria: f.acceptanceCriteria })];
   out.push("", "## Evidence");
-  for (const e of f.evidence) out.push(`- \`${e.replace(/`/g, "'")}\``);
+  for (const e of findingEvidence(f)) out.push(`- \`${e.replace(/`/g, "'")}\``);
   if (f.suggestedFix) out.push("", "## Suggested fix", f.suggestedFix);
+  const more = new Set((f.sightings ?? []).map((s) => s.sessionId)).size;
   out.push("", "---", `Reported by a Kermanych agent: project «${origin.project}», branch \`${origin.branch}\`, session «${origin.session}».`);
+  if (more) out.push(`Seen again in ${more} more session${more === 1 ? "" : "s"}.`);
   return out.join("\n");
 }
 
 /** The Jira issue type a finding asks for by default; the dialog falls back when the site lacks it. */
 export function findingIssueTypeName(kind: FindingKind): "Bug" | "Task" {
   return kind === "bug" || kind === "security" ? "Bug" : "Task";
+}
+
+// ── Similar findings (docs/specs/2026-12-08-findings-inbox.md, decision 4) ───────────────────
+// A cheap, deterministic match: shared words of the title, and shared files named in the title
+// and the evidence. It only ever proposes — the reporting agent decides whether the problem is
+// the same — so a false match costs one more call, and a missed one a duplicate the operator
+// can dismiss. Tuned on this machine's 489 findings of 2026-12-08: the thresholds catch the
+// repeated reports (a flaky spec reported five times in a day, a locale issue eleven times)
+// and leave distinct problems in the same file apart.
+
+// Function words of the two languages findings are written in, and the words every failing-test
+// report shares. Words shorter than three letters are dropped before this.
+const STOP_WORDS = new Set(
+  (
+    "the and for are not but with from into that this when while its was has have does doesn than then also only after before over under via per out any all one two can cannot " +
+    "fails fail failing test tests для при або але без після перед через коли тому також лише його її їх щоб який яка яке які що як"
+  ).split(" "),
+);
+// A word's first letters stand in for its stem: «локаллю» and «локалі», «locale» and «locales» meet.
+const STEM = 5;
+
+function titleWords(title: string): Set<string> {
+  const out = new Set<string>();
+  for (const m of title.toLowerCase().matchAll(/[\p{L}\p{N}_]+/gu)) {
+    const w = m[0];
+    if (w.length < 3 || STOP_WORDS.has(w)) continue;
+    out.add(w.length > STEM ? w.slice(0, STEM) : w);
+  }
+  return out;
+}
+
+// A relative file path with an extension, anywhere in a line: `apps/api/x.ts:12`, `x.spec.ts`.
+const FILE_PATH = /(?<![\w@/~.-])(?:[\w@.-]+\/)*[\w@-]+(?:\.[\w-]+)*\.[A-Za-z]\w{0,5}(?=$|[^\w/.])/g;
+// Basenames too common to tell two problems apart on their own; their parent folder joins them.
+const GENERIC_FILES = new Set(["index.ts", "index.js", "index.vue", "package.json", "readme.md", "claude.md", "agents.md"]);
+
+function fileKeys(lines: readonly string[]): Set<string> {
+  const out = new Set<string>();
+  for (const line of lines)
+    for (const m of line.matchAll(FILE_PATH)) {
+      const segs = m[0].toLowerCase().split("/");
+      const base = segs[segs.length - 1]!;
+      if (/^\d/.test(base)) continue;
+      // The same file is cited from different roots (`kermanych/apps/…`, `apps/…`): the basename
+      // is the key, with the parent folder for a generic one.
+      if (GENERIC_FILES.has(base)) {
+        if (segs.length > 1) out.add(segs.slice(-2).join("/"));
+      } else out.add(base);
+    }
+  return out;
+}
+
+function shared(a: ReadonlySet<string>, b: ReadonlySet<string>): number {
+  let n = 0;
+  for (const x of a) if (b.has(x)) n++;
+  return n;
+}
+
+type Comparable = Pick<FindingReport, "title" | "evidence">;
+
+/**
+ * How alike two findings are, 0 when they are not: titles sharing at least 40 % of their words,
+ * or at least 25 % when at least half of the files the smaller one names are the same.
+ */
+export function findingSimilarity(a: Comparable, b: Comparable): number {
+  const wa = titleWords(a.title);
+  const wb = titleWords(b.title);
+  const common = shared(wa, wb);
+  const words = common ? common / (wa.size + wb.size - common) : 0;
+  const fa = fileKeys([a.title, ...a.evidence]);
+  const fb = fileKeys([b.title, ...b.evidence]);
+  const smaller = Math.min(fa.size, fb.size);
+  const files = smaller ? shared(fa, fb) / smaller : 0;
+  if (words >= 0.4 || (words >= 0.25 && files >= 0.5)) return words + files / 2;
+  return 0;
+}
+
+/** The findings among `candidates` most like `report`, best first, at most `max`. */
+export function similarFindings<T extends Comparable>(report: Comparable, candidates: readonly T[], max = 3): T[] {
+  return candidates
+    .map((c) => ({ c, score: findingSimilarity(report, c) }))
+    .filter((x) => x.score > 0)
+    .sort((x, y) => y.score - x.score)
+    .slice(0, max)
+    .map((x) => x.c);
+}
+
+/**
+ * Whether a finding answers `query`: every word of the query (stemmed like titles) appears in its
+ * title, context or evidence. An empty query matches everything.
+ */
+export function findingMatches(f: Pick<FindingReport, "title" | "context" | "evidence">, query: string): boolean {
+  const q = titleWords(query);
+  if (!q.size) return true;
+  const words = titleWords([f.title, f.context, ...f.evidence].join(" "));
+  return shared(q, words) === q.size;
+}
+
+/**
+ * The repository files a finding's evidence names, as `git log -- <paths>` takes them: relative,
+ * without the `:line` suffix, never leaving the repository. A line that names none adds nothing.
+ */
+export function findingEvidencePaths(evidence: readonly string[]): string[] {
+  const out = new Set<string>();
+  for (const line of evidence)
+    for (const m of line.matchAll(FILE_PATH)) {
+      const p = m[0].replace(/^\.\//, "");
+      if (p.startsWith("/") || p.split("/").includes("..") || /^\d/.test(p)) continue;
+      out.add(p);
+    }
+  return [...out];
 }

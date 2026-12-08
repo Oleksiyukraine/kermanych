@@ -2650,7 +2650,10 @@ through the `report_finding` tool of its `kermanych` MCP server (spec:
 reproduction commands), acceptance criteria and an optional suggested fix. It reports at once,
 without asking you first, including in the middle of a «Глибокий аналіз» interview; it asks you
 only about a part of the problem that overlaps its own task. Then it continues its task.
-`list_findings` shows it what it already reported, so it does not repeat itself. It writes
+`list_findings` shows it the findings of every session of its project, in every state: its own
+first, then the others newest first (the latest 50; its `search` finds older ones by words), each
+with how many sessions saw it. That way a session does not report what another one already did
+(spec: `docs/specs/2026-12-08-findings-inbox.md`). It writes
 the finding in the agent communication language («Мова спілкування агента»; English while none
 is chosen, and for an ASD-STE100 level). The tool descriptions are the agent's whole
 instruction, so every runtime gets the same rules, native sessions included. Discussion and
@@ -2661,10 +2664,24 @@ review branches have no such tools.
 at most 20 open findings. Past that, the tool refuses and tells the agent to mention further
 problems in its reply.
 
-- **Where.** The session's **Знахідки** tab on «Агенти» lists them (a research shows the same list
-  behind «Знахідки N» in its panel, and a scheduled run's notification under its text). Its counter and the ⚑ mark on the agent's session card show how many are still open.
+- **Where.** The board's **Знахідки** tab (next to «Задачі», «Jira», «Linear» and «Plane») lists
+  the findings of every session of the scope the sidebar selects — a workspace, a project, or all
+  projects — including merged and archived sessions and «Посіпака» and «Розклад» runs, which you
+  never open again. It shows the open ones by default, with «Усі» for the decided ones too, and
+  filters by kind, project and age. The tab label counts the open ones. Each row names its
+  session (with a link to it on «Агенти») and opens to the full finding. The session's own
+  **Знахідки** tab on «Агенти» lists that session's findings too (a research shows the same list
+  behind «Знахідки N» in its panel, and a scheduled run's notification under its text). Its
+  counter and the ⚑ mark on the agent's session card show how many are still open.
   A new report arrives live, and it does not change the session's status or interrupt the
   agent.
+- **One problem, one finding.** When an agent reports something that looks like a finding the
+  project already has (shared title words, and the same files in the evidence), Kermanych does
+  not record it. It names up to three such findings to the agent instead. The agent calls again
+  with `duplicateOf: <id>` when it is the same problem: its evidence joins that finding and no
+  new one is made. It calls with `distinct: true` when the problem is a different one. A joined
+  finding reads «бачили N сесій», shows the added evidence, and files with all of it plus the
+  line «Seen again in N more sessions». The match only proposes: the agent decides.
 - **Створити задачу →** opens one dialog for every target, prefilled and editable: the title,
   and a description with Context, Acceptance criteria, Evidence, Suggested fix and the origin
   (project, branch, session). A board card also records that it came from a finding and of
@@ -2694,7 +2711,11 @@ problems in its reply.
   by id when it is older than what is loaded.
 - **Відхилити** marks a finding dismissed. This cannot be undone, and the agent sees it in
   `list_findings`.
-- **Routes.** `GET /api/sessions/:id/findings`;
+- **Routes.** `GET /api/findings?projectIds=a,b&status=open|all` lists the findings of those
+  projects (all of this machine's when `projectIds` is absent), newest first, with each finding's
+  project, session name and branch, and `sessionOrigin` `minion` or `schedule` for an unattended
+  run; `status` defaults to `open`. A decision on one goes through its session:
+  `GET /api/sessions/:id/findings`;
   `POST /api/sessions/:id/findings/:findingId/filed` with `{ "kind": "board", "taskId" }`,
   `{ "kind": "jira", "key", "url" }` or `{ "kind": "plane", "key", "url" }`;
   `POST /api/sessions/:id/findings/:findingId/dismiss`.
@@ -2757,6 +2778,14 @@ request with nobody watching.
   and leave key rotation and access policy to a person; keep behaviour for tech debt; change only
   documentation for a docs finding. «Бібліотека» or a skill of that name in the repository
   overrides it, and switching it off drops it.
+- **A finding that may be fixed already.** Before a run of a card filed from a «Знахідка» on
+  this machine, Kermanych looks at the files the finding's evidence names and lists the commits of
+  the base branch that changed them since the report (`git log --since`). The run gets them after
+  the kind line, with the rule to check first whether the problem is still there and to finish
+  with `not_needed`, naming the commit, when one of them fixed it. With no such commits it is told
+  that the files did not change. The result stays on the finding, so its row in «Знахідки» (on
+  the board and in the session) reads «Перед «Посіпакою» <дата>: файли з доказів змінено на базі —
+  N комітів» with the commits. A finding whose evidence names no file gets no check.
 - **When it pauses.** Two failed runs in a row pause it on this machine: a launch that fails,
   a crash, a turn that ends without a verdict, a `ready` with no changes or without a PR, a
   `not_needed` that left changes, or a card that runs past 2 hours. A turn the plan's usage limit
