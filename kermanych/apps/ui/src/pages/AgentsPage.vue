@@ -31,7 +31,7 @@
           </button>
           <div class="agents__board-controls">
             <!-- A task starts from the scope itself: a project preselects its repository, a
-                 workspace lets the launcher's «Репозиторії» pick one or several
+                 workspace lets the task form's «Репозиторії» pick one or several
                  (docs/specs/2026-12-05-multi-repo-tasks.md, decision 3).
                  A split button: the main half is the plain «Нова задача», ▾ offers the other
                  ways to start one — today «Глибокий аналіз». -->
@@ -1085,410 +1085,6 @@
       </aside>
     </div>
 
-    <!-- NEW-TASK LAUNCHER — two columns: left = what to do, right = where it lands -->
-    <!-- Persistent while a submit or a publish runs: Esc/backdrop cannot drop the form under a
-         request that is still writing it, and `inert` holds every field still meanwhile. -->
-    <KModal v-model="launcherOpen" :title="launcherTitle" width="880px" flush :persistent="launcherLocked">
-      <template #head-meta>
-        <div class="agents-launcher__headmeta">
-          <span class="agents-launcher__spacer"></span>
-          <span v-if="launchScopeName" class="agents-launcher__ws">{{ launchScopeName }}</span>
-          <span class="agents-launcher__spacer"></span>
-          <span class="agents-launcher__esc mono">{{ t('agents.launcher.esc') }}</span>
-        </div>
-      </template>
-
-      <div class="agents-launcher" :inert="launcherLocked" @keydown="onLauncherKeydown">
-        <!-- LEFT — what to do and which agent runs it -->
-        <div class="agents-launcher__main">
-          <div>
-            <div class="agents-launcher__label-row">
-              <span class="agents-launcher__label agents-launcher__label--strong">{{ t('agents.launcher.taskLabel') }}</span>
-              <span class="agents-launcher__hint-inline mono">{{ t('agents.launcher.taskKbd') }}</span>
-            </div>
-            <!-- Хелпери, the same panel as the chat composer's: `/` on an empty task or the
-                 «/ Хелпери» button below prepends a helper, and the launch expands it. A native
-                 harness gets the text as-is, so there the button and `/` state why they cannot
-                 act. Файли (`@` at a word start or «@ Файл») name a file of the project's
-                 checkout as `@path` — plain text, so a native harness gets it too. -->
-            <div class="agents-launcher__task-wrap">
-              <KHelperPicker
-                v-if="!launchNative"
-                :open="launchHelperOpen"
-                placement="below"
-                @select="onLaunchHelper"
-                @close="closeLaunchHelper"
-              />
-              <KFilePicker
-                :open="launchMention.open.value"
-                :source="launchFiles"
-                placement="below"
-                @select="launchMention.select"
-                @close="launchMention.close"
-              />
-              <textarea
-                ref="taskInput"
-                v-model="draftTask"
-                class="agents-launcher__task"
-                rows="6"
-                :placeholder="t('agents.launcher.taskPlaceholder')"
-                @keydown="onTaskKeydown"
-                @paste="onLaunchPasteEvent"
-                @drop.prevent="onLaunchDropEvent"
-                @dragover.prevent
-              />
-            </div>
-            <!-- Диктування (docs/specs/2026-11-03-voice-dictation.md): ⌥D in the task does the same. -->
-            <KDictation
-              class="agents-launcher__dictate"
-              :state="launchDictation.state.value"
-              :caption="launchDictation.caption.value"
-              :level="launchDictation.level.value"
-              @toggle="launchDictation.toggle"
-            />
-          </div>
-
-          <!-- In a native «Режим» the «Керманич»-only controls stay on screen, blocked with their
-               reason: `aria-disabled` rather than `disabled`, because v-tip listens for
-               mouseenter/focusin and Chromium dispatches neither on a disabled button. A click
-               states the reason as a toast. -->
-          <div class="agents-launcher__attach">
-            <button
-              type="button"
-              class="agents-launcher__attach-btn mono"
-              :class="{ 'agents-launcher__attach-btn--blocked': launchNative }"
-              :aria-disabled="launchNative || undefined"
-              v-tip="launchNative ? t('agents.native.managedOnly') : t('agents.launcher.helpersTip')"
-              @click="onLaunchHelpersBtn"
-            >{{ t('agents.launcher.helpers') }}</button>
-            <button
-              type="button"
-              class="agents-launcher__attach-btn mono"
-              v-tip="launchFiles ? t('agents.launcher.filesTip') : draftLinked.length ? t('repos.filesMulti') : t('agents.launcher.filesUnbound')"
-              :disabled="!launchFiles"
-              @click="launchMention.toggle"
-            >{{ t('agents.launcher.files') }}</button>
-            <button
-              type="button"
-              class="agents-launcher__attach-btn mono"
-              :class="{ 'agents-launcher__attach-btn--blocked': launchNative }"
-              :aria-disabled="launchNative || undefined"
-              v-tip="launchNative ? t('agents.native.managedOnly') : undefined"
-              @click="onLaunchImageBtn"
-            >{{ t('agents.launcher.image') }}</button>
-            <template v-if="!launchNative">
-              <input
-                ref="launchFileInput"
-                type="file"
-                accept="image/png,image/jpeg,image/gif,image/webp"
-                multiple
-                class="agents__file"
-                @change="onLaunchFilePick"
-              />
-              <span class="agents-launcher__attach-note mono">{{ t('agents.launcher.dragHint') }}</span>
-            </template>
-          </div>
-          <!-- A native launch sends no images, so the strip is not shown under one. -->
-          <KAttachStrip v-if="launchImages.length && !launchNative" :images="launchImages" @remove="removeLaunchImage" />
-          <p v-if="launchError" class="agents__error" role="alert">{{ launchError }}</p>
-
-          <div class="agents-launcher__name">
-            <div class="agents-launcher__label">{{ t('agents.launcher.nameLabel') }}</div>
-            <input
-              ref="nameField"
-              v-model="draftName"
-              class="agents-launcher__name-input"
-              :placeholder="t('agents.launcher.namePlaceholder')"
-              @input="nameEdited = true"
-            />
-          </div>
-
-          <!-- «Модель» and «Рівень роздумів» — how the agent runs, not where it lands, so
-               they sit under the ask rather than in the right column. Paired on one row: two
-               narrow selects read as a couple and keep the modal from growing a scrollbar.
-               A native harness takes its model in its own TUI (`/model`): the selects stay
-               visible but inert, and this block carries the reason — the selects take no
-               pointer events there, so hover and click reach the block, and it is focusable. -->
-          <div
-            class="agents-launcher__run"
-            :class="{ 'agents-launcher__run--blocked': launchNative }"
-            :role="launchNative ? 'group' : undefined"
-            :tabindex="launchNative ? 0 : undefined"
-            :aria-disabled="launchNative || undefined"
-            :aria-label="launchNative ? t('agents.native.modelInTui') : undefined"
-            v-tip="launchNative ? t('agents.native.modelInTui') : undefined"
-            @click="launchNative && explainBlocked(t('agents.native.modelInTui'))"
-          >
-            <div class="agents-launcher__duo">
-              <div>
-                <div class="agents-launcher__label">{{ t('agents.session.model') }}</div>
-                <!-- `searchable`: the catalog is ~26 rows all named «Claude …», so the way to
-                     «Haiku» is to type it, not to scroll past twenty siblings. -->
-                <KSelect
-                  v-model="draftModel"
-                  :options="modelPickOptions"
-                  :placeholder="t('agents.launcher.defaultOption')"
-                  :disabled="launchNative"
-                  searchable
-                />
-              </div>
-              <div>
-                <div class="agents-launcher__label">{{ t('agents.launcher.effortLabel') }}</div>
-                <KSelect v-model="draftEffort" :options="effortPickOptions" :placeholder="t('agents.launcher.defaultOption')" :disabled="launchNative" />
-              </div>
-            </div>
-          </div>
-
-          <!-- «Глибокий аналіз» — HOW the agent takes the task on, so it sits with the ask and
-               the model rather than with where the branch lands. A card field: seeded from the
-               «Нова задача» menu or from the card being edited, and switchable here either way,
-               so a mis-picked menu item or a backlog card's mode is one click to change. Not
-               conditional on «Режим»: a native harness gets the same opening prompt. -->
-          <div class="agents-launcher__block agents-launcher__block--stack">
-            <div class="agents-launcher__check">
-              <KCheckbox
-                :model-value="draftDeep"
-                :label="t('agents.launcher.deepLabel')"
-                :disabled="draftAutoRun || draftMarketer"
-                @update:model-value="onDraftModes(withDeepAnalysis, $event)"
-              />
-              <p class="agents-launcher__check-desc">
-                {{ draftMarketer ? t('agents.launcher.notWithMarketer') : t('agents.launcher.deepDesc') }}
-              </p>
-            </div>
-            <!-- «Маркетолог» (docs/specs/2026-12-02-marketer-agent.md, decision 13): the agent
-                 analyses how people use the product or sets its tracking up. A card field like
-                 «Глибокий аналіз», and excludes both other modes: it interviews the operator too. -->
-            <div class="agents-launcher__check">
-              <KCheckbox
-                :model-value="draftMarketer"
-                :label="t('agents.launcher.marketerLabel')"
-                :disabled="draftDeep || draftAutoRun"
-                @update:model-value="onDraftModes(withMarketer, $event)"
-              />
-              <p class="agents-launcher__check-desc">
-                {{ draftDeep || draftAutoRun ? t('agents.launcher.marketerExcluded') : t('agents.launcher.marketerDesc') }}
-              </p>
-            </div>
-            <!-- «Дозволити автовиконання»: «Посіпака» on the author's machine may take the card
-                 by itself. It takes effect for «В беклог»; «Запустити» is a manual run and only
-                 stores the flag. Not with «Глибокий аналіз» or «Маркетолог» (nobody is there to
-                 interview), and only the author may switch it on — tasks_guard() refuses anyone else. -->
-            <div class="agents-launcher__check">
-              <KCheckbox
-                :model-value="draftAutoRun"
-                :label="t('minion.autoRun.label')"
-                :disabled="draftDeep || draftMarketer || draftAutoRunLocked"
-                @update:model-value="onDraftModes(withAutoRun, $event)"
-              />
-              <p class="agents-launcher__check-desc">
-                {{
-                  draftAutoRunLocked
-                    ? t('minion.autoRun.authorOnly')
-                    : draftMarketer
-                      ? t('minion.autoRun.notWithMarketer')
-                      : t('minion.autoRun.caption')
-                }}
-              </p>
-            </div>
-          </div>
-        </div>
-
-        <!-- RIGHT — where it lands -->
-        <div class="agents-launcher__side">
-          <!-- «Репозиторії» (docs/specs/2026-12-05-multi-repo-tasks.md, decision 3): the projects of
-               the workspace this task works in — the same multi-select «Релізи» picks projects
-               with. One is an ordinary task; several make one agent work in all of them, side by
-               side in one session folder. None is the main one. -->
-          <div>
-            <div class="agents-launcher__label">{{ t('repos.label') }}</div>
-            <KSelect
-              multiple
-              :values="draftRepos"
-              :options="launchRepoOptions"
-              :summary="launchReposSummary"
-              :disabled="!!launchReposLocked"
-              @update:values="onLaunchRepos"
-            />
-            <div class="agents-launcher__hint mono">{{ launchReposLocked ?? (draftLinked.length ? t('repos.hintMulti') : t('repos.hint')) }}</div>
-          </div>
-
-          <!-- «Гілка»: the branch name as it lands, `<prefix>/<slug>`, edited where it is read.
-               The prefix is the ▾ chip in front (`tasks.prefix`, the type of work), the input
-               is the rest (`tasks.branch_slug`). Left blank, the launch names it from the task
-               with a model (docs/specs/2026-11-04-custom-branch-name.md); typed, it is slugified
-               at launch, and the hint shows the name that lands when that changes what was
-               typed. `for` points the box at the input, so a click on its padding or on the
-               slash puts the caret there; a click on the chip stays the chip's (a button inside
-               a <label> keeps its own activation). -->
-          <div>
-            <div class="agents-launcher__label">{{ t('agents.session.branch') }}</div>
-            <label for="agents-launcher-branch-slug" class="agents-launcher__branch agents-launcher__branch--edit agents-launcher__branch--prefixed mono">
-              <KSelect
-                :model-value="draftPrefix"
-                :options="prefixOptions"
-                :label="t('agents.launcher.typeLabel')"
-                inline
-                @update:model-value="draftPrefix = $event as BranchPrefix"
-              />
-              <span class="agents-launcher__branch-slash" aria-hidden="true">/</span>
-              <input
-                id="agents-launcher-branch-slug"
-                v-model="draftBranchSlug"
-                class="agents-launcher__branch-input"
-                :placeholder="t('agents.launcher.branchPlaceholder')"
-                spellcheck="false"
-                autocomplete="off"
-              />
-            </label>
-            <div class="agents-launcher__hint mono">{{ branchNameHint }}</div>
-            <div class="agents-launcher__hint mono">{{ branchHint }}</div>
-          </div>
-
-          <!-- «Оцінка, год»: the card's estimate (`tasks.estimate_minutes`), optional. The launch
-               stamps it on the session and «Аналітика» compares it with the time to PR
-               (docs/specs/2026-11-09-task-estimate.md). A refused value says so here and stops
-               the save (submitLauncher). -->
-          <div>
-            <div class="agents-launcher__label">{{ t('agents.launcher.estimateLabel') }}</div>
-            <label class="agents-launcher__branch agents-launcher__branch--edit mono">
-              <input
-                v-model="draftEstimate"
-                class="agents-launcher__branch-input"
-                inputmode="decimal"
-                :placeholder="t('agents.launcher.estimatePlaceholder')"
-                :aria-invalid="estimateInvalid || undefined"
-                autocomplete="off"
-              />
-            </label>
-            <div
-              class="agents-launcher__hint mono"
-              :class="{ 'agents-launcher__hint--error': estimateInvalid }"
-              :role="estimateInvalid ? 'alert' : undefined"
-            >{{ estimateInvalid ? t('agents.launcher.estimateInvalid') : t('agents.launcher.estimateHint') }}</div>
-          </div>
-
-          <!-- «Режим» — Kermanych's managed session, or the harness's own TUI in a terminal.
-               Opens on the provider's default; a design card runs only in «Керманич», so its
-               native modes are blocked with the reason (aria-disabled, as above). -->
-          <div>
-            <div class="agents-launcher__label">{{ t('agents.native.modeLabel') }}</div>
-            <div class="agents-launcher__seg agents-launcher__seg--fit">
-              <button
-                v-for="opt in LAUNCH_MODES"
-                :key="opt"
-                type="button"
-                class="agents-launcher__seg-btn mono"
-                :class="{ 'agents-launcher__seg-btn--active': opt === draftMode, 'agents-launcher__seg-btn--blocked': !!modeBlockReason(opt) }"
-                :aria-disabled="!!modeBlockReason(opt) || undefined"
-                v-tip="modeBlockReason(opt)"
-                @click="pickLaunchMode(opt)"
-              >{{ opt === 'managed' ? t('agents.native.modeManaged') : opt }}</button>
-            </div>
-            <div class="agents-launcher__hint mono">{{ t('agents.native.modeHint') }}</div>
-          </div>
-          <div class="agents-launcher__block agents-launcher__block--stack">
-            <div class="agents-launcher__check">
-              <!-- Forced on while several repositories are picked: a multi-repo card always runs
-                   in worktrees (its session folder holds one per repository). -->
-              <KCheckbox
-                :model-value="launchWorktree"
-                :disabled="draftLinked.length > 0"
-                :label="t('agents.launcher.worktreeLabel')"
-                @update:model-value="(on: boolean) => (draftWorktree = on)"
-              />
-              <p class="agents-launcher__check-desc">
-                {{ draftLinked.length ? t('repos.worktreeForced') : t('agents.launcher.worktreeDesc') }}
-              </p>
-            </div>
-            <!-- The fork base is one repository's: several fork each from its own default branch. -->
-            <div v-if="launchWorktree && !draftLinked.length" class="agents-launcher__from">
-              <span class="agents-launcher__from-label mono">{{ t('agents.launcher.from') }}</span>
-              <!-- `searchable`: `listBranches` hands over every local `refs/heads`, and in a
-                   long-lived repo that is hundreds of rows sharing a handful of prefixes
-                   («feature/…», «fix/…»). Scrolling to the base is hopeless there and
-                   closed-list prefix type-ahead only walks the prefix; typing «csp» has to
-                   find «fix/csp-iframe». -->
-              <KSelect v-model="draftBaseBranch" :options="launchBranches" :loading="launchBranchesLoading" searchable />
-            </div>
-          </div>
-
-          <!-- «Приховати з дошки» — a VIEW flag, so it sits beside the other launch
-               switches rather than in the footer: it changes nothing about how the agent
-               runs, only who has to look at the card. Not conditional on `draftWorktree`
-               and not conditional on edit mode — unchecking it here is the only way back
-               onto the board, since a hidden card has no card to click there. -->
-          <div class="agents-launcher__block">
-            <div class="agents-launcher__check">
-              <KCheckbox v-model="draftHidden" :label="t('agents.launcher.hiddenLabel')" />
-              <p class="agents-launcher__check-desc">
-                {{ t('agents.launcher.hiddenDesc') }}
-              </p>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- The way out of a local-only project: a card lives in the cloud, so the project has
-           to get there first. Below the form, above the controls, so it reads as the reason
-           «В беклог» would refuse rather than as another launch option. -->
-      <div v-if="needsPublish" class="agents-launcher__publish">
-        <p class="agents__hint mono">{{ t('agents.hints.publishFirst') }}</p>
-        <KSelect
-          v-model="publishInto"
-          :label="t('agents.launcher.workspaceLabel')"
-          :options="workspaceOptions"
-          :placeholder="t('agents.launcher.workspacePlaceholder')"
-        />
-        <KBtn :loading="publishing" :disabled="!publishInto || launchBusy !== null" @click="publishAndFile">
-          {{ t('agents.launcher.publishBtn') }}
-        </KBtn>
-        <p v-if="!workspaceOptions.length" class="agents__hint mono">
-          {{ t('agents.launcher.createWorkspaceFirst') }}
-        </p>
-      </div>
-
-      <template #controls>
-        <div class="agents-launcher__foot">
-          <!-- Destructive, so it sits alone on the far side of the spacer instead of beside
-               «Запустити». Only while editing: there is nothing to delete before the task
-               exists, and this modal is the task's only detail view — the board's cards
-               carry a ✕, but a task opened for editing must be closable from here too. -->
-          <KBtn
-            v-if="editingTask"
-            variant="ghost"
-            :loading="cardDelete.busyFor(editingTask.id)"
-            :disabled="launcherLocked"
-            @click="onDeleteCard(editingTask)"
-          >
-            {{ t('agents.launcher.delete') }}
-          </KBtn>
-          <span v-if="launcherError" class="agents__error" role="alert">{{ launcherError }}</span>
-          <span v-else class="agents-launcher__foot-hint mono">{{ footHint }}</span>
-          <span class="agents-launcher__spacer"></span>
-          <KBtn variant="ghost" :disabled="launcherLocked" @click="launcherOpen = false">{{ t('agents.launcher.cancel') }}</KBtn>
-          <KBtn
-            variant="secondary"
-            :loading="launchBusy === 'task'"
-            :disabled="!canLaunch || launcherLocked"
-            @click="submitLauncher(true)"
-          >{{ editingTaskId ? t('agents.launcher.save') : t('agents.launcher.backlog') }}</KBtn>
-          <!-- No `title` here either, and for the same reason: it only ever had content while
-               the button was disabled, so it was never reachable. `footHint` above already
-               renders BIND_HINT visibly, which is why the user never lost anything — the dead
-               attribute only told the next reader that the reason was covered. -->
-          <KBtn
-            variant="primary"
-            :loading="launchBusy === 'launch'"
-            :disabled="!canLaunch || !isBound || launcherLocked"
-            @click="submitLauncher(false)"
-          >
-            {{ t('agents.launcher.launch') }}<KKbd class="agents-launcher__kbd">⌘⏎</KKbd>
-          </KBtn>
-        </div>
-      </template>
-    </KModal>
-
     <!-- MERGE — pour a discussion branch's conclusion into its parent. A tester's run has no
          summary to edit: the api builds the doer's message from this run's verdicts. -->
     <KModal v-model="mergeOpen" :title="mergeTitle">
@@ -1579,8 +1175,6 @@
         >{{ t('agents.pr.close') }}</KBtn>
       </template>
     </KModal>
-
-    <DocTaskDialog v-model="docTaskOpen" :session="docTaskSession" :path="docTaskPath" :repo="docTaskRepo" />
   </main>
 </template>
 
@@ -1590,8 +1184,6 @@ import { useI18n } from 'vue-i18n';
 import { confirmAction } from '../lib/confirm';
 import {
   buildChatBlocks,
-  branchName,
-  slugify,
   taskNameFromText,
   skillsUsed,
   docsRead,
@@ -1629,21 +1221,7 @@ import { terminalPath } from '../lib/screen-capture';
 import { bucketOf, type Bucket } from '@kermanych/core';
 import { activeAgentCount, projectNodeId, sessionNodeId, workspaceNodeId } from '../lib/agentMap';
 import { changedDocsView, ownReports, unionInOrder } from '../lib/session-reports';
-import { imageToFile } from '../lib/images';
-import {
-  autoRunSwitchLocked,
-  cardModesFromCard,
-  myBacklogTasks,
-  estimateMinutesFromText,
-  estimateTextFromMinutes,
-  taskInsertFromDraft,
-  taskPatchFromDraft,
-  withAutoRun,
-  withDeepAnalysis,
-  withMarketer,
-  type CardModes,
-  type NewTaskMode,
-} from '../lib/tasks-view';
+import { myBacklogTasks, type NewTaskMode } from '../lib/tasks-view';
 import { planBacklogPublication } from '../lib/publish-backlog';
 import {
   agentsOrder,
@@ -1665,7 +1243,8 @@ import KSessionCard from 'components/kit/KSessionCard.vue';
 import SessionFindings from 'components/agents/SessionFindings.vue';
 import KAnalysisMark from 'components/kit/KAnalysisMark.vue';
 import KMarketerMark from 'components/kit/KMarketerMark.vue';
-import DocTaskDialog from 'components/docs/DocTaskDialog.vue';
+import { useDocTaskRequest } from '../composables/useDocTaskRequest';
+import { useTaskEditor } from 'stores/task-editor';
 import { canTaskFromDoc, isDesignReadme, taskSourceLabel } from '../lib/doc-task';
 import KMinionMark from 'components/kit/KMinionMark.vue';
 import KScheduleMark from 'components/kit/KScheduleMark.vue';
@@ -1673,7 +1252,7 @@ import KDecisionMark from 'components/kit/KDecisionMark.vue';
 import KNotNeededMark from 'components/kit/KNotNeededMark.vue';
 import { cardDecisionReason, cardNotNeededReason, sessionDecisionReason, sessionNotNeededReason } from '../lib/minion';
 import KSplitButton from 'components/kit/KSplitButton.vue';
-import { listedUnder, previewProjectOf, repoNames, repoOptions, sessionOwner, sessionRepoIds, sharedWith, taskRepoIds } from '../lib/task-repos';
+import { listedUnder, previewProjectOf, repoNames, sessionOwner, sessionRepoIds, sharedWith, taskRepoIds } from '../lib/task-repos';
 import KIcon, { type KIconName } from 'components/kit/KIcon.vue';
 import KSubNav from 'components/kit/KSubNav.vue';
 import KTabs from 'components/kit/KTabs.vue';
@@ -1683,27 +1262,18 @@ import KBtn from 'components/kit/KBtn.vue';
 import KKbd from 'components/kit/KKbd.vue';
 import KIconButton from 'components/kit/KIconButton.vue';
 import KModal from 'components/kit/KModal.vue';
-import KAttachStrip from 'components/kit/KAttachStrip.vue';
-import KHelperPicker from 'components/kit/KHelperPicker.vue';
-import KFilePicker from 'components/kit/KFilePicker.vue';
-import KDictation from 'components/kit/KDictation.vue';
 import KCheckbox from 'components/kit/KCheckbox.vue';
 import KField from 'components/kit/KField.vue';
 import KSelect from 'components/kit/KSelect.vue';
-import { BRANCH_PREFIXES, minionTakeoverAllowed, platformHasBrowser, platformHasDevice, prependHelper, type BranchPrefix } from '@kermanych/core';
-import { useImageAttach } from '../composables/useImageAttach';
-import { useFileMention } from '../composables/useFileMention';
-import { useDictationField } from '../composables/useDictationField';
+import { minionTakeoverAllowed, platformHasBrowser, platformHasDevice } from '@kermanych/core';
 import { useNow } from '../composables/useNow';
 import { useMarkSeen } from '../composables/useMarkSeen';
-import { hasDraft, newTaskDraftKey, sessionDraftKey, taskDraftKey, useDraft } from '../lib/drafts';
+import { hasDraft, sessionDraftKey, taskDraftKey } from '../lib/drafts';
 import { relativeTime, renderTime } from '../lib/time';
 import { tokens, usageTokens, usd } from '../lib/format';
-import { EFFORT_OPTIONS } from '../lib/effort';
-import { modelOptions, effortOptions } from '../lib/models';
 import { useResizablePanel } from '../composables/useResizablePanel';
 import { useVirtualList } from '../composables/useVirtualList';
-import { defaultLaunchMode, engineIdLabelKey, nativeHarnessName, nativeRuntimeFor, sessionCostKnown, sessionLaunchMode, LAUNCH_MODES, type LaunchMode } from '../lib/native-session';
+import { engineIdLabelKey, nativeHarnessName, sessionCostKnown, sessionLaunchMode } from '../lib/native-session';
 import KTerminalView from 'components/kit/KTerminalView.vue';
 import KBrowserPane from 'components/kit/KBrowserPane.vue';
 import KPreviewWebPane from 'components/kit/KPreviewWebPane.vue';
@@ -1738,7 +1308,7 @@ import { useOnboarding } from 'stores/onboarding';
 
 // The Агенти screen (design-system section 07): the board of session cards for whatever is
 // in scope — one project, or every project of a workspace — plus the full panel for the
-// selected session and the new-agent launcher. All mutations go through the Pinia store.
+// selected session. A new task opens the task form (stores/task-editor.ts). All mutations go through the Pinia store.
 const store = useOrchestrator();
 const prLoop = usePrLoop();
 const ompCheck = useOmpCheck();
@@ -1803,7 +1373,7 @@ const projects = useProjects();
 // The shared board's task cards. «Нова задача» files one here — a card is the only form of
 // task a teammate can ever see — and «Задачі» lists the ones assigned to me.
 const board = useBoard();
-// The card's assignee is the person filing it, so the launcher needs to know who that is.
+// Who I am: «Задачі» lists the cards assigned to me.
 const auth = useAuth();
 
 const now = useNow();
@@ -2106,40 +1676,6 @@ watch([query, () => store.selectedBucket], () => {
   if (boardEl.value) boardEl.value.scrollTop = 0;
 });
 
-// «Репозиторії» (docs/specs/2026-12-05-multi-repo-tasks.md, decisions 1 and 3): the projects the
-// card in the launcher works in, in the order they were picked. One is an ordinary task; several
-// make one agent work in all of them. Creating: the selected project, or none yet under a
-// workspace scope. Editing a backlog task or spinning one out of a transcript: that card's or
-// session's own repositories — a workspace scope can list a task from a project other than the
-// selection. Set by openLauncher()/openTaskFromText() and the field itself (onLaunchRepos).
-const draftRepos = ref<string[]>([]);
-// The first of them: the project the card's row is filed under. The head tag, the fork-base list
-// and the default model answer about it; nothing in the form calls it the main one.
-const launchProjectId = computed(() => draftRepos.value[0]);
-const draftLinked = computed(() => draftRepos.value.slice(1));
-// The workspace the launcher opened in: whose projects «Репозиторії» offers while none is picked.
-const launchWorkspaceId = ref<string | undefined>(undefined);
-const launchProject = computed(() =>
-  store.projects.find((p) => p.id === launchProjectId.value),
-);
-
-// The single accented context name in the launcher head: the workspace the task lands in.
-// `projectWorkspace` is the orchestrator's downward map (project id → workspace id); the
-// name comes from the cloud workspace list. Falls back to the project name for a local
-// project that has no workspace yet, so the head is never blank.
-const launchScopeName = computed(() => {
-  const id = launchProjectId.value;
-  const wsId = (id ? store.projectWorkspace[id] : undefined) ?? launchWorkspaceId.value;
-  return (wsId ? projects.workspaceById.get(wsId)?.name : undefined) ?? launchProject.value?.name;
-});
-
-// Requirement 3 in the UI: a task can be created, edited and moved without a binding, but
-// nothing that touches the repo may run. A workspace is a place a task can start from too: the
-// launcher's «Репозиторії» picks which of its projects the task works in. `unboundRepo` is the
-// first picked repository this machine has no checkout of — what «Запустити» is refused for,
-// while the card may still be filed (it is a saved plan).
-const unboundRepo = computed(() => draftRepos.value.find((id) => !store.projects.find((p) => p.id === id)?.localRepoPath));
-const isBound = computed(() => draftRepos.value.length > 0 && !unboundRepo.value);
 // «FE · BE» on a card or a session of several repositories; a single one needs no label — its
 // group heading and its branch already say where it is.
 function reposLabel(ids: readonly string[]): string | undefined {
@@ -3377,202 +2913,11 @@ watch(
   { immediate: true },
 );
 
-// ── New-agent launcher ────────────────────────────────────────────────────
-const launcherOpen = ref(false);
-const draftName = ref('');
-const draftTask = ref('');
-// The title and the task text are kept as a draft (lib/drafts.ts): a new card's per project —
-// the same slot the board's «Нова задача» editor uses — and an edited card's per card. Closing
-// the launcher, opening an agent or leaving the screen keeps them; a save drops them.
-const launcherDraft = useDraft({ title: draftName, description: draftTask });
-const draftModel = ref('');
-// Reasoning effort for the launch, the other half of `model`. '' is «за замовчуванням» —
-// the card stores nothing and omp picks. A card being edited keeps its own.
-const draftEffort = ref<ThinkingLevel | ''>('');
-// The prefix picker offers core's vocabulary verbatim — the same constant openLauncher
-// validates a card's free-text launch params against, so a prefix added to core cannot show
-// up as accepted-but-unpickable here. Except `synergy`, which only a Синергія launch takes (docs/specs/2026-11-06-synergy.md, decision 5).
-const draftPrefix = ref<BranchPrefix>('feature');
-const prefixOptions = computed(() =>
-  BRANCH_PREFIXES.filter((p) => p !== 'synergy'),
-);
-const modelPickOptions = computed(() => modelOptions(store.models));
-// The effort ladder narrows to the chosen model's own (empty for a non-reasoning model);
-// «за замовчуванням» or an unknown alias keeps the full ladder. Labels stay ours (lib/effort).
-const effortPickOptions = computed(() => {
-  const allowed = effortOptions(store.models, draftModel.value || undefined);
-  return EFFORT_OPTIONS.filter((o) => allowed.includes(o.value)).map((o) => ({ value: o.value, label: t(o.labelKey) }));
-});
-const draftWorktree = ref(true);
-// Several repositories force the worktree and «Керманич» mode: the session folder is omp's launch.
-const launchWorktree = computed(() => draftWorktree.value || draftLinked.value.length > 0);
-// «Приховати з дошки». Off by default: a card is team work unless its author says
-// otherwise, and a default-hidden launcher would quietly empty the board.
-const draftHidden = ref(false);
-// «Глибокий аналіз»: the card's agent interviews, documents and only then codes. Seeded from
-// the «Нова задача» menu (a new card) or from the card being edited.
-const draftDeep = ref(false);
-// «Маркетолог» (docs/specs/2026-12-02-marketer-agent.md): seeded like «Глибокий аналіз».
-const draftMarketer = ref(false);
-// «Дозволити автовиконання». The three modes exclude each other: checking one clears the others.
-const draftAutoRun = ref(false);
-function onDraftModes(flip: (m: CardModes, on: boolean) => CardModes, on: boolean): void {
-  const next = flip({ deepAnalysis: draftDeep.value, marketer: draftMarketer.value, autoRun: draftAutoRun.value }, on);
-  draftDeep.value = next.deepAnalysis;
-  draftMarketer.value = next.marketer;
-  draftAutoRun.value = next.autoRun;
-}
-const nameEdited = ref(false);
-const draftBaseBranch = ref('');
-// «Режим»: a launch choice, not a card field. Every launcher opens on the provider's default
-// (`defaultLaunchMode`, docs/specs/2026-11-05-remove-managed-claude-code.md decision 4); a pick
-// holds for this launcher only.
-const draftMode = ref<LaunchMode>('managed');
-function pickLaunchMode(mode: LaunchMode): void {
-  const reason = modeBlockReason(mode);
-  if (reason) {
-    explainBlocked(reason);
-    return;
-  }
-  draftMode.value = mode;
-}
-const launchNative = computed(() => draftMode.value !== 'managed');
-// The rows «Репозиторії» offers (lib/task-repos.ts): the projects of the task's workspace. The
-// cloud list is the authority on which projects share one; unread (offline), the local rows and
-// their cached workspace stand in.
-const launchRepoOptions = computed(() =>
-  repoOptions({
-    projects: projects.listRead
-      ? projects.projects
-      : store.projects.map((p) => ({ id: p.id, name: p.name, workspaceId: store.projectWorkspace[p.id] })),
-    picked: draftRepos.value,
-    workspaceId: launchWorkspaceId.value,
-    nameOf: projectName,
-    bound: (id) => !!store.projects.find((p) => p.id === id)?.localRepoPath,
-    t,
-  }),
-);
-const launchReposSummary = computed(() => (draftRepos.value.length ? repoNames(draftRepos.value, projectName) : t('repos.pickOne')));
-function onLaunchRepos(next: string[]): void {
-  // A task works in at least one repository: the last one is not unpicked, it is replaced.
-  if (!next.length) {
-    explainBlocked(t('repos.min'));
-    return;
-  }
-  const first = draftRepos.value[0];
-  draftRepos.value = next;
-  // A native harness cannot take a session folder: several repositories take the launch back to «Керманич».
-  if (next.length > 1 && launchNative.value) draftMode.value = 'managed';
-  // The fork-base picker lists the first repository's branches.
-  if (next[0] !== first) void loadLaunchBranches(undefined);
-}
-// A blocked control's reason, on click — hover and focus show it through v-tip.
-function explainBlocked(reason: string): void {
-  store.notify(reason, 'info');
-}
-const launchBranches = ref<string[]>([]);
-const editingTaskId = ref<string | null>(null);
-// The card `editingTaskId` points at, resolved from the store rather than snapshotted, so a
-// realtime edit to the card being edited is not lost behind the modal.
-const editingTask = computed<Task | undefined>(() =>
-  editingTaskId.value ? board.tasks.find((t) => t.id === editingTaskId.value) : undefined,
-);
-// The repositories of a card that has started are its session's: they change only through
-// «Додати репозиторій» there (decision 8).
-const launchReposLocked = computed(() => (editingTask.value && editingTask.value.status !== 'backlog' ? t('repos.started') : undefined));
-// Why a native «Режим» cannot be picked, or undefined when it can. A card that continues a
-// «Синергія» prototype runs only in «Керманич» (docs/specs/2026-11-09-merge-design-into-synergy.md,
-// decision 5), and so does a multi-repo one (docs/specs/2026-12-05-multi-repo-tasks.md, decision 3).
-function modeBlockReason(mode: LaunchMode): string | undefined {
-  if (mode === 'managed') return undefined;
-  if (editingTask.value?.synergyBranch) return t('agents.native.synergyManagedOnly');
-  if (draftLinked.value.length) return t('repos.managedOnly');
-  return undefined;
-}
-// A colleague's card (one assigned to me from «Задачі») cannot be switched to auto-run by me.
-const draftAutoRunLocked = computed(() => autoRunSwitchLocked(draftAutoRun.value, editingTask.value, auth.user?.id ?? ''));
-// The switch as the launcher opened, so a save sends `autoRun` only when this form changed it.
-let openedAutoRun = false;
-// «Гілка»: the part after the prefix. Blank, a model names it from the task at launch
-// (docs/specs/2026-10-26-branch-name-from-task.md). Typed, the launch slugifies it
-// (docs/specs/2026-11-04-custom-branch-name.md), so the hint names the branch that lands whenever
-// slugify changes what was typed — a ref must not differ from the box without saying so.
-const draftBranchSlug = ref('');
-// «Оцінка, год» as typed; lib/tasks-view turns it into minutes for the card.
-const draftEstimate = ref('');
-const estimateInvalid = computed(() => estimateMinutesFromText(draftEstimate.value) === 'invalid');
-const branchNameHint = computed(() => {
-  const typed = draftBranchSlug.value.trim();
-  if (!typed) return t('agents.launcher.branchNameGenerated');
-  const slug = slugify(typed);
-  return slug === typed ? t('agents.launcher.branchNameOwn') : t('agents.launcher.branchNameSlugged', { branch: branchName(slug, draftPrefix.value) });
-});
-// Right-column summary line under the branch box.
-const branchHint = computed(() => {
-  if (draftLinked.value.length) return t('repos.branchHint');
-  return launchWorktree.value
-    ? t('agents.launcher.branchHintWorktree', { base: draftBaseBranch.value || launchProject.value?.defaultBranch || 'HEAD' })
-    : t('agents.launcher.branchHintInplace');
-});
-const taskInput = ref<HTMLTextAreaElement | null>(null);
-const nameField = ref<HTMLInputElement | null>(null);
-const launcherError = ref<string | null>(null);
-// Busy affordance for the launcher's submit buttons. `api.createSessionFromTask` takes a
-// couple of seconds (git worktree + omp spawn), and «В беклог»/«Зберегти» hit the cloud too;
-// without this the operator presses «Запустити» and sees nothing move. The value names WHICH
-// button is in flight so only that one spins, and it doubles as the re-entrancy guard.
-const launchBusy = ref<'task' | 'launch' | null>(null);
-const {
-  images: launchImages,
-  error: launchError,
-  onPaste: onLaunchPaste,
-  onDrop: onLaunchDrop,
-  remove: removeLaunchImage,
-  clear: clearLaunchImages,
-  addFiles: addLaunchFiles,
-} = useImageAttach();
-const launchFileInput = ref<HTMLInputElement | null>(null);
-
-function onLaunchFilePick(e: Event): void {
-  const input = e.target as HTMLInputElement;
-  if (input.files) void addLaunchFiles(input.files);
-  input.value = '';
-}
-function onLaunchImageBtn(): void {
-  if (launchNative.value) explainBlocked(t('agents.native.managedOnly'));
-  else launchFileInput.value?.click();
-}
-// A native launch sends no images: an image pasted or dropped there is refused with the
-// reason; pasted text goes in as usual, also when the clipboard carries an image beside it.
-function onLaunchPasteEvent(e: ClipboardEvent): void {
-  if (!launchNative.value) {
-    void onLaunchPaste(e);
-    return;
-  }
-  const items = [...(e.clipboardData?.items ?? [])];
-  if (!items.some((it) => it.kind === 'file' && it.type.startsWith('image/'))) return;
-  if (!items.some((it) => it.kind === 'string' && it.type === 'text/plain')) e.preventDefault();
-  explainBlocked(t('agents.native.managedOnly'));
-}
-function onLaunchDropEvent(e: DragEvent): void {
-  if (!launchNative.value) {
-    void onLaunchDrop(e);
-    return;
-  }
-  if ([...(e.dataTransfer?.files ?? [])].some((f) => f.type.startsWith('image/'))) explainBlocked(t('agents.native.managedOnly'));
-}
-
-const canLaunch = computed(
-  () => !!launchProjectId.value && draftName.value.trim() !== '' && draftTask.value.trim() !== '',
-);
-
-// A NEW deep-analysis or marketer card says so in the title too: the checkbox alone is easy to
-// miss in a form the operator opened through a different menu item than they think.
-const launcherTitle = computed(() => {
-  if (editingTaskId.value) return t('agents.launcher.editTitle');
-  if (draftDeep.value) return t('agents.launcher.deepTitle');
-  return draftMarketer.value ? t('agents.launcher.marketerTitle') : t('agents.board.newTask');
-});
+// ── «Нова задача» ─────────────────────────────────────────────────────────
+// The task editor (components/tasks/TaskEditor.vue, docs/specs/2026-12-08-unified-task-form.md) is
+// the app's one task form: this page opens it for a new card, a card of «Задачі» and a transcript
+// selection; the editor files the card and, on «Запустити», starts its agent here.
+const taskEditor = useTaskEditor();
 
 // The «Нова задача» split button's menu: the ways a task can start, each with a caption that
 // says how it differs. Picking «Нова задача» there is the main half's own click.
@@ -3595,382 +2940,44 @@ function onNewTaskMode(mode: NewTaskMode): void {
   openLauncher(undefined, mode);
 }
 
-// Why «Запустити» cannot act on this machine: no repository picked, or one of them not bound here.
-const bindHint = computed(() => {
-  if (!draftRepos.value.length) return t('repos.pickOne');
-  if (!unboundRepo.value) return '';
-  return draftRepos.value.length > 1 ? t('repos.bindOne', { project: projectName(unboundRepo.value) }) : t('agents.hints.bind');
-});
-// Footer status: the binding first (it blocks launching outright), then the form nudge,
-// then silence once launchable.
-const footHint = computed(() => bindHint.value || (canLaunch.value ? '' : t('agents.launcher.footDescribe')));
-
-// The name is derived from the task text until the operator edits it by hand.
-watch(draftTask, (t) => {
-  if (!nameEdited.value) draftName.value = taskNameFromText(t);
-});
-
-// ⌘⏎ / Ctrl+⏎ anywhere in the launcher launches now (never saves to backlog).
-function onLauncherKeydown(e: KeyboardEvent): void {
-  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-    e.preventDefault();
-    if (canLaunch.value && isBound.value) void submitLauncher(false);
-  }
-}
-
-// Хелпери in the task text: `/` on an EMPTY task opens the picker instead of typing the slash,
-// exactly as in KComposer — mid-text a slash is a path. A pick lands at the front of the task
-// (prependHelper says why), where the launch expands it. A native harness gets the task as-is,
-// so there `/` types the slash and states why no picker opens.
-const launchHelperOpen = ref(false);
-// A launcher reopened on a panel left open would hide the task it opens for.
-watch(launcherOpen, (open) => {
-  if (!open) launchHelperOpen.value = false;
-});
-function closeLaunchHelper(): void {
-  launchHelperOpen.value = false;
-  taskInput.value?.focus();
-}
-function onLaunchHelper(name: string): void {
-  draftTask.value = prependHelper(draftTask.value, name);
-}
-function onLaunchHelpersBtn(): void {
-  if (launchNative.value) explainBlocked(t('agents.native.managedOnly'));
-  else launchHelperOpen.value = !launchHelperOpen.value;
-}
-function onTaskKeydown(e: KeyboardEvent): void {
-  launchDictation.onKeydown(e);
-  if (e.defaultPrevented) return;
-  if (e.key === '/' && draftTask.value === '') {
-    if (launchNative.value) {
-      explainBlocked(t('agents.native.managedOnly'));
-    } else {
-      e.preventDefault();
-      launchHelperOpen.value = true;
-      return;
-    }
-  }
-  launchMention.onKeydown(e);
-}
-
-// Диктування: the task is said rather than typed; phrases land at the caret.
-const launchDictation = useDictationField({ el: () => taskInput.value, value: draftTask });
-watch(launcherOpen, (open) => {
-  if (!open) launchDictation.cancel();
-});
-
-// Файли: the launch project's checkout — the tree a worktree is cut from, so a repo-relative
-// path names the same file in the session. An unbound project has no checkout to read here, and
-// a multi-repo session starts in its session folder, where a repo-relative path names nothing.
-const launchFiles = computed(() =>
-  launchProject.value?.localRepoPath && !draftLinked.value.length ? { kind: 'project' as const, id: launchProject.value.id } : null,
-);
-const launchMention = useFileMention({
-  el: () => taskInput.value,
-  value: () => draftTask.value,
-  set: (v) => (draftTask.value = v),
-  enabled: () => !!launchFiles.value,
-});
-watch(launcherOpen, (open) => {
-  if (!open) launchMention.open.value = false;
-});
-
-// Load the project's branches into the fork-base picker. `preferred` is a base already
-// chosen on the task being edited; otherwise it falls back to the project default, then
-// (after the fetch) to the repo's current HEAD, so the picker always shows a sane base.
-// A reopened launcher (another project, another card) starts a newer run; the older reply is
-// dropped so it cannot fill the picker with the wrong repo's branches.
-const launchBranchesLoading = ref(false);
-let launchBranchesRun = 0;
-async function loadLaunchBranches(preferred: string | undefined): Promise<void> {
-  const run = ++launchBranchesRun;
-  const projectId = launchProjectId.value;
-  launchBranches.value = [];
-  draftBaseBranch.value = preferred ?? launchProject.value?.defaultBranch ?? '';
-  launchBranchesLoading.value = false;
-  if (!projectId || !launchProject.value?.localRepoPath) return;
-  launchBranchesLoading.value = true;
-  try {
-    const info = await store.listBranches(projectId);
-    if (run !== launchBranchesRun) return;
-    launchBranches.value = info.branches;
-    if (!draftBaseBranch.value) draftBaseBranch.value = info.default ?? info.current ?? '';
-  } catch {
-    // Non-fatal: the picker degrades to the preferred/default value only.
-  } finally {
-    if (run === launchBranchesRun) launchBranchesLoading.value = false;
-  }
-}
-
-// What the opener of this launcher wants to hear once the popup has written a NEW card
-// (openTaskFromText's `onCreated`); every other opening clears it.
-let onCardCreated: ((card: Task) => void) | undefined;
-
-// `mode` seeds «Глибокий аналіз» or «Маркетолог» for a NEW card; a card being edited keeps its own.
+// A new card starts from the scope: a project preselects its repository, a workspace lets
+// «Репозиторії» pick one or several. `mode` seeds «Глибокий аналіз» or «Маркетолог». A card of
+// «Задачі» opens as itself.
 function openLauncher(card?: Task, mode: NewTaskMode = 'task'): void {
-  // Before loadLaunchBranches(), which reads it. A card being edited keeps its own repositories
-  // (ids the cloud list no longer holds — a deleted project — are dropped once that list is an
-  // answer); a new one starts with the selected project, or with none under a workspace scope.
-  draftRepos.value = card
-    ? taskRepoIds(card).filter((id, i) => i === 0 || !projects.listRead || projects.byId.has(id))
-    : store.selectedProjectId
-      ? [store.selectedProjectId]
-      : [];
-  launchWorkspaceId.value = (launchProjectId.value ? store.projectWorkspace[launchProjectId.value] : undefined) ?? store.selectedWorkspaceId;
-  onCardCreated = undefined;
-  editingTaskId.value = card?.id ?? null;
-  // The title and task text open on the target's draft, or on the card's own (blank for a new
-  // card) when there is none — set through bind(), never assigned first (lib/drafts.ts). A new
-  // card's slot is its project's, or the workspace's while no repository is picked yet.
-  const draftScope = launchProjectId.value ?? launchWorkspaceId.value;
-  launcherDraft.bind(card ? taskDraftKey(card.id) : draftScope ? newTaskDraftKey(draftScope) : null, {
-    title: card?.title ?? '',
-    description: card?.description ?? '',
+  taskEditor.openTaskEditor(
+    card
+      ? { origin: 'agents', card }
+      : {
+          origin: 'agents',
+          seed: { repos: store.selectedProjectId ? [store.selectedProjectId] : [], mode },
+          workspaceId: store.selectedWorkspaceId,
+        },
+  );
+}
+
+// A transcript selection → a new card: the selection is the task, a title from its first line.
+// It belongs to the project the transcript came from, which under a workspace scope is not
+// necessarily the selected one. Not the project's «Нова задача» draft, so it keeps none.
+function openTaskFromText(text: string): void {
+  const from = selectedSession.value?.projectId ?? store.selectedProjectId;
+  taskEditor.openTaskEditor({
+    origin: 'selection',
+    seed: { repos: from ? [from] : [], title: taskNameFromText(text), text },
+    workspaceId: (from ? store.projectWorkspace[from] : undefined) ?? store.selectedWorkspaceId,
+    draftKey: null,
   });
-  // A NEW card inherits the project's «за замовчуванням» model (Запуск задач settings); a card
-  // being EDITED keeps its own. `launchProjectId` is set just above, and the LOCAL row carries
-  // the synced default so this works offline like the rest of the launch path.
-  const launchDefault = card ? undefined : store.projects.find((p) => p.id === launchProjectId.value);
-  draftModel.value = card?.model ?? launchDefault?.defaultModel ?? '';
-  draftEffort.value = card?.effort ?? launchDefault?.defaultEffort ?? '';
-  // The cloud stores launch params as free text; the local vocabularies are the authority,
-  // exactly as createSessionFromTask validates them server-side.
-  draftPrefix.value = (BRANCH_PREFIXES as readonly string[]).includes(card?.prefix ?? '')
-    ? (card!.prefix as BranchPrefix)
-    : 'feature';
-  draftWorktree.value = card?.worktree ?? true;
-  draftBranchSlug.value = card?.branchSlug ?? '';
-  draftEstimate.value = estimateTextFromMinutes(card?.estimateMinutes);
-  draftHidden.value = card?.hidden ?? false;
-  const modes = cardModesFromCard(card, mode);
-  draftDeep.value = modes.deepAnalysis;
-  draftMarketer.value = modes.marketer;
-  draftAutoRun.value = modes.autoRun;
-  openedAutoRun = modes.autoRun;
-  // `tasks.branch` IS the base branch (the board labels it «Базова гілка»).
-  void loadLaunchBranches(card?.branch);
-  // A restored title the operator wrote by hand must not be re-derived from the task text.
-  nameEdited.value = !!card || draftName.value !== taskNameFromText(draftTask.value);
-  launcherError.value = null;
-  clearLaunchImages();
-  draftMode.value = defaultLaunchMode(auth.provider, {
-    synergy: !!card?.synergyBranch || draftLinked.value.length > 0,
-  });
-  launcherOpen.value = true;
-  void nextTick(() => taskInput.value?.focus());
 }
 
-// Turn a transcript text selection into a new backlog task: prefill the launcher
-// with the selection as the task body and a name suggested from its first line,
-// defaulting to "save to backlog" so a finding is parked rather than run now. A schedule slip's
-// «Створити задачу» comes here too (store.requestNewTask), with its own project, a title taken
-// from the answer rather than its header, and a hook for the card it writes.
-function openTaskFromText(
-  text: string,
-  projectId?: string,
-  title = taskNameFromText(text),
-  onCreated?: (card: Task) => void,
-): void {
-  // The finding belongs to the project the transcript came from, which under a workspace
-  // scope is not necessarily the selected one.
-  const from = projectId ?? selectedSession.value?.projectId ?? store.selectedProjectId;
-  draftRepos.value = from ? [from] : [];
-  launchWorkspaceId.value = (from ? store.projectWorkspace[from] : undefined) ?? store.selectedWorkspaceId;
-  onCardCreated = onCreated;
-  editingTaskId.value = null;
-  // A selection prefills the form: it is not the project's «Нова задача» draft and must not
-  // overwrite one, so this form keeps no draft.
-  launcherDraft.bind(null, { title, description: text });
-  // New task from a selection: same project default model as openLauncher's new-task branch.
-  const textDefault = store.projects.find((p) => p.id === launchProjectId.value);
-  draftModel.value = textDefault?.defaultModel ?? '';
-  draftEffort.value = textDefault?.defaultEffort ?? '';
-  draftPrefix.value = 'feature';
-  draftWorktree.value = true;
-  draftHidden.value = false;
-  draftBranchSlug.value = '';
-  draftEstimate.value = '';
-  draftDeep.value = false;
-  draftAutoRun.value = false;
-  void loadLaunchBranches(undefined);
-  nameEdited.value = true;
-  launcherError.value = null;
-  clearLaunchImages();
-  draftMode.value = defaultLaunchMode(auth.provider);
-  launcherOpen.value = true;
-  void nextTick(() => nameField.value?.focus());
-}
-
-// «Створити задачу» in a schedule slip, from ЦТ: the request may be waiting when this page mounts.
-watch(
-  () => store.newTaskRequest,
-  (req) => {
-    if (!req) return;
-    store.newTaskRequest = undefined;
-    openTaskFromText(req.text, req.projectId, req.title, req.onCreated);
-  },
-  { immediate: true },
-);
-
-// Both buttons write a CLOUD card; «Запустити» then launches it on this machine. Creating
-// the card FIRST is what makes the task visible to the team with an assignee, and it also
-// means a failed launch loses nothing: the card is saved, assigned to me, and can be retried
-// from here or from the board. (It also means from-task's claim rollback never fires on this
-// path — the card is already mine, so `claimed` stays false there.)
-async function submitLauncher(asTask: boolean): Promise<void> {
-  if (launchBusy.value) return;
-  // The phrase being spoken belongs to the task: it lands before the draft is read, under the
-  // button's spinner.
-  if (launchDictation.state.value !== 'idle') {
-    launchBusy.value = asTask ? 'task' : 'launch';
-    try {
-      await launchDictation.beforeSubmit();
-    } finally {
-      launchBusy.value = null;
-    }
-  }
-  const projectId = launchProjectId.value;
-  const userId = auth.user?.id;
-  if (!projectId || !canLaunch.value) return;
-  if (!userId) {
-    launcherError.value = t('agents.launcher.loginFirst');
-    return;
-  }
-  // A card may be filed for an unbound project — it is a saved plan. Launching may not, and
-  // the api would refuse it with `project not bound` anyway.
-  if (!asTask && !isBound.value) {
-    launcherError.value = bindHint.value;
-    return;
-  }
-  // A card needs a project the cloud can check membership against; the publish hatch below
-  // is the way out of a local-only project.
-  if (projects.listRead && !projects.byId.has(projectId)) {
-    launcherError.value = t('agents.hints.publishFirst');
-    return;
-  }
-  if (estimateInvalid.value) {
-    launcherError.value = t('agents.launcher.estimateInvalid');
-    return;
-  }
-  const draft = {
-    name: draftName.value.trim(),
-    task: draftTask.value.trim(),
-    model: draftModel.value.trim() || undefined,
-    effort: draftEffort.value || undefined,
-    prefix: draftPrefix.value,
-    worktree: draftWorktree.value,
-    hidden: draftHidden.value,
-    deepAnalysis: draftDeep.value,
-    marketer: draftMarketer.value,
-    autoRun: draftAutoRun.value,
-    baseBranch: draftBaseBranch.value || undefined,
-    branchSlug: draftBranchSlug.value,
-    estimate: draftEstimate.value,
-    linked: draftLinked.value,
-  };
-  const images = launchImages.value.map((i) => ({ data: i.data, mimeType: i.mimeType }));
-  launcherError.value = null;
-  launchBusy.value = asTask ? 'task' : 'launch';
-  try {
-    let cardId: string;
-    if (editingTaskId.value) {
-      // A card whose first repository was replaced moves with it (decision 1).
-      const moved = editingTask.value && editingTask.value.projectId !== projectId ? projectId : undefined;
-      if (!(await board.updateTaskFields(editingTaskId.value, taskPatchFromDraft(draft, openedAutoRun, moved)))) return;
-      cardId = editingTaskId.value;
-    } else {
-      const created = await board.createTask(taskInsertFromDraft(draft, projectId, userId));
-      if (!created) return; // the store has already said why
-      cardId = created.id;
-      // The card exists now, so a retry after a failed launch must PATCH it, not mint a
-      // second one: the modal stays open on that path by design (see below). From here the
-      // launcher is in edit mode for this card — its footer offers «Видалити», which is
-      // honest, and a retry carries any edit made in between into the same card.
-      editingTaskId.value = created.id;
-      // Once per card: a retried launch edits this card and is no new one.
-      const hook = onCardCreated;
-      onCardCreated = undefined;
-      hook?.(created);
-    }
-    // The card holds the text now. A retry after a failed launch edits that card, so further
-    // edits are its draft.
-    launcherDraft.discard();
-    launcherDraft.bind(taskDraftKey(cardId));
-    if (asTask) {
-      launcherOpen.value = false;
-      clearLaunchImages();
-      store.setBucket('tasks');
-      return;
-    }
-    // The launch can still fail (omp down, project unbound, network), and its error belongs
-    // in the launcher the operator is looking at — so the modal closes only after from-task
-    // resolves. The card is already saved either way.
-    const native = nativeRuntimeFor(draftMode.value);
-    // Rebuilt before the await and before clearLaunchImages(): these are exactly the images the
-    // agent receives (`images` above), and the strip is emptied below.
-    const cardFiles = native ? [] : launchImages.value.map(imageToFile);
-    const session = await api.createSessionFromTask(cardId, native ? undefined : images, native);
-    // The same images go on the card too, so «Сесія» still shows them once the log is only the
-    // dormant notice, and teammates can see them. Only after the session exists — uploading
-    // earlier would put a retry of a failed launch through a second upload — and best-effort:
-    // the agent already has them, so a storage failure is the store's toast, never a failed
-    // launch. A native launch sends none, so it uploads none.
-    if (cardFiles.length) void board.addTaskImages(cardId, cardFiles);
-    launcherOpen.value = false;
-    clearLaunchImages();
-    // A multi-repo session is listed under its workspace only: revealSession moves the scope there.
-    store.revealSession(session);
-  } catch (e) {
-    // Keep the launcher open so the name and body are not lost. The card, if it was created,
-    // is already safe on the board.
-    launcherError.value = e instanceof Error ? e.message : String(e);
-  } finally {
-    launchBusy.value = null;
-  }
-}
-
-// ── Publish-and-file: the way out of a local-only project ─────────────────
-// `listRead` guards the same false positive BoardPage's `unpublished` guards: until the cloud
-// project list is an ANSWER, every project looks local-only.
-const needsPublish = computed(
-  () => !!launchProjectId.value && projects.listRead && !projects.byId.has(launchProjectId.value),
-);
-const publishInto = ref('');
-const publishing = ref(false);
-// The launcher is locked (persistent, fields inert, every footer button down) while a submit
-// or a publish is writing the card.
-const launcherLocked = computed(() => launchBusy.value !== null || publishing.value);
-const workspaceOptions = computed(() =>
-  projects.workspaces.map((w) => ({ value: w.id, label: w.name })),
-);
-
-// A publish is permanent, so it is asked for explicitly rather than guessed from the
-// current scope. It reuses the LOCAL project id, so bindings, sessions and worktrees
-// survive (stores/projects.ts publish()).
-async function publishAndFile(): Promise<void> {
-  const row = store.projects.find((p) => p.id === launchProjectId.value);
-  if (!row || !publishInto.value || publishing.value) return;
-  publishing.value = true;
-  launcherError.value = null;
-  try {
-    await projects.publish(row, publishInto.value);
-    await submitLauncher(true);
-  } catch (e) {
-    launcherError.value = e instanceof Error ? e.message : String(e);
-  } finally {
-    publishing.value = false;
-  }
+// A blocked control's reason, on click — hover and focus show it through v-tip.
+function explainBlocked(reason: string): void {
+  store.notify(reason, 'info');
 }
 
 // Deleting a card is a cloud row and nothing else — it owns no branch, no worktree and no
 // omp child — so one confirm is the whole guard; tasks_guard refuses an active card anyway.
 // Keyed per card: the pressed card spins, the others stay usable. `board.deleteTask` reports
 // its own failure (toast) and answers false.
-const cardDelete = useKeyedAction(async (id: string) => {
-  if (!(await board.deleteTask(id))) return;
-  // The editor is this card's only detail view; it must not outlive the row it edits.
-  if (editingTaskId.value === id) launcherOpen.value = false;
-});
+const cardDelete = useKeyedAction((id: string) => board.deleteTask(id));
 async function onDeleteCard(card: Task): Promise<void> {
   if (cardDelete.busyFor(card.id)) return;
   const ok = await confirmAction({
@@ -4622,20 +3629,15 @@ async function writeDoc(kind: DocsWriteKind): Promise<void> {
   }
 }
 
-// «Задача з документа» (components/docs/DocTaskDialog.vue): the dialog reads the document from
-// the session it is opened on, which stays fixed while the operator switches agents behind it.
-// `docTaskRepo`: the repository of a multi-repo session the document is in — its folder, and its
-// project while the worktrees stand (a finished session's card lists documents by folder only).
-const docTaskOpen = ref(false);
-const docTaskSession = ref<Session | null>(null);
-const docTaskPath = ref('');
-const docTaskRepo = ref<{ id?: string | undefined; folder: string } | undefined>(undefined);
-
+// «Задача з документа»: the task editor reads the document from the session it is opened on,
+// which stays fixed while the operator switches agents behind it (composables/useDocTaskRequest.ts).
+// A multi-repo session's document names its repository — its folder, and its project while the
+// worktrees stand (a finished session's card lists documents by folder only).
+const docTaskRequest = useDocTaskRequest();
 function openDocTask(d: DocRow): void {
-  docTaskSession.value = selectedSession.value ?? null;
-  docTaskPath.value = docFile(d);
-  docTaskRepo.value = ownRepo.value ? { id: d.repo, folder: d.path.slice(0, d.path.indexOf('/')) } : undefined;
-  docTaskOpen.value = true;
+  const s = selectedSession.value;
+  if (!s) return;
+  taskEditor.openTaskEditor(docTaskRequest(s, docFile(d), ownRepo.value ? { id: d.repo, folder: d.path.slice(0, d.path.indexOf('/')) } : undefined));
 }
 </script>
 
@@ -5700,364 +4702,5 @@ function openDocTask(d: DocRow): void {
   font-size: 12.5px;
   line-height: 1.5;
   color: var(--k-accent);
-}
-
-.agents__file {
-  display: none;
-}
-
-// ── New-task launcher (two-column) ────────────────────────────────────────
-.agents-launcher__headmeta {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-.agents-launcher__spacer {
-  flex: 1;
-}
-// The workspace name — the single context label in this head, centred by the two flex
-// spacers between the «Нова задача» title and «Esc — закрити». Accented and heavy so the
-// shared board a task lands on is the line the eye catches.
-.agents-launcher__ws {
-  font-family: var(--k-font-ui);
-  font-size: 13.5px;
-  font-weight: 800;
-  letter-spacing: -0.01em;
-  color: var(--k-accent);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.agents-launcher__esc {
-  font-size: 11.5px;
-  color: var(--k-muted);
-}
-
-.agents-launcher {
-  display: grid;
-  grid-template-columns: 1fr 320px;
-}
-// Tight gutters: both columns stack a growing set of blocks, and every pixel here decides
-// whether the form fits a laptop window without scrolling its body.
-.agents-launcher__main {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  padding: 18px 24px;
-  border-right: 1px solid var(--k-line);
-}
-.agents-launcher__side {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  gap: 16px;
-  padding: 18px 24px;
-  background: var(--k-surface);
-}
-
-// The flush body supplies no padding of its own, so this strip carries the launcher's own
-// gutter and a rule that separates it from the two columns above.
-.agents-launcher__publish {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: var(--k-sp-3);
-  padding: 16px 24px;
-  border-top: 1px solid var(--k-line);
-  background: var(--k-surface);
-}
-// The prose states the situation and the controls answer it, so each explanation takes a
-// row of its own instead of squeezing the select and the button off the end.
-.agents-launcher__publish > p {
-  flex: 1 0 100%;
-}
-
-.agents-launcher__label {
-  font-family: var(--k-font-ui);
-  font-size: 11px;
-  font-weight: 800;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--k-muted);
-  margin-bottom: 8px;
-}
-.agents-launcher__label--strong {
-  color: var(--k-text);
-}
-.agents-launcher__label-row {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  margin-bottom: 8px;
-}
-.agents-launcher__label-row .agents-launcher__label {
-  margin-bottom: 0;
-}
-.agents-launcher__hint-inline {
-  font-size: 11px;
-  color: var(--k-muted);
-}
-
-.agents-launcher__task {
-  width: 100%;
-  background: var(--k-surface);
-  border: none;
-  border-left: 2px solid var(--k-accent);
-  border-radius: var(--k-r);
-  color: var(--k-text);
-  font-family: var(--k-font-mono);
-  font-size: 13.5px;
-  line-height: 1.7;
-  padding: 12px 13px;
-  resize: vertical;
-  outline: none;
-}
-.agents-launcher__task::placeholder {
-  color: var(--k-muted);
-}
-// The anchor the Хелпери panel hangs from.
-.agents-launcher__task-wrap {
-  position: relative;
-}
-.agents-launcher__dictate {
-  margin-top: 6px;
-}
-
-.agents-launcher__attach {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-.agents-launcher__attach-btn {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  padding: 6px 10px;
-  background: transparent;
-  border: 1px solid var(--k-line);
-  border-radius: var(--k-r);
-  color: var(--k-muted);
-  font-size: 12px;
-  cursor: pointer;
-}
-.agents-launcher__attach-btn:hover:not(:disabled):not(.agents-launcher__attach-btn--blocked) {
-  border-color: var(--k-accent);
-  color: var(--k-text);
-}
-// «@ Файл» without a local checkout to read: shown, so the feature is findable, but inert.
-// `--blocked`: a «Керманич»-only control in a native «Режим» — the same look, but focusable
-// (aria-disabled), so its tooltip still shows.
-.agents-launcher__attach-btn:disabled,
-.agents-launcher__attach-btn--blocked {
-  opacity: 0.5;
-  cursor: default;
-}
-.agents-launcher__attach-note {
-  font-size: 11.5px;
-  color: var(--k-muted);
-}
-
-.agents-launcher__name {
-  border-top: 1px solid var(--k-line);
-  padding-top: 16px;
-}
-// The launch pair («Модель» / «Рівень роздумів»). A rule off the name field above, then two
-// selects side by side: the growing option set stays one row tall instead of two stacked
-// blocks that pushed the modal past the viewport.
-.agents-launcher__run {
-  border-top: 1px solid var(--k-line);
-  padding-top: 16px;
-}
-// Native «Режим»: the selects are disabled and take no pointer events, so hover and click land
-// on the block, which carries the reason.
-.agents-launcher__run--blocked .k-select {
-  pointer-events: none;
-}
-.agents-launcher__run--blocked:focus-visible {
-  outline: 1px solid var(--k-accent);
-  outline-offset: 2px;
-}
-.agents-launcher__duo {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 14px;
-}
-.agents-launcher__name-input {
-  width: 100%;
-  background: var(--k-bg);
-  border: 1px solid var(--k-line);
-  border-radius: var(--k-r);
-  color: var(--k-text);
-  font-family: var(--k-font-mono);
-  font-size: 13px;
-  padding: 9px 11px;
-  outline: none;
-}
-.agents-launcher__name-input::placeholder {
-  color: var(--k-muted);
-}
-.agents-launcher__name-input:focus {
-  border-color: var(--k-accent);
-}
-.agents-launcher__hint {
-  margin-top: 7px;
-  font-family: var(--k-font-mono);
-  font-size: 11.5px;
-  line-height: 1.6;
-  color: var(--k-muted);
-}
-.agents-launcher__hint--error {
-  color: var(--k-danger);
-}
-
-.agents-launcher__branch {
-  background: var(--k-bg);
-  border: 1px solid var(--k-line-strong);
-  border-radius: var(--k-r);
-  padding: 10px 12px;
-  font-family: var(--k-font-mono);
-  font-weight: 500;
-  font-size: 13px;
-  color: var(--k-text);
-  word-break: break-all;
-}
-// The editable box: a text input with the box's frame and focus ring.
-.agents-launcher__branch--edit {
-  display: flex;
-  align-items: baseline;
-  cursor: text;
-  word-break: normal;
-}
-.agents-launcher__branch--edit:focus-within {
-  border-color: var(--k-accent);
-}
-// «Гілка»: the prefix chip (KSelect `inline`), a slash, then the slug input — the branch name
-// in the order it lands. The chip is taller than a line of text, so the box trades vertical
-// padding for it and stays the height of «Оцінка, год» below; the chip sits close to the left
-// edge, an inset token rather than a second column.
-.agents-launcher__branch--prefixed {
-  align-items: center;
-  padding: 8px 12px 8px 8px;
-}
-.agents-launcher__branch-slash {
-  flex: none;
-  padding: 0 5px 0 6px;
-  color: var(--k-muted);
-}
-.agents-launcher__branch-input {
-  flex: 1;
-  min-width: 0;
-  background: transparent;
-  border: 0;
-  padding: 0;
-  outline: none;
-  color: inherit;
-  font: inherit;
-}
-.agents-launcher__branch-input::placeholder {
-  color: var(--k-muted);
-  font-weight: 400;
-}
-
-.agents-launcher__seg {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px;
-  background: var(--k-line-strong);
-  border: 1px solid var(--k-line-strong);
-  border-radius: var(--k-r);
-  overflow: hidden;
-}
-/* Labels of uneven length (`Керманич` beside `omp`): each button starts at its own width, so
-   the long one is not cut to a quarter of the row, and a row that runs out of room wraps
-   rather than truncating a label. */
-.agents-launcher__seg--fit .agents-launcher__seg-btn {
-  flex: 1 0 auto;
-}
-.agents-launcher__seg-btn {
-  flex: 1;
-  min-width: 0;
-  padding: 7px 8px;
-  background: var(--k-bg);
-  border: 0;
-  color: var(--k-muted);
-  font-family: var(--k-font-mono);
-  font-weight: 500;
-  font-size: 12px;
-  text-align: center;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  cursor: pointer;
-}
-.agents-launcher__seg-btn:hover:not(.agents-launcher__seg-btn--blocked) {
-  color: var(--k-text);
-}
-// A native mode for a design card: shown with its reason (aria-disabled), not pickable.
-.agents-launcher__seg-btn--blocked {
-  opacity: 0.5;
-  cursor: default;
-}
-.agents-launcher__seg-btn--active {
-  background: var(--k-accent);
-  color: var(--k-on-accent);
-}
-
-.agents-launcher__block {
-  border-top: 1px solid var(--k-line);
-  padding-top: 16px;
-}
-.agents-launcher__block--stack {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-.agents-launcher__check-desc {
-  margin: 3px 0 0;
-  padding-left: 24px;
-  font-family: var(--k-font-ui);
-  font-size: 11.5px;
-  line-height: 1.55;
-  color: var(--k-muted);
-}
-.agents-launcher__from {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-.agents-launcher__from-label {
-  flex: 0 0 auto;
-  font-size: 11.5px;
-  color: var(--k-muted);
-}
-.agents-launcher__from :deep(.k-select) {
-  flex: 1;
-  min-width: 0;
-}
-.agents-launcher__from :deep(.k-select__input) {
-  background: var(--k-bg);
-  font-size: 12.5px;
-  padding: 8px 10px;
-  width: 100%;
-  min-width: 0;
-}
-
-.agents-launcher__foot {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-.agents-launcher__foot-hint {
-  font-size: var(--k-fs-xs);
-  color: var(--k-muted);
-}
-// Spacing only. The chip's size and colour are KKbd's business — this row used to set an
-// 11px font-size and `opacity: .7` on top of each other, and the two reductions compounded
-// into a shortcut nobody could read on the accent fill.
-.agents-launcher__kbd {
-  margin-left: var(--k-sp-2);
 }
 </style>

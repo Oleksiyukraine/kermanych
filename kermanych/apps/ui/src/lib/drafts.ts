@@ -77,8 +77,8 @@ export function sessionDraftKey(sessionId: string): string {
 }
 
 /**
- * The draft key of a new card in a project — shared by the board's editor and the launcher. The
- * launcher opened under a workspace scope, with no repository picked yet, keys it by the workspace.
+ * The draft key of a new card in a project — the task form's, whether it opened from «Агенти» or
+ * «Дошка». A form opened under a workspace scope, with no repository picked yet, keys it by the workspace.
  */
 export function newTaskDraftKey(projectId: string): string {
   return `task-new:${projectId}`;

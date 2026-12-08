@@ -37,12 +37,12 @@ afterEach(() => {
   document.body.innerHTML = '';
 });
 
-function control(rect: { left: number; top: number; width: number; height: number }): HTMLElement {
+function control(rect: { left: number; top: number; width: number; height: number }, modifiers: Record<string, boolean> = {}): HTMLElement {
   const el = document.createElement('span');
   el.getBoundingClientRect = () => new DOMRect(rect.left, rect.top, rect.width, rect.height);
   document.body.appendChild(el);
   const directive = tip as ObjectDirective<HTMLElement, string | undefined>;
-  directive.mounted!(el, { value: 'MegaSuperModel · 1.2M ток · $3.40', modifiers: {} } as DirectiveBinding<string>, null!, null);
+  directive.mounted!(el, { value: 'MegaSuperModel · 1.2M ток · $3.40', modifiers } as DirectiveBinding<string>, null!, null);
   return el;
 }
 
@@ -80,5 +80,23 @@ describe('v-tip around the session browser view', () => {
     expect(b.width).toBe(NATURAL_W);
     expect(b.left).toBe(8);
     expect(b.top).toBe(324);
+  });
+});
+
+// KInfoTip's whole job is to show its text: the click that asks for it must not take it away,
+// while an action control's click still drops a bubble that its action may have made stale.
+describe('v-tip on a click', () => {
+  const shown = (): boolean => !!document.querySelector('.k-tip')?.classList.contains('k-tip--on');
+
+  it('keeps the bubble of a .sticky control and hides an ordinary one', () => {
+    const info = control({ left: 160, top: 300, width: 16, height: 16 }, { sticky: true });
+    info.dispatchEvent(new FocusEvent('focusin'));
+    info.dispatchEvent(new MouseEvent('click'));
+    expect(shown()).toBe(true);
+
+    const action = control({ left: 200, top: 300, width: 16, height: 16 });
+    action.dispatchEvent(new FocusEvent('focusin'));
+    action.dispatchEvent(new MouseEvent('click'));
+    expect(shown()).toBe(false);
   });
 });

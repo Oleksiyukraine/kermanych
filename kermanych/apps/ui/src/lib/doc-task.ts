@@ -1,8 +1,8 @@
 import { DESIGN_SCREENS_DIR, designDirOf, designReadmePath, docsLayoutKind, type Platform } from '@kermanych/core';
 
-// «Задача з документа» (components/docs/DocTaskDialog.vue): a document of a running session
+// «Задача з документа» (composables/useDocTaskRequest.ts): a document of a running session
 // becomes a card. The rules that decide WHICH documents, WHERE the card goes and WHAT it carries
-// live here, so the «Документація» tab, the Дизайн page and the dialog agree on them.
+// live here, so the «Документація» tab, the Дизайн page and the task form agree on them.
 
 // A design folder's own README — the one document a design session is judged by — and not
 // another Markdown file the folder happens to hold.
@@ -77,7 +77,7 @@ export function docTaskScreensDir(path: string): string | undefined {
 }
 
 // «Джерело» of a card filed from a document (docs/specs/2026-12-05-multi-repo-tasks.md, decision
-// 14), as «Сесія» and the card editor show it: the project, the session's branch, the document
+// 14), as «Сесія» and the task form show it: the project, the session's branch, the document
 // and the commit it was at.
 export function taskSourceLabel(
   source: { projectId: string; branch: string; doc: string; sha?: string | undefined },

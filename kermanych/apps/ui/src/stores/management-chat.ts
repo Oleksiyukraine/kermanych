@@ -61,6 +61,7 @@ import { locale } from '../lib/locale';
 import { api } from '../lib/api';
 import { StreamedAnswer, type AssistantStep, type AssistantTurnEntry } from '../lib/streamed-answer';
 import { handleOf } from '../lib/members';
+import { quickTaskInsert } from '../lib/task-editor';
 import {
   capacityDigest,
   capacityReport,
@@ -556,14 +557,22 @@ export const useManagementChat = defineStore('management-chat', () => {
     }
     // `createTask` reports its own failures through a toast and answers `undefined`; it never
     // throws. The transcript still has to say the ticket did not land, because the operator
-    // asked for it here.
-    const created = await board.createTask({
-      projectId: project.id,
-      title: action.ticket.title,
-      description: renderTicketDescription(action.ticket),
-      ...(assignee ? { assigneeId: assignee } : {}),
-      ...(action.prefix ? { prefix: action.prefix } : {}),
-    });
+    // asked for it here. The card starts as the board's «Нова задача» would (lib/task-editor.ts):
+    // the project's model and effort, nobody's unless the manager named someone.
+    const created = await board.createTask(
+      quickTaskInsert(
+        'board',
+        {
+          repos: [project.id],
+          title: action.ticket.title,
+          text: renderTicketDescription(action.ticket),
+          ...(action.prefix ? { prefix: action.prefix } : {}),
+          ...(assignee ? { assigneeId: assignee } : {}),
+        },
+        store.projects.find((p) => p.id === project.id) ?? project,
+        auth.user?.id ?? '',
+      ),
+    );
     if (!created) {
       result(workspaceId, 'error', globalTr.t('management.chat.ticketCreateFailed', { title: action.ticket.title }));
       return;

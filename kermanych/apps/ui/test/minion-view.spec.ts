@@ -17,7 +17,6 @@ import {
   sessionNotNeeded,
   sessionNotNeededReason,
 } from '../src/lib/minion';
-import { findingTaskInsert } from '../src/lib/findings';
 
 // «Посіпака» as the UI words it (docs/specs/2026-10-23-minion-auto-run.md, decision 12). The
 // translator resolves against the real catalogue, so a code without a message shows up here as
@@ -172,24 +171,5 @@ describe('minionStripText', () => {
   it('leaves out a project this machine cannot name, never its raw id', () => {
     expect(minionProjectNames(state({ projects: ['p-be', 'p-gone'] }), nameOf)).toEqual(['BE']);
     expect(minionStripText(t, state({ projects: ['p-gone'] }), nameOf)).toBe('Посіпака · працює 1 з 1 · у черзі 3');
-  });
-});
-
-describe('findingTaskInsert', () => {
-  const dest = { id: 'p1', defaultModel: 'opus-5' };
-
-  it('always records the finding’s kind, and the switch as the operator left it', () => {
-    expect(findingTaskInsert({ kind: 'security' }, dest, { title: ' Leak ', description: 'd', assigneeId: '', autoRun: false })).toEqual({
-      projectId: 'p1',
-      title: 'Leak',
-      description: 'd',
-      prefix: 'fix',
-      worktree: true,
-      model: 'opus-5',
-      autoRun: false,
-      findingKind: 'security',
-    });
-    const allowed = findingTaskInsert({ kind: 'docs' }, { id: 'p1' }, { title: 'T', description: '', assigneeId: 'u1', autoRun: true });
-    expect(allowed).toMatchObject({ prefix: 'feature', assigneeId: 'u1', autoRun: true, findingKind: 'docs' });
   });
 });
