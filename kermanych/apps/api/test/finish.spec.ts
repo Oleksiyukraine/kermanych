@@ -123,6 +123,47 @@ test("deletes the session's device clone through the preview, with no preview ru
   expect(worktreeAtRemove).toBe(true);
 });
 
+// Removing a tree with its dependencies takes long, and the row says `merged` only once it is
+// gone. A wake or a message in that window used to start a fresh child in the tree being deleted,
+// and the wake's settle put the row back on `in_review` with no worktree — a session «Завершити»
+// could no longer finish. While finishing, both are refused.
+test("refuses a wake or a message while the session is being finished", async () => {
+  const { id, wtDir } = await seed(() => {});
+  reg.updateSession(id, { status: "in_review" });
+  const inWindow: Promise<string>[] = [];
+  const preview = {
+    changes$: new Subject(),
+    retire: vi.fn(async () => {
+      const calls: Promise<unknown>[] = [withPreview.resume(id), withPreview.sendMessage(id, "ще одне", "prompt")];
+      inWindow.push(...calls.map((p) => p.then(() => "ran", (e: Error) => e.message)));
+    }),
+  };
+  const withPreview = new SupervisorService(reg, wt, offlineAuth(), stubSkills(), undefined as unknown as ModelsService, undefined, undefined, undefined, undefined, undefined, undefined, undefined, preview as unknown as PreviewService);
+  await withPreview.finishSession(id);
+  const results = await Promise.all(inWindow);
+  expect(results).toHaveLength(2);
+  for (const r of results) expect(r).toMatch(/being finished/);
+  const s = reg.listSessions().find((x) => x.id === id)!;
+  expect(s.status).toBe("merged");
+  expect(s.worktreePath).toBe("");
+  expect(existsSync(wtDir)).toBe(false);
+});
+
+// A row an earlier build left stranded that way finishes: nothing to commit or remove, the rest
+// of the retirement runs. A second finish is refused, the row is history.
+test("finishes a worktree session whose tree is already gone", async () => {
+  const g = reg.upsertProject({ id: "p1", name: "g", localRepoPath: repo });
+  git(repo, "branch", "kermanych/s1");
+  const s = reg.createSession({ projectId: g.id, name: "task one", task: "t", worktreePath: "", branch: "kermanych/s1" });
+  reg.updateSession(s.id, { status: "in_review" });
+
+  await expect(sup.finishSession(s.id)).resolves.toEqual({ finished: true, branch: "kermanych/s1" });
+  const row = reg.listSessions().find((x) => x.id === s.id)!;
+  expect(row.status).toBe("merged");
+  expect(git(repo, "branch", "--list", "kermanych/s1").trim()).not.toBe("");
+  await expect(sup.finishSession(s.id)).rejects.toThrow(/already finished/);
+});
+
 test("auto-commits uncommitted worktree work onto the branch before retiring it", async () => {
   const { id } = await seed((d) => {
     writeFileSync(join(d, "dirty.txt"), "uncommitted\n"); // never committed

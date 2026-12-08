@@ -2370,7 +2370,11 @@ developer's machine. The direction is always task → session.
    board's «На ревʼю» column — settled, but waiting on a human reviewer rather than
    closed. «Завершити» itself is the other exit: it retires the session — commits loose work,
    stops the agent, removes the worktree — and lands on `merged`; nothing is merged into the
-   base branch, the branch stays for its PR. The moment a session lands on `merged` — from
+   base branch, the branch stays for its PR. While it retires, the session takes no message and
+   no wake (the API answers `session is being finished`), so nothing restarts the agent in the
+   worktree being deleted. A session whose worktree is gone but which never reached `merged`
+   still finishes: the sheet says so, and «Завершити» only stops the agent and settles the row.
+   The moment a session lands on `merged` — from
    «Завершити» here, a merged discussion or review, or a finish in another window — its chat
    pane closes if it was open; an already finished session opened later from «Завершені»
    stays open. Once a session's branch has an open PR, that fact is

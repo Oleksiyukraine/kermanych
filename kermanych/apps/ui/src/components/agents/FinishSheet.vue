@@ -23,6 +23,7 @@
             </span>
           </template>
         </template>
+        <code v-else-if="treeGone" class="finish__branch-name mono">{{ session?.branch }}</code>
         <KSkeleton v-else-if="infoPhase === 'skeleton'" variant="lines" :rows="2" />
       </section>
 
@@ -41,6 +42,10 @@
           <KBtn :loading="resolveAction.busy.value" @click="run(resolveAction)">{{ t('agents.finish.resolveAuto') }}</KBtn>
         </div>
       </section>
+
+      <!-- The tree is already gone (a retirement a wake once raced): nothing to commit, check or
+           test, so «Завершити» only stops the agent and settles the row. -->
+      <p v-else-if="treeGone" class="finish__warn">{{ t('agents.finish.treeGone') }}</p>
 
       <template v-else>
         <template v-for="r in repos" :key="r.key">
@@ -108,7 +113,7 @@
       <KBtn
         variant="primary"
         :loading="finishAction.busy.value"
-        :disabled="prAction.busy.value || docsAction.busy.value || !!conflicts.length || !info || !!docsFailures.length"
+        :disabled="prAction.busy.value || docsAction.busy.value || !!conflicts.length || (!info && !treeGone) || !!docsFailures.length"
         @click="run(finishAction)"
       >{{ t('agents.finish.action') }}</KBtn>
     </template>
@@ -145,8 +150,11 @@ const store = useOrchestrator();
 
 const info = ref<Awaited<ReturnType<typeof store.finishInfo>> | null>(null);
 const error = ref<string | null>(null);
+// A worktree session whose tree is gone but which is not finished: there is no branch state to
+// read (finishInfo refuses it), and «Завершити» only stops the agent and settles the row.
+const treeGone = computed(() => props.session?.worktree === true && !props.session.worktreePath && props.session.status !== 'merged');
 // The branch summary is a skeleton until finishInfo answers; a failed read shows its error instead.
-const infoPhase = useLoadPhase(() => props.modelValue && !info.value && !error.value);
+const infoPhase = useLoadPhase(() => props.modelValue && !info.value && !error.value && !treeGone.value);
 
 const DOCS_FAILURE_KEYS: Record<DocsGateFailure, string> = {
   'task-spec': 'agents.finish.docsFailure.taskSpec',
@@ -208,6 +216,7 @@ watch(
     if (!id) return;
     info.value = null;
     error.value = null;
+    if (treeGone.value) return;
     try {
       const res = await store.finishInfo(id);
       if (props.session?.id === id) info.value = res;
