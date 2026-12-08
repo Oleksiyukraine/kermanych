@@ -9,7 +9,7 @@
   modes), `2026-10-23-minion-auto-run.md` (auto-run, the author rule), `2026-11-09-merge-design-into-synergy.md`
   (Синергія «Задача →»), `2026-10-13-agent-findings.md`, `2026-12-08-findings-inbox.md` and
   `2026-12-02-testing-scenarios.md` (filing to the board, Jira or Plane).
-- **Status:** decisions settled with the operator (deep analysis), implementation waits for approval.
+- **Status:** decisions settled with the operator (deep analysis); implemented.
 
 ## Goal
 
@@ -98,9 +98,12 @@ interview delegated to the implementation; they are written here so the review c
    says why otherwise (today's launcher hint). «В беклог» becomes «Створити». Exceptions: Jira or
    Plane picked — «Створити» only; Синергія «Задача →» — no «Запустити», «Імплементувати» already
    does that; «Задача з документа» keeps «Копіювати». Editing keeps «Видалити», and the board's
-   edit-only «Позначити зупиненою». A consequence: the board's editor no longer opens the binding
-   dialog from «Запустити»; the card's ▶ on «Дошка» keeps it. Rejected: «В беклог» as the name
-   everywhere; each place its own buttons.
+   edit-only «Позначити зупиненою». A repository not bound here blocks «Запустити» with the reason,
+   and a single one offers «Підключити теку…» beside it: the project wizard in «Підключити» mode,
+   with the form waiting under it (the board's editor did the same through its binding modal,
+   which is gone with it). The launch's refusals are worded as the board worded them («Задачі вже
+   немає», «щойно забрав інший учасник»…). Rejected: «В беклог» as the name everywhere; each place
+   its own buttons.
 
 7. **After «Створити» the operator stays where they were.** A toast «Задачу створено» with
    «Відкрити», which shows the card where it lives («Задачі» when it is the operator's, «Дошка»
@@ -119,8 +122,8 @@ interview delegated to the implementation; they are written here so the review c
    create. One host instance lives in `MainLayout` and opens through `stores/task-editor.ts`
    (`openTaskEditor`), for every flow that needs no slot: «Агенти», «Дошка», selections, ⊕, the ЦТ
    slip. That replaces `orchestrator.requestNewTask` / `newTaskRequest` and the jump to «Агенти» it
-   needed. A flow with a slot (a test run) mounts its own instance, as `TaskFilingDialog` is mounted
-   today.
+   needed. A flow with a slot (a test run) mounts its own instance, as it mounted
+   `TaskFilingDialog` before.
 
 10. **The context flows keep their behaviour inside the editor.**
     - «Задача з документа»: «Репозиторії» offers `docTaskTargets` as today; the document's
@@ -130,15 +133,18 @@ interview delegated to the implementation; they are written here so the review c
       closed. A refused push files nothing, a failed close keeps the card and says so, a second
       click closes instead of filing again (today's `filed` map). The pages' screenshots are the
       card's images. «Режим» is «Керманич» only.
-    - A finding or test run: `findingKind` and the `fix` prefix for a bug or a vulnerability, as
-      `findingTaskInsert` does; the caller's `record` runs after the create, and a throw keeps the
-      editor open with its edits.
+    - A finding or test run: `findingKind` and the `fix` prefix for a bug or a vulnerability, as the
+      old `findingTaskInsert` did; the caller's `record` runs after the create, and a throw keeps
+      the editor open with its edits. Once the card (or the Jira/Plane issue) exists, a retry only
+      records it again — it is not filed twice.
     - The ЦТ slip: `onCreated` takes the run and files its findings, as today.
 
 11. **The board's edit-only parts move in.** The QA checklist goes under the modes in the left
-    column, «Джерело» is a hint under «Репозиторії», the stale-card note sits above the footer. A
-    change of «Виконавець» and a QA tick are saved at once, as on the board today. A card's images
-    stay read-only in editing (there is no store path to change them).
+    column, «Джерело» is a hint under «Репозиторії», the stale-card note sits in the footer. A
+    change of «Виконавець» and a QA tick are saved at once, as on the board today. Images attached
+    while editing are appended to the card on «Зберегти» (`board.addTaskImages`, which the old
+    launcher used after a launch); a new card's go up with it. «Виконавець» offers «я» while the
+    workspace's roster is unread, so a card that starts as the operator's never shows a raw id.
 
 12. **Drafts keep their keys:** `newTaskDraftKey(project)`, `taskDraftKey(card)`,
     `doc-task:<session>:<path>`, `synergy-task:<session>`, a finding's own key. A selection keeps no
@@ -158,46 +164,61 @@ interview delegated to the implementation; they are written here so the review c
 
 - The Jira, Linear and Plane issue editors and launch dialogs (decision 3).
 - New card fields, new modes, filing to a tracker from «Нова задача» (decision 8).
-- The card's ▶ on «Дошка» and on «Задачі» (a launch without a form): unchanged.
 - Data: no migration and no backfill; the `tasks` row is unchanged.
 
-## Changes (planned)
+## Changes
 
-One branch, one pull request, in this order:
+1. `lib/task-editor.ts`: origins, the form's fields, a new card's start and a stored card's, the
+   checks, the insert and the patch, `quickTaskInsert` for the flows without a form, `findingPrefix`.
+   `taskInsertFromDraft` / `taskPatchFromDraft` / `LauncherDraft` (`lib/tasks-view.ts`) and
+   `findingTaskInsert` (`lib/findings.ts`) removed; `isStaleTask` moved to `lib/tasks-view.ts`.
+2. `components/tasks/TaskEditor.vue` (from «Нова задача»'s markup and styles, with the board's
+   edit-only parts, «Куди», the fold, the publish hatch, the context hooks), `stores/task-editor.ts`
+   and the host in `MainLayout.vue`; `composables/useTrackerTargets.ts` (Jira/Plane probing and
+   filing, moved out of the findings dialog); `composables/useDocTaskRequest.ts` (the document
+   read, moved out of the document dialog).
+3. «Агенти»: the inline launcher removed (template, ~600 lines of script, its styles); the button,
+   its ▾ modes, a «Задачі» card, a transcript selection and «Задача →» on a document open the editor.
+4. «Дошка»: the inline editor, the binding modal and the launch path removed; «Нова задача», a card
+   and `?task=<id>` open the editor, «Позначити зупиненою» stays the board's.
+5. A session's «Знахідки», «Знахідки» on «Дошка» (`useFindingDecisions`), a test run (its own
+   instance with the problem picker in the `above` slot), Синергія «Задача →», «Синергія» and
+   «Дослідження» selections and ⊕, the ЦТ slip: the editor. `DocTaskDialog.vue`,
+   `SynergyTaskDialog.vue`, `TaskFilingDialog.vue` and `orchestrator.requestNewTask` removed.
+6. ЦУК and «Менеджмент» chat actions, «Дослідження» ▶ and «Синергія» «Імплементувати» file through
+   `quickTaskInsert`: a «Менеджмент» ticket now carries the project's model and effort.
+7. uk/en: the `taskEditor` namespace; the dead keys of `agents.launcher`, `board.editor`,
+   `board.binding`, `board.launchHint`, `board.launchError`, `agents.docTask`,
+   `agents.findings.dialog`, `synergy.handoff`, `research` and `chat` removed.
+8. README.
 
-1. `lib/task-editor.ts` and its tests: presets, initial fields, checks, insert and patch; the old
-   mappers removed with every caller moved.
-2. `components/tasks/TaskEditor.vue`, built from «Нова задача»'s markup and styles, with the
-   board's edit-only parts, «Куди», the fold, the publish hatch for a local-only project, the
-   context hooks; `stores/task-editor.ts` and the host in `MainLayout.vue`.
-3. «Агенти»: the inline launcher removed; the button, its ▾ modes, a «Задачі» card and a selection
-   open the editor.
-4. «Дошка»: the inline editor removed; «Нова задача», a card and `?task=<id>` open the editor.
-5. «Задача з документа», Синергія «Задача →», a session's «Знахідки», «Знахідки» on «Дошка» and a
-   test run use the editor; `DocTaskDialog.vue`, `SynergyTaskDialog.vue`, `TaskFilingDialog.vue`
-   deleted.
-6. «Синергія» and «Дослідження» selections and ⊕, the ЦТ slip: open the editor;
-   `orchestrator.requestNewTask` removed.
-7. The uk/en strings under one `taskEditor` namespace, the dead keys removed; README.
+## Verification
 
-## Verification (planned)
-
-- `lib/task-editor.ts` tests: for each preset the initial fields (assignee, prefix, modes, model and
-  effort, fold), and the insert each flow sends against what it sends today for the same input —
-  the only differences are the decided ones (the board now sends the prefix and the switches it did
-  not show).
-- The existing tests that touch the moved code: `doc-task`, `findings`, `drafts`, `agents-board`,
-  `board-sync`, `board-task-images`, `i18n-completeness`; `vue-tsc --noEmit` in `apps/ui`.
-- Preview (seeded, no cloud): «Нова задача» and its ▾ modes, a «Задачі» card, a transcript selection,
-  «Знахідки» on «Дошка» (folded, «Куди»), a test run's filing, «Синергія» and «Дослідження»
-  selections — each opens the editor with the decided fields, defaults and buttons.
-- Not reachable in the preview, for the operator's app: «Нова задача» on «Дошка» and its cards (the
-  preview has no cloud project, the button is disabled), every actual create and save, Jira and
-  Plane filing, Синергія «Задача →» push and close. A QA checklist comes with the pull request.
+- `apps/ui`, `vitest run --maxWorkers=4`, the whole suite: 1253 passed in 119 files. New
+  `test/task-editor.spec.ts` (17): the insert and the patch (the old mapper tests, moved), the
+  opener's columns over the form's, the assignee and the fold per origin, a new card's seed and
+  project defaults, a stored card's fields, the form's checks, a finding filed without the form.
+  `test/management-tickets.spec.ts` mocks the orchestrator's `projects` now that a ticket takes
+  its model and effort from them.
+- `vue-tsc --noEmit` in `apps/ui`: clean but for the `src-electron` «Cannot find module
+  '@kermanych/api'» errors of an unbuilt api package.
+- Preview (seeded, no cloud): «Нова задача» on «Агенти» and its ▾ «Глибокий аналіз» opened the
+  form with the mode's heading, «Виконавець» «я», the name taken from the typed text; «Знахідки» on
+  «Дошка» → «Створити задачу →» opened it as «Задача зі знахідки» with «Куди» (Jira and Plane
+  disabled with their reasons), «не призначено», the `fix` prefix and the launch parameters folded
+  into one line, which unfolded on a click; «Створити» there was refused by the cloud («permission
+  denied for table tasks» — the preview has no cloud), and the form stayed open with «Задачу не
+  створено — причина в сповіщенні».
+- Not verified, for the operator's app (the preview has no cloud project, a seeded session has no
+  document, transcript or prototype): «Нова задача» and a card on «Дошка», a card of «Задачі», every
+  real create, save and launch, Jira and Plane filing, «Задача з документа», Синергія «Задача →»
+  push and close, a selection in «Агенти», «Синергія» and «Дослідження», a test run's filing, a ЦТ
+  slip.
 
 ## Documentation impact
 
-`kermanych/README.md`: the places that name the forms — «Нова задача» and its «В беклог»
-(now «Створити»), the board's card editor (now the same editor), «Задача з документа», Синергія
-«Задача →», filing a finding, a selection in «Синергія» and «Дослідження» (now opens the form), the
-ЦТ slip (opens the form in place instead of on «Агенти»).
+`kermanych/README.md`: a new «One task form» section under «Workspaces, projects and tasks», and
+the places that named the old forms — «Нова задача» and «В беклог» (now «Створити»), the board's
+card editor, «Задача з документа», Синергія «Задача →», a finding and a test run's filing, drafts,
+dictation, a selection and ⊕ in «Дослідження» (now opens the form), the ЦТ slip (opens the form in
+place instead of on «Агенти»).

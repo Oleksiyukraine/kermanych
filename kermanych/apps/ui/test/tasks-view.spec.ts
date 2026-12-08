@@ -10,12 +10,9 @@ import {
   myBacklogTasks,
   estimateMinutesFromText,
   estimateTextFromMinutes,
-  taskInsertFromDraft,
-  taskPatchFromDraft,
   withAutoRun,
   withDeepAnalysis,
   withMarketer,
-  type LauncherDraft,
 } from '../src/lib/tasks-view';
 
 const ME = 'u-me';
@@ -36,125 +33,6 @@ function task(over: Partial<Task> & { id: string }): Task {
     ...over,
   } as Task;
 }
-
-const draft: LauncherDraft = {
-  name: '  Add login  ',
-  task: '  wire GitHub OAuth  ',
-  model: 'opus-5',
-  effort: 'high',
-  prefix: 'feature',
-  worktree: true,
-  hidden: false,
-  deepAnalysis: false,
-  autoRun: false,
-  baseBranch: 'develop',
-  branchSlug: '  kan-42-login  ',
-  estimate: ' 1,5 ',
-};
-
-describe('taskInsertFromDraft', () => {
-  // The launcher's vocabulary and the board's columns differ in two places, and both used
-  // to be resolved by hand at the call site: `name`/`task` are `title`/`description`, and
-  // the base branch is `tasks.branch` (the board labels that field «Базова гілка»).
-  it('maps the launcher draft onto a card assigned to its author', () => {
-    expect(taskInsertFromDraft(draft, 'p1', ME)).toEqual({
-      projectId: 'p1',
-      title: 'Add login',
-      description: 'wire GitHub OAuth',
-      model: 'opus-5',
-      effort: 'high',
-      prefix: 'feature',
-      worktree: true,
-      hidden: false,
-      deepAnalysis: false,
-      autoRun: false,
-      branch: 'develop',
-      branchSlug: 'kan-42-login',
-      estimateMinutes: 90,
-      assigneeId: ME,
-    });
-  });
-
-  // An in-place run has no fork base to record, and a blank one must not become the string
-  // "undefined" or an empty column value the API would later read as a branch name.
-  it('drops the base branch for an in-place card', () => {
-    const insert = taskInsertFromDraft({ ...draft, worktree: false }, 'p1', ME);
-    expect(insert.worktree).toBe(false);
-    expect('branch' in insert).toBe(false);
-  });
-
-  it('omits absent optional params instead of sending undefined keys', () => {
-    const insert = taskInsertFromDraft(
-      { name: 'T', task: 'body', prefix: 'fix', worktree: true, hidden: false, deepAnalysis: false, autoRun: false },
-      'p1',
-      ME,
-    );
-    expect(Object.keys(insert).sort()).toEqual(
-      ['assigneeId', 'autoRun', 'deepAnalysis', 'description', 'hidden', 'prefix', 'projectId', 'title', 'worktree'].sort(),
-    );
-  });
-});
-
-describe('taskPatchFromDraft', () => {
-  it('sends every editable field, so clearing one clears the column', () => {
-    // A blanked «Гілка» travels as "", so the card goes back to a model-named branch; a blanked
-    // «Оцінка» travels as null, «не оцінено».
-    expect(taskPatchFromDraft({ ...draft, model: undefined, branchSlug: ' ', estimate: '' }, false)).toEqual({
-      title: 'Add login',
-      description: 'wire GitHub OAuth',
-      model: '',
-      effort: 'high',
-      prefix: 'feature',
-      worktree: true,
-      hidden: false,
-      deepAnalysis: false,
-      marketer: false,
-      branch: 'develop',
-      branchSlug: '',
-      linkedProjectIds: [],
-      estimateMinutes: null,
-    });
-  });
-
-  it('leaves the estimate alone when the typed one is refused', () => {
-    expect(taskPatchFromDraft({ ...draft, estimate: 'soon' }, false)).not.toHaveProperty('estimateMinutes');
-  });
-});
-
-// docs/specs/2026-12-05-multi-repo-tasks.md, decisions 1 and 3.
-describe('the other repositories of a card', () => {
-  // A multi-repo card always runs in worktrees (the launch ignores «без worktree» for it), and
-  // «Базова гілка» is one repository's: several fork each from its own default branch.
-  it('sends them on a new card only when there are some, forces the worktree and drops the base', () => {
-    expect(taskInsertFromDraft(draft, 'p1', ME)).not.toHaveProperty('linkedProjectIds');
-    expect(taskInsertFromDraft({ ...draft, linked: [] }, 'p1', ME)).not.toHaveProperty('linkedProjectIds');
-    expect(taskInsertFromDraft(draft, 'p1', ME).branch).toBe('develop');
-    const insert = taskInsertFromDraft({ ...draft, worktree: false, linked: ['p2'] }, 'p1', ME);
-    expect(insert).toMatchObject({ linkedProjectIds: ['p2'], worktree: true });
-    expect(insert).not.toHaveProperty('branch');
-  });
-
-  // An absent key would leave the column alone, so unpicking every other repository has to travel as [].
-  it('always sends them on an edit, so unpicking clears them', () => {
-    expect(taskPatchFromDraft({ ...draft, linked: ['p2', 'p3'] }, false).linkedProjectIds).toEqual(['p2', 'p3']);
-    expect(taskPatchFromDraft({ ...draft, linked: [] }, false).linkedProjectIds).toEqual([]);
-    expect(taskPatchFromDraft({ ...draft, worktree: false, linked: ['p2'] }, false)).toMatchObject({
-      worktree: true,
-      branch: '',
-    });
-  });
-
-  it('moves the card only when its first repository was replaced', () => {
-    expect(taskPatchFromDraft(draft, false)).not.toHaveProperty('projectId');
-    expect(taskPatchFromDraft({ ...draft, linked: ['p1'] }, false, 'p2')).toMatchObject({ projectId: 'p2', linkedProjectIds: ['p1'] });
-  });
-
-  it('lists a backlog card in the inbox under any of its repositories', () => {
-    const card = task({ id: 'both', assigneeId: ME, linkedProjectIds: ['p2'] });
-    expect(myBacklogTasks([card], ME, ['p2']).map((t) => t.id)).toEqual(['both']);
-    expect(myBacklogTasks([card], ME, ['p3'])).toEqual([]);
-  });
-});
 
 describe('«Оцінка, год»', () => {
   it('reads hours with a comma or a dot, blank as «не оцінено», and refuses the rest', () => {
@@ -179,55 +57,9 @@ describe('«Оцінка, год»', () => {
   });
 });
 
-// «Приховати» is a board-visibility flag, so it travels on both writes — the launcher is
-// the only editor a hidden card has, and a patch that omitted the key could never un-hide
-// one.
-describe('hidden on a launcher draft', () => {
-  it('sends hidden:true on create, so the card is off the board from birth', () => {
-    expect(taskInsertFromDraft({ ...draft, hidden: true }, 'p1', ME).hidden).toBe(true);
-  });
-
-  it('sends hidden on every patch, in both directions', () => {
-    expect(taskPatchFromDraft({ ...draft, hidden: true }, false).hidden).toBe(true);
-    expect(taskPatchFromDraft({ ...draft, hidden: false }, false).hidden).toBe(false);
-  });
-});
-
-// «Глибокий аналіз» is a card field the launch reads, and the launcher is the only place it is
-// edited: it travels on both writes, so a backlog card can be switched either way.
-describe('deepAnalysis on a launcher draft', () => {
-  it('sends deepAnalysis:true on create, so whoever launches the card gets the interview', () => {
-    expect(taskInsertFromDraft({ ...draft, deepAnalysis: true }, 'p1', ME).deepAnalysis).toBe(true);
-  });
-
-  it('sends deepAnalysis on every patch, in both directions', () => {
-    expect(taskPatchFromDraft({ ...draft, deepAnalysis: true }, false).deepAnalysis).toBe(true);
-    expect(taskPatchFromDraft({ ...draft, deepAnalysis: false }, false).deepAnalysis).toBe(false);
-  });
-});
-
-// «Дозволити автовиконання» (docs/specs/2026-10-23-minion-auto-run.md, decision 3): a card field
-// on both writes, never together with «Глибокий аналіз», and switched on only by the author.
-describe('autoRun on a launcher draft', () => {
-  it('sends autoRun on create, and on a patch only when the form changed it', () => {
-    expect(taskInsertFromDraft({ ...draft, autoRun: true }, 'p1', ME).autoRun).toBe(true);
-    expect(taskPatchFromDraft({ ...draft, autoRun: true }, false).autoRun).toBe(true);
-    expect(taskPatchFromDraft({ ...draft, autoRun: false }, true).autoRun).toBe(false);
-    // Untouched: a stale copy must neither undo the author's switch nor be refused by the guard.
-    expect(taskPatchFromDraft({ ...draft, autoRun: false }, false)).not.toHaveProperty('autoRun');
-    expect(taskPatchFromDraft({ ...draft, autoRun: true }, true)).not.toHaveProperty('autoRun');
-  });
-
-  it('never writes autoRun beside deepAnalysis or marketer', () => {
-    const both = { ...draft, deepAnalysis: true, autoRun: true };
-    expect(taskInsertFromDraft(both, 'p1', ME)).toMatchObject({ deepAnalysis: true, autoRun: false });
-    expect(taskPatchFromDraft(both, true)).toMatchObject({ deepAnalysis: true, autoRun: false });
-    const marketer = { ...draft, marketer: true, autoRun: true };
-    expect(taskInsertFromDraft(marketer, 'p1', ME)).toMatchObject({ deepAnalysis: false, marketer: true, autoRun: false });
-    expect(taskPatchFromDraft(marketer, true)).toMatchObject({ deepAnalysis: false, marketer: true, autoRun: false });
-  });
-
-  // docs/specs/2026-12-02-marketer-agent.md, decision 10: the three modes exclude each other.
+// «Дозволити автовиконання» (docs/specs/2026-10-23-minion-auto-run.md, decision 3) and the other
+// two card modes (docs/specs/2026-12-02-marketer-agent.md, decision 10).
+describe('the card modes', () => {
   it('checking one mode clears the other two; unchecking leaves them alone', () => {
     const none = { deepAnalysis: false, marketer: false, autoRun: false };
     expect(withAutoRun({ ...none, deepAnalysis: true }, true)).toEqual({ ...none, autoRun: true });
@@ -252,7 +84,7 @@ describe('autoRun on a launcher draft', () => {
     expect(cardModesFromCard(undefined)).toEqual(none);
   });
 
-  it('lets only the author switch it on, and anyone switch it off', () => {
+  it('lets only the author switch auto-run on, and anyone switch it off', () => {
     const mine = task({ id: 'a', createdBy: ME });
     const theirs = task({ id: 'b', createdBy: OTHER, autoRun: true });
     expect(canAllowAutoRun(undefined, ME)).toBe(true);
@@ -276,6 +108,13 @@ describe('myBacklogTasks', () => {
     const rows = myBacklogTasks([mine, theirs, unclaimed, running, elsewhere], ME, ['p1']);
 
     expect(rows.map((t) => t.id)).toEqual(['a']);
+  });
+
+  // docs/specs/2026-12-05-multi-repo-tasks.md, decision 4.
+  it('lists a backlog card in the inbox under any of its repositories', () => {
+    const card = task({ id: 'both', assigneeId: ME, linkedProjectIds: ['p2'] });
+    expect(myBacklogTasks([card], ME, ['p2']).map((t) => t.id)).toEqual(['both']);
+    expect(myBacklogTasks([card], ME, ['p3'])).toEqual([]);
   });
 
   // The whole contract of «приховати»: off the team board, still in my own list. If this

@@ -59,7 +59,6 @@
                 @promote="(projectId, deep) => promote(projectId, deep)"
               />
               <KIconButton
-                :loading="filing"
                 :disabled="sessionPending || !hasQuestion"
                 :title="t('research.toBacklog')"
                 @click="toBacklog(openingQuestion)"
@@ -192,7 +191,8 @@ import { useResearch } from 'stores/research';
 import { useAssistantOverlay } from 'stores/assistant-overlay';
 import { PENDING_TIMEOUT_MS, usePending } from 'stores/pending';
 import type { MessageMode } from '../../lib/api';
-import { taskInsertFromDraft } from '../../lib/tasks-view';
+import { quickTaskInsert } from '../../lib/task-editor';
+import { useTaskEditor } from 'stores/task-editor';
 import { EXPAND_ALL_NONE } from '../../lib/expand-all';
 import { relativeTime, renderTime } from '../../lib/time';
 import { nextMode as modeFor } from '../../lib/message-mode';
@@ -229,6 +229,7 @@ const overlay = useAssistantOverlay();
 const pending = usePending();
 const router = useRouter();
 const now = useNow();
+const taskEditor = useTaskEditor();
 
 const session = computed(() => research.selected);
 const panelEl = ref<(ComponentPublicInstance & { restoreDraft: (text: string, images: readonly ImageInput[]) => void; dictationHost: ComposerDictationHost; $el: HTMLElement }) | null>(null);
@@ -455,19 +456,13 @@ const { run: promote, busy: promoting } = useAsyncAction(async (projectId: strin
   const s = session.value;
   const userId = auth.user?.id;
   if (!s || !userId || sessionPending.value) return;
+  // The card the editor would start with from «Агенти», on the research's own model: the
+  // research goes on as that card's agent.
   const card = await board.createTask(
-    taskInsertFromDraft(
-      {
-        name: taskNameFromText(openingQuestion.value) || displayTitle(s),
-        task: openingQuestion.value,
-        model: s.model,
-        prefix: 'feature',
-        worktree: true,
-        hidden: false,
-        deepAnalysis: deep,
-        autoRun: false,
-      },
-      projectId,
+    quickTaskInsert(
+      'agents',
+      { repos: [projectId], title: taskNameFromText(openingQuestion.value) || displayTitle(s), text: openingQuestion.value, mode: deep ? 'deepAnalysis' : 'task', model: s.model },
+      store.projects.find((p) => p.id === projectId),
       userId,
     ),
   );
@@ -481,34 +476,18 @@ const { run: promote, busy: promoting } = useAsyncAction(async (projectId: strin
   void router.push({ name: 'agents' });
 });
 
-// ⊕ and a text selection in the log: a backlog card in the research's project, assigned to me.
-const { run: toBacklog, busy: filing } = useAsyncAction(async (text: string) => {
+// ⊕ and a text selection in the log: the task editor, prefilled — the selection (or the opening
+// question) is the task, in the research's project, assigned to me. The research stays open.
+function toBacklog(text: string): void {
   const s = session.value;
-  const userId = auth.user?.id;
   const seed = text.trim();
-  if (!s || !userId || !seed) return;
-  if (!projects.byId.has(s.projectId)) {
-    store.notify(t('chat.notCloudTask'), 'error');
-    return;
-  }
-  const card = await board.createTask(
-    taskInsertFromDraft(
-      { name: taskNameFromText(seed), task: seed, model: s.model, prefix: 'feature', worktree: true, hidden: false, deepAnalysis: false, autoRun: false },
-      s.projectId,
-      userId,
-    ),
-  );
-  if (!card) return;
-  store.notify(t('research.filed', { title: card.title }), 'info', 6000, {
-    label: t('research.openBacklog'),
-    run: () => {
-      overlay.close();
-      store.selectProject(s.projectId);
-      store.setBucket('tasks');
-      void router.push({ name: 'agents' });
-    },
+  if (!s || !seed) return;
+  taskEditor.openTaskEditor({
+    origin: 'selection',
+    seed: { repos: [s.projectId], title: taskNameFromText(seed), text: seed },
+    draftKey: null,
   });
-});
+}
 
 // ── The panel's own controls ────────────────────────────────────────────
 const blocks = computed(() => (session.value ? buildChatBlocks(store.transcripts[session.value.id] ?? []) : []));

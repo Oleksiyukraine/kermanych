@@ -28,18 +28,6 @@
       </li>
     </ul>
     <p v-else-if="phase === 'ready' && !loadError" class="findings__empty mono">{{ t('agents.findings.empty') }}</p>
-
-    <!-- FINDING → CARD / ISSUE / WORK ITEM: the shared filing dialog (TaskFilingDialog.vue). -->
-    <TaskFilingDialog
-      v-if="filing"
-      v-model="dialogOpen"
-      :project-id="filingProjectId"
-      :prefill="prefill"
-      :kind="filing.kind"
-      :labels="[FINDING_JIRA_LABEL, filing.kind]"
-      :draft-key="draftKey"
-      :record="record"
-    />
   </div>
 </template>
 
@@ -51,13 +39,12 @@
 // with the project-wide inbox on «Дошка»).
 import { ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { FINDING_JIRA_LABEL, findingSeenBy, type AgentFinding, type Session } from '@kermanych/core';
+import { findingSeenBy, type AgentFinding, type Session } from '@kermanych/core';
 import { api } from '../../lib/api';
 import KTag from 'components/kit/KTag.vue';
 import KSkeleton from 'components/kit/KSkeleton.vue';
 import FindingBody from 'components/findings/FindingBody.vue';
 import FindingFoot from 'components/findings/FindingFoot.vue';
-import TaskFilingDialog from './TaskFilingDialog.vue';
 import { errorText } from '../../composables/useAsyncAction';
 import { useFindingDecisions } from '../../composables/useFindingDecisions';
 import { useLoadPhase } from '../../composables/useLoadPhase';
@@ -108,8 +95,8 @@ watch(
 watch(() => [props.session.id, props.session.openFindings], () => void load(), { immediate: true });
 
 // «Відхилити», «Створити задачу →» and the filed cards' names. Every finding here is this
-// session's: the dialog's home project, branch and name are the session's own.
-const { dismissAction, cardTitles, dialogOpen, filing, filingProjectId, prefill, draftKey, openFile, record } = useFindingDecisions(
+// session's: the task editor's home project, branch and name are the session's own.
+const { dismissAction, cardTitles, openFile } = useFindingDecisions(
   findings,
   () => ({ projectId: props.session.projectId, branch: props.session.branch, session: props.session.name }),
 );

@@ -3,10 +3,10 @@
 // and which efforts a model admits — lives here and is unit-tested, while the .vue files
 // only place it on screen.
 //
-// Three surfaces read these: the Агенти launcher, the board's task editor, and the live
-// picker on a running session (KPanel). They MUST agree — a task filed on the board and an
-// agent started by hand have to name the same models — and a shared rule is the only way
-// that stays true, since a comment asking for it has no way to fail.
+// Two surfaces read these: the task form (components/tasks/TaskEditor.vue) and the live picker
+// on a running session (KPanel). They MUST agree — a task filed in the form and a model switched
+// on its session have to name the same models — and a shared rule is the only way that stays
+// true, since a comment asking for it has no way to fail.
 import { THINKING_LEVELS, type ModelOption, type ThinkingLevel } from '@kermanych/core';
 
 // Structural on purpose: this is KSelect's `{value,label}` option, but lib/ must not import

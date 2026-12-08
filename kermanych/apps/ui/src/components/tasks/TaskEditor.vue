@@ -1,0 +1,1689 @@
+<template>
+  <!-- THE TASK FORM (docs/specs/2026-12-08-unified-task-form.md): every place that files or
+       edits a Kermanych card opens this one — «Нова задача» on «Агенти» and «Дошка», a card of
+       either, a selection, a document, a prototype, a finding, a test run, a ЦТ slip. What to do
+       and which agent runs it on the left; where it lands on the right. -->
+  <KModal :model-value="modelValue" :title="heading" width="880px" flush :persistent="locked" @update:model-value="close">
+    <template #head-meta>
+      <div class="task-editor__headmeta">
+        <span class="task-editor__spacer"></span>
+        <span v-if="scopeName" class="task-editor__ws">{{ scopeName }}</span>
+        <span class="task-editor__spacer"></span>
+        <span class="task-editor__esc mono">{{ t('taskEditor.esc') }}</span>
+      </div>
+    </template>
+
+    <div class="task-editor" :inert="locked" @keydown="onEditorKeydown">
+      <!-- LEFT — what to do and which agent runs it -->
+      <div class="task-editor__main">
+        <slot name="above" :busy="locked" />
+        <p v-if="request?.sourceNote" class="task-editor__hint mono">{{ request.sourceNote }}</p>
+        <div>
+          <div class="task-editor__label-row">
+            <span class="task-editor__label task-editor__label--strong">{{ t('taskEditor.taskLabel') }}</span>
+            <span v-if="onBoard && launchOffered" class="task-editor__hint-inline mono">{{ t('taskEditor.taskKbd') }}</span>
+          </div>
+          <KSkeleton v-if="readPhase === 'skeleton'" variant="lines" :rows="6" :label="t('taskEditor.taskLabel')" />
+          <!-- Хелпери, the same panel as the chat composer's: `/` on an empty task or the
+               «/ Хелпери» button below prepends a helper, and the launch expands it. A native
+               harness gets the text as-is, so there the button and `/` state why they cannot
+               act. Файли (`@` at a word start or «@ Файл») name a file of the project's checkout
+               as `@path` — plain text, so a native harness gets it too. -->
+          <div v-else class="task-editor__task-wrap">
+            <KHelperPicker v-if="!native" :open="helperOpen" placement="below" @select="onHelper" @close="closeHelper" />
+            <KFilePicker :open="mention.open.value" :source="filesSource" placement="below" @select="mention.select" @close="mention.close" />
+            <textarea
+              ref="taskInput"
+              v-model="text"
+              class="task-editor__task"
+              rows="6"
+              :placeholder="t('taskEditor.taskPlaceholder')"
+              @keydown="onTaskKeydown"
+              @paste="onPasteEvent"
+              @drop.prevent="onDropEvent"
+              @dragover.prevent
+            />
+          </div>
+          <!-- Диктування (docs/specs/2026-11-03-voice-dictation.md): ⌥D in the task does the same. -->
+          <KDictation
+            class="task-editor__dictate"
+            :state="dictation.state.value"
+            :caption="dictation.caption.value"
+            :level="dictation.level.value"
+            @toggle="dictation.toggle"
+          />
+        </div>
+
+        <!-- In a native «Режим» the «Керманич»-only controls stay on screen, blocked with their
+             reason: `aria-disabled` rather than `disabled`, because v-tip listens for
+             mouseenter/focusin and Chromium dispatches neither on a disabled button. -->
+        <div v-if="onBoard" class="task-editor__attach">
+          <button
+            type="button"
+            class="task-editor__attach-btn mono"
+            :class="{ 'task-editor__attach-btn--blocked': native }"
+            :aria-disabled="native || undefined"
+            v-tip="native ? t('agents.native.managedOnly') : t('taskEditor.helpersTip')"
+            @click="onHelpersBtn"
+          >{{ t('taskEditor.helpers') }}</button>
+          <button
+            type="button"
+            class="task-editor__attach-btn mono"
+            v-tip="filesSource ? t('taskEditor.filesTip') : linked.length ? t('repos.filesMulti') : t('taskEditor.filesUnbound')"
+            :disabled="!filesSource"
+            @click="mention.toggle"
+          >{{ t('taskEditor.files') }}</button>
+          <button
+            type="button"
+            class="task-editor__attach-btn mono"
+            :class="{ 'task-editor__attach-btn--blocked': native }"
+            :aria-disabled="native || undefined"
+            v-tip="native ? t('agents.native.managedOnly') : undefined"
+            @click="onImageBtn"
+          >{{ t('taskEditor.image') }}</button>
+          <template v-if="!native">
+            <input
+              ref="fileInput"
+              type="file"
+              accept="image/png,image/jpeg,image/gif,image/webp"
+              multiple
+              class="task-editor__file"
+              @change="onFilePick"
+            />
+            <span class="task-editor__attach-note mono">{{ t('taskEditor.dragHint') }}</span>
+          </template>
+        </div>
+        <!-- A native launch sends no images, and Jira or Plane get none: no strip there. -->
+        <KSkeleton v-if="onBoard && imagesPhase === 'skeleton'" variant="block" height="56px" :label="t('taskEditor.imagesLoading')" />
+        <KAttachStrip v-else-if="onBoard && images.length && !native" :images="images" @remove="removeImage" />
+        <p v-if="imagesNote" class="task-editor__hint mono">{{ imagesNote }}</p>
+        <p v-if="imageError" class="task-editor__error" role="alert">{{ imageError }}</p>
+
+        <div class="task-editor__name">
+          <div class="task-editor__label">{{ t('taskEditor.nameLabel') }}</div>
+          <KSkeleton v-if="readPhase === 'skeleton'" variant="line" :label="t('taskEditor.nameLabel')" />
+          <input
+            v-else
+            ref="nameField"
+            v-model="title"
+            class="task-editor__name-input"
+            :placeholder="t('taskEditor.namePlaceholder')"
+            @input="nameEdited = true"
+          />
+        </div>
+
+        <!-- «Модель» and «Рівень роздумів» — how the agent runs, so they sit under the ask. A
+             native harness takes its model in its own TUI (`/model`): the selects stay visible
+             but inert, and the block carries the reason. Folded with the launch parameters in a
+             context flow (decision 4). -->
+        <div
+          v-if="onBoard && !folded"
+          class="task-editor__run"
+          :class="{ 'task-editor__run--blocked': native }"
+          :role="native ? 'group' : undefined"
+          :tabindex="native ? 0 : undefined"
+          :aria-disabled="native || undefined"
+          :aria-label="native ? t('agents.native.modelInTui') : undefined"
+          v-tip="native ? t('agents.native.modelInTui') : undefined"
+          @click="native && explainBlocked(t('agents.native.modelInTui'))"
+        >
+          <div class="task-editor__duo">
+            <div>
+              <div class="task-editor__label">{{ t('taskEditor.model') }}</div>
+              <!-- `searchable`: the catalog is ~26 rows all named «Claude …». -->
+              <KSelect v-model="model" :options="modelPickOptions" :placeholder="t('taskEditor.defaultOption')" :disabled="native" searchable />
+            </div>
+            <div>
+              <div class="task-editor__label">{{ t('taskEditor.effort') }}</div>
+              <KSelect v-model="effort" :options="effortPickOptions" :placeholder="t('taskEditor.defaultOption')" :disabled="native" />
+            </div>
+          </div>
+        </div>
+
+        <!-- The three card modes (docs/specs/2026-12-02-marketer-agent.md, decision 10): checking
+             one clears the others. Auto-run is switched on only by the card's author. -->
+        <div v-if="onBoard" class="task-editor__block task-editor__block--stack">
+          <div>
+            <KCheckbox
+              :model-value="deepAnalysis"
+              :label="t('taskEditor.deepLabel')"
+              :disabled="autoRun || marketer"
+              @update:model-value="flipModes(withDeepAnalysis, $event)"
+            />
+            <p class="task-editor__check-desc">{{ marketer ? t('taskEditor.notWithMarketer') : t('taskEditor.deepDesc') }}</p>
+          </div>
+          <div>
+            <KCheckbox
+              :model-value="marketer"
+              :label="t('taskEditor.marketerLabel')"
+              :disabled="deepAnalysis || autoRun"
+              @update:model-value="flipModes(withMarketer, $event)"
+            />
+            <p class="task-editor__check-desc">
+              {{ deepAnalysis || autoRun ? t('taskEditor.marketerExcluded') : t('taskEditor.marketerDesc') }}
+            </p>
+          </div>
+          <div>
+            <KCheckbox
+              :model-value="autoRun"
+              :label="t('minion.autoRun.label')"
+              :disabled="deepAnalysis || marketer || autoRunLocked"
+              @update:model-value="flipModes(withAutoRun, $event)"
+            />
+            <p class="task-editor__check-desc">
+              {{
+                autoRunLocked
+                  ? t('minion.autoRun.authorOnly')
+                  : deepAnalysis
+                    ? t('minion.autoRun.notWithDeep')
+                    : marketer
+                      ? t('minion.autoRun.notWithMarketer')
+                      : t('minion.autoRun.caption')
+              }}
+            </p>
+          </div>
+        </div>
+
+        <!-- QA checklist: the pull-request agent generated it, a human ticks it off here. A tick
+             is saved at once, not on «Зберегти» — it is a fact about the card, not a draft. -->
+        <div v-if="card?.qaChecklist?.items.length" class="task-editor__block">
+          <div class="task-editor__label-row">
+            <span class="task-editor__label">{{ t('taskEditor.qaTitle') }}</span>
+            <span class="task-editor__hint-inline mono">{{ qaDone }}/{{ card.qaChecklist.items.length }}</span>
+          </div>
+          <p class="task-editor__check-desc task-editor__check-desc--flush">{{ t('taskEditor.qaHint') }}</p>
+          <ul class="task-editor__qa">
+            <li v-for="item in card.qaChecklist.items" :key="item.id" class="task-editor__qa-item">
+              <KCheckbox
+                :model-value="item.checked"
+                :label="item.text"
+                @update:model-value="(v: boolean) => board.setQaItemChecked(card!.id, item.id, v)"
+              />
+              <QaVerdict v-if="item.agent" :verdict="item.agent" />
+            </li>
+          </ul>
+        </div>
+      </div>
+
+      <!-- RIGHT — where it lands -->
+      <div class="task-editor__side">
+        <!-- «Куди» (decision 8): a finding or a test run's problems may go to Jira or Plane. -->
+        <div v-if="tracker">
+          <div class="task-editor__label">{{ t('taskEditor.tracker.target') }}</div>
+          <div class="task-editor__seg" role="radiogroup" :aria-label="t('taskEditor.tracker.target')">
+            <button
+              v-for="opt in TARGETS"
+              :key="opt"
+              type="button"
+              role="radio"
+              class="task-editor__seg-btn mono"
+              :class="{ 'task-editor__seg-btn--active': targets.target.value === opt }"
+              :aria-checked="targets.target.value === opt"
+              :disabled="(opt === 'jira' && !targets.jiraBoards.value.length) || (opt === 'plane' && !targets.planeProjects.value.length)"
+              @click="targets.target.value = opt"
+            >{{ opt === 'board' ? t('taskEditor.tracker.board') : opt === 'jira' ? 'Jira' : 'Plane' }}</button>
+          </div>
+          <div v-if="targets.jiraHint.value" class="task-editor__hint mono">{{ targets.jiraHint.value }}</div>
+          <div v-if="targets.planeHint.value" class="task-editor__hint mono">{{ targets.planeHint.value }}</div>
+        </div>
+
+        <template v-if="targets.target.value === 'jira'">
+          <KSelect v-model="targets.jiraBoard.value" :label="t('taskEditor.tracker.jiraBoard')" :options="targets.jiraBoardOptions.value" :loading="targets.jiraProbe.value === 'pending'" />
+          <KSelect v-model="targets.issueType.value" :label="t('taskEditor.tracker.issueType')" :options="targets.issueTypeOptions.value" :loading="targets.issueTypesLoading.value" />
+          <p v-if="targets.issueTypesError.value" class="task-editor__error" role="alert">{{ targets.issueTypesError.value }}</p>
+        </template>
+        <template v-else-if="targets.target.value === 'plane'">
+          <KSelect v-model="targets.planeProject.value" :label="t('taskEditor.tracker.planeProject')" :options="targets.planeProjectOptions.value" :loading="targets.planeProbe.value === 'pending'" />
+          <!-- Work-item types are Plane Pro: a project without them gets no type picker. -->
+          <KSelect
+            v-if="targets.planeOptionsLoading.value || targets.planeTypeOptions.value.length"
+            v-model="targets.planeIssueType.value"
+            :label="t('plane.issueEditor.typeLabel')"
+            :options="targets.planeTypeOptions.value"
+            placeholder="—"
+            :loading="targets.planeOptionsLoading.value"
+          />
+          <KSelect v-model="targets.planePriority.value" :label="t('plane.issueEditor.priorityLabel')" :options="targets.planePriorityOptions.value" />
+          <p v-if="targets.planeOptionsError.value" class="task-editor__error" role="alert">{{ targets.planeOptionsError.value }}</p>
+        </template>
+
+        <template v-else>
+          <!-- «Репозиторії» (docs/specs/2026-12-05-multi-repo-tasks.md, decision 3): one is an
+               ordinary task; several make one agent work in all of them. -->
+          <div>
+            <div class="task-editor__label">{{ t('repos.label') }}</div>
+            <KSelect
+              multiple
+              :values="repos"
+              :options="repoPickOptions"
+              :summary="reposSummary"
+              :disabled="!!reposLocked"
+              :loading="cloudReading"
+              @update:values="onRepos"
+            />
+            <div class="task-editor__hint mono">{{ reposLocked ?? (linked.length ? t('repos.hintMulti') : t('repos.hint')) }}</div>
+            <!-- «Джерело»: the document the card was filed from (multi-repo spec, decision 14). -->
+            <div v-if="card?.source" class="task-editor__hint mono">{{ t('taskEditor.source', { source: taskSourceLabel(card.source, projectName) }) }}</div>
+          </div>
+
+          <!-- «Виконавець» (decision 5). Editing writes it at once, as the board always did:
+               an active card cannot be reassigned, and tasks_guard says who may. -->
+          <div>
+            <div class="task-editor__label">{{ t('taskEditor.assignee') }}</div>
+            <KSelect
+              :model-value="assigneeId"
+              :options="assigneeOptions"
+              :placeholder="t('taskEditor.unassigned')"
+              :loading="membersLoading || cloudReading"
+              :disabled="!!card && (isActive(card) || !canAssign(card))"
+              @update:model-value="onAssignee"
+            />
+          </div>
+
+          <!-- Folded in a context flow (decision 4): one line says what the launch will be. -->
+          <button
+            v-if="folded"
+            type="button"
+            class="task-editor__fold mono"
+            :aria-expanded="false"
+            @click="folded = false"
+          >
+            <span class="task-editor__label">{{ t('taskEditor.params') }} ▸</span>
+            <span class="task-editor__fold-line">{{ paramsSummary }}</span>
+          </button>
+
+          <template v-else>
+            <!-- «Гілка»: the branch name as it lands, `<prefix>/<slug>`, edited where it is read.
+                 Left blank, the launch names it from the task with a model. -->
+            <div>
+              <div class="task-editor__label">{{ t('taskEditor.branch') }}</div>
+              <label for="task-editor-branch-slug" class="task-editor__box task-editor__box--edit task-editor__box--prefixed mono">
+                <KSelect
+                  :model-value="prefix"
+                  :options="prefixOptions"
+                  :label="t('taskEditor.typeLabel')"
+                  inline
+                  @update:model-value="prefix = $event as BranchPrefix"
+                />
+                <span class="task-editor__branch-slash" aria-hidden="true">/</span>
+                <input
+                  id="task-editor-branch-slug"
+                  v-model="branchSlug"
+                  class="task-editor__box-input"
+                  :placeholder="t('taskEditor.branchPlaceholder')"
+                  spellcheck="false"
+                  autocomplete="off"
+                />
+              </label>
+              <div class="task-editor__hint mono">{{ branchNameHint }}</div>
+              <div class="task-editor__hint mono">{{ branchHint }}</div>
+            </div>
+
+            <!-- «Оцінка, год» (docs/specs/2026-11-09-task-estimate.md): optional; a refused
+                 value says so here and stops the save. -->
+            <div>
+              <div class="task-editor__label">{{ t('taskEditor.estimate') }}</div>
+              <label class="task-editor__box task-editor__box--edit mono">
+                <input
+                  v-model="estimate"
+                  class="task-editor__box-input"
+                  inputmode="decimal"
+                  :placeholder="t('taskEditor.estimatePlaceholder')"
+                  :aria-invalid="estimateInvalid || undefined"
+                  autocomplete="off"
+                />
+              </label>
+              <div class="task-editor__hint mono" :class="{ 'task-editor__hint--error': estimateInvalid }" :role="estimateInvalid ? 'alert' : undefined">
+                {{ estimateInvalid ? t('taskEditor.estimateInvalid') : t('taskEditor.estimateHint') }}
+              </div>
+            </div>
+
+            <!-- «Режим» — a launch choice, not a card field: Kermanych's managed session, or the
+                 harness's own TUI in a terminal. -->
+            <div v-if="launchOffered">
+              <div class="task-editor__label">{{ t('agents.native.modeLabel') }}</div>
+              <div class="task-editor__seg task-editor__seg--fit">
+                <button
+                  v-for="opt in LAUNCH_MODES"
+                  :key="opt"
+                  type="button"
+                  class="task-editor__seg-btn mono"
+                  :class="{ 'task-editor__seg-btn--active': opt === mode, 'task-editor__seg-btn--blocked': !!modeBlockReason(opt) }"
+                  :aria-disabled="!!modeBlockReason(opt) || undefined"
+                  v-tip="modeBlockReason(opt)"
+                  @click="pickMode(opt)"
+                >{{ opt === 'managed' ? t('agents.native.modeManaged') : opt }}</button>
+              </div>
+              <div class="task-editor__hint mono">{{ t('agents.native.modeHint') }}</div>
+            </div>
+
+            <div class="task-editor__block task-editor__block--stack">
+              <div>
+                <!-- Forced on while several repositories are picked: each gets its worktree. -->
+                <KCheckbox
+                  :model-value="worktreeOn"
+                  :disabled="linked.length > 0"
+                  :label="t('taskEditor.worktreeLabel')"
+                  @update:model-value="(on: boolean) => (worktree = on)"
+                />
+                <p class="task-editor__check-desc">{{ linked.length ? t('repos.worktreeForced') : t('taskEditor.worktreeDesc') }}</p>
+              </div>
+              <!-- The fork base is one repository's: several fork each from its own default branch. -->
+              <div v-if="worktreeOn && !linked.length" class="task-editor__from">
+                <span class="task-editor__from-label mono">{{ t('taskEditor.from') }}</span>
+                <KSelect v-model="baseBranch" :options="branches" :loading="branchesLoading" searchable />
+              </div>
+            </div>
+
+            <!-- «Приховати з дошки» — a view flag: the card stays in «Задачі» and runs as usual. -->
+            <div class="task-editor__block">
+              <KCheckbox v-model="hidden" :label="t('taskEditor.hiddenLabel')" />
+              <p class="task-editor__check-desc">{{ t('taskEditor.hiddenDesc') }}</p>
+            </div>
+          </template>
+        </template>
+      </div>
+    </div>
+
+    <!-- The way out of a local-only project: a card lives in the cloud, so the project has to get
+         there first. -->
+    <div v-if="needsPublish" class="task-editor__publish">
+      <p class="task-editor__hint mono">{{ t('agents.hints.publishFirst') }}</p>
+      <KSelect v-model="publishInto" :label="t('taskEditor.workspaceLabel')" :options="workspaceOptions" :placeholder="t('taskEditor.workspacePlaceholder')" />
+      <KBtn :loading="publishAction.busy.value" :disabled="!publishInto || submitting" @click="publishAction.run()">{{ t('taskEditor.publishBtn') }}</KBtn>
+      <p v-if="!workspaceOptions.length" class="task-editor__hint mono">{{ t('taskEditor.createWorkspaceFirst') }}</p>
+    </div>
+
+    <template #controls>
+      <div class="task-editor__foot">
+        <KBtn v-if="card" variant="ghost" :loading="deleteAction.busy.value" :disabled="locked" @click="deleteAction.run()">
+          {{ t('taskEditor.delete') }}
+        </KBtn>
+        <KBtn v-if="card && request?.forceStop && canForceStop(card)" variant="ghost" :disabled="locked" @click="onForceStop(card)">
+          {{ t('board.forceStop.mark') }}
+        </KBtn>
+        <span v-if="error" class="task-editor__error" role="alert">{{ error }}</span>
+        <span v-else-if="footNote" class="task-editor__foot-hint mono" :class="{ 'task-editor__foot-hint--warn': staleCard }">{{ footNote }}</span>
+        <!-- A repository not bound here: the project wizard connects it, and the editor stays open
+             under it, so «Запустити» works once it is done. -->
+        <button v-if="bindable" type="button" class="task-editor__bind mono" :disabled="locked" @click="bindRepo">{{ t('taskEditor.bind') }}</button>
+        <span class="task-editor__spacer"></span>
+        <KBtn variant="ghost" :disabled="locked" @click="close(false)">{{ t('taskEditor.cancel') }}</KBtn>
+        <KBtn v-if="request?.copyable" variant="secondary" :disabled="!text.trim() || locked" @click="copy">{{ t('taskEditor.copy') }}</KBtn>
+        <KBtn
+          :variant="launchOffered ? 'secondary' : 'primary'"
+          :loading="submitting && pressed === 'save'"
+          :disabled="!canSave || locked"
+          @click="submit(false)"
+        >{{ card ? t('taskEditor.save') : t('taskEditor.create') }}</KBtn>
+        <KBtn
+          v-if="launchOffered"
+          variant="primary"
+          :loading="submitting && pressed === 'launch'"
+          :disabled="!canLaunch || locked"
+          @click="submit(true)"
+        >
+          {{ t('taskEditor.launch') }}<KKbd class="task-editor__kbd">⌘⏎</KKbd>
+        </KBtn>
+      </div>
+    </template>
+  </KModal>
+</template>
+
+<script setup lang="ts">
+// One component for every task form (docs/specs/2026-12-08-unified-task-form.md). The opener
+// hands a request (lib/task-editor.ts): where it opened, the card or the new card's seed, and the
+// context's hooks; the fields, their defaults, checks, drafts and the card they write are here
+// and in lib/task-editor.ts, nowhere else.
+//
+// «Створити» files the card; «Запустити» files (or saves) it and starts its agent on this
+// machine. Once a card exists the editor is in edit mode for it: a retry after a failed launch,
+// a failed `after` or a failed `record` saves the same card and finishes what is left, and never
+// files a second one.
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import { useI18n } from 'vue-i18n';
+import { useRouter } from 'vue-router';
+import { branchName, prependHelper, slugify, taskNameFromText, BRANCH_PREFIXES, type BranchPrefix, type FindingTarget, type ThinkingLevel } from '@kermanych/core';
+import type { Task } from '@kermanych/cloud';
+import { ACTIVE_STATUSES } from '@kermanych/core/status';
+import { useOrchestrator } from 'stores/orchestrator';
+import { useProjects } from 'stores/projects';
+import { useBoard } from 'stores/board';
+import { useAuth } from 'stores/auth';
+import { useAssistantOverlay } from 'stores/assistant-overlay';
+import { useOnboarding } from 'stores/onboarding';
+import { ASSIGNMENT_REFUSALS } from '../../lib/cloud-errors';
+import { api } from '../../lib/api';
+import { confirmAction } from '../../lib/confirm';
+import { handleOf } from '../../lib/members';
+import { imageToFile, type AttachedImage } from '../../lib/images';
+import { useDraft, newTaskDraftKey, taskDraftKey } from '../../lib/drafts';
+import { EFFORT_OPTIONS } from '../../lib/effort';
+import { modelOptions, effortOptions } from '../../lib/models';
+import { defaultLaunchMode, nativeRuntimeFor, LAUNCH_MODES, type LaunchMode } from '../../lib/native-session';
+import { repoNames, repoOptions } from '../../lib/task-repos';
+import { taskSourceLabel } from '../../lib/doc-task';
+import {
+  autoRunSwitchLocked,
+  canAssignTask,
+  canRunTask,
+  estimateMinutesFromText,
+  isStaleTask,
+  withAutoRun,
+  withDeepAnalysis,
+  withMarketer,
+  type CardModes,
+} from '../../lib/tasks-view';
+import {
+  fieldsFromCard,
+  fieldsProblem,
+  foldedAtOpen,
+  newTaskFields,
+  taskInsertFromFields,
+  taskPatchFromFields,
+  type TaskEditorRequest,
+  type TaskFields,
+  type TaskInsertExtra,
+} from '../../lib/task-editor';
+import { useImageAttach } from '../../composables/useImageAttach';
+import { useFileMention } from '../../composables/useFileMention';
+import { useDictationField } from '../../composables/useDictationField';
+import { useTaskDetails } from '../../composables/useTaskDetails';
+import { useTrackerTargets, type TrackerTarget } from '../../composables/useTrackerTargets';
+import { useLoadPhase } from '../../composables/useLoadPhase';
+import { useNow } from '../../composables/useNow';
+import { errorText, useAsyncAction } from '../../composables/useAsyncAction';
+import KModal from 'components/kit/KModal.vue';
+import KSelect, { type KSelectOption } from 'components/kit/KSelect.vue';
+import KCheckbox from 'components/kit/KCheckbox.vue';
+import KBtn from 'components/kit/KBtn.vue';
+import KKbd from 'components/kit/KKbd.vue';
+import KSkeleton from 'components/kit/KSkeleton.vue';
+import KAttachStrip from 'components/kit/KAttachStrip.vue';
+import KHelperPicker from 'components/kit/KHelperPicker.vue';
+import KFilePicker from 'components/kit/KFilePicker.vue';
+import KDictation from 'components/kit/KDictation.vue';
+import QaVerdict from 'components/agents/QaVerdict.vue';
+
+const props = defineProps<{ modelValue: boolean; request: TaskEditorRequest | undefined }>();
+const emit = defineEmits<{ 'update:modelValue': [open: boolean] }>();
+defineSlots<{ above?: (props: { busy: boolean }) => unknown }>();
+
+const { t } = useI18n();
+const router = useRouter();
+const store = useOrchestrator();
+const projects = useProjects();
+const board = useBoard();
+const auth = useAuth();
+const overlay = useAssistantOverlay();
+const onb = useOnboarding();
+const now = useNow();
+
+const TARGETS: readonly TrackerTarget[] = ['board', 'jira', 'plane'];
+// Core's prefixes, less `synergy`: only a Синергія launch takes it (docs/specs/2026-11-06-synergy.md).
+const prefixOptions = BRANCH_PREFIXES.filter((p) => p !== 'synergy');
+
+// ── The fields ──────────────────────────────────────────────────────────────
+const title = ref('');
+const text = ref('');
+const repos = ref<string[]>([]);
+const assigneeId = ref('');
+const model = ref('');
+const effort = ref<ThinkingLevel | ''>('');
+const prefix = ref<BranchPrefix>('feature');
+const branchSlug = ref('');
+const baseBranch = ref('');
+const estimate = ref('');
+const worktree = ref(true);
+const hidden = ref(false);
+const deepAnalysis = ref(false);
+const marketer = ref(false);
+const autoRun = ref(false);
+
+const fields = computed<TaskFields>(() => ({
+  title: title.value,
+  text: text.value,
+  repos: repos.value,
+  assigneeId: assigneeId.value,
+  model: model.value,
+  effort: effort.value,
+  prefix: prefix.value,
+  branchSlug: branchSlug.value,
+  baseBranch: baseBranch.value,
+  estimate: estimate.value,
+  worktree: worktree.value,
+  hidden: hidden.value,
+  deepAnalysis: deepAnalysis.value,
+  marketer: marketer.value,
+  autoRun: autoRun.value,
+}));
+
+function apply(f: TaskFields): void {
+  repos.value = [...f.repos];
+  assigneeId.value = f.assigneeId;
+  model.value = f.model;
+  effort.value = f.effort;
+  prefix.value = f.prefix;
+  branchSlug.value = f.branchSlug;
+  baseBranch.value = f.baseBranch;
+  estimate.value = f.estimate;
+  worktree.value = f.worktree;
+  hidden.value = f.hidden;
+  deepAnalysis.value = f.deepAnalysis;
+  marketer.value = f.marketer;
+  autoRun.value = f.autoRun;
+}
+
+// The title and the task text are kept as a draft (lib/drafts.ts), under the request's key: a
+// new card's per project — the slot «Агенти» and «Дошка» share — an edited card's per card, a
+// context's own. Closing the editor keeps them; a save drops them.
+const draft = useDraft({ title, description: text });
+
+// ── The request and the card ────────────────────────────────────────────────
+const request = computed(() => props.request);
+const tracker = computed(() => request.value?.tracker);
+// The card being edited — the request's, or the one «Створити» wrote — resolved from the store,
+// so a realtime edit to it is not lost behind the modal.
+const cardId = ref<string | null>(null);
+const createdCard = ref<Task | undefined>(undefined);
+const card = computed<Task | undefined>(() => {
+  const id = cardId.value;
+  if (!id) return undefined;
+  return board.tasks.find((x) => x.id === id) ?? (createdCard.value?.id === id ? createdCard.value : request.value?.card);
+});
+// This open wrote the card: the request's `after` / `record` may still be owed for it.
+const created = computed(() => !!createdCard.value && createdCard.value.id === cardId.value);
+let afterOwed = false;
+let createdHookFired = false;
+let filedTarget: FindingTarget | undefined;
+// The autoRun switch as the form opened, so a save sends it only when this form changed it.
+let openedAutoRun = false;
+// The images already on the card: an edit appends only the new ones.
+let onCard = new WeakSet<AttachedImage>();
+// Columns a request's `load` learned (a document's origin), joined to the insert.
+let loadedInsert: TaskInsertExtra = {};
+const repoChoices = ref<string[] | undefined>(undefined);
+
+useTaskDetails(() => (props.modelValue ? (cardId.value ?? undefined) : undefined));
+const qaDone = computed(() => card.value?.qaChecklist?.items.filter((i) => i.checked).length ?? 0);
+
+const heading = computed(() => {
+  if (request.value?.heading) return request.value.heading;
+  if (card.value) return t('taskEditor.editTitle');
+  if (deepAnalysis.value) return t('taskEditor.deepTitle');
+  return marketer.value ? t('taskEditor.marketerTitle') : t('taskEditor.newTitle');
+});
+
+// ── Where it lands ──────────────────────────────────────────────────────────
+function projectName(id: string): string {
+  return projects.byId.get(id)?.name ?? store.projects.find((p) => p.id === id)?.name ?? t('taskEditor.unknownProject');
+}
+const firstRepo = computed(() => repos.value[0]);
+const linked = computed(() => repos.value.slice(1));
+const localProject = computed(() => store.projects.find((p) => p.id === firstRepo.value));
+// The workspace the editor opened in: whose projects «Репозиторії» offers while none is picked.
+const workspaceAtOpen = ref<string | undefined>(undefined);
+const workspaceId = computed(() => {
+  const id = firstRepo.value;
+  return (id ? (projects.byId.get(id)?.workspaceId ?? store.projectWorkspace[id]) : undefined) ?? workspaceAtOpen.value;
+});
+// The single accented context name in the head: the workspace the task lands in, or the project
+// of a local one that has no workspace yet.
+const scopeName = computed(() => (workspaceId.value ? projects.workspaceById.get(workspaceId.value)?.name : undefined) ?? localProject.value?.name);
+// The cloud list being re-read because the run never managed to (stores/projects.ts,
+// ensureList): until it answers, the workspace's projects and members are unknown.
+const cloudReading = ref(false);
+
+// The cloud list is the authority on which projects share a workspace; unread (offline), the
+// local rows and their cached workspace stand in.
+const repoPickOptions = computed(() => {
+  const options = repoOptions({
+    projects: projects.listRead
+      ? projects.projects
+      : store.projects.map((p) => ({ id: p.id, name: p.name, workspaceId: store.projectWorkspace[p.id] })),
+    picked: repos.value,
+    workspaceId: workspaceId.value,
+    nameOf: projectName,
+    bound: (id) => !!store.projects.find((p) => p.id === id)?.localRepoPath,
+    t,
+  });
+  const only = repoChoices.value;
+  return only ? options.filter((o) => only.includes(o.value) || repos.value.includes(o.value)) : options;
+});
+const reposSummary = computed(() => (repos.value.length ? repoNames(repos.value, projectName) : t('repos.pickOne')));
+// The repositories of a card that has started are its session's (multi-repo spec, decision 8).
+const reposLocked = computed(() => (card.value && card.value.status !== 'backlog' ? t('repos.started') : undefined));
+function onRepos(next: string[]): void {
+  // A task works in at least one repository: the last one is not unpicked, it is replaced.
+  if (!next.length) {
+    explainBlocked(t('repos.min'));
+    return;
+  }
+  const first = repos.value[0];
+  repos.value = next;
+  // A native harness cannot take a session folder: several repositories go back to «Керманич».
+  if (next.length > 1 && native.value) mode.value = 'managed';
+  if (next[0] !== first) void loadBranches(undefined);
+}
+
+// ── «Виконавець» ────────────────────────────────────────────────────────────
+const membersLoading = ref(false);
+// The workspace's roster; the operator is offered as «я» while it is unread or not reachable
+// (offline), so a card that starts as theirs never shows a raw user id.
+const assigneeOptions = computed<KSelectOption[]>(() => {
+  const roster = (projects.members[workspaceId.value ?? ''] ?? []).map((m) => ({ value: m.userId, label: handleOf(m) }));
+  const me = auth.user?.id;
+  return [
+    { value: '', label: t('taskEditor.unassigned') },
+    ...(me && !roster.some((o) => o.value === me) ? [{ value: me, label: t('taskEditor.me') }] : []),
+    ...roster,
+  ];
+});
+watch(workspaceId, (ws) => void loadMembers(ws));
+async function loadMembers(ws: string | undefined): Promise<void> {
+  if (!ws || projects.members[ws] || !props.modelValue) return;
+  membersLoading.value = true;
+  try {
+    await projects.loadMembers(ws);
+  } catch {
+    /* no roster: the picker offers «не призначено» only */
+  } finally {
+    membersLoading.value = false;
+  }
+}
+function isActive(c: Task): boolean {
+  return ACTIVE_STATUSES.includes(c.status);
+}
+function canAssign(c: Task): boolean {
+  return !!auth.user && canAssignTask(c, auth.user.id, projects.isOwner(c.projectId));
+}
+function onAssignee(id: string): void {
+  const c = card.value;
+  if (!c) {
+    assigneeId.value = id;
+    return;
+  }
+  // Editing: written at once (tasks_guard decides), the field follows the card.
+  if ((c.assigneeId ?? '') === id) return;
+  void board.assignTask(c.id, id || null);
+}
+watch(
+  () => card.value?.assigneeId,
+  (id) => {
+    if (card.value) assigneeId.value = id ?? '';
+  },
+);
+
+// ── Launch parameters ───────────────────────────────────────────────────────
+const folded = ref(false);
+const modelPickOptions = computed(() => modelOptions(store.models));
+// The effort ladder narrows to the chosen model's own; «за замовчуванням» keeps the full ladder.
+const effortPickOptions = computed(() => {
+  const allowed = effortOptions(store.models, model.value || undefined);
+  return EFFORT_OPTIONS.filter((o) => allowed.includes(o.value)).map((o) => ({ value: o.value, label: t(o.labelKey) }));
+});
+const worktreeOn = computed(() => worktree.value || linked.value.length > 0);
+const estimateInvalid = computed(() => estimateMinutesFromText(estimate.value) === 'invalid');
+const branchNameHint = computed(() => {
+  const typed = branchSlug.value.trim();
+  if (!typed) return t('taskEditor.branchNameGenerated');
+  const slug = slugify(typed);
+  return slug === typed ? t('taskEditor.branchNameOwn') : t('taskEditor.branchNameSlugged', { branch: branchName(slug, prefix.value) });
+});
+const baseShown = computed(() => baseBranch.value || localProject.value?.defaultBranch || 'HEAD');
+const branchHint = computed(() => {
+  if (linked.value.length) return t('repos.branchHint');
+  return worktreeOn.value ? t('taskEditor.branchHintWorktree', { base: baseShown.value }) : t('taskEditor.branchHintInplace');
+});
+// The folded row: the branch, where it forks, and the mode.
+const paramsSummary = computed(() =>
+  [
+    `${prefix.value}/${branchSlug.value.trim() ? slugify(branchSlug.value.trim()) : '…'}`,
+    linked.value.length ? t('taskEditor.paramsMulti') : worktreeOn.value ? t('taskEditor.paramsWorktree', { base: baseShown.value }) : t('taskEditor.paramsInplace'),
+    mode.value === 'managed' ? t('agents.native.modeManaged') : mode.value,
+  ].join(' · '),
+);
+
+function flipModes(flip: (m: CardModes, on: boolean) => CardModes, on: boolean): void {
+  const next = flip({ deepAnalysis: deepAnalysis.value, marketer: marketer.value, autoRun: autoRun.value }, on);
+  deepAnalysis.value = next.deepAnalysis;
+  marketer.value = next.marketer;
+  autoRun.value = next.autoRun;
+}
+// A colleague's card cannot be switched to auto-run by me (tasks_guard; the mirror greys it).
+const autoRunLocked = computed(() => autoRunSwitchLocked(autoRun.value, card.value, auth.user?.id ?? ''));
+
+// The fork-base picker: the first repository's local branches. A reopened editor or a replaced
+// repository starts a newer run; an older reply is dropped.
+const branches = ref<string[]>([]);
+const branchesLoading = ref(false);
+let branchesRun = 0;
+async function loadBranches(preferred: string | undefined): Promise<void> {
+  const run = ++branchesRun;
+  const projectId = firstRepo.value;
+  branches.value = [];
+  baseBranch.value = preferred ?? localProject.value?.defaultBranch ?? '';
+  branchesLoading.value = false;
+  if (!projectId || !localProject.value?.localRepoPath) return;
+  branchesLoading.value = true;
+  try {
+    const info = await store.listBranches(projectId);
+    if (run !== branchesRun) return;
+    branches.value = info.branches;
+    if (!baseBranch.value) baseBranch.value = info.default ?? info.current ?? '';
+  } catch {
+    // Non-fatal: the picker keeps the preferred/default value only.
+  } finally {
+    if (run === branchesRun) branchesLoading.value = false;
+  }
+}
+
+// «Режим»: a launch choice, not a card field. Every open starts on the provider's default
+// (docs/specs/2026-11-05-remove-managed-claude-code.md, decision 4).
+const mode = ref<LaunchMode>('managed');
+const native = computed(() => mode.value !== 'managed');
+// A card that continues a «Синергія» prototype runs only in «Керманич», and so does a multi-repo one.
+function modeBlockReason(m: LaunchMode): string | undefined {
+  if (m === 'managed') return undefined;
+  if (request.value?.managedOnly || card.value?.synergyBranch) return t('agents.native.synergyManagedOnly');
+  if (linked.value.length) return t('repos.managedOnly');
+  return undefined;
+}
+function pickMode(m: LaunchMode): void {
+  const reason = modeBlockReason(m);
+  if (reason) explainBlocked(reason);
+  else mode.value = m;
+}
+function explainBlocked(reason: string): void {
+  store.notify(reason, 'info');
+}
+
+// ── The text: helpers, files, images, dictation ─────────────────────────────
+const taskInput = ref<HTMLTextAreaElement | null>(null);
+const nameField = ref<HTMLInputElement | null>(null);
+// The title is derived from the task text until the operator edits it by hand.
+const nameEdited = ref(false);
+watch(text, (v) => {
+  if (!nameEdited.value) title.value = taskNameFromText(v);
+});
+
+const helperOpen = ref(false);
+function closeHelper(): void {
+  helperOpen.value = false;
+  taskInput.value?.focus();
+}
+function onHelper(name: string): void {
+  text.value = prependHelper(text.value, name);
+}
+function onHelpersBtn(): void {
+  if (native.value) explainBlocked(t('agents.native.managedOnly'));
+  else helperOpen.value = !helperOpen.value;
+}
+const dictation = useDictationField({ el: () => taskInput.value, value: text });
+// Файли: the first repository's checkout on this machine — the tree a worktree is cut from. A
+// multi-repo session starts in its session folder, where a repo-relative path names nothing.
+const filesSource = computed(() =>
+  localProject.value?.localRepoPath && !linked.value.length ? { kind: 'project' as const, id: localProject.value.id } : null,
+);
+const mention = useFileMention({ el: () => taskInput.value, value: () => text.value, set: (v) => (text.value = v), enabled: () => !!filesSource.value });
+function onTaskKeydown(e: KeyboardEvent): void {
+  dictation.onKeydown(e);
+  if (e.defaultPrevented) return;
+  if (e.key === '/' && text.value === '' && onBoard.value) {
+    if (native.value) {
+      explainBlocked(t('agents.native.managedOnly'));
+    } else {
+      e.preventDefault();
+      helperOpen.value = true;
+      return;
+    }
+  }
+  mention.onKeydown(e);
+}
+
+const {
+  images,
+  error: imageError,
+  reading: imagesReading,
+  onPaste,
+  onDrop,
+  remove: removeImage,
+  clear: clearImages,
+  addFiles,
+} = useImageAttach();
+const fileInput = ref<HTMLInputElement | null>(null);
+function onFilePick(e: Event): void {
+  const input = e.target as HTMLInputElement;
+  if (input.files) void addFiles(input.files);
+  input.value = '';
+}
+function onImageBtn(): void {
+  if (native.value) explainBlocked(t('agents.native.managedOnly'));
+  else fileInput.value?.click();
+}
+// A native launch sends no images: an image pasted or dropped there is refused with the reason;
+// pasted text goes in as usual. Jira and Plane get no images either.
+function onPasteEvent(e: ClipboardEvent): void {
+  if (onBoard.value && !native.value) {
+    void onPaste(e);
+    return;
+  }
+  const items = [...(e.clipboardData?.items ?? [])];
+  if (!items.some((it) => it.kind === 'file' && it.type.startsWith('image/'))) return;
+  if (!items.some((it) => it.kind === 'string' && it.type === 'text/plain')) e.preventDefault();
+  if (native.value) explainBlocked(t('agents.native.managedOnly'));
+}
+function onDropEvent(e: DragEvent): void {
+  if (onBoard.value && !native.value) {
+    void onDrop(e);
+    return;
+  }
+  if (native.value && [...(e.dataTransfer?.files ?? [])].some((f) => f.type.startsWith('image/'))) explainBlocked(t('agents.native.managedOnly'));
+}
+// A context's images read after the editor opened (a design's screens, a prototype's pages).
+const imagesLoading = ref(false);
+const imagesFailed = ref<string | null>(null);
+const imagesPhase = useLoadPhase(() => imagesLoading.value);
+const imagesNote = computed(() => (imagesFailed.value ? t('taskEditor.imagesFailed', { error: imagesFailed.value }) : ''));
+
+// ── Opening ─────────────────────────────────────────────────────────────────
+const reading = ref(false);
+const readPhase = useLoadPhase(() => reading.value);
+const error = ref<string | null>(null);
+const targets = useTrackerTargets(() => tracker.value?.kind ?? 'bug');
+// «Дошка» is the target unless «Куди» says Jira or Plane.
+const onBoard = computed(() => targets.target.value === 'board');
+// Every open is fresh; a late reply for an earlier one is dropped.
+let generation = 0;
+
+function defaultsOf(projectId: string | undefined) {
+  if (!projectId) return undefined;
+  return store.projects.find((p) => p.id === projectId) ?? projects.byId.get(projectId);
+}
+
+function draftKeyFor(req: TaskEditorRequest, c: Task | undefined): string | null {
+  if (req.draftKey !== undefined) return req.draftKey;
+  if (c) return taskDraftKey(c.id);
+  const scope = repos.value[0] ?? workspaceAtOpen.value;
+  return scope ? newTaskDraftKey(scope) : null;
+}
+
+// Fills the title and text from the opener (a seed, a loaded document), then the draft typed
+// over that same prefill. Unbound first, so the prefill is not stored as an edit.
+function fillText(key: string | null, base: { title: string; text: string }): void {
+  draft.bind(null);
+  draft.bind(key, { title: base.title, description: base.text });
+  nameEdited.value = !!card.value || !!base.title || title.value !== taskNameFromText(text.value);
+}
+
+async function onOpen(): Promise<void> {
+  const gen = ++generation;
+  const req = props.request;
+  if (!req) return;
+  const userId = auth.user?.id ?? '';
+  const stored = req.card ? (board.tasks.find((x) => x.id === req.card!.id) ?? req.card) : undefined;
+  cardId.value = stored?.id ?? null;
+  createdCard.value = undefined;
+  afterOwed = false;
+  createdHookFired = false;
+  filedTarget = undefined;
+  onCard = new WeakSet();
+  loadedInsert = { ...req.insert };
+  repoChoices.value = req.repoChoices;
+  error.value = null;
+  imagesFailed.value = null;
+  helperOpen.value = false;
+  clearImages();
+  folded.value = foldedAtOpen(req.origin, !!stored);
+  workspaceAtOpen.value = req.workspaceId ?? store.selectedWorkspaceId;
+
+  let f: TaskFields;
+  if (stored) {
+    f = fieldsFromCard(stored);
+    // Ids the cloud list no longer holds (a deleted project) are dropped once it is an answer.
+    f.repos = f.repos.filter((id, i) => i === 0 || !projects.listRead || projects.byId.has(id));
+  } else {
+    const seedRepos = req.seed?.repos ?? (store.selectedProjectId ? [store.selectedProjectId] : []);
+    f = newTaskFields(req.origin, { ...req.seed, repos: seedRepos }, defaultsOf(seedRepos[0]), userId);
+  }
+  apply(f);
+  openedAutoRun = f.autoRun;
+  fillText(req.load ? null : draftKeyFor(req, stored), { title: f.title, text: f.text });
+  mode.value = defaultLaunchMode(auth.provider, { synergy: !!req.managedOnly || !!stored?.synergyBranch || f.repos.length > 1 });
+  void loadBranches(f.baseBranch || undefined);
+  if (req.images?.length) void addFiles(req.images);
+  if (tracker.value) targets.pending();
+  else targets.target.value = 'board';
+  void nextTick(() => (stored || f.title ? nameField.value : taskInput.value)?.focus());
+
+  // The cloud list: the workspace's projects, members and trackers wait for it.
+  if (!projects.listRead) {
+    cloudReading.value = true;
+    try {
+      await projects.ensureList();
+    } catch {
+      /* offline: the local rows stand in */
+    } finally {
+      if (gen === generation) cloudReading.value = false;
+    }
+    if (gen !== generation) return;
+  }
+  void loadMembers(workspaceId.value);
+  if (tracker.value) targets.reset(workspaceId.value);
+  if (req.loadImages) void readImages(gen, req.loadImages);
+  if (req.load) await readText(gen, req);
+}
+
+async function readText(gen: number, req: TaskEditorRequest): Promise<void> {
+  reading.value = true;
+  try {
+    const got = await req.load!();
+    if (gen !== generation) return;
+    if (got.repos?.length) repos.value = [...got.repos];
+    if (got.repoChoices) repoChoices.value = got.repoChoices;
+    if (got.deepAnalysis !== undefined) flipModes(withDeepAnalysis, got.deepAnalysis);
+    loadedInsert = { ...loadedInsert, ...got.insert };
+    title.value = got.title ?? title.value;
+    text.value = got.text ?? text.value;
+    fillText(draftKeyFor(req, undefined), { title: title.value, text: text.value });
+  } catch (e) {
+    if (gen === generation) error.value = errorText(e);
+  } finally {
+    if (gen === generation) reading.value = false;
+  }
+}
+
+async function readImages(gen: number, load: () => Promise<File[]>): Promise<void> {
+  imagesLoading.value = true;
+  try {
+    const files = await load();
+    if (gen === generation) await addFiles(files);
+  } catch (e) {
+    if (gen === generation) imagesFailed.value = errorText(e);
+  } finally {
+    if (gen === generation) imagesLoading.value = false;
+  }
+}
+
+watch(
+  () => props.modelValue,
+  (open) => {
+    if (open) void onOpen();
+    else {
+      generation += 1;
+      dictation.cancel();
+      helperOpen.value = false;
+      mention.open.value = false;
+      draft.bind(null);
+    }
+  },
+  { immediate: true },
+);
+// Another request while open: the same flow (a test run's picks changed its title and text)
+// refills those; anything else is a fresh open.
+watch(
+  () => props.request,
+  (next, prev) => {
+    if (!props.modelValue || !next || next === prev) return;
+    if (prev && next.origin === prev.origin && next.card?.id === prev.card?.id && next.draftKey === prev.draftKey && !cardId.value) {
+      title.value = next.seed?.title ?? '';
+      text.value = next.seed?.text ?? '';
+      fillText(draftKeyFor(next, undefined), { title: title.value, text: text.value });
+      if (next.images !== prev.images) {
+        clearImages();
+        if (next.images?.length) void addFiles(next.images);
+      }
+      return;
+    }
+    void onOpen();
+  },
+);
+onBeforeUnmount(() => {
+  generation += 1;
+});
+
+// ── What may be done ────────────────────────────────────────────────────────
+const launchOffered = computed(() => request.value?.launchable !== false && onBoard.value);
+const unboundRepo = computed(() => repos.value.find((id) => !store.projects.find((p) => p.id === id)?.localRepoPath));
+const loading = computed(() => reading.value || cloudReading.value || imagesLoading.value || imagesReading.value > 0);
+// A card needs a project the cloud can check membership against; the publish hatch below is the
+// way out of a local-only one.
+const needsPublish = computed(() => onBoard.value && !!firstRepo.value && projects.listRead && !projects.byId.has(firstRepo.value));
+const canSave = computed(() => {
+  if (loading.value || !title.value.trim()) return false;
+  if (!onBoard.value) return targets.trackerReady.value;
+  return !fieldsProblem(fields.value) && !needsPublish.value;
+});
+// Why «Запустити» cannot act here, or '' when it can.
+const launchBlock = computed(() => {
+  if (!repos.value.length) return t('repos.pickOne');
+  if (unboundRepo.value) return repos.value.length > 1 ? t('repos.bindOne', { project: projectName(unboundRepo.value) }) : t('agents.hints.bind');
+  const userId = auth.user?.id ?? '';
+  if (assigneeId.value && assigneeId.value !== userId) return t('taskEditor.launchOther');
+  if (card.value && !canRunTask(card.value, userId)) return t('taskEditor.launchOther');
+  if (card.value && isActive(card.value)) return t('taskEditor.launchActive');
+  if (!text.value.trim()) return t('taskEditor.footDescribe');
+  return '';
+});
+const canLaunch = computed(() => canSave.value && launchOffered.value && !launchBlock.value);
+const staleCard = computed(() => !!card.value && isStaleTask(card.value, now.value));
+const footNote = computed(() => {
+  if (staleCard.value) return t('taskEditor.staleNote');
+  if (launchOffered.value && launchBlock.value) return launchBlock.value;
+  return request.value?.footNote ?? '';
+});
+// The single repository is not bound on this machine: the wizard connects it (clone or a folder).
+const bindable = computed(() => launchOffered.value && repos.value.length === 1 && !!unboundRepo.value && !error.value);
+function bindRepo(): void {
+  const id = unboundRepo.value;
+  if (id) onb.openWizard({ mode: 'connect', projectId: id, doneLabel: t('taskEditor.bindDone'), onDone: () => undefined });
+}
+
+// Every refusal `POST /sessions/from-task` can produce, phrased for the person who pressed the
+// button; anything else is shown as the api said it. A dropped connection is a TypeError whose
+// message is the browser's own English text.
+function launchErrorText(e: unknown): string {
+  if (e instanceof TypeError) return t('taskEditor.launchError.unreachable');
+  const raw = errorText(e);
+  const refusal = ASSIGNMENT_REFUSALS[raw];
+  if (refusal) return t(refusal);
+  switch (raw) {
+    case 'task not found':
+      return t('taskEditor.launchError.notFound');
+    case 'task already claimed':
+      return t('taskEditor.launchError.claimed');
+    case 'task is already running':
+      return t('taskEditor.launchError.running');
+    case 'not signed in':
+      return t('taskEditor.launchError.notSignedIn');
+    case 'project not bound':
+      return t('agents.hints.bind');
+    default:
+      return raw;
+  }
+}
+
+function canForceStop(c: Task): boolean {
+  if (!isActive(c)) return false;
+  return (!!auth.user && c.assigneeId === auth.user.id) || projects.isOwner(c.projectId);
+}
+
+// ── Submitting ──────────────────────────────────────────────────────────────
+const pressed = ref<'save' | 'launch'>('save');
+const submitAction = useAsyncAction((launch: boolean) => (onBoard.value ? fileCard(launch) : fileIssue()), {
+  onError: (e) => (error.value = errorText(e)),
+});
+const submitting = submitAction.busy;
+const publishInto = ref('');
+const workspaceOptions = computed(() => projects.workspaces.map((w) => ({ value: w.id, label: w.name })));
+// A publish is permanent, so it is asked for explicitly. It reuses the LOCAL project id, so
+// bindings, sessions and worktrees survive (stores/projects.ts publish()).
+const publishAction = useAsyncAction(
+  async () => {
+    const row = localProject.value;
+    if (!row || !publishInto.value) return;
+    error.value = null;
+    await projects.publish(row, publishInto.value);
+    await submit(false);
+  },
+  { onError: (e) => (error.value = errorText(e)) },
+);
+const deleteAction = useAsyncAction(async () => {
+  const c = card.value;
+  if (!c) return;
+  const ok = await confirmAction({
+    title: t('confirmations.deleteCard'),
+    message: t('agents.notify.deleteCard', { title: c.title }),
+    confirmLabel: t('confirmations.label.delete'),
+  });
+  if (ok && (await board.deleteTask(c.id))) close(false);
+});
+// The editor is locked (persistent, fields inert, every button down) while anything writes.
+const locked = computed(() => submitting.value || publishAction.busy.value || deleteAction.busy.value);
+
+async function submit(launch: boolean): Promise<void> {
+  pressed.value = launch ? 'launch' : 'save';
+  // The phrase being spoken belongs to the task: it lands before the form is read.
+  await dictation.beforeSubmit();
+  if (launch ? !canLaunch.value : !canSave.value) return;
+  await submitAction.run(launch);
+}
+
+function onEditorKeydown(e: KeyboardEvent): void {
+  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+    e.preventDefault();
+    if (canLaunch.value && !locked.value) void submit(true);
+  }
+}
+
+async function fileCard(launch: boolean): Promise<void> {
+  const req = request.value;
+  const userId = auth.user?.id;
+  if (!req) return;
+  if (!userId) throw new Error(t('taskEditor.loginFirst'));
+  error.value = null;
+  const problem = fieldsProblem(fields.value);
+  if (problem === 'estimate') throw new Error(t('taskEditor.estimateInvalid'));
+  if (problem) return;
+  const fresh = images.value.filter((img) => !onCard.has(img));
+  let c = card.value;
+  if (!c) {
+    const extra = { ...loadedInsert, ...(req.before ? await req.before() : {}) };
+    const made = await board.createTask(taskInsertFromFields(fields.value, extra), fresh.map(imageToFile));
+    if (!made) throw new Error(t('taskEditor.createFailed'));
+    c = made;
+    createdCard.value = made;
+    cardId.value = made.id;
+    for (const img of fresh) onCard.add(img);
+    openedAutoRun = made.autoRun;
+    afterOwed = true;
+    // The card holds the text now; a retry edits it, so further edits are its draft.
+    draft.discard();
+    draft.bind(taskDraftKey(made.id));
+    if (!createdHookFired) {
+      createdHookFired = true;
+      req.onCreated?.(made);
+    }
+  } else {
+    if (!(await board.updateTaskFields(c.id, taskPatchFromFields(fields.value, openedAutoRun, c)))) throw new Error(t('taskEditor.updateFailed'));
+    openedAutoRun = autoRun.value && !deepAnalysis.value && !marketer.value;
+    if (fresh.length && (await board.addTaskImages(c.id, fresh.map(imageToFile)))) for (const img of fresh) onCard.add(img);
+  }
+  if (afterOwed) {
+    await req.after?.(c);
+    await req.record?.({ kind: 'board', taskId: c.id });
+    afterOwed = false;
+  }
+  draft.discard();
+  if (!launch) {
+    const wasNew = created.value;
+    close(false);
+    if (wasNew) reveal(c);
+    return;
+  }
+  const runtime = nativeRuntimeFor(mode.value);
+  let session;
+  try {
+    session = await api.createSessionFromTask(c.id, runtime ? undefined : images.value.map((i) => ({ data: i.data, mimeType: i.mimeType })), runtime);
+  } catch (e) {
+    // The card is saved either way; the editor stays open on it, so a retry launches the same card.
+    throw new Error(launchErrorText(e));
+  }
+  close(false);
+  // A multi-repo session is listed under its workspace only: revealSession moves the scope there.
+  store.revealSession(session);
+  overlay.close();
+  if (router.currentRoute.value.name !== 'agents') void router.push({ name: 'agents' });
+}
+
+// Jira or Plane: the issue first, then the opener's record of it; a refused record keeps the
+// issue, and a retry records it again instead of filing a second one.
+async function fileIssue(): Promise<void> {
+  const req = request.value;
+  if (!req?.tracker) return;
+  error.value = null;
+  filedTarget ??= await targets.createIssue(title.value.trim(), text.value, req.tracker.labels);
+  if (!filedTarget) return;
+  await req.record?.(filedTarget);
+  const dest = filedTarget;
+  draft.discard();
+  close(false);
+  if (dest.kind !== 'board') store.notify(t(dest.kind === 'jira' ? 'taskEditor.filedJira' : 'taskEditor.filedPlane', { key: dest.key }), 'info');
+}
+
+// After «Створити» the operator stays where they were (decision 7): «Агенти» shows its own card
+// in «Задачі», «Дошка» shows the card in its column, everywhere else a toast offers «Відкрити».
+function reveal(c: Task): void {
+  const req = request.value;
+  const mine = !!auth.user && c.assigneeId === auth.user.id;
+  const here = router.currentRoute.value.name;
+  if (req?.origin === 'board' && here === 'board' && !c.hidden) return;
+  if (req?.origin === 'agents' && here === 'agents' && mine) {
+    store.setBucket('tasks');
+    return;
+  }
+  const message = req?.createdMessage?.(c) ?? t('taskEditor.created', { title: c.title, project: projectName(c.projectId) });
+  store.notify(message, 'info', 6000, { label: t('taskEditor.open'), run: () => openCard(c, mine) });
+}
+
+// «Відкрити»: the operator's own card in «Задачі», anyone else's on «Дошка», opened there.
+function openCard(c: Task, mine: boolean): void {
+  overlay.close();
+  if (mine) {
+    const listed = store.selectedProjectId === c.projectId || (!store.selectedProjectId && store.selectedWorkspaceId === store.projectWorkspace[c.projectId]);
+    if (!listed) store.selectProject(c.projectId);
+    store.setBucket('tasks');
+    void router.push({ name: 'agents' });
+    return;
+  }
+  void router.push({ name: 'board', query: { task: c.id } });
+}
+
+function onForceStop(c: Task): void {
+  close(false);
+  request.value?.forceStop?.(c);
+}
+
+async function copy(): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(text.value);
+    store.notify(t('taskEditor.copied'), 'info');
+  } catch (e) {
+    store.notify(errorText(e), 'error');
+  }
+}
+
+function close(open: boolean): void {
+  if (!open) emit('update:modelValue', false);
+}
+</script>
+
+<style scoped lang="scss">
+.task-editor__headmeta {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.task-editor__spacer {
+  flex: 1;
+}
+// The workspace name — the single context label in this head, centred by the two spacers.
+.task-editor__ws {
+  font-family: var(--k-font-ui);
+  font-size: 13.5px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  color: var(--k-accent);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.task-editor__esc {
+  font-size: 11.5px;
+  color: var(--k-muted);
+}
+
+.task-editor {
+  display: grid;
+  grid-template-columns: 1fr 320px;
+}
+// Tight gutters: both columns stack a growing set of blocks, and every pixel decides whether the
+// form fits a laptop window without scrolling its body.
+.task-editor__main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px 24px;
+  border-right: 1px solid var(--k-line);
+}
+.task-editor__side {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 16px;
+  padding: 18px 24px;
+  background: var(--k-surface);
+}
+
+// The flush body supplies no padding of its own, so this strip carries the form's gutter.
+.task-editor__publish {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--k-sp-3);
+  padding: 16px 24px;
+  border-top: 1px solid var(--k-line);
+  background: var(--k-surface);
+}
+.task-editor__publish > p {
+  flex: 1 0 100%;
+}
+
+.task-editor__label {
+  font-family: var(--k-font-ui);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--k-muted);
+  margin-bottom: 8px;
+}
+.task-editor__label--strong {
+  color: var(--k-text);
+}
+.task-editor__label-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+.task-editor__label-row .task-editor__label {
+  margin-bottom: 0;
+}
+.task-editor__hint-inline {
+  font-size: 11px;
+  color: var(--k-muted);
+}
+
+.task-editor__task {
+  width: 100%;
+  background: var(--k-surface);
+  border: none;
+  border-left: 2px solid var(--k-accent);
+  border-radius: var(--k-r);
+  color: var(--k-text);
+  font-family: var(--k-font-mono);
+  font-size: 13.5px;
+  line-height: 1.7;
+  padding: 12px 13px;
+  resize: vertical;
+  outline: none;
+}
+.task-editor__task::placeholder {
+  color: var(--k-muted);
+}
+// The anchor the Хелпери panel hangs from.
+.task-editor__task-wrap {
+  position: relative;
+}
+.task-editor__dictate {
+  margin-top: 6px;
+}
+
+.task-editor__attach {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.task-editor__attach-btn {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 10px;
+  background: transparent;
+  border: 1px solid var(--k-line);
+  border-radius: var(--k-r);
+  color: var(--k-muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+.task-editor__attach-btn:hover:not(:disabled):not(.task-editor__attach-btn--blocked) {
+  border-color: var(--k-accent);
+  color: var(--k-text);
+}
+// «@ Файл» without a checkout to read, or a «Керманич»-only control in a native «Режим»: shown,
+// so the feature is findable, but inert.
+.task-editor__attach-btn:disabled,
+.task-editor__attach-btn--blocked {
+  opacity: 0.5;
+  cursor: default;
+}
+.task-editor__attach-note {
+  font-size: 11.5px;
+  color: var(--k-muted);
+}
+.task-editor__file {
+  display: none;
+}
+
+.task-editor__name {
+  border-top: 1px solid var(--k-line);
+  padding-top: 16px;
+}
+.task-editor__run {
+  border-top: 1px solid var(--k-line);
+  padding-top: 16px;
+}
+// Native «Режим»: the selects take no pointer events, so hover and click land on the block.
+.task-editor__run--blocked .k-select {
+  pointer-events: none;
+}
+.task-editor__run--blocked:focus-visible {
+  outline: 1px solid var(--k-accent);
+  outline-offset: 2px;
+}
+.task-editor__duo {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+.task-editor__name-input {
+  width: 100%;
+  background: var(--k-bg);
+  border: 1px solid var(--k-line);
+  border-radius: var(--k-r);
+  color: var(--k-text);
+  font-family: var(--k-font-mono);
+  font-size: 13px;
+  padding: 9px 11px;
+  outline: none;
+}
+.task-editor__name-input::placeholder {
+  color: var(--k-muted);
+}
+.task-editor__name-input:focus {
+  border-color: var(--k-accent);
+}
+.task-editor__hint {
+  margin: 7px 0 0;
+  font-family: var(--k-font-mono);
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--k-muted);
+  overflow-wrap: anywhere;
+}
+.task-editor__hint--error {
+  color: var(--k-danger);
+}
+.task-editor__error {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--k-accent);
+}
+
+// «Гілка» and «Оцінка, год»: a text input with the box's frame and focus ring.
+.task-editor__box {
+  background: var(--k-bg);
+  border: 1px solid var(--k-line-strong);
+  border-radius: var(--k-r);
+  padding: 10px 12px;
+  font-family: var(--k-font-mono);
+  font-weight: 500;
+  font-size: 13px;
+  color: var(--k-text);
+}
+.task-editor__box--edit {
+  display: flex;
+  align-items: baseline;
+  cursor: text;
+}
+.task-editor__box--edit:focus-within {
+  border-color: var(--k-accent);
+}
+// The prefix chip (KSelect `inline`), a slash, then the slug input — the branch in the order it
+// lands. The chip is taller than a line of text, so the box trades vertical padding for it.
+.task-editor__box--prefixed {
+  align-items: center;
+  padding: 8px 12px 8px 8px;
+}
+.task-editor__branch-slash {
+  flex: none;
+  padding: 0 5px 0 6px;
+  color: var(--k-muted);
+}
+.task-editor__box-input {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  outline: none;
+  color: inherit;
+  font: inherit;
+}
+.task-editor__box-input::placeholder {
+  color: var(--k-muted);
+  font-weight: 400;
+}
+
+// «Параметри запуску ▸»: the folded launch parameters, one line that opens them.
+.task-editor__fold {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  text-align: left;
+  cursor: pointer;
+  color: inherit;
+}
+.task-editor__fold-line {
+  padding: 10px 12px;
+  background: var(--k-bg);
+  border: 1px solid var(--k-line-strong);
+  border-radius: var(--k-r);
+  font-family: var(--k-font-mono);
+  font-size: 12.5px;
+  color: var(--k-text);
+  overflow-wrap: anywhere;
+}
+.task-editor__fold:hover .task-editor__fold-line,
+.task-editor__fold:focus-visible .task-editor__fold-line {
+  border-color: var(--k-accent);
+}
+
+.task-editor__seg {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  background: var(--k-line-strong);
+  border: 1px solid var(--k-line-strong);
+  border-radius: var(--k-r);
+  overflow: hidden;
+}
+// Labels of uneven length (`Керманич` beside `omp`): each starts at its own width, and a row that
+// runs out of room wraps rather than truncating a label.
+.task-editor__seg--fit .task-editor__seg-btn {
+  flex: 1 0 auto;
+}
+.task-editor__seg-btn {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 8px;
+  background: var(--k-bg);
+  border: 0;
+  color: var(--k-muted);
+  font-family: var(--k-font-mono);
+  font-weight: 500;
+  font-size: 12px;
+  text-align: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.task-editor__seg-btn:hover:not(.task-editor__seg-btn--blocked):not(:disabled) {
+  color: var(--k-text);
+}
+.task-editor__seg-btn--blocked,
+.task-editor__seg-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.task-editor__seg-btn--active {
+  background: var(--k-accent);
+  color: var(--k-on-accent);
+}
+
+.task-editor__block {
+  border-top: 1px solid var(--k-line);
+  padding-top: 16px;
+}
+.task-editor__block--stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.task-editor__check-desc {
+  margin: 3px 0 0;
+  padding-left: 24px;
+  font-family: var(--k-font-ui);
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--k-muted);
+}
+.task-editor__check-desc--flush {
+  padding-left: 0;
+  margin-bottom: 8px;
+}
+.task-editor__qa {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.task-editor__qa-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.task-editor__from {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.task-editor__from-label {
+  flex: 0 0 auto;
+  font-size: 11.5px;
+  color: var(--k-muted);
+}
+.task-editor__from :deep(.k-select) {
+  flex: 1;
+  min-width: 0;
+}
+.task-editor__from :deep(.k-select__input) {
+  background: var(--k-bg);
+  font-size: 12.5px;
+  padding: 8px 10px;
+  width: 100%;
+  min-width: 0;
+}
+
+.task-editor__foot {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.task-editor__foot-hint {
+  font-size: var(--k-fs-xs);
+  color: var(--k-muted);
+}
+.task-editor__foot-hint--warn {
+  color: var(--k-warning);
+}
+.task-editor__bind {
+  flex: none;
+  padding: 5px 9px;
+  background: transparent;
+  border: 1px solid var(--k-line);
+  border-radius: var(--k-r);
+  color: var(--k-text);
+  font-size: 11.5px;
+  cursor: pointer;
+
+  &:hover:not(:disabled) { border-color: var(--k-accent); }
+  &:disabled { opacity: 0.5; cursor: default; }
+}
+.task-editor__kbd {
+  margin-left: var(--k-sp-2);
+}
+</style>

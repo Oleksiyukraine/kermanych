@@ -52,7 +52,7 @@ import { todoPlainText } from '../lib/home-todo';
 import { SETTINGS_CATEGORIES } from '../lib/settings';
 import { nextMode } from '../lib/message-mode';
 import { defaultLaunchMode, nativeRuntimeFor } from '../lib/native-session';
-import { taskInsertFromDraft } from '../lib/tasks-view';
+import { quickTaskInsert } from '../lib/task-editor';
 import { IS_PREVIEW } from '../lib/preview';
 import { formatFiring, machineTimeZone, scheduleUndo } from '../lib/schedules';
 import { cukBoardRows, cukScheduleRows, cukSessionRows, findSessionByRef } from '../lib/cuk-digest';
@@ -523,7 +523,7 @@ export const useCukChat = defineStore('cuk-chat', () => {
     }
     const userId = auth.user?.id;
     if (!userId) {
-      result('error', globalTr.t('agents.launcher.loginFirst'));
+      result('error', globalTr.t('taskEditor.loginFirst'));
       return;
     }
     const local = store.projects.find((p) => p.id === project.id);
@@ -531,21 +531,17 @@ export const useCukChat = defineStore('cuk-chat', () => {
       result('warn', globalTr.t('cuk.result.projectUnbound', { project: project.name }));
       return;
     }
+    // The card «Нова задача» on «Агенти» would start with (lib/task-editor.ts), assigned to me.
     const created = await board.createTask(
-      taskInsertFromDraft(
+      quickTaskInsert(
+        'agents',
         {
-          name: action.title ?? taskNameFromText(action.task),
-          task: action.task,
-          model: local?.defaultModel,
-          effort: local?.defaultEffort,
-          prefix: 'feature',
-          worktree: true,
-          hidden: false,
-          deepAnalysis: !!action.deepAnalysis,
-          marketer: !!action.marketer,
-          autoRun: false,
+          repos: [project.id],
+          title: action.title ?? taskNameFromText(action.task),
+          text: action.task,
+          mode: action.deepAnalysis ? 'deepAnalysis' : action.marketer ? 'marketer' : 'task',
         },
-        project.id,
+        local,
         userId,
       ),
     );

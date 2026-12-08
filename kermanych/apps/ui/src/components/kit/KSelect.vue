@@ -10,7 +10,7 @@
          instead of scrolled through 26 rows. The input stays HERE, inside the component's
          own subtree, rather than in the teleported list: a QDialog (KModal) re-grabs focus
          from anything under <body>, so a search box parked in the popup would be unfocusable
-         inside the very form that needs it most — the «Нова задача» launcher. -->
+         inside the very form that needs it most — the task form («Нова задача»). -->
     <div
       v-if="searchable"
       ref="shellEl"
@@ -200,7 +200,7 @@ const props = defineProps<{
   summary?: string;
   // A token for the inside of another field, not a field of its own: no frame, no surface, no
   // caption — `label` becomes the control's accessible name — and sized to the value it holds.
-  // The launcher's «Гілка» box puts the branch prefix here, in front of the slug input, so the
+  // The task form's «Гілка» box puts the branch prefix here, in front of the slug input, so the
   // prefix is picked where it is read. Button form only; `searchable` keeps its framed shell.
   inline?: boolean;
 }>();
@@ -745,7 +745,7 @@ onBeforeUnmount(close);
 
 // ── Inline variant ──────────────────────────────────────────────────────────
 //
-// A token inside a host field (the launcher's «Гілка» box): the host owns the frame, the
+// A token inside a host field (the task form's «Гілка» box): the host owns the frame, the
 // surface and the focus ring of the whole row, so this trigger is a tinted chip in the accent
 // — the one part of the row that opens a list, told apart from the text around it without a
 // second frame nested in the first. The open and keyboard states outline the chip only.
