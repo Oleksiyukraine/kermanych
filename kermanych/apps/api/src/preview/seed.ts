@@ -94,6 +94,7 @@ export function seedDemo(registry: RegistryService): void {
         registry.updateSession(child.id, { ompSessionId: randomUUID() });
       }
     }
+    return s;
   };
 
   // Acme Web covers all ten statuses, both isolation modes, and one archived row.
@@ -113,7 +114,66 @@ export function seedDemo(registry: RegistryService): void {
     { name: "Стара фіча", branch: "feature/legacy", status: "done", archived: true, model: "sonnet-4.5", usage: { input: 2_400, output: 800, cacheRead: 51_000, cacheWrite: 3_300, cost: 0.19 } },
     { name: "Синергія: /users/42", branch: "synergy/users-42", status: "done", model: "sonnet-5.5", synergy: { page: "/users/42" }, usage: { input: 900, output: 400, cacheRead: 30_000, cacheWrite: 2_000, cost: 0.05 } },
   ];
-  for (const r of acmeRows) seed(acme.id, r);
+  const acmeIds = new Map(acmeRows.map((r) => [r.name, seed(acme.id, r).id]));
+
+  // «Знахідки» on sessions the operator no longer opens — a merged one, an archived one — so the
+  // board's «Знахідки» tab has open, filed and dismissed rows, and one problem seen twice.
+  const merged = acmeIds.get("Логотип у хедері")!;
+  const legacy = acmeIds.get("Стара фіча")!;
+  const theme = acmeIds.get("Темна тема")!;
+  const leak = registry.addFinding(merged, {
+    title: "Токен сесії потрапляє в логи запитів",
+    kind: "security",
+    context: "Middleware логування пише заголовок Authorization повністю, тож токен лишається у файлах логів.",
+    evidence: ["src/server/log-requests.ts:18"],
+    acceptanceCriteria: ["Заголовок Authorization у логах замасковано"],
+    suggestedFix: "Маскувати чутливі заголовки перед записом.",
+  });
+  registry.addFindingSighting(leak.id, legacy, ["src/server/log-requests.ts:18", "logs/app.log містить «Bearer eyJ…»"]);
+  registry.addFinding(merged, {
+    title: "Дата в таблиці замовлень залежить від локалі машини",
+    kind: "bug",
+    context: "Тест очікує «Oct 19, 2026», а на машині з uk-UA бачить «19 жовт. 2026 р.».",
+    evidence: ["src/orders/orders-table.test.tsx:42"],
+    acceptanceCriteria: ["Тест проходить за будь-якої локалі машини"],
+  });
+  registry.addFinding(legacy, {
+    title: "README описує команду deploy, якої немає в package.json",
+    kind: "docs",
+    context: "Розділ «Розгортання» радить `pnpm deploy`, але такого скрипта немає.",
+    evidence: ["README.md:88", "package.json:5"],
+    acceptanceCriteria: ["README називає наявну команду розгортання"],
+  });
+  const filed = registry.addFinding(theme, {
+    title: "Кольори графіків не мають темного варіанта",
+    kind: "tech-debt",
+    context: "Палітра графіків задана сталими кольорами, тож у темній темі лінії зливаються з фоном.",
+    evidence: ["src/charts/palette.ts:3"],
+    acceptanceCriteria: ["Графіки читаються в обох темах"],
+  });
+  registry.resolveFinding(theme, filed.id, { status: "filed", target: { kind: "jira", key: "ACME-214", url: "https://acme.atlassian.net/browse/ACME-214" } });
+  const dropped = registry.addFinding(theme, {
+    title: "Зайвий console.log у перемикачі теми",
+    kind: "tech-debt",
+    context: "Перемикач теми пише в консоль при кожному кліку.",
+    evidence: ["src/theme/toggle.ts:12"],
+    acceptanceCriteria: ["Перемикач нічого не пише в консоль"],
+  });
+  registry.resolveFinding(theme, dropped.id, { status: "dismissed" });
+  // A finding filed as a board card that «Посіпака» already took: its row shows the base check.
+  const paged = registry.addFinding(acmeIds.get("Пагінація списку")!, {
+    title: "Пагінація губить останню сторінку при 20 рядках",
+    kind: "bug",
+    context: "Коли рядків рівно 20, кнопка «Далі» зникає, і другу сторінку не відкрити.",
+    evidence: ["src/list/paginate.ts:31"],
+    acceptanceCriteria: ["При 20 рядках друга сторінка відкривається"],
+  });
+  registry.resolveFinding(paged.sessionId, paged.id, { status: "filed", target: { kind: "board", taskId: randomUUID() } });
+  registry.setFindingBaseCheck(paged.id, {
+    at: new Date().toISOString(),
+    paths: ["src/list/paginate.ts"],
+    commits: [{ sha: "4f1c2a9e7b3d5f60a1b2c3d4e5f60718293a4b5c", subject: "fix(list): count pages with ceil", at: new Date().toISOString() }],
+  });
 
   // A second project so the project switcher has something to switch to.
   const kmqRows: Demo[] = [

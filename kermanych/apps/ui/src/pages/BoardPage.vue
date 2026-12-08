@@ -1,10 +1,10 @@
 <template>
   <main class="board">
-    <!-- VIEW SWITCHER — exists when the scoped workspace mirrors a Jira, a Linear and/or a
-         Plane board. «Задачі» is the native five-column board, untouched; «Jira»/«Linear»/
-         «Plane» reproduce each mirrored board's own columns. A workspace may mirror several
-         trackers at once, so the tabs appear independently. -->
-    <div v-if="jiraAvailable || linearAvailable || planeAvailable" class="board__views" role="tablist">
+    <!-- VIEW SWITCHER — always there: «Задачі» is the native five-column board, untouched;
+         «Знахідки» is the project-wide findings inbox of the scope (docs/specs/2026-12-08-findings-
+         inbox.md), any scope included; «Jira»/«Linear»/«Plane» reproduce each mirrored board's own
+         columns and appear when the scoped workspace mirrors that tracker — several may at once. -->
+    <div class="board__views" role="tablist">
       <button
         class="board__view mono"
         :class="{ 'board__view--on': boardView === 'tasks' }"
@@ -12,6 +12,16 @@
         :aria-selected="boardView === 'tasks'"
         @click="setBoardView('tasks')"
       >{{ t('board.viewSwitch.tasks') }}</button>
+      <!-- The count is the scope's open findings as its sessions report them: live, no request. -->
+      <button
+        class="board__view mono"
+        :class="{ 'board__view--on': boardView === 'findings' }"
+        role="tab"
+        :aria-selected="boardView === 'findings'"
+        @click="setBoardView('findings')"
+      >{{ t('board.viewSwitch.findings') }}<span v-if="openFindings.total > 0" class="board__view-count">{{
+        openFindings.total
+      }}</span></button>
       <button
         v-if="jiraAvailable"
         class="board__view mono"
@@ -37,6 +47,8 @@
         @click="setBoardView('plane')"
       >{{ t('board.viewSwitch.plane') }}</button>
     </div>
+
+    <FindingsInbox v-if="boardView === 'findings'" />
 
     <JiraBoardView
       v-if="boardView === 'jira' && local.selectedWorkspaceId"
@@ -526,6 +538,8 @@ import { taskSourceLabel } from '../lib/doc-task';
 import JiraBoardView from 'components/jira/JiraBoardView.vue';
 import LinearBoardView from 'components/linear/LinearBoardView.vue';
 import PlaneBoardView from 'components/plane/PlaneBoardView.vue';
+import FindingsInbox from 'components/findings/FindingsInbox.vue';
+import { useFindingsScope } from '../composables/useFindingsScope';
 import { useJira } from 'stores/jira';
 import { useLinear } from 'stores/linear';
 import { usePlane } from 'stores/plane';
@@ -543,38 +557,39 @@ const jiraStore = useJira();
 const linearStore = useLinear();
 const planeStore = usePlane();
 
-// ── the Jira / Linear / Plane view switcher ───────────────────────────────────
-// Probed per scoped workspace; no integration (or no workspace scope at all — «Дошка
-// команди» across groups has no single board to show) means no switcher and the page is
-// exactly what it was before the integrations existed. Jira, Linear and Plane are
-// independent: a workspace may mirror any of them, or several.
+// ── the view switcher: «Задачі», «Знахідки», Jira / Linear / Plane ───────────
+// «Задачі» and «Знахідки» are always there. The trackers are probed per scoped workspace; no
+// integration (or no workspace scope at all — «Дошка команди» across groups has no single board
+// to show) means no tracker tab. Jira, Linear and Plane are independent: a workspace may mirror
+// any of them, or several.
 //
-// The chosen tab IS the default: picking «Jira»/«Linear»/«Plane» persists per workspace (the
-// kermanych.agents.tab idiom), so the next visit opens on it — falling back to the native
-// board whenever that integration is gone.
-type BoardViewKind = 'tasks' | 'jira' | 'linear' | 'plane';
+// The chosen tab IS the default: picking a tab persists per workspace (the kermanych.agents.tab
+// idiom; «nothing selected» is a slot of its own), so the next visit opens on it — falling back
+// to the native board whenever that integration is gone. A workspace with nothing remembered
+// opens on «Задачі».
+type BoardViewKind = 'tasks' | 'findings' | 'jira' | 'linear' | 'plane';
 const boardView = ref<BoardViewKind>('tasks');
 const jiraAvailable = computed(() => !!local.selectedWorkspaceId && !!jiraStore.integration);
 const linearAvailable = computed(() => !!local.selectedWorkspaceId && !!linearStore.integration);
 const planeAvailable = computed(() => !!local.selectedWorkspaceId && !!planeStore.integration);
+// The «Знахідки» tab's count: the same scope the inbox lists (composables/useFindingsScope.ts).
+const { open: openFindings } = useFindingsScope();
 
-const viewKey = (ws: string) => `kermanych.board-view.${ws}`;
+const viewKey = (ws: string | undefined) => `kermanych.board-view.${ws ?? '-'}`;
 
 function setBoardView(v: BoardViewKind): void {
   boardView.value = v;
-  const ws = local.selectedWorkspaceId;
-  if (!ws) return;
   try {
-    localStorage.setItem(viewKey(ws), v);
+    localStorage.setItem(viewKey(local.selectedWorkspaceId), v);
   } catch {
     /* storage unavailable — the choice still holds for this session */
   }
 }
 
-function readBoardView(ws: string): BoardViewKind {
+function readBoardView(ws: string | undefined): BoardViewKind {
   try {
     const v = localStorage.getItem(viewKey(ws));
-    return v === 'jira' || v === 'linear' || v === 'plane' ? v : 'tasks';
+    return v === 'findings' || v === 'jira' || v === 'linear' || v === 'plane' ? v : 'tasks';
   } catch {
     return 'tasks';
   }
@@ -604,17 +619,14 @@ watch(
 );
 
 // The one owner of what the switcher shows: a workspace switch or a disconnect folds back
-// to the native board; a workspace whose remembered default is a tracker's tab opens on it,
-// but only while that integration is actually connected.
+// to the native board; a workspace whose remembered default is «Знахідки» opens on it, one
+// whose default is a tracker's tab only while that integration is actually connected.
 watch(
   () => [local.selectedWorkspaceId, jiraAvailable.value, linearAvailable.value, planeAvailable.value] as const,
   ([ws, jira, lin, pln]) => {
-    if (!ws) {
-      boardView.value = 'tasks';
-      return;
-    }
     const stored = readBoardView(ws);
-    if (stored === 'jira' && jira) boardView.value = 'jira';
+    if (stored === 'findings') boardView.value = 'findings';
+    else if (stored === 'jira' && jira) boardView.value = 'jira';
     else if (stored === 'linear' && lin) boardView.value = 'linear';
     else if (stored === 'plane' && pln) boardView.value = 'plane';
     else boardView.value = 'tasks';
@@ -1713,6 +1725,9 @@ async function onDelete(task: Task): Promise<void> {
 }
 
 .board__view {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
   padding: 4px 14px;
   font-size: 11px;
   letter-spacing: 0.04em;
@@ -1727,6 +1742,10 @@ async function onDelete(task: Task): Promise<void> {
     border-color: var(--k-line-strong);
     background: var(--k-surface2);
   }
+}
+
+.board__view-count {
+  color: var(--k-faint);
 }
 
 .board__more {

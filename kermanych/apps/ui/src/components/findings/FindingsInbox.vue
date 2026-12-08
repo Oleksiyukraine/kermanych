@@ -1,0 +1,442 @@
+<template>
+  <section class="inbox">
+    <header class="inbox__head">
+      <div class="inbox__title">
+        <h1 class="inbox__heading">{{ t('board.findings.title') }}</h1>
+        <span v-if="shown" class="inbox__count mono">{{ countLine }}</span>
+      </div>
+      <div class="inbox__filters">
+        <KChipSelect v-model="status" :options="statusOptions" :title="t('board.findings.statusTitle')" placement="down" />
+        <KChipSelect v-model="kind" :options="kindOptions" :title="t('board.findings.kindTitle')" placement="down" />
+        <KChipSelect
+          v-if="multiProject"
+          v-model="projectFilter"
+          :options="projectOptions"
+          :title="t('board.findings.projectTitle')"
+          placement="down"
+        />
+        <KChipSelect v-model="age" :options="ageOptions" :title="t('board.findings.ageTitle')" placement="down" />
+      </div>
+    </header>
+
+    <!-- Not loaded for THIS scope and status: blank, then the skeleton (useLoadPhase); a failed
+         first read is said with its retry, never left as an endless skeleton. -->
+    <div v-if="failedNow" class="inbox__error" role="alert">
+      <span>{{ failure }}</span>
+      <KBtn :loading="retry.busy.value" @click="retry.run()">{{ t('board.findings.retry') }}</KBtn>
+    </div>
+    <KSkeleton v-else-if="phase === 'skeleton'" variant="rows" :rows="6" />
+    <ul v-else-if="visible.length" class="inbox__list">
+      <li
+        v-for="f in visible"
+        :key="f.id"
+        class="inbox__item"
+        :class="{ 'inbox__item--dismissed': f.status === 'dismissed', 'inbox__item--open': expanded.has(f.id) }"
+      >
+        <div class="inbox__row">
+          <button type="button" class="inbox__toggle" :aria-expanded="expanded.has(f.id)" @click="toggle(f.id)">
+            <span class="inbox__caret mono" aria-hidden="true">{{ expanded.has(f.id) ? '▾' : '▸' }}</span>
+            <span class="inbox__name">{{ f.title }}</span>
+          </button>
+          <KTag class="inbox__kind">{{ t(`agents.findings.kind.${f.kind}`) }}</KTag>
+          <span class="inbox__meta mono">
+            <span v-if="multiProject" class="inbox__project">{{ projectName(f.projectId) ?? t('board.findings.removedProject') }}</span>
+            <span class="inbox__session">
+              <KMinionMark v-if="f.sessionOrigin === 'minion'" icon-only />
+              <KScheduleMark v-else-if="f.sessionOrigin === 'schedule'" :name="scheduleName(f)" icon-only />
+              <span class="inbox__session-name">{{ f.sessionName }}</span>
+            </span>
+            <span>{{ renderTime(t, relativeTime(f.createdAt, now)) }}</span>
+            <span v-if="findingSeenBy(f) > 1" v-tip="t('agents.findings.seenByTip')">{{
+              t('agents.findings.seenBy', { n: findingSeenBy(f) }, findingSeenBy(f))
+            }}</span>
+          </span>
+          <FindingState v-if="f.status !== 'open'" class="inbox__state" :finding="f" :card-title="cardTitle(f)" />
+        </div>
+        <div v-if="expanded.has(f.id)" class="inbox__body">
+          <FindingBody :finding="f" />
+          <FindingFoot
+            :finding="f"
+            :card-title="cardTitle(f)"
+            :busy="dismissAction.busyFor(f.id)"
+            :show-state="false"
+            @file="openFile(f)"
+            @dismiss="dismissAction.run(f.id)"
+          >
+            <!-- Only while this machine still holds the session: the operator may have deleted it. -->
+            <button
+              v-if="store.sessions.some((s) => s.id === f.sessionId)"
+              type="button"
+              class="inbox__link"
+              :title="t('agents.findings.openSessionTip')"
+              @click="openSession(f.sessionId)"
+            >{{ t('agents.findings.openSession') }}</button>
+          </FindingFoot>
+        </div>
+      </li>
+    </ul>
+    <!-- Said only once a list for this scope has answered. -->
+    <p v-else-if="shown && phase === 'ready'" class="inbox__empty mono">
+      {{ shown.length ? t('board.findings.noMatch') : t(`board.findings.empty.${status}`) }}
+    </p>
+
+    <!-- FINDING → CARD / ISSUE / WORK ITEM: the shared filing dialog (TaskFilingDialog.vue). -->
+    <TaskFilingDialog
+      v-if="filing"
+      v-model="dialogOpen"
+      :project-id="filingProjectId"
+      :prefill="prefill"
+      :kind="filing.kind"
+      :labels="[FINDING_JIRA_LABEL, filing.kind]"
+      :draft-key="draftKey"
+      :record="record"
+    />
+  </section>
+</template>
+
+<script setup lang="ts">
+// «Знахідки» on «Дошка» (docs/specs/2026-12-08-findings-inbox.md): every finding of the scoped
+// projects, from every session — merged, archived, «Посіпака», «Розклад» included — in one list,
+// decided here without opening the sessions. The scope is the sidebar's, read as «Аналітика»
+// reads it (composables/useFindingsScope.ts); the decisions are a session tab's own
+// (composables/useFindingDecisions.ts), made through each finding's reporting session.
+import { computed, ref, watch } from 'vue';
+import { useI18n } from 'vue-i18n';
+import { FINDING_JIRA_LABEL, FINDING_KINDS, findingSeenBy, type FindingKind, type ProjectFinding } from '@kermanych/core';
+import KBtn from 'components/kit/KBtn.vue';
+import KChipSelect from 'components/kit/KChipSelect.vue';
+import KMinionMark from 'components/kit/KMinionMark.vue';
+import KScheduleMark from 'components/kit/KScheduleMark.vue';
+import KSkeleton from 'components/kit/KSkeleton.vue';
+import KTag from 'components/kit/KTag.vue';
+import TaskFilingDialog from 'components/agents/TaskFilingDialog.vue';
+import FindingBody from './FindingBody.vue';
+import FindingFoot from './FindingFoot.vue';
+import FindingState from './FindingState.vue';
+import { api } from '../../lib/api';
+import { FINDING_AGES, filterFindings, type FindingAge } from '../../lib/findings';
+import { relativeTime, renderTime } from '../../lib/time';
+import { errorText, useAsyncAction } from '../../composables/useAsyncAction';
+import { useFindingDecisions } from '../../composables/useFindingDecisions';
+import { useFindingsScope } from '../../composables/useFindingsScope';
+import { useLoadPhase } from '../../composables/useLoadPhase';
+import { useNow } from '../../composables/useNow';
+import { useAuth } from 'stores/auth';
+import { useRouter } from 'vue-router';
+import { useOrchestrator } from 'stores/orchestrator';
+
+const { t } = useI18n();
+const store = useOrchestrator();
+const auth = useAuth();
+const router = useRouter();
+const now = useNow(60_000);
+const { scopeIds, scopeKey, scopeProjectCount, open } = useFindingsScope();
+
+// ── Filters ────────────────────────────────────────────────────────────────
+// The status is the request (the api answers open findings, or all of them); the rest filter
+// the rows it answered.
+type InboxStatus = 'open' | 'all';
+const status = ref<InboxStatus>('open');
+const kind = ref<FindingKind | 'all'>('all');
+const projectFilter = ref('');
+const age = ref<FindingAge>('any');
+
+const multiProject = computed(() => scopeProjectCount.value > 1);
+
+const statusOptions = computed(() => [
+  { value: 'open' as const, label: t('board.findings.status.open') },
+  { value: 'all' as const, label: t('board.findings.status.all') },
+]);
+const kindOptions = computed(() => [
+  { value: 'all' as const, label: t('board.findings.kindAll') },
+  ...FINDING_KINDS.map((k) => ({ value: k, label: t(`agents.findings.kind.${k}`) })),
+]);
+const ageOptions = computed(() => FINDING_AGES.map((value) => ({ value, label: t(`board.findings.age.${value}`) })));
+const projectOptions = computed(() => [
+  { value: '', label: t('board.findings.projectAll') },
+  ...(scopeIds.value ?? store.projects.map((p) => p.id))
+    .map((id) => ({ value: id, label: projectName(id) ?? t('board.findings.removedProject') }))
+    .sort((a, b) => a.label.localeCompare(b.label)),
+]);
+// A project picked in another scope filters nothing here: back to every project.
+watch(scopeKey, () => {
+  projectFilter.value = '';
+});
+
+// ── Loading ────────────────────────────────────────────────────────────────
+// What the list answers for: the status and the scope. A reply or an error for another key is
+// someone else's and is dropped.
+const requestKey = computed(() => (scopeKey.value ? `${status.value}|${scopeKey.value}` : ''));
+const findings = ref<ProjectFinding[]>([]);
+const loadedFor = ref('');
+const failedFor = ref('');
+const failure = ref('');
+// Orders the reads within one key: a retry and a refresh may overlap, and only the newest lands.
+let seq = 0;
+
+async function load(): Promise<void> {
+  const key = requestKey.value;
+  if (!key) return;
+  const mine = ++seq;
+  try {
+    const list = await api.findings({ projectIds: scopeIds.value, status: status.value });
+    if (mine !== seq || key !== requestKey.value) return;
+    findings.value = list;
+    loadedFor.value = key;
+    failedFor.value = '';
+  } catch (e) {
+    if (mine !== seq || key !== requestKey.value) return;
+    // A failed refresh keeps the rows on screen; only a key with nothing shown says so.
+    if (loadedFor.value === key) return;
+    failure.value = errorText(e);
+    failedFor.value = key;
+  }
+}
+
+watch(
+  requestKey,
+  async (key) => {
+    findings.value = [];
+    loadedFor.value = '';
+    failedFor.value = '';
+    if (!key) return;
+    // The local api is guarded: an unauthorised read signs the user out (stores/auth.ts).
+    await auth.ready;
+    if (key === requestKey.value) await load();
+  },
+  { immediate: true },
+);
+// A new report, or a decision made elsewhere (a session's tab, another window), moves some
+// in-scope session's open count; the sessions' counts are the only signal there is.
+watch(
+  () => open.value.signature,
+  () => {
+    if (requestKey.value) void load();
+  },
+);
+
+const retry = useAsyncAction(() => load());
+
+const shown = computed(() => (loadedFor.value && loadedFor.value === requestKey.value ? findings.value : undefined));
+const failedNow = computed(() => !!failedFor.value && failedFor.value === requestKey.value);
+const phase = useLoadPhase(() => !shown.value && !failedNow.value);
+const visible = computed(() =>
+  shown.value
+    ? filterFindings(shown.value, { kind: kind.value, projectId: multiProject.value ? projectFilter.value : '', age: age.value }, now.value)
+    : [],
+);
+const countLine = computed(() => {
+  const n = visible.value.length;
+  const total = shown.value?.length ?? 0;
+  return n === total ? t('board.findings.count', { n }, n) : t('board.findings.countOf', { n, total });
+});
+
+// ── Rows ───────────────────────────────────────────────────────────────────
+const expanded = ref(new Set<string>());
+function toggle(id: string): void {
+  const next = new Set(expanded.value);
+  if (!next.delete(id)) next.add(id);
+  expanded.value = next;
+}
+
+const { dismissAction, cardTitles, projectName, dialogOpen, filing, filingProjectId, prefill, draftKey, openFile, record } =
+  useFindingDecisions(findings, (f) => ({ projectId: f.projectId, branch: f.sessionBranch, session: f.sessionName }));
+
+function cardTitle(f: ProjectFinding): string | undefined {
+  return f.target?.kind === 'board' ? cardTitles.value.get(f.target.taskId) : undefined;
+}
+
+// A scheduled run's mark names its task; the session's own name stands in once the session is gone.
+function scheduleName(f: ProjectFinding): string {
+  return store.sessions.find((s) => s.id === f.sessionId)?.schedule?.name ?? f.sessionName;
+}
+
+// «Сесія →»: the reporting session on «Агенти» (or «Синергія» for a prototype), on its «Знахідки»
+// tab (AgentsPage keeps the tab per session under this key), with the sidebar scope following it
+// as every «Відкрити сесію» does (orchestrator.revealSession). The router is this page's own: the
+// ЦТ store's is bound only once the console has mounted.
+function openSession(id: string): void {
+  const s = store.sessions.find((x) => x.id === id);
+  if (!s) return;
+  try {
+    localStorage.setItem(`kermanych.agents.tab.${id}`, 'findings');
+  } catch {
+    // storage refused: the session opens on its last tab
+  }
+  store.revealSession(s);
+  void router.push(s.synergy ? { name: 'synergy', query: { session: s.id } } : { name: 'agents' });
+}
+</script>
+
+<style scoped lang="scss">
+.inbox {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.inbox__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.inbox__title {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.inbox__heading {
+  margin: 0;
+  font-family: var(--k-font-ui);
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: var(--k-text);
+}
+
+.inbox__count {
+  font-size: 11px;
+  color: var(--k-muted);
+}
+
+.inbox__filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--k-sp-2);
+}
+
+.inbox__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+}
+
+.inbox__item {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--k-line);
+}
+
+// A dismissed finding stays on «Усі» as a record, one step back from the live ones.
+.inbox__item--dismissed {
+  opacity: 0.55;
+}
+
+.inbox__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 12px;
+  row-gap: 4px;
+  min-width: 0;
+}
+
+.inbox__toggle {
+  display: flex;
+  flex: 1 1 320px;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--k-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+
+  &:hover .inbox__name { text-decoration: underline; }
+  &:focus-visible { outline: 1px solid var(--k-accent); outline-offset: 2px; }
+}
+
+.inbox__caret {
+  flex: none;
+  width: 10px;
+  font-size: 10px;
+  color: var(--k-muted);
+}
+
+.inbox__name {
+  min-width: 0;
+  font-size: 13.5px;
+  font-weight: 500;
+}
+
+.inbox__kind {
+  flex: none;
+}
+
+.inbox__meta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  font-size: 11px;
+  color: var(--k-muted);
+}
+
+.inbox__session {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.inbox__session-name {
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.inbox__state {
+  flex: none;
+}
+
+.inbox__body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-left: 16px;
+}
+
+.inbox__link {
+  padding: 2px 0;
+  border: none;
+  background: transparent;
+  color: var(--k-accent);
+  font: inherit;
+  cursor: pointer;
+
+  &:hover { text-decoration: underline; }
+  &:focus-visible { outline: 1px solid var(--k-accent); outline-offset: 2px; }
+}
+
+.inbox__empty {
+  margin: 0;
+  font-size: 12px;
+  color: var(--k-muted);
+}
+
+.inbox__error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--k-sp-3);
+  font-size: 12.5px;
+  color: var(--k-text);
+}
+</style>

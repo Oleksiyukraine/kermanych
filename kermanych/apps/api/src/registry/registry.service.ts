@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { mkdirSync } from "node:fs";
 import { Subject } from "rxjs";
 import { isThinkingLevel, isNativeHarness, isAgentLanguage, isSkillImprovementLevel, DEFAULT_SKILL_IMPROVEMENT_LEVEL, isFindingKind, isGitProvider, isPlatform, parseFindingTarget, docsPolicy, combineReportWrites, readMinionResult, isMinionPauseCode, clampMinionCap, MINION_CAP_DEFAULT, isDevicePlatform, ACTIVE_STATUSES, validateScheduleSpec, isScheduleRunReaction, SCHEDULE_RUNS_KEEP, SCHEDULE_SLIPS_KEEP, ACTIVITY_SPAN_KINDS, analyticsSessionClass, normalizePrLoopSettings, PR_LOOP_DEFAULTS, isRestartHold } from "@kermanych/core";
-import type { AgentFinding, DeviceChoice, DocsPolicy, FindingReport, FindingTarget, GitProvider, LimitPause, LimitPauseSettings, MinionPause, MinionResult, NativeSettings, Platform, Project, QuestionnaireSettings, ResourceDecision, RestartHold, RestartResumeSettings, SelfInstall, Session, SessionDevice, SessionRepo, SessionStatus, ThinkingLevel, Usage, AgentLanguage, SkillImprovementLevel, TaskReportsWrite, TesterSettings, ScheduledTask, ScheduleRun, ScheduleRunReason, ScheduleRunStatus, ScheduleRunTrigger, ScheduleSlip, ActivitySpanKind, ActivitySpanRow, AnalyticsFindingRow, AnalyticsImportState, AnalyticsInput, AnalyticsSessionClass, AnalyticsSessionRow, UsageHourRow, PrLoopSettings, RemotePushSubscription, TestRunStatus, WorktreeSetupRun } from "@kermanych/core";
+import type { AgentFinding, FindingBaseCheck, FindingBaseCommit, FindingSighting, ProjectFinding, DeviceChoice, DocsPolicy, FindingReport, FindingTarget, GitProvider, LimitPause, LimitPauseSettings, MinionPause, MinionResult, NativeSettings, Platform, Project, QuestionnaireSettings, ResourceDecision, RestartHold, RestartResumeSettings, SelfInstall, Session, SessionDevice, SessionRepo, SessionStatus, ThinkingLevel, Usage, AgentLanguage, SkillImprovementLevel, TaskReportsWrite, TesterSettings, ScheduledTask, ScheduleRun, ScheduleRunReason, ScheduleRunStatus, ScheduleRunTrigger, ScheduleSlip, ActivitySpanKind, ActivitySpanRow, AnalyticsFindingRow, AnalyticsImportState, AnalyticsInput, AnalyticsSessionClass, AnalyticsSessionRow, UsageHourRow, PrLoopSettings, RemotePushSubscription, TestRunStatus, WorktreeSetupRun } from "@kermanych/core";
 
 // A watched session's loop bookkeeping (docs/specs/2026-11-23-pr-feedback-loop.md).
 export type PrLoopRow = {
@@ -473,11 +473,17 @@ type FindingRow = {
   acceptanceCriteria: string;
   suggestedFix: string | null;
   target: string | null;
+  baseCheck: string | null;
   createdAt: string;
   updatedAt: string;
 };
-const FINDING_COLUMNS =
-  "id, session_id as sessionId, status, kind, title, context, evidence, acceptance_criteria as acceptanceCriteria, suggested_fix as suggestedFix, target, created_at as createdAt, updated_at as updatedAt";
+// The columns of a finding, qualified by `t` when a query joins another table that has an
+// `id`, `status` or `created_at` of its own.
+function findingColumns(t = ""): string {
+  const c = t ? `${t}.` : "";
+  return `${c}id as id, ${c}session_id as sessionId, ${c}status as status, ${c}kind as kind, ${c}title as title, ${c}context as context, ${c}evidence as evidence, ${c}acceptance_criteria as acceptanceCriteria, ${c}suggested_fix as suggestedFix, ${c}target as target, ${c}base_check as baseCheck, ${c}created_at as createdAt, ${c}updated_at as updatedAt`;
+}
+const FINDING_COLUMNS = findingColumns();
 
 // The JSON blobs back into shapes, tolerant like readUsage: a hand-edited row degrades to an
 // empty list or no target rather than breaking the session's pane.
@@ -501,8 +507,24 @@ function readTarget(raw: string | null): FindingTarget | undefined {
   return parseFindingTarget(v);
 }
 
+function readBaseCheck(raw: string | null): FindingBaseCheck | undefined {
+  if (!raw) return undefined;
+  try {
+    const v = JSON.parse(raw) as Partial<FindingBaseCheck>;
+    if (typeof v.at !== "string" || !Array.isArray(v.paths) || !Array.isArray(v.commits)) return undefined;
+    return {
+      at: v.at,
+      paths: v.paths.filter((p): p is string => typeof p === "string"),
+      commits: v.commits.filter((c): c is FindingBaseCommit => typeof c?.sha === "string" && typeof c.subject === "string" && typeof c.at === "string"),
+    };
+  } catch {
+    return undefined;
+  }
+}
+
 function toFinding(r: FindingRow): AgentFinding {
   const target = readTarget(r.target);
+  const baseCheck = readBaseCheck(r.baseCheck);
   return {
     id: r.id,
     sessionId: r.sessionId,
@@ -515,10 +537,15 @@ function toFinding(r: FindingRow): AgentFinding {
     acceptanceCriteria: readLines(r.acceptanceCriteria),
     ...(r.suggestedFix ? { suggestedFix: r.suggestedFix } : {}),
     ...(target ? { target } : {}),
+    ...(baseCheck ? { baseCheck } : {}),
     createdAt: r.createdAt,
     updatedAt: r.updatedAt,
   };
 }
+
+// A finding of the project-wide list: the row plus the reporting session's name, branch and
+// whether it ran unattended.
+type ProjectFindingRow = FindingRow & { projectId: string; sessionName: string; sessionBranch: string; minion: number; scheduleId: string | null };
 
 @Injectable()
 export class RegistryService {
@@ -990,6 +1017,20 @@ export class RegistryService {
       `CREATE TABLE IF NOT EXISTS session_findings (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open', kind TEXT NOT NULL, title TEXT NOT NULL, context TEXT NOT NULL, evidence TEXT NOT NULL, acceptance_criteria TEXT NOT NULL, suggested_fix TEXT, target TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
     );
     this.db.exec(`CREATE INDEX IF NOT EXISTS session_findings_session_idx ON session_findings (session_id)`);
+    // «Скринька знахідок» (docs/specs/2026-12-08-findings-inbox.md): `base_check` is the JSON
+    // FindingBaseCheck Kermanych wrote right before «Посіпака» took the finding's card (decision 6).
+    try {
+      this.db.exec(`ALTER TABLE session_findings ADD COLUMN base_check TEXT`);
+    } catch {
+      /* column already exists */
+    }
+    // Another session's agent saw a finding's problem again and added its evidence instead of a
+    // new report (decision 4). Removed with the finding, and with the session that added it.
+    this.db.exec(
+      `CREATE TABLE IF NOT EXISTS finding_sightings (id TEXT PRIMARY KEY, finding_id TEXT NOT NULL, session_id TEXT NOT NULL, evidence TEXT NOT NULL, created_at TEXT NOT NULL)`,
+    );
+    this.db.exec(`CREATE INDEX IF NOT EXISTS finding_sightings_finding_idx ON finding_sightings (finding_id)`);
+    this.db.exec(`CREATE INDEX IF NOT EXISTS finding_sightings_session_idx ON finding_sightings (session_id)`);
     // The machine resource profile's consent and operator overrides
     // (docs/specs/2026-10-21-machine-resource-profile.md, decision 3). Single-row like
     // auth_session, and never synced: the same user's second machine has its own hardware.
@@ -1450,6 +1491,12 @@ export class RegistryService {
   }
 
   removeProject(id: string): void {
+    // A sighting goes with the finding it joined and with the session that added it.
+    this.db
+      .prepare(
+        `DELETE FROM finding_sightings WHERE session_id IN (SELECT id FROM sessions WHERE project_id = ?) OR finding_id IN (SELECT f.id FROM session_findings f JOIN sessions s ON s.id = f.session_id WHERE s.project_id = ?)`,
+      )
+      .run(id, id);
     this.db.prepare(`DELETE FROM session_findings WHERE session_id IN (SELECT id FROM sessions WHERE project_id = ?)`).run(id);
     // A session's own loop rows, and those of its linked repositories (`<session id>#…`).
     for (const table of ["pr_loop", "pr_loop_seen"])
@@ -1714,6 +1761,7 @@ export class RegistryService {
   // The «Аналітика» ledger (usage_hours, activity_spans) stays: the money was spent
   // (docs/specs/2026-11-07-developer-analytics.md, decision 5).
   removeSession(id: string): void {
+    this.db.prepare(`DELETE FROM finding_sightings WHERE session_id = ? OR finding_id IN (SELECT id FROM session_findings WHERE session_id = ?)`).run(id, id);
     this.db.prepare(`DELETE FROM session_findings WHERE session_id = ?`).run(id);
     this.deleteSessionPrLoops(id);
     this.db.prepare(`DELETE FROM sessions WHERE id = ?`).run(id);
@@ -1950,7 +1998,88 @@ export class RegistryService {
     const rows = this.db
       .prepare(`SELECT ${FINDING_COLUMNS} FROM session_findings WHERE session_id = ? ORDER BY created_at, rowid`)
       .all(sessionId) as FindingRow[];
-    return rows.map(toFinding);
+    return this.withSightings(rows.map(toFinding));
+  }
+
+  // Each finding with the sightings other sessions added to it, oldest first.
+  private withSightings<T extends AgentFinding>(list: T[]): T[] {
+    if (!list.length) return list;
+    const rows = this.db
+      .prepare(
+        `SELECT finding_id as findingId, session_id as sessionId, evidence, created_at as createdAt FROM finding_sightings WHERE finding_id IN (SELECT value FROM json_each(?)) ORDER BY created_at, rowid`,
+      )
+      .all(JSON.stringify(list.map((f) => f.id))) as { findingId: string; sessionId: string; evidence: string; createdAt: string }[];
+    if (!rows.length) return list;
+    const by = new Map<string, FindingSighting[]>();
+    for (const r of rows) {
+      const seen = by.get(r.findingId) ?? [];
+      seen.push({ sessionId: r.sessionId, evidence: readLines(r.evidence), createdAt: r.createdAt });
+      by.set(r.findingId, seen);
+    }
+    return list.map((f) => {
+      const sightings = by.get(f.id);
+      return sightings ? { ...f, sightings } : f;
+    });
+  }
+
+  // «Скринька знахідок» (docs/specs/2026-12-08-findings-inbox.md): the findings of every session of
+  // the given projects — merged, archived, «Посіпака» and «Розклад» runs included — newest first.
+  // `projectIds` undefined = every project on this machine; empty = none. `open` keeps only the
+  // findings still waiting for the operator.
+  listProjectFindings(projectIds: readonly string[] | undefined, status: "open" | "all"): ProjectFinding[] {
+    if (projectIds && !projectIds.length) return [];
+    const where = [
+      ...(status === "open" ? ["f.status = 'open'"] : []),
+      ...(projectIds ? ["s.project_id IN (SELECT value FROM json_each(?))"] : []),
+    ];
+    const rows = this.db
+      .prepare(
+        `SELECT ${findingColumns("f")}, s.project_id as projectId, s.name as sessionName, s.branch as sessionBranch, s.minion as minion, s.schedule_id as scheduleId FROM session_findings f JOIN sessions s ON s.id = f.session_id${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY f.created_at DESC, f.rowid DESC`,
+      )
+      .all(...(projectIds ? [JSON.stringify(projectIds)] : [])) as ProjectFindingRow[];
+    return this.withSightings(
+      rows.map((r) => ({
+        ...toFinding(r),
+        projectId: r.projectId,
+        sessionName: r.sessionName,
+        sessionBranch: r.sessionBranch,
+        ...(r.minion ? { sessionOrigin: "minion" as const } : r.scheduleId ? { sessionOrigin: "schedule" as const } : {}),
+      })),
+    );
+  }
+
+  // One finding by id, with the project of the session that reported it.
+  getFinding(id: string): (AgentFinding & { projectId: string }) | undefined {
+    const row = this.db
+      .prepare(`SELECT ${findingColumns("f")}, s.project_id as projectId FROM session_findings f JOIN sessions s ON s.id = f.session_id WHERE f.id = ?`)
+      .get(id) as (FindingRow & { projectId: string }) | undefined;
+    return row ? this.withSightings([{ ...toFinding(row), projectId: row.projectId }])[0] : undefined;
+  }
+
+  // The project of a session, without reading the whole session list.
+  sessionProjectId(sessionId: string): string | undefined {
+    return (this.db.prepare(`SELECT project_id as projectId FROM sessions WHERE id = ?`).get(sessionId) as { projectId: string } | undefined)?.projectId;
+  }
+
+  // Another session saw the finding's problem again (decision 4): its evidence joins the finding.
+  addFindingSighting(findingId: string, sessionId: string, evidence: readonly string[]): void {
+    this.db
+      .prepare(`INSERT INTO finding_sightings (id, finding_id, session_id, evidence, created_at) VALUES (?,?,?,?,?)`)
+      .run(randomUUID(), findingId, sessionId, JSON.stringify(evidence), new Date().toISOString());
+  }
+
+  // The finding a board card was filed from, if this machine holds it (decision 6).
+  findingForTask(taskId: string): AgentFinding | undefined {
+    const row = this.db
+      .prepare(
+        `SELECT ${FINDING_COLUMNS} FROM session_findings WHERE status = 'filed' AND json_extract(target, '$.kind') = 'board' AND json_extract(target, '$.taskId') = ? ORDER BY created_at DESC LIMIT 1`,
+      )
+      .get(taskId) as FindingRow | undefined;
+    return row ? this.withSightings([toFinding(row)])[0] : undefined;
+  }
+
+  setFindingBaseCheck(id: string, check: FindingBaseCheck): void {
+    this.db.prepare(`UPDATE session_findings SET base_check = ? WHERE id = ?`).run(JSON.stringify(check), id);
   }
 
   countOpenFindings(sessionId: string): number {
@@ -1978,7 +2107,7 @@ export class RegistryService {
     this.db
       .prepare(`UPDATE session_findings SET status = ?, target = ?, updated_at = ? WHERE id = ?`)
       .run(next.status, target, now, id);
-    return toFinding({ ...row, status: next.status, target, updatedAt: now });
+    return this.withSightings([toFinding({ ...row, status: next.status, target, updatedAt: now })])[0]!;
   }
 
   // Queue (or replace) the pending cloud status for a task. Resetting `attempts` is

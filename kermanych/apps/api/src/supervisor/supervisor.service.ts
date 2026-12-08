@@ -129,6 +129,7 @@ import {
   MINION_TIME_CAP_PROMPT,
   MINION_FINDINGS_SKILL,
   minionFindingLine,
+  minionBaseCheckLine,
   minionTakeoverAllowed,
   minionTakeoverPrompt,
   MINION_TIME_CAP_MS,
@@ -238,6 +239,7 @@ import { WatchdogService } from "../machine/watchdog.service";
 import { BranchNameService, type BranchContext } from "./branch-name.service";
 import { noAskOverlay } from "../minion/ask-overlay";
 import { EARLIER_FINDINGS_MAX, runMemoryBlock, scheduledRunPrompt } from "../schedules/schedule-prompt";
+import { findingBaseCheck } from "../findings/finding-base-check";
 import { EnvFileService } from "../env/env-file.service";
 import { createGitHost, hostFailure, type GitHost, type GitHostEtagCache, type HostPull } from "../git-host";
 import { scrubToken } from "../git/git-credentials";
@@ -2479,7 +2481,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       const kind = session.findingKind;
       const { template, block } = await this.agentPrompt(session, MINION_AGENT_ID, cwd, kind ? [MINION_FINDINGS_SKILL] : []);
       const card = firstPrompt.trim() === session.name.trim() ? session.name : `${session.name}\n\n${firstPrompt}`;
-      const about = kind ? `\n\n${minionFindingLine(kind)}` : "";
+      const about = kind ? `\n\n${minionFindingLine(kind)}${await this.minionBaseCheck(session, cwd)}` : "";
       return `${renderInstruction(agentById(MINION_AGENT_ID)!, { task: card }, template)}${about}${block}\n\n${MINION_OUTCOME_CONTRACT}`;
     }
     // A «Маркетолог» card (docs/specs/2026-12-02-marketer-agent.md, decision 12): the marketer's
@@ -5493,6 +5495,19 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     const f = this.registry.resolveFinding(id, findingId, next);
     this.pushUpdate(id);
     return f;
+  }
+
+  // «Скринька знахідок» (docs/specs/2026-12-08-findings-inbox.md, decision 6): a minion run of a
+  // card filed from a finding this machine holds — what the base branch did to the evidence's
+  // files since the report. Stored on the finding for the operator, and returned as the run's line
+  // after the kind line; empty when the finding is elsewhere or its evidence names no file.
+  private async minionBaseCheck(session: Session, cwd: string): Promise<string> {
+    const finding = session.taskId ? this.registry.findingForTask(session.taskId) : undefined;
+    if (!finding) return "";
+    const check = await findingBaseCheck(cwd, finding);
+    if (!check) return "";
+    this.registry.setFindingBaseCheck(finding.id, check);
+    return `\n\n${minionBaseCheckLine(check, finding.createdAt)}`;
   }
 
   // A «Файли» path of a multi-repo session is relative to its session folder

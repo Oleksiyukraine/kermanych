@@ -83,7 +83,8 @@ export function previousNotesBlock(task: RunMemoryTask, runs: readonly ScheduleR
 }
 
 // What the task's earlier runs already reported through `report_finding` (run memory, decision
-// 3): `list_findings` sees only this run's session, so without this each run files them again.
+// 3), up front: `list_findings` covers one project (docs/specs/2026-12-08-findings-inbox.md), and a
+// workspace task's runs report into several, so without this each run would file them again.
 export function earlierFindingsBlock(findings: readonly AgentFinding[]): string {
   if (!findings.length) return "";
   return [

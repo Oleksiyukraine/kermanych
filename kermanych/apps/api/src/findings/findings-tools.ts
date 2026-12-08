@@ -16,6 +16,9 @@ import {
   FINDING_TITLE_MAX,
   OPEN_FINDINGS_LIMIT,
   agentLanguageEnglishName,
+  findingMatches,
+  findingSeenBy,
+  similarFindings,
   validateFindingReport,
   type AgentFinding,
   type AgentLanguage,
@@ -24,11 +27,24 @@ import type { RegistryService } from "../registry/registry.service";
 
 type ToolResult = { content: { type: "text"; text: string }[]; isError?: boolean };
 
+// How many findings of the project's other sessions `list_findings` names without a `search`,
+// newest first («Скринька знахідок», docs/specs/2026-12-08-findings-inbox.md, decision 3).
+export const PROJECT_FINDINGS_LISTED = 50;
+// How many similar findings a refused report names (decision 4).
+const SIMILAR_NAMED = 3;
+
 /** One finding as an agent reads it: `[status → where] (kind) title`. */
 export function findingLine(f: AgentFinding): string {
   const t = f.target;
   const where = t?.kind === "jira" ? ` → Jira ${t.key}` : t?.kind === "plane" ? ` → Plane ${t.key}` : t?.kind === "board" ? " → board card" : "";
   return `[${f.status}${where}] (${f.kind}) ${f.title}`;
+}
+
+// The line plus what an agent needs to point at it: its id, the day it was reported, and how
+// many sessions saw it.
+function findingRef(f: AgentFinding): string {
+  const seen = findingSeenBy(f);
+  return `- ${findingLine(f)}  id=${f.id}  reported ${f.createdAt.slice(0, 10)}${seen > 1 ? `  seen by ${seen} sessions` : ""}`;
 }
 
 /** The findings tools as `tools/list` hands them out, their fields asked for in `language`. */
@@ -46,7 +62,8 @@ export function findingTools(language: AgentLanguage | undefined) {
         "This holds while planning or interviewing too, because reporting changes no code. " +
         "If the problem partly overlaps your task, report the part outside it and raise only the overlap. " +
         "Report only what you saw in code or output, with `path:line` references or a reproduction command — no guesses, no style advice. " +
-        "Call list_findings first and do not report anything already there, including dismissed findings. " +
+        "Call list_findings first: it lists the findings of every session of this project, and you do not report anything already there, including dismissed findings. " +
+        "If the project already has a finding like yours, the call is refused and names it: call again with the same fields plus `duplicateOf` when it is the same problem (your evidence joins it), or plus `distinct: true` when it is not. " +
         `Write every field in ${name}; code, identifiers, file paths and commands stay as they are. ` +
         `Nothing is filed until the operator decides; at most ${OPEN_FINDINGS_LIMIT} findings of a session can wait at once.`,
       inputSchema: {
@@ -68,6 +85,11 @@ export function findingTools(language: AgentLanguage | undefined) {
             description: "What must be true once it is fixed, one checkable statement each.",
           },
           suggestedFix: { type: "string", description: "Optional: a short idea of the fix." },
+          duplicateOf: {
+            type: "string",
+            description: "Only after a refusal named similar findings, or when list_findings shows the same problem: the id of that finding. Your evidence is added to it; no new finding is recorded.",
+          },
+          distinct: { type: "boolean", description: "Only after a refusal named similar findings and none of them is the same problem: record yours as a new finding." },
         },
         required: ["title", "kind", "context", "evidence", "acceptanceCriteria"],
         additionalProperties: false,
@@ -76,14 +98,23 @@ export function findingTools(language: AgentLanguage | undefined) {
     {
       name: "list_findings",
       description:
-        "The findings this session already reported, in every state: open (waiting for the operator), filed (with the board card, Jira key or Plane key it became) and dismissed. " +
-        "Call it before report_finding so you never report the same problem twice.",
-      inputSchema: { type: "object", properties: {}, additionalProperties: false },
+        "The findings of this project, from every session, in every state: open (waiting for the operator), filed (with the board card, Jira key or Plane key it became) and dismissed. " +
+        `This session's come first, then the other sessions' newest first (the latest ${PROJECT_FINDINGS_LISTED}); \`search\` finds older ones. ` +
+        "Call it before report_finding so nobody reports the same problem twice.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          search: { type: "string", description: "Optional: words that must all appear in a finding's title, context or evidence, e.g. a file name or an error." },
+        },
+        additionalProperties: false,
+      },
     },
   ];
 }
 
 export const FINDING_TOOL_NAMES: ReadonlySet<string> = new Set(findingTools(undefined).map((t) => t.name));
+
+const text = (t: string, isError?: true): ToolResult => ({ content: [{ type: "text", text: t }], ...(isError ? { isError } : {}) });
 
 /**
  * One findings tool call for `sessionId`. `reported` is told after a finding is stored, so the
@@ -97,32 +128,73 @@ export function callFindingTool(
   args: Record<string, unknown>,
   reported: () => void,
 ): ToolResult {
-  if (name === "list_findings") {
-    const rows = registry.listFindings(sessionId);
-    if (!rows.length) return { content: [{ type: "text", text: "No findings reported in this session yet." }] };
-    const lines = rows.map((f) => `- ${findingLine(f)}  id=${f.id}`);
-    return { content: [{ type: "text", text: lines.join("\n") }] };
-  }
+  const projectId = registry.sessionProjectId(sessionId);
+  if (!projectId) return text("This session no longer exists.", true);
+  if (name === "list_findings") return listFindings(registry, sessionId, projectId, args);
+
   const v = validateFindingReport(args);
-  if (!v.ok) return { content: [{ type: "text", text: `Not recorded: ${v.error}.` }], isError: true };
+  if (!v.ok) return text(`Not recorded: ${v.error}.`, true);
+  const { duplicateOf, distinct } = args;
+  if (duplicateOf !== undefined && (typeof duplicateOf !== "string" || !duplicateOf.trim()))
+    return text("Not recorded: `duplicateOf` must be the id of a finding.", true);
+  if (distinct !== undefined && typeof distinct !== "boolean") return text("Not recorded: `distinct` must be true or false.", true);
+
+  // The same problem, seen again (decision 4): the evidence joins the finding, and the operator
+  // still has one finding to decide on.
+  if (typeof duplicateOf === "string") {
+    const same = registry.getFinding(duplicateOf.trim());
+    if (!same || same.projectId !== projectId) return text(`Not recorded: this project has no finding ${duplicateOf.trim()}.`, true);
+    if (same.sessionId === sessionId)
+      return text(`Nothing recorded: finding ${same.id} was reported by this session already. Continue your current task.`);
+    registry.addFindingSighting(same.id, sessionId, v.report.evidence);
+    const seen = findingSeenBy(registry.getFinding(same.id)!);
+    return text(
+      `Added your evidence to finding ${same.id} (${findingLine(same)}); ${seen} sessions have seen it now. No new finding was recorded. Continue your current task.`,
+    );
+  }
+
   if (registry.countOpenFindings(sessionId) >= OPEN_FINDINGS_LIMIT)
-    return {
-      content: [
-        {
-          type: "text",
-          text: `Not recorded: ${OPEN_FINDINGS_LIMIT} findings of this session already wait for the operator. Stop reporting; mention any further problem to the operator in your reply instead.`,
-        },
-      ],
-      isError: true,
-    };
+    return text(
+      `Not recorded: ${OPEN_FINDINGS_LIMIT} findings of this session already wait for the operator. Stop reporting; mention any further problem to the operator in your reply instead.`,
+      true,
+    );
+
+  if (distinct !== true) {
+    const like = similarFindings(v.report, registry.listProjectFindings([projectId], "all"), SIMILAR_NAMED);
+    if (like.length)
+      return text(
+        [
+          "Not recorded yet: this project already has findings like yours.",
+          ...like.map(findingRef),
+          "If one of them is the same problem, call report_finding again with the same fields and `duplicateOf` set to its id: your evidence joins it, and the operator decides on one finding. " +
+            "If yours is a different problem, call it again with `distinct: true`.",
+        ].join("\n"),
+        true,
+      );
+  }
+
   const f = registry.addFinding(sessionId, v.report);
   reported();
-  return {
-    content: [
-      {
-        type: "text",
-        text: `Recorded finding ${f.id}. The operator sees it in the session's «Знахідки» tab and decides whether it becomes a task. Continue your current task.`,
-      },
-    ],
-  };
+  return text(
+    `Recorded finding ${f.id}. The operator sees it in «Знахідки» (on the board and in this session) and decides whether it becomes a task. Continue your current task.`,
+  );
+}
+
+function listFindings(registry: RegistryService, sessionId: string, projectId: string, args: Record<string, unknown>): ToolResult {
+  const query = typeof args.search === "string" ? args.search.trim() : "";
+  const all = registry.listProjectFindings([projectId], "all").filter((f) => !query || findingMatches(f, query));
+  // Newest first from the registry; this session's own read in the order it reported them.
+  const mine = all.filter((f) => f.sessionId === sessionId).reverse();
+  const others = all.filter((f) => f.sessionId !== sessionId);
+  if (!mine.length && !others.length)
+    return text(query ? `No finding of this project matches «${query}».` : "No findings reported in this project yet.");
+  const shown = query ? others : others.slice(0, PROJECT_FINDINGS_LISTED);
+  const out: string[] = [];
+  if (mine.length) out.push("Reported by this session:", ...mine.map(findingRef));
+  if (shown.length)
+    out.push(
+      `Reported by other sessions of this project, newest first${shown.length < others.length ? ` (the latest ${shown.length} of ${others.length}; pass \`search\` to find older ones)` : ""}:`,
+      ...shown.map(findingRef),
+    );
+  return text(out.join("\n"));
 }

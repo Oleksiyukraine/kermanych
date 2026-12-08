@@ -8,7 +8,7 @@
 // other agents in agents.ts; the outcome contract below is Kermanych's own and is appended after
 // whatever that instruction says, so a rewritten instruction cannot break it.
 
-import type { FindingKind } from "./findings";
+import type { FindingBaseCheck, FindingKind } from "./findings";
 import type { Session } from "./types";
 
 /** How often the api asks the cloud for the next card while the minion is on. */
@@ -175,6 +175,28 @@ export function minionFindingLine(kind: FindingKind): string {
     `Kermanych: this card was filed from a «Знахідка» of kind \`${kind}\` — a problem another agent ` +
     "noticed outside its own task, possibly on another branch and some time ago."
   );
+}
+
+/** How many base-branch commits the base check keeps and names to the agent. */
+export const MINION_BASE_COMMITS_MAX = 20;
+
+/**
+ * Kermanych's line after the kind line in a run of a finding card: what the base branch did to
+ * the files the finding's evidence names since it was reported (docs/specs/2026-12-08-findings-
+ * inbox.md, decision 6). Commits do not prove the problem gone, so the agent checks before it
+ * works, and finishes with `not_needed` when one of them already fixed it.
+ */
+export function minionBaseCheckLine(check: FindingBaseCheck, reportedAt: string): string {
+  const day = reportedAt.slice(0, 10);
+  const files = check.paths.slice(0, 10).map((p) => `\`${p}\``).join(", ") + (check.paths.length > 10 ? ", …" : "");
+  if (!check.commits.length)
+    return `Kermanych checked the base branch: no commit changed the files the finding's evidence names (${files}) since it was reported on ${day}.`;
+  const n = check.commits.length;
+  return [
+    `Kermanych checked the base branch: since the finding was reported on ${day}, ${n}${n >= MINION_BASE_COMMITS_MAX ? " or more" : ""} commit${n === 1 ? "" : "s"} changed files its evidence names (${files}):`,
+    ...check.commits.map((c) => `- ${c.sha.slice(0, 10)} ${c.at.slice(0, 10)} ${c.subject}`),
+    "Before you change anything, check whether the problem is still there on this branch. If one of these commits already fixed it, finish with `not_needed` and name that commit.",
+  ].join("\n");
 }
 
 /** Sent into a run that reached MINION_TIME_CAP_MS without a verdict. */
