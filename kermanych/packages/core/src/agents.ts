@@ -402,6 +402,10 @@ export function baseSyncBlock(base: string, provider?: GitProvider): string {
     "the operator only when both sides changed the same behaviour in ways that cannot both hold and ",
     "choosing between them is a product decision — then leave the merge unfinished, list the files and ask.\n",
     "4. If the merge brought anything in, run the project's checks (typecheck, tests) for what it touched. ",
+    "Before them: if the merge changed a manifest or lockfile, or the exports of workspace packages, reinstall and ",
+    "rebuild those packages, or a stale `node_modules` or build output fails the checks for neither side's reason; if ",
+    "this branch moved, renamed or deleted files or exports, search the merged tree for the old paths and names, ",
+    "because code the base added may still import them with no conflict and no lint error. ",
     "Fix a failure caused by the two sides meeting in a separate commit. Report a failure that is already ",
     `on \`origin/${base}\` — in the PR's \`## Testing\` when you write one — without fixing it.`,
   ].join("");

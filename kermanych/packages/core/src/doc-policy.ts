@@ -196,13 +196,13 @@ function policyLine(key: DocsPolicyKey, rule: DocsRule, policy: DocsPolicy): str
     case "spec": {
       const impact = policy.schemas === "required" ? ` It carries a \`${IMPACT_HEADING}\` section.` : "";
       return rule === "required"
-        ? `- \`${DOCS_LAYOUT.specs}/${DATED}\` — the task document. Required for every task that changes the repository: create it before implementing and keep it current as the work evolves.${impact}`
-        : `- \`${DOCS_LAYOUT.specs}/${DATED}\` — the task document, for work that is more than a trivial fix: create it before implementing and keep it current as the work evolves.${impact}`;
+        ? `- \`${DOCS_LAYOUT.specs}/${DATED}\` — the task document. Required for every task that changes the repository: create it before implementing and keep it current as the work evolves, by the \`${TASK_SPEC_SKILL}\` skill.${impact}`
+        : `- \`${DOCS_LAYOUT.specs}/${DATED}\` — the task document, for work that is more than a trivial fix: create it before implementing and keep it current as the work evolves, by the \`${TASK_SPEC_SKILL}\` skill.${impact}`;
     }
     case "plan":
       return rule === "required"
-        ? `- \`${DOCS_LAYOUT.plans}/${DATED}\` — the implementation plan. Required for every task that changes the repository: write it before implementing.`
-        : `- \`${DOCS_LAYOUT.plans}/${DATED}\` — an implementation plan, when the work needs one.`;
+        ? `- \`${DOCS_LAYOUT.plans}/${DATED}\` — the implementation plan. Required for every task that changes the repository: write it before implementing, by the \`${TASK_PLAN_SKILL}\` skill.`
+        : `- \`${DOCS_LAYOUT.plans}/${DATED}\` — an implementation plan, when the work needs one, by the \`${TASK_PLAN_SKILL}\` skill.`;
     case "schemas": {
       const base = `- \`${DOCS_LAYOUT.schemas}/\` — living documentation of how the service works: architecture, flows, data models, API contracts. When a change alters how the service behaves, update it (or the project's other existing documentation) in the same branch.`;
       return rule === "required"
@@ -211,10 +211,10 @@ function policyLine(key: DocsPolicyKey, rule: DocsRule, policy: DocsPolicy): str
     }
     case "handoff":
       return rule === "required"
-        ? `- \`${DOCS_LAYOUT.handoffs}/${DATED}\` — a frontend handoff, required for every task that changes the repository, written for a frontend developer who did not see the work (one line when nothing changed for the frontend).`
-        : `- \`${DOCS_LAYOUT.handoffs}/${DATED}\` — a frontend handoff, whenever the change affects the frontend: endpoints, events, config, breaking changes.`;
+        ? `- \`${DOCS_LAYOUT.handoffs}/${DATED}\` — a frontend handoff, required for every task that changes the repository, written for a frontend developer who did not see the work (one line when nothing changed for the frontend). Write it by the \`${FRONTEND_HANDOFF_SKILL}\` skill.`
+        : `- \`${DOCS_LAYOUT.handoffs}/${DATED}\` — a frontend handoff, whenever the change affects the frontend: endpoints, events, config, breaking changes. Write it by the \`${FRONTEND_HANDOFF_SKILL}\` skill.`;
     case "apiRequest":
-      return `- \`${DOCS_LAYOUT.apiRequests}/${DATED}\` — an API request. When this work needs something the API does not provide yet (an endpoint, a field, a filter, an event), do not invent the backend side and do not fake it silently: write the request — what is needed and why, the proposed contract, and what the client does until it ships — and name it in the handoff or pull request.`;
+      return `- \`${DOCS_LAYOUT.apiRequests}/${DATED}\` — an API request. When this work needs something the API does not provide yet (an endpoint, a field, a filter, an event), do not invent the backend side and do not fake it silently: write the request by the \`${API_REQUEST_SKILL}\` skill — what is needed and why, the proposed contract, and what the client does until it ships — and name it in the handoff or pull request.`;
     case "design":
       return `- \`${DOCS_LAYOUT.design}/YYYY-MM-DD-<topic>/\` — screen designs: a \`${DESIGN_README}\` (screens, states, decisions, acceptance criteria, where the prototype lives) and \`screens/*.png\`. When a task names a design folder, implement it with the \`${IMPLEMENT_FROM_DESIGN_SKILL}\` skill.`;
   }
