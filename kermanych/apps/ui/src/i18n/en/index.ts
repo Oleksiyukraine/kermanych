@@ -7,7 +7,7 @@ export const en: MessageSchema = {
       hint: 'The shared team task board. Sign in to see projects and tasks.',
       signingIn: 'Signing in…',
       startingBackend: 'Starting the local service…',
-      signIn: 'Sign in with GitHub',
+      signInWith: 'Sign in with {provider}',
       quotes: {
         vonKarman: {
           text: '“Scientists study the world as it is; engineers create the world that has never been.”',
