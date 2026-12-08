@@ -1559,6 +1559,7 @@
             >{{ prLabel(prMerged.check.url, prMerged.check.number) }}</a>
             <span v-else class="mono">PR</span>
           </template>
+          <template #host>{{ hostName(prMerged.check.provider, prMerged.check.url) }}</template>
         </i18n-t>
         <template v-if="prMerged.check.leftover?.dirty || prMerged.check.leftover?.unpushed">
           <p v-if="prMerged.check.leftover?.dirty" class="agents__error">{{ t('agents.pr.leftoverDirty') }}</p>
@@ -1598,6 +1599,7 @@ import {
   docsLayoutKind,
   type DocChange,
   type DocsWriteKind,
+  type GitProvider,
   type ImageInput,
   type PrCheck,
   type PrCheckState,
@@ -1713,7 +1715,7 @@ import QaVerdict from 'components/agents/QaVerdict.vue';
 import KSpinner from 'components/kit/KSpinner.vue';
 import { runningTesterOf, testRunRoute } from '../lib/tester';
 import KStatusLine from 'components/kit/KStatusLine.vue';
-import { conflictFix, renderNote, setupRerunBlocked, setupStage, type RepoLoop, type StageState, type StatusLineLoading } from '../lib/status-line';
+import { conflictFix, gitHostPart, renderNote, setupRerunBlocked, setupStage, type RepoLoop, type StageState, type StatusLineLoading } from '../lib/status-line';
 import { usePrLoop } from 'stores/pr-loop';
 import { useOmpCheck } from 'stores/omp-check';
 import { useSessionBrowser } from 'stores/browser';
@@ -3254,8 +3256,12 @@ const prLink = computed(() => {
   const url = selectedPrCheck.value?.url ?? selectedSession.value?.prUrl;
   return url ? { url, label: prLabel(url, selectedPrCheck.value?.number) } : undefined;
 });
+// The PR's host by name (docs/specs/2026-12-07-git-providers.md): the provider the api reported,
+// else the one the URL says, else «Git-хостинг».
+const hostName = (provider: GitProvider | undefined, url?: string): string => renderNote(t, [gitHostPart(provider, url)]);
 const prStateWord = computed(() => {
-  if (selectedPrCheck.value) return t(PR_STATE_KEYS[selectedPrCheck.value.state]);
+  const c = selectedPrCheck.value;
+  if (c) return t(PR_STATE_KEYS[c.state], { host: hostName(c.provider, c.url) });
   return prChecking.value ? t('agents.pr.state.checking') : undefined;
 });
 // A cross-repo session's PRs (docs/specs/2026-12-02-cross-repo-cards.md, decision 10): one per
@@ -3267,7 +3273,7 @@ function pullsOf(check: PrCheck | undefined): { key: string; name: string; url?:
     name: projectName(p.projectId),
     ...(p.url ? { url: p.url } : {}),
     label: p.url ? prLabel(p.url, p.number) : p.number != null ? `#${p.number}` : 'PR',
-    state: t(PR_STATE_KEYS[p.state]),
+    state: t(PR_STATE_KEYS[p.state], { host: hostName(p.provider, p.url) }),
   }));
 }
 const prPulls = computed(() => pullsOf(selectedPrCheck.value));

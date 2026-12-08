@@ -235,3 +235,27 @@ describe("«Виправити» on a PR conflict", () => {
     await expect(sup.fixPrConflict(id)).rejects.toMatchObject({ code: "pr_conflict_busy" });
   });
 });
+
+// Bitbucket says nothing of a PR's conflict: «Петля після ПР» asks the supervisor, which fetches
+// both branches and merges them in the object store (docs/specs/2026-12-07-git-providers.md,
+// decision 12). git 2.38+ has `merge-tree --write-tree`.
+describe("local mergeability of a PR", () => {
+  it("says conflict or clean as origin's branches stand, and merges each pair of heads once", async () => {
+    await reviewSession({ file: "base.txt", text: "ours\n" });
+    const merged = vi.spyOn(wt, "mergeTreeConflict");
+    try {
+      expect(await sup.prMergeable({ repoPath: repo }, "dev", "feature/s1", "bitbucket")).toBe("clean");
+      teammateMerges("base.txt", "theirs\n");
+      expect(await sup.prMergeable({ repoPath: repo }, "dev", "feature/s1", "bitbucket")).toBe("conflict");
+      expect(await sup.prMergeable({ repoPath: repo }, "dev", "feature/s1", "bitbucket")).toBe("conflict");
+      expect(merged).toHaveBeenCalledTimes(2);
+    } finally {
+      merged.mockRestore();
+    }
+  });
+
+  it("is unknown for a branch origin does not have", async () => {
+    await reviewSession({ file: "s.txt" });
+    expect(await sup.prMergeable({ repoPath: repo }, "dev", "feature/gone", "bitbucket")).toBe("unknown");
+  });
+});

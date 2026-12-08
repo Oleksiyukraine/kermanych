@@ -12,11 +12,13 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { RegistryService } from "../src/registry/registry.service";
 import type { PreviewService } from "../src/preview/preview.service";
-import type { Platform, PreviewState, Session } from "@kermanych/core";
+import { PR_LOOP_MARKER, type GitProvider, type Platform, type PreviewState, type PullRef, type RepoRef, type Session } from "@kermanych/core";
 import { setBrowserHost, type BrowserActionResult, type BrowserHost, type BrowserNetworkEntry } from "../src/browser/browser-host";
 import { BrowserMcpService, NETWORK_OUTPUT_LIMIT, screenshotFile } from "../src/browser/browser-mcp.service";
 import { BrowserMcpController } from "../src/http/browser-mcp.controller";
 import { el, fakeDevice } from "./fake-device";
+import type { PrToolsPort } from "../src/git-host/pr-tools";
+import { GitHostHttpError, type GitHost, type HostCiLog, type HostPull } from "../src/git-host/git-host";
 
 const http = { httpAdapter: { getHttpServer: () => ({ address: () => ({ port: 4317 }) }) } } as unknown as HttpAdapterHost;
 const page = { url: "http://localhost:5173/", title: "App" };
@@ -797,5 +799,123 @@ describe("screenshotFile", () => {
     mkdirSync(join(worktree, "docs"));
     symlinkSync(join(tmp(), "missing.png"), join(worktree, "docs", "x.png"));
     expect(() => screenshotFile(worktree, "docs/x.png")).toThrow(/outside/);
+  });
+});
+
+// docs/specs/2026-12-07-git-providers.md, decision 3: the pull-request tools, served through the
+// supervisor's port (prSource and friends), here a fake one over a fake GitHost.
+describe("pull-request tools", () => {
+  const MR = "https://gitlab.com/g/r/-/merge_requests/5";
+
+  function prMake(opts: { provider?: GitProvider; token?: string; ghToken?: string; pushed?: boolean; kind?: Session["kind"]; stored?: PullRef; minion?: boolean } = {}) {
+    const m = make(undefined, opts.kind ? { kind: opts.kind } : {});
+    if (opts.minion) m.registry.updateSession(m.s.id, { minion: true });
+    const provider = "provider" in opts ? opts.provider : "gitlab";
+    const remote: RepoRef | null = provider ? { provider, host: "gitlab.com", path: "g/r" } : null;
+    const pull = (p: Partial<HostPull> = {}): HostPull => ({
+      number: 5, url: MR, state: "open", title: "t", headSha: "h", headBranch: "b", base: "main", createdAt: new Date().toISOString(), ...p,
+    });
+    const host = {
+      provider: provider ?? "github",
+      host: "gitlab.com",
+      pullsByBranch: vi.fn(async (): Promise<HostPull[]> => []),
+      openPull: vi.fn(async (_r: RepoRef, p: { head: string; base: string; title: string }) => pull({ title: p.title, headBranch: p.head, base: p.base })),
+      editPull: vi.fn(async (_r: PullRef, p: { title?: string }) => pull({ title: p.title ?? "t" })),
+      reply: vi.fn(async () => ({ url: `${MR}#note_1` })),
+      ciLog: vi.fn(async (): Promise<HostCiLog> => ({ text: "npm ERR! test failed" })),
+    };
+    const recorded: [string, string, string][] = [];
+    const port: PrToolsPort = {
+      prRepos: (s) => (s.projectId === "p1" ? [{ projectId: "p1", name: "p", repoPath: "/tmp/p1", dir: "/tmp/wt", base: "main", linked: false, apart: false }] : []),
+      prSource: async () =>
+        provider
+          ? { provider, token: opts.token ?? "glpat", stored: opts.stored ?? null, remote, host: host as unknown as GitHost }
+          : { token: "", stored: null, remote: null },
+      sessionPulls: (_s, _base, pulls) => pulls,
+      branchPushed: vi.fn(async () => opts.pushed ?? true),
+      recordPullRequest: (sessionId, projectId, url) => void recorded.push([sessionId, projectId, url]),
+    };
+    const ghToken = vi.fn(async () => opts.ghToken ?? "");
+    m.mcp.usePrTools(port, ghToken);
+    return { ...m, host, port, recorded, ghToken };
+  }
+
+  const PR_TOOLS = ["open_pull_request", "edit_pull_request", "reply_to_review_comment", "read_ci_log"];
+
+  it("lists the tools only for an agent session whose project's provider is known", async () => {
+    expect(await prMake().list()).toEqual(expect.arrayContaining(PR_TOOLS));
+    expect(await prMake({ provider: undefined }).list()).not.toContain("open_pull_request");
+    expect(await prMake({ kind: "chat" }).list()).not.toContain("open_pull_request");
+    // Without the supervisor's port (as in the other specs) nothing is listed.
+    expect(await make().list()).not.toContain("open_pull_request");
+  });
+
+  it("opens the PR from the session's branch into the repository's base and records it", async () => {
+    const { call, host, recorded, s } = prMake();
+    const r = await call("open_pull_request", { title: "feat: x", body: "## Summary" });
+    expect(r.isError).toBeFalsy();
+    expect(r.content[0]!.text).toBe(MR);
+    expect(host.openPull).toHaveBeenCalledWith({ provider: "gitlab", host: "gitlab.com", path: "g/r" }, { head: "b", base: "main", title: "feat: x", body: "## Summary" });
+    expect(recorded).toEqual([[s.id, "p1", MR]]);
+  });
+
+  it("prefixes a «Посіпака» session's title, on open and on edit, once", async () => {
+    const { call, host } = prMake({ minion: true, stored: { provider: "gitlab", host: "gitlab.com", path: "g/r", number: 5 } });
+    await call("open_pull_request", { title: "fix: y", body: "" });
+    expect(host.openPull.mock.calls[0]![1].title).toBe("[Minion] fix: y");
+    await call("edit_pull_request", { title: "[Minion] fix: z" });
+    expect(host.editPull).toHaveBeenCalledWith({ provider: "gitlab", host: "gitlab.com", path: "g/r", number: 5 }, { title: "[Minion] fix: z" });
+  });
+
+  it("refuses before the branch is pushed, and without a token", async () => {
+    const unpushed = prMake({ pushed: false });
+    const r = await unpushed.call("open_pull_request", { title: "t", body: "" });
+    expect(r.isError).toBe(true);
+    expect(r.content[0]!.text).toMatch(/`origin\/b` does not exist[^]*push the branch first/);
+    expect(unpushed.host.openPull).not.toHaveBeenCalled();
+
+    // GitLab: no `gh` fallback, the operator sets the token.
+    const tokenless = prMake({ token: "" });
+    const t = await tokenless.call("open_pull_request", { title: "t", body: "" });
+    expect(t.isError).toBe(true);
+    expect(t.content[0]!.text).toMatch(/set GIT_TOKEN in the project's settings → Git/);
+    expect(tokenless.ghToken).not.toHaveBeenCalled();
+
+    // GitHub: the machine's `gh` login is tried first; none either → the same refusal.
+    const github = prMake({ provider: "github", token: "" });
+    const g = await github.call("read_ci_log", { check: "1" });
+    expect(github.ghToken).toHaveBeenCalled();
+    expect(g.content[0]!.text).toMatch(/set GIT_TOKEN/);
+  });
+
+  it("returns a host refusal as the tool's error, in words", async () => {
+    const { call, host } = prMake();
+    host.openPull.mockRejectedValueOnce(new GitHostHttpError(403, "403 Forbidden"));
+    const r = await call("open_pull_request", { title: "t", body: "" });
+    expect(r.isError).toBe(true);
+    expect(r.content[0]!.text).toMatch(/^GitLab refused the request \(403\)/);
+  });
+
+  it("replies to a comment by its key and marks the reply as the agent's", async () => {
+    const { call, host } = prMake({ stored: { provider: "gitlab", host: "gitlab.com", path: "g/r", number: 5 } });
+    const r = await call("reply_to_review_comment", { comment: "inline:42", body: "Renamed in abc123." });
+    expect(r.content[0]!.text).toBe(`${MR}#note_1`);
+    expect(host.reply).toHaveBeenCalledWith(expect.objectContaining({ number: 5 }), { kind: "inline", id: 42 }, `Renamed in abc123.\n\n${PR_LOOP_MARKER}`);
+    expect((await call("reply_to_review_comment", { comment: "42", body: "x" })).isError).toBe(true);
+  });
+
+  it("reads a CI log's tail, or the link when the host keeps none", async () => {
+    const { call, host } = prMake();
+    expect((await call("read_ci_log", { check: "job:7" })).content[0]!.text).toBe("npm ERR! test failed");
+    expect(host.ciLog).toHaveBeenCalledWith({ provider: "gitlab", host: "gitlab.com", path: "g/r" }, "job:7");
+    host.ciLog.mockResolvedValueOnce({ url: "https://jenkins/1" });
+    expect((await call("read_ci_log", { check: "status:1" })).content[0]!.text).toMatch(/Open it: https:\/\/jenkins\/1$/);
+  });
+
+  it("names the task's repositories when `repository` matches none", async () => {
+    const { call } = prMake();
+    const r = await call("read_ci_log", { check: "1", repository: "web" });
+    expect(r.isError).toBe(true);
+    expect(r.content[0]!.text).toBe("This task has no repository named «web». Its repositories: «p».");
   });
 });

@@ -1,7 +1,7 @@
 // Cloud coordination rows in camelCase. Postgres columns are snake_case; the
 // mapping lives inside this package (see projects.ts / tasks.ts) and nothing
 // outside @kermanych/cloud ever sees a snake_case key.
-import type { AgentLanguage, DocsPolicy, DocsReport, FindingKind, Platform, QaChecklist, RiskCategory, RiskKind, RiskResponse, RiskStatus, SessionReport, SessionStatus, ThinkingLevel } from "@kermanych/core";
+import type { AgentLanguage, DocsPolicy, DocsReport, FindingKind, GitProvider, Platform, QaChecklist, RiskCategory, RiskKind, RiskResponse, RiskStatus, SessionReport, SessionStatus, ThinkingLevel } from "@kermanych/core";
 
 // Re-exported from core so the cloud enum and the local session enum cannot drift.
 // The Postgres type `task_status` carries the same eleven labels.
@@ -35,6 +35,10 @@ export type CloudProject = {
   // the live preview stay on; back-end and mobile turn both off.
   platform?: Platform;
   defaultBranch?: string;
+  // The git host set on the project (docs/specs/2026-12-07-git-providers.md, decision 2).
+  // Absent = the one `gitRemoteUrl` says (core gitProviderOf); set only when that says nothing
+  // or says something else.
+  gitProvider?: GitProvider;
   // The «за замовчуванням» a new task/agent in this project pre-selects: `defaultModel` is an
   // omp model id. Absent = leave the choice to omp, which is what an empty picker already means.
   defaultModel?: string;

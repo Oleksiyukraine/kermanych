@@ -380,6 +380,7 @@ export const useProjects = defineStore('projects', () => {
       carryFiles: localRow.carryFiles ?? ['.env'],
       ...(localRow.color ? { color: localRow.color } : {}),
       ...(localRow.platform ? { platform: localRow.platform } : {}),
+      ...(localRow.gitProvider ? { gitProvider: localRow.gitProvider } : {}),
       ...(localRow.defaultBranch ? { defaultBranch: localRow.defaultBranch } : {}),
       ...(localRow.conventions ? { conventions: localRow.conventions } : {}),
       ...(localRow.docsRequired ? { docsRequired: true } : {}),

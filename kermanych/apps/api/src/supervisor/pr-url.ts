@@ -8,8 +8,8 @@ import type { ToolLine, TranscriptEntry } from "@kermanych/core";
 // (native/native-session.service.ts).
 export const PR_URL_RE = /https?:\/\/\S+\/(?:pull|pull-requests|merge_requests)\/\d+/i;
 
-// The first PR URL in a stretch of transcript — the agent's reply or a `gh pr create` tool
-// result, in order. Both readers persist it as `prUrl` together with `prOpened`
+// The first PR URL in a stretch of transcript — the agent's reply or a tool result (`open_pull_request`'s,
+// or a PR opened by hand), in order. Both readers persist it as `prUrl` together with `prOpened`
 // (docs/specs/2026-10-26-pr-merged-close-prompt.md, decision 4).
 export function firstPrUrl(entries: TranscriptEntry[], full: Map<string, ToolLine[]>): string | undefined {
   for (const e of entries) {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PrLoopState, Session, WorktreeSetupRun } from '@kermanych/core';
-import { conflictFix, pipelineLoop, pipelineOf, prStagesOf, prTally, type StageKey, type StageState } from '../src/lib/status-line';
+import { conflictFix, pipelineLoop, pipelineOf, prStagesOf, prTally, renderNote, type StageKey, type StageState } from '../src/lib/status-line';
 
 // docs/specs/2026-11-25-status-line-pipeline.md, decision 2: which stage a session is on.
 const NOW = Date.parse('2026-11-25T12:00:00Z');
@@ -116,7 +116,7 @@ describe('pipelineOf', () => {
   it('without loop data CI and «Ревʼю» are unknown, with the reason as the tip', () => {
     const p = pipelineOf(session({ status: 'in_review', prOpened: true, prUrl: 'https://github.com/acme/web/pull/41' }), loop({ unavailable: 'no_token' }), NOW);
     expect(p.stages.map((x) => x.state)).toEqual(['done', 'done', 'done', 'unknown', 'unknown', 'todo']);
-    expect(p.stages.find((x) => x.key === 'ci')!.tip).toEqual([{ key: 'prLoop.unavailable.no_token' }]);
+    expect(p.stages.find((x) => x.key === 'ci')!.tip).toEqual([{ key: 'prLoop.unavailable.no_token', params: { host: { text: 'GitHub' } } }]);
     expect(p.stages.find((x) => x.key === 'pr')!.note).toEqual([{ text: '#41' }]);
     expect(p.current).toBe('pr');
   });
@@ -132,6 +132,32 @@ describe('pipelineOf', () => {
     const l = loop({ ci: { state: 'success', total: 2, done: 2, failed: [], checksVia: 'actions' } });
     const ci = pipelineOf(session({ status: 'in_review', prOpened: true }), l, NOW).stages.find((x) => x.key === 'ci')!;
     expect(ci).toMatchObject({ state: 'done', note: [{ text: '2/2' }], tip: [{ key: 'prLoop.ci.viaActions' }] });
+  });
+
+  // docs/specs/2026-12-07-git-providers.md: the texts name the PR's own host, never GitHub by default.
+  it('a GitLab PR names GitLab in the reason, and an unknown provider names none', () => {
+    const mr = { number: 7, url: 'https://gitlab.com/g/sub/web/-/merge_requests/7', state: 'open' as const };
+    const gitlab = pipelineOf(session({ status: 'in_review', prOpened: true, prUrl: mr.url }), loop({ provider: 'gitlab', pr: mr, unavailable: 'rate_limited' }), NOW);
+    expect(gitlab.stages.find((x) => x.key === 'ci')!.tip).toEqual([{ key: 'prLoop.unavailable.rate_limited', params: { host: { text: 'GitLab' } } }]);
+    expect(gitlab.stages.find((x) => x.key === 'pr')!.note).toEqual([{ text: '#7' }]);
+
+    const bare = loop({ unavailable: 'unsupported_host' });
+    delete bare.pr;
+    const unknown = pipelineOf(session({ status: 'in_review', prOpened: true }), bare, NOW);
+    const tip = unknown.stages.find((x) => x.key === 'ci')!.tip!;
+    expect(renderNote((key, named) => `${key}${named && Object.keys(named).length ? JSON.stringify(named) : ''}`, tip)).toBe('prLoop.unavailable.unsupported_host{"host":"common.gitHost"}');
+  });
+
+  it('CI the token may not read on GitLab or Bitbucket names the host, never GitHub’s rights or Actions', () => {
+    const denied = loop({ provider: 'bitbucket', ci: { state: 'none', total: 0, done: 0, failed: [], checksDenied: true } });
+    expect(prStagesOf(denied, 'main').find((x) => x.key === 'ci')!.tip).toEqual([{ key: 'prLoop.ci.checksDeniedHost', params: { host: { text: 'Bitbucket' } } }]);
+    const via = loop({ provider: 'gitlab', ci: { state: 'success', total: 2, done: 2, failed: [], checksVia: 'actions' } });
+    expect(prStagesOf(via, 'main').find((x) => x.key === 'ci')!.tip).toBeUndefined();
+  });
+
+  it('a Bitbucket token that cannot read the workspace says so on «Ревʼю»', () => {
+    const l = loop({ provider: 'bitbucket', review: { decision: 'none', pending: 0, untrusted: [], trustUnknown: true } });
+    expect(prStagesOf(l, 'main').find((x) => x.key === 'review')!.tip).toEqual([{ key: 'prLoop.review.trustUnknown' }]);
   });
 
   it('a PR merged on GitHub while the session is still on review settles on «Злиття» ✓, even with CI unreadable', () => {

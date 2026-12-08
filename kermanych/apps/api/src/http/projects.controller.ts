@@ -1,7 +1,7 @@
 // apps/api/src/http/projects.controller.ts
 import { BadRequestException, Body, Controller, Get, Logger, NotFoundException, Param, Patch, Post, Put, Query, Req, StreamableFile } from "@nestjs/common";
 import type { CloudProject } from "@kermanych/cloud";
-import type { DocsPolicy, ThinkingLevel } from "@kermanych/core";
+import { isGitProvider, type DocsPolicy, type GitProvider, type ThinkingLevel } from "@kermanych/core";
 import { SupervisorService } from "../supervisor/supervisor.service";
 import { RegistryService } from "../registry/registry.service";
 import { EnvFileService } from "../env/env-file.service";
@@ -40,8 +40,11 @@ export class ProjectsController {
   @Patch(":id")
   async update(
     @Param("id") id: string,
-    @Body() b: { name?: string; color?: string; carryFiles?: string[]; docFolders?: string[]; docsRequired?: boolean; docsPolicy?: DocsPolicy; defaultBranch?: string; defaultModel?: string; defaultEffort?: ThinkingLevel | ""; conventions?: string },
+    @Body() b: { name?: string; color?: string; carryFiles?: string[]; docFolders?: string[]; docsRequired?: boolean; docsPolicy?: DocsPolicy; defaultBranch?: string; defaultModel?: string; defaultEffort?: ThinkingLevel | ""; conventions?: string; gitProvider?: GitProvider | null },
   ) {
+    // null clears the override (docs/specs/2026-12-07-git-providers.md, decision 2); anything else
+    // must be one of the three ids.
+    if (b.gitProvider != null && !isGitProvider(b.gitProvider)) throw new BadRequestException("unknown git provider");
     try {
       return await this.sup.updateProject(id, b);
     } catch (err) {

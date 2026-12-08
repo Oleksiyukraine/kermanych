@@ -2,8 +2,10 @@
 // «Петля після ПР» (docs/specs/2026-11-23-pr-feedback-loop.md): every PR_LOOP_TICK_MS the api reads
 // the CI and the review comments of each watched session's pull request (decision 11), shows them
 // as a PrLoopState and, in auto mode, hands a ready round to the agent (decisions 3–9). The rules
-// are core's (planRound, ciSummary, isTrustedAuthor, …); this service fetches, normalises, keeps
-// the bookkeeping in the local registry (pr_loop, pr_loop_seen) and publishes `pr_loop_update`.
+// are core's (planRound, ciSummary, reviewDecision, …); the host is the project's GitHost — GitHub,
+// GitLab or Bitbucket (docs/specs/2026-12-07-git-providers.md) — which normalises the PR, its CI,
+// reviews and comments; this service keeps the bookkeeping in the local registry (pr_loop,
+// pr_loop_seen) and publishes `pr_loop_update`.
 //
 // The first sight of a PR is a baseline: comments already there are recorded as seen and a CI
 // result already finished on the head as reported, so nothing old reaches the agent on rollout.
@@ -22,18 +24,14 @@ import {
   ACTIVE_STATUSES,
   UNFINISHED_STATUSES,
   baseSyncBlock,
-  checkRunState,
   ciSummary,
-  commentKey,
-  commitStatusState,
   emptyPrLoopCi,
   isLoopNoise,
-  isTrustedAuthor,
-  mergeableOf,
   planRound,
   prFeedbackPrompt,
   PR_LOOP_TICK_MS,
   reviewDecision,
+  type GitProvider,
   type PrLoopCheck,
   type PrLoopCi,
   type PrLoopComment,
@@ -42,11 +40,12 @@ import {
   type PrLoopState,
   type PrLoopUnavailable,
   type Project,
+  type RepoRef,
   type Session,
 } from "@kermanych/core";
 import { RegistryService, type PrLoopRow } from "../registry/registry.service";
-import { SupervisorService, type GithubPrSource, type SessionPrRepo } from "../supervisor/supervisor.service";
-import { GithubClient, GithubEtagCache, GithubHttpError, githubFailure, type GithubPull } from "../github/github-client";
+import { SupervisorService, type PrSource, type SessionPrRepo } from "../supervisor/supervisor.service";
+import { GitHostEtagCache, hostFailure, type GitHost, type HostPull, type HostReview } from "../git-host";
 
 // The first tick waits for the api to listen, like ScheduleService's.
 export const PR_LOOP_START_DELAY_MS = 5_000;
@@ -54,6 +53,7 @@ export const PR_LOOP_START_DELAY_MS = 5_000;
 // What the last evaluation read of a session's PR: the manual pass sends from it, so the operator
 // passes what the status line showed.
 type Snapshot = {
+  provider: GitProvider;
   pr: { number: number; url: string; state: "open" | "merged" | "closed" };
   headSha: string;
   branch: string;
@@ -63,6 +63,8 @@ type Snapshot = {
   checks: PrLoopCheck[];
   ci: PrLoopCi;
   comments: PrLoopComment[];
+  // The host could not say whose comments to trust (HostComments.trustUnknown).
+  trustUnknown?: true;
 };
 
 // Decision 11: an agent session that opened a PR, not retired, its tree still there (or working
@@ -111,7 +113,7 @@ export class PrLoopService implements OnModuleInit, OnModuleDestroy {
   // cross-repo session's linked PR URLs as last seen, so one stored later is baselined at once too.
   private prOpened = new Set<string>();
   private linkedPrs = new Map<string, string>();
-  private etags = new GithubEtagCache();
+  private etags = new GitHostEtagCache();
   // The clock; a test seam.
   now = (): number => Date.now();
 
@@ -130,7 +132,8 @@ export class PrLoopService implements OnModuleInit, OnModuleDestroy {
         if (this.watching(e.sessionId)) this.kick(e.sessionId);
         return;
       }
-      // «Виправити» pushed the merged branch: GitHub recomputes the PR's mergeability.
+      // «Виправити» pushed the merged branch: the host (or the local merge check) recomputes the
+      // PR's mergeability.
       if (e.type === "conflict_fix") {
         if (e.ok && this.states.has(e.sessionId)) this.kick(e.sessionId);
         return;
@@ -277,110 +280,53 @@ export class PrLoopService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  // One PR: resolve it, read GitHub, apply the round rules, publish. A linked repository with no
+  // One PR: resolve it, read its host, apply the round rules, publish. A linked repository with no
   // PR (nothing changed there) is not shown at all.
   private async evaluate(u: Unit): Promise<void> {
     const { s, g, r } = u;
     const settings = this.registry.getPrLoopSettings(g.id);
-    const src = await this.supervisor.githubPrSource(r.prUrl, r.repoPath);
-    let remoteRead: Promise<{ owner: string; repo: string } | null> | undefined;
-    const remote = () => (remoteRead ??= src.remote());
-    if (!src.stored && !(await remote())) return this.unavailable(u, settings, "not_github");
-    if (!src.token) return this.unavailable(u, settings, "no_token");
-    const gh = new GithubClient(src.token, this.etags);
-    let snap: Snapshot | null;
-    let reviewStates: { user: string; state: string }[];
-    let mergeableState: string | null | undefined;
+    const src = await this.supervisor.prSource(r, this.etags);
+    const host = src.host;
+    // No provider (a host nothing names and no override set), or nothing to name the repository by.
+    if (!host || (!src.stored && !src.remote)) return this.unavailable(u, settings, "unsupported_host", src.provider);
+    if (!src.token) return this.unavailable(u, settings, "no_token", host.provider);
+    let snap: Snapshot;
+    let reviews: HostReview[];
+    let mergeable: "clean" | "conflict" | "unknown";
     try {
-      const found = await this.resolvePull(gh, src, remote, u);
+      const found = await this.resolvePull(host, src, u);
       if (!found) {
         this.snapshots.delete(u.key);
         if (r.linked) return this.drop(u.key);
-        return this.publishState(this.emptyState(u, settings, this.registry.getPrLoop(u.key)));
+        return this.publishState(this.emptyState(u, settings, this.registry.getPrLoop(u.key), host.provider));
       }
-      const { owner, repo, pull } = found;
-      const n = pull.number;
-      // A 403 on one CI source (not a spent rate limit) drops that source alone; the PR, reviews
-      // and comments still read, so the loop goes on (CI marked denied) instead of failing as
-      // no_access — a merged PR still shows as merged. GitHub offers a fine-grained token no
-      // «Checks» permission at all, so refused check runs fall back to the head's GitHub Actions
-      // jobs through the Actions API («Actions: read»).
-      const denied = <T>(read: Promise<T>): Promise<T | null> =>
-        read.catch((err: unknown) => {
-          if (err instanceof GithubHttpError && err.status === 403 && !err.rateLimited) return null;
-          throw err;
-        });
-      const [runs, statuses, reviews, inline, conversation] = await Promise.all([
-        denied(gh.checkRuns(owner, repo, pull.head.sha)),
-        denied(gh.combinedStatus(owner, repo, pull.head.sha)),
-        gh.reviews(owner, repo, n),
-        gh.reviewComments(owner, repo, n),
-        gh.issueComments(owner, repo, n),
-      ]);
-      const jobs = runs ? null : await denied(gh.actionsJobs(owner, repo, pull.head.sha));
-      const checks: PrLoopCheck[] = [
-        ...(runs ?? jobs ?? []).map((r) => {
-          const url = r.html_url ?? r.details_url;
-          const started = r.started_at ?? r.created_at;
-          return {
-            name: r.name,
-            state: checkRunState(r.status, r.conclusion),
-            ...(url ? { url } : {}),
-            ...(r.output?.summary ? { summary: r.output.summary } : {}),
-            ...(started ? { startedAt: started } : {}),
-          };
-        }),
-        ...(statuses ?? []).map((st) => ({
-          name: st.context,
-          state: commitStatusState(st.state),
-          ...(st.target_url ? { url: st.target_url } : {}),
-          ...(st.description ? { summary: st.description } : {}),
-          startedAt: st.created_at,
-        })),
-      ];
-      const comment = (
-        kind: PrLoopComment["kind"],
-        c: { id: number; user: { login: string; type?: string } | null; body: string | null; html_url: string; author_association?: string },
-        createdAt: string,
-        extra: { path?: string; line?: number } = {},
-      ): PrLoopComment => ({
-        key: commentKey(kind, c.id),
-        kind,
-        id: c.id,
-        author: c.user?.login ?? "ghost",
-        trusted: isTrustedAuthor(c.author_association, c.user?.type),
-        body: c.body ?? "",
-        url: c.html_url,
-        createdAt,
-        ...extra,
-      });
-      const comments = [
-        ...inline.map((c) => {
-          const line = c.line ?? c.original_line;
-          return comment("inline", c, c.created_at, { ...(c.path ? { path: c.path } : {}), ...(line ? { line } : {}) });
-        }),
-        // A review still being written (PENDING) has no submitted_at and is nobody's feedback yet.
-        ...reviews.filter((r) => r.submitted_at).map((r) => comment("review", r, r.submitted_at!)),
-        ...conversation.map((c) => comment("conversation", c, c.created_at)),
-      ].filter((c) => !isLoopNoise(c.body));
-      reviewStates = reviews.map((r) => ({ user: r.user?.login ?? "", state: r.state }));
-      mergeableState = pull.mergeable_state;
+      const { repo, pull } = found;
+      // A CI source the token may not read (not a spent rate limit) is dropped by the adapter
+      // (HostChecks.denied), so the loop goes on with CI marked denied instead of failing as
+      // no_access — a merged PR still shows as merged.
+      const [ci, reviewed, said] = await Promise.all([host.checks(repo, pull), host.reviews(repo, pull), host.comments(repo, pull)]);
+      reviews = reviewed;
+      // Bitbucket says nothing of a conflict with the base: an open PR is merged locally, in the
+      // object store (docs/specs/2026-12-07-git-providers.md, decision 12).
+      mergeable = pull.mergeable ?? (pull.state === "open" ? await this.supervisor.prMergeable(r, pull.base, pull.headBranch, host.provider) : "unknown");
       snap = {
-        pr: { number: n, url: pull.html_url, state: pull.merged_at ? "merged" : pull.state === "closed" ? "closed" : "open" },
-        headSha: pull.head.sha,
+        provider: host.provider,
+        pr: { number: pull.number, url: pull.url, state: pull.state },
+        headSha: pull.headSha,
         branch: s.branch,
         base: this.supervisor.syncBaseOf(r.base),
         ...(r.apart ? { repo: { name: r.name, path: r.dir } } : {}),
-        checks,
+        checks: ci.checks,
         ci: {
-          ...ciSummary(checks, this.now()),
-          ...((runs || jobs) && statuses ? {} : { checksDenied: true as const }),
-          ...(jobs ? { checksVia: "actions" as const } : {}),
+          ...ciSummary(ci.checks, this.now()),
+          ...(ci.denied ? { checksDenied: true as const } : {}),
+          ...(ci.via ? { checksVia: ci.via } : {}),
         },
-        comments,
+        comments: said.comments.filter((c) => !isLoopNoise(c.body)),
+        ...(said.trustUnknown ? { trustUnknown: true as const } : {}),
       };
     } catch (err) {
-      return this.unavailable(u, settings, githubFailure(err));
+      return this.unavailable(u, settings, hostFailure(err), host.provider);
     }
     this.snapshots.set(u.key, snap);
 
@@ -440,33 +386,27 @@ export class PrLoopService implements OnModuleInit, OnModuleDestroy {
         phase = "busy";
       }
     }
-    this.publishState(this.stateOf(u, settings, row, snap, reviewStates, mergeableState, phase));
+    this.publishState(this.stateOf(u, settings, row, snap, reviews, mergeable, phase));
     if (snap.pr.state !== "open") this.ended.set(u.key, r.prUrl ?? "");
   }
 
   // The PR of one repository of the session (decision 11, as the merged-PR check finds it): the
-  // stored GitHub URL's — unless it was closed without merging and the branch has an open one
-  // since — else the newest open PR of the session's branch into the repository's base, else its
-  // newest closed one. null: none.
-  private async resolvePull(
-    gh: GithubClient,
-    src: GithubPrSource,
-    remote: () => Promise<{ owner: string; repo: string } | null>,
-    u: Unit,
-  ): Promise<{ owner: string; repo: string; pull: GithubPull } | null> {
-    let stored: { owner: string; repo: string; pull: GithubPull } | undefined;
+  // stored URL's — unless it was closed without merging and the branch has an open one since —
+  // else the newest open PR of the session's branch into the repository's base, else its newest
+  // closed one. null: none.
+  private async resolvePull(host: GitHost, src: PrSource, u: Unit): Promise<{ repo: RepoRef; pull: HostPull } | null> {
+    let stored: { repo: RepoRef; pull: HostPull } | undefined;
     if (src.stored) {
-      const pull = await gh.pull(src.stored.owner, src.stored.repo, src.stored.number);
-      stored = { owner: src.stored.owner, repo: src.stored.repo, pull };
-      if (pull.state === "open" || pull.merged_at) return stored;
+      stored = { repo: src.stored, pull: await host.pull(src.stored) };
+      if (stored.pull.state !== "closed") return stored;
     }
-    const r = await remote();
-    if (!r || !u.s.branch) return stored ?? null;
-    const listed = await gh.pullsByHead(r.owner, r.repo, `${r.owner}:${u.s.branch}`, stored ? "open" : "all");
-    const ours = this.supervisor.sessionPulls(u.s, u.r.base, listed).sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+    const remote = src.remote;
+    if (!remote || !u.s.branch) return stored ?? null;
+    const listed = await host.pullsByBranch(remote, u.s.branch, stored ? "open" : "all");
+    const ours = this.supervisor.sessionPulls(u.s, u.r.base, listed).sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
     const pick = ours.find((p) => p.state === "open") ?? ours[0];
-    // A listing has no `mergeable_state`: the PR itself is read.
-    if (pick) return { owner: r.owner, repo: r.repo, pull: await gh.pull(r.owner, r.repo, pick.number) };
+    // A listing may leave `mergeable` out: the PR itself is read.
+    if (pick) return { repo: remote, pull: await host.pull({ ...remote, number: pick.number }) };
     return stored ?? null;
   }
 
@@ -476,17 +416,19 @@ export class PrLoopService implements OnModuleInit, OnModuleDestroy {
       pr: { number: snap.pr.number, url: snap.pr.url },
       failed: ciFailure ? snap.checks.filter((c) => c.state === "failure") : [],
       comments,
+      provider: snap.provider,
       ...(snap.repo ? { repo: snap.repo } : {}),
     });
-    return snap.base ? `${text}\n\n${baseSyncBlock(snap.base)}` : text;
+    return snap.base ? `${text}\n\n${baseSyncBlock(snap.base, snap.provider)}` : text;
   }
 
   // ── State ──────────────────────────────────────────────────────────────────────────────────
 
-  private emptyState(u: Unit, settings: PrLoopSettings, row: PrLoopRow | undefined): PrLoopState {
+  private emptyState(u: Unit, settings: PrLoopSettings, row: PrLoopRow | undefined, provider: GitProvider | undefined): PrLoopState {
     return {
       sessionId: u.s.id,
       ...(u.r.linked ? { repo: u.r.projectId } : {}),
+      ...(provider ? { provider } : {}),
       ci: emptyPrLoopCi(),
       review: { decision: "none", pending: 0, untrusted: [] },
       mergeable: "unknown",
@@ -501,12 +443,12 @@ export class PrLoopService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
-  // A linked repository without a stored PR is not shown when GitHub cannot be asked about it:
+  // A linked repository without a stored PR is not shown when its host cannot be asked about it:
   // most likely it never needed one.
-  private unavailable(u: Unit, settings: PrLoopSettings, why: PrLoopUnavailable): void {
+  private unavailable(u: Unit, settings: PrLoopSettings, why: PrLoopUnavailable, provider: GitProvider | undefined): void {
     this.snapshots.delete(u.key);
     if (u.r.linked && !u.r.prUrl) return this.drop(u.key);
-    this.publishState({ ...this.emptyState(u, settings, this.registry.getPrLoop(u.key)), unavailable: why });
+    this.publishState({ ...this.emptyState(u, settings, this.registry.getPrLoop(u.key), provider), unavailable: why });
   }
 
   private stateOf(
@@ -514,8 +456,8 @@ export class PrLoopService implements OnModuleInit, OnModuleDestroy {
     settings: PrLoopSettings,
     row: PrLoopRow,
     snap: Snapshot,
-    reviews: { user: string; state: string }[],
-    mergeableState: string | null | undefined,
+    reviews: HostReview[],
+    mergeable: "clean" | "conflict" | "unknown",
     phase: PrLoopPhase,
   ): PrLoopState {
     const seen = this.registry.listPrLoopSeen(u.key);
@@ -523,14 +465,16 @@ export class PrLoopService implements OnModuleInit, OnModuleDestroy {
     return {
       sessionId: u.s.id,
       ...(u.r.linked ? { repo: u.r.projectId } : {}),
+      provider: snap.provider,
       pr: snap.pr,
       ci: snap.ci,
       review: {
         decision: reviewDecision(reviews),
         pending: unseen.filter((c) => c.trusted).length,
         untrusted: unseen.filter((c) => !c.trusted).map((c) => ({ key: c.key, author: c.author, url: c.url })),
+        ...(snap.trustUnknown ? { trustUnknown: true as const } : {}),
       },
-      mergeable: mergeableOf(mergeableState),
+      mergeable,
       loop: {
         mode: settings.mode,
         round: row.round,

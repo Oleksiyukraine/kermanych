@@ -1,8 +1,9 @@
 // apps/api/test/supervisor.pr-merged.spec.ts
 // The merged-PR check and «Закрити задачу» (docs/specs/2026-10-26-pr-merged-close-prompt.md)
-// over a real git worktree and a fake GitHub (`fetch` stubbed, as the Jira/Linear client specs
-// do): which PR is found, how GitHub's failures read, what work the merged PR is missing, and
-// that closing skips the documentation gate only after a confirmed merge.
+// over a real git worktree and a fake host (`fetch` stubbed, as the Jira/Linear client specs do):
+// which PR is found, on which provider (docs/specs/2026-12-07-git-providers.md), how the host's
+// failures read, what work the merged PR is missing, and that closing skips the documentation gate
+// only after a confirmed merge.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -104,7 +105,7 @@ describe("prCheck: finding the PR", () => {
     github((u) => (isPull(u, 7) ? { json: pull(7, { merged: true, sha: head }) } : { status: 500 }));
 
     expect(await sup.prCheck(id)).toEqual({
-      state: "merged", url: "https://github.com/o/r/pull/7", number: 7, leftover: { dirty: false, unpushed: false },
+      state: "merged", url: "https://github.com/o/r/pull/7", number: 7, provider: "github", leftover: { dirty: false, unpushed: false },
     });
     expect(calls.map((c) => c.url)).toEqual(["https://api.github.com/repos/o/r/pulls/7"]);
   });
@@ -113,7 +114,7 @@ describe("prCheck: finding the PR", () => {
     const { id } = await seed({ prUrl: "https://github.com/o/r/pull/7" });
     github((u) => (isPull(u, 7) ? { json: pull(7, { state }) } : isList(u) ? { json: [] } : { status: 500 }));
 
-    expect(await sup.prCheck(id)).toEqual({ state, url: "https://github.com/o/r/pull/7", number: 7 });
+    expect(await sup.prCheck(id)).toEqual({ state, url: "https://github.com/o/r/pull/7", number: 7, provider: "github" });
   });
 
   it("finds the merged replacement of a stored PR that was closed", async () => {
@@ -151,23 +152,74 @@ describe("prCheck: finding the PR", () => {
   it("without a URL reports a matching closed PR as closed, and nothing as not found", async () => {
     const { id } = await seed();
     github((u) => (isList(u) ? { json: [pull(3, { state: "closed" }), pull(1, { merged: true, base: "main" })] } : { status: 500 }));
-    expect(await sup.prCheck(id)).toEqual({ state: "closed", url: "https://github.com/o/r/pull/3", number: 3 });
+    expect(await sup.prCheck(id)).toEqual({ state: "closed", url: "https://github.com/o/r/pull/3", number: 3, provider: "github" });
 
     github(() => ({ json: [] }));
-    expect(await sup.prCheck(id)).toEqual({ state: "not_found" });
+    expect(await sup.prCheck(id)).toEqual({ state: "not_found", provider: "github" });
   });
 
-  it("does not check a non-GitHub remote without a GitHub URL", async () => {
-    const { id } = await seed({ prUrl: "https://gitlab.com/o/r/-/merge_requests/3" });
+  // A GitLab merge request as /api/v4 answers it.
+  const mr = (iid: number, host: string, o: { state: "opened" | "merged"; sha?: string }) => ({
+    iid,
+    web_url: `https://${host}/o/r/-/merge_requests/${iid}`,
+    title: "t",
+    state: o.state,
+    sha: o.sha ?? "0".repeat(40),
+    source_branch: BRANCH,
+    target_branch: "dev",
+    created_at: later,
+    merged_at: o.state === "merged" ? later : null,
+  });
+
+  it.each(["merged", "open"] as const)("asks GitLab for a gitlab.com remote and reports its %s merge request", async (state) => {
+    const { id, head } = await seed({ prUrl: "https://gitlab.com/o/r/-/merge_requests/3" });
     git(repo, "remote", "set-url", "origin", "git@gitlab.com:o/r.git");
+    github((u) =>
+      u.host !== "gitlab.com" ? { status: 500 }
+      : u.pathname === "/api/v4/projects/o%2Fr/merge_requests/3" ? { json: mr(3, "gitlab.com", { state: state === "open" ? "opened" : "merged", sha: head }) }
+      : u.pathname === "/api/v4/projects/o%2Fr/merge_requests" ? { json: [] }
+      : { status: 500 },
+    );
+
+    expect(await sup.prCheck(id)).toEqual({
+      state,
+      url: "https://gitlab.com/o/r/-/merge_requests/3",
+      number: 3,
+      provider: "gitlab",
+      ...(state === "merged" ? { leftover: { dirty: false, unpushed: false } } : {}),
+    });
+    expect(calls[0]!.url).toBe("https://gitlab.com/api/v4/projects/o%2Fr/merge_requests/3");
+  });
+
+  it("does not check a host that names no provider", async () => {
+    const { id } = await seed();
+    git(repo, "remote", "set-url", "origin", "git@git.company.com:o/r.git");
     github(() => ({ json: [] }));
 
     expect(await sup.prCheck(id)).toEqual({ state: "unsupported" });
     expect(calls).toHaveLength(0);
   });
+
+  it("asks the self-managed GitLab the project's override names", async () => {
+    const { id, head } = await seed();
+    reg.patchProject(P, { gitProvider: "gitlab" });
+    git(repo, "remote", "set-url", "origin", "git@git.company.com:o/r.git");
+    github((u) =>
+      u.host === "git.company.com" && u.pathname === "/api/v4/projects/o%2Fr/merge_requests" ? { json: [mr(5, "git.company.com", { state: "merged", sha: head })] } : { status: 500 },
+    );
+
+    expect(await sup.prCheck(id)).toEqual({
+      state: "merged",
+      url: "https://git.company.com/o/r/-/merge_requests/5",
+      number: 5,
+      provider: "gitlab",
+      leftover: { dirty: false, unpushed: false },
+    });
+    expect(new URL(calls[0]!.url).searchParams.get("source_branch")).toBe(BRANCH);
+  });
 });
 
-describe("prCheck: GitHub failures", () => {
+describe("prCheck: host failures", () => {
   it.each([
     [{ status: 401 }, "no_access"],
     [{ status: 403 }, "no_access"],
@@ -181,13 +233,13 @@ describe("prCheck: GitHub failures", () => {
     const { id } = await seed({ prUrl: "https://github.com/o/r/pull/7" });
     github(() => answer);
 
-    expect(await sup.prCheck(id)).toEqual({ state });
+    expect(await sup.prCheck(id)).toEqual({ state, provider: "github" });
   });
 
   it("maps a refused branch lookup to no access", async () => {
     const { id } = await seed();
     github(() => ({ status: 404 }));
-    expect(await sup.prCheck(id)).toEqual({ state: "no_access" });
+    expect(await sup.prCheck(id)).toEqual({ state: "no_access", provider: "github" });
   });
 });
 

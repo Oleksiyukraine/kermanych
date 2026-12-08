@@ -25,18 +25,39 @@
 
       <!-- ── 1 · ДОСТУП ДО GIT ────────────────────────────────────────────── -->
       <section v-if="step === 'token'" class="wiz__body">
-        <p class="wiz__lead">{{ t('onboarding.wizard.token.lead') }}</p>
+        <p class="wiz__lead">{{ t('onboarding.wizard.token.lead', { host: providerName }) }}</p>
+        <!-- The provider (docs/specs/2026-12-07-git-providers.md, decision 5): the token link, the
+             rights, «Перевірити» and step 2's repository list follow it. -->
+        <div class="wiz__group">
+          <span class="wiz__label">{{ t('onboarding.wizard.token.provider') }}</span>
+          <div class="wiz__seg">
+            <button
+              v-for="p in GIT_PROVIDERS"
+              :key="p"
+              type="button"
+              class="wiz__seg-btn"
+              :class="{ 'wiz__seg-btn--on': provider === p }"
+              :aria-pressed="provider === p"
+              :disabled="checkingToken"
+              @click="provider = p"
+            >{{ GIT_PROVIDER_NAMES[p] }}</button>
+          </div>
+        </div>
+        <template v-if="provider === 'gitlab'">
+          <KField v-model="server" :label="t('onboarding.wizard.token.server')" :placeholder="GIT_PROVIDER_DEFAULT_HOST.gitlab" />
+          <p class="wiz__hint">{{ t('onboarding.wizard.token.serverHint') }}</p>
+        </template>
         <KField
           v-model="token"
           type="password"
           :label="t('onboarding.wizard.token.label')"
-          placeholder="github_pat_…"
+          :placeholder="TOKEN_PLACEHOLDER[provider]"
         />
         <div class="wiz__row">
           <KBtn :loading="checkingToken" :disabled="!tokenValue" @click="checkToken()">{{ t('onboarding.wizard.token.check') }}</KBtn>
-          <a class="wiz__link" :href="TOKEN_URL" target="_blank" rel="noopener">{{ t('onboarding.wizard.token.create') }}</a>
+          <a class="wiz__link" :href="tokenUrl" target="_blank" rel="noopener">{{ t('onboarding.wizard.token.create', { host: providerName }) }}</a>
         </div>
-        <p class="wiz__hint">{{ t('onboarding.wizard.token.rights') }}</p>
+        <p class="wiz__hint">{{ t(RIGHTS_KEY[provider]) }}</p>
         <p v-if="tokenLogin" class="wiz__ok">{{ t('onboarding.wizard.token.belongs', { login: tokenLogin }) }}</p>
         <p v-else-if="tokenError" class="wiz__error" role="alert">{{ tokenError }}</p>
 
@@ -61,9 +82,9 @@
       <section v-else-if="step === 'repo'" class="wiz__body">
         <KTabs :model-value="source" :tabs="sourceTabs" @update:model-value="pickSource" />
 
-        <template v-if="source === 'github'">
+        <template v-if="source === 'host'">
           <div v-if="!tokenValue" class="wiz__empty">
-            <p class="wiz__hint">{{ t('onboarding.wizard.repo.githubNeedsToken') }}</p>
+            <p class="wiz__hint">{{ t('onboarding.wizard.repo.hostNeedsToken', { host: providerName }) }}</p>
             <KBtn @click="step = 'token'">{{ t('onboarding.wizard.repo.toToken') }}</KBtn>
           </div>
           <template v-else>
@@ -242,8 +263,18 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { isPlatform, repoDirName, sameRemote } from '@kermanych/core';
-import type { GitCloneState, GitInspect, GithubRepo } from '@kermanych/core';
+import {
+  detectGitProvider,
+  GIT_PROVIDER_DEFAULT_HOST,
+  GIT_PROVIDER_NAMES,
+  GIT_PROVIDERS,
+  gitProviderOf,
+  isPlatform,
+  parseRemote,
+  repoDirName,
+  sameRemote,
+} from '@kermanych/core';
+import type { GitCloneState, GitInspect, GitProvider, GitRepo } from '@kermanych/core';
 import { useOrchestrator } from 'stores/orchestrator';
 import { useProjects } from 'stores/projects';
 import { api, ApiError } from '../../lib/api';
@@ -279,9 +310,16 @@ const { t } = useI18n();
 const store = useOrchestrator();
 const projects = useProjects();
 
-// Fine-grained tokens: the page lets the operator pick the repository and the three rights
-// the hint below names.
-const TOKEN_URL = 'https://github.com/settings/personal-access-tokens/new';
+// Where each provider's token is made (docs/specs/2026-12-07-git-providers.md, decision 11), and
+// the rights the hint under it names. GitHub: a fine-grained token, the page lets the operator
+// pick the repository and the rights. GitLab: the server's own page, prefilled with the name and
+// the `api` scope. Bitbucket: an Atlassian API token (app passwords stopped working).
+const RIGHTS_KEY: Record<GitProvider, string> = {
+  github: 'onboarding.wizard.token.rights',
+  gitlab: 'onboarding.wizard.token.rightsGitlab',
+  bitbucket: 'onboarding.wizard.token.rightsBitbucket',
+};
+const TOKEN_PLACEHOLDER: Record<GitProvider, string> = { github: 'github_pat_…', gitlab: 'glpat-…', bitbucket: 'ATATT…' };
 
 type Step = 'token' | 'repo' | 'place' | 'create';
 const STEPS: readonly Step[] = ['token', 'repo', 'place', 'create'];
@@ -309,7 +347,7 @@ const title = computed(() =>
 // `token_invalid` and friends arrive as the error's message (the api throws them as words).
 const REFUSALS: Record<string, string> = {
   token_invalid: 'onboarding.wizard.errors.tokenInvalid',
-  github_rate_limited: 'onboarding.wizard.errors.rateLimited',
+  git_host_rate_limited: 'onboarding.wizard.errors.rateLimited',
   target_not_empty: 'onboarding.wizard.errors.targetNotEmpty',
   invalid_clone_request: 'onboarding.wizard.errors.invalidClone',
   'local repo path cannot be empty': 'settings.binding.emptyPath',
@@ -322,25 +360,60 @@ function refusal(e: unknown): string {
   if (e instanceof TypeError) return t('onboarding.wizard.errors.unreachable');
   const raw = e instanceof ApiError ? (e.code ?? e.serverMessage) : errorText(e);
   const key = REFUSALS[raw];
-  return key ? t(key) : errorText(e);
+  return key ? t(key, { host: providerName.value }) : errorText(e);
 }
 
 // ── 1 · Git access ──────────────────────────────────────────────────────────
+// The provider and, for GitLab, its server. Connecting starts from what the project already says
+// (its override, else its remote); a new project from GitHub. «За URL» and «Вже є на цій машині»
+// move the switch to what the remote says (adoptRemote).
+const startProvider = gitProviderOf(cloudProject.value?.gitProvider, projectRemote.value);
+const provider = ref<GitProvider>(startProvider ?? 'github');
+const server = ref(
+  startProvider === 'gitlab' ? (parseRemote(projectRemote.value, 'gitlab')?.host ?? GIT_PROVIDER_DEFAULT_HOST.gitlab) : GIT_PROVIDER_DEFAULT_HOST.gitlab,
+);
+const providerName = computed(() => GIT_PROVIDER_NAMES[provider.value]);
+// The server as a bare host: a pasted `https://gitlab.company.com/` works too.
+const serverHost = computed(
+  () => server.value.trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '').toLowerCase() || GIT_PROVIDER_DEFAULT_HOST.gitlab,
+);
+// What the api's token routes take: `server` only means something for GitLab.
+const hostTarget = computed(() =>
+  provider.value === 'gitlab' ? { provider: provider.value, server: serverHost.value } : { provider: provider.value },
+);
+const tokenUrl = computed(() =>
+  provider.value === 'gitlab'
+    ? `https://${serverHost.value}/-/user_settings/personal_access_tokens?name=Kermanych&scopes=api`
+    : provider.value === 'bitbucket'
+      ? 'https://id.atlassian.com/manage-profile/security/api-tokens'
+      : 'https://github.com/settings/personal-access-tokens/new',
+);
+
+// A remote's provider, when its host says one, becomes the switch's (and a GitLab host the server).
+function adoptRemote(url: string | undefined): void {
+  const said = detectGitProvider(url);
+  if (!said) return;
+  provider.value = said;
+  if (said === 'gitlab') server.value = parseRemote(url, 'gitlab')?.host ?? server.value;
+}
+
 const token = ref('');
 const tokenValue = computed(() => token.value.trim());
-// Remembered with the token it was checked for, so editing the field drops the «@login» line.
-const checked = ref<{ token: string; login: string } | null>(null);
-const tokenLogin = computed(() => (checked.value?.token === tokenValue.value ? checked.value.login : ''));
+// The token with the host it is for: a check, a login and a repository list belong to this pair.
+const tokenKey = computed(() => (tokenValue.value ? `${provider.value}|${provider.value === 'gitlab' ? serverHost.value : ''}|${tokenValue.value}` : ''));
+// Remembered with the token it was checked for, so editing the field (or the host) drops the «@login» line.
+const checked = ref<{ key: string; login: string } | null>(null);
+const tokenLogin = computed(() => (checked.value?.key === tokenKey.value ? checked.value.login : ''));
 const tokenError = ref('');
-watch(tokenValue, () => (tokenError.value = ''));
+watch(tokenKey, () => (tokenError.value = ''));
 
 const { run: checkToken, busy: checkingToken } = useAsyncAction(
   async () => {
-    const value = tokenValue.value;
-    if (!value) return;
+    const key = tokenKey.value;
+    if (!key) return;
     tokenError.value = '';
-    const { login } = await api.githubTokenCheck(value);
-    checked.value = { token: value, login };
+    const { login } = await api.gitHostTokenCheck({ ...hostTarget.value, token: tokenValue.value });
+    checked.value = { key, login };
   },
   { onError: (e) => (tokenError.value = refusal(e)) },
 );
@@ -377,19 +450,20 @@ function skipToken(): void {
 // the one the operator chose.
 let sourceChosen = false;
 function toRepo(): void {
-  // The GitHub list needs a token; without one the URL tab is the sensible first view.
-  if (props.mode === 'create' && !sourceChosen) source.value = tokenValue.value ? 'github' : 'url';
+  // The host's list needs a token; without one the URL tab is the sensible first view.
+  if (props.mode === 'create' && !sourceChosen) source.value = tokenValue.value ? 'host' : 'url';
   sourceChosen = true;
   step.value = 'repo';
 }
 
 // ── 2 · Repository ──────────────────────────────────────────────────────────
-type Source = 'github' | 'url' | 'remote' | 'local';
-const source = ref<Source>(props.mode === 'create' ? 'github' : projectRemote.value ? 'remote' : 'url');
+// `host`: the chosen provider's repository list, its tab named after the provider.
+type Source = 'host' | 'url' | 'remote' | 'local';
+const source = ref<Source>(props.mode === 'create' ? 'host' : projectRemote.value ? 'remote' : 'url');
 const sourceTabs = computed(() => {
   const keys: Source[] =
-    props.mode === 'create' ? ['github', 'url', 'local'] : projectRemote.value ? ['remote', 'local'] : ['url', 'local'];
-  return keys.map((value) => ({ value, label: t(`onboarding.wizard.repo.tabs.${value}`) }));
+    props.mode === 'create' ? ['host', 'url', 'local'] : projectRemote.value ? ['remote', 'local'] : ['url', 'local'];
+  return keys.map((value) => ({ value, label: value === 'host' ? providerName.value : t(`onboarding.wizard.repo.tabs.${value}`) }));
 });
 // KTabs speaks plain strings; only a tab this mode offers is taken.
 function pickSource(value: string): void {
@@ -399,12 +473,12 @@ function pickSource(value: string): void {
 const repoError = ref('');
 watch(source, () => (repoError.value = ''));
 
-// GitHub: the repositories the token can read, read once per token.
-const repos = ref<GithubRepo[] | undefined>(undefined);
+// The host's repositories the token can read, read once per token and host.
+const repos = ref<GitRepo[] | undefined>(undefined);
 const reposFor = ref('');
 const reposError = ref('');
 const repoQuery = ref('');
-const selectedRepo = ref<GithubRepo | null>(null);
+const selectedRepo = ref<GitRepo | null>(null);
 const reposPhase = useLoadPhase(() => repos.value === undefined && !reposError.value);
 const filteredRepos = computed(() => {
   const q = repoQuery.value.trim().toLowerCase();
@@ -413,22 +487,22 @@ const filteredRepos = computed(() => {
 });
 
 const { run: loadRepos } = useAsyncAction(
-  async (value: string) => {
-    reposFor.value = value;
+  async (key: string) => {
+    reposFor.value = key;
     reposError.value = '';
     repos.value = undefined;
     selectedRepo.value = null;
-    const list = await api.githubRepos(value);
-    // A token edited while the read ran: its own read replaces this one.
-    if (reposFor.value === value) repos.value = list;
+    const list = await api.gitHostRepos({ ...hostTarget.value, token: tokenValue.value });
+    // A token or host edited while the read ran: its own read replaces this one.
+    if (reposFor.value === key) repos.value = list;
   },
   { onError: (e) => (reposError.value = refusal(e)) },
 );
 
 watch(
-  [step, source, tokenValue],
-  ([s, src, value]) => {
-    if (s === 'repo' && src === 'github' && value && reposFor.value !== value) void loadRepos(value);
+  [step, source, tokenKey],
+  ([s, src, key]) => {
+    if (s === 'repo' && src === 'host' && key && reposFor.value !== key) void loadRepos(key);
   },
 );
 
@@ -449,6 +523,13 @@ const { run: inspect, busy: inspecting } = useAsyncAction(
   },
   { onError: (e) => (inspectError.value = refusal(e)) },
 );
+// The remote of the tab in view sets the provider switch (decision 5): a typed URL as it becomes
+// recognisable, a picked folder's origin once it is read.
+watch(
+  [source, urlInput, () => inspected.value?.origin],
+  ([src, url, origin]) => adoptRemote(src === 'url' ? url.trim() : src === 'local' ? (origin ?? undefined) : undefined),
+);
+
 // Connecting a project that names its repository: a folder whose origin is another one is
 // allowed (a fork, a mirror) but said out loud.
 const remoteMismatch = computed(
@@ -461,7 +542,7 @@ const remoteMismatch = computed(
 
 const cloning = computed(() => source.value !== 'local');
 const cloneUrl = computed(() => {
-  if (source.value === 'github') return selectedRepo.value?.cloneUrl ?? '';
+  if (source.value === 'host') return selectedRepo.value?.cloneUrl ?? '';
   if (source.value === 'url') return urlInput.value.trim();
   if (source.value === 'remote') return projectRemote.value;
   return '';
@@ -486,12 +567,12 @@ const { run: leaveRepo, busy: leavingRepo } = useAsyncAction(
       } else {
         dirName.value = repoDirName(cloneUrl.value);
         name.value = dirName.value;
-        if (source.value === 'github') branch.value = selectedRepo.value?.defaultBranch ?? '';
+        if (source.value === 'host') branch.value = selectedRepo.value?.defaultBranch ?? '';
         // Connecting asks nothing about the branch (the project already has its own), so
         // only a new project reads the remote's HEAD. It doubles as an early access check:
         // a private repository the token cannot read fails here, before anything is cloned.
         else if (props.mode === 'create') {
-          const head = await api.gitRemoteHead(cloneUrl.value, tokenValue.value || undefined);
+          const head = await api.gitRemoteHead(cloneUrl.value, tokenValue.value || undefined, tokenValue.value ? provider.value : undefined);
           branch.value = head.defaultBranch ?? '';
         }
       }
@@ -648,7 +729,8 @@ async function runClone(): Promise<void> {
     url: cloneUrl.value,
     parentDir: parentDir.value.trim(),
     dirName: dirName.value.trim(),
-    ...(tokenValue.value ? { token: tokenValue.value } : {}),
+    // The provider picks the username git presents the token under (decision 10).
+    ...(tokenValue.value ? { token: tokenValue.value, provider: provider.value } : {}),
   });
   const final = untilFinal(started.jobId);
   cloneState.value = seenClones.get(started.jobId) ?? started;
@@ -660,8 +742,8 @@ async function runClone(): Promise<void> {
 async function runCloud(): Promise<void> {
   const workspaceId = props.workspaceId;
   if (!workspaceId) throw new Error('workspace missing');
+  const remote = source.value === 'local' ? inspected.value?.origin ?? '' : cloneUrl.value;
   if (!createdId.value) {
-    const remote = source.value === 'local' ? inspected.value?.origin ?? '' : cloneUrl.value;
     const created = await projects.create(workspaceId, name.value.trim(), {
       gitRemoteUrl: remote || undefined,
       platform: isPlatform(platform.value) ? platform.value : undefined,
@@ -669,10 +751,15 @@ async function runCloud(): Promise<void> {
     createdId.value = created.id;
   }
   if (cloudPatched.value) return;
+  // The provider is stored only as an override (decision 2): when a token was given for it and the
+  // remote says another one or none (a self-managed GitLab on `git.company.com`). Without a token
+  // the switch was never really chosen, and the remote alone decides.
+  const override = tokenValue.value && provider.value !== detectGitProvider(remote) ? provider.value : undefined;
   // create() takes only the remote and the platform; the rest is the ordinary project patch.
   const patch = {
     ...(color.value ? { color: color.value } : {}),
     ...(branch.value.trim() ? { defaultBranch: branch.value.trim() } : {}),
+    ...(override ? { gitProvider: override } : {}),
   };
   if (Object.keys(patch).length > 0) await projects.patch(createdId.value, patch);
   cloudPatched.value = true;
@@ -870,6 +957,51 @@ onMounted(() => {
 .wiz__label {
   font-size: var(--k-fs-sm);
   color: var(--k-muted);
+}
+
+.wiz__group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+// The provider switch: the segmented control of settings (SettingsPage .set__seg).
+.wiz__seg {
+  display: flex;
+  gap: 2px;
+  width: max-content;
+  padding: 3px;
+  background: var(--k-surface);
+  border: var(--k-rule-thin) solid var(--k-line);
+  border-radius: var(--k-r);
+}
+
+.wiz__seg-btn {
+  font-family: var(--k-font-ui);
+  font-size: var(--k-fs-base);
+  font-weight: var(--k-fw-medium);
+  color: var(--k-muted);
+  background: transparent;
+  border: 0;
+  border-radius: var(--k-r-sm);
+  padding: 6px 14px;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+
+  &:hover {
+    color: var(--k-text);
+  }
+
+  &:focus-visible {
+    outline: 1px solid var(--k-accent);
+    outline-offset: 1px;
+  }
+}
+
+.wiz__seg-btn--on {
+  color: var(--k-text);
+  background: var(--k-surface2);
+  font-weight: var(--k-fw-semibold);
 }
 
 .wiz__link {

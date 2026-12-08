@@ -104,6 +104,11 @@ describe("credentialEnv", () => {
     expect(helper(url)).toContain(`username=${user}`);
   });
 
+  it("takes the project's provider over the URL's host", () => {
+    expect(credentialEnv("tok", "https://git.company.com/g/r.git", "gitlab").GIT_CONFIG_VALUE_1).toContain("username=oauth2");
+    expect(credentialEnv("tok", undefined, "bitbucket").GIT_CONFIG_VALUE_1).toContain("username=x-token-auth");
+  });
+
   it("carries the token in the environment only, never prompts", () => {
     const env = credentialEnv("secret", "https://github.com/o/r.git");
     expect(env.KERMANYCH_GIT_TOKEN).toBe("secret");

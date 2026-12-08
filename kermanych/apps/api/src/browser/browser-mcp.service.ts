@@ -24,7 +24,9 @@
 // A managed agent or chat session also gets `improve_skill` (skills/improve-skill-tool.ts,
 // docs/specs/2026-11-04-skill-self-improvement.md) while the operator's level is not `off`; such a
 // session's PR and commit turns end with the reflection step (`skillReflection`,
-// docs/specs/2026-11-06-skill-improvement-reflection.md).
+// docs/specs/2026-11-06-skill-improvement-reflection.md). An agent session whose project's Git
+// provider is known also gets the pull-request tools (git-host/pr-tools.ts,
+// docs/specs/2026-12-07-git-providers.md, decision 3), served through the supervisor (usePrTools).
 import { Inject, Injectable, Optional } from "@nestjs/common";
 import { HttpAdapterHost } from "@nestjs/core";
 import { randomBytes } from "node:crypto";
@@ -38,6 +40,7 @@ import { previewProject } from "../preview/preview-project";
 import { FINDING_TOOL_NAMES, callFindingTool, findingTools } from "../findings/findings-tools";
 import { resolveLanguage } from "../runtime/resolve-language";
 import { OUTCOME_TOOL, callOutcomeTool } from "../minion/outcome-tool";
+import { PR_TOOLS, PR_TOOL_NAMES, callPrTool, ghAuthToken, type PrToolsPort } from "../git-host/pr-tools";
 import { AuthService } from "../auth/auth.service";
 import { IMPROVE_SKILL_TOOL_NAME, callImproveSkillTool, improveSkillTool } from "../skills/improve-skill-tool";
 import { SkillImprovementService } from "../skills/skill-improvement.service";
@@ -763,6 +766,9 @@ export class BrowserMcpService {
   // a relaunch lists it. Not the reverse («handed»): a dormant session's PR prompt is built before
   // the respawn that lists its tools.
   private improveWithheld = new Set<string>();
+  // The supervisor's side of the pull-request tools; set by it at construction (it depends on this
+  // service, so it cannot be injected here). Unset (specs without it): the tools are not listed.
+  private prTools?: { port: PrToolsPort; ghToken: () => Promise<string> };
 
   constructor(
     private registry: RegistryService,
@@ -832,6 +838,20 @@ export class BrowserMcpService {
   private improvesSkills(session: Session | undefined): boolean {
     // A «Синергія» child runs no skills (docs/specs/2026-11-06-synergy.md, decision 7).
     return !!this.improvements && !!session && !session.native && !session.synergy && (session.kind === "agent" || session.kind === "chat") && !isTesterSession(session);
+  }
+
+  /** Serve the pull-request tools through `port`; `ghToken` is the no-GIT_TOKEN fallback (a seam for specs). */
+  usePrTools(port: PrToolsPort, ghToken: () => Promise<string> = ghAuthToken): void {
+    this.prTools = { port, ghToken };
+  }
+
+  // Whether a session is listed the pull-request tools: an agent session (not a «Синергія»
+  // prototype, whose toolset is the browser and the preview, decision 7 there) whose own
+  // repository's provider is known.
+  private async listsPrTools(session: Session | undefined): Promise<boolean> {
+    if (!this.prTools || session?.kind !== "agent" || session.synergy) return false;
+    const own = this.prTools.port.prRepos(session).find((r) => !r.linked);
+    return !!own && !!(await this.prTools.port.prSource(own).catch(() => undefined))?.provider;
   }
 
   /**
@@ -944,6 +964,7 @@ export class BrowserMcpService {
           ...(tester && !testRun ? [QA_RESULT_TOOL_DEF, QA_CHECKLIST_TOOL_DEF] : []),
           ...(testRun && session?.testRun ? (this.testRuns?.toolDefs(session.testRun) ?? []) : []),
           ...(improve ? [improveSkillTool(language, improve)] : []),
+          ...((await this.listsPrTools(session)) ? PR_TOOLS : []),
         ];
         return result({ tools });
       }
@@ -961,7 +982,12 @@ export class BrowserMcpService {
           run = Promise.resolve().then(() => callImproveSkillTool(improvements, sessionId, args));
         } else if (name === OUTCOME_TOOL.name)
           run = Promise.resolve().then(() => callOutcomeTool(this.registry, sessionId, args, (report) => this.outcomeReported$.next({ sessionId, report })));
-        else if (TESTER_QA_TOOL_NAMES.has(name))
+        else if (PR_TOOL_NAMES.has(name)) {
+          const prTools = this.prTools;
+          run = prTools
+            ? callPrTool({ registry: this.registry, ...prTools }, sessionId, name, args)
+            : Promise.reject(new Error(`${name} is not available: this api serves no pull-request tools.`));
+        } else if (TESTER_QA_TOOL_NAMES.has(name))
           run = callTesterQaTool(
             {
               registry: this.registry,

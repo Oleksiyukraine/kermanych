@@ -10,7 +10,7 @@
         <!-- Read-only everywhere: Kermanych appends it after ANY instruction, default or override. -->
         <template v-if="def.id === 'pull-request' || def.id === 'commit'">
           <p class="aro__caption">{{ t('settings.aiAgents.baseSyncCaption') }}</p>
-          <pre class="aro__text mono">{{ BASE_SYNC_PREVIEW }}</pre>
+          <pre class="aro__text mono">{{ def.id === 'pull-request' ? PR_STEP_PREVIEW : COMMIT_STEP_PREVIEW }}</pre>
         </template>
         <!-- docs/specs/2026-11-06-skill-improvement-reflection.md: the reflection step, at the
              operator's own level; appended last, after any instruction. -->
@@ -54,6 +54,8 @@ import {
   MINION_FINDINGS_SKILL,
   SKILL_REFLECTION_AGENT_IDS,
   baseSyncBlock,
+  gitPushBlock,
+  openPrBlock,
   skillReflectionBlock,
   type AgentDef,
 } from '@kermanych/core';
@@ -68,7 +70,9 @@ const props = defineProps<{ def: AgentDef; owner: AiOwner; workspaceId: string |
 const emit = defineEmits<{ 'open-workspace': [] }>();
 const { t } = useI18n();
 // Rendered here, not in the template: a literal `<base>` inside a mustache trips the SFC parser.
-const BASE_SYNC_PREVIEW = baseSyncBlock('<base>');
+// The push form and (for «Створити ПР») the PR tool step follow the base sync, provider-neutral here.
+const PR_STEP_PREVIEW = `${baseSyncBlock('<base>')}\n\n${openPrBlock()}`;
+const COMMIT_STEP_PREVIEW = `${baseSyncBlock('<base>')}\n\n${gitPushBlock()}`;
 // The reflection step at the operator's own level, as Kermanych appends it now; none at `off`.
 const auth = useAuth();
 const reflectionPreview = computed(() => {
