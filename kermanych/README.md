@@ -480,9 +480,10 @@ A failed agent never hides live ones: when a pill is the mark and something also
 the red dot sits on the pill's corner instead.
 
 A workspace row wears the same mark summed over its projects, so a folded workspace still
-shows that something inside it is waiting. Researches, archived and merged agents, and agents
-you stopped yourself never mark a row. A result counts as read once you open the agent in
-«Агенти» (a «Синергія» session: in «Синергія») while the window is visible. Read state is kept per machine, in
+shows that something inside it is waiting. Researches, «Синергія» prototypes (they are not listed in
+«Агенти»; the «Синергія» rail shows their state), archived and merged agents, and agents you
+stopped yourself never mark a row. A result counts as read once you open the agent in «Агенти»
+while the window is visible. Read state is kept per machine, in
 the browser's local storage; finished agents from before this feature shipped count as read.
 The desktop app's Dock icon counts the same agents, except the running ones (see
 [Desktop app](#desktop-app-macos)).
@@ -1180,9 +1181,9 @@ web build shows the same splash.
 **The Dock icon calls you when an agent needs you** (spec:
 `docs/specs/2026-11-01-dock-attention.md`). Its number counts the agents whose turn it is, over
 every project: waiting for an answer, failed or stopped on a merge conflict, or finished with a
-result you have not opened yet — the sidebar marks without «працює». A result leaves the number
-once you open the agent (a «Синергія» session: in «Синергія»); a failure stays until the agent is restarted,
-archived or deleted. When another agent's turn comes while you are in another app, the icon
+result you have not opened yet — the sidebar marks without «працює». A «Синергія» prototype is
+not counted. A result leaves the number once you open the agent; a failure stays until the agent
+is restarted, archived or deleted. When another agent's turn comes while you are in another app, the icon
 bounces once, and it bounces for a memory warning and a «Посіпака» pause too. A click on the icon
 brings the window back, also when it was minimised. **Налаштування → Застосунок → Сповіщення**
 switches the number and the bounce («Число на іконці», «Підстрибувати»), per machine.
@@ -2173,6 +2174,9 @@ a card for later or for a teammate (specs: `docs/specs/2026-11-06-synergy.md`,
   «Посіпака» never takes it. A refused push files nothing; a failed card or close keeps the session
   and «Створити» can be pressed again without a second card.
 - **«Відкинути»** deletes the session: the agent, the preview, the worktree and the local branch.
+- **Marks.** A prototype does not mark the project's sidebar row, the Dock icon or «Пульт»: its
+  state (working, failed) is on its card in the «Синергія» rail. After «Імплементувати» it counts
+  like any agent.
 - **Limits.** Desktop app only (the session browser), and only for projects whose platform has a
   browser.
 - **API.** `POST /api/sessions/synergy`, `GET /api/sessions/:id/synergy/steps`,

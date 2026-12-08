@@ -70,8 +70,8 @@ export function isUnseen(lastActivityAt: string, seenAt: string | undefined, bas
 }
 
 // Per project, in one pass, over the tracked sessions. `stopped` gets no mark — the operator
-// stopped it, so there is nothing new to read. A «Тестування» run's agent (`testRun`) is not
-// counted: it lives on that page only (docs/specs/2026-12-02-testing-scenarios.md).
+// stopped it, so there is nothing new to read. A «Тестування» run's agent (`testRun`) and a
+// «Синергія» prototype are not tracked (core `isTracked`): each lives on its own page only.
 // A session counts once, under its own project, so the per-project figures can be summed into a
 // workspace's or the Dock's. `projectRows`: the marks beside a project's own row, which leave a
 // multi-repo session (and whatever hangs off it) out — it is listed under its workspace only
@@ -86,7 +86,7 @@ export function attentionByProject(
   const parent = (id: string): Session | undefined => byId.get(id);
   const out = new Map<string, Attention>();
   for (const s of sessions) {
-    if (s.testRun || !isTracked(s, parent)) continue;
+    if (!isTracked(s, parent)) continue;
     if (projectRows && sessionRepoIds(sessionOwner(s, parent)).length > 1) continue;
     const key = stateOf(s, unseen);
     if (!key) continue;

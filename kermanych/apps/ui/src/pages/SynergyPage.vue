@@ -362,7 +362,6 @@ import { confirmAction } from '../lib/confirm';
 import { EFFORT_OPTIONS } from '../lib/effort';
 import { effortOptions, modelOptions } from '../lib/models';
 import { useNow } from '../composables/useNow';
-import { useMarkSeen } from '../composables/useMarkSeen';
 import { useResizablePanel } from '../composables/useResizablePanel';
 import { errorText, useAsyncAction, useKeyedAction } from '../composables/useAsyncAction';
 import { useVoicePanel } from '../composables/useVoicePanel';
@@ -451,7 +450,6 @@ useHeldTranscript(() => session.value?.id);
 // the result is on screen, no spoken answer is needed.
 const panelEl = ref<(ComponentPublicInstance & { restoreDraft: (text: string, images: readonly ImageInput[]) => void; dictationHost: ComposerDictationHost }) | null>(null);
 const voicePanel = useVoicePanel(() => session.value, { live: false, composer: () => panelEl.value?.dictationHost });
-useMarkSeen(() => session.value);
 
 function select(id: string): void {
   sessionId.value = id;
