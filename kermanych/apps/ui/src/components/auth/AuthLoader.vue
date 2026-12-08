@@ -28,7 +28,7 @@
 </template>
 
 <script setup lang="ts">
-// The sign-in wait: the start-up splash (boot/splash.ts), the «Увійти через GitHub» press until
+// The sign-in wait: the start-up splash (boot/splash.ts), the «Увійти через …» press until
 // the session exists (LoginPage), and the OAuth redirect landing on /auth/callback
 // (AuthCallbackPage). The word is the landing page's coda, КЕРМАНИЧ gathered from pixels
 // (lib/pixel-word.ts). It stays at least SIGN_IN_LOADER_MIN_MS (lib/sign-in-loader.ts): the

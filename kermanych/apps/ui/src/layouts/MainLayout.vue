@@ -605,6 +605,10 @@
     <KConfirmDialog />
     <!-- «Надіслати відгук»: the header icon and Налаштування → «Загальне» open it. -->
     <FeedbackDialog />
+    <!-- The task form every screen opens (docs/specs/2026-12-08-unified-task-form.md, decision 9):
+         «Агенти», «Дошка», selections, documents, prototypes, findings and ЦТ slips open it through
+         stores/task-editor.ts without leaving the screen. -->
+    <TaskEditor :model-value="taskEditor.open" :request="taskEditor.request" @update:model-value="taskEditor.setOpen" />
     <!-- «Кімната відпочинку»: the header's button of that name opens it. -->
     <NailGameOverlay />
 
@@ -692,6 +696,8 @@ import ProjectWizard from 'components/onboarding/ProjectWizard.vue';
 import { useOnboarding } from 'stores/onboarding';
 import FeedbackDialog from 'components/feedback/FeedbackDialog.vue';
 import { useFeedback } from 'stores/feedback';
+import TaskEditor from 'components/tasks/TaskEditor.vue';
+import { useTaskEditor } from 'stores/task-editor';
 import NailGameOverlay from 'components/nail-game/NailGameOverlay.vue';
 import { useNailGame } from 'stores/nail-game';
 import { useLounge } from 'stores/lounge';
@@ -731,6 +737,7 @@ const board = useBoard();
 const projectDocs = useProjectDocs();
 const onb = useOnboarding();
 const feedback = useFeedback();
+const taskEditor = useTaskEditor();
 const nailGame = useNailGame();
 // Its lobby is joined with the shell, so the dot shows while the game is closed.
 const lounge = useLounge();

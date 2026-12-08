@@ -86,7 +86,7 @@
                 variant="secondary"
                 :disabled="!canImplement || sessionPending || implementAction.busy.value || discardAction.busy.value"
                 :title="handoffTip"
-                @click="handoffOpen = true"
+                @click="openHandoff"
               >{{ t('synergy.page.handoff') }}</KBtn>
               <KBtn
                 variant="ghost"
@@ -308,17 +308,6 @@
         >{{ t('synergy.new.start') }}</KBtn>
       </template>
     </KModal>
-
-    <!-- «Задача →» (docs/specs/2026-11-09-merge-design-into-synergy.md): the prototype as a card for
-         later or for a teammate; its own dialog runs the push, the card and the close. -->
-    <SynergyTaskDialog
-      v-if="session && view"
-      v-model="handoffOpen"
-      :session="session"
-      :brief="synergyBrief({ startPage: session.synergy?.page, requests: chronology })"
-      :base="view.base"
-      @handed-over="onHandedOver"
-    />
   </main>
 </template>
 
@@ -352,8 +341,8 @@ import { useAuth } from 'stores/auth';
 import { useProjects } from 'stores/projects';
 import { usePending } from 'stores/pending';
 import { useSessionBrowser } from 'stores/browser';
-import type { MessageMode } from '../lib/api';
-import { taskInsertFromDraft } from '../lib/tasks-view';
+import { api, type MessageMode } from '../lib/api';
+import { quickTaskInsert } from '../lib/task-editor';
 import { EXPAND_ALL_NONE, nextExpandAll, type ExpandAllCommand } from '../lib/expand-all';
 import { relativeTime, renderTime } from '../lib/time';
 import { sessionLaunchMode } from '../lib/native-session';
@@ -379,7 +368,8 @@ import KBtn from 'components/kit/KBtn.vue';
 import KTabs from 'components/kit/KTabs.vue';
 import KTag from 'components/kit/KTag.vue';
 import KModal from 'components/kit/KModal.vue';
-import SynergyTaskDialog from 'components/synergy/SynergyTaskDialog.vue';
+import { useTaskEditor } from 'stores/task-editor';
+import { imageToFile } from '../lib/images';
 import KField from 'components/kit/KField.vue';
 import KSelect from 'components/kit/KSelect.vue';
 import KSkeleton from 'components/kit/KSkeleton.vue';
@@ -395,6 +385,7 @@ const route = useRoute();
 const router = useRouter();
 const { t } = useI18n();
 const now = useNow();
+const taskEditor = useTaskEditor();
 
 const selectedProject = computed(() => store.projects.find((p) => p.id === store.selectedProjectId));
 const isBound = computed(() => !!selectedProject.value?.localRepoPath);
@@ -623,36 +614,18 @@ function onSetModel(patch: { model: string; provider?: string }): void {
   void modelPick.set(patch.model);
 }
 
-// A text selection in the log → a backlog card, as «Дослідження» does.
-const { run: onNewTask } = useAsyncAction(async (text: string) => {
+// A text selection in the log → the task editor, as everywhere else: the selection is the task,
+// a title from its first line, in the prototype's project, assigned to me.
+function onNewTask(text: string): void {
   const s = session.value;
-  const userId = auth.user?.id;
   const seed = text.trim();
-  if (!s || !userId || !seed) return;
-  if (!projects.byId.has(s.projectId)) {
-    store.notify(t('chat.notCloudTask'), 'error');
-    return;
-  }
-  const card = await board.createTask(
-    taskInsertFromDraft(
-      {
-        name: taskNameFromText(seed),
-        task: seed,
-        model: s.model,
-        prefix: 'feature',
-        worktree: true,
-        hidden: false,
-        deepAnalysis: false,
-        autoRun: false,
-      },
-      s.projectId,
-      userId,
-    ),
-  );
-  if (!card) return;
-  store.setBucket('tasks');
-  void router.push({ name: 'agents' });
-});
+  if (!s || !seed) return;
+  taskEditor.openTaskEditor({
+    origin: 'selection',
+    seed: { repos: [s.projectId], title: taskNameFromText(seed), text: seed },
+    draftKey: null,
+  });
+}
 
 // ── Canvas ──────────────────────────────────────────────────────────────────
 // Opening a session starts its preview. The launch already started
@@ -781,36 +754,62 @@ const canImplement = computed(() => live.value && !running.value && chronology.v
 const implementTip = computed(() =>
   running.value ? t('synergy.page.busyTip') : chronology.value.length ? t('synergy.page.implementTip') : t('synergy.page.implementEmptyTip'),
 );
-// «Задача →»: offered when «Імплементувати» is; the dialog says the rest.
-const handoffOpen = ref(false);
+// «Задача →»: offered when «Імплементувати» is. The prototype becomes a card for later or for a
+// teammate in the task editor (docs/specs/2026-11-09-merge-design-into-synergy.md, decisions 2–4
+// and 8; docs/specs/2026-12-08-unified-task-form.md, decision 10): nothing happens before
+// «Створити», then the branch is pushed, the card filed, and the session closed — each step
+// leaving a state the next click can finish. No «Запустити»: «Імплементувати» does that.
 const handoffTip = computed(() =>
   running.value ? t('synergy.page.busyTip') : chronology.value.length ? t('synergy.page.handoffTip') : t('synergy.page.implementEmptyTip'),
 );
-// The card exists and the delete is on its way: the row waits for `session_removed`, as «Відкинути».
-function onHandedOver(s: Session): void {
-  pending.mark('session:' + s.id, () => !store.sessions.some((x) => x.id === s.id));
+function openHandoff(): void {
+  const s = session.value;
+  const v = view.value;
+  if (!s || !v) return;
+  taskEditor.openTaskEditor({
+    origin: 'synergy',
+    heading: t('synergy.handoff.title'),
+    sourceNote: t('synergy.handoff.source', { branch: s.branch, base: v.base || t('synergy.handoff.defaultBase') }),
+    footNote: t('synergy.handoff.closeNote'),
+    seed: { repos: [s.projectId], title: s.name, text: synergyBrief({ startPage: s.synergy?.page, requests: chronology.value }), ...(v.base ? { baseBranch: v.base } : {}) },
+    draftKey: `synergy-task:${s.id}`,
+    launchable: false,
+    managedOnly: true,
+    // The pages the prototype touched, shot by Kermanych in the session browser (decision 3).
+    loadImages: async () =>
+      (await api.synergyScreens(s.id)).map((x) => imageToFile({ data: x.data, mimeType: x.mimeType, url: '', name: x.page })),
+    // A refused push files nothing; the branch the card continues is the pushed one.
+    before: async () => {
+      const { branch, base } = await api.pushSynergy(s.id);
+      return { synergyBranch: branch, ...(base ? { branch: base } : {}) };
+    },
+    // A failed close keeps the card and says so; a second click closes instead of filing again.
+    after: async () => {
+      try {
+        await store.deleteSession(s.id);
+      } catch (e) {
+        throw new Error(t('synergy.handoff.closeFailed', { error: errorText(e) }));
+      }
+      // The row waits for `session_removed`, as «Відкинути».
+      pending.mark('session:' + s.id, () => !store.sessions.some((x) => x.id === s.id));
+    },
+    createdMessage: (card) => t('synergy.handoff.created', { title: card.title, branch: card.synergyBranch ?? s.branch }),
+  });
 }
 const implementCards = new Map<string, string>();
 
 const implementAction = useAsyncAction(async (s: Session, brief: string) => {
   const userId = auth.user?.id;
-  if (!userId) throw new Error(t('agents.launcher.loginFirst'));
+  if (!userId) throw new Error(t('taskEditor.loginFirst'));
   if (projects.listRead && !projects.byId.has(s.projectId)) throw new Error(t('agents.hints.publishFirst'));
   let cardId = implementCards.get(s.id);
   if (cardId) {
     if (!(await board.updateTaskFields(cardId, { title: s.name, description: brief }))) return;
   } else {
-    const project: Project | undefined = store.projects.find((p) => p.id === s.projectId);
-    const card = await board.createTask({
-      projectId: s.projectId,
-      title: s.name,
-      description: brief,
-      prefix: 'feature',
-      worktree: true,
-      assigneeId: userId,
-      ...(project?.defaultModel ? { model: project.defaultModel } : {}),
-      ...(project?.defaultEffort ? { effort: project.defaultEffort } : {}),
-    });
+    // The card the editor would start with from «Агенти», assigned to me: this session becomes its agent.
+    const card = await board.createTask(
+      quickTaskInsert('agents', { repos: [s.projectId], title: s.name, text: brief }, store.projects.find((p) => p.id === s.projectId), userId),
+    );
     if (!card) throw new Error(t('synergy.page.cardFailed'));
     cardId = card.id;
     implementCards.set(s.id, cardId);

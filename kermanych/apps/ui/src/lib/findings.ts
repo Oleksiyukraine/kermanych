@@ -1,8 +1,8 @@
-// «Знахідки» filing dialog: the Jira issue type and the Plane type/priority it picks before the
-// operator edits anything (docs/specs/2026-10-13-agent-findings.md, Decision 8;
-// docs/specs/2026-11-04-plane-integration.md, Decision 14), and the board card it files. Pure,
-// so the dialog stays wiring. Also the project-wide «Знахідки» inbox's filters and its live
-// open count (docs/specs/2026-12-08-findings-inbox.md).
+// «Знахідки» filed through the task editor: the Jira issue type and the Plane type/priority it
+// picks before the operator edits anything (docs/specs/2026-10-13-agent-findings.md, Decision 8;
+// docs/specs/2026-11-04-plane-integration.md, Decision 14). Pure, so the editor stays wiring;
+// the board card itself is lib/task-editor.ts. Also the project-wide «Знахідки» inbox's filters
+// and its live open count (docs/specs/2026-12-08-findings-inbox.md).
 import {
   findingIssueTypeName,
   renderFindingDescription,
@@ -12,7 +12,6 @@ import {
   type ProjectFinding,
   type Session,
 } from '@kermanych/core';
-import type { CloudProject, TaskInsert } from '@kermanych/cloud';
 
 type IssueType = { id: string; name: string; subtask: boolean };
 
@@ -41,34 +40,6 @@ export function pickPlaneFindingIssueType(types: readonly { id: string; name: st
 /** A Plane work item's priority by default: a bug or a vulnerability is `high`, the rest `none`. */
 export function planeFindingPriority(kind: FindingKind): 'high' | 'none' {
   return kind === 'bug' || kind === 'security' ? 'high' : 'none';
-}
-
-/**
- * The board card a finding becomes. Like the board's own «Нова задача»: the target project's
- * default model and effort, a worktree; a bug or a vulnerability is a fix, the rest
- * is new work. `findingKind` is set unless `recordKind` is false — it is how a finding-born card
- * is counted later (docs/specs/2026-10-23-minion-auto-run.md, decision 4); a card filed from a
- * test run borrows the kind for its defaults only — and `autoRun` is the dialog's «Дозволити
- * автовиконання», off unless the operator checks it.
- */
-export function findingTaskInsert(
-  f: Pick<AgentFinding, 'kind'>,
-  dest: Pick<CloudProject, 'id' | 'defaultModel' | 'defaultEffort'>,
-  fields: { title: string; description: string; assigneeId: string; autoRun: boolean },
-  recordKind = true,
-): TaskInsert {
-  return {
-    projectId: dest.id,
-    title: fields.title.trim(),
-    description: fields.description,
-    prefix: f.kind === 'bug' || f.kind === 'security' ? 'fix' : 'feature',
-    worktree: true,
-    ...(dest.defaultModel ? { model: dest.defaultModel } : {}),
-    ...(dest.defaultEffort ? { effort: dest.defaultEffort } : {}),
-    ...(fields.assigneeId ? { assigneeId: fields.assigneeId } : {}),
-    autoRun: fields.autoRun,
-    ...(recordKind ? { findingKind: f.kind } : {}),
-  };
 }
 
 /**

@@ -42,7 +42,8 @@ vi.mock('../src/lib/api', () => ({
   },
 }));
 vi.mock('../src/stores/orchestrator', () => ({
-  useOrchestrator: () => ({ selectedWorkspaceId: 'w1', notify: vi.fn() }),
+  // `projects`: the local rows a card's model and effort come from (none bound here).
+  useOrchestrator: () => ({ selectedWorkspaceId: 'w1', notify: vi.fn(), projects: [] }),
 }));
 vi.mock('../src/stores/projects', () => ({
   useProjects: () => ({

@@ -152,18 +152,9 @@
     </div>
   </aside>
 
-  <!-- «Створити задачу»: the chosen issues of the run in one card / issue (decision 6). -->
-  <TaskFilingDialog
-    v-model="filingOpen"
-    :project-id="run.projectId"
-    :prefill="prefill"
-    kind="bug"
-    :labels="[TESTING_LABEL, 'bug']"
-    :draft-key="filingDraftKey"
-    :images="filingImages"
-    :heading="t('testing.filing.heading')"
-    :record="record"
-  >
+  <!-- «Створити задачу»: the chosen issues of the run in one card / issue (decision 6), in the task
+       editor, with the run's own picker of which problems go above the form. -->
+  <TaskEditor v-model="filingOpen" :request="filingRequest">
     <template #above="{ busy }">
       <div v-if="filingCandidates.length > 1" class="trv__pick">
         <KCheckbox
@@ -177,7 +168,7 @@
       </div>
       <p v-if="filingImages.length" class="trv__muted mono">{{ t('testing.filing.images', { n: filingImages.length }) }}</p>
     </template>
-  </TaskFilingDialog>
+  </TaskEditor>
 </template>
 
 <script setup lang="ts">
@@ -228,7 +219,8 @@ import KCheckbox from 'components/kit/KCheckbox.vue';
 import KPanel from 'components/kit/KPanel.vue';
 import KBrowserPane from 'components/kit/KBrowserPane.vue';
 import KDevicePane from 'components/kit/KDevicePane.vue';
-import TaskFilingDialog from 'components/agents/TaskFilingDialog.vue';
+import TaskEditor from 'components/tasks/TaskEditor.vue';
+import { findingPrefix, type TaskEditorRequest } from '../../lib/task-editor';
 import TestPlanList from './TestPlanList.vue';
 
 const props = defineProps<{
@@ -474,6 +466,19 @@ watch(
 async function record(target: FindingTarget): Promise<void> {
   await testing.fileIssues(props.run, chosen.value.map((i) => i.ref), target);
 }
+
+// The task editor's request: the chosen issues as one card / issue, a bug by default, with their
+// screenshots on a board card. Rebuilt as the picks change, which refills the title and the text.
+const filingRequest = computed<TaskEditorRequest>(() => ({
+  origin: 'testRun',
+  heading: t('testing.filing.heading'),
+  seed: { repos: [props.run.projectId], title: prefill.value.title, text: prefill.value.description, prefix: findingPrefix('bug') },
+  draftKey: filingDraftKey.value,
+  images: filingImages.value,
+  tracker: { kind: 'bug', labels: [TESTING_LABEL, 'bug'] },
+  insert: { findingKind: 'bug' },
+  record,
+}));
 </script>
 
 <style scoped lang="scss">

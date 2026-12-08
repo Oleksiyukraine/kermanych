@@ -58,13 +58,13 @@ export function projectWorktreeConfigPrompt(input: { text?: string; previewSetup
         ? `The base branch's \`${WORKTREE_CONFIG_PATH}\` is invalid: ${parsed.error}. Every new worktree of this project starts with a failed setup.`
         : `The base branch's \`${WORKTREE_CONFIG_PATH}\` is:\n\`\`\`json\n${input.text!.trim()}\n\`\`\`\nThe operator wants to change it. Ask them what to change before you edit the file.`;
   return [
-    `You are setting up how Kermanych prepares this repository's worktrees. This session has one job: \`${WORKTREE_CONFIG_PATH}\` on this branch, for a pull request that carries nothing else.`,
+    `You are setting up how Kermanych prepares this repository's worktrees. This session has one job: \`${WORKTREE_CONFIG_PATH}\` on this branch, for a pull request that carries no other change than the documentation the project's documentation policy requires for it.`,
     state,
     ...(input.previewSetup
       ? [
           `The live preview's \`.kermanych/preview.json\` already prepares this repository with its \`setup\`: \`${input.previewSetup}\`. Start from it, but keep only what a fresh worktree needs before an agent works in it (installing dependencies, quick code generation); leave out what only the preview needs (building the app, dev servers, watchers).`,
         ]
       : []),
-    `Write the file by the skill below: read how this repository installs its dependencies and generates its files (lockfiles, package scripts, README, CI config) rather than guessing. Run the setup command yourself in this worktree, with the variables the skill names, until it exits 0. Commit only \`${WORKTREE_CONFIG_PATH}\` on this branch, no other file. Do not push and do not open the pull request: the operator reviews the command and opens it.`,
+    `Write the file by the skill below: read how this repository installs its dependencies and generates its files (lockfiles, package scripts, README, CI config) rather than guessing. Run the setup command yourself in this worktree, with the variables the skill names, until it exits 0. Commit \`${WORKTREE_CONFIG_PATH}\` on this branch, together with the documents the project's documentation policy requires for this change, if it has one (the task document, for instance); no other file. Do not push and do not open the pull request: the operator reviews the command and opens it.`,
   ].join("\n\n");
 }

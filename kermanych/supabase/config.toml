@@ -342,13 +342,31 @@ email_optional = false
 
 [auth.external.github]
 enabled = true
-# Kermanych signs in with GitHub only. Both values come from the GitHub OAuth App;
-# never commit them — env() substitution keeps them out of git.
+# GitHub is on; GitLab and Bitbucket below are off until you paste credentials. The login
+# screen offers exactly the providers enabled here (GET /auth/v1/settings). Values come from
+# each host's OAuth app; never commit them — env() substitution keeps them out of git.
 client_id = "env(GITHUB_CLIENT_ID)"
 secret = "env(GITHUB_SECRET)"
 # Empty → GoTrue derives the callback from the [api] port above, i.e.
 # http://127.0.0.1:54421/auth/v1/callback — register EXACTLY that URL as the
 # "Authorization callback URL" of the GitHub OAuth App whose credentials you paste.
+redirect_uri = ""
+
+# gitlab.com. For a self-managed GitLab set `url` to its address. Application scope: read_user.
+# Callback URL: http://127.0.0.1:54421/auth/v1/callback.
+[auth.external.gitlab]
+enabled = false
+client_id = "env(GITLAB_CLIENT_ID)"
+secret = "env(GITLAB_SECRET)"
+redirect_uri = ""
+url = ""
+
+# Bitbucket Cloud OAuth consumer. Permissions: Account → Email, Read.
+# Callback URL: http://127.0.0.1:54421/auth/v1/callback.
+[auth.external.bitbucket]
+enabled = false
+client_id = "env(BITBUCKET_CLIENT_ID)"
+secret = "env(BITBUCKET_SECRET)"
 redirect_uri = ""
 
 # Allow Solana wallet holders to sign in to your project via the Sign in with Solana (SIWS, EIP-4361) standard.

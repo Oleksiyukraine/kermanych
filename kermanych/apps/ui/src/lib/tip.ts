@@ -190,12 +190,19 @@ function onLeave(): void {
   hide();
 }
 
+// `v-tip.sticky`: a control whose click only asks for the text (KInfoTip) keeps the
+// bubble — its focus has just shown it, and hiding it on the same click would answer
+// the question by taking the answer away.
+function onClick(e: Event): void {
+  if (!(e.currentTarget as HTMLElement).dataset.tipSticky) hide();
+}
+
 const EVENTS: Array<[string, EventListener]> = [
   ['mouseenter', onEnter],
   ['mouseleave', onLeave],
   ['focusin', onFocus],
   ['focusout', onLeave],
-  ['click', onLeave],
+  ['click', onClick],
 ];
 
 export const tip: Directive<HTMLElement, string | undefined> = {
@@ -203,6 +210,7 @@ export const tip: Directive<HTMLElement, string | undefined> = {
     setText(el, binding.value);
     if (binding.modifiers.overflow) el.dataset.tipOverflow = '1';
     if (binding.modifiers.lines) el.dataset.tipLines = '1';
+    if (binding.modifiers.sticky) el.dataset.tipSticky = '1';
     for (const [name, fn] of EVENTS) el.addEventListener(name, fn);
   },
 

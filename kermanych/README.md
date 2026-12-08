@@ -82,7 +82,7 @@ worktrees, the RPC bridge — is shared.
 The provider — `omp`, `claude` or `codex` (stored as `omp | claude-code | codex`) — is a
 per-user choice that sets the **default launch mode**: omp → «Керманич», claude → native
 `claude`, codex → native `codex`. The UI applies it wherever you do not pick a mode yourself:
-«Дошка» ▶, the Jira, Linear and Plane launch dialogs, ЦУК and the «Режим» that «Нова задача» opens
+the Jira, Linear and Plane launch dialogs, ЦУК and the «Режим» the task form opens
 with (it can still be changed per launch and does not remember the last pick).
 «Синергія» cards, Посіпака, Тестувальник, Ревізор and branches always run in «Керманич». The api
 itself keeps «no `native` = managed».
@@ -301,6 +301,13 @@ you.
 **Sign-in is open:** any GitHub account can sign in and there is no allowlist to
 manage. What a new account is *not* given is content — it owns no workspace and
 sees nothing at all until it creates one or is invited to one.
+
+The login screen also offers **GitLab** and **Bitbucket** once the Supabase project
+has them switched on (see [Sign-in with GitLab and Bitbucket](#sign-in-with-gitlab-and-bitbucket)):
+it reads the enabled providers from the project's public `GET /auth/v1/settings` and
+shows one button per provider. A GitLab or Bitbucket account whose verified email
+matches an existing account signs in to that same account (Supabase links identities
+by email). Such an account has no GitHub `@handle`: the UI shows its name instead.
 
 ### Workspaces, projects and tasks
 
@@ -534,6 +541,39 @@ frame, in step with the others; the open agent's ring is the brightest. An agent
 slot, waiting for you or finished has no ring. In «Задачі» the row shows the description as one
 line of plain text, without its markdown.
 
+#### One task form
+
+Every place that files or edits a Kermanych card opens the same form: «Нова задача» on «Агенти»
+(and its ▾ «Глибокий аналіз» and «Маркетолог»), «Нова задача» and a card on «Дошка», a card in
+«Задачі», a text selection in a transcript («Агенти», «Синергія», «Дослідження») and
+«Дослідження»'s ⊕, «Задача →» on a document, «Синергія»'s «Задача →», «Створити задачу →» on a
+finding or on a test run's problems, and a ЦТ slip's «Створити задачу». Spec:
+`docs/specs/2026-12-08-unified-task-form.md`.
+
+- **Left, what to do:** the task text (Хелпери, @Файл, images, dictation), the name (taken from
+  the text's first line until you edit it), model and effort, «Глибокий аналіз» and «Дозволити
+  автовиконання», and — on a card that has one — its QA checklist, whose ticks are saved at once.
+- **Right, where it lands:** «Репозиторії й виконавець» (the repositories, and under them the
+  assignee), «Гілка» with its worktree and base, «Оцінка, год», «Режим», «Приховати з дошки».
+  Opened from a selection, a document, a
+  prototype, a finding, a test run or a slip, everything from the model to «Приховати» folds into one line,
+  «Параметри запуску ▸ fix/… · worktree від main · Керманич», which opens on a click.
+- **Explanations sit behind ⓘ.** What a section, a checkbox or «Режим» means is in the ⓘ right of
+  its name — hover, focus or click it — not in a caption under it. Only what has to be seen without
+  asking stays visible: an invalid estimate, the branch a typed name turns into, «Джерело».
+- **Who holds a new card:** you, when the form opened from «Агенти», a selection or a slip; nobody,
+  when it opened from «Дошка», a document, a prototype, a finding or a test run. Pick anyone in the
+  assignee list either way; on an existing card the pick is saved at once.
+- **Buttons:** «Створити» (on a card, «Зберегти») and «Запустити ⌘⏎», which files or saves the card
+  and starts its agent here. «Запустити» needs every repository bound on this machine — a single
+  unbound one offers «Підключити теку…», the project wizard, with the form waiting under it — and a
+  card that is nobody's or yours. A card filed before a failed launch is not filed again: the
+  next press saves it and launches. Jira or Plane, and «Синергія»'s «Задача →», have «Створити» only.
+- **After «Створити»** you stay where you were: «Агенти» switches to «Задачі», «Дошка» shows the
+  card, anywhere else a toast offers «Відкрити».
+- **«Куди: Дошка / Jira / Plane»** is offered for findings and test runs only; with Jira or Plane
+  the right column shows that tracker's board or project, type and priority.
+
 **«Задачі» in «Агенти» is your inbox, not a local list.** It shows the cloud cards in
 `backlog` assigned to you within the current scope — including the ones a colleague
 filed for you. Unclaimed team cards are deliberately absent: they live on «Дошка»
@@ -543,7 +583,7 @@ the list under the note «Лише на цій машині: проєкт цих
 команда їх не бачить».
 
 **«Приховати з дошки» keeps a card off «Дошка» without hiding it from you.** The
-launcher's checkbox, off by default, marks the card as yours alone to look at: it
+task form's checkbox, off by default, marks the card as yours alone to look at: it
 never reaches the kanban columns, and neither does its status while it runs. It is
 still an ordinary task in every other respect — it sits in your «Задачі» inbox and
 in the «Задачі» tab's count, it launches a session the usual way, it pushes status back,
@@ -553,21 +593,21 @@ permission. Un-hiding is the same checkbox: open the card from «Задачі»,
 board to click.
 
 **«Глибокий аналіз» starts a task with a conversation instead of code.** «Нова задача» in
-«Агенти» is a split button: its main half opens the launcher exactly as before, and ▾ lists
+«Агенти» is a split button: its main half opens the task form, and ▾ lists
 «Нова задача» and «Глибокий аналіз». A deep-analysis task runs the same agent, but its opening
 prompt makes it study the code first, then interview you in waves — the independent questions
 of one step together in one «Анкета рішень» (below), each with the options it sees and its
 recommended answer, the questions that depend on them in the next wave — until every decision is settled, write the
 task document (`docs/specs/YYYY-MM-DD-<topic>.md`, or wherever the project's documentation
 policy says), commit it, and wait for your explicit go-ahead before it writes any code. The
-choice is the launcher's «Глибокий аналіз» checkbox, and it is stored on the card
-(`tasks.deep_analysis`), so it survives «В беклог»: launching the card later from «Задачі»,
-from «Дошка»'s ▶ or by a teammate still starts with the interview. Such cards and agents carry
+choice is the task form's «Глибокий аналіз» checkbox, and it is stored on the card
+(`tasks.deep_analysis`), so it survives «Створити»: launching the card later from «Задачі»,
+from «Дошка» or by a teammate still starts with the interview. Such cards and agents carry
 an «аналіз» mark (a magnifier) on «Агенти», on «Дошка» and in the agent's header. «Лог» shows
 your task text as you wrote it; the method behind the prompt is the default skill
 `deep-analysis`, which a project, workspace or repository can override by name («ШІ-команда →
-Навички»). The board's own create/edit form does not change the mode — editing a card there
-keeps it. Migration `20261008100000_task_deep_analysis.sql` adds the column; every task read
+Навички»). The card's form on «Дошка» shows the mode too — it is the same form. Migration
+`20261008100000_task_deep_analysis.sql` adds the column; every task read
 selects it, so apply it before shipping a client that knows it
 ([Applying a migration](#applying-a-migration-to-the-teams-project)). Spec:
 `docs/specs/2026-10-08-deep-analysis-task.md`.
@@ -636,7 +676,7 @@ flight, discussion branches and native sessions do not get it. «Пульт» sh
 `docs/specs/2026-12-07-human-step.md`.
 
 **«Маркетолог» analyses how people use the product, or sets its tracking up.** It is the third
-item of the «Нова задача» ▾ menu and a checkbox in the launcher, and it is stored on the card
+item of the «Нова задача» ▾ menu (the task form itself has no checkbox for it), and it is stored on the card
 (`tasks.marketer`), so any launch of the card runs it. Kermanych collects no user data itself: the
 agent reads the project's own PostHog or Google Analytics through the analytics MCP servers in the
 repository's `.mcp.json` («ШІ-команда → MCP-сервери» → «Додати сервер» → «Аналітика»). Its opening
@@ -656,7 +696,7 @@ magnifier. The agent's page at project scope lists the project's analytics serve
 knows it. Spec: `docs/specs/2026-12-02-marketer-agent.md`.
 
 **«Дозволити автовиконання» lets «Посіпака» take a card by itself.** The switch is in the
-launcher, in the board's create/edit form and in the findings dialog, and it is stored on the
+task form, and it is stored on the
 card (`tasks.auto_run`). Only the card's author can switch it on; anyone can switch it off; and
 when anyone but the author changes what the card asks for (title, description, project, base
 branch, branch name, model, effort, prefix, worktree, images, «Глибокий аналіз», «Маркетолог»,
@@ -916,7 +956,9 @@ not credentials, so they are committed:
 | project URL | public | `DEFAULT_CLOUD` in `packages/cloud/src/client.ts` |
 | `Publishable key` (`sb_publishable_…`, formerly `anon`) | public — shipped inside the browser bundle by design | same |
 | `GITHUB_CLIENT_ID` | public | Supabase dashboard (hosted), `.env` (local stack only) |
-| `GITHUB_SECRET` | **secret** — the only real one in this repo | Supabase dashboard (hosted), your own `.env` (local stack only) |
+| `GITHUB_SECRET` | **secret** | Supabase dashboard (hosted), your own `.env` (local stack only) |
+| `GITLAB_CLIENT_ID` / `BITBUCKET_CLIENT_ID` | public | same as GitHub's, only when that provider is switched on |
+| `GITLAB_SECRET` / `BITBUCKET_SECRET` | **secret** | same as GitHub's, only when that provider is switched on |
 | `Secret key` (`sb_secret_…`, formerly `service_role`) | **secret** — never used by Kermanych | the dashboard, and nowhere else |
 
 What protects the project is not the obscurity of those two values but **RLS**,
@@ -993,7 +1035,7 @@ content switches it off. It only adds, but every task read selects the two colum
 before shipping a client that knows them.
 
 `20261104110000_task_branch_slug.sql` adds `tasks.branch_slug`, the card's own branch name from
-the launcher's «Гілка» field (NULL: the launch names the branch from the task), and adds it to
+the task form's «Гілка» field (NULL: the launch names the branch from the task), and adds it to
 the content `tasks_guard()` watches for auto-run. It only adds, but every task read selects the
 column, so push it before shipping a client that knows it.
 
@@ -1062,6 +1104,26 @@ For your own hosted project, set the same pair under Authentication → Provider
 GitHub, and add both redirect URLs (`http://localhost:5317/**` and
 `http://127.0.0.1:53170/callback`) under Authentication → URL Configuration.
 The second one is the fixed loopback the desktop app listens on.
+
+#### Sign-in with GitLab and Bitbucket
+
+Optional. Each provider needs its own OAuth app with the same callback URL as GitHub's
+(`https://<project-ref>.supabase.co/auth/v1/callback`, or
+`http://127.0.0.1:54421/auth/v1/callback` for the local stack):
+
+| provider | where to create the app | what it needs |
+|---|---|---|
+| GitLab | <https://gitlab.com/-/user_settings/applications> | scope `read_user`, «Confidential» on |
+| Bitbucket | Workspace settings → OAuth consumers → Add consumer | permissions Account → Email and Read |
+
+Hosted project: paste the app's key and secret under Authentication → Providers →
+GitLab / Bitbucket and switch the provider on. Its button appears on the login screen
+on the next launch, with no release. Local stack: export
+`GITLAB_CLIENT_ID`/`GITLAB_SECRET` or `BITBUCKET_CLIENT_ID`/`BITBUCKET_SECRET` and set
+`enabled = true` under `[auth.external.gitlab]` / `[auth.external.bitbucket]` in
+`supabase/config.toml` before `supabase start`. A self-managed GitLab goes in the
+provider's «GitLab URL» (dashboard) or `url` (config.toml); Supabase takes one
+GitLab instance per project.
 
 **Two consumers, two spellings** — the API and the UI each need the same URL and
 the same public API key under different names, because Vite only inlines
@@ -1577,7 +1639,7 @@ ChatGPT app is not used. A missing binary shows `command not found` in the «Л�
 - **Nothing of Kermanych enters the agent's context**: no project skills, triggers,
   language or documentation directives, co-author trailer, model or effort flags. Your own
   `~/.claude` / `~/.omp` / `~/.codex` configuration applies unchanged; switch model with the harness's
-  own `/model`. Model, effort, images and Хелпери are hidden in the launcher for this mode. The
+  own `/model`. Model, effort, images and Хелпери are blocked in the task form for this mode. The
   exceptions are the [session browser](#session-browser)'s tools, passed on the launch in the
   desktop app, and a «Глибокий аналіз» card's opening prompt: the TUI receives the task
   wrapped in the deep-analysis instructions, because that is the task you chose. A failed
@@ -1708,10 +1770,9 @@ replaced the OpenAI-based `docs/specs/2026-11-03-voice-dictation.md`).
   countdown; for a text answer the words go into the block's own field. An «Анкета рішень» is
   answered on screen: dictation writes into the composer as usual, and what it sends replaces the
   form like a typed message.
-- **In task popups.** «Диктувати» under the description of every popup that creates or edits a
-  task: «Нова задача» on «Агенти» (incl. «Глибокий аналіз»), the card editor on «Дошка»,
-  «Синергія»'s «Задача →», a task from a document, a finding → task, and the Jira / Linear /
-  Plane issue editors. **⌥D** in the description toggles it. Each phrase is inserted at the caret
+- **In task popups.** «Диктувати» under the text of the task form — every place that creates or
+  edits a Kermanych card (see [One task form](#one-task-form)) — and in the Jira / Linear / Plane
+  issue editors. **⌥D** in the text toggles it. Each phrase is inserted at the caret
   when you pause; the field stays editable. «Зупинити» or ⌥D waits up to 5 s for the last
   phrase, submitting lets it land first, closing the popup drops it, a minute of silence stops
   it. One dictation per app: starting another stops the current one.
@@ -2159,12 +2220,13 @@ a card for later or for a teammate (specs: `docs/specs/2026-11-06-synergy.md`,
   `synergy-implement` instruction: read `git diff <base>...HEAD` and every `synergy-mock`, keep
   what you saw, build the backend, tests, i18n and docs. The session moves to «Агенти»; PR and
   «Завершити» work as for any agent.
-- **«Задача →»** hands the prototype over without starting the work now. The dialog is filled in
-  for you: the title is the session name, the description is the same brief (editable, with
-  «Диктувати»), the assignee is nobody unless you pick a teammate or yourself, and the screenshots
+- **«Задача →»** hands the prototype over without starting the work now. It opens the task form
+  filled in for you: the title is the session name, the description is the same brief (editable,
+  with «Диктувати»), the assignee is nobody unless you pick a teammate or yourself, and the images
   are taken by Kermanych itself in the session browser: the start page and every page a surviving
   request was made on, at most 6, at the pane's width (the pane visibly walks them and comes
-  back; each shot can be left out). Nothing happens until «Створити», which then pushes the
+  back; each shot can be left out). There is no «Запустити» — «Імплементувати» does that. Nothing
+  happens until «Створити», which then pushes the
   `synergy/<slug>` branch to origin (the project's `GIT_TOKEN` for an https origin, else this
   machine's credentials), files the card in the same project (`tasks.synergy_branch` names the
   branch, `tasks.branch` keeps the base, migration `20261109100000_task_synergy_branch.sql`) and
@@ -2268,12 +2330,12 @@ channel. Switching to another agent, closing a form, leaving the screen or resta
 keeps it, and it comes back when the same target opens again. Sending or saving drops it.
 Spec: `docs/specs/2026-11-14-persist-input-drafts.md`.
 
-- **What keeps a draft:** each agent's or research's composer (per session), «Нова задача» on
-  «Агенти» and on «Дошка» (one draft per project, shared by both forms; per workspace when the
-  launcher opens under a workspace scope with no repository picked), the form of a card
-  being edited (per card), the ЦУК and Менеджмент assistants (Менеджмент per workspace), the
-  Jira / Linear / Plane issue editors, comments and work-log notes (per issue), the «Задача з
-  документа», «Синергія» handoff and finding forms, and «Надіслати відгук».
+- **What keeps a draft:** each agent's or research's composer (per session), a new card in the
+  task form opened from «Агенти» or «Дошка» (one draft per project; per workspace when the form
+  opens under a workspace scope with no repository picked), a card being edited (per card), the
+  task form of a document, a «Синергія» prototype and a finding (each its own), the ЦУК and
+  Менеджмент assistants (Менеджмент per workspace), the Jira / Linear / Plane issue editors,
+  comments and work-log notes (per issue), and «Надіслати відгук». A text selection keeps none.
 - An agent or a backlog card with a draft carries a ✎ in the list. The open agent does not:
   its draft is in front of you.
 - Drafts are text only and live on this device (`localStorage`, key `kermanych.drafts`), never in
@@ -2331,9 +2393,9 @@ developer's machine. The direction is always task → session.
    child. From here on the session is an
    ordinary local session: it appears on the Агенти board and you drive it there. The branch
    is named `<prefix>/<slug>`: the prefix is the card's (`feature` by default), picked in the
-   launcher from the ▾ chip at the start of the «Гілка» field. The slug is the
+   task form from the ▾ chip at the start of the «Гілка» field. The slug is the
    card's own when the rest of that field was filled in, run through `slugify`
-   (lowercase, Latin, `a-z0-9` joined with `-`, at most 40 characters; the launcher's
+   (lowercase, Latin, `a-z0-9` joined with `-`, at most 40 characters; the form's
    hint shows the result when it differs from what was typed), and no model is asked. Left
    blank, the slug is a short English summary of the card's title and description written by
    omp's fast model (`pi/smol` role) in one tool-less call
@@ -2531,7 +2593,7 @@ machine.
 A feature that touches both a front end and a back end is one card, one session and one branch,
 even when the two live in separate repositories (separate projects of one workspace).
 
-- **Pick the repositories on the card.** The launcher and the board's card editor have a
+- **Pick the repositories on the card.** The task form has a
   «Репозиторії» field: the projects of the workspace, any number of them. One is an ordinary
   task; several make one agent work in all of them, and none of them is the main one. The
   projects need no set-up to be picked together: being in one workspace is enough. Under a
@@ -2960,7 +3022,7 @@ and has an agent walk one in the live app (spec: `docs/specs/2026-12-02-testing-
   увійшов через Google»), and it goes on without waiting for an answer. «■ Зупинити» ends a run at once.
 - **After a run.** The centre shows the agent's summary and every failed or blocked step and noticed
   problem with its screenshot. «Створити задачу» files one card / Jira issue / Plane work item for the
-  issues you tick; «Створити задачу →» files one issue (the same dialog as for «Знахідки»). A filed
+  issues you tick; «Створити задачу →» files one issue (the task form, as for «Знахідки»). A filed
   issue shows its card or key and cannot be filed again.
 - **Refining the steps.** Once a run has verdicts for a scenario's own steps, its editor offers
   «✦ Уточнити кроки за запуском» (also «✦ Уточнити кроки» on the run): the model rereads the code and
@@ -3292,7 +3354,7 @@ the frontend work is still going, not at the end of it. The session's «Доку
 that document, with its skill inlined. The prompt goes out whatever the project's rule for the
 kind is, because the operator asked by name. The agent writes and commits the document,
 changes no code in that turn, and the task goes on. Every changed `docs/api-requests/` or
-`docs/handoffs/` document in that tab has «Задача →». It opens a dialog that creates a card in
+`docs/handoffs/` document in that tab has «Задача →». It opens the task form for a card in
 another project of the same workspace. The projects of the opposite role come first, so the
 default is usually right: a handoff describes what a back end built and goes to a web or mobile
 project, an API request is what a client needs and goes to a back end (the role is the
@@ -3303,16 +3365,16 @@ branch, the path, the commit it is at and the pull request, when there are any �
 work on that branch is still going. Then comes a paragraph for the agent on the other side:
 for a request, that the requirements bind and the contract and its assumptions are a proposal
 to check against the backend's architecture; for a handoff, that the contract is built and the
-client suggestions are not binding. The paragraph is in the description field, so you can edit
-it before creating the card. «Глибокий аналіз» in the same dialog is ticked for a request (the
-backend agent interviews you and writes the decisions before code) and clear for a handoff.
-The assignee is optional, as on the board, and model and effort are the target project's
-defaults. «Створити задачу» files the card, and that side's agent starts from it whenever it is
-launched; «Створити й запустити» also starts it at once, in your default launch mode — offered
-when the target project is bound on this machine and the card is not assigned to somebody
-else. This session keeps working either way. «Копіювати текст» copies the same text for
-pasting into a session that is already running. A design README's card gets neither the
-paragraph nor the checkbox.
+client suggestions are not binding. The paragraph is in the task text, so you can edit it
+before creating the card. «Глибокий аналіз» is ticked for a request (the backend agent
+interviews you and writes the decisions before code) and clear for a handoff. The card is
+nobody's unless you pick someone, and model and effort are the target project's defaults
+(folded under «Параметри запуску ▸»). «Створити» files the card, and that side's agent starts
+from it whenever it is launched; «Запустити» also starts it at once, here — when the target
+project is bound on this machine and the card is not assigned to somebody else. This session
+keeps working either way. «Копіювати текст» copies the same text for pasting into a session
+that is already running. A design README's card gets no paragraph, and its screenshots are the
+card's images.
 
 «Задача →» also works after «Завершити»: the worktree is gone, so the document is read from
 the session's branch, which finishing keeps (`GET /sessions/:id/doc`), and the first line says
@@ -3320,7 +3382,7 @@ the session on that branch is finished. A merged session's rows have no «Зад
 
 The card remembers where it came from (`tasks.source`: the project, the branch, the document,
 the commit and the card of the session that wrote it), set once when the card is filed.
-«Сесія» and the board's card editor show it as «Джерело». When such a card is launched,
+«Сесія» and the task form of the card show it as «Джерело». When such a card is launched,
 Kermanych asks origin for the source branch and ends the opening prompt with where the
 document and the code it describes are now: on `origin/<branch>`, to be read in that
 repository's read-only copy without checking it out, or — when origin no longer has the
@@ -3370,7 +3432,7 @@ Local work never waits for the cloud:
   network at all — the local `projects` row caches the project config, so nothing on
   that path reads the cloud.
 - CREATING a task and STARTING one are the two steps that need the cloud: a task is a cloud
-  card, so Kermanych has to write it and claim it for you. Offline, «Нова задача» and
+  card, so Kermanych has to write it and claim it for you. Offline, «Створити» in the task form and
   «Запустити» fail with a clear error; researches, the sessions you already started, and every
   merge and finish keep working with no network at all.
 - Every status change is written to a local `status_outbox` table (SQLite) before it is
@@ -3539,8 +3601,8 @@ and says when an assistant is thinking, has answered, or there are new notificat
     turns the research into that card's agent in place: same conversation, now in its own
     worktree with the full toolset — implementing what was discussed, or opening the
     deep-analysis interview. The window steps aside onto «Агенти».
-  - **⊕** files the opening question as a backlog card; a text selection in the log does the
-    same with the selection.
+  - **⊕** opens the task form with the opening question as the task; a text selection in the log
+    does the same with the selection. The card is yours unless you pick someone else.
   - Only «Керманич» (omp): the «Чат» tab and its native (omp / claude / codex TUI) chats are
     gone. Old chats appear in the history of their workspace; native ones were archived.
 - **The Менеджмент assistant is the third strip**, for the owner and managers of the current
@@ -3617,8 +3679,8 @@ else sees them and nothing is written to the cloud apart from a run's hidden boa
   shows «⚑ N знахідок». Under it are two buttons. «Видалити сповіщення» removes the slip for good
   (the run stays in the task's history); while the run has open findings it asks first, and the
   findings stay in the session.
-  «Створити задачу» closes ЦТ and opens «Нова задача» on «Агенти» in the slip's project (or the
-  selected one; with neither the button is off), its description the text under a line saying
+  «Створити задачу» closes ЦТ and opens the task form over the current screen in the slip's
+  project (or the selected one; with neither the button is off), its description the text under a line saying
   which task and when, then each of the run's still open findings as its own card would describe
   it; once the card exists, those findings are marked filed on it and a card made from a
   finished run marks that run «Взято в роботу». Slips written before a project run kept its

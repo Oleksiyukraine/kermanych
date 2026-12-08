@@ -79,18 +79,6 @@
     <p v-else-if="shown && phase === 'ready'" class="inbox__empty mono">
       {{ shown.length ? t('board.findings.noMatch') : t(`board.findings.empty.${status}`) }}
     </p>
-
-    <!-- FINDING → CARD / ISSUE / WORK ITEM: the shared filing dialog (TaskFilingDialog.vue). -->
-    <TaskFilingDialog
-      v-if="filing"
-      v-model="dialogOpen"
-      :project-id="filingProjectId"
-      :prefill="prefill"
-      :kind="filing.kind"
-      :labels="[FINDING_JIRA_LABEL, filing.kind]"
-      :draft-key="draftKey"
-      :record="record"
-    />
   </section>
 </template>
 
@@ -102,14 +90,13 @@
 // (composables/useFindingDecisions.ts), made through each finding's reporting session.
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { FINDING_JIRA_LABEL, FINDING_KINDS, findingSeenBy, type FindingKind, type ProjectFinding } from '@kermanych/core';
+import { FINDING_KINDS, findingSeenBy, type FindingKind, type ProjectFinding } from '@kermanych/core';
 import KBtn from 'components/kit/KBtn.vue';
 import KChipSelect from 'components/kit/KChipSelect.vue';
 import KMinionMark from 'components/kit/KMinionMark.vue';
 import KScheduleMark from 'components/kit/KScheduleMark.vue';
 import KSkeleton from 'components/kit/KSkeleton.vue';
 import KTag from 'components/kit/KTag.vue';
-import TaskFilingDialog from 'components/agents/TaskFilingDialog.vue';
 import FindingBody from './FindingBody.vue';
 import FindingFoot from './FindingFoot.vue';
 import FindingState from './FindingState.vue';
@@ -239,7 +226,7 @@ function toggle(id: string): void {
   expanded.value = next;
 }
 
-const { dismissAction, cardTitles, projectName, dialogOpen, filing, filingProjectId, prefill, draftKey, openFile, record } =
+const { dismissAction, cardTitles, projectName, openFile } =
   useFindingDecisions(findings, (f) => ({ projectId: f.projectId, branch: f.sessionBranch, session: f.sessionName }));
 
 function cardTitle(f: ProjectFinding): string | undefined {

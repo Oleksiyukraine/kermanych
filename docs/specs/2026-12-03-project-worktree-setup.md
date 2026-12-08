@@ -17,7 +17,8 @@
 ## Goal
 
 A project's worktree setup can be seen and configured from the project's settings, by a
-session of its own whose pull request carries only `.kermanych/worktree.json`. A session
+session of its own whose pull request carries only `.kermanych/worktree.json` (and the
+documentation the project's documentation policy requires for it). A session
 that started without setup shows when its agent installed dependencies itself and leads to
 that project-level setup.
 
@@ -70,7 +71,8 @@ Settled with the operator in three waves of questions (2026-12-03).
    now and the row later (the row is where the problem shows, and it leads to part 2).
 2. **«Налаштувати» launches an ordinary attended session from a card.** It starts at once and
    appears in «Агенти». The agent writes `.kermanych/worktree.json`, runs its `setup` in the
-   worktree until it exits 0, and commits only that file. The operator sees which command it
+   worktree until it exits 0, and commits only that file, with the task document the project's
+   documentation policy requires (amended 2026-12-08, `docs/specs/2026-12-08-worktree-config-docs-conflict.md`). The operator sees which command it
    chose and presses «Створити ПР» as for any card. This mirrors how «Доручити агенту» works
    for the preview. *Rejected:* an unattended run like «Посіпака» with the PR opened by
    Kermanych (its rules, cap and statistics would apply to an operator's click); a card with
@@ -172,7 +174,8 @@ Settled with the operator in three waves of questions (2026-12-03).
   - the state: missing, invalid with its error, or the current file for «Змінити»;
   - the preview hint;
   - the instruction: write or fix only `.kermanych/worktree.json`, run its `setup` in this
-    worktree until it exits 0, commit only this file on this branch, and leave the pull
+    worktree until it exits 0, commit this file on this branch together with the documents
+    the project's documentation policy requires (no other file), and leave the pull
     request to the operator;
   - the `worktree-config` skill block, resolved by name as the session button does now.
 

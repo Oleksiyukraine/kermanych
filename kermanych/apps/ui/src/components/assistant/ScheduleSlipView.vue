@@ -81,13 +81,13 @@
 // opening it marks the slip seen (stores/notification-center.ts openSlip).
 import { computed, nextTick, onMounted, ref, useId } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { useRouter } from 'vue-router';
 import { taskNameFromText, type AgentFinding } from '@kermanych/core';
 import type { Task } from '@kermanych/cloud';
 import { useNotificationCenter } from 'stores/notification-center';
 import { useSchedules } from 'stores/schedules';
 import { useProjects } from 'stores/projects';
 import { useOrchestrator } from 'stores/orchestrator';
+import { useTaskEditor } from 'stores/task-editor';
 import { useAssistantOverlay } from 'stores/assistant-overlay';
 import { useNow } from '../../composables/useNow';
 import { errorText, useAsyncAction } from '../../composables/useAsyncAction';
@@ -108,11 +108,11 @@ const props = defineProps<{ id: string }>();
 const emit = defineEmits<{ close: [] }>();
 
 const { t } = useI18n();
-const router = useRouter();
 const nc = useNotificationCenter();
 const schedules = useSchedules();
 const projects = useProjects();
 const local = useOrchestrator();
+const taskEditor = useTaskEditor();
 const overlay = useAssistantOverlay();
 const now = useNow(60_000);
 const headingId = useId();
@@ -224,10 +224,10 @@ function fileFindings(sessionId: string, findings: readonly AgentFinding[], card
   }
 }
 
-// «Створити задачу»: ЦТ steps aside and «Агенти» opens «Нова задача» prefilled (decision 7). A
-// project outside the scope picked at the top becomes it, so the new card shows in the backlog.
-// The run's open findings follow its answer in the description, read now so a finding filed or
-// dismissed a moment ago is not carried (docs/specs/2026-12-02-…, decision 8).
+// «Створити задачу»: ЦТ steps aside and the task editor opens over the screen the operator is on,
+// prefilled (docs/specs/2026-12-08-unified-task-form.md, decision 9). The run's open findings
+// follow its answer in the description, read now so a finding filed or dismissed a moment ago is
+// not carried (docs/specs/2026-12-02-board-window-and-slip-task-context.md, decision 8).
 const create = useAsyncAction(async () => {
   const s = slip.value;
   const projectId = taskProjectId.value;
@@ -244,14 +244,10 @@ const create = useAsyncAction(async () => {
       )
     : seed.text;
   const runId = reactable.value ? s.runId : undefined;
-  const inScope =
-    local.selectedProjectId === projectId ||
-    (!local.selectedProjectId && !!local.selectedWorkspaceId && local.projectWorkspace[projectId] === local.selectedWorkspaceId);
-  if (!inScope) local.selectProject(projectId);
-  local.requestNewTask({
-    projectId,
-    title: seed.title,
-    text,
+  taskEditor.openTaskEditor({
+    origin: 'slip',
+    seed: { repos: [projectId], title: seed.title, text },
+    draftKey: null,
     ...(runId || open.length
       ? {
           onCreated: (card: Task) => {
@@ -263,7 +259,6 @@ const create = useAsyncAction(async () => {
   });
   nc.close();
   overlay.close();
-  void router.push({ name: 'agents' });
 });
 </script>
 

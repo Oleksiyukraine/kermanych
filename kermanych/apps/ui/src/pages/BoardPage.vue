@@ -226,229 +226,6 @@
     </div>
     </template>
 
-    <!-- CREATE / EDIT TASK — same launch vocabulary as the local launcher -->
-    <KModal
-      v-model="editorOpen"
-      :title="editingId ? t('board.editor.editTitle') : t('board.editor.createTitle')"
-      width="720px"
-      :persistent="editorBusy"
-    >
-      <template #head-meta>
-        <span class="board__esc mono">{{ t('board.editor.esc') }}</span>
-      </template>
-
-      <div class="board__form">
-        <!-- «Репозиторії» (docs/specs/2026-12-05-multi-repo-tasks.md, decision 3): the projects of
-             one workspace this task works in — one is an ordinary task, several make one agent
-             work in all of them. The same multi-select «Релізи» picks projects with. A card that
-             has started keeps its set: its session owns the repositories from then on. -->
-        <div>
-          <KSelect
-            multiple
-            :values="draftRepos"
-            :label="t('repos.label')"
-            :options="editorRepoOptions"
-            :summary="editorReposSummary"
-            :disabled="!!editorReposLocked"
-            @update:values="onEditorRepos"
-          />
-          <p class="board__field-note mono">{{ editorReposLocked ?? (draftRepos.length > 1 ? t('repos.hintMulti') : t('repos.hint')) }}</p>
-          <!-- «Джерело»: the document the card was filed from with «Задача →» (decision 14). -->
-          <p v-if="editingTask?.source" class="board__field-note mono">{{ t('board.editor.source', { source: taskSourceLabel(editingTask.source, projectName) }) }}</p>
-        </div>
-        <KField v-model="draftTitle" :label="t('board.editor.title')" :placeholder="t('board.editor.titlePlaceholder')" />
-        <!-- Хелпери, the same panel as the chat composer's: `/` on an empty description or the
-             «/ Хелпери» button below prepends a helper, and the launch expands it. Файли (`@` at
-             a word start or «@ Файл») name a file of the project's local checkout as `@path`. -->
-        <div class="board__desc">
-          <KHelperPicker :open="helperOpen" placement="below" @select="onDraftHelper" @close="closeDraftHelper" />
-          <KFilePicker
-            :open="draftMention.open.value"
-            :source="draftFiles"
-            placement="below"
-            @select="draftMention.select"
-            @close="draftMention.close"
-          />
-          <KField
-            ref="descriptionField"
-            v-model="draftDescription"
-            :label="t('board.editor.description')"
-            :placeholder="t('board.editor.descriptionPlaceholder')"
-            multiline
-            :rows="6"
-            @keydown="onDescriptionKeydown"
-            @paste="editingId ? undefined : onDraftPaste($event)"
-            @drop.prevent="editingId ? undefined : onDraftDrop($event)"
-            @dragover.prevent
-          />
-        </div>
-        <!-- Диктування (docs/specs/2026-11-03-voice-dictation.md): ⌥D in the description does the same. -->
-        <KDictation
-          :state="draftDictation.state.value"
-          :caption="draftDictation.caption.value"
-          :level="draftDictation.level.value"
-          @toggle="draftDictation.toggle"
-        />
-        <div class="board__attach">
-          <button
-            type="button"
-            class="board__attach-btn mono"
-            v-tip="t('board.editor.helpersTip')"
-            @click="helperOpen = !helperOpen"
-          >{{ t('board.editor.helpers') }}</button>
-          <button
-            type="button"
-            class="board__attach-btn mono"
-            v-tip="draftFiles ? t('board.editor.filesTip') : draftRepos.length > 1 ? t('repos.filesMulti') : t('board.editor.filesUnbound')"
-            :disabled="!draftFiles"
-            @click="draftMention.toggle"
-          >{{ t('board.editor.files') }}</button>
-          <template v-if="!editingId">
-            <button type="button" class="board__attach-btn mono" @click="draftFileInput?.click()">
-              {{ t('board.editor.image') }}
-            </button>
-            <input
-              ref="draftFileInput"
-              type="file"
-              accept="image/png,image/jpeg,image/gif,image/webp"
-              multiple
-              class="board__file"
-              @change="onDraftFilePick"
-            />
-            <span class="board__attach-note mono">{{ t('board.editor.dragHint') }}</span>
-          </template>
-        </div>
-        <KAttachStrip v-if="!editingId && draftImages.length" :images="draftImages" @remove="removeDraftImage" />
-        <p v-if="!editingId && draftImageError" class="board__error" role="alert">{{ draftImageError }}</p>
-        <div class="board__form-row">
-          <!-- `searchable` on the model picker only: same ~26-row catalog as the local
-               launcher's, and the same reason typing beats scrolling it. -->
-          <KSelect
-            v-model="draftModel"
-            :label="t('board.editor.model')"
-            :options="modelPickOptions"
-            :placeholder="t('board.editor.default')"
-            searchable
-          />
-          <KSelect v-model="draftEffort" :label="t('board.editor.effort')" :options="effortPickOptions" :placeholder="t('board.editor.default')" />
-          <KSelect v-model="draftPrefix" :label="t('board.editor.prefix')" :options="PREFIX_OPTIONS" placeholder="feature" />
-        </div>
-        <!-- «Базова гілка» is one repository's: several fork each from its own default branch. -->
-        <KField v-if="draftRepos.length < 2" v-model="draftBranch" :label="t('board.editor.branch')" :placeholder="t('board.editor.branchPlaceholder')" />
-        <!-- «Оцінка, год» (docs/specs/2026-11-09-task-estimate.md): optional; a refused value is
-             said under the field and stops the save (submitEditor). -->
-        <KField v-model="draftEstimate" :label="t('board.editor.estimate')" :placeholder="t('board.editor.estimatePlaceholder')" />
-        <p v-if="estimateInvalid" class="board__error" role="alert">{{ t('agents.launcher.estimateInvalid') }}</p>
-        <!-- «Дозволити автовиконання». Only the author switches it on (tasks_guard() refuses
-             anyone else), so for a colleague's card the box is locked while it is off — and stays
-             clickable while on, because anyone may switch it off. This form does not show «Глибокий
-             аналіз», so a deep-analysis card keeps the box off rather than losing its mode unseen. -->
-        <div class="board__check">
-          <KCheckbox
-            :model-value="draftAutoRun"
-            :label="t('minion.autoRun.label')"
-            :disabled="!!autoRunLockReason"
-            @update:model-value="draftAutoRun = $event"
-          />
-          <p class="board__check-desc">{{ autoRunLockReason ?? t('minion.autoRun.caption') }}</p>
-        </div>
-        <!-- The label is hoisted OUT of KSelect so the avatar can be centred on the
-             control itself: inside the component the label and the input are one column,
-             and centring the face on that column parks it in the gap between them. -->
-        <div v-if="editingTask" class="board__assign">
-          <span class="board__assign-label">{{ t('board.editor.assignee') }}</span>
-          <div class="board__assign-row">
-            <KAvatar
-              :name="editingAssignee?.name ?? t('board.editor.unassignedName')"
-              :avatar-url="editingAssignee?.avatarUrl"
-              :empty="!editingAssignee"
-              :size="26"
-            />
-            <KSelect
-              :model-value="editingTask.assigneeId ?? ''"
-              :options="editorAssigneeOptions"
-              :placeholder="t('board.editor.unassigned')"
-              :disabled="isActiveTask(editingTask) || !canAssign(editingTask)"
-              @update:model-value="(id: string) => onAssign(editingTask!, id)"
-            />
-          </div>
-        </div>
-        <!-- Creating: nobody holds the card yet, so tasks_guard has nobody to protect it
-             from — any member may name any member, and «не призначено» stays the default. -->
-        <div v-else-if="!editingId" class="board__assign">
-          <KSelect
-            v-model="draftAssignee"
-            :label="t('board.editor.assignee')"
-            :options="editorAssigneeOptions"
-            :placeholder="t('board.editor.unassigned')"
-          />
-        </div>
-        <!-- QA checklist: the pull-request agent generated it, a human ticks it off here. The
-             checkbox is the ONLY edit and it persists immediately (not on Save) — a tester's
-             tick is a fact about the card, not a draft. Shown only once a «Створити ПР» run
-             produced one. -->
-        <div v-if="editingTask?.qaChecklist?.items.length" class="board__qa">
-          <div class="board__qa-head">
-            <span class="board__qa-title">{{ t('board.editor.qaTitle') }}</span>
-            <span class="board__qa-count mono">{{ qaDone }}/{{ editingTask.qaChecklist.items.length }}</span>
-          </div>
-          <p class="board__qa-hint">{{ t('board.editor.qaHint') }}</p>
-          <ul class="board__qa-list">
-            <li v-for="item in editingTask.qaChecklist.items" :key="item.id" class="board__qa-item">
-              <KCheckbox
-                :model-value="item.checked"
-                :label="item.text"
-                @update:model-value="(v: boolean) => board.setQaItemChecked(editingTask!.id, item.id, v)"
-              />
-              <QaVerdict v-if="item.agent" :verdict="item.agent" />
-            </li>
-          </ul>
-        </div>
-        <p v-if="editingTask && isStale(editingTask)" class="board__stale-note mono" role="alert">
-          {{ t('board.editor.staleNote') }}
-        </p>
-        <p v-if="editorError" class="board__error" role="alert">{{ editorError }}</p>
-      </div>
-
-      <template #controls>
-        <KBtn v-if="editingTask" variant="ghost" :disabled="editorBusy" @click="onDelete(editingTask)">{{ t('board.editor.delete') }}</KBtn>
-        <KBtn
-          v-if="editingTask && canForceStop(editingTask)"
-          variant="ghost"
-          :disabled="editorBusy"
-          @click="editorOpen = false; openForceStop(editingTask)"
-        >{{ t('board.forceStop.mark') }}</KBtn>
-        <KBtn variant="ghost" :disabled="editorBusy" @click="editorOpen = false">{{ t('board.action.cancel') }}</KBtn>
-        <KBtn
-          v-if="editingTask"
-          variant="secondary"
-          :loading="launching === editingTask.id"
-          :disabled="launching !== null || submitting || isActiveTask(editingTask) || !canRun(editingTask)"
-          :title="launchHint(editingTask)"
-          @click="launchFromEditor(editingTask)"
-        >{{ t('board.editor.launch') }}</KBtn>
-        <KBtn variant="primary" :loading="submitting" :disabled="!canSubmit || submitting || launching !== null" @click="submitEditor">{{ editingId ? t('board.editor.save') : t('board.editor.create') }}</KBtn>
-      </template>
-    </KModal>
-
-    <!-- LOCAL BINDING: a cloud task only runs where its repo actually lives -->
-    <KModal v-model="bindingOpen" :title="t('board.binding.title')" :persistent="binding">
-      <div class="board__bind">
-        <p class="board__bind-note">
-          {{ t('board.binding.note', { title: pendingLaunch?.title ?? '', project: bindingProjectId ? projectName(bindingProjectId) : '' }) }}
-        </p>
-        <KField v-model="bindingPath" :label="t('board.binding.pathLabel')" placeholder="/Users/me/code/project" />
-        <KBtn variant="secondary" :disabled="binding" @click="pickerOpen = true">{{ t('board.binding.pick') }}</KBtn>
-        <p v-if="bindingError" class="board__bind-error" role="alert">{{ bindingError }}</p>
-      </div>
-      <template #controls>
-        <KBtn variant="ghost" :disabled="binding" @click="bindingOpen = false">{{ t('board.action.cancel') }}</KBtn>
-        <KBtn variant="primary" :loading="binding" :disabled="!bindingPath.trim() || binding" @click="confirmBinding">
-          {{ t('board.binding.confirm') }}
-        </KBtn>
-      </template>
-    </KModal>
-
     <!-- STUCK TASK: say plainly what this does and, more importantly, what it does NOT do.
          A user who reads this as «зупинити агента» would walk away believing a session on
          another machine is dead when it may be running fine. -->
@@ -468,73 +245,43 @@
         </KBtn>
       </template>
     </KModal>
-    <KDirPicker v-model="pickerOpen" :start="bindingPath" @select="bindingPath = $event" />
   </main>
 </template>
 
 <script setup lang="ts">
 // The shared cloud board (design deviation D6): a NEW page with status columns, kept apart
-// from AgentsPage's LOCAL session table. Cards are cloud tasks; execution still happens
-// on the assignee's own machine, which is why «Запустити» needs a local binding.
+// from AgentsPage's LOCAL session table. Cards are cloud tasks; a card opens in the task editor
+// (components/tasks/TaskEditor.vue), which launches it on this machine.
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
-import { confirmAction } from '../lib/confirm';
-import { BRANCH_PREFIXES, prependHelper, type Project, type ThinkingLevel } from '@kermanych/core';
+import type { Project } from '@kermanych/core';
 import type { Task, TaskStatus, WorkspaceMember } from '@kermanych/cloud';
-import { SELF_DRIVING_TASK_STATUSES } from '@kermanych/cloud';
 import { ACTIVE_STATUSES } from '@kermanych/core/status';
 import { useAuth } from 'stores/auth';
 import { useBoard } from 'stores/board';
 import { useProjects } from 'stores/projects';
 import { useOrchestrator } from 'stores/orchestrator';
 import KBtn from 'components/kit/KBtn.vue';
-import KField from 'components/kit/KField.vue';
 import KModal from 'components/kit/KModal.vue';
 import KSelect, { type KSelectOption } from 'components/kit/KSelect.vue';
-import KCheckbox from 'components/kit/KCheckbox.vue';
-import QaVerdict from 'components/agents/QaVerdict.vue';
 import KKanbanCard from 'components/kit/KKanbanCard.vue';
 import KSkeleton from 'components/kit/KSkeleton.vue';
 import KSpinner from 'components/kit/KSpinner.vue';
 import { useLoadPhase } from '../composables/useLoadPhase';
 import { useAsyncAction } from '../composables/useAsyncAction';
 import KKanbanColumn from 'components/kit/KKanbanColumn.vue';
-import KAvatar from 'components/kit/KAvatar.vue';
-import KAttachStrip from 'components/kit/KAttachStrip.vue';
-import KHelperPicker from 'components/kit/KHelperPicker.vue';
-import KFilePicker from 'components/kit/KFilePicker.vue';
-import KDictation from 'components/kit/KDictation.vue';
-import KDirPicker from 'components/kit/KDirPicker.vue';
 import { useNow } from '../composables/useNow';
 import { useDelayedTrue } from '../composables/useDelayedTrue';
-import { useImageAttach } from '../composables/useImageAttach';
-import { useFileMention } from '../composables/useFileMention';
-import { useDictationField } from '../composables/useDictationField';
-import { useTaskDetails } from '../composables/useTaskDetails';
-import { imageToFile } from '../lib/images';
 import { relativeTime, renderTime } from '../lib/time';
-import { EFFORT_OPTIONS } from '../lib/effort';
-import { modelOptions, effortOptions } from '../lib/models';
 import { handleOf, resolveAssignee } from '../lib/members';
 import { api } from '../lib/api';
 import { installReconcile } from '../lib/reconcile';
 import { UNASSIGNED, filterTasks, scopedProjectIds } from '../lib/scope';
-import { ASSIGNMENT_REFUSALS } from '../lib/cloud-errors';
-import {
-  autoRunSwitchLocked,
-  boardTasks,
-  canAssignTask,
-  canRunTask,
-  cardModesFromCard,
-  estimateMinutesFromText,
-  estimateTextFromMinutes,
-} from '../lib/tasks-view';
+import { boardTasks } from '../lib/tasks-view';
 import { cardDecisionReason, cardNotNeededReason } from '../lib/minion';
-import { defaultLaunchMode, nativeRuntimeFor } from '../lib/native-session';
-import { newTaskDraftKey, taskDraftKey, useDraft } from '../lib/drafts';
-import { repoNames, repoOptions, sharedWith, taskRepoIds } from '../lib/task-repos';
-import { taskSourceLabel } from '../lib/doc-task';
+import { repoNames, sharedWith, taskRepoIds } from '../lib/task-repos';
+import { useTaskEditor } from 'stores/task-editor';
 import JiraBoardView from 'components/jira/JiraBoardView.vue';
 import LinearBoardView from 'components/linear/LinearBoardView.vue';
 import PlaneBoardView from 'components/plane/PlaneBoardView.vue';
@@ -543,13 +290,11 @@ import { useFindingsScope } from '../composables/useFindingsScope';
 import { useJira } from 'stores/jira';
 import { useLinear } from 'stores/linear';
 import { usePlane } from 'stores/plane';
-import { useOnboarding } from 'stores/onboarding';
 
 const auth = useAuth();
 const board = useBoard();
 const cloud = useProjects();
 const local = useOrchestrator();
-const onb = useOnboarding();
 const now = useNow();
 const router = useRouter();
 const { t } = useI18n();
@@ -1063,23 +808,6 @@ async function publishProject(project: Project): Promise<void> {
   }
 }
 
-// ── Staleness ─────────────────────────────────────────────────────────────────
-// Stale = the card claims to be working, but nothing has moved for a while. The age of
-// `updated_at` is the signal — tasks_guard() overwrites it with now() on every push, so that
-// age measures time since the executing machine last PUSHED, which is exactly the thing that
-// goes quiet. A live machine re-pushes a self-driving status every TASK_STATUS_KEEPALIVE_MS
-// (45 s, CloudSyncService), so STALE_MS must stay well above that.
-//
-// Only self-driving statuses qualify. `waiting_input` is excluded on purpose: a task
-// blocked on its owner's answer is legitimately idle for hours — that is not staleness,
-// that is the design (model B1). `backlog` and the five end states are not moving by
-// definition, so age says nothing about them either.
-const STALE_MS = 90_000;
-
-function isStale(task: Task): boolean {
-  return SELF_DRIVING_TASK_STATUSES.includes(task.status) && now.value - new Date(task.updatedAt).getTime() > STALE_MS;
-}
-
 // ── Assignee ──────────────────────────────────────────────────────────────────
 // Membership is a WORKSPACE fact now, so a task's roster is the roster of its project's
 // workspace — resolved through the project rather than read off it. A project whose cloud
@@ -1109,63 +837,9 @@ const assigneeRosterPending = computed(() => {
   return ws ? rosterPendingFor(ws) : cloud.workspaces.some((w) => rosterPendingFor(w.id));
 });
 
-function onAssign(task: Task, userId: string): void {
-  // Id-keyed like both filters. '' is KSelect's placeholder, i.e. «не призначено».
-  const next = userId || null;
-  if (next === (task.assigneeId ?? null)) return;
-  void board.assignTask(task.id, next);
-}
-
-// ── Launch ────────────────────────────────────────────────────────────────────
+// ── Active cards ──────────────────────────────────────────────────────────────
 function isActiveTask(task: Task): boolean {
   return ACTIVE_STATUSES.includes(task.status);
-}
-
-// A cloud task runs where its repo actually lives, so a launch needs THIS machine's
-// binding: the LOCAL project row's localRepoPath ('' when unbound).
-function isBound(task: Task): boolean {
-  return !!local.projects.find((p) => p.id === task.projectId)?.localRepoPath;
-}
-
-// Whether THIS machine is the one running the card. `taskId` is set on every session
-// launched from the board, so its absence means the active status was pushed by someone
-// else's machine — or by a machine that is no longer pushing anything at all.
-function hasLocalSession(task: Task): boolean {
-  return local.sessions.some((s) => s.taskId === task.id);
-}
-
-// The API refuses `task assigned to someone else` and tasks_guard refuses the reassignment;
-// showing that BEFORE the click is the difference between a rule and a surprise. Both are
-// mirrors of a server-side rule (lib/tasks-view.ts) — never the rule itself.
-function canRun(task: Task): boolean {
-  return !!auth.user && canRunTask(task, auth.user.id);
-}
-
-function canAssign(task: Task): boolean {
-  return !!auth.user && canAssignTask(task, auth.user.id, cloud.isOwner(task.projectId));
-}
-
-// The old text told everyone with a disabled button to «зупини сесію», which on any machine
-// but the executing one names a session that does not exist there — leaving the user hunting
-// for a stop button they cannot have. Say where the work actually is instead, and point at
-// the recovery control when there is one.
-function launchHint(task: Task): string {
-  if (!isActiveTask(task)) {
-    // Ordered before the binding hint because a card held by someone else cannot be run
-    // from here at all — pointing at the folder picker would be a dead end. An ACTIVE card
-    // keeps the branches below instead: «де воно виконується» is the more useful answer
-    // there, and it is the only place the force-stop pointer lives.
-    if (!canRun(task)) return t('board.launchHint.assignedOther');
-    return isBound(task)
-      ? t('board.launchHint.runLocal')
-      : t('board.launchHint.notBound');
-  }
-  if (hasLocalSession(task)) {
-    return t('board.launchHint.alreadyRunningLocal');
-  }
-  return canForceStop(task)
-    ? t('board.launchHint.maybeOtherMachine')
-    : t('board.launchHint.runningRemote');
 }
 
 // ── Stuck-task recovery ───────────────────────────────────────────────────────
@@ -1206,347 +880,18 @@ async function confirmForceStop(): Promise<void> {
   }
 }
 
-const launching = ref<string | null>(null);
-const bindingOpen = ref(false);
-const bindingProjectId = ref<string | null>(null);
-const bindingPath = ref('');
-const bindingError = ref<string | null>(null);
-const binding = ref(false);
-const pickerOpen = ref(false);
-const pendingLaunch = ref<Task | null>(null);
-
-// Every refusal `POST /sessions/from-task` can produce, phrased for the person who pressed
-// the button. `project not bound` is deliberately absent: it is not a toast, it opens the
-// picker — a dead end would leave the user with no way to fix it from here.
-const launchErrors = computed<Record<string, string>>(() => ({
-  'task not found': t('board.launchError.notFound'),
-  // tasks_guard's own two sentences, shared with every other surface that renders a refused
-  // assignment so the wording cannot drift between them.
-  ...Object.fromEntries(Object.entries(ASSIGNMENT_REFUSALS).map(([raw, key]) => [raw, t(key)])),
-  'task already claimed': t('board.launchError.claimed'),
-  'task is already running': t('board.launchError.running'),
-  'not signed in': t('board.launchError.notSignedIn'),
-}));
-
-// The board is a shared surface, so this is a pre-check for UX only: the API re-checks the
-// binding and the RLS-backed assignee rule regardless of what the button allowed.
-//
-// The editor stays open (persistent, «Запустити» spinning) until the session exists — closing
-// it first left a seconds-long gap where nothing on screen said a launch was under way — and
-// a refusal is shown inside it. An unbound project hands over to the binding modal instead.
-async function launchFromEditor(task: Task): Promise<void> {
-  if (launching.value) return;
-  editorError.value = null;
-  if (!isBound(task)) {
-    editorOpen.value = false;
-    openBinding(task);
-    return;
-  }
-  const outcome = await runLaunch(task, (msg) => (editorError.value = msg));
-  if (outcome === 'unbound') editorOpen.value = false;
-}
-
-type LaunchOutcome = 'started' | 'unbound' | 'failed';
-
-// Starts the session and, once it exists, closes whichever modal asked and goes to the
-// Агенти board. `report` puts a refusal where the operator is looking (the open modal).
-// The mode is the provider's default; a card that continues a «Синергія» prototype is always «Керманич».
-async function runLaunch(task: Task, report: (message: string) => void): Promise<LaunchOutcome> {
-  launching.value = task.id;
-  try {
-    const native = nativeRuntimeFor(defaultLaunchMode(auth.provider, { synergy: !!task.synergyBranch }));
-    const session = await api.createSessionFromTask(task.id, undefined, native);
-    editorOpen.value = false;
-    bindingOpen.value = false;
-    local.notify(t('board.notify.sessionStarted', { name: session.name }), 'info');
-    // The local session lives on the Агенти board, so go where the work is.
-    await router.push('/');
-    return 'started';
-  } catch (e) {
-    // `fetch` itself rejects with a TypeError; every refusal from the api arrives as a
-    // plain Error carrying the server's message. That is what separates "the local
-    // Kermanych is not answering" from "it answered no".
-    if (e instanceof TypeError) {
-      report(t('board.notify.localUnreachable'));
-      return 'failed';
-    }
-    const message = e instanceof Error ? e.message : String(e);
-    if (message === 'project not bound') {
-      // Raced with someone unbinding, or the row vanished — offer the picker instead of a toast.
-      openBinding(task);
-      return 'unbound';
-    }
-    report(launchErrors.value[message] ?? t('board.launchError.generic', { error: message }));
-    return 'failed';
-  } finally {
-    launching.value = null;
-  }
-}
-
-// A project with no folder here gets the project wizard in «Підключити» mode (it can clone
-// too), and the launch continues once it is done; the wizard is closed by then, so a refused
-// launch is a toast. A row that still names a folder (the api raced an unbind) keeps the
-// plain path modal.
-function openBinding(task: Task): void {
-  const path = local.projects.find((p) => p.id === task.projectId)?.localRepoPath ?? '';
-  if (!path) {
-    onb.openWizard({
-      mode: 'connect',
-      projectId: task.projectId,
-      doneLabel: t('board.binding.launchAfter', { title: task.title }),
-      onDone: () => void runLaunch(task, (msg) => local.notify(msg, 'error')),
-    });
-    return;
-  }
-  pendingLaunch.value = task;
-  bindingProjectId.value = task.projectId;
-  bindingPath.value = path;
-  bindingError.value = null;
-  bindingOpen.value = true;
-}
-
-// The binding modal stays open (persistent, primary spinning) through the bind AND the launch
-// that follows it; it closes when the session exists, and either refusal is shown inside it.
-async function confirmBinding(): Promise<void> {
-  const projectId = bindingProjectId.value;
-  const task = pendingLaunch.value;
-  if (binding.value) return;
-  if (!projectId || !task) return;
-  bindingError.value = null;
-  binding.value = true;
-  try {
-    await api.setProjectBinding(projectId, bindingPath.value.trim());
-    await runLaunch(task, (msg) => (bindingError.value = msg));
-  } catch (e) {
-    // Same split as `runLaunch`: a dropped connection is a `TypeError` whose message is the
-    // browser's own English text, which has no business inside this modal. Everything else
-    // is the api's refusal and is shown as it came.
-    if (e instanceof TypeError) {
-      bindingError.value = t('board.notify.localUnreachable');
-      return;
-    }
-    bindingError.value = e instanceof Error ? e.message : String(e);
-  } finally {
-    binding.value = false;
-  }
-}
-
 // ── Create / edit ─────────────────────────────────────────────────────────────
-// Same launch vocabulary as the local launcher (AgentsPage.vue:658-661), so a task born
-// on the board and an agent started by hand offer identical choices.
-const modelPickOptions = computed(() => modelOptions(local.models));
-// The effort ladder narrows to the chosen model's own (empty for a non-reasoning model);
-// «за замовчуванням» or an unknown alias keeps the full ladder. Labels stay ours (lib/effort).
-const effortPickOptions = computed(() => {
-  const allowed = effortOptions(local.models, draftModel.value || undefined);
-  return EFFORT_OPTIONS.filter((o) => allowed.includes(o.value)).map((o) => ({ value: o.value, label: t(o.labelKey) }));
-});
-// Core's prefixes, less `synergy`: only a Синергія launch takes it (docs/specs/2026-11-06-synergy.md).
-const PREFIX_OPTIONS = BRANCH_PREFIXES.filter((p) => p !== 'synergy');
-
-const editorOpen = ref(false);
-const editingId = ref<string | null>(null);
-const editorError = ref<string | null>(null);
-const submitting = ref(false);
-// A save or a launch from the editor is in flight: the modal is persistent and its other
-// controls are down until it answers.
-const editorBusy = computed(() => submitting.value || launching.value !== null);
-const editingTask = computed(() =>
-  editingId.value ? board.tasks.find((t) => t.id === editingId.value) : undefined,
-);
-// The list carries no QA checklist; the open editor holds its card so the store reads it.
-useTaskDetails(() => (editorOpen.value ? (editingId.value ?? undefined) : undefined));
-// How many QA items are ticked, for the «n/total» counter beside the checklist heading.
-const qaDone = computed(() => editingTask.value?.qaChecklist?.items.filter((i) => i.checked).length ?? 0);
-
-// The same face the card shows, beside the picker that changes it: a re-assign is confirmed
-// by the picture changing, without closing the modal.
-const editingAssignee = computed(() => {
-  const task = editingTask.value;
-  return task ? resolveAssignee(task.assigneeId, membersOf(task.projectId)) : null;
-});
-
-// «Репозиторії» (docs/specs/2026-12-05-multi-repo-tasks.md, decisions 1 and 3): the projects the
-// card in the editor works in, in the order they were picked. `draftProject` — the first — is the
-// project the card's row is filed under: its roster, its defaults and its draft slot.
-const draftRepos = ref<string[]>([]);
-const draftProject = computed(() => draftRepos.value[0] ?? '');
-// The rows the field offers (lib/task-repos.ts): the projects of the picked ones' workspace —
-// every project of it, not only the one the board is scoped to, which is how a second repository
-// gets picked — and, nothing picked yet, of the scope's.
-const editorRepoOptions = computed(() =>
-  repoOptions({
-    projects: cloud.projects,
-    picked: draftRepos.value,
-    workspaceId: local.selectedWorkspaceId,
-    nameOf: projectName,
-    bound: (id) => local.projects.some((p) => p.id === id && !!p.localRepoPath),
-    t,
-  }),
-);
-const editorReposSummary = computed(() => (draftRepos.value.length ? repoNames(draftRepos.value, projectName) : t('repos.pickOne')));
-// The repositories of a card that has started are its session's (decision 8).
-const editorReposLocked = computed(() => (editingTask.value && editingTask.value.status !== 'backlog' ? t('repos.started') : undefined));
-function onEditorRepos(next: string[]): void {
-  // A task works in at least one repository: the last one is not unpicked, it is replaced.
-  if (next.length) draftRepos.value = next;
-  else local.notify(t('repos.min'), 'info');
-}
-const draftTitle = ref('');
-const draftDescription = ref('');
-// The title and description are kept as a draft (lib/drafts.ts): a new card's under the project
-// the form opened on — the slot the Агенти launcher's «Нова задача» shares — an edited card's
-// under the card. A project re-picked mid-form does not move it: the text is the same either way.
-const editorDraft = useDraft({ title: draftTitle, description: draftDescription });
-const draftModel = ref('');
-const draftEffort = ref<ThinkingLevel | ''>('');
-const draftPrefix = ref('');
-const draftBranch = ref('');
-// «Оцінка, год» as typed; lib/tasks-view turns it into minutes.
-const draftEstimate = ref('');
-const estimateInvalid = computed(() => estimateMinutesFromText(draftEstimate.value) === 'invalid');
-// Creation only: while editing, the select writes through onAssign and the card itself is
-// the value. '' is «не призначено».
-const draftAssignee = ref('');
-// «Дозволити автовиконання», sent on both create and save.
-const draftAutoRun = ref(false);
-// Why the box cannot be switched on, or undefined when it can: a colleague's card (only its
-// author may allow it), or a «Глибокий аналіз» or «Маркетолог» card (those agents interview,
-// nobody is there).
-const autoRunLockReason = computed(() => {
-  if (autoRunSwitchLocked(draftAutoRun.value, editingTask.value, auth.user?.id ?? '')) return t('minion.autoRun.authorOnly');
-  if (!draftAutoRun.value && editingTask.value?.deepAnalysis) return t('minion.autoRun.notWithDeep');
-  if (!draftAutoRun.value && editingTask.value?.marketer) return t('minion.autoRun.notWithMarketer');
-  return undefined;
-});
-// The switch as the form opened on a card.
-let openedAutoRun = false;
-
-// Images attached at task creation (paste ⌘V, drag-drop, or the ⛶ file-pick). Create only:
-// `board.createTask` uploads them to the task-images bucket and writes their paths onto the
-// new row. Editing has no store path to change a card's images, so the strip is hidden then.
-const {
-  images: draftImages,
-  error: draftImageError,
-  onPaste: onDraftPaste,
-  onDrop: onDraftDrop,
-  remove: removeDraftImage,
-  clear: clearDraftImages,
-  addFiles: addDraftFiles,
-} = useImageAttach();
-const draftFileInput = ref<HTMLInputElement | null>(null);
-function onDraftFilePick(e: Event): void {
-  const input = e.target as HTMLInputElement;
-  if (input.files) void addDraftFiles(input.files);
-  input.value = '';
-}
-
-// Хелпери in the description: `/` on an EMPTY description opens the picker instead of typing
-// the slash, exactly as in KComposer — mid-text a slash is a path. A pick lands at the front of
-// the description (prependHelper says why), which is the text the launch expands.
-const descriptionField = ref<InstanceType<typeof KField> | null>(null);
-const helperOpen = ref(false);
-// An editor reopened on a panel left open would hide the description it opens for.
-watch(editorOpen, (open) => {
-  if (!open) {
-    helperOpen.value = false;
-    draftMention.open.value = false;
-    draftDictation.cancel();
-  }
-});
-function closeDraftHelper(): void {
-  helperOpen.value = false;
-  descriptionField.value?.focus();
-}
-function onDraftHelper(name: string): void {
-  draftDescription.value = prependHelper(draftDescription.value, name);
-}
-function onDescriptionKeydown(e: KeyboardEvent): void {
-  draftDictation.onKeydown(e);
-  if (e.defaultPrevented) return;
-  if (e.key === '/' && draftDescription.value === '') {
-    e.preventDefault();
-    helperOpen.value = true;
-    return;
-  }
-  draftMention.onKeydown(e);
-}
-
-// Файли: the card's project as checked out on THIS machine — the tree its session will run
-// in. A project not bound here has nothing to read, so the button stays inert; so does a card
-// of several repositories, whose session starts in a folder above them.
-const draftFiles = computed(() =>
-  draftRepos.value.length === 1 && local.projects.some((p) => p.id === draftProject.value && p.localRepoPath)
-    ? { kind: 'project' as const, id: draftProject.value }
-    : null,
-);
-const draftMention = useFileMention({
-  el: () => descriptionField.value?.el(),
-  value: () => draftDescription.value,
-  set: (v) => (draftDescription.value = v),
-  enabled: () => !!draftFiles.value,
-});
-// Диктування: the description is said rather than typed; phrases land at the caret.
-const draftDictation = useDictationField({ el: () => descriptionField.value?.el(), value: draftDescription });
-
-// The editor's assignee picker reads the roster of the picker's OWN project, which is not
-// necessarily the scoped one: an unscoped board shows cards from every workspace, and
-// «Виконавець» must name the person who actually holds the card. `draftProject` is the key
-// for both modes — it is the edited card's (immutable) project while editing, and the
-// project the create dialog is currently pointed at otherwise.
-const editorAssigneeOptions = computed<KSelectOption[]>(() =>
-  membersOf(draftProject.value).map((m) => ({ value: m.userId, label: handleOf(m) })),
-);
-
-// A task always needs a title; a NEW one also needs a project, because `project_id` is what
-// the tasks INSERT policy checks membership against. `draftProject` holds an ID now, so it
-// is checked against the cloud list rather than merely being non-empty: a stale id must not
-// reach the insert.
-const canSubmit = computed(
-  () => !!draftTitle.value.trim() && (!!editingId.value || cloud.byId.has(draftProject.value)),
-);
-
+// The task editor (components/tasks/TaskEditor.vue, docs/specs/2026-12-08-unified-task-form.md)
+// is the app's one task form. A new card opens on whatever the board is filtered to — the
+// project the user is looking at — and otherwise on the first project in scope; a card opens as
+// itself, with the board's «Позначити зупиненою» for a stuck one.
+const taskEditor = useTaskEditor();
 function openCreate(): void {
-  editingId.value = null;
-  editorError.value = null;
-  // Default to whatever the board is already filtered to — that is the project the user is
-  // looking at — and otherwise to the first project IN SCOPE, since those are the only ones
-  // the picker offers.
   const first = projectFilter.value || (projectOptions.value[0]?.value ?? '');
-  draftRepos.value = first ? [first] : [];
-  // Through bind(), never assigned first (lib/drafts.ts): the project's draft, or blanks.
-  editorDraft.bind(draftProject.value ? newTaskDraftKey(draftProject.value) : null, { title: '', description: '' });
-  // A NEW card seeds its Модель and Ефорт from the chosen project's «за замовчуванням» (Запуск
-  // задач settings); an EDIT keeps the card's own. `draftProject` is set just above.
-  const createDefault = cloud.byId.get(draftProject.value);
-  draftModel.value = createDefault?.defaultModel ?? '';
-  draftEffort.value = createDefault?.defaultEffort ?? '';
-  draftPrefix.value = '';
-  draftBranch.value = '';
-  draftEstimate.value = '';
-  draftAssignee.value = '';
-  draftAutoRun.value = false;
-  clearDraftImages();
-  editorOpen.value = true;
+  taskEditor.openTaskEditor({ origin: 'board', seed: { repos: first ? [first] : [] }, workspaceId: local.selectedWorkspaceId });
 }
-
 function openEdit(task: Task): void {
-  editingId.value = task.id;
-  editorError.value = null;
-  draftRepos.value = taskRepoIds(task);
-  editorDraft.bind(taskDraftKey(task.id), { title: task.title, description: task.description ?? '' });
-  draftModel.value = task.model ?? '';
-  draftEffort.value = task.effort ?? '';
-  draftPrefix.value = task.prefix ?? '';
-  draftBranch.value = task.branch ?? '';
-  draftEstimate.value = estimateTextFromMinutes(task.estimateMinutes);
-  // Reset with the rest of the draft set rather than left over from a previous dialog: only
-  // the create branch reads it, and a half-reset draft set is a trap for the next edit here.
-  draftAssignee.value = task.assigneeId ?? '';
-  draftAutoRun.value = cardModesFromCard(task).autoRun;
-  openedAutoRun = draftAutoRun.value;
-  clearDraftImages();
-  editorOpen.value = true;
+  taskEditor.openTaskEditor({ origin: 'board', card: task, forceStop: openForceStop });
 }
 
 // «Завантажити ще» (decision 6): the next page of the workspace; a refusal is a toast.
@@ -1584,106 +929,6 @@ watch(
   },
   { immediate: true },
 );
-
-async function submitEditor(): Promise<void> {
-  if (submitting.value) return;
-  // The phrase being spoken belongs to the description: it lands before the form is read.
-  if (draftDictation.state.value !== 'idle') {
-    submitting.value = true;
-    try {
-      await draftDictation.beforeSubmit();
-    } finally {
-      submitting.value = false;
-    }
-  }
-  editorError.value = null;
-  const estimate = estimateMinutesFromText(draftEstimate.value);
-  if (estimate === 'invalid') {
-    editorError.value = t('agents.launcher.estimateInvalid');
-    return;
-  }
-  // Blank strings are meaningful: toTaskRow() turns them into NULL, which is how a user
-  // clears a launch param they set earlier.
-  const [projectId = '', ...linked] = draftRepos.value;
-  const fields = {
-    title: draftTitle.value.trim(),
-    description: draftDescription.value,
-    model: draftModel.value,
-    effort: draftEffort.value,
-    prefix: draftPrefix.value,
-    // «Базова гілка» is one repository's: a multi-repo card forks each from its own default.
-    branch: linked.length ? '' : draftBranch.value,
-    // Sent only when this form changed it (lib/tasks-view taskPatchFromDraft says why); a new
-    // card always carries it.
-    ...(!editingId.value || draftAutoRun.value !== openedAutoRun ? { autoRun: draftAutoRun.value } : {}),
-  };
-
-  // The title is the ONE field nothing downstream defends: `tasks.title` is `text not null`
-  // with no non-empty check, and patchTask sends the trimmed value as-is, so a whitespace
-  // title would persist and the card would lose its name. `canSubmit` already disables the
-  // control; this is the refusal for a submit that arrives anyway (Enter, a stale click).
-  if (!fields.title) {
-    editorError.value = t('board.editor.noTitle');
-    local.notify(t('board.editor.noTitle'), 'error');
-    return;
-  }
-
-  submitting.value = true;
-  try {
-    if (editingId.value) {
-      // A blank field clears the estimate on an edit: null is «не оцінено». The repositories
-      // travel only when this form changed them (decision 1): the card moves with its first one,
-      // within the same workspace, and a card that has started keeps its set.
-      const card = editingTask.value;
-      const repos =
-        card && !editorReposLocked.value && taskRepoIds(card).join() !== draftRepos.value.join()
-          ? { ...(projectId !== card.projectId ? { projectId } : {}), linkedProjectIds: linked }
-          : {};
-      if (!(await board.updateTaskFields(editingId.value, { ...fields, ...repos, estimateMinutes: estimate }))) {
-        editorError.value = t('board.editor.updateFailed');
-        return;
-      }
-    } else {
-      if (!cloud.byId.has(projectId)) {
-        editorError.value = t('board.editor.selectProject');
-        return;
-      }
-      if (
-        !(await board.createTask(
-          {
-            projectId,
-            ...(linked.length ? { linkedProjectIds: linked, worktree: true } : {}),
-            ...fields,
-            ...(estimate !== null ? { estimateMinutes: estimate } : {}),
-            // «не призначено» is still the default: the board is the shared backlog. An assignee
-            // picked here is the «this one is yours» case, and tasks_guard refuses a non-member.
-            ...(draftAssignee.value ? { assigneeId: draftAssignee.value } : {}),
-          },
-          draftImages.value.map(imageToFile),
-        ))
-      ) {
-        editorError.value = t('board.editor.createFailed');
-        return;
-      }
-    }
-    editorDraft.discard();
-    editorOpen.value = false;
-  } finally {
-    submitting.value = false;
-  }
-}
-
-// Asks first, like the same delete on the Агенти board; the editor closes only on «yes».
-async function onDelete(task: Task): Promise<void> {
-  const ok = await confirmAction({
-    title: t('confirmations.deleteCard'),
-    message: t('agents.notify.deleteCard', { title: task.title }),
-    confirmLabel: t('confirmations.label.delete'),
-  });
-  if (!ok) return;
-  editorOpen.value = false;
-  void board.deleteTask(task.id);
-}
 </script>
 
 <style scoped lang="scss">
@@ -1859,80 +1104,6 @@ async function onDelete(task: Task): Promise<void> {
   color: var(--k-muted);
 }
 
-.board__assign {
-  display: flex;
-  flex-direction: column;
-  /* Same label-to-control gap KSelect uses, so a hoisted label sits where its own would. */
-  gap: 6px;
-}
-
-.board__assign-label {
-  font-size: 13px;
-  color: var(--k-text);
-}
-
-.board__assign-row {
-  display: flex;
-  align-items: center;
-  gap: var(--k-sp-2);
-}
-
-.board__stale-note {
-  font-size: 11.5px;
-  color: var(--k-warning);
-}
-
-/* A card switch with its caption under the label, the launcher's layout (agents-launcher__check). */
-.board__check-desc {
-  margin: 3px 0 0;
-  padding-left: 24px;
-  font-size: 11.5px;
-  color: var(--k-muted);
-}
-
-/* QA checklist: a bordered block inside the form so it reads as the card's own artifact, not
-   another editable field. `surface2`, the verbatim/read treatment other panes give text the
-   operator did not type. */
-.board__qa {
-  padding: 10px 12px;
-  background: var(--k-surface2);
-  border: 1px solid var(--k-line);
-  border-radius: var(--k-r);
-}
-.board__qa-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-}
-.board__qa-title {
-  font-size: 13px;
-  color: var(--k-text);
-}
-.board__qa-count {
-  font-size: 11.5px;
-  color: var(--k-muted);
-}
-.board__qa-hint {
-  margin: 4px 0 8px;
-  font-size: 11.5px;
-  color: var(--k-muted);
-}
-// The line under «Репозиторії»: what picking several means.
-.board__field-note {
-  margin: 4px 0 0;
-  font-size: 11px;
-  line-height: 1.5;
-  color: var(--k-faint);
-}
-.board__qa-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  gap: 8px;
-}
-
 .board__blank {
   display: flex;
   flex-direction: column;
@@ -1959,87 +1130,11 @@ async function onDelete(task: Task): Promise<void> {
   color: var(--k-muted);
 }
 
-.board__form {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.board__form-row {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
-}
-
-// The anchor the Хелпери panel hangs from.
-.board__desc {
-  position: relative;
-}
-.board__attach {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-.board__attach-btn {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  padding: 6px 10px;
-  background: transparent;
-  border: 1px solid var(--k-line);
-  border-radius: var(--k-r);
-  color: var(--k-muted);
-  font-size: 12px;
-  cursor: pointer;
-}
-.board__attach-btn:hover:not(:disabled) {
-  border-color: var(--k-accent);
-  color: var(--k-text);
-}
-// «@ Файл» for a project not bound on this machine: shown, so it is findable, but inert.
-.board__attach-btn:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-.board__attach-note {
-  font-size: 11.5px;
-  color: var(--k-muted);
-}
-.board__file {
-  display: none;
-}
-
-.board__esc {
-  font-family: var(--k-font-mono);
-  font-size: 11px;
-  color: var(--k-muted);
-}
-
 .board__error {
   margin: 0;
   font-family: var(--k-font-mono);
   font-size: 12px;
   line-height: 1.5;
-  color: var(--k-accent);
-}
-
-.board__bind {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.board__bind-note {
-  margin: 0;
-  font-size: 12px;
-  color: var(--k-muted);
-}
-
-.board__bind-error {
-  margin: 0;
-  font-size: 12px;
-  // The kit has no `--k-danger`; `--k-accent` is what every other refusal on this page uses.
   color: var(--k-accent);
 }
 
@@ -2085,12 +1180,6 @@ async function onDelete(task: Task): Promise<void> {
 }
 
 .board__alert--outbox {
-  color: var(--k-accent);
-}
-
-.board__stale {
-  font-size: 11px;
-  white-space: nowrap;
   color: var(--k-accent);
 }
 </style>
