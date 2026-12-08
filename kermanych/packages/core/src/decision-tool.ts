@@ -30,6 +30,7 @@ export function askDecisionsTool(language: AgentLanguage | undefined): HostToolD
     description:
       "Ask the operator to decide several things at once: the questions open as one form («Анкета рішень») in the operator's session, and the call returns every answer together. " +
       "Use it whenever the operator has to choose, instead of asking in plain text and ending your turn. " +
+      "A question the operator asks you is not a decision to put in a form: answer it in plain text first, and open the form only for what is still open after your answer, never in place of the answer. " +
       `Put every question whose answer does not depend on another open question into the same call (${DECISION_QUESTIONS_MIN}–${DECISION_QUESTIONS_MAX} questions); ask the questions that depend on these answers in the next call. ` +
       `Each question has a short header, the question itself, ${DECISION_OPTIONS_MIN}–${DECISION_OPTIONS_MAX} options with a one-line description of what choosing each means, and \`recommended\`: the index of the option you recommend. ` +
       "The operator sees a list of the decisions, each row a header beside the label of the chosen option, and opens one question at a time: the header names the decision, and the label reads as its answer. " +
