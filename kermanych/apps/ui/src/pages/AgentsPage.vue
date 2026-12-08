@@ -90,6 +90,17 @@
             </span>
           </div>
         </div>
+        <!-- Under a project, the tasks of several repositories it is one of are left out: they
+             are listed under the workspace only, one row for all their repositories
+             (docs/specs/2026-12-05-multi-repo-tasks.md, decision 4 as amended on 2026-12-07).
+             This row says the tab has some and opens the workspace that lists them. -->
+        <button
+          v-if="sharedHere"
+          type="button"
+          class="agents__shared mono"
+          v-tip="t('agents.board.sharedTip')"
+          @click="store.selectWorkspace(store.selectedWorkspaceId)"
+        >{{ t('agents.board.sharedHint', { n: sharedHere }) }}</button>
 
         <!-- THE LIST — one flat, windowed run of rows: under «Задачі» my cloud backlog cards
              first, then the note about whatever stranded pre-cutover local rows follow, then
@@ -1660,7 +1671,7 @@ import KDecisionMark from 'components/kit/KDecisionMark.vue';
 import KNotNeededMark from 'components/kit/KNotNeededMark.vue';
 import { cardDecisionReason, cardNotNeededReason, sessionDecisionReason, sessionNotNeededReason } from '../lib/minion';
 import KSplitButton from 'components/kit/KSplitButton.vue';
-import { previewProjectOf, repoNames, repoOptions, sessionRepoIds, taskRepoIds } from '../lib/task-repos';
+import { listedUnder, previewProjectOf, repoNames, repoOptions, sessionOwner, sessionRepoIds, sharedWith, taskRepoIds } from '../lib/task-repos';
 import KIcon, { type KIconName } from 'components/kit/KIcon.vue';
 import KSubNav from 'components/kit/KSubNav.vue';
 import KTabs from 'components/kit/KTabs.vue';
@@ -1879,14 +1890,17 @@ const inScope = computed(() => new Set(scopedIds.value));
 // on the map: that page is its only view (docs/specs/2026-12-02-testing-scenarios.md).
 const scopedBuckets = computed(() => {
   const byId = new Map(store.sessions.map((s) => [s.id, s]));
+  const parent = (id: string): Session | undefined => byId.get(id);
+  const projectId = store.selectedProjectId;
   const out: { session: Session; bucket: Bucket }[] = [];
   for (const s of store.sessions) {
     if (s.kind === 'chat' || s.synergy || s.testRun) continue;
-    // A multi-repo session is in scope under any of its repositories, and a fork wherever the
-    // agent it hangs off is (docs/specs/2026-12-05-multi-repo-tasks.md, decision 4).
-    const owner = (s.parentSessionId && byId.get(s.parentSessionId)) || s;
-    if (!sessionRepoIds(owner).some((id) => inScope.value.has(id))) continue;
-    out.push({ session: s, bucket: bucketOf(s, (id) => byId.get(id)) });
+    // A fork is wherever the agent it hangs off is; a multi-repo session is listed under its
+    // workspace only, never under one of its projects (docs/specs/2026-12-05-multi-repo-tasks.md,
+    // decision 4 as amended on 2026-12-07).
+    const ids = sessionRepoIds(sessionOwner(s, parent));
+    if (projectId ? !listedUnder(ids, projectId) : !ids.some((id) => inScope.value.has(id))) continue;
+    out.push({ session: s, bucket: bucketOf(s, parent) });
   }
   return out;
 });
@@ -1955,9 +1969,14 @@ const boardGroups = computed<BoardGroup[]>(() => {
 
 // My backlog inbox: the cards I have to work, in the same scope the session list uses, so
 // one sidebar click narrows both. Unclaimed team cards live on Дошка by design.
-const scopedCards = computed(() =>
+// A multi-repo card is in that scope under its workspace only, like its session.
+const nearbyCards = computed(() =>
   myBacklogTasks(board.tasks, auth.user?.id ?? '', scopedIds.value),
 );
+const scopedCards = computed(() => {
+  const projectId = store.selectedProjectId;
+  return projectId ? nearbyCards.value.filter((c) => listedUnder(taskRepoIds(c), projectId)) : nearbyCards.value;
+});
 // myBacklogTasks filters WITHOUT sorting — the board store keeps the rows by `created_at`
 // ascending — so this is where the inbox's order is decided: the card touched last leads.
 const taskCards = computed(() =>
@@ -1991,6 +2010,22 @@ const bucketCounts = computed(() => {
   return counts;
 });
 const boardCount = computed(() => bucketCounts.value[store.selectedBucket]);
+// Under a project: the tasks of several repositories, this one among them, that each tab leaves
+// out — my backlog cards under «Задачі», the agents (not their forks) in their own tabs. The row
+// above the list states the selected tab's and opens the workspace that lists them.
+const sharedCounts = computed(() => {
+  const projectId = store.selectedProjectId;
+  const counts: Record<Bucket, number> = { agents: 0, completed: 0, tasks: 0 };
+  if (!projectId) return counts;
+  counts.tasks = nearbyCards.value.filter((c) => sharedWith(taskRepoIds(c), projectId)).length;
+  const parent = (id: string): Session | undefined => store.sessions.find((x) => x.id === id);
+  for (const s of store.sessions) {
+    if (s.kind === 'chat' || s.synergy || s.testRun || !sharedWith(sessionRepoIds(s), projectId)) continue;
+    counts[bucketOf(s, parent)]++;
+  }
+  return counts;
+});
+const sharedHere = computed(() => sharedCounts.value[store.selectedBucket]);
 const matchedCount = computed(
   () => boardRows.value.length + (showTasks.value ? taskCards.value.length : 0),
 );
@@ -3877,8 +3912,8 @@ async function submitLauncher(asTask: boolean): Promise<void> {
     if (cardFiles.length) void board.addTaskImages(cardId, cardFiles);
     launcherOpen.value = false;
     clearLaunchImages();
-    store.setBucket('agents');
-    store.selectSession(session.id);
+    // A multi-repo session is listed under its workspace only: revealSession moves the scope there.
+    store.revealSession(session);
   } catch (e) {
     // Keep the launcher open so the name and body are not lost. The card, if it was created,
     // is already safe on the board.
@@ -4792,6 +4827,25 @@ function openDocTask(d: DocRow): void {
   padding: 24px 2px;
   font-size: 13px;
   color: var(--k-muted);
+}
+
+// The row that points a project's scope at its workspace's tasks of several repositories: a
+// link-coloured line of the board's own width, so it reads as a way out rather than as a card.
+.agents__shared {
+  display: block;
+  width: 100%;
+  margin: 0 0 var(--k-sp-3);
+  padding: 0;
+  border: none;
+  background: transparent;
+  text-align: left;
+  font-size: var(--k-fs-xs);
+  line-height: 1.5;
+  color: var(--k-accent);
+  cursor: pointer;
+
+  &:hover { text-decoration: underline; }
+  &:focus-visible { outline: 1px solid var(--k-accent); outline-offset: 2px; }
 }
 
 // «Карта агентів» — fills the board header beside «Нова задача»: the name on the left, the

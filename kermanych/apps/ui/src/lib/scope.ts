@@ -2,7 +2,7 @@
 // component tests (see apps/ui/test/*.spec.ts — pure unit only), so anything that can
 // be wrong lives here rather than inside a .vue file.
 import type { CloudProject, Task, Workspace } from '@kermanych/cloud';
-import { taskRepoIds } from './task-repos';
+import { listedUnder, taskRepoIds } from './task-repos';
 
 // The «Не призначено» option's value. '' already means "no filter" throughout the UI
 // (KSelect renders its placeholder as the row whose value is ''), so unassigned needs a
@@ -141,15 +141,16 @@ export function sessionScopedProjectIds(
 }
 
 // The three filters INTERSECT: scope, then project, then assignee. The scope is the card's own
-// project — every repository of a card is a project of that workspace — and the project filter
-// matches any of its repositories (docs/specs/2026-12-05-multi-repo-tasks.md, decision 4).
+// project — every repository of a card is a project of that workspace. The project filter leaves
+// a card of several repositories out: it is listed under its workspace only
+// (docs/specs/2026-12-05-multi-repo-tasks.md, decision 4 as amended on 2026-12-07).
 export function filterTasks(tasks: Task[], filters: TaskFilters): Task[] {
   const inScope = new Set(filters.scopedProjectIds);
   const project = filters.projectFilter || undefined;
   const assignee = filters.assigneeFilter || undefined;
   return tasks.filter((t) => {
     if (!inScope.has(t.projectId)) return false;
-    if (project && !taskRepoIds(t).includes(project)) return false;
+    if (project && !listedUnder(taskRepoIds(t), project)) return false;
     // This branch must stay BELOW the project filter. It returns rather than falls
     // through, so hoisting it would let «Не призначено» ignore the chosen project and
     // show unassigned tasks from the whole scope.

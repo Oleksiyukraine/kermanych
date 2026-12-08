@@ -35,6 +35,7 @@ import { unsettledOutgoing, type OutgoingMessage } from '../lib/outgoing';
 import { PENDING_TIMEOUT_MS } from './pending';
 import { confirmAction } from '../lib/confirm';
 import { isYourTurnEvent } from '../lib/attention';
+import { sessionOwner, sessionRepoIds } from '../lib/task-repos';
 import { bounceDock } from '../lib/dock';
 import { synergyOutgoing, type SynergyContext } from '../lib/synergy-outgoing';
 import type { Task } from '@kermanych/cloud';
@@ -299,7 +300,7 @@ export const useOrchestrator = defineStore('orchestrator', () => {
           });
           n.onclick = () => {
             window.kermanych?.focus();
-            selectProject(e.session.projectId);
+            scopeTo(e.session);
             selectSession(e.session.id);
           };
         }
@@ -515,16 +516,27 @@ export const useOrchestrator = defineStore('orchestrator', () => {
     selectedSessionId.value = id;
   }
 
-  // Show a session where it lives. The pages list the scope picked at the top, and with none
-  // picked «Агенти» shows no agents at all: a session outside that scope moves the scope to its
-  // project first; a workspace that already holds the project stays. A «Синергія» session is
+  // The scope that lists a session: its project — or, for a multi-repo session and whatever hangs
+  // off it, its workspace, the only scope that lists it (docs/specs/2026-12-05-multi-repo-tasks.md,
+  // decision 4 as amended on 2026-12-07). A scope that already lists it stays: a workspace that
+  // holds the project keeps showing it. With none picked «Агенти» shows no agents at all.
+  function scopeTo(s: Session): void {
+    const workspaceId = projectWorkspace.value[s.projectId];
+    if (workspaceId && sessionRepoIds(sessionOwner(s, (id) => sessions.value.find((x) => x.id === id))).length > 1) {
+      if (selectedProjectId.value || selectedWorkspaceId.value !== workspaceId) selectWorkspace(workspaceId);
+      return;
+    }
+    const inScope =
+      selectedProjectId.value === s.projectId ||
+      (!selectedProjectId.value && !!selectedWorkspaceId.value && workspaceId === selectedWorkspaceId.value);
+    if (!inScope) selectProject(s.projectId);
+  }
+
+  // Show a session where it lives: the scope that lists it (scopeTo). A «Синергія» session is
   // only scoped — its page opens it from the route — any other one gets its «Агенти» tab and is
   // selected. The caller routes.
   function revealSession(s: Session): void {
-    const inScope =
-      selectedProjectId.value === s.projectId ||
-      (!selectedProjectId.value && !!selectedWorkspaceId.value && projectWorkspace.value[s.projectId] === selectedWorkspaceId.value);
-    if (!inScope) selectProject(s.projectId);
+    scopeTo(s);
     if (s.synergy) return;
     setBucket(bucketOf(s, (pid) => sessions.value.find((x) => x.id === pid)));
     selectSession(s.id);

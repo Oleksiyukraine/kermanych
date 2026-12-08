@@ -197,7 +197,8 @@ export function myBacklogTasks(tasks: Task[], userId: string, scopedProjectIds: 
   const inScope = new Set(scopedProjectIds);
   // `!t.jiraKey` / `!t.linearKey` / `!t.planeKey`: a shadow task minted by a Jira-, Linear-
   // or Plane-ticket launch lives on that provider's view; surfacing it here would offer the
-  // same work twice. A multi-repo card is in scope under any of its repositories.
+  // same work twice. A multi-repo card matches any of its repositories: under a project's scope
+  // «Агенти» sets it aside and points to the workspace that lists it.
   return tasks.filter(
     (t) =>
       t.status === 'backlog' &&

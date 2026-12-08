@@ -3,6 +3,9 @@
 // first one (`projectId`, which RLS and every per-project query key on) and names the others in
 // `linkedProjectIds`; a session keeps its own project and `extraRepos`. Nothing the operator sees
 // calls one of them the main one — these helpers are where the two shapes become one list.
+// A card or a session of several repositories is listed under its WORKSPACE only, never under
+// one of its projects (decision 4 as amended on 2026-12-07): listed under each, one task read as
+// one per repository plus the workspace's.
 import { previewProjectId, type Project, type Session } from '@kermanych/core';
 
 type Translate = (key: string, params?: Record<string, unknown>) => string;
@@ -19,6 +22,27 @@ export function sessionRepoIds(s: { projectId: string; extraRepos?: readonly { p
   return [s.projectId, ...(s.extraRepos ?? []).map((r) => r.projectId).filter((id) => id !== s.projectId)];
 }
 
+/** The agent a session hangs off: a discussion, review or tester of a multi-repo session carries
+ *  no `extraRepos` of its own, so its repositories are its parent's. */
+export function sessionOwner<S extends { parentSessionId?: string | undefined; extraRepos?: unknown }>(
+  s: S,
+  parent: (id: string) => S | undefined,
+): S {
+  return s.extraRepos || !s.parentSessionId ? s : (parent(s.parentSessionId) ?? s);
+}
+
+/** Is a card or a session of these repositories listed under this project: only when it is
+ *  its one repository — a multi-repo one is the workspace's. */
+export function listedUnder(ids: readonly string[], projectId: string): boolean {
+  return ids.length === 1 && ids[0] === projectId;
+}
+
+/** A card or a session of several repositories, one of them this project: what a project's
+ *  scope leaves out and points to its workspace for. */
+export function sharedWith(ids: readonly string[], projectId: string): boolean {
+  return ids.length > 1 && ids.includes(projectId);
+}
+
 /** «FE · BE»: the names of a card's or a session's repositories, as its label. */
 export function repoNames(ids: readonly string[], nameOf: (id: string) => string): string {
   return ids.map(nameOf).filter(Boolean).join(' · ');
@@ -30,7 +54,7 @@ export function repoNames(ids: readonly string[], nameOf: (id: string) => string
  * of one — the repository its preview runs from (decision 7).
  */
 export function previewProjectOf(s: Session, sessions: readonly Session[], projects: readonly Project[]): Project | undefined {
-  const owner = s.extraRepos || !s.parentSessionId ? s : (sessions.find((x) => x.id === s.parentSessionId) ?? s);
+  const owner = sessionOwner(s, (id) => sessions.find((x) => x.id === id));
   const id = previewProjectId(owner, (projectId) => projects.find((p) => p.id === projectId)?.platform);
   return projects.find((p) => p.id === id);
 }

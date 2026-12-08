@@ -223,13 +223,13 @@ describe('filterTasks', () => {
     expect(out.map((t) => t.id)).toEqual(['t3']);
   });
 
-  // docs/specs/2026-12-05-multi-repo-tasks.md, decision 4: a card of several repositories is
-  // listed under each of them, and filed in the scope of the one its row belongs to.
-  it('matches the project filter on any repository of a multi-repo card', () => {
+  // docs/specs/2026-12-05-multi-repo-tasks.md, decision 4 as amended on 2026-12-07: a card of
+  // several repositories is listed under its workspace only, so the project filter leaves it out.
+  it('lists a multi-repo card in the workspace, never under one of its projects', () => {
     const both = [...tasks, task('t5', 'p1', { linkedProjectIds: ['p2'] })];
-    expect(filterTasks(both, { scopedProjectIds: ['p1', 'p2'], projectFilter: 'p2' }).map((t) => t.id)).toEqual(['t3', 't5']);
-    expect(filterTasks(both, { scopedProjectIds: ['p1', 'p2'], projectFilter: 'p1' }).map((t) => t.id)).toEqual(['t1', 't2', 't5']);
-    expect(filterTasks(both, { scopedProjectIds: ['p2'], projectFilter: 'p2' }).map((t) => t.id)).toEqual(['t3']);
+    expect(filterTasks(both, { scopedProjectIds: ['p1', 'p2'] }).map((t) => t.id)).toEqual(['t1', 't2', 't3', 't5']);
+    expect(filterTasks(both, { scopedProjectIds: ['p1', 'p2'], projectFilter: 'p2' }).map((t) => t.id)).toEqual(['t3']);
+    expect(filterTasks(both, { scopedProjectIds: ['p1', 'p2'], projectFilter: 'p1' }).map((t) => t.id)).toEqual(['t1', 't2']);
   });
 
   it('filters by assignee', () => {
