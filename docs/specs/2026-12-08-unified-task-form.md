@@ -167,9 +167,11 @@ interview delegated to the implementation; they are written here so the review c
     seen without asking stays a visible line: an invalid estimate, the branch a typed name turns
     into, «Джерело», the images note.
 
-16. **The right column is shorter** (the operator, same review). «Репозиторії» and «Виконавець» share
-    one row; «Ізолювати у worktree» and its «від» sit under «Гілка» as one section, so the worktree
-    row's ⓘ says where the branch is checked out and «Гілка»'s says only who names it.
+16. **The right column is shorter** (the operator, same review). «Репозиторії» and «Виконавець» are
+    one section, «Репозиторії й виконавець», its two lists one under the other and its ⓘ saying the
+    second is the assignee; «Ізолювати у worktree» and its «від» sit under «Гілка» as one section,
+    so the worktree row's ⓘ says where the branch is checked out and «Гілка»'s says only who names
+    it.
 
 17. **No «Маркетолог» checkbox in the form** (the operator: the marketer is to be reworked in its own
     task). A card becomes one only from the «Нова задача» ▾ menu; a marketer card keeps the mode

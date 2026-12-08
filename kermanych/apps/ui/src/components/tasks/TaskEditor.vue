@@ -242,39 +242,33 @@
 
         <template v-else>
           <!-- «Репозиторії» (docs/specs/2026-12-05-multi-repo-tasks.md, decision 3) and «Виконавець»
-               (decision 5), one row: where the card lands and who holds it. -->
+               (decision 5), one section under one name: where the card lands and who holds it. The
+               two lists carry no names of their own; the section's ⓘ says which is which. -->
           <div>
-            <div class="task-editor__pair">
-              <div>
-                <div class="task-editor__label-group">
-                  <span class="task-editor__label">{{ t('repos.label') }}</span>
-                  <KInfoTip :text="reposLocked ?? (linked.length ? t('repos.hintMulti') : t('repos.hint'))" />
-                </div>
-                <KSelect
-                  multiple
-                  :values="repos"
-                  :options="repoPickOptions"
-                  :summary="reposSummary"
-                  :disabled="!!reposLocked"
-                  :loading="cloudReading"
-                  @update:values="onRepos"
-                />
-              </div>
+            <div class="task-editor__label-group">
+              <span class="task-editor__label">{{ t('taskEditor.reposAndAssignee') }}</span>
+              <KInfoTip :text="placeInfo" />
+            </div>
+            <div class="task-editor__stack">
+              <KSelect
+                multiple
+                :values="repos"
+                :options="repoPickOptions"
+                :summary="reposSummary"
+                :disabled="!!reposLocked"
+                :loading="cloudReading"
+                @update:values="onRepos"
+              />
               <!-- Editing writes the assignee at once, as the board always did: an active card
                    cannot be reassigned, and tasks_guard says who may. -->
-              <div>
-                <div class="task-editor__label-group">
-                  <span class="task-editor__label">{{ t('taskEditor.assignee') }}</span>
-                </div>
-                <KSelect
-                  :model-value="assigneeId"
-                  :options="assigneeOptions"
-                  :placeholder="t('taskEditor.unassigned')"
-                  :loading="membersLoading || cloudReading"
-                  :disabled="!!card && (isActive(card) || !canAssign(card))"
-                  @update:model-value="onAssignee"
-                />
-              </div>
+              <KSelect
+                :model-value="assigneeId"
+                :options="assigneeOptions"
+                :placeholder="t('taskEditor.unassigned')"
+                :loading="membersLoading || cloudReading"
+                :disabled="!!card && (isActive(card) || !canAssign(card))"
+                @update:model-value="onAssignee"
+              />
             </div>
             <!-- «Джерело»: the document the card was filed from (multi-repo spec, decision 14). -->
             <div v-if="card?.source" class="task-editor__hint mono">{{ t('taskEditor.source', { source: taskSourceLabel(card.source, projectName) }) }}</div>
@@ -740,6 +734,10 @@ const baseShown = computed(() => baseBranch.value || localProject.value?.default
 // «Гілка»'s ⓘ: who names the branch; where it is checked out is the worktree row's ⓘ below it.
 const branchInfo = computed(() =>
   [branchSlug.value.trim() ? t('taskEditor.branchNameOwn') : t('taskEditor.branchNameGenerated'), ...(linked.value.length ? [t('repos.branchHint')] : [])].join('\n'),
+);
+// «Репозиторії й виконавець»'s ⓘ: what the repositories mean, then which list is the assignee.
+const placeInfo = computed(() =>
+  [reposLocked.value ?? (linked.value.length ? t('repos.hintMulti') : t('repos.hint')), t('taskEditor.assigneeHint')].join('\n'),
 );
 // «Куди»'s ⓘ: why Jira or Plane is off, when one is.
 const trackerInfo = computed(() => [targets.jiraHint.value, targets.planeHint.value].filter(Boolean).join('\n'));
@@ -1370,8 +1368,8 @@ function close(open: boolean): void {
 .task-editor__label-row .task-editor__label {
   margin-bottom: 0;
 }
-// A section's name and the ⓘ that explains it. Every name in the right column is one, so a row
-// of two (the pair) lines its fields up whether or not a name has an ⓘ.
+// A section's name and the ⓘ that explains it: every name in the right column is one, so names
+// with and without an ⓘ sit at the same height.
 .task-editor__label-group {
   display: flex;
   align-items: center;
@@ -1383,16 +1381,11 @@ function close(open: boolean): void {
 .task-editor__label-row .task-editor__label-group {
   margin-bottom: 0;
 }
-// «Репозиторії» and «Виконавець» side by side.
-.task-editor__pair {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 12px;
-}
-.task-editor__pair .task-editor__label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+// «Репозиторії й виконавець»: the two lists of one section, one under the other.
+.task-editor__stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 // «Гілка» and the worktree it is checked out in, as one section.
 .task-editor__branch {

@@ -545,16 +545,17 @@ finding or on a test run's problems, and a ЦТ slip's «Створити зад
 - **Left, what to do:** the task text (Хелпери, @Файл, images, dictation), the name (taken from
   the text's first line until you edit it), model and effort, «Глибокий аналіз» and «Дозволити
   автовиконання», and — on a card that has one — its QA checklist, whose ticks are saved at once.
-- **Right, where it lands:** «Репозиторії» and «Виконавець» in one row, «Гілка» with its worktree
-  and base, «Оцінка, год», «Режим», «Приховати з дошки». Opened from a selection, a document, a
+- **Right, where it lands:** «Репозиторії й виконавець» (the repositories, and under them the
+  assignee), «Гілка» with its worktree and base, «Оцінка, год», «Режим», «Приховати з дошки».
+  Opened from a selection, a document, a
   prototype, a finding, a test run or a slip, everything from the model to «Приховати» folds into one line,
   «Параметри запуску ▸ fix/… · worktree від main · Керманич», which opens on a click.
 - **Explanations sit behind ⓘ.** What a section, a checkbox or «Режим» means is in the ⓘ right of
   its name — hover, focus or click it — not in a caption under it. Only what has to be seen without
   asking stays visible: an invalid estimate, the branch a typed name turns into, «Джерело».
 - **Who holds a new card:** you, when the form opened from «Агенти», a selection or a slip; nobody,
-  when it opened from «Дошка», a document, a prototype, a finding or a test run. Pick anyone in
-  «Виконавець» either way; on an existing card the pick is saved at once.
+  when it opened from «Дошка», a document, a prototype, a finding or a test run. Pick anyone in the
+  assignee list either way; on an existing card the pick is saved at once.
 - **Buttons:** «Створити» (on a card, «Зберегти») and «Запустити ⌘⏎», which files or saves the card
   and starts its agent here. «Запустити» needs every repository bound on this machine — a single
   unbound one offers «Підключити теку…», the project wizard, with the form waiting under it — and a
