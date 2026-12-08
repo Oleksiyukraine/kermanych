@@ -580,7 +580,10 @@ agent's recommendation («рек.») until you change it — and one open questi
 like the agent's messages), the options with «рекомендовано» on the agent's pick, «Свій варіант»
 and «+ коментар». The question stands beside the list when the form is at least 840 px wide and
 under it otherwise; a form of one question has no list. The question's space is as tall as the
-form's longest question, so opening another one does not move the list, the buttons or «Лог».
+form's longest question, so opening another one does not move the list, the buttons or «Лог»;
+the question's pane scrolls instead — the next question comes in from below, an earlier one from
+above (a cross-fade with reduced motion). The options are a plain list like the decisions: the
+chosen one sits on the same tint as the open row, its number the only accent mark.
 «Надіслати» sends the form as it stands, so on an untouched form it accepts every recommendation,
 and «Далі» opens the next question; both stay at the bottom of «Лог» while the form is in view.
 Once the focus is in the form (click an option, or «Відповісти» in the status line)
