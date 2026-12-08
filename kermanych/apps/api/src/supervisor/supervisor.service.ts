@@ -5668,7 +5668,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       projectId,
       title: "Налаштувати підготовку worktree",
       description:
-        "Записати `.kermanych/worktree.json`: команду, яка готує кожен новий worktree проєкту (залежності, генерація) до першого промпту агента. PR — лише з цим файлом. Запущено з Налаштування → Проєкт → «Файли сесії».",
+        "Записати `.kermanych/worktree.json`: команду, яка готує кожен новий worktree проєкту (залежності, генерація) до першого промпту агента. PR — лише з цим файлом і документацією, якої вимагає політика документації проєкту. Запущено з Налаштування → Проєкт → «Файли сесії».",
       kind: WORKTREE_SETUP_CARD_KIND,
       prefix: "chore",
       branchSlug: WORKTREE_SETUP_BRANCH_SLUG,
