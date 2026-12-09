@@ -2642,11 +2642,14 @@ even when the two live in separate repositories (separate projects of one worksp
   A session of one repository becomes a multi-repo one: its worktree is moved into a session
   folder with everything in it (`git worktree move`), its preview stops, and its agent starts
   again there with the same conversation. The card takes the new set, so a relaunch uses the
-  same repositories. It works between the agent's turns and is refused, with the reason, for a
+  same repositories. It works between the agent's turns: while a turn runs or waits on the
+  operator, a worktree setup runs or a tester is at work, «Додати репозиторій…» is disabled and
+  its tooltip says why. The api refuses the same, with the reason, and also refuses a
   native session, a session without a worktree of its own, a repository that already has the
-  branch, and a project of another workspace or not bound here. If anything fails on the way,
-  the session is left as it was. There is no «remove»: a repository the task did not change
-  gets no PR, and its worktree goes with «Завершити».
+  branch, and a project of another workspace or not bound here. Once the repository is added,
+  the session switches to «Лог», where the agent's notice about it lands. If anything fails on
+  the way, the session is left as it was. There is no «remove»: a repository the task did not
+  change gets no PR, and its worktree goes with «Завершити».
 - **«Файли».** A multi-repo session's file tree is its session folder: one folder per
   repository.
 - **Skills.** The session's skill library is the libraries of its projects merged (the first
