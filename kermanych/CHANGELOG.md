@@ -4,6 +4,77 @@ What changed in each release of the Kermanych desktop app. The newest version is
 The release workflow publishes a version's section as its GitHub Release notes, and the app
 shows it as «What's new». Write each section for the people who use the app, in English.
 
+## 1.6.0 — 2026-12-09
+
+### New
+
+- «Тестування»: a new tab where you keep your app's key user flows as saved test scenarios. An
+  agent walks a scenario in the live app, gives each step a verdict and lists the problems it
+  saw, and you can file a task from the result. «Розбити на кроки» drafts the steps from the
+  app and your test accounts. «Дослідити застосунок» lets the agent explore the app as a new
+  user and write the scenario itself. Test accounts and other testing settings live on this tab.
+- A task can span several repositories of one workspace. The agent works on all of them in one
+  session, gets read-only copies of the workspace's other repositories, and you can add a
+  repository to a running session. Such a task is listed once, under its workspace.
+- GitLab and Bitbucket Cloud work beside GitHub. Agents open PRs there, and «Петля після ПР» and
+  «Виправити» work with them. You can also sign in with GitLab or Bitbucket when your sign-in
+  service allows it.
+- «Анкета рішень»: an agent can ask several independent questions in one form, with its
+  recommendation preselected. The form shows a list of the decisions with one question open.
+  Turn it off in Settings → «ШІ-провайдер».
+- «Крок для людини»: when an agent needs you to run a command (for example `terraform apply`), it
+  hands it to you, you run it in Kermanych, and the agent gets the output.
+- «Знахідки» tab on «Дошка»: the findings of every agent in one inbox, with filters, one finding
+  per problem instead of duplicates.
+- One task form everywhere you create or edit a task: «Нова задача», «Дошка», a document, a
+  finding, «Синергія» and a test run.
+- Worktree setup: Kermanych runs your project's setup command (for example `npm ci`) in a new
+  worktree before the agent starts. Configure it in the project's settings. Progress and errors
+  show in the status line, with «Запустити ще раз».
+- When the plan's usage limit stops an agent, the session pauses and continues by itself after
+  the limit resets.
+- After you quit, update or restart Kermanych, the agents whose turn was cut continue on their
+  own. Turn it off in Settings → «ШІ-провайдер» → «Продовжити після перезапуску».
+- «Знімок у сесію»: capture an area of the screen from any app straight into the agent's message
+  with ⇧⌘2 (Ctrl+Shift+2 on Linux) or a quick ⌥ mouse flick.
+- «Маркетолог»: a new task mode that analyses how people use your product, reading the project's
+  own PostHog or Google Analytics.
+- «Виправити» in the status line when a PR conflicts with its base branch. Kermanych merges the
+  base itself, or hands the conflicts to the conflict-resolving agent.
+- Agents can sign in to the preview with the project's test accounts, without asking you.
+- The sidebar shows which MCP servers each project's sessions get. Hover the plug icon beside the
+  «Посіпака» icon.
+- A scheduled run's notification lists the run's findings, with «Створити задачу» and
+  «Відхилити».
+
+### Improvements
+
+- Stop an agent with the button in the chat composer instead of the ⋯ menu.
+- Your messages get an agent slot before «Розклад» runs, and scheduled runs never take every
+  slot.
+- «Центр сповіщень» shows the selected project by default. «Усі» shows every project.
+- Team Capacity and the Home tiles say which tracker (Jira or Plane) and which board they read.
+- The MCP server list includes servers already merged into the base branch, even before you pull.
+- «Ревізор» checks for typical AI mistakes, and «Створити ПР» warns when a branch changes more
+  than 400 lines.
+- Agents follow updated built-in skills, with the lessons agents recorded over the last month.
+- Agent card marks are icons only, with their names on hover.
+- Request headers in the chat log are highlighted on hover.
+- The sign-in screen shows one quote per launch instead of a new one on every loader.
+
+### Fixes
+
+- «Дошка» shows new cards again. Before, a large workspace missed its newest cards.
+- A model picked for a sleeping session is used when the session wakes.
+- «Завершити сесію» works when the session's worktree is already gone.
+- The status line keeps a finished turn on «Агент» until a PR is opened.
+- CI shows in «Петля після ПР» for a git token that cannot read checks or commit statuses.
+- The agent's terminal takes typing again after the computer sleeps.
+- «Пульт» notifies you when an agent asks its question in text and ends its turn.
+- «Аналітика» counts the time an agent waits for your answer after its turn.
+- Services an agent started stop when you finish or delete its session.
+- The sidebar no longer shows a red error dot for a «Синергія» prototype.
+
 ## 1.5.0 — 2026-11-25
 
 ### New
