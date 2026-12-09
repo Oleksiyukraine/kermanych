@@ -1,7 +1,7 @@
 <template>
   <div v-if="images.length" class="k-attach">
     <div v-for="(img, i) in images" :key="i" class="k-attach__item">
-      <img :src="img.url" :alt="img.name" class="k-attach__thumb" />
+      <KImageThumb :src="img.url" :alt="img.name" :group="urls" :index="i" cover class="k-attach__thumb" />
       <button
         type="button"
         class="k-attach__remove"
@@ -14,13 +14,18 @@
 </template>
 
 <script setup lang="ts">
+import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { AttachedImage } from '../../lib/images';
+import KImageThumb from './KImageThumb.vue';
 
 // Thumbnail strip for pending image attachments (composer + launcher). Each tile
-// shows the image with a corner ✕ to drop it before sending.
-defineProps<{ images: AttachedImage[] }>();
+// shows the image with a corner ✕ to drop it before sending; a click on the tile opens it
+// full size, with ← / → through the rest of the strip.
+const props = defineProps<{ images: AttachedImage[] }>();
 const emit = defineEmits<{ remove: [index: number] }>();
+
+const urls = computed(() => props.images.map((img) => img.url));
 
 const { t } = useI18n();
 </script>
@@ -43,8 +48,6 @@ const { t } = useI18n();
 .k-attach__thumb {
   width: 100%;
   height: 100%;
-  object-fit: cover;
-  display: block;
 }
 
 .k-attach__remove {

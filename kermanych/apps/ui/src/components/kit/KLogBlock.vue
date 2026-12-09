@@ -11,10 +11,12 @@
     <template v-else-if="entry.kind === 'user_text'">
       <div v-if="entry.text" class="k-log__user">{{ entry.text }}</div>
       <div v-if="entry.images?.length" class="k-log__user-images">
-        <img
+        <KImageThumb
           v-for="(src, i) in entry.images"
           :key="i"
           :src="src"
+          :group="entry.images"
+          :index="i"
           class="k-log__user-img"
           :alt="t('kit.logBlock.attachmentAlt')"
         />
@@ -59,6 +61,7 @@ import type { ExpandAllCommand } from '../../lib/expand-all';
 import { dur, renderTime } from '../../lib/time';
 import { tokens } from '../../lib/format';
 import KToolRow from './KToolRow.vue';
+import KImageThumb from './KImageThumb.vue';
 
 // One transcript block. Tool rows delegate to KToolRow; `turn` entries are ledger
 // data for block summaries and deliberately render nothing.

@@ -24,7 +24,15 @@
          this is the only place they can render; gated on `shown` to keep the collapsed row
          one line, and outside the header because a button may not contain images. -->
     <div v-if="shown && block.request?.images?.length" class="k-rb__imgs">
-      <img v-for="(src, n) in block.request.images" :key="n" :src="src" class="k-rb__img" :alt="t('kit.requestBlock.attachmentAlt')" />
+      <KImageThumb
+        v-for="(src, n) in block.request.images"
+        :key="n"
+        :src="src"
+        :group="block.request.images"
+        :index="n"
+        class="k-rb__img"
+        :alt="t('kit.requestBlock.attachmentAlt')"
+      />
     </div>
 
     <template v-if="shown">
@@ -62,6 +70,7 @@ import KLogBlock from './KLogBlock.vue';
 import KToolRow from './KToolRow.vue';
 import KToolCommandsRow from './KToolCommandsRow.vue';
 import KIcon from './KIcon.vue';
+import KImageThumb from './KImageThumb.vue';
 import type { ExpandAllCommand } from '../../lib/expand-all';
 import { dur, renderTime } from '../../lib/time';
 import { usd } from '../../lib/format';

@@ -603,6 +603,8 @@
     <KToast :toasts="store.toasts" @dismiss="store.dismissToast" />
     <!-- Every destructive action asks here first (lib/confirm.ts). -->
     <KConfirmDialog />
+    <!-- A click on an attached image opens it full size here (lib/image-viewer.ts). -->
+    <KImageViewer />
     <!-- «Надіслати відгук»: the header icon and Налаштування → «Загальне» open it. -->
     <FeedbackDialog />
     <!-- The task form every screen opens (docs/specs/2026-12-08-unified-task-form.md, decision 9):
@@ -671,6 +673,7 @@ import KBtn from 'components/kit/KBtn.vue';
 import KToast from 'components/kit/KToast.vue';
 import AppUpdateBanner from 'components/AppUpdateBanner.vue';
 import KConfirmDialog from 'components/kit/KConfirmDialog.vue';
+import KImageViewer from 'components/kit/KImageViewer.vue';
 import KProgressBar from 'components/kit/KProgressBar.vue';
 import { useActivity } from '../stores/activity';
 import KIconButton from 'components/kit/KIconButton.vue';

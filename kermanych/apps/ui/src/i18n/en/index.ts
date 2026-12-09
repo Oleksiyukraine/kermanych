@@ -4123,6 +4123,15 @@ export const en: MessageSchema = {
     confirm: {
       cancel: 'Cancel',
     },
+    imageViewer: {
+      open: 'Open image',
+      label: 'Image view',
+      alt: 'Image {n} of {total}',
+      close: 'Close (Esc)',
+      prev: 'Previous (←)',
+      next: 'Next (→)',
+      count: '{n} / {total}',
+    },
     split: {
       resize: 'Resize panes',
       tip: 'Drag to resize · double-click for half and half',

@@ -49,7 +49,9 @@
           <KChatMessage v-if="e.kind === 'user'" role="user">
             <template v-if="e.text">{{ e.text }}</template>
             <span v-if="e.files?.length" class="cuk__files">
-              <img v-for="f in e.files" :key="f.name" :src="f.url" class="cuk__thumb" :alt="f.name" />
+              <template v-for="f in e.files" :key="f.name">
+                <KImageThumb v-if="f.url" :src="f.url" :group="imageUrls(e.files)" class="cuk__thumb" :alt="f.name" />
+              </template>
             </span>
           </KChatMessage>
           <AssistantAnswer v-else-if="e.kind === 'assistant'" :entry="e" />
@@ -108,10 +110,12 @@ import { useCukChat } from 'stores/cuk-chat';
 import { useOmpCheck } from 'stores/omp-check';
 import KChatMessage from 'components/kit/KChatMessage.vue';
 import KSpinner from 'components/kit/KSpinner.vue';
+import KImageThumb from 'components/kit/KImageThumb.vue';
 import AssistantAnswer from './AssistantAnswer.vue';
 import AssistantComposer from './AssistantComposer.vue';
 import CukActionCard from './CukActionCard.vue';
 import { confirmAction } from '../../lib/confirm';
+import { imageUrls } from '../../lib/image-viewer';
 import { useAsyncAction, useKeyedAction } from '../../composables/useAsyncAction';
 
 const { t } = useI18n();
