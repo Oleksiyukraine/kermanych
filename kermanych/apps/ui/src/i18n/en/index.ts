@@ -1020,6 +1020,10 @@ export const en: MessageSchema = {
       'The task becomes a task of several repositories: the session’s worktree moves into a session folder, a worktree of “{project}” on the branch {branch} appears beside it, the agent starts again there with the same conversation, and the preview stops.',
     addConfirm: 'Add',
     added: 'The repository “{project}” was added — the agent has been told.',
+    addBusy: 'The agent is working — a repository can be added once its turn is over.',
+    addWaiting: 'The agent is waiting for your answer — a repository can be added once its turn is over.',
+    addSetup: 'The worktree setup is running — a repository can be added once it finishes.',
+    addTester: 'Testing is in progress — a repository can be added once the tester is done.',
   },
   // «Тестувальник» (docs/specs/2026-11-04-qa-tester-agent.md): the run button, its refusals, the
   // per-item verdicts and the hand-off to the doer. Its settings are `testing.settings`.

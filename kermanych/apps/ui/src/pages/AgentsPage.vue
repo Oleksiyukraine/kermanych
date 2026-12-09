@@ -762,7 +762,10 @@
             <!-- The repositories of the task (docs/specs/2026-12-05-multi-repo-tasks.md, decisions
                  4 and 8): every one the session works in, and «Додати репозиторій» — another
                  project of the workspace bound on this machine — for an agent that can take one.
-                 The api refuses with its reason (a turn in flight, a branch already there). -->
+                 While the agent works (a turn, a worktree setup, a tester run) the control is
+                 disabled and its tooltip says why; the api still refuses what only it knows (a
+                 branch already there). `v-tip` lands on KSelect's root <div>, not the disabled
+                 <button>, so the reason still shows on hover. -->
             <div v-if="sessionRepos.length > 1 || addRepoOptions.length" class="agents__meta-row">
               <dt class="agents__meta-label">{{ t('repos.label') }}</dt>
               <dd class="agents__meta-value mono agents__pulls">
@@ -775,6 +778,8 @@
                   :placeholder="t('repos.add')"
                   :options="addRepoOptions"
                   :loading="addRepoAction.busy.value"
+                  :disabled="!!addRepoBlocked"
+                  v-tip="addRepoBlocked"
                   @update:model-value="(id: string) => addRepoAction.run(id)"
                 />
               </dd>
@@ -1724,7 +1729,9 @@ const addRepoOptions = computed(() => {
     .map((p) => ({ value: p.id, label: p.name }));
 });
 // A single-repository session becomes a multi-repo one: its worktree moves and its agent starts
-// again in the session folder, so the operator is asked first, in those words.
+// again in the session folder, so the operator is asked first, in those words. Once added, the
+// agent is told about the new repository in its conversation, so the detail shows the Лог —
+// unless the operator has meanwhile opened another session.
 const addRepoAction = useAsyncAction(async (projectId: string) => {
   const s = selectedSession.value;
   if (!s) return;
@@ -1733,6 +1740,18 @@ const addRepoAction = useAsyncAction(async (projectId: string) => {
   if (!(await confirmAction({ title: t('repos.addTitle', { project }), message, confirmLabel: t('repos.addConfirm') }))) return;
   await store.addSessionRepo(s.id, projectId);
   store.notify(t('repos.added', { project }), 'info');
+  if (store.selectedSessionId === s.id) detailTab.value = 'log';
+});
+// Why «Додати репозиторій…» is disabled now, or nothing: the agent works — a turn in flight or
+// waiting on the operator, its worktree setup, a tester run on it. The api refuses the same
+// (supervisor.service.ts addSessionRepo, `repo_add_busy`).
+const addRepoBlocked = computed(() => {
+  const s = selectedSession.value;
+  if (!s || addRepoAction.busy.value) return undefined;
+  if (s.worktreeSetup?.state === 'running') return t('repos.addSetup');
+  if (runningTesterOf(store.sessions, s.id)) return t('repos.addTester');
+  if (s.status === 'waiting_input') return t('repos.addWaiting');
+  return ACTIVE_STATUSES.includes(s.status) ? t('repos.addBusy') : undefined;
 });
 // Voice from the detail panel: local dictation into its composer, or the Live conversation
 // (docs/specs/2026-11-14-local-voice-dictation.md, decision 2; 2026-11-02-voice-conversation.md).
