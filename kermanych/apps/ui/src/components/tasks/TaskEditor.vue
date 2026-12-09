@@ -199,8 +199,9 @@
 
       <!-- RIGHT — where it lands -->
       <div class="task-editor__side">
-        <!-- «Куди» (decision 8): a finding or a test run's problems may go to Jira or Plane. -->
-        <div v-if="tracker">
+        <!-- «Куди»: every new card may go to Jira or Plane instead (docs/specs/2026-12-09-tracker-target-in-every-new-task.md);
+             an existing card stays where it is. -->
+        <div v-if="!card">
           <div class="task-editor__label-group">
             <span class="task-editor__label">{{ t('taskEditor.tracker.target') }}</span>
             <KInfoTip v-if="trackerInfo" :text="trackerInfo" />
@@ -214,7 +215,7 @@
               class="task-editor__seg-btn mono"
               :class="{ 'task-editor__seg-btn--active': targets.target.value === opt }"
               :aria-checked="targets.target.value === opt"
-              :disabled="(opt === 'jira' && !targets.jiraBoards.value.length) || (opt === 'plane' && !targets.planeProjects.value.length)"
+              :disabled="opt !== 'board' && (boardOnly || (opt === 'jira' && !targets.jiraBoards.value.length) || (opt === 'plane' && !targets.planeProjects.value.length))"
               @click="targets.target.value = opt"
             >{{ opt === 'board' ? t('taskEditor.tracker.board') : opt === 'jira' ? 'Jira' : 'Plane' }}</button>
           </div>
@@ -581,7 +582,6 @@ const draft = useDraft({ title, description: text });
 
 // ── The request and the card ────────────────────────────────────────────────
 const request = computed(() => props.request);
-const tracker = computed(() => request.value?.tracker);
 // The card being edited — the request's, or the one «Створити» wrote — resolved from the store,
 // so a realtime edit to it is not lost behind the modal.
 const cardId = ref<string | null>(null);
@@ -740,7 +740,9 @@ const placeInfo = computed(() =>
   [reposLocked.value ?? (linked.value.length ? t('repos.hintMulti') : t('repos.hint')), t('taskEditor.assigneeHint')].join('\n'),
 );
 // «Куди»'s ⓘ: why Jira or Plane is off, when one is.
-const trackerInfo = computed(() => [targets.jiraHint.value, targets.planeHint.value].filter(Boolean).join('\n'));
+const trackerInfo = computed(() =>
+  boardOnly.value ? t('taskEditor.tracker.boardOnly') : [targets.jiraHint.value, targets.planeHint.value].filter(Boolean).join('\n'),
+);
 // The folded row: the branch, where it forks, and the mode.
 const paramsSummary = computed(() =>
   [
@@ -896,7 +898,10 @@ const imagesNote = computed(() => (imagesFailed.value ? t('taskEditor.imagesFail
 const reading = ref(false);
 const readPhase = useLoadPhase(() => reading.value);
 const error = ref<string | null>(null);
-const targets = useTrackerTargets(() => tracker.value?.kind ?? 'bug');
+const targets = useTrackerTargets(() => request.value?.tracker?.kind);
+// A request whose hooks act on the written card (Синергія's pushed branch and closed session, a
+// slip's taken run and filed findings) has nothing to act on in Jira or Plane: «Дошка» only.
+const boardOnly = computed(() => !!(request.value?.before || request.value?.after || request.value?.onCreated));
 // «Дошка» is the target unless «Куди» says Jira or Plane.
 const onBoard = computed(() => targets.target.value === 'board');
 // Every open is fresh; a late reply for an earlier one is dropped.
@@ -958,8 +963,7 @@ async function onOpen(): Promise<void> {
   mode.value = defaultLaunchMode(auth.provider, { synergy: !!req.managedOnly || !!stored?.synergyBranch || f.repos.length > 1 });
   void loadBranches(f.baseBranch || undefined);
   if (req.images?.length) void addFiles(req.images);
-  if (tracker.value) targets.pending();
-  else targets.target.value = 'board';
+  targets.pending();
   void nextTick(() => (stored || f.title ? nameField.value : taskInput.value)?.focus());
 
   // The cloud list: the workspace's projects, members and trackers wait for it.
@@ -975,7 +979,7 @@ async function onOpen(): Promise<void> {
     if (gen !== generation) return;
   }
   void loadMembers(workspaceId.value);
-  if (tracker.value) targets.reset(workspaceId.value);
+  if (!stored && !boardOnly.value) targets.reset(workspaceId.value);
   if (req.loadImages) void readImages(gen, req.loadImages);
   if (req.load) await readText(gen, req);
 }
@@ -1226,9 +1230,9 @@ async function fileCard(launch: boolean): Promise<void> {
 // issue, and a retry records it again instead of filing a second one.
 async function fileIssue(): Promise<void> {
   const req = request.value;
-  if (!req?.tracker) return;
+  if (!req) return;
   error.value = null;
-  filedTarget ??= await targets.createIssue(title.value.trim(), text.value, req.tracker.labels);
+  filedTarget ??= await targets.createIssue(title.value.trim(), text.value, req.tracker?.labels ?? []);
   if (!filedTarget) return;
   await req.record?.(filedTarget);
   const dest = filedTarget;

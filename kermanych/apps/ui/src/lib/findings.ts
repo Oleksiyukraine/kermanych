@@ -15,30 +15,34 @@ import {
 
 type IssueType = { id: string; name: string; subtask: boolean };
 
+// A plain new task (no finding behind it) is a `Task`.
+const issueTypeName = (kind: FindingKind | undefined): string => (kind ? findingIssueTypeName(kind) : 'Task').toLowerCase();
+
 /**
- * The Jira issue type a finding is filed as: the one named `Bug` / `Task` for its kind
- * (case-insensitive — sites rename casing, not meaning), else the first non-subtask type the
- * site offers. A finding is never a subtask: it has no parent to hang from.
+ * The Jira issue type a finding — or, without a kind, a plain new task — is filed as: the one
+ * named `Bug` / `Task` for its kind (case-insensitive — sites rename casing, not meaning), else
+ * the first non-subtask type the site offers. A finding is never a subtask: it has no parent to
+ * hang from.
  */
-export function pickFindingIssueType(types: readonly IssueType[], kind: FindingKind): string | undefined {
+export function pickFindingIssueType(types: readonly IssueType[], kind: FindingKind | undefined): string | undefined {
   const candidates = types.filter((t) => !t.subtask);
-  const wanted = findingIssueTypeName(kind).toLowerCase();
+  const wanted = issueTypeName(kind);
   return (candidates.find((t) => t.name.toLowerCase() === wanted) ?? candidates[0])?.id;
 }
 
 /**
- * The Plane work-item type a finding is filed as. Types are a Plane Pro feature a project may
- * not use at all, so unlike Jira there is no «first type» fallback: only a type named `Bug` /
- * `Task` for its kind (case-insensitive) is preselected, otherwise none is sent and Plane
- * files the item untyped, as its own «New work item» does.
+ * The Plane work-item type a finding (without a kind, a plain new task) is filed as. Types are a
+ * Plane Pro feature a project may not use at all, so unlike Jira there is no «first type»
+ * fallback: only a type named `Bug` / `Task` for its kind (case-insensitive) is preselected,
+ * otherwise none is sent and Plane files the item untyped, as its own «New work item» does.
  */
-export function pickPlaneFindingIssueType(types: readonly { id: string; name: string }[], kind: FindingKind): string | undefined {
-  const wanted = findingIssueTypeName(kind).toLowerCase();
+export function pickPlaneFindingIssueType(types: readonly { id: string; name: string }[], kind: FindingKind | undefined): string | undefined {
+  const wanted = issueTypeName(kind);
   return types.find((t) => t.name.toLowerCase() === wanted)?.id;
 }
 
-/** A Plane work item's priority by default: a bug or a vulnerability is `high`, the rest `none`. */
-export function planeFindingPriority(kind: FindingKind): 'high' | 'none' {
+/** A Plane work item's priority by default: a bug or a vulnerability is `high`, the rest (a plain task too) `none`. */
+export function planeFindingPriority(kind: FindingKind | undefined): 'high' | 'none' {
   return kind === 'bug' || kind === 'security' ? 'high' : 'none';
 }
 

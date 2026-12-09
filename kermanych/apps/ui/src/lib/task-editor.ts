@@ -257,7 +257,7 @@ export type TaskEditorRequest = {
   loadImages?: (() => Promise<File[]>) | undefined;
   /** Images the card starts with (a test run's screenshots). */
   images?: File[] | undefined;
-  /** «Куди: Дошка / Jira / Plane» — a finding's or a test run's problems. */
+  /** A finding's or a test run's issue kind and labels for Jira / Plane; absent: a plain task (`Task`, no labels). */
   tracker?: { kind: FindingKind; labels: string[] } | undefined;
   /** Columns the opener adds to the insert. */
   insert?: TaskInsertExtra | undefined;
