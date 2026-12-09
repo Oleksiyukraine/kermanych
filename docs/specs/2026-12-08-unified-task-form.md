@@ -115,6 +115,7 @@ interview delegated to the implementation; they are written here so the review c
    «Дошка», a test run's problems. With Jira or Plane picked, the right column shows their fields
    (board or project, issue type, Plane priority) in place of the card's. Rejected: in every new
    task — a new feature, and a card cannot move to a tracker later anyway.
+   *Superseded by `2026-12-09-tracker-target-in-every-new-task.md`: «Куди» is in every new task.*
 
 9. **One component, two ways to mount it.** `components/tasks/TaskEditor.vue` takes a preset (where
    it opened: `agents`, `board`, `selection`, `doc`, `synergy`, `finding`, `testRun`, `slip`), the

@@ -1,5 +1,6 @@
 // «Куди: Дошка / Jira / Plane» in the task editor (docs/specs/2026-12-08-unified-task-form.md,
-// decision 8): a finding or a test run's problems can go to Jira or Plane instead of the board.
+// decision 8; docs/specs/2026-12-09-tracker-target-in-every-new-task.md): a new card — a plain
+// task, a finding or a test run's problems — can go to Jira or Plane instead of the board.
 // For each tracker: the workspace's connected boards / projects for which this machine holds the
 // operator's token, probed per editor open — a token added meanwhile under Менеджмент →
 // Integrations is picked up without a reload — then the chosen one's issue types, and the create.
@@ -23,7 +24,7 @@ const noTracker = (p: TrackerProbe) => p === 'noBoard' || p === 'unavailable';
 
 export type TrackerTarget = 'board' | 'jira' | 'plane';
 
-export function useTrackerTargets(kind: () => FindingKind) {
+export function useTrackerTargets(kind: () => FindingKind | undefined) {
   const { t } = useI18n();
   const auth = useAuth();
   const plane = usePlane();

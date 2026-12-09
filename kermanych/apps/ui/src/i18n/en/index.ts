@@ -995,6 +995,7 @@ export const en: MessageSchema = {
       planeNoToken: 'Add your Plane token in Management → Integrations to create Plane work items',
       planeUnavailable: 'Plane is not available here: no connection to the cloud',
       planeProbing: 'Checking Plane…',
+      boardOnly: 'Board only: after the create this form still works on the board card (the prototype’s branch, the scheduled run)',
     },
   },
   // Multi-repo tasks (docs/specs/2026-12-05-multi-repo-tasks.md): the “Repositories” field of

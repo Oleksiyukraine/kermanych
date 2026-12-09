@@ -571,8 +571,13 @@ finding or on a test run's problems, and a ЦТ slip's «Створити зад
   next press saves it and launches. Jira or Plane, and «Синергія»'s «Задача →», have «Створити» only.
 - **After «Створити»** you stay where you were: «Агенти» switches to «Задачі», «Дошка» shows the
   card, anywhere else a toast offers «Відкрити».
-- **«Куди: Дошка / Jira / Plane»** is offered for findings and test runs only; with Jira or Plane
-  the right column shows that tracker's board or project, type and priority.
+- **«Куди: Дошка / Jira / Plane»** is at the top of the right column of every new task — an
+  existing card stays where it is. With Jira or Plane the right column shows that tracker's
+  board or project, type and priority, and «Створити» files the issue there instead of a card:
+  a plain task as `Task`, a finding or a test run's problem by its kind, with its labels. Jira
+  or Plane is offered when the workspace has one connected and your token for it is on this
+  machine; the ⓘ says why one is off. Синергія's «Задача →» and a slip that takes its run are
+  board-only: what they do after the create needs the card.
 
 **«Задачі» in «Агенти» is your inbox, not a local list.** It shows the cloud cards in
 `backlog` assigned to you within the current scope — including the ones a colleague

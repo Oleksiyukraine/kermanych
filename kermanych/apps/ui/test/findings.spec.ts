@@ -27,6 +27,7 @@ describe("pickFindingIssueType", () => {
   });
   it("falls back to the first non-subtask type when the site has no such name", () =>
     expect(pickFindingIssueType([types[0]!, types[1]!], "bug")).toBe("1"));
+  it("files a plain new task (no kind) as Task", () => expect(pickFindingIssueType(types, undefined)).toBe("3"));
   it("never picks a subtask type", () => expect(pickFindingIssueType([types[0]!], "docs")).toBeUndefined());
 });
 
@@ -39,6 +40,7 @@ describe("pickPlaneFindingIssueType", () => {
   // whatever type happens to come first.
   it("picks nothing when the project has no such type", () =>
     expect(pickPlaneFindingIssueType([{ id: "1", name: "Story" }], "bug")).toBeUndefined());
+  it("picks Task for a plain new task (no kind)", () => expect(pickPlaneFindingIssueType(types, undefined)).toBe("3"));
 });
 
 // A scheduled run's «Створити задачу» (spec 2026-12-02-board-window-and-slip-task-context,
