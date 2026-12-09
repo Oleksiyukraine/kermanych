@@ -46,6 +46,7 @@ export type KIconName =
   | 'fullscreenExit'
   | 'chevronDown'
   | 'chevronUp'
+  | 'chevronLeft'
   | 'chevronRight'
   | 'copy'
   | 'coins'
@@ -203,6 +204,8 @@ const ICONS: Record<KIconName, readonly string[]> = {
   // KCodeView's fold gutter: an open block points down, a folded one points at its summary.
   chevronDown: ['m6 9 6 6 6-6'],
   chevronRight: ['m9 18 6-6-6-6'],
+  // KImageViewer's ← between a group's pictures.
+  chevronLeft: ['m15 18-6-6 6-6'],
   // KStatusLine's fold: up folds the stage pipeline to bars, down (chevronDown) unfolds it.
   chevronUp: ['m18 15-6-6-6 6'],
   // «Скопіювати шлях» beside a path in the session's «Документація» tab: Lucide's copy, two

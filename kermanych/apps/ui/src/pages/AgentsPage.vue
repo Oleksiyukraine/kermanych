@@ -719,10 +719,12 @@
               <KSkeleton v-for="i in cardImagesSigning" :key="i" variant="block" width="160px" height="120px" />
             </div>
             <div v-else-if="taskImages.length" class="agents__task-images">
-              <img
+              <KImageThumb
                 v-for="(src, i) in taskImages"
                 :key="i"
                 :src="src"
+                :group="taskImages"
+                :index="i"
                 class="agents__task-img"
                 :alt="t('agents.session.imageAlt')"
               />
@@ -1283,6 +1285,7 @@ import FinishSheet from 'components/agents/FinishSheet.vue';
 import QaRunButton from 'components/agents/QaRunButton.vue';
 import QaVerdict from 'components/agents/QaVerdict.vue';
 import KSpinner from 'components/kit/KSpinner.vue';
+import KImageThumb from 'components/kit/KImageThumb.vue';
 import { runningTesterOf, testRunRoute } from '../lib/tester';
 import KStatusLine from 'components/kit/KStatusLine.vue';
 import { conflictFix, gitHostPart, renderNote, setupRerunBlocked, setupStage, type RepoLoop, type StageState, type StatusLineLoading } from '../lib/status-line';

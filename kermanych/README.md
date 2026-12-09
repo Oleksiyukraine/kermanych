@@ -553,6 +553,9 @@ finding or on a test run's problems, and a ЦТ slip's «Створити зад
 - **Left, what to do:** the task text (Хелпери, @Файл, images, dictation), the name (taken from
   the text's first line until you edit it), model and effort, «Глибокий аналіз» and «Дозволити
   автовиконання», and — on a card that has one — its QA checklist, whose ticks are saved at once.
+  A click on an attached image opens it full size: ← / → step through the others, pinch or
+  ⌘-scroll zooms, Esc or a click beside it closes. The same view opens from a chat composer's
+  pending images, the images of a sent message, and the session's task brief on «Агенти».
 - **Right, where it lands:** «Репозиторії й виконавець» (the repositories, and under them the
   assignee), «Гілка» with its worktree and base, «Оцінка, год», «Режим», «Приховати з дошки».
   Opened from a selection, a document, a

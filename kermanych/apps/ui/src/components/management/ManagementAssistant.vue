@@ -55,7 +55,7 @@
                  a turn later. -->
             <span v-if="e.files?.length" class="asst__msg-files">
               <template v-for="f in e.files" :key="f.name">
-                <img v-if="f.url" :src="f.url" class="asst__msg-thumb" :alt="f.name" />
+                <KImageThumb v-if="f.url" :src="f.url" :group="imageUrls(e.files)" class="asst__msg-thumb" :alt="f.name" />
                 <span v-else class="asst__msg-doc mono">{{ f.name }}</span>
               </template>
             </span>
@@ -105,12 +105,14 @@ import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import { confirmAction } from '../../lib/confirm';
+import { imageUrls } from '../../lib/image-viewer';
 import { useManagementChat } from 'stores/management-chat';
 import { useOrchestrator } from 'stores/orchestrator';
 import { useProjectDocs } from 'stores/project-docs';
 import { useAssistantOverlay } from 'stores/assistant-overlay';
 import KChatMessage from 'components/kit/KChatMessage.vue';
 import KSpinner from 'components/kit/KSpinner.vue';
+import KImageThumb from 'components/kit/KImageThumb.vue';
 import AssistantAnswer from 'components/assistant/AssistantAnswer.vue';
 import AssistantComposer from 'components/assistant/AssistantComposer.vue';
 import { useAsyncAction } from '../../composables/useAsyncAction';

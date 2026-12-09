@@ -21,7 +21,7 @@
       <p v-if="attachError" class="acomp__attach-error mono">{{ attachError }}</p>
       <div v-if="attachFiles.length" class="acomp__attach-row">
         <span v-for="(f, i) in attachFiles" :key="`${f.name}-${i}`" class="acomp__attach-item">
-          <img v-if="f.url" :src="f.url" class="acomp__attach-thumb" :alt="f.name" />
+          <KImageThumb v-if="f.url" :src="f.url" :group="imageUrls(attachFiles)" cover class="acomp__attach-thumb" :alt="f.name" />
           <span class="acomp__attach-name">{{ f.name }}</span>
           <button
             type="button"
@@ -162,6 +162,8 @@ import { useI18n } from 'vue-i18n';
 import { prependHelper } from '@kermanych/core';
 import KHelperPicker from 'components/kit/KHelperPicker.vue';
 import KIcon from 'components/kit/KIcon.vue';
+import KImageThumb from 'components/kit/KImageThumb.vue';
+import { imageUrls } from '../../lib/image-viewer';
 import KSpinner from 'components/kit/KSpinner.vue';
 import { percent, planWindow, renderWindow } from '../../lib/format';
 import { until, renderTime } from '../../lib/time';
@@ -473,7 +475,6 @@ const planChip = computed(() => {
   flex: none;
   width: 24px;
   height: 24px;
-  object-fit: cover;
   border-radius: 4px;
 }
 
