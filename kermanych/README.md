@@ -3635,7 +3635,11 @@ the answer. The circle can be switched off in Settings → «Загальне» 
 does not work over a session's browser page, which the app cannot see the mouse over. The
 character is yours to pick in the same pane, under «Персонаж ЦУК»: ten drawings, from the
 terminal bot (the default) to the original glossy drop, a cowboy, a Cossack and Darth Vader; the
-choice is kept on this computer. (docs/specs/2026-11-03-assistant-mascot-choice.md)
+choice is kept on this computer. (docs/specs/2026-11-03-assistant-mascot-choice.md) The character
+can also be dragged anywhere in the window: it stands there whole, keeps its place across restarts
+and window resizes (on this computer), and a drop near the left edge docks it back, peeking out at
+that height. A short press still opens the window.
+(docs/specs/2026-12-11-draggable-assistant-mascot.md)
 
 ### «Розклад» — reminders and agent runs on a schedule
 

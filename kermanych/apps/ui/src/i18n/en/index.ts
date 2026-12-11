@@ -1875,7 +1875,7 @@ export const en: MessageSchema = {
       assistantGesture: 'Gesture to call ЦУК',
       assistantGestureNote: 'A counter-clockwise mouse circle opens ЦУК from any tab — just like Ctrl/⌘ K or the character at the left edge. Turn it off if it fires by accident.',
       assistantMascot: 'ЦУК character',
-      assistantMascotNote: 'The one peeking out of the window’s left edge. Changes at once, on this computer only.',
+      assistantMascotNote: 'The one peeking out of the window’s left edge — drag it anywhere, or back to the edge. Changes at once, on this computer only.',
       assistantMascots: {
         'bot-eyes': 'Chevron bot',
         bot: 'Terminal bot',
@@ -5228,7 +5228,7 @@ export const en: MessageSchema = {
     attach: 'Attach an image — ЦУК sees images, not documents',
     openSession: 'Open the session',
     me: 'me',
-    launcherTip: 'ЦТ · Central terminal — Ctrl/⌘ K or a counter-clockwise mouse circle',
+    launcherTip: 'ЦТ · Central terminal — Ctrl/⌘ K or a counter-clockwise mouse circle. Drag to move',
     launcherBusy: 'ЦТ: the assistant is thinking…',
     launcherUnread: 'ЦТ: the assistant has answered',
     launcherNotifications: 'ЦТ: new notifications — {n}',
