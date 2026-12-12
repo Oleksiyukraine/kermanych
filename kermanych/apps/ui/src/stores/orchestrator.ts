@@ -808,6 +808,10 @@ export const useOrchestrator = defineStore('orchestrator', () => {
     return api.pullProject(id);
   }
 
+  function openProjectFolder(id: string, target: 'editor' | 'reveal') {
+    return api.openProjectFolder(id, target);
+  }
+
   function getEnv(id: string, file?: string) {
     return api.getEnv(id, file);
   }
@@ -1013,6 +1017,7 @@ export const useOrchestrator = defineStore('orchestrator', () => {
     syncProjects,
     listBranches,
     pullProject,
+    openProjectFolder,
     getEnv,
     saveEnv,
     getSessionEnv,

@@ -15,11 +15,12 @@ export type RailProject = {
 </script>
 
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { McpRailEntry } from '@kermanych/core';
 import { initialsOf } from '../../lib/initials';
 import { describeAttention, type Attention } from '../../lib/attention';
+import { buttonMenuRequest, pointMenuRequest, type RowMenuRequest } from '../../lib/row-menu';
 import KAttentionBadge from './KAttentionBadge.vue';
 import KIcon from './KIcon.vue';
 
@@ -33,6 +34,16 @@ import KIcon from './KIcon.vue';
 // name: it says the backlog may move without the operator, not that anything waits. Right of it,
 // the project's MCP mark (docs/specs/2026-12-02-sidebar-mcp-mark.md): a plug whose tooltip lists
 // the servers its sessions get, grey with advice on adding one when there are none.
+//
+// With `menu` on (the sidebar, not the header switcher) the row carries the «⋮» of its menu
+// (docs/specs/2026-12-12-sidebar-item-menu.md): on hover or focus it takes the attention mark's
+// place, as the workspace row's does, and a right click opens the same menu at the pointer. The
+// root is therefore a wrapper around two sibling buttons — a button inside the row's button
+// would be invalid HTML. Fallthrough attributes (`@click`, `class`, the switcher's
+// `role="menuitem"` and `data-switcher-item`) still land on the row's button, as they did when
+// it was the root: everything outside reads that button as the row.
+defineOptions({ inheritAttrs: false });
+
 const props = withDefaults(
   defineProps<{
     project: RailProject;
@@ -48,11 +59,15 @@ const props = withDefaults(
     // The project's MCP servers (stores/mcp-summary.ts); absent while unknown or unbound, and
     // then there is no mark at all.
     mcp?: McpRailEntry | undefined;
+    // The row offers its menu («⋮» + right click). Off in the header switcher.
+    menu?: boolean;
+    // Its menu is open: the «⋮» stays on screen while the pointer is away.
+    menuOpen?: boolean;
   }>(),
-  { indent: false, draggable: false, minion: false, mcp: undefined },
+  { indent: false, draggable: false, minion: false, mcp: undefined, menu: false, menuOpen: false },
 );
 
-const emit = defineEmits<{ dragstart: [id: string]; dragend: [] }>();
+const emit = defineEmits<{ dragstart: [id: string]; dragend: []; menu: [request: RowMenuRequest] }>();
 
 const { t } = useI18n();
 
@@ -111,6 +126,15 @@ const label = computed(() => {
   );
 });
 const initials = computed(() => initialsOf(props.project.name, '#'));
+const menuLabel = computed(() => t('kit.railItem.menu', { name: props.project.name }));
+
+const rowEl = ref<HTMLButtonElement | null>(null);
+
+function onContextMenu(e: MouseEvent): void {
+  if (!props.menu || !rowEl.value) return;
+  e.preventDefault();
+  emit('menu', pointMenuRequest(e, rowEl.value));
+}
 
 // `setData` is what makes this a standards-conformant drag, but the DROP cannot read it
 // back: under the protected-mode rules `getData()` returns '' during `dragover`, which
@@ -125,33 +149,56 @@ function onDragStart(e: DragEvent): void {
 </script>
 
 <template>
-  <button
-    class="k-rail"
-    :class="{ 'k-rail--active': active, 'k-rail--indent': indent }"
-    type="button"
-    v-tip="title"
-    :aria-label="label"
-    :aria-pressed="active"
-    :draggable="draggable"
-    @dragstart="onDragStart"
-    @dragend="emit('dragend')"
-  >
-    <span class="k-rail__initials" aria-hidden="true">{{ initials }}</span>
-    <!-- Aria-hidden like the badge: the button's label says it. `k-rail__minion` names the slot
-         so the minified rail can hide it with the name. -->
-    <KIcon v-if="minion" name="minion" class="k-rail__minion" />
-    <!-- Its own bubble, over the row's: hovering the plug swaps the row's tooltip for the list. -->
-    <span v-if="mcp" class="k-rail__mcp" :class="`k-rail__mcp--${mcpTone}`" v-tip.lines="mcpTip" aria-hidden="true">
-      <KIcon name="integrations" />
-    </span>
-    <span class="k-rail__name">{{ project.name }}</span>
-    <!-- `k-rail__agents` names the slot so the minified rail (MainLayout's .shell--min)
-         can hide it; the look lives in KAttentionBadge. -->
-    <KAttentionBadge class="k-rail__agents" :attention="attention" />
-  </button>
+  <div class="k-rail-row" :class="{ 'k-rail-row--more': menu, 'k-rail-row--menu': menuOpen }" @contextmenu="onContextMenu">
+    <button
+      ref="rowEl"
+      v-bind="$attrs"
+      class="k-rail"
+      :class="{ 'k-rail--active': active, 'k-rail--indent': indent }"
+      type="button"
+      v-tip="title"
+      :aria-label="label"
+      :aria-pressed="active"
+      :draggable="draggable"
+      @dragstart="onDragStart"
+      @dragend="emit('dragend')"
+    >
+      <span class="k-rail__initials" aria-hidden="true">{{ initials }}</span>
+      <!-- Aria-hidden like the badge: the button's label says it. `k-rail__minion` names the slot
+           so the minified rail can hide it with the name. -->
+      <KIcon v-if="minion" name="minion" class="k-rail__minion" />
+      <!-- Its own bubble, over the row's: hovering the plug swaps the row's tooltip for the list. -->
+      <span v-if="mcp" class="k-rail__mcp" :class="`k-rail__mcp--${mcpTone}`" v-tip.lines="mcpTip" aria-hidden="true">
+        <KIcon name="integrations" />
+      </span>
+      <span class="k-rail__name">{{ project.name }}</span>
+      <!-- `k-rail__agents` names the slot so the minified rail (MainLayout's .shell--min)
+           can hide it; the look lives in KAttentionBadge. -->
+      <KAttentionBadge class="k-rail__agents" :attention="attention" />
+    </button>
+    <!-- Over the mark's slot, not in the row: it takes turns with the mark (hover, focus, open
+         menu) and the name never reflows when it appears. `k-rail__more` names it so the
+         minified rail hides it; the right click is the way to the menu there. -->
+    <button
+      v-if="menu"
+      class="k-rail__more"
+      :class="{ 'k-rail__more--active': active }"
+      type="button"
+      v-tip="menuLabel"
+      :aria-label="menuLabel"
+      aria-haspopup="menu"
+      :aria-expanded="menuOpen"
+      @click.stop="emit('menu', buttonMenuRequest($event.currentTarget as HTMLElement))"
+    ><KIcon name="moreVertical" /></button>
+  </div>
 </template>
 
 <style scoped lang="scss">
+// The wrapper only positions the «⋮» over the row; the row's box is still `.k-rail`.
+.k-rail-row {
+  position: relative;
+}
+
 // The 30px sidebar row (see KNavItem for the box): 4px padding + a 20px line box + the
 // 1px border on each side. The right padding is the rail's 12px indicator gutter, so this
 // row's badge lands in the same column as KNavItem's counter and KWorkspaceRow's — the
@@ -171,7 +218,10 @@ function onDragStart(e: DragEvent): void {
   text-align: left;
   transition: background 0.12s, color 0.12s;
 
-  &:hover:not(.k-rail--active) {
+  // On the wrapper's hover, not the button's: the «⋮» is a sibling laid over the row, and the
+  // tint must not drop while the pointer is on it. An open menu holds the tint too.
+  .k-rail-row:hover &:not(.k-rail--active),
+  .k-rail-row--menu &:not(.k-rail--active) {
     background: var(--k-surface);
     color: var(--k-text);
   }
@@ -185,6 +235,57 @@ function onDragStart(e: DragEvent): void {
 .k-rail--active {
   background: var(--k-surface2);
   color: var(--k-text);
+}
+
+// KWorkspaceRow's «⋮» box: 28x28 on the row's inner edge, so the two rows' buttons stand in
+// one column. Filled with the row's own tint, so it covers the end of a long name cleanly
+// instead of the name reflowing when it appears.
+.k-rail__more {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: var(--k-r);
+  background: var(--k-surface);
+  color: var(--k-muted);
+  cursor: pointer;
+  opacity: 0;
+  transition: color 0.12s, opacity 0.12s;
+  --k-icon-size: var(--k-icon-sm);
+
+  &:hover {
+    color: var(--k-text);
+  }
+
+  &:focus-visible {
+    outline: 1px solid var(--k-accent);
+    outline-offset: 1px;
+  }
+}
+
+.k-rail__more--active {
+  background: var(--k-surface2);
+}
+
+// Shown on hover, on keyboard focus (an invisible tab stop is a trap — hence opacity, not
+// `display: none`) and while its menu is open; the mark under it goes quiet meanwhile.
+// `visibility` for the mark, as in KWorkspaceRow: its pulse animates opacity.
+.k-rail-row:hover .k-rail__more,
+.k-rail-row--menu .k-rail__more,
+.k-rail__more:focus-visible {
+  opacity: 1;
+}
+
+.k-rail-row--more:hover .k-rail__agents,
+.k-rail-row--menu .k-rail__agents,
+.k-rail-row:has(.k-rail__more:focus-visible) .k-rail__agents {
+  visibility: hidden;
 }
 
 // Nested under a workspace row: the child's name starts where the PARENT's name starts, so

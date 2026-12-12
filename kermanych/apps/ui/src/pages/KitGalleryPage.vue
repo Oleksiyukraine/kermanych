@@ -273,9 +273,10 @@
             :expanded="wsExpanded.includes(w.id)"
             :attention="sumAttention(railProjects.filter((p) => p.workspaceId === w.id).map((p) => p.attention))"
             :drop-target="w.id === wsDropTarget"
+            :menu-open="galleryMenu?.rowId === w.id"
             @select="onWsSelect(w.id)"
             @toggle="onWsToggle(w.id)"
-            @add-project="lastAction = `add-project: ${w.id}`"
+            @menu="openGalleryMenu(w.id, w.name, $event, workspaceMenu(t))"
             @dragover.prevent="wsDropTarget = w.id"
             @dragleave="wsDropTarget = wsDropTarget === w.id ? '' : wsDropTarget"
             @drop.prevent="onWsDrop(w.id)"
@@ -290,11 +291,23 @@
             :mcp="r.mcp"
             indent
             draggable
+            menu
+            :menu-open="galleryMenu?.rowId === r.project.id"
+            @menu="openGalleryMenu(r.project.id, r.project.name, $event, galleryProjectMenu(r.project))"
             @dragstart="wsDragged = $event"
             @dragend="wsDragged = ''"
           />
         </template>
       </div>
+      <KRowMenu
+        :open="!!galleryMenu"
+        :entries="galleryMenu?.entries ?? []"
+        :anchor="galleryMenu?.request.anchor"
+        :opener="galleryMenu?.request.opener"
+        :label="galleryMenu?.label ?? ''"
+        @select="onGalleryMenuSelect"
+        @close="closeGalleryMenu"
+      />
       <div class="kit__caption mono">
         {{ t('kit.gallery.cap.wsTree', { action: lastAction || '—' }) }}
       </div>
@@ -756,6 +769,8 @@ import KLogBlock from 'components/kit/KLogBlock.vue';
 import KToolCommandsRow from 'components/kit/KToolCommandsRow.vue';
 import KRailItem, { type RailProject } from 'components/kit/KRailItem.vue';
 import KWorkspaceRow from 'components/kit/KWorkspaceRow.vue';
+import KRowMenu from 'components/kit/KRowMenu.vue';
+import { projectMenu, workspaceMenu, type RowMenuEntry, type RowMenuRequest } from '../lib/row-menu';
 import { sumAttention, NO_ATTENTION, type Attention } from '../lib/attention';
 import KSelect from 'components/kit/KSelect.vue';
 import KDateField from 'components/kit/KDateField.vue';
@@ -1316,6 +1331,31 @@ function onWsDrop(id: string) {
   lastAction.value = wsDragged.value ? `drop: ${wsDragged.value} -> ${id}` : `drop: ${id}`;
   wsDropTarget.value = '';
   wsDragged.value = '';
+}
+
+// The row menu as the sidebar opens it (docs/specs/2026-12-12-sidebar-item-menu.md) — the
+// workspace rows are only here in the preview build, which has no cloud workspaces. A pick only
+// names itself in the caption below.
+const galleryMenu = ref<{ rowId: string; label: string; entries: RowMenuEntry[]; request: RowMenuRequest } | undefined>();
+function galleryProjectMenu(p: RailProject): RowMenuEntry[] {
+  return projectMenu({ state: p.state, hasFolder: p.state !== 'unbound', canMove: true, mac: /Mac/.test(navigator.platform), pulling: false }, t);
+}
+function openGalleryMenu(rowId: string, label: string, request: RowMenuRequest, entries: RowMenuEntry[]) {
+  // A second press of the same «⋮» closes the menu: the press itself is not «outside» it.
+  if (galleryMenu.value?.rowId === rowId && request.opener) {
+    closeGalleryMenu(false);
+    return;
+  }
+  galleryMenu.value = { rowId, label, entries, request };
+}
+function closeGalleryMenu(refocus: boolean) {
+  const back = galleryMenu.value?.request.focusBack;
+  galleryMenu.value = undefined;
+  if (refocus) back?.focus();
+}
+function onGalleryMenuSelect(id: string) {
+  lastAction.value = `menu: ${galleryMenu.value?.rowId} -> ${id}`;
+  closeGalleryMenu(true);
 }
 
 const galleryBranches = ['main', 'develop', 'feat/schema'];

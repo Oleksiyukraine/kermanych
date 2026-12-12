@@ -107,34 +107,48 @@ the header, then the right settings section, or the right button in the footer.
 ## Changes
 
 - `apps/api`: `ProjectsController` — `POST :id/editor`, `POST :id/reveal`;
-  `SupervisorService` — `openProjectInEditor`, `revealProjectFolder` (unbound project → 400;
-  spawn `error` reported, not swallowed). Tests next to the existing controller/service tests.
-- `apps/ui/src/components/kit/KIcon.vue` — `moreVertical` icon.
-- `apps/ui/src/components/kit/KRowMenu.vue` (new) — the menu.
+  `SupervisorService.openProjectFolder(id, target)` over the new `supervisor/open-folder.ts`
+  (command per target and platform; resolves on `spawn`, rejects with a readable reason on
+  `error`, e.g. a missing editor binary). Unbound or unknown project → 400.
+  Test: `test/open-folder.spec.ts`.
+- `apps/ui/src/components/kit/KIcon.vue` — `moreVertical` and `folder` icons.
+- `apps/ui/src/lib/row-menu.ts` (new) — the item lists (`projectMenu`, `workspaceMenu`,
+  `moveMenu`) and the open request a row emits. Test: `test/row-menu.spec.ts`.
+- `apps/ui/src/components/kit/KRowMenu.vue` (new) — the menu: teleported, placed by
+  `placeMenu`, arrows / Home / End / Esc / Tab, closes on an outside press, scroll or resize.
+- `apps/ui/src/lib/menu.ts` — `placeMenu` takes an optional height cap; the row menu passes
+  `Infinity`, so its ~15 items show whole instead of scrolling at the 320px list cap.
 - `KWorkspaceRow.vue` — «+» replaced by «⋮», `menu` event, right click; `add-project` event
   removed.
-- `KRailItem.vue` — wrapper + «⋮», `menu` event, right click.
-- `layouts/MainLayout.vue` — menu state, item lists per row, actions; minified rail keeps the
-  right click.
-- `stores/orchestrator.ts` (or the projects api client) — `openProjectEditor`, `revealProject`.
-- i18n uk/en `kit.rowMenu.*` and the menu labels; the kit gallery shows both menus;
-  `kit.workspaceRow.addProject` and the gallery's «три зони кліку» text updated.
-- Copy that says «+ на рядку воркспейса»: `onboarding`/welcome strings that point to the
-  sidebar «+» are checked and corrected.
-- `kermanych/README.md` — «Workspaces, projects and tasks» and «The project wizard»: the «⋮»
-  menu, right click, «Новий проєкт…» in the workspace menu instead of «+».
+- `KRailItem.vue` — a wrapper around the row button and the «⋮» (`menu` prop, off in the
+  header switcher); `inheritAttrs: false` keeps the fallthrough attributes on the row button.
+- `layouts/MainLayout.vue` — menu state and actions. The footer Pull became a keyed action
+  (`pulling`) shared with the menu; a pull of a project other than the selected one names it in
+  the toast («Pull «Acme Web»: …»). `toggleTerminal` split off `showTerminal`.
+- `lib/api.ts`, `stores/orchestrator.ts` — `openProjectFolder`.
+- i18n uk/en `kit.rowMenu.*`, `kit.workspaceRow.menu` (replaces `addProject`),
+  `kit.railItem.menu`, the kit gallery's tree caption, and the «Задачі» empty state that pointed
+  at the sidebar «+»; the kit gallery opens both menus.
+- `kermanych/README.md` — «Workspaces, projects and tasks» (new «The sidebar row menu») and «The
+  project wizard».
 
 ## Verification
 
-- `apps/ui`: `vitest run` on the new menu's keyboard/placement logic and the item-list builder
-  (unbound / orphan / bound, owner / not owner), `vue-tsc --noEmit`.
-- `apps/api`: tests of the two new routes (unbound → 400, editor env var honoured).
-- Live preview (`KERMANYCH_PREVIEW`, no sign-in needed): hover shows «⋮» on both row types and
-  hides the mark; click and right click open the menu; settings items land on the right
-  section with the row selected; Pull / copy path / «Нова задача» leave the selection; the
-  minified rail opens the menu by right click; keyboard: Tab to «⋮», Enter, arrows, Escape.
-  The preview seed has no cloud workspaces, so the workspace menu is checked in the kit
-  gallery (`/kit`).
+- `apps/ui`: `vitest run test/row-menu.spec.ts test/menu.spec.ts test/i18n-completeness.spec.ts
+  test/i18n-compile.spec.ts test/git-pull.spec.ts` — pass; `vue-tsc --noEmit` — clean.
+- `apps/api`: `tsc --noEmit` — clean; `vitest run test/open-folder.spec.ts
+  test/docs-raw-route.spec.ts` — pass. `POST /api/projects/nope/editor` → 400 «project not found».
+- Live preview (`KERMANYCH_PREVIEW`): hover shows «⋮» in place of the mark; «⋮» and a right
+  click open the menu, a second «⋮» press closes it, Esc closes and returns focus to «⋮»;
+  End / ArrowDown wrap, Enter picks; «Git Налаштування» of a non-selected project selected it
+  and opened `/settings/project-git`; «Pull» of a non-selected project ran with the named toast
+  and kept the selection; «Нова задача» opened the task form with that repository and kept the
+  selection; «Термінал» selected the project and opened its shell; the collapsed rail opens the
+  menu by right click; the header switcher's rows are still `menuitem` buttons without «⋮».
+  The workspace menu was checked in the kit gallery (`/kit`): the preview has no cloud
+  workspaces, so neither the workspace rows nor «Перемістити у воркспейс…» show in the sidebar
+  there. «Відкрити в редакторі» / «Показати в Finder» were not clicked live (they open apps on
+  the operator's machine); the command choice and the missing-binary error are unit-tested.
 
 ## Documentation impact
 

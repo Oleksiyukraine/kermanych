@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { describeAttention, type Attention } from '../../lib/attention';
+import { buttonMenuRequest, pointMenuRequest, type RowMenuRequest } from '../../lib/row-menu';
 import KAttentionBadge from './KAttentionBadge.vue';
+import KIcon from './KIcon.vue';
 
 // A workspace row in the left sidebar: the group header that is also the scope selector
 // and the drop target for projects.
@@ -10,15 +12,15 @@ import KAttentionBadge from './KAttentionBadge.vue';
 // THREE hit areas, deliberately separate — conflating them is the bug this comment exists
 // to prevent:
 //   chevron      -> toggle expansion only, never changes scope
-//   add button   -> create a project INSIDE this workspace
+//   «⋮» button   -> the row menu (docs/specs/2026-12-12-sidebar-item-menu.md), never scopes
 //   rest of row  -> set the workspace scope, never toggles expansion
 // Both buttons therefore stop propagation. Clicking an already-active row is a no-op, not
 // a collapse: expansion and scope are independent, and a sidebar that folds the group you
 // just selected hides exactly what you asked to look at.
 //
-// The sidebar carries two «+» buttons and they create different things — the one beside
-// the «Воркспейси» heading creates a workspace, this one creates a project. Hence a label
-// that names the workspace instead of a bare «Новий проєкт».
+// The «⋮» replaced the «+» that created a project here: the workspace and project rows behave
+// the same on hover (decision 1-2), and «Новий проєкт…» is the menu's second item. A right
+// click anywhere on the row opens the same menu at the pointer.
 const props = withDefaults(
   defineProps<{
     workspace: { id: string; name: string; color?: string | undefined; icon?: string | undefined };
@@ -30,14 +32,16 @@ const props = withDefaults(
     // Draggable so the row can be lifted to reorder the sidebar. Off by default; MainLayout
     // turns it on once the cloud list is in hand, matching the project rows below it.
     draggable?: boolean;
+    // Its menu is open: the «⋮» stays on screen (and the mark hidden) while the pointer is away.
+    menuOpen?: boolean;
   }>(),
-  { active: false, expanded: true, dropTarget: false, draggable: false },
+  { active: false, expanded: true, dropTarget: false, draggable: false, menuOpen: false },
 );
 
 const emit = defineEmits<{
   select: [];
   toggle: [];
-  'add-project': [];
+  menu: [request: RowMenuRequest];
   dragstart: [id: string];
   dragend: [];
 }>();
@@ -58,7 +62,7 @@ const { t } = useI18n();
 // The mark is aria-hidden, so the breakdown reaches assistive tech through the row's label
 // instead.
 //
-// Feeds `v-tip` + `aria-label`, like the chevron and «+» beside it — this row was the odd one
+// Feeds `v-tip` + `aria-label`, like the chevron and «⋮» beside it — this row was the odd one
 // out on a native `title`, which the OS draws as an unstyled square after ~1s.
 const title = computed(() => props.workspace.name + describeAttention(props.attention, t));
 
@@ -68,22 +72,29 @@ const title = computed(() => props.workspace.name + describeAttention(props.atte
 // does not contain it cannot be reached.
 //
 // Names are quoted because they are arbitrary text spliced into a Ukrainian sentence:
-// «Новий проєкт у Особисте» is ungrammatical, «Новий проєкт у «Особисте»» is not.
+// «Дії з Особисте» is ungrammatical, «Дії з «Особисте»» is not.
 const toggleLabel = computed(() =>
   props.expanded
     ? t('kit.workspaceRow.collapse', { name: props.workspace.name })
     : t('kit.workspaceRow.expand', { name: props.workspace.name }),
 );
-const addLabel = computed(() => t('kit.workspaceRow.addProject', { name: props.workspace.name }));
+const menuLabel = computed(() => t('kit.workspaceRow.menu', { name: props.workspace.name }));
+
+const bodyEl = ref<HTMLButtonElement | null>(null);
+
+function onContextMenu(e: MouseEvent): void {
+  if (bodyEl.value) emit('menu', pointMenuRequest(e, bodyEl.value));
+}
 </script>
 
 <template>
   <div
     class="k-ws"
-    :class="{ 'k-ws--active': active, 'k-ws--drop': dropTarget }"
+    :class="{ 'k-ws--active': active, 'k-ws--drop': dropTarget, 'k-ws--menu': menuOpen }"
     :draggable="draggable"
     @dragstart="onDragStart"
     @dragend="emit('dragend')"
+    @contextmenu.prevent="onContextMenu"
   >
     <button
       class="k-ws__chevron"
@@ -94,6 +105,7 @@ const addLabel = computed(() => t('kit.workspaceRow.addProject', { name: props.w
       @click.stop="emit('toggle')"
     ><span class="k-ws__caret" :class="{ 'k-ws__caret--open': expanded }" aria-hidden="true"></span></button>
     <button
+      ref="bodyEl"
       class="k-ws__body"
       type="button"
       v-tip="title"
@@ -114,23 +126,25 @@ const addLabel = computed(() => t('kit.workspaceRow.addProject', { name: props.w
       ></span>
       <span class="k-ws__name">{{ workspace.name }}</span>
     </button>
-    <!-- The row's right end is ONE 28px slot, and the attention mark and the «+» take turns
-         in it: the mark while the row rests, the button while it is pointed at or its
-         control is focused. They cannot share it — a slot wide enough for both would push
-         this row's mark 28px out of the column KNavItem and KRailItem keep theirs in,
-         which is exactly the raggedness this replaced — and they must not reflow into each
-         other either, so the slot's width is fixed and neither move nor truncate the name
-         when the swap happens. Nothing is lost while the «+» shows: the mark is
+    <!-- The row's right end is ONE 28px slot, and the attention mark and the «⋮» take turns
+         in it: the mark while the row rests, the button while it is pointed at, its
+         control is focused or its menu is open. They cannot share it — a slot wide enough for
+         both would push this row's mark 28px out of the column KNavItem and KRailItem keep
+         theirs in, which is exactly the raggedness this replaced — and they must not reflow
+         into each other either, so the slot's width is fixed and neither move nor truncate the
+         name when the swap happens. Nothing is lost while the «⋮» shows: the mark is
          decoration here (aria-hidden), and the row's own label carries it. -->
     <span class="k-ws__end">
       <KAttentionBadge class="k-ws__count" :attention="attention" />
       <button
-        class="k-ws__add"
+        class="k-ws__more"
         type="button"
-        v-tip="addLabel"
-        :aria-label="addLabel"
-        @click.stop="emit('add-project')"
-      >+</button>
+        v-tip="menuLabel"
+        :aria-label="menuLabel"
+        aria-haspopup="menu"
+        :aria-expanded="menuOpen"
+        @click.stop="emit('menu', buttonMenuRequest($event.currentTarget as HTMLElement))"
+      ><KIcon name="moreVertical" /></button>
     </span>
   </div>
 </template>
@@ -152,8 +166,10 @@ const addLabel = computed(() => t('kit.workspaceRow.addProject', { name: props.w
 
   // The row is the tree's primary target, so it answers the pointer like KRailItem does.
   // Skipped while active: the hover tint and the active tint are neighbours on the surface
-  // ladder, and swapping one for the other reads as the selection moving.
-  &:hover:not(.k-ws--active) {
+  // ladder, and swapping one for the other reads as the selection moving. An open menu holds
+  // the tint, so the row it belongs to stays marked.
+  &:hover:not(.k-ws--active),
+  &.k-ws--menu:not(.k-ws--active) {
     background: var(--k-surface);
   }
 }
@@ -171,9 +187,9 @@ const addLabel = computed(() => t('kit.workspaceRow.addProject', { name: props.w
 // Two 28x28 glyph boxes taken from KIconButton rather than guessed with padding: 28 clears
 // the 24x24 minimum of WCAG 2.5.8 and matches every other icon control in the app.
 // Borderless, because a rule around each of these would fence the row into three visible
-// boxes. Only the «+» is type, and it sets its own size below.
+// boxes.
 .k-ws__chevron,
-.k-ws__add {
+.k-ws__more {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -223,29 +239,32 @@ const addLabel = computed(() => t('kit.workspaceRow.addProject', { name: props.w
 // Secondary action, so it stays out of the way until the row is pointed at — but keyboard
 // users never hover, and an invisible tab stop is a trap. Focus reveals it too, which is
 // why this is opacity and not `display: none`: a hidden button is not focusable at all.
+// An open menu keeps it, so the operator sees which row the menu belongs to.
 //
 // Pinned over the slot instead of sitting in it, so the 28px box it needs is not also
 // charged to the counter beside it. Offsets resolve against the slot's padding box, so
 // `right: 0` is the row's inner edge — the same edge the chevron's box starts from.
-.k-ws__add {
+.k-ws__more {
   position: absolute;
   top: 0;
   right: 0;
   opacity: 0;
-  font-size: var(--k-fs-md);
+  --k-icon-size: var(--k-icon-sm);
 }
 
-.k-ws:hover .k-ws__add,
-.k-ws__add:focus-visible {
+.k-ws:hover .k-ws__more,
+.k-ws--menu .k-ws__more,
+.k-ws__more:focus-visible {
   opacity: 1;
 }
 
 // The two occupants of the slot are stacked, so the one that is not wanted has to go
-// quiet as the other arrives — otherwise the «+» is drawn straight over the mark.
+// quiet as the other arrives — otherwise the «⋮» is drawn straight over the mark.
 // `visibility`, not `opacity`: the waiting-for-an-answer mark pulses by animating opacity,
-// and an animation outranks this rule, so an opacity hide let it blink through the «+».
+// and an animation outranks this rule, so an opacity hide let it blink through the «⋮».
 .k-ws:hover .k-ws__count,
-.k-ws:has(.k-ws__add:focus-visible) .k-ws__count {
+.k-ws--menu .k-ws__count,
+.k-ws:has(.k-ws__more:focus-visible) .k-ws__count {
   visibility: hidden;
 }
 
