@@ -1,18 +1,29 @@
 <template>
   <!-- The avatar and its window, «ЦТ — Центральний термінал» (docs/specs/2026-11-04-cuk-control-
        console.md, docs/specs/2026-11-17-central-terminal-curtain.md). The character peeks out of
-       the window's left edge on every tab; it, ⌘K and a counter-clockwise mouse circle all open
-       the window: notifications on the left, the notepad on the right, and in the middle ЦУК,
-       «Дослідження» and, for owners and managers, the Менеджмент assistant behind a curtain. -->
+       the window's left edge on every tab, or stands wherever the operator dragged it
+       (docs/specs/2026-12-11-draggable-assistant-mascot.md); it, ⌘K and a counter-clockwise mouse
+       circle all open the window: notifications on the left, the notepad on the right, and in the
+       middle ЦУК, «Дослідження» and, for owners and managers, the Менеджмент assistant behind a
+       curtain. -->
   <button
     type="button"
     class="asst-launch"
-    :class="{ 'asst-launch--out': overlay.open || overlay.unread || notifications.unread || anyBusy }"
+    :class="{
+      'asst-launch--out': overlay.open || overlay.unread || notifications.unread || anyBusy,
+      'asst-launch--free': !docked,
+      'asst-launch--held': !!dragAt,
+    }"
+    :style="spotStyle"
     v-tip="launcherTip"
     :aria-label="launcherTip"
     aria-haspopup="dialog"
     :aria-expanded="overlay.open"
-    @click="overlay.summon()"
+    @pointerdown="onGrab"
+    @pointermove="onDrag"
+    @pointerup="onDrop"
+    @pointercancel="onDrop"
+    @click="onLauncherClick"
   >
     <AssistantMascot :busy="anyBusy" :variant="assistantMascot" />
     <span v-if="overlay.unread || notifications.unread" class="asst-launch__dot" aria-hidden="true"></span>
@@ -187,7 +198,13 @@ import { useOrchestrator } from 'stores/orchestrator';
 import { useProjects } from 'stores/projects';
 import { useManagementChat } from 'stores/management-chat';
 import { useCukChat } from 'stores/cuk-chat';
-import { assistantGestureOn, assistantMascot, useAssistantOverlay, type AssistantPanel } from 'stores/assistant-overlay';
+import {
+  assistantGestureOn,
+  assistantMascot,
+  assistantMascotSpot,
+  useAssistantOverlay,
+  type AssistantPanel,
+} from 'stores/assistant-overlay';
 import { useNotificationCenter } from 'stores/notification-center';
 import { useResearch } from 'stores/research';
 import ManagementAssistant from 'components/management/ManagementAssistant.vue';
@@ -258,6 +275,70 @@ const launcherTip = computed(() =>
         ? t('cuk.launcherNotifications', { n: notifications.unread })
         : t('cuk.launcherTip'),
 );
+
+// ── Dragging the character (docs/specs/2026-12-11-draggable-assistant-mascot.md) ──
+// A press that travels less than DRAG_PX stays a click; a longer one carries the character and
+// drops it there, kept as shares of the free room (assistantMascotSpot) so a resized window
+// keeps it inside. Dropped within DOCK_PX of the left edge it docks there again, peeking out.
+const LAUNCHER_PX = 66;
+const DRAG_PX = 5;
+const DOCK_PX = 24;
+const viewport = ref({ w: window.innerWidth, h: window.innerHeight });
+const room = computed(() => ({
+  w: Math.max(0, viewport.value.w - LAUNCHER_PX),
+  h: Math.max(0, viewport.value.h - LAUNCHER_PX),
+}));
+// Where the character is while it is carried; null when it is not.
+const dragAt = ref<{ left: number; top: number } | null>(null);
+const docked = computed(() => !dragAt.value && (assistantMascotSpot.value?.x ?? 0) === 0);
+const spotStyle = computed(() => {
+  const spot = assistantMascotSpot.value;
+  const at = dragAt.value ?? (spot && { left: spot.x * room.value.w, top: spot.y * room.value.h });
+  return at ? { left: `${at.left}px`, top: `${at.top}px`, bottom: 'auto' } : undefined;
+});
+
+let grab: { id: number; x0: number; y0: number; dx: number; dy: number } | null = null;
+// The click a drop ends with is not a summons.
+let dropped = false;
+
+function onViewport(): void {
+  viewport.value = { w: window.innerWidth, h: window.innerHeight };
+}
+
+function onGrab(e: PointerEvent): void {
+  dropped = false;
+  if (e.button !== 0) return;
+  const el = e.currentTarget as HTMLElement;
+  // offsetLeft/Top ignore the peek and hover transforms: the box's own spot.
+  grab = { id: e.pointerId, x0: e.clientX, y0: e.clientY, dx: e.clientX - el.offsetLeft, dy: e.clientY - el.offsetTop };
+  el.setPointerCapture(e.pointerId);
+}
+
+function onDrag(e: PointerEvent): void {
+  if (!grab || e.pointerId !== grab.id) return;
+  if (!dragAt.value && Math.hypot(e.clientX - grab.x0, e.clientY - grab.y0) < DRAG_PX) return;
+  const { w, h } = room.value;
+  dragAt.value = {
+    left: Math.min(Math.max(e.clientX - grab.dx, 0), w),
+    top: Math.min(Math.max(e.clientY - grab.dy, 0), h),
+  };
+}
+
+function onDrop(e: PointerEvent): void {
+  if (!grab || e.pointerId !== grab.id) return;
+  grab = null;
+  const at = dragAt.value;
+  if (!at) return;
+  dragAt.value = null;
+  dropped = true;
+  const { w, h } = room.value;
+  assistantMascotSpot.value = { x: at.left < DOCK_PX || !w ? 0 : at.left / w, y: h ? at.top / h : 0 };
+}
+
+function onLauncherClick(): void {
+  if (dropped) dropped = false;
+  else overlay.summon();
+}
 
 const everOpened = ref(false);
 const notesOpen = ref(false);
@@ -372,6 +453,7 @@ let offBrowserShortcut: (() => void) | undefined;
 onMounted(() => {
   window.addEventListener('keydown', onHotkey, true);
   window.addEventListener('keydown', onEscape);
+  window.addEventListener('resize', onViewport);
   // ⌘K pressed while the keyboard is inside a session browser page: main forwards it.
   offBrowserShortcut = window.kermanych?.browser?.onShortcut((_sessionId, shortcut) => {
     if (shortcut === 'assistant') overlay.summon();
@@ -380,6 +462,7 @@ onMounted(() => {
 onUnmounted(() => {
   window.removeEventListener('keydown', onHotkey, true);
   window.removeEventListener('keydown', onEscape);
+  window.removeEventListener('resize', onViewport);
   offBrowserShortcut?.();
 });
 
@@ -389,7 +472,8 @@ useCircleGesture(assistantGestureOn, () => overlay.summon());
 <style scoped lang="scss">
 // ── The character at the window's edge ──────────────────────────────────────
 // Peeks out by about half; slides further out on hover, while it is thinking, has news, or
-// its overlay is open. Above the drawer, header and footer, a full-screen session browser
+// its overlay is open. Dragged off the edge it stands whole wherever it was dropped (an inline
+// left/top). Above the drawer, header and footer, a full-screen session browser
 // (KBrowserPane, 4000) and its own overlay — it is that overlay's toggle — but below Quasar
 // dialogs (6000).
 .asst-launch {
@@ -403,6 +487,9 @@ useCircleGesture(assistantGestureOn, () => overlay.summon());
   border: none;
   background: transparent;
   cursor: pointer;
+  // The press is the drag's, not the page's scroll or a text selection.
+  touch-action: none;
+  user-select: none;
   transform: translateX(-46%);
   transition: transform 0.28s cubic-bezier(0.34, 1.56, 0.64, 1);
 
@@ -422,6 +509,25 @@ useCircleGesture(assistantGestureOn, () => overlay.summon());
 
 .asst-launch--out {
   transform: translateX(-8%);
+}
+
+// Off the edge: whole, tilting on hover; the classes above only slide it out of the edge.
+.asst-launch.asst-launch--free {
+  transform: none;
+
+  &:hover,
+  &:focus-visible {
+    transform: rotate(-6deg);
+  }
+}
+
+.asst-launch.asst-launch--held {
+  &,
+  &:hover,
+  &:focus-visible {
+    cursor: grabbing;
+    transform: rotate(-6deg) scale(1.08);
+  }
 }
 
 // «Відповів»: the accent dot on the character's shoulder, with the house pulse ring.

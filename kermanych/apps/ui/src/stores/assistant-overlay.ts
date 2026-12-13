@@ -45,6 +45,34 @@ export const assistantMascot: Ref<AssistantMascotId> = persisted<AssistantMascot
   (id) => id,
 );
 
+/**
+ * Where the operator dragged the character: the share (0…1) of the free room across and down
+ * the window, so a resized window keeps it inside and in the same corner. `x === 0` docks it on
+ * the left edge, peeking out as before, at that height; null is the default spot on that edge.
+ * Stored on this machine, like the character itself.
+ */
+export interface MascotSpot {
+  x: number;
+  y: number;
+}
+
+export function parseMascotSpot(raw: string): MascotSpot | null {
+  try {
+    const v = JSON.parse(raw) as { x?: unknown; y?: unknown } | null;
+    if (typeof v?.x !== 'number' || typeof v.y !== 'number' || !Number.isFinite(v.x) || !Number.isFinite(v.y)) return null;
+    return { x: Math.min(Math.max(v.x, 0), 1), y: Math.min(Math.max(v.y, 0), 1) };
+  } catch {
+    return null;
+  }
+}
+
+export const assistantMascotSpot: Ref<MascotSpot | null> = persisted<MascotSpot | null>(
+  'kermanych.assistant.mascot-spot',
+  null,
+  parseMascotSpot,
+  (spot) => (spot ? JSON.stringify(spot) : ''),
+);
+
 // The panels of the window's accordion: ЦУК, «Дослідження» (docs/specs/2026-11-16-research-mode.md)
 // and the Менеджмент assistant (managers only).
 export type AssistantPanel = 'cuk' | 'research' | 'management';
