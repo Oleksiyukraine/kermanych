@@ -103,6 +103,27 @@ the header, then the right settings section, or the right button in the footer.
     through `useAsyncAction` / `useKeyedAction`; a failure is a toast with the api's message
     (e.g. no editor binary: the api reports it instead of swallowing the spawn error).
 11. **The header project switcher (`KProjectSwitcher`) gets no menu** — out of scope.
+12. **Shortcuts right of the items** (added 2026-12-13 at the operator's request). Each one
+    works everywhere, for the selected project (else the selected workspace), and, while the
+    menu is open, for that menu's row — like the «Агенти» ⋯ menu, whose ⌘E/⌘D work whenever a
+    session is selected. Never while typing in a field, never under a dialog or another menu,
+    and only through an item the row's menu offers at that moment (an unbound project has no
+    ⇧⌘E). Listed in Settings → «Гарячі клавіші». Matched on the physical key, so ⌥ on a Mac and
+    the Ukrainian layout match too. Labels are `⌥⌘N` on macOS, `Ctrl+Alt+N` on Linux.
+
+    | Item | Keys | Why this one |
+    |---|---|---|
+    | Нова задача (project / workspace) | ⌥⌘N | ⌘N is the browser's new window and never reaches the page |
+    | Відкрити в редакторі | ⇧⌘E | ⌘E already opens a session in the editor on «Агенти» |
+    | Показати в Finder / Відкрити теку | ⌥⌘R | VS Code's «Reveal in Finder» |
+    | Копіювати шлях до теки | ⌥⌘C | VS Code's «Copy Path»; in a Chrome tab DevTools takes it, the desktop app is free |
+    | Pull | ⇧⌘P | — |
+    | Термінал | Ctrl+` | the existing binding (toggles) |
+    | Файли | ⌘B | the existing binding (toggles) |
+    | Налаштування → Основне (project / workspace) | ⌘, | the macOS settings key |
+
+    Other settings sections, «Перемістити…» and «Видалити…» have none.
+    Rejected: keys only while the menu is open; labels for the two existing bindings only.
 
 ## Changes
 

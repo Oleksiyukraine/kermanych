@@ -33,6 +33,7 @@
             <template v-else-if="e.glyph">{{ e.glyph }}</template>
           </span>
           <span class="k-row-menu__label">{{ e.label }}</span>
+          <KKbd v-if="ROW_SHORTCUTS[e.id]" tone="muted" class="k-row-menu__kbd">{{ shortcutLabel(ROW_SHORTCUTS[e.id]!, IS_MAC) }}</KKbd>
           <KIcon v-if="e.drill" name="chevronRight" class="k-row-menu__drill" />
         </button>
       </template>
@@ -43,8 +44,9 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import KIcon from './KIcon.vue';
+import KKbd from './KKbd.vue';
 import { placeMenu, type AnchorRect } from '../../lib/menu';
-import type { RowMenuEntry } from '../../lib/row-menu';
+import { IS_MAC, ROW_SHORTCUTS, shortcutItem, shortcutLabel, type RowMenuEntry } from '../../lib/row-menu';
 
 // The sidebar's row menu (docs/specs/2026-12-12-sidebar-item-menu.md): the list a row's «⋮» or
 // a right click opens. It only draws and walks the list; the parent decides what each id does,
@@ -105,8 +107,17 @@ function pick(id: string, blocked: boolean): void {
 }
 
 // ↑/↓ walk the items (wrapping), Home/End jump, Esc closes back onto the opener, Tab leaves and
-// closes. Enter/Space are the focused item's own click.
+// closes. Enter/Space are the focused item's own click. An item's shortcut runs it for this
+// menu's row; stopped here, so the app's own binding for the same keys (⌘B, Ctrl+`) does not
+// also act on the selected row.
 function onKeydown(e: KeyboardEvent): void {
+  const hit = shortcutItem(e, props.entries);
+  if (hit) {
+    e.preventDefault();
+    e.stopPropagation();
+    emit('select', hit);
+    return;
+  }
   const buttons = items();
   const at = buttons.indexOf(document.activeElement as HTMLButtonElement);
   let next: number | undefined;
@@ -256,6 +267,11 @@ onBeforeUnmount(() => listen(false));
 .k-row-menu__label {
   flex: 1;
   white-space: nowrap;
+}
+
+// The shortcut, flush right like «Агенти»' ⋯ menu; the gap keeps it off a long label.
+.k-row-menu__kbd {
+  margin-left: var(--k-sp-4);
 }
 
 .k-row-menu__drill {

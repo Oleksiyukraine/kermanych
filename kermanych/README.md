@@ -350,6 +350,14 @@ way in.
 Settings, «Термінал» and «Файли» work on the selected row, so they select it first; every other
 item leaves the selection as it is.
 
+The keys shown right of an item work without the menu too, on the selected project (or the
+selected workspace): <kbd>⌥⌘N</kbd> new task, <kbd>⇧⌘E</kbd> open in editor, <kbd>⌥⌘R</kbd>
+show the folder, <kbd>⌥⌘C</kbd> copy its path, <kbd>⇧⌘P</kbd> Pull, <kbd>⌘,</kbd> its settings
+(«Основне»), plus the existing <kbd>Ctrl</kbd>+<kbd>`</kbd> terminal and <kbd>⌘B</kbd> files. With
+the menu open they act on that menu's row. On Linux ⌘ is <kbd>Ctrl</kbd> and ⌥ is <kbd>Alt</kbd>.
+They do nothing while you type in a field or while a dialog is open, and the full list is in
+Settings → «Гарячі клавіші». In a browser tab Chrome keeps <kbd>⌥⌘C</kbd> for its DevTools.
+
 #### First run: the welcome screen
 
 Until there is something to work with, the centre of «Агенти» is a welcome screen instead of

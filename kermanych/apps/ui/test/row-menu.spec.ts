@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { moveMenu, projectMenu, workspaceMenu, type ProjectMenuContext, type RowMenuEntry } from '../src/lib/row-menu';
+import { ROW_SHORTCUTS, moveMenu, projectMenu, shortcutItem, shortcutLabel, workspaceMenu, type ProjectMenuContext, type RowMenuEntry } from '../src/lib/row-menu';
 
 const t = (key: string) => key;
 const ids = (entries: RowMenuEntry[]) => entries.flatMap((e) => (e.kind === 'item' ? [e.id] : []));
@@ -79,5 +79,49 @@ describe('workspaceMenu', () => {
 describe('moveMenu', () => {
   it('lists «Назад» first, then the targets in the order given', () => {
     expect(ids(moveMenu([{ id: 'w2', name: 'Особисте' }, { id: 'w3', name: 'AAA' }], t))).toEqual(['back', 'moveTo:w2', 'moveTo:w3']);
+  });
+});
+
+describe('row menu shortcuts', () => {
+  const key = (code: string, mods: { meta?: boolean; ctrl?: boolean; alt?: boolean; shift?: boolean } = {}) => ({
+    code,
+    metaKey: !!mods.meta,
+    ctrlKey: !!mods.ctrl,
+    altKey: !!mods.alt,
+    shiftKey: !!mods.shift,
+  });
+
+  it('writes ⌘ glyphs on a Mac and Ctrl+ elsewhere', () => {
+    expect(shortcutLabel(ROW_SHORTCUTS.newTask!, true)).toBe('⌥⌘N');
+    expect(shortcutLabel(ROW_SHORTCUTS.newTask!, false)).toBe('Ctrl+Alt+N');
+    expect(shortcutLabel(ROW_SHORTCUTS.editor!, true)).toBe('⇧⌘E');
+    expect(shortcutLabel(ROW_SHORTCUTS.terminal!, true)).toBe('⌃`');
+    expect(shortcutLabel(ROW_SHORTCUTS.terminal!, false)).toBe('Ctrl+`');
+  });
+
+  it('finds the item by the physical key, with ⌘ or Ctrl', () => {
+    const entries = projectMenu(base, t);
+    expect(shortcutItem(key('KeyE', { meta: true, shift: true }), entries)).toBe('editor');
+    expect(shortcutItem(key('KeyR', { ctrl: true, alt: true }), entries)).toBe('reveal');
+    expect(shortcutItem(key('Comma', { meta: true }), entries)).toBe('settings:project-basics');
+    expect(shortcutItem(key('Comma', { meta: true }), workspaceMenu(t))).toBe('settings:workspace-basics');
+  });
+
+  it('needs the exact modifiers: ⌘E is the session editor, not this one', () => {
+    expect(shortcutItem(key('KeyE', { meta: true }), projectMenu(base, t))).toBeUndefined();
+    expect(shortcutItem(key('KeyN', { meta: true }), projectMenu(base, t))).toBeUndefined();
+  });
+
+  it('runs only what the row offers and does not block', () => {
+    const editor = key('KeyE', { meta: true, shift: true });
+    expect(shortcutItem(editor, projectMenu({ ...base, state: 'unbound', hasFolder: false }, t))).toBeUndefined();
+    expect(shortcutItem(key('KeyN', { meta: true, alt: true }), projectMenu({ ...base, state: 'orphan' }, t))).toBeUndefined();
+    expect(shortcutItem(key('KeyP', { meta: true, shift: true }), projectMenu({ ...base, pulling: true }, t))).toBeUndefined();
+  });
+
+  it('takes the terminal on Control only, never ⌘', () => {
+    const entries = projectMenu(base, t);
+    expect(shortcutItem(key('Backquote', { ctrl: true }), entries)).toBe('terminal');
+    expect(shortcutItem(key('Backquote', { meta: true }), entries)).toBeUndefined();
   });
 });

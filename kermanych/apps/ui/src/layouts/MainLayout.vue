@@ -682,7 +682,8 @@ import { useOmpCheck } from '../stores/omp-check';
 import KRailItem, { type RailProject } from 'components/kit/KRailItem.vue';
 import KWorkspaceRow from 'components/kit/KWorkspaceRow.vue';
 import KRowMenu from 'components/kit/KRowMenu.vue';
-import { MOVE_PREFIX, SETTINGS_PREFIX, moveMenu, projectMenu, workspaceMenu, type RowMenuEntry, type RowMenuRequest } from '../lib/row-menu';
+import { IS_MAC, MOVE_PREFIX, SETTINGS_PREFIX, moveMenu, projectMenu, shortcutItem, workspaceMenu, type RowMenuEntry, type RowMenuRequest } from '../lib/row-menu';
+import { overlayOnScreen } from '../composables/useOverlayOpen';
 import KTopNav from 'components/kit/KTopNav.vue';
 import KProjectSwitcher from 'components/kit/KProjectSwitcher.vue';
 import KNavItem from 'components/kit/KNavItem.vue';
@@ -1821,7 +1822,6 @@ type RowMenuTarget =
   | { kind: 'workspace'; id: string; label: string }
   | { kind: 'project'; id: string; label: string; state: RailProject['state'] };
 const rowMenu = ref<(RowMenuTarget & { request: RowMenuRequest; view: 'main' | 'move' }) | undefined>();
-const isMac = /Mac/.test(navigator.platform);
 
 // Where a project may go: the workspaces its drop would be accepted on, in sidebar order.
 function moveTargets(projectId: string): { id: string; name: string }[] {
@@ -1829,21 +1829,26 @@ function moveTargets(projectId: string): { id: string; name: string }[] {
   return tree.value.map((g) => g.workspace).filter((w) => canDropProject(projectId, w.id, projects.projects));
 }
 
-const rowMenuEntries = computed<RowMenuEntry[]>(() => {
-  const m = rowMenu.value;
-  if (!m) return [];
+// A row's main list — the menu's, and what a shortcut checks against when the menu is shut.
+function rowEntries(m: RowMenuTarget): RowMenuEntry[] {
   if (m.kind === 'workspace') return workspaceMenu(t);
-  if (m.view === 'move') return moveMenu(moveTargets(m.id), t);
   return projectMenu(
     {
       state: m.state,
       hasFolder: !!localById.value.get(m.id)?.localRepoPath,
       canMove: moveTargets(m.id).length > 0,
-      mac: isMac,
+      mac: IS_MAC,
       pulling: pulling.busyFor(m.id),
     },
     t,
   );
+}
+
+const rowMenuEntries = computed<RowMenuEntry[]>(() => {
+  const m = rowMenu.value;
+  if (!m) return [];
+  if (m.kind === 'project' && m.view === 'move') return moveMenu(moveTargets(m.id), t);
+  return rowEntries(m);
 });
 
 // A second press of the same «⋮» closes the menu (the press is not «outside» it); a right click
@@ -1881,6 +1886,10 @@ function onRowMenuSelect(id: string): void {
     return;
   }
   closeRowMenu(true);
+  runRowItem(m, id);
+}
+
+function runRowItem(m: RowMenuTarget, id: string): void {
   if (id.startsWith(SETTINGS_PREFIX)) {
     selectForMenu(m);
     goSettings(id.slice(SETTINGS_PREFIX.length));
@@ -1934,6 +1943,35 @@ const copyPath = useKeyedAction(async (projectId: string) => {
   await navigator.clipboard.writeText(path);
   store.notify(t('kit.rowMenu.pathCopied', { path }));
 });
+
+// The menu's shortcuts while it is shut (decision 12): they act on the SELECTED row — the
+// project, else the workspace — and only through an item its menu would offer now. Never while
+// typing, and never under a dialog or an open menu (the open row menu runs its own keys for its
+// own row). «Термінал» (Ctrl+`) and «Файли» (⌘B) keep their own handlers above, which toggle.
+const selectedRowTarget = computed<RowMenuTarget | undefined>(() => {
+  const pid = store.selectedProjectId;
+  if (pid) {
+    const tiles = [...sidebarProjects.value.byWorkspace.values()].flat().concat(sidebarProjects.value.ungrouped);
+    const p = tiles.find((x) => x.id === pid);
+    return p ? { kind: 'project', id: p.id, label: p.name, state: p.state } : undefined;
+  }
+  const ws = scopedWorkspace.value;
+  return ws ? { kind: 'workspace', id: ws.id, label: ws.name } : undefined;
+});
+
+function onRowHotkey(e: KeyboardEvent): void {
+  if (!(e.metaKey || e.ctrlKey)) return;
+  const el = e.target as HTMLElement | null;
+  if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return;
+  const m = selectedRowTarget.value;
+  if (!m || overlayOnScreen()) return;
+  const id = shortcutItem(e, rowEntries(m));
+  if (!id || id === 'terminal' || id === 'files') return;
+  e.preventDefault();
+  runRowItem(m, id);
+}
+onMounted(() => window.addEventListener('keydown', onRowHotkey));
+onBeforeUnmount(() => window.removeEventListener('keydown', onRowHotkey));
 
 // The gear opens the scope the operator is ALREADY looking at: a project if one is
 // selected, otherwise its group, otherwise the machine. The scope switcher inside

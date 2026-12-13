@@ -2306,6 +2306,16 @@ export const en: MessageSchema = {
         switchNav: 'Switch the navigation segment',
         openRow: 'Open a table row',
         toggleFiles: 'Open / collapse the file manager',
+        toggleTerminal: 'Open / collapse the terminal',
+        // The sidebar row menu's shortcuts (docs/specs/2026-12-12-sidebar-item-menu.md).
+        row: {
+          newTask: 'New task in the selected project or workspace',
+          editor: 'Open the project in the editor',
+          reveal: 'Show the project folder in the file manager',
+          copyPath: 'Copy the project folder path',
+          pull: 'Pull the project',
+          settings: 'Project or workspace settings → «Основне»',
+        },
         focusMode: 'Focus mode: hide / show the sidebar',
         saveSettings: 'Save settings',
         closeWindow: 'Close window / tooltip',
@@ -2324,6 +2334,7 @@ export const en: MessageSchema = {
         thisScreen: 'this screen',
         everywhere: 'everywhere',
         anyApp: 'any app',
+        selectedRow: 'selected sidebar row',
       },
     },
     capture: {

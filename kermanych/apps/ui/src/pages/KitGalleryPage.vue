@@ -770,7 +770,7 @@ import KToolCommandsRow from 'components/kit/KToolCommandsRow.vue';
 import KRailItem, { type RailProject } from 'components/kit/KRailItem.vue';
 import KWorkspaceRow from 'components/kit/KWorkspaceRow.vue';
 import KRowMenu from 'components/kit/KRowMenu.vue';
-import { projectMenu, workspaceMenu, type RowMenuEntry, type RowMenuRequest } from '../lib/row-menu';
+import { IS_MAC, projectMenu, workspaceMenu, type RowMenuEntry, type RowMenuRequest } from '../lib/row-menu';
 import { sumAttention, NO_ATTENTION, type Attention } from '../lib/attention';
 import KSelect from 'components/kit/KSelect.vue';
 import KDateField from 'components/kit/KDateField.vue';
@@ -1338,7 +1338,7 @@ function onWsDrop(id: string) {
 // names itself in the caption below.
 const galleryMenu = ref<{ rowId: string; label: string; entries: RowMenuEntry[]; request: RowMenuRequest } | undefined>();
 function galleryProjectMenu(p: RailProject): RowMenuEntry[] {
-  return projectMenu({ state: p.state, hasFolder: p.state !== 'unbound', canMove: true, mac: /Mac/.test(navigator.platform), pulling: false }, t);
+  return projectMenu({ state: p.state, hasFolder: p.state !== 'unbound', canMove: true, mac: IS_MAC, pulling: false }, t);
 }
 function openGalleryMenu(rowId: string, label: string, request: RowMenuRequest, entries: RowMenuEntry[]) {
   // A second press of the same «⋮» closes the menu: the press itself is not «outside» it.

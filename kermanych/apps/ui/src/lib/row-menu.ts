@@ -22,6 +22,62 @@ export function pointMenuRequest(e: MouseEvent, focusBack: HTMLElement): RowMenu
   return { anchor: { top: e.clientY, bottom: e.clientY, left: e.clientX, width: 0 }, focusBack };
 }
 
+// ── Shortcuts (docs/specs/2026-12-12-sidebar-item-menu.md, decision 12) ──────────────────────
+// A combination shown right of an item. It runs the item for the menu's row while the menu is
+// open (KRowMenu), and for the selected project or workspace anywhere else (MainLayout). Matched
+// on the physical key (`code`), so ⌥ on a Mac (which turns `key` into «˜», «®»…) and a
+// Ukrainian layout both still match.
+export interface RowShortcut {
+  code: string;
+  // What the label prints for the key.
+  key: string;
+  alt?: boolean;
+  shift?: boolean;
+  // Control itself on every platform (the terminal's Ctrl+`), not ⌘-or-Ctrl.
+  ctrl?: boolean;
+}
+
+export const IS_MAC = typeof navigator !== 'undefined' && /Mac/.test(navigator.platform);
+
+// By item id; the same id means the same thing in the project and the workspace menu («Нова
+// задача», the first settings section). Terminal and files are the app's existing bindings.
+export const ROW_SHORTCUTS: Readonly<Record<string, RowShortcut>> = {
+  newTask: { code: 'KeyN', key: 'N', alt: true },
+  editor: { code: 'KeyE', key: 'E', shift: true },
+  reveal: { code: 'KeyR', key: 'R', alt: true },
+  copyPath: { code: 'KeyC', key: 'C', alt: true },
+  pull: { code: 'KeyP', key: 'P', shift: true },
+  terminal: { code: 'Backquote', key: '`', ctrl: true },
+  files: { code: 'KeyB', key: 'B' },
+  'settings:project-basics': { code: 'Comma', key: ',' },
+  'settings:workspace-basics': { code: 'Comma', key: ',' },
+};
+
+// «⌥⌘N» on a Mac, «Ctrl+Alt+N» elsewhere — the way each platform writes its own menus.
+export function shortcutLabel(sc: RowShortcut, mac: boolean): string {
+  if (mac) return `${sc.ctrl ? '⌃' : ''}${sc.alt ? '⌥' : ''}${sc.shift ? '⇧' : ''}${sc.ctrl ? '' : '⌘'}${sc.key}`;
+  return ['Ctrl', sc.alt ? 'Alt' : '', sc.shift ? 'Shift' : '', sc.key].filter(Boolean).join('+');
+}
+
+type KeyLike = Pick<KeyboardEvent, 'code' | 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey'>;
+
+function matches(e: KeyLike, sc: RowShortcut): boolean {
+  if (e.code !== sc.code || e.altKey !== !!sc.alt || e.shiftKey !== !!sc.shift) return false;
+  // ⌘ or Ctrl, as the app's other bindings (⌘B, ⌘\) accept either.
+  return sc.ctrl ? e.ctrlKey && !e.metaKey : e.metaKey || e.ctrlKey;
+}
+
+// The item a key press runs: one the list offers and does not block. An item the row lacks
+// (an unbound project's editor, an orphan's new task) is not run by its keys either.
+export function shortcutItem(e: KeyLike, entries: readonly RowMenuEntry[]): string | undefined {
+  for (const entry of entries) {
+    if (entry.kind !== 'item' || entry.disabled) continue;
+    const sc = ROW_SHORTCUTS[entry.id];
+    if (sc && matches(e, sc)) return entry.id;
+  }
+  return undefined;
+}
+
 export type RowMenuEntry =
   | { kind: 'heading'; label: string }
   | { kind: 'separator' }
