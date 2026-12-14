@@ -328,8 +328,35 @@ workspace ──► project ──► task ──► session
   a git worktree plus one `omp` child — on the machine of whoever runs it; see
   [Cloud tasks and local sessions](#cloud-tasks-and-local-sessions).
 
-Press **+** beside «Воркспейси» in the sidebar to create a workspace, then **+** on its row to
-create a project inside it — or follow the welcome screen below, which does the same.
+Press **+** beside «Воркспейси» in the sidebar to create a workspace, then **⋮ → «Новий проєкт…»**
+on its row to create a project inside it — or follow the welcome screen below, which does the same.
+
+#### The sidebar row menu
+
+Hovering a workspace or project row in the sidebar shows **⋮** at its right end, in place of the
+status mark; a click on it, or a right click anywhere on the row, opens the row's menu (spec:
+`docs/specs/2026-12-12-sidebar-item-menu.md`). In the collapsed sidebar the right click is the
+way in.
+
+- **Project:** «Нова задача» (the task form with this repository), «Відкрити в редакторі»
+  (`$KERMANYCH_EDITOR`, else `code`), «Показати в Finder» on macOS / «Відкрити теку» on Linux,
+  «Копіювати шлях до теки», «Pull», «Термінал», «Файли», «Перемістити у воркспейс…» (the same
+  move as dragging the row), then each settings section, and «Видалити проєкт…», which opens
+  «Небезпечна зона». A project not connected on this machine offers «Підключити теку…» instead
+  of the folder actions; one whose cloud project is gone offers neither a new task nor a move.
+- **Workspace:** «Нова задача у воркспейсі», «Новий проєкт…», «Основне», «Учасники» and
+  «Видалити воркспейс…» («Небезпечна зона»).
+
+Settings, «Термінал» and «Файли» work on the selected row, so they select it first; every other
+item leaves the selection as it is.
+
+The keys shown right of an item work without the menu too, on the selected project (or the
+selected workspace): <kbd>⌥⌘N</kbd> new task, <kbd>⇧⌘E</kbd> open in editor, <kbd>⌥⌘R</kbd>
+show the folder, <kbd>⌥⌘C</kbd> copy its path, <kbd>⇧⌘P</kbd> Pull, <kbd>⌘,</kbd> its settings
+(«Основне»), plus the existing <kbd>Ctrl</kbd>+<kbd>`</kbd> terminal and <kbd>⌘B</kbd> files. With
+the menu open they act on that menu's row. On Linux ⌘ is <kbd>Ctrl</kbd> and ⌥ is <kbd>Alt</kbd>.
+They do nothing while you type in a field or while a dialog is open, and the full list is in
+Settings → «Гарячі клавіші». In a browser tab Chrome keeps <kbd>⌥⌘C</kbd> for its DevTools.
 
 #### First run: the welcome screen
 
@@ -350,7 +377,7 @@ skills and the team.
 
 #### The project wizard
 
-**+** on a workspace row opens a four-step wizard. «Швидке створення: без теки на цій машині»
+**⋮ → «Новий проєкт…»** on a workspace row opens a four-step wizard. «Швидке створення: без теки на цій машині»
 on its first step opens the old short form instead (name, git remote, platform): a project in
 the cloud that this machine does not connect.
 
@@ -2386,6 +2413,32 @@ A new free-text input binds its refs through `useDraft` (`apps/ui/src/lib/drafts
 `bind(key, base)` when the form opens on a target, with the text it opens with as `base`, and
 `discard()` after a successful save.
 
+### Prompt history and word completion
+
+The composers recall what you sent and complete the word you are typing, the way omp's terminal
+does. Spec: `docs/specs/2026-12-14-composer-history-and-word-completion.md`.
+
+- **History.** <kbd>↑</kbd> with the caret at the very start of the text brings back the previous
+  message you sent, and each further <kbd>↑</kbd> an earlier one. <kbd>↓</kbd> with the caret at
+  the very end goes forward, and past the newest message it returns what you had typed. Anywhere
+  else in the text the arrows move the caret as usual, so in a one-line draft the first <kbd>↑</kbd>
+  jumps to the start and the second recalls. Works in every composer: agents, research,
+  «Синергія», ЦУК, Менеджмент.
+- **Search.** <kbd>Ctrl</kbd>+<kbd>R</kbd> (not ⌘, which reloads the window) opens a search over
+  the sent messages: type words to narrow the list, <kbd>⏎</kbd> puts the message in the
+  composer in place of the draft, <kbd>Ctrl</kbd>+<kbd>R</kbd> or <kbd>↓</kbd> goes to the next
+  match, <kbd>Esc</kbd> closes.
+- The history is one list on this device (`localStorage`, key `kermanych.promptHistory`), the 200
+  latest messages, newest first. A message sent again moves to the top. Messages over 8 000
+  characters (pasted logs) are not kept.
+- **Word completion.** In an agent's composer the end of the word you are typing shows in grey
+  when the agent's omp has a guess. <kbd>Tab</kbd> takes it and adds a space, <kbd>→</kbd> takes it
+  without one, <kbd>Esc</kbd> hides it; typing on past it just ignores it. The guess comes from
+  omp's own word predictor (`predict_word` over RPC; the engine is omp's `spelling.autocomplete`
+  setting, learned from your prompts), so it costs no model request. Only while the agent's omp
+  is running: a dormant or native session shows none, and the first guess after omp starts can
+  take a while as its predictor loads.
+
 ## Cloud tasks and local sessions
 
 A **task** is a card in the shared cloud board; a **session** is its execution on one
@@ -2778,7 +2831,10 @@ problems in its reply.
   the findings of every session of the scope the sidebar selects — a workspace, a project, or all
   projects — including merged and archived sessions and «Посіпака» and «Розклад» runs, which you
   never open again. It shows the open ones by default, with «Усі» for the decided ones too, and
-  filters by kind, project and age. The tab label counts the open ones. Each row names its
+  filters by kind, project and age. The tab label counts the open ones, and «⚠ N» after the count
+  names the open vulnerabilities among them. Open vulnerabilities
+  come first, in their own «Відкриті вразливості» block above the rest, and a vulnerability's
+  kind is marked in red in any state. Each row names its
   session (with a link to it on «Агенти») and opens to the full finding. The session's own
   **Знахідки** tab on «Агенти» lists that session's findings too (a research shows the same list
   behind «Знахідки N» in its panel, and a scheduled run's notification under its text). Its
@@ -2791,7 +2847,9 @@ problems in its reply.
   with `duplicateOf: <id>` when it is the same problem: its evidence joins that finding and no
   new one is made. It calls with `distinct: true` when the problem is a different one. A joined
   finding reads «бачили N сесій», shows the added evidence, and files with all of it plus the
-  line «Seen again in N more sessions». The match only proposes: the agent decides.
+  line «Seen again in N more sessions». The match only proposes: the agent decides. In the
+  board's **Знахідки** tab an open finding that matches a filed one the same way reads «схожу
+  подано»; opened, it names that finding and where it went, so you can dismiss the repeat.
 - **Створити задачу →** opens one dialog for every target, prefilled and editable: the title,
   and a description with Context, Acceptance criteria, Evidence, Suggested fix and the origin
   (project, branch, session). A board card also records that it came from a finding and of

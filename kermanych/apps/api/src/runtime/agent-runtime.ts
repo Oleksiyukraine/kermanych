@@ -81,6 +81,10 @@ export interface AgentRuntime {
   // compaction boundary, freeing token budget while keeping recent turns verbatim.
   // `customInstructions` steers the summary's focus. Resolves once the child confirms.
   compact(customInstructions?: string): Promise<void>;
+  // Composer word completion (omp RPC `predict_word`): the rest of the word at `cursor`, or null.
+  predictWord(text: string, cursor: number): Promise<string | null>;
+  // Whether that suggestion was taken (`predict_word_feedback`); fire-and-forget.
+  predictWordFeedback(text: string, cursor: number, suggestion: string, accepted: boolean): void;
   getAllMessages(): Promise<unknown[]>;
   // omp's subagent surface: the registry snapshot the agent map lists, and one subagent's
   // transcript read incrementally.

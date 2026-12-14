@@ -54,6 +54,15 @@ describe('placeMenu', () => {
     expect(at.maxHeight).toBe(MENU_MAX_H_PX);
   });
 
+  it('lets a command menu grow past the cap while the window holds it', () => {
+    // A 520px row menu under a sidebar row: whole, no scroll box.
+    const at = placeMenu(anchorAt(100, 40), { width: 200, height: 520 }, VIEWPORT, 'bottom', Infinity);
+
+    expect(at.side).toBe('bottom');
+    expect(at.maxHeight).toBe(800 - 76 - MENU_GAP_PX - MENU_EDGE_PX);
+    expect(at.maxHeight).toBeGreaterThan(520);
+  });
+
   it('keeps a list on screen when its own side has almost no room', () => {
     // Trigger flush against the bottom: the menu takes the floor height and is pulled back
     // over its own trigger rather than being pushed off the viewport.

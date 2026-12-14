@@ -456,6 +456,8 @@ export {
   findingSeenBy,
   findingEvidence,
   findingSimilarity,
+  findingKeys,
+  findingKeysSimilarity,
   similarFindings,
   findingMatches,
   findingEvidencePaths,
@@ -471,6 +473,7 @@ export {
   type ProjectFinding,
   type FindingValidation,
   type FindingOrigin,
+  type FindingKeys,
 } from "./findings";
 export {
   SKILL_IMPROVEMENTS_PER_SESSION,

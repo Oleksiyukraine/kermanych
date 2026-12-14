@@ -100,6 +100,26 @@ export class ProjectsController {
     }
   }
 
+  // The sidebar row menu (docs/specs/2026-12-12-sidebar-item-menu.md): the bound repo in the
+  // editor, or in the system file manager. Both 400 with the reason — unbound, or no binary.
+  @Post(":id/editor")
+  async editor(@Param("id") id: string) {
+    try {
+      return await this.sup.openProjectFolder(id, "editor");
+    } catch (err) {
+      throw new BadRequestException((err as Error).message);
+    }
+  }
+
+  @Post(":id/reveal")
+  async reveal(@Param("id") id: string) {
+    try {
+      return await this.sup.openProjectFolder(id, "reveal");
+    } catch (err) {
+      throw new BadRequestException((err as Error).message);
+    }
+  }
+
   // The footer git read-out: the project's current branch and the Pull badge — commits
   // waiting upstream for that branch. `?fetch=1` asks the remote first; without it the count
   // is against the last fetch (what the UI wants right after a pull, which fetched on its own).

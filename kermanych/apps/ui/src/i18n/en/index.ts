@@ -1693,10 +1693,19 @@ export const en: MessageSchema = {
       },
       noMatch: 'Nothing matches these filters.',
       retry: 'Try again',
+      group: {
+        security: 'Open vulnerabilities',
+        rest: 'Other findings',
+      },
+      twin: 'similar filed',
+      twinTip: 'A similar finding is already filed: “{title}”. Open the row to see where it went.',
+      twinNote: 'A similar finding is already filed: “{title}”',
+      twinHint: 'If it is the same problem, dismiss this one.',
     },
     viewSwitch: {
       tasks: 'Tasks',
       findings: 'Findings',
+      findingsSecurity: 'Open vulnerabilities: {n}',
       jira: 'Jira',
       linear: 'Linear',
       plane: 'Plane',
@@ -1726,7 +1735,7 @@ export const en: MessageSchema = {
       eyebrow: 'KERMANYCH',
       offline: 'The project list couldn’t be read — the cloud is unavailable. Team tasks will appear as soon as there’s a connection; local sessions work as usual.',
       unpublished: 'None of this machine’s projects live in the cloud yet — publish any from the list above and the whole team will see its tasks.',
-      noProjects: 'You’re not in any project yet. Create one with the “+” button in the left panel, or ask a colleague to add you to theirs.',
+      noProjects: 'You’re not in any project yet. Create one with «⋮» → «New project…» on a workspace row in the left panel, or ask a colleague to add you to theirs.',
     },
     heading: {
       team: 'Team board',
@@ -2343,10 +2352,23 @@ export const en: MessageSchema = {
         newLine: 'New line in the message',
         runTask: 'Run a task',
         prevNextMsg: 'Previous / next of your messages',
+        historyStep: 'Earlier / later sent message (at the start / end of the text)',
+        historySearch: 'Search sent messages',
+        acceptWord: 'Accept the grey word completion (Tab adds a space)',
         resizePane: 'Resize the panel (⇧ — triple)',
         switchNav: 'Switch the navigation segment',
         openRow: 'Open a table row',
         toggleFiles: 'Open / collapse the file manager',
+        toggleTerminal: 'Open / collapse the terminal',
+        // The sidebar row menu's shortcuts (docs/specs/2026-12-12-sidebar-item-menu.md).
+        row: {
+          newTask: 'New task in the selected project or workspace',
+          editor: 'Open the project in the editor',
+          reveal: 'Show the project folder in the file manager',
+          copyPath: 'Copy the project folder path',
+          pull: 'Pull the project',
+          settings: 'Project or workspace settings → «Основне»',
+        },
         focusMode: 'Focus mode: hide / show the sidebar',
         saveSettings: 'Save settings',
         closeWindow: 'Close window / tooltip',
@@ -2365,6 +2387,7 @@ export const en: MessageSchema = {
         thisScreen: 'this screen',
         everywhere: 'everywhere',
         anyApp: 'any app',
+        selectedRow: 'selected sidebar row',
       },
     },
     capture: {
@@ -4097,7 +4120,30 @@ export const en: MessageSchema = {
     workspaceRow: {
       collapse: 'Collapse “{name}”',
       expand: 'Expand “{name}”',
-      addProject: 'New project in “{name}”',
+      // The row's «⋮» (docs/specs/2026-12-12-sidebar-item-menu.md): its tip, name and the menu's.
+      menu: 'Actions for “{name}”',
+    },
+    // The sidebar row menu's items (lib/row-menu.ts); the settings items reuse
+    // `settings.categories.*.label`.
+    rowMenu: {
+      newTask: 'New task',
+      newWorkspaceTask: 'New task in workspace',
+      newProject: 'New project…',
+      editor: 'Open in editor',
+      reveal: 'Open folder',
+      revealMac: 'Show in Finder',
+      copyPath: 'Copy folder path',
+      pathCopied: 'Path copied: {path}',
+      pulling: 'Pull is already running',
+      terminal: 'Terminal',
+      files: 'Files',
+      connect: 'Connect a folder…',
+      move: 'Move to workspace…',
+      moveTo: 'Move to',
+      back: 'Back',
+      settings: 'Settings',
+      deleteProject: 'Delete project…',
+      deleteWorkspace: 'Delete workspace…',
     },
     select: {
       notFound: '(nothing found)',
@@ -4200,6 +4246,15 @@ export const en: MessageSchema = {
       empty: 'nothing found',
       command: 'command',
     },
+    // Ctrl+R in the composer (spec 2026-12-14-composer-history-and-word-completion).
+    historyPicker: {
+      title: 'Message history',
+      filter: 'search history…',
+      filterLabel: 'Search sent messages',
+      empty: 'nothing found',
+      none: 'messages you send will show up here',
+      moreLines: 'lines: +{n}',
+    },
     filePicker: {
       title: 'Project files',
       filter: 'filter this folder…',
@@ -4258,6 +4313,7 @@ export const en: MessageSchema = {
     railItem: {
       unbound: ' · not linked',
       orphan: ' · outside the cloud',
+      menu: 'Actions for “{name}”',
       minion: ' · Minion active on this machine',
       // The MCP mark (docs/specs/2026-12-02-sidebar-mcp-mark.md): its tooltip, one item per line.
       mcpCount: 'MCP servers: {count}',
@@ -4413,7 +4469,7 @@ export const en: MessageSchema = {
         questionnaire:
           'Decision questionnaire: a list of the decisions and one open question. When the form is wider than 840 px the list stands left of the question, narrower — above it; a form of one question has no list. A digit picks an option, Enter goes to the next question, ⌘Enter sends.',
         rail: 'To the right of a project — a «does this need me» mark, by priority: a pulsing orange pill with a number — an agent awaits an answer; a green pill with a number — agents are running; a red dot — an error or conflict (on a pill\'s corner when a pill is the mark); an orange ring — a new result nobody has opened yet; nothing — nothing going on. A workspace row shows the same over all its projects, the tooltip gives the full breakdown. Before the name — the MCP plug: bright — servers connected, yellow — a server lacks a variable or a file does not parse, grey — no servers; hover it for the list or the advice. The account tile sits at the foot of the rail (click to sign out). With no GitHub picture — initials.',
-        wsTree: 'Three click zones in a workspace row: the chevron only collapses (does not touch scope), «+» (shown on hover) creates a project inside, the rest of the row switches scope. Projects inside — indented and draggable: drag onto another workspace and it gets outlined with the accent. last action: {action}',
+        wsTree: 'Three click zones in a workspace row: the chevron only collapses (does not touch scope), «⋮» (shown on hover) opens the menu, the rest of the row switches scope. A right click on a row opens the same menu. Projects inside — indented, with «⋮», and draggable: drag onto another workspace and it gets outlined with the accent. last action: {action}',
         table: 'selected: {selected} · action: {action}',
         navRow: 'rail row: label + counter — and the same row with a second line of text (the Management section rail)',
         kanban: 'assignee — a square avatar on the right of the title row: a photo, or initials without a photo, or a dashed «—» frame when the task is assigned to no one',
@@ -5323,6 +5379,9 @@ export const en: MessageSchema = {
         snooze60: 'Snooze 1 h',
         missed: 'missed',
         late: 'late',
+        // docs/specs/2026-12-14-defer-scheduled-runs-until-wake.md
+        afterWake: 'after wake',
+        sleptAt: 'the computer was asleep at {at}',
         due: 'scheduled for {at}',
         status: 'Status',
         scheduledFor: 'Scheduled for',
@@ -5427,6 +5486,8 @@ export const en: MessageSchema = {
         timeout: 'The run went over its time limit and was stopped.',
         usage_limit: 'Skipped: the plan’s usage limit ran out.',
         app_restart: 'Skipped: Kermanych was restarted during the run, and the next one was already due.',
+        asleep: 'The computer was asleep at the scheduled time — the run started after it woke.',
+        offline: 'Did not run: the cloud could not be reached — the computer was asleep or the network was down, and the retries did not help.',
       },
       detail: {
         gone: 'This task is no longer in the schedule.',

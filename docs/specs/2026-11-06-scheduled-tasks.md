@@ -89,7 +89,8 @@ The operator wants tasks on a schedule, the way Hermes Agent has them
    running while the window is hidden. The renderer is hidden, not destroyed, so the auth refresh
    keeps the api's token current.
    - Accepted: a sleeping Mac does not wake for a firing; the occurrence is handled by decision 8
-     after wake.
+     after wake — a full wake, not a dark wake: agent runs wait for the wake gate
+     (docs/specs/2026-12-14-defer-scheduled-runs-until-wake.md).
    - Rejected: background mode always (changes the app for people who use no schedule); no change
      (a closed window silently stops every schedule).
 5. **Every agent run in a project is a session, and sessions stay.** A run shows in «Агенти» with a
@@ -197,7 +198,9 @@ The operator wants tasks on a schedule, the way Hermes Agent has them
 - **Reminder slips** carry «Готово» and «Відкласти» (10 хв / 1 год); a snooze fires the same slip
   again later and leaves the schedule as it is.
 - **Keep-awake.** A running agent run holds the same `prevent-app-suspension` blocker «Посіпака»
-  uses; nothing keeps the Mac awake between firings.
+  uses; nothing keeps the Mac awake between firings. It does not wake a sleeping Mac or keep a dark
+  wake up: after a sleep, agent runs wait for a full wake
+  (docs/specs/2026-12-14-defer-scheduled-runs-until-wake.md).
 - **Retention.** The latest 50 runs per task and the latest 200 local slips are kept; older rows
   are dropped, except the run holding the task's latest occurrence, which keeps it from firing
   twice. Deleting a task removes its runs (one in flight ends silently) and keeps its slips.
@@ -225,8 +228,9 @@ The operator wants tasks on a schedule, the way Hermes Agent has them
   - Registry: tables `schedules`, `schedule_runs` (unique `(schedule_id, scheduled_for)`),
     `schedule_slips`.
   - `schedules/schedule.service.ts` — the minute tick (`unref`) and one tick at start (a timer
-    resumes after the Mac wakes, so the next tick sees the missed occurrence), the claim, the
-    overlap skip, the catch-up window, the once switch-off, re-arming, retention, snoozes.
+    resumes after the Mac wakes, so the next tick sees the missed occurrence; agent tasks wait for
+    the wake gate, `schedules/wake-gate.ts`), the claim, the overlap skip, the catch-up window, the
+    once switch-off, re-arming, retention, snoozes.
   - Runners: reminders write a slip; project runs file the hidden card and launch through
     `createSessionFromTask` with the scheduled opening prompt, `assignedForNames` skills, the
     no-ask overlay and the time cap, then retire the worktree on the run's end (decision 10);
