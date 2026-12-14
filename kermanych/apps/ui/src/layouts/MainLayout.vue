@@ -59,10 +59,11 @@
               :expanded="isExpanded(group.workspace.id)"
               :attention="workspaceAttention(group.workspace.id)"
               :drop-target="dropTargetId === group.workspace.id"
+              :menu-open="rowMenu?.kind === 'workspace' && rowMenu.id === group.workspace.id"
               draggable
               @select="onWorkspaceSelect(group.workspace.id)"
               @toggle="toggleWorkspace(group.workspace.id)"
-              @add-project="openCreateProject(group.workspace.id)"
+              @menu="openRowMenu({ kind: 'workspace', id: group.workspace.id, label: group.workspace.name }, $event)"
               @dragstart="draggingWorkspaceId = $event"
               @dragend="onDragEnd"
             />
@@ -85,7 +86,10 @@
                   :minion="minionProjects.has(p.id)"
                   :mcp="mcpSummary.summary[p.id]"
                   :draggable="hasCloudList && !moving.busyFor(p.id)"
+                  menu
+                  :menu-open="rowMenu?.kind === 'project' && rowMenu.id === p.id"
                   @click="selectProject(p.id)"
+                  @menu="openRowMenu({ kind: 'project', id: p.id, label: p.name, state: p.state }, $event)"
                   @dragstart="draggingProjectId = $event"
                   @dragend="onDragEnd"
                 />
@@ -105,12 +109,26 @@
                   :attention="rowAttention(p.id)"
                   :minion="minionProjects.has(p.id)"
                   :mcp="mcpSummary.summary[p.id]"
+                  menu
+                  :menu-open="rowMenu?.kind === 'project' && rowMenu.id === p.id"
                   @click="selectProject(p.id)"
+                  @menu="openRowMenu({ kind: 'project', id: p.id, label: p.name, state: p.state }, $event)"
                 />
               </li>
             </ul>
           </li>
         </ul>
+        <!-- The rows' «⋮» / right-click menu (docs/specs/2026-12-12-sidebar-item-menu.md): one for
+             the whole tree, filled for the row that asked. -->
+        <KRowMenu
+          :open="!!rowMenu"
+          :entries="rowMenuEntries"
+          :anchor="rowMenu?.request.anchor"
+          :opener="rowMenu?.request.opener"
+          :label="rowMenu?.label ?? ''"
+          @select="onRowMenuSelect"
+          @close="closeRowMenu"
+        />
         <div class="shell__side-foot">
           <button
             class="shell__toggle"
@@ -663,6 +681,9 @@ import { hardwareLine, useResourcesConsent } from '../composables/useResourcesCo
 import { useOmpCheck } from '../stores/omp-check';
 import KRailItem, { type RailProject } from 'components/kit/KRailItem.vue';
 import KWorkspaceRow from 'components/kit/KWorkspaceRow.vue';
+import KRowMenu from 'components/kit/KRowMenu.vue';
+import { IS_MAC, MOVE_PREFIX, SETTINGS_PREFIX, moveMenu, projectMenu, shortcutItem, workspaceMenu, type RowMenuEntry, type RowMenuRequest } from '../lib/row-menu';
+import { overlayOnScreen } from '../composables/useOverlayOpen';
 import KTopNav from 'components/kit/KTopNav.vue';
 import KProjectSwitcher from 'components/kit/KProjectSwitcher.vue';
 import KNavItem from 'components/kit/KNavItem.vue';
@@ -1101,10 +1122,12 @@ watch(
 // shell starts one, as VS Code does — the click means «give me a terminal», not «show me an
 // empty box». Only once the api's list has answered: before that, «no shell» is unknown.
 function toggleTerminal(): void {
-  if (terminal.panelVisible) {
-    terminal.setPanel(false);
-    return;
-  }
+  if (terminal.panelVisible) terminal.setPanel(false);
+  else showTerminal();
+}
+// Shows the panel for the selected project, starting its first shell when it has none — the
+// footer's toggle when shut, and the row menu's «Термінал», which selects the project first.
+function showTerminal(): void {
   terminal.setPanel(true);
   const p = selectedProject.value;
   if (p?.localRepoPath && terminal.loaded && !terminal.projectTerminals(p.id).length) {
@@ -1791,6 +1814,165 @@ function goSettings(section: string): void {
   void router.push({ name: 'settings', params: { section } });
 }
 
+// ── The sidebar row menu (docs/specs/2026-12-12-sidebar-item-menu.md) ─────────────────────
+// One menu for the tree, opened by a row's «⋮» or a right click. What it lists comes from
+// lib/row-menu.ts; what each item does is here, beside the actions it reuses (the wizard, the
+// task editor, Pull, the terminal, the file manager, the move behind the drag).
+type RowMenuTarget =
+  | { kind: 'workspace'; id: string; label: string }
+  | { kind: 'project'; id: string; label: string; state: RailProject['state'] };
+const rowMenu = ref<(RowMenuTarget & { request: RowMenuRequest; view: 'main' | 'move' }) | undefined>();
+
+// Where a project may go: the workspaces its drop would be accepted on, in sidebar order.
+function moveTargets(projectId: string): { id: string; name: string }[] {
+  if (!hasCloudList.value || moving.busyFor(projectId)) return [];
+  return tree.value.map((g) => g.workspace).filter((w) => canDropProject(projectId, w.id, projects.projects));
+}
+
+// A row's main list — the menu's, and what a shortcut checks against when the menu is shut.
+function rowEntries(m: RowMenuTarget): RowMenuEntry[] {
+  if (m.kind === 'workspace') return workspaceMenu(t);
+  return projectMenu(
+    {
+      state: m.state,
+      hasFolder: !!localById.value.get(m.id)?.localRepoPath,
+      canMove: moveTargets(m.id).length > 0,
+      mac: IS_MAC,
+      pulling: pulling.busyFor(m.id),
+    },
+    t,
+  );
+}
+
+const rowMenuEntries = computed<RowMenuEntry[]>(() => {
+  const m = rowMenu.value;
+  if (!m) return [];
+  if (m.kind === 'project' && m.view === 'move') return moveMenu(moveTargets(m.id), t);
+  return rowEntries(m);
+});
+
+// A second press of the same «⋮» closes the menu (the press is not «outside» it); a right click
+// on any row, or «⋮» of another, opens it there.
+function openRowMenu(target: RowMenuTarget, request: RowMenuRequest): void {
+  if (request.opener && rowMenu.value?.kind === target.kind && rowMenu.value.id === target.id) {
+    closeRowMenu(false);
+    return;
+  }
+  rowMenu.value = { ...target, request, view: 'main' };
+}
+
+function closeRowMenu(refocus: boolean): void {
+  const back = rowMenu.value?.request.focusBack;
+  rowMenu.value = undefined;
+  if (refocus) back?.focus();
+}
+
+// Settings, «Термінал» and «Файли» work on the SELECTED row, so they select it first; every other
+// item runs on the row's own id and leaves the selection alone (decision 8).
+function selectForMenu(m: RowMenuTarget): void {
+  if (m.kind === 'project') {
+    if (store.selectedProjectId !== m.id) selectProject(m.id);
+  } else if (store.selectedWorkspaceId !== m.id || store.selectedProjectId) {
+    selectWorkspace(m.id);
+  }
+}
+
+function onRowMenuSelect(id: string): void {
+  const m = rowMenu.value;
+  if (!m) return;
+  // The two items that swap the list instead of acting.
+  if (m.kind === 'project' && (id === 'move' || id === 'back')) {
+    m.view = id === 'move' ? 'move' : 'main';
+    return;
+  }
+  closeRowMenu(true);
+  runRowItem(m, id);
+}
+
+function runRowItem(m: RowMenuTarget, id: string): void {
+  if (id.startsWith(SETTINGS_PREFIX)) {
+    selectForMenu(m);
+    goSettings(id.slice(SETTINGS_PREFIX.length));
+    return;
+  }
+  if (m.kind === 'workspace') {
+    if (id === 'newTask') taskEditor.openTaskEditor({ origin: 'agents', seed: { repos: [], mode: 'task' }, workspaceId: m.id });
+    else if (id === 'newProject') openCreateProject(m.id);
+    return;
+  }
+  if (id.startsWith(MOVE_PREFIX)) {
+    const target = id.slice(MOVE_PREFIX.length);
+    if (canDropProject(m.id, target, projects.projects)) void moving.run(m.id, target);
+    return;
+  }
+  switch (id) {
+    case 'newTask':
+      taskEditor.openTaskEditor({ origin: 'agents', seed: { repos: [m.id], mode: 'task' }, workspaceId: store.projectWorkspace[m.id] });
+      break;
+    case 'editor':
+    case 'reveal':
+      void openFolder.run(m.id, id);
+      break;
+    case 'copyPath':
+      void copyPath.run(m.id);
+      break;
+    case 'pull':
+      void pulling.run(m.id);
+      break;
+    case 'terminal':
+      selectForMenu(m);
+      showTerminal();
+      break;
+    case 'files':
+      selectForMenu(m);
+      if (!store.fileManagerVisible) store.toggleFileManager(store.fileManagerSide);
+      break;
+    case 'connect':
+      onb.openWizard({ mode: 'connect', projectId: m.id });
+      break;
+  }
+}
+
+// «Відкрити в редакторі» / «Показати теку»: the api opens the app on this machine; a refusal
+// (no editor binary, an unbound project) is the keyed action's toast.
+const openFolder = useKeyedAction((projectId: string, target: 'editor' | 'reveal') => store.openProjectFolder(projectId, target));
+
+const copyPath = useKeyedAction(async (projectId: string) => {
+  const path = localById.value.get(projectId)?.localRepoPath;
+  if (!path) return;
+  await navigator.clipboard.writeText(path);
+  store.notify(t('kit.rowMenu.pathCopied', { path }));
+});
+
+// The menu's shortcuts while it is shut (decision 12): they act on the SELECTED row — the
+// project, else the workspace — and only through an item its menu would offer now. Never while
+// typing, and never under a dialog or an open menu (the open row menu runs its own keys for its
+// own row). «Термінал» (Ctrl+`) and «Файли» (⌘B) keep their own handlers above, which toggle.
+const selectedRowTarget = computed<RowMenuTarget | undefined>(() => {
+  const pid = store.selectedProjectId;
+  if (pid) {
+    const tiles = [...sidebarProjects.value.byWorkspace.values()].flat().concat(sidebarProjects.value.ungrouped);
+    const p = tiles.find((x) => x.id === pid);
+    return p ? { kind: 'project', id: p.id, label: p.name, state: p.state } : undefined;
+  }
+  const ws = scopedWorkspace.value;
+  return ws ? { kind: 'workspace', id: ws.id, label: ws.name } : undefined;
+});
+
+function onRowHotkey(e: KeyboardEvent): void {
+  if (!(e.metaKey || e.ctrlKey)) return;
+  const el = e.target as HTMLElement | null;
+  if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return;
+  const m = selectedRowTarget.value;
+  if (!m || overlayOnScreen()) return;
+  const id = shortcutItem(e, rowEntries(m));
+  if (!id || id === 'terminal' || id === 'files') return;
+  e.preventDefault();
+  runRowItem(m, id);
+}
+onMounted(() => window.addEventListener('keydown', onRowHotkey));
+onBeforeUnmount(() => window.removeEventListener('keydown', onRowHotkey));
+
 // The gear opens the scope the operator is ALREADY looking at: a project if one is
 // selected, otherwise its group, otherwise the machine. The scope switcher inside
 // the screen covers the rest, which is why the header needs one gear where it used
@@ -1881,25 +2063,30 @@ const accountHint = computed(() => {
   return [accountName.value, ...(spend ? [spend] : []), t('common.nav.accountSettings')].join(' · ');
 });
 
-// Footer git pull for the selected project's bound repo, through useAsyncAction so a
-// double-click cannot fire two operations and the button spins; the one line of git's output
-// that says what happened (lib/git-pull.ts — never the whole diffstat) surfaces as a toast —
-// caught here, because it carries the «Pull:» prefix.
-const { run: gitPull, busy: syncing } = useAsyncAction(async () => {
-  const id = store.selectedProjectId;
-  if (!id || !isBound.value) return;
+// Git pull of a bound project, keyed by project so the footer (the selected one) and a row menu
+// (any one) share one guard: a double-click cannot fire two pulls of a repo, and the footer
+// button spins while either runs. The one line of git's output that says what happened
+// (lib/git-pull.ts — never the whole diffstat) surfaces as a toast — caught here, because it
+// carries the «Pull:» prefix, which names the project when it is not the selected one.
+const pulling = useKeyedAction(async (id: string) => {
+  const prefix = id === store.selectedProjectId ? 'Pull' : `Pull «${localById.value.get(id)?.name ?? id}»`;
   try {
     const r = await store.pullProject(id);
     if (r.ok) {
-      store.notify(`Pull: ${pullSummary(r.out) || t('common.nav.pullDone')}`);
+      store.notify(`${prefix}: ${pullSummary(r.out) || t('common.nav.pullDone')}`);
       projectDocs.refreshIfActive(id);
-    } else store.notify(`Pull: ${pullSummary(r.out) || t('common.nav.pullFailed')}`, 'error', 7000);
+    } else store.notify(`${prefix}: ${pullSummary(r.out) || t('common.nav.pullFailed')}`, 'error', 7000);
   } catch (e) {
-    store.notify(`Pull: ${errorText(e)}`, 'error', 7000);
+    store.notify(`${prefix}: ${errorText(e)}`, 'error', 7000);
   }
   // The pull fetched on its own, so a local recount is enough to clear (or keep) the badge.
-  void refreshGitStatus(false);
+  if (id === store.selectedProjectId) void refreshGitStatus(false);
 });
+const syncing = computed(() => !!store.selectedProjectId && pulling.busyFor(store.selectedProjectId));
+function gitPull(): void {
+  const id = store.selectedProjectId;
+  if (id && isBound.value) void pulling.run(id);
+}
 
 // Footer git read-out for the selected project: its current branch, and the Pull badge —
 // commits waiting upstream for that branch, GitHub Desktop-style. The api fetches the remote
@@ -2029,7 +2216,8 @@ const pullHint = computed(() => {
 .shell--min :deep(.k-rail__name),
 .shell--min :deep(.k-rail__minion),
 .shell--min :deep(.k-rail__mcp),
-.shell--min :deep(.k-rail__agents) {
+.shell--min :deep(.k-rail__agents),
+.shell--min :deep(.k-rail__more) {
   display: none;
 }
 .shell--min :deep(.k-rail__initials) {
@@ -2037,8 +2225,8 @@ const pullHint = computed(() => {
 }
 // The tree collapses to the icon strip like the rail always did: the workspace row keeps
 // its colour dot as the group's marker and drops the name, the chevron and the end slot
-// that carries the count and the «+» — a 76px column has no room for three controls, and
-// the group cannot be added to from a strip that cannot show which group it is. With the
+// that carries the count and the «⋮» — a 76px column has no room for three controls; a right
+// click on a tile opens its menu instead (docs/specs/2026-12-12-sidebar-item-menu.md). With the
 // chevron gone the mark itself opens the group, and isExpanded() reads the rail's own
 // `railOpen` set while `shell--min` is on rather than the full-width folds.
 .shell--min :deep(.k-ws__name),

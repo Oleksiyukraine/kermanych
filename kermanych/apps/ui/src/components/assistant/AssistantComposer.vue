@@ -54,6 +54,7 @@
       @dragover.prevent
     >
       <KHelperPicker :open="pickerOpen" @select="onHelper" @close="closePicker" />
+      <KPromptHistoryPicker :open="historyOpen" @select="(text) => (draft = text)" @close="closeHistory" />
       <textarea
         ref="fieldEl"
         v-model="draft"
@@ -161,6 +162,7 @@ import { computed, nextTick, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { prependHelper } from '@kermanych/core';
 import KHelperPicker from 'components/kit/KHelperPicker.vue';
+import KPromptHistoryPicker from 'components/kit/KPromptHistoryPicker.vue';
 import KIcon from 'components/kit/KIcon.vue';
 import KImageThumb from 'components/kit/KImageThumb.vue';
 import { imageUrls } from '../../lib/image-viewer';
@@ -175,6 +177,8 @@ import { useDictationWords } from '../../composables/useDictationWords';
 import { ATTACH_ACCEPT, type AttachedFile } from '../../lib/files';
 import { SUPPORTED_IMAGE_TYPES } from '../../lib/images';
 import { useDraft } from '../../lib/drafts';
+import { rememberPrompt } from '../../lib/prompt-history';
+import { opensHistorySearch, usePromptHistory } from '../../composables/usePromptHistory';
 import { useOmpCheck } from 'stores/omp-check';
 
 const props = defineProps<{
@@ -278,6 +282,7 @@ function submit(): void {
   draft.value = '';
   clearAttachments();
   emit('submit', text, files);
+  rememberPrompt(text);
 }
 
 // Put a ready-made question into the field and send it — ЦУК's example chips.
@@ -313,6 +318,20 @@ function onHelper(name: string): void {
   draft.value = prependHelper(draft.value, name);
 }
 
+// The sent prompts, shared with every other composer (lib/prompt-history.ts): ↑ / ↓ at the very
+// start / end of the text, Ctrl+R for the search panel, whose pick replaces the draft.
+const history = usePromptHistory({ el: () => fieldEl.value, set: (v) => (draft.value = v) });
+const historyOpen = ref(false);
+function closeHistory(): void {
+  historyOpen.value = false;
+  void nextTick(() => {
+    const el = fieldEl.value;
+    if (!el) return;
+    el.focus();
+    el.setSelectionRange(el.value.length, el.value.length);
+  });
+}
+
 // Enter sends; Shift+Enter inserts a newline. Enter mid-IME-composition is ignored, so
 // committing a Ukrainian or CJK candidate does not fire the message. `/` on an empty draft
 // opens the picker instead of typing the slash, exactly as in KComposer.
@@ -328,6 +347,12 @@ function onKeydown(e: KeyboardEvent): void {
     pickerOpen.value = true;
     return;
   }
+  if (opensHistorySearch(e)) {
+    e.preventDefault();
+    historyOpen.value = true;
+    return;
+  }
+  if (history.onKeydown(e)) return;
   if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
   e.preventDefault();
   submit();

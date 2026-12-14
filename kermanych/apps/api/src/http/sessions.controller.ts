@@ -14,6 +14,15 @@ function findingFailure(err: unknown): Error {
   return message === "session not found" || message === "finding not found" ? new NotFoundException(message) : new BadRequestException(message);
 }
 
+// Where a word prediction is asked: the whole draft and a caret offset inside it.
+function predictionPoint(b: { text?: unknown; cursor?: unknown }): { text: string; cursor: number } {
+  if (typeof b?.text !== "string") throw new BadRequestException("text must be a string");
+  const cursor = b.cursor;
+  if (typeof cursor !== "number" || !Number.isInteger(cursor) || cursor < 0 || cursor > b.text.length)
+    throw new BadRequestException("cursor must be an offset within the text");
+  return { text: b.text, cursor };
+}
+
 @Controller("sessions")
 export class SessionsController {
   constructor(
@@ -162,6 +171,30 @@ export class SessionsController {
     } catch (err) {
       throw sessionFailure(err);
     }
+  }
+
+  // Composer word completion (docs/specs/2026-12-14-composer-history-and-word-completion.md):
+  // the rest of the word at `cursor`, from the session's running omp child, or null. Sent per
+  // keystroke, so it never wakes a dormant session. `cursor` becomes an omp RPC field: a UTF-16
+  // offset that must lie within the text.
+  @Post(":id/predict-word")
+  async predictWord(@Param("id") id: string, @Body() b: { text?: unknown; cursor?: unknown }) {
+    const { text, cursor } = predictionPoint(b);
+    try {
+      return { suffix: await this.sup.predictWord(id, text, cursor) };
+    } catch (err) {
+      throw sessionFailure(err);
+    }
+  }
+
+  // Whether the suggestion shown at `text`/`cursor` was taken: omp tunes its engine with it.
+  @Post(":id/predict-word/feedback")
+  predictWordFeedback(@Param("id") id: string, @Body() b: { text?: unknown; cursor?: unknown; suggestion?: unknown; accepted?: unknown }) {
+    const { text, cursor } = predictionPoint(b);
+    if (typeof b.suggestion !== "string" || !b.suggestion) throw new BadRequestException("suggestion is required");
+    if (typeof b.accepted !== "boolean") throw new BadRequestException("accepted must be a boolean");
+    this.sup.predictWordFeedback(id, text, cursor, b.suggestion, b.accepted);
+    return { ok: true };
   }
 
   // Model and/or reasoning effort of an existing session. `provider` is required alongside a
