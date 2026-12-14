@@ -142,6 +142,8 @@ import {
   minionBaseCheckLine,
   minionTakeoverAllowed,
   minionTakeoverPrompt,
+  minionTakebackAllowed,
+  minionTakebackPrompt,
   MINION_TIME_CAP_MS,
   MINION_GRACE_MS,
   type MinionResult,
@@ -2613,13 +2615,19 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       return projectWorktreeConfigPrompt(await readProjectSetupFiles(cwd)) + block;
     }
     if (!session.deepAnalysis || !firstPrompt.trim()) return firstPrompt;
+    return this.deepAnalysisOpening(session, firstPrompt, cwd);
+  }
+
+  // `task` wrapped in the deep-analysis instruction plus the resolved `deep-analysis` skill. The
+  // wrapper alone is a complete ask when the skill cannot be resolved.
+  private async deepAnalysisOpening(session: Session, task: string, cwd: string): Promise<string> {
     let block = "";
     try {
       block = (await this.skills.assignedForNames(this.aiScope(session), [DEEP_ANALYSIS_SKILL], cwd)).block;
     } catch (err) {
       console.warn(`[supervisor] no deep-analysis skill for ${session.id}: ${(err as Error).message}`);
     }
-    return deepAnalysisPrompt(firstPrompt, { questionnaire: this.registry.getQuestionnaireSettings().enabled }) + block;
+    return deepAnalysisPrompt(task, { questionnaire: this.registry.getQuestionnaireSettings().enabled }) + block;
   }
 
   // Undo launch's git side effects: the worktree (or the in-place checkout) and the branch, in
@@ -3668,6 +3676,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // run first. A voice transcript is never a command (deliverNow).
     const cmd = opts.voice ? null : parseCommand(text);
     if (cmd?.name === "minion") await this.handToMinion(id, text, cmd.args);
+    else if (cmd?.name === "take" || cmd?.name === "deep") await this.takeBackFromMinion(id, text, cmd.args, cmd.name === "deep");
     else {
       // The operator took over a «Посіпака» run: it works again, with no clock from here on.
       this.attendMinionRun(id);
@@ -3727,16 +3736,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       throw new CodedError("minion_takeover_running", "Посіпака вже веде цю сесію сам.");
 
     this.forgetMinionRun(id);
-    const l = this.map.get(id);
-    if (l) {
-      // Stopped on purpose: its exit is neither an `error` nor a failed run.
-      l.live.status = "stopped";
-      this.stopPoll(l);
-      await l.rpc.stop().catch(() => {});
-      this.map.delete(id);
-      this.toolDetails.dropSession(id);
-      this.skillLabels.delete(id);
-    }
+    await this.stopForRespawn(id);
     // A result of an earlier run (its «потрібне рішення») is over: this run has none yet.
     this.registry.updateSession(id, { minion: true, minionResult: undefined });
     const run: MinionRun = { phase: "work", takeover: true };
@@ -3755,17 +3755,72 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
         Object.assign(run, { phase: "idle", attended: true });
         this.saveMinionRun(id);
       } else this.forgetMinionRun(id);
-      const woken = this.map.get(id);
-      if (woken) {
-        woken.live.status = "stopped";
-        this.stopPoll(woken);
-        await woken.rpc.stop().catch(() => {});
-        this.map.delete(id);
-      }
+      await this.stopForRespawn(id);
       this.pushUpdate(id);
       throw err;
     }
     this.startMinionClock(id);
+  }
+
+  // `/take` and `/deep` (docs/specs/2026-12-14-minion-needs-decision-handoff.md): the reverse of
+  // `/minion`. The operator takes a «Посіпака» session back — mostly one that stopped on
+  // «потрібне рішення» — and goes on with the agent on the same conversation and branch, as an
+  // ordinary session or, with `deep`, as a «Глибокий аналіз». The row stops being a minion run,
+  // so the respawned child has its ask tools again and no `report_outcome`; its prompt says the
+  // card's rules are gone and the analysis above is the starting point. Nothing is told to
+  // MinionService: the run counts toward neither the failures nor the pause. A refusal is
+  // thrown, so the composer gets the text back.
+  private async takeBackFromMinion(id: string, text: string, note: string, deep: boolean): Promise<void> {
+    const row = this.registry.listSessions().find((x) => x.id === id);
+    if (!row) throw new Error("session not found");
+    this.refuseManagedClaude(row);
+    if (!minionTakebackAllowed(row))
+      throw new CodedError("minion_takeback_unsupported", "Забрати в Посіпаки можна лише відкриту сесію, яку він веде.");
+
+    this.forgetMinionRun(id);
+    await this.stopForRespawn(id);
+    this.registry.updateSession(id, { minion: false, minionResult: undefined, ...(deep ? { deepAnalysis: true } : {}) });
+    try {
+      await this.liveOrResume(id);
+      this.appendEntry(id, this.userEntry(text));
+      this.appendEntry(
+        id,
+        this.noticeEntry(
+          deep
+            ? { text: "сесію забрано в Посіпаки як глибокий аналіз: агент спершу обговорить рішення з вами", code: "minion_takeback_deep_started" }
+            : { text: "сесію забрано в Посіпаки: агент продовжить від свого аналізу з вами", code: "minion_takeback_started" },
+        ),
+      );
+      this.pushUpdate(id);
+      // The card loses «потрібне рішення» now, not at the next settle: the facts carry no verdict.
+      void this.queueTaskReport(id, this.map.get(id)?.transcript);
+      const body = minionTakebackPrompt(note, { deep });
+      const s = this.registry.listSessions().find((x) => x.id === id)!;
+      const prompt = deep ? await this.deepAnalysisOpening(s, body, this.sessionDir(s, this.boundProject(s.projectId))) : body;
+      await this.sendAsKermanych(id, prompt, "prompt");
+    } catch (err) {
+      // Nothing went in: the session is the stopped minion run it was, waiting on the operator, and
+      // a child woken without the minion's mode is dropped, so the next message respawns it as one.
+      this.registry.updateSession(id, { minion: true, minionResult: row.minionResult, deepAnalysis: row.deepAnalysis });
+      this.minionRuns.set(id, { phase: "idle", attended: true });
+      this.saveMinionRun(id);
+      await this.stopForRespawn(id);
+      this.pushUpdate(id);
+      throw err;
+    }
+  }
+
+  // A child stopped on purpose so the next wake respawns it in another mode (`/minion`, `/take`):
+  // its exit is neither an `error` nor a failed run.
+  private async stopForRespawn(id: string): Promise<void> {
+    const l = this.map.get(id);
+    if (!l) return;
+    l.live.status = "stopped";
+    this.stopPoll(l);
+    await l.rpc.stop().catch(() => {});
+    this.map.delete(id);
+    this.toolDetails.dropSession(id);
+    this.skillLabels.delete(id);
   }
 
   // Kermanych's own prompt into a session: a fired trigger's agent, a PR request, a merged
@@ -6940,6 +6995,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   private forgetMinionRun(id: string): void {
     const run = this.minionRuns.get(id);
     if (!run) return;
+    // A branch check or a docs or PR turn on its way holds this object: it must not go ahead.
+    run.advancing = false;
     this.clearMinionClock(run);
     this.minionRuns.delete(id);
     if (!this.destroyed) this.registry.setRunState(id, undefined);

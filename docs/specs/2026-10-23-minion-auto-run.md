@@ -306,7 +306,9 @@ Kermanych acts on the last outcome:
 - `needs_decision` → the card settles at `in_review`, the lane for cards that wait on a person,
   with «потрібне рішення» and the summary as its reason. The session stays in «Агенти». The
   operator answers it like any session. The minion then continues, and its next `ready` leads to
-  the PR.
+  the PR. Or the operator takes the session back — «Продовжити зі мною» (`/take`) or «Глибокий
+  аналіз» (`/deep`), docs/specs/2026-12-14-minion-needs-decision-handoff.md — and it goes on as an
+  ordinary session on the same conversation, without the minion's rules.
 - No outcome → treated like `needs_decision` with the reason «завершив без підсумку», and it
   counts as a failure. A turn the operator started by writing to the run is theirs: when it ends
   without a verdict it settles like any turn and counts for nothing.

@@ -2931,9 +2931,10 @@ request with nobody watching.
     changes, the card closes in «Завершені» with «не потрібно» and the evidence in its tooltip.
     Changes left on the branch put it on «На ревʼю» with «потрібне рішення» instead. The
     project's carry files (`.env`) do not count as changes;
-  - `needs_decision`: the card lands on «На ревʼю» with «потрібне рішення» and the reason.
-    Answer the session in «Агенти» like any other; the minion goes on and opens the PR when it
-    is done.
+  - `needs_decision`: the card lands on «На ревʼю» with «потрібне рішення» and the reason — in
+    your agent language, its first sentence naming the decision needed. Answer the session in
+    «Агенти» and the minion goes on under its own rules and opens the PR when it is done, or take
+    the session back with «Продовжити зі мною» / «Глибокий аналіз» (below).
 - **Old cards and findings.** Most of what it runs is findings and old backlog cards, so its
   default instruction has it check first that the card still applies (`not_needed` when it does
   not, `needs_decision` when the problem does not reproduce or the code exists only on another
@@ -2991,8 +2992,24 @@ request with nobody watching.
   It works for an open agent session with a branch, also on a project where the minion is not
   activated; a research, discussion, review, design, «Синергія», scheduled or native session is
   refused. The run takes a place in the machine's minion cap and has the 2-hour limit, but its
-  result counts toward neither the failures nor the pause. Writing to the session takes it back,
-  as with any minion run; `/minion` again hands it over again.
+  result counts toward neither the failures nor the pause. Writing to the session goes on with
+  the run, as with any minion run; `/minion` again hands it over again.
+- **Take a session back: `/take`, `/deep`.** The reverse of `/minion` (spec:
+  `docs/specs/2026-12-14-minion-needs-decision-handoff.md`). «Продовжити зі мною» (`/take`) and
+  «Глибокий аналіз» (`/deep`, «Продовжити як глибокий аналіз» in the `/` list) sit beside
+  «потрібне рішення» in the session header, and on the «Дошка» card when its session is on this
+  machine (the card button also opens the session). Either one keeps the conversation and the
+  branch, and the session stops being a minion run: the agent is restarted on the same
+  conversation with its tools for asking you back and without `report_outcome`, and is told that
+  its analysis is the starting point and the card's minion rules (smallest change, stop before an
+  API or schema change) no longer apply. `/take` has it ask the decision its report named before
+  implementing it; `/deep` makes the session a «Глибокий аналіз» — the task document and your
+  questions first, code after your approval. Text after the command reaches the agent as your
+  words. «потрібне рішення» leaves the card at once and the card moves on with the session's new
+  turn; the minion's report stays in the transcript. The run counts toward neither the failures
+  nor the pause, and «Аналітика» counts the session as an ordinary agent session from then on.
+  It works for any open minion session, a run still working on its own included (its turn is
+  cut, like ■).
 
 ### «Тестувальник» (QA runs)
 

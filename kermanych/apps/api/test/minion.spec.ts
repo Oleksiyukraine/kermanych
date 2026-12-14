@@ -22,6 +22,8 @@ import {
   agentById,
   minionFindingLine,
   minionTakeoverPrompt,
+  minionTakebackPrompt,
+  deepAnalysisPrompt,
   renderInstruction,
   type RpcEvent,
   type ServerEvent,
@@ -974,6 +976,78 @@ describe("`/minion` hands a session over (docs/specs/2026-11-09-minion-takeover.
     const spawned = spawns.length;
     await expect(sup.sendMessage(s!.id, "/minion", "prompt")).rejects.toMatchObject({ code: "minion_takeover_running" });
     expect(spawns).toHaveLength(spawned);
+  });
+});
+
+describe("`/take` and `/deep` take a session back (docs/specs/2026-12-14-minion-needs-decision-handoff.md)", () => {
+  const tools = async (browser: BrowserMcpService, id: string) =>
+    ((await browser.handle(id, { jsonrpc: "2.0", id: 1, method: "tools/list" })) as { result: { tools: { name: string }[] } }).result.tools.map((t) => t.name);
+
+  it("needs_decision → «Продовжити як глибокий аналіз»: the same conversation, with the ask tools, as a deep analysis", async () => {
+    const { minion, bindProject, minionSessions, sup, row, childOf, report, registry, browser } = make();
+    bindProject("p1");
+    card({ id: "a", projectId: "p1" });
+    await minion.poll();
+    const [s] = minionSessions();
+    const first = childOf(s!.id);
+    first.emit({ type: "agent_start" } as RpcEvent);
+    await report(s!.id, { outcome: "needs_decision", summary: "Which stage first: S1 alone, or S1–S3?" });
+    first.emit({ type: "agent_end" } as RpcEvent);
+    expect(row(s!.id).status).toBe("in_review");
+    // Another run failed since: the take-back must neither reset nor raise the count.
+    registry.setMinionSettings({ cap: 1, failures: 1 });
+    const spawned = spawns.length;
+
+    await sup.sendMessage(s!.id, "/deep start with S1", "prompt");
+
+    // The minion's child is stopped without failing the session; the fresh one is no minion run.
+    expect(first.alive).toBe(false);
+    expect(spawns).toHaveLength(spawned + 1);
+    const { child, opts } = spawns.at(-1)!;
+    expect(row(s!.id).status).not.toBe("error");
+    expect(row(s!.id).minion).toBeUndefined();
+    expect(row(s!.id).minionResult).toBeUndefined();
+    expect(row(s!.id).deepAnalysis).toBe(true);
+    expect(((opts.configPaths as string[] | undefined) ?? []).map((p) => readFileSync(p, "utf8"))).not.toContain(NO_ASK_OVERLAY);
+    expect((opts.hostTools as { name: string }[]).map((t) => t.name)).toEqual(["ask_decisions", "hand_to_operator"]);
+    expect(await tools(browser, s!.id)).not.toContain("report_outcome");
+    expect(child.prompts).toEqual([deepAnalysisPrompt(minionTakebackPrompt("start with S1", { deep: true }), { questionnaire: true })]);
+    expect(child.prompts[0]).toContain("start with S1");
+    expect(sup.getTranscript(s!.id)).toContainEqual(expect.objectContaining({ kind: "notice", code: "minion_takeback_deep_started" }));
+    // The card's report drops the verdict, so «потрібне рішення» leaves the card.
+    await vi.waitFor(() => expect(registry.listReportOutbox().find((r) => r.taskId === "a")?.write.session.minion).toBeUndefined());
+
+    // A turn that ends without a verdict is an ordinary turn now: no «завершив без підсумку».
+    turn(child);
+    await flush();
+    expect(row(s!.id).minionResult).toBeUndefined();
+    expect(minion.state()).toMatchObject({ failures: 1, running: 0 });
+  });
+
+  it("takes a run that still works on its own, frees its place in the cap, and refuses a session that is no minion run", async () => {
+    const { minion, bindProject, minionSessions, sup, row, childOf, registry } = make();
+    bindProject("p1");
+    card({ id: "a", projectId: "p1" });
+    await minion.poll();
+    const [s] = minionSessions();
+    const first = childOf(s!.id);
+    first.emit({ type: "agent_start" } as RpcEvent);
+    expect(minion.state().running).toBe(1);
+
+    await sup.sendMessage(s!.id, "/take", "prompt");
+
+    expect(first.alive).toBe(false);
+    const { child, opts } = spawns.at(-1)!;
+    expect(child.prompts).toEqual([minionTakebackPrompt("", { deep: false })]);
+    expect((opts.hostTools as { name: string }[]).map((t) => t.name)).toContain("ask_decisions");
+    expect(row(s!.id).minion).toBeUndefined();
+    expect(row(s!.id).deepAnalysis).toBeUndefined();
+    expect(sup.getTranscript(s!.id)).toContainEqual(expect.objectContaining({ kind: "notice", code: "minion_takeback_started" }));
+    expect(minion.state().running).toBe(0);
+
+    const plain = registry.createSession({ projectId: "p1", name: "n", task: "t", worktreePath: "", branch: "b" });
+    await expect(sup.sendMessage(plain.id, "/take", "prompt")).rejects.toMatchObject({ code: "minion_takeback_unsupported" });
+    await expect(sup.sendMessage(s!.id, "/deep", "prompt")).rejects.toMatchObject({ code: "minion_takeback_unsupported" });
   });
 });
 

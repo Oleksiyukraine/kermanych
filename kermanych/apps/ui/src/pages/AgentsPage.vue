@@ -335,6 +335,24 @@
                     @click="findingInvestigationAction.run(selectedSession)"
                   >{{ t('agents.investigation.finding') }}</KBtn>
                 </template>
+                <!-- «Потрібне рішення» (docs/specs/2026-12-14-minion-needs-decision-handoff.md):
+                     take the session back from «Посіпака» on the same conversation — as an
+                     ordinary session, or as a deep analysis. -->
+                <template v-if="selectedDecision && minionTakebackAllowed(selectedSession)">
+                  <KBtn
+                    variant="primary"
+                    :loading="takebackAction.busy.value"
+                    :disabled="selectedBlocked"
+                    v-tip="t('agents.actions.takebackTip')"
+                    @click="onTakeback(selectedSession, 'attended')"
+                  >{{ t('agents.actions.takeback') }}</KBtn>
+                  <KBtn
+                    :loading="takebackDeepAction.busy.value"
+                    :disabled="selectedBlocked"
+                    v-tip="t('agents.actions.takebackDeepTip')"
+                    @click="onTakeback(selectedSession, 'deep')"
+                  >{{ t('agents.actions.takebackDeep') }}</KBtn>
+                </template>
                 <KIconButton
                   v-if="selectedSession.status !== 'merged'"
                   :disabled="selectedPending"
@@ -1280,7 +1298,7 @@ import KMinionMark from 'components/kit/KMinionMark.vue';
 import KScheduleMark from 'components/kit/KScheduleMark.vue';
 import KDecisionMark from 'components/kit/KDecisionMark.vue';
 import KNotNeededMark from 'components/kit/KNotNeededMark.vue';
-import { cardDecisionReason, cardNotNeededReason, sessionDecisionReason, sessionNotNeededReason } from '../lib/minion';
+import { cardDecisionReason, cardNotNeededReason, sessionDecisionReason, sessionNotNeededReason, takebackCommand, type TakebackMode } from '../lib/minion';
 import KSplitButton from 'components/kit/KSplitButton.vue';
 import { listedUnder, previewProjectOf, repoNames, sessionOwner, sessionRepoIds, sharedWith, taskRepoIds } from '../lib/task-repos';
 import KIcon, { type KIconName } from 'components/kit/KIcon.vue';
@@ -1295,7 +1313,7 @@ import KModal from 'components/kit/KModal.vue';
 import KCheckbox from 'components/kit/KCheckbox.vue';
 import KField from 'components/kit/KField.vue';
 import KSelect from 'components/kit/KSelect.vue';
-import { INVESTIGATION_CARD_KIND, minionTakeoverAllowed, platformHasBrowser, platformHasDevice } from '@kermanych/core';
+import { INVESTIGATION_CARD_KIND, minionTakebackAllowed, minionTakeoverAllowed, platformHasBrowser, platformHasDevice } from '@kermanych/core';
 import { useNow } from '../composables/useNow';
 import { useMarkSeen } from '../composables/useMarkSeen';
 import { hasDraft, sessionDraftKey, taskDraftKey } from '../lib/drafts';
@@ -2420,6 +2438,10 @@ const summaryAction = useAsyncAction((s: Session) => store.sendMessage(s.id, t('
 // The header's «Посіпака» button sends the composer's own command, so both reach the one api
 // path (docs/specs/2026-11-09-minion-takeover.md); a refusal comes back as the toast.
 const minionAction = useAsyncAction((s: Session) => store.sendMessage(s.id, '/minion', nextMode(s)));
+// Its reverse beside «потрібне рішення»: the composer's `/take` and `/deep`, one action each so
+// the pressed button is the one that spins.
+const takebackAction = useAsyncAction((s: Session) => store.sendMessage(s.id, takebackCommand('attended'), nextMode(s)));
+const takebackDeepAction = useAsyncAction((s: Session) => store.sendMessage(s.id, takebackCommand('deep'), nextMode(s)));
 // «Розслідування» (docs/specs/2026-12-14-investigation-card.md): «Виправити» turns the same session
 // into an agent on a branch; «Знахідка» asks it to file the conclusion; ✓ ends it without git.
 const fixInvestigationAction = useAsyncAction(async (s: Session) => {
@@ -2443,6 +2465,8 @@ const actionInFlight = computed(
     resumeNativeAction.busy.value ||
     restartAction.busy.value ||
     minionAction.busy.value ||
+    takebackAction.busy.value ||
+    takebackDeepAction.busy.value ||
     fixInvestigationAction.busy.value ||
     findingInvestigationAction.busy.value ||
     finishInvestigationAction.busy.value,
@@ -3218,6 +3242,10 @@ async function onRestart(): Promise<void> {
 
 async function onMinion(s: Session): Promise<void> {
   if (!sessionBlocked(s)) await minionAction.run(s);
+}
+
+async function onTakeback(s: Session, mode: TakebackMode): Promise<void> {
+  if (!sessionBlocked(s)) await (mode === 'deep' ? takebackDeepAction : takebackAction).run(s);
 }
 
 // The composer's effort chip and model picker, save-on-change: the chip shows the pick (and a
