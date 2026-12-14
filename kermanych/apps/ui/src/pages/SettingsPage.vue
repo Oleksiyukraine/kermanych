@@ -2411,6 +2411,9 @@ const hasCapture = typeof window !== 'undefined' && !!window.kermanych?.capture;
 const KEYMAP: readonly { act: string; keys: string; where: string }[] = [
   { act: 'settings.keymap.acts.sendMsg', keys: '⏎', where: 'settings.keymap.where.composer' },
   { act: 'settings.keymap.acts.newLine', keys: '⇧⏎', where: 'settings.keymap.where.composer' },
+  { act: 'settings.keymap.acts.historyStep', keys: '↑ ↓', where: 'settings.keymap.where.composer' },
+  { act: 'settings.keymap.acts.historySearch', keys: '⌃R', where: 'settings.keymap.where.composer' },
+  { act: 'settings.keymap.acts.acceptWord', keys: '⇥ →', where: 'settings.keymap.where.composer' },
   { act: 'settings.keymap.acts.runTask', keys: '⌘⏎', where: 'settings.keymap.where.agentLauncher' },
   { act: 'settings.keymap.acts.prevNextMsg', keys: '⌥↑ ⌥↓', where: 'settings.keymap.where.sessionLog' },
   { act: 'settings.keymap.acts.resizePane', keys: '← →', where: 'settings.keymap.where.divider' },

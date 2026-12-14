@@ -4000,6 +4000,19 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     return this.merge(saved);
   }
 
+  // Composer word completion (docs/specs/2026-12-14-composer-history-and-word-completion.md,
+  // decision 4): asked of the session's RUNNING child only. A hint is never worth a respawn, so
+  // a dormant session, a dead child or a native session (no RPC child here) answers null.
+  async predictWord(id: string, text: string, cursor: number): Promise<string | null> {
+    const l = this.map.get(id);
+    return l?.rpc.isAlive() ? l.rpc.predictWord(text, cursor) : null;
+  }
+
+  predictWordFeedback(id: string, text: string, cursor: number, suggestion: string, accepted: boolean): void {
+    const l = this.map.get(id);
+    if (l?.rpc.isAlive()) l.rpc.predictWordFeedback(text, cursor, suggestion, accepted);
+  }
+
   // The composer's model/effort picker on a RUNNING session. omp addresses a model by
   // provider + id (`set_model`), so a bare model needs the catalogue to resolve its provider;
   // effort is a level in its own right. The live child is told first, then the row is written,

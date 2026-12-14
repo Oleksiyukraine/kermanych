@@ -2302,6 +2302,9 @@ export const en: MessageSchema = {
         newLine: 'New line in the message',
         runTask: 'Run a task',
         prevNextMsg: 'Previous / next of your messages',
+        historyStep: 'Earlier / later sent message (at the start / end of the text)',
+        historySearch: 'Search sent messages',
+        acceptWord: 'Accept the grey word completion (Tab adds a space)',
         resizePane: 'Resize the panel (⇧ — triple)',
         switchNav: 'Switch the navigation segment',
         openRow: 'Open a table row',
@@ -4158,6 +4161,15 @@ export const en: MessageSchema = {
       filterLabel: 'Filter helpers',
       empty: 'nothing found',
       command: 'command',
+    },
+    // Ctrl+R in the composer (spec 2026-12-14-composer-history-and-word-completion).
+    historyPicker: {
+      title: 'Message history',
+      filter: 'search history…',
+      filterLabel: 'Search sent messages',
+      empty: 'nothing found',
+      none: 'messages you send will show up here',
+      moreLines: 'lines: +{n}',
     },
     filePicker: {
       title: 'Project files',

@@ -262,6 +262,24 @@ export class RpcSession implements AgentRuntime {
     if (!r.success) throw new Error(r.error ?? "compact failed");
   }
 
+  // Word completion for the composer (omp RPC «Word prediction»): the rest of the word being
+  // typed, or null. omp applies the terminal editor's gates itself and answers a request that a
+  // newer one replaced with null; a refused request (the prediction daemon down or backing off)
+  // is null too, as the contract asks hosts to read it. The bound covers the daemon's first
+  // start, which loads its engine and can take up to about two minutes.
+  async predictWord(text: string, cursor: number): Promise<string | null> {
+    const r = await this.command("predict_word", { text, cursor }, 120_000);
+    if (!r.success) return null;
+    const suffix = (r.data as { suffix?: unknown } | undefined)?.suffix;
+    return typeof suffix === "string" && suffix ? suffix : null;
+  }
+
+  // Whether the suggestion shown at `text`/`cursor` was taken; tunes the engine's learned state.
+  // Fire-and-forget like `prompt`: nothing waits on its acknowledgement.
+  predictWordFeedback(text: string, cursor: number, suggestion: string, accepted: boolean) {
+    this.write({ id: `req_${++this.seq}`, type: "predict_word_feedback", text, cursor, suggestion, accepted });
+  }
+
   // Drain the paged message history (used to rehydrate a resumed session's transcript).
   async getAllMessages(): Promise<unknown[]> {
     const out: unknown[] = [];
