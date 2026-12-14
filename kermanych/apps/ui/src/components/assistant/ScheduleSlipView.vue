@@ -125,12 +125,14 @@ const task = computed(() => schedules.tasks?.find((x) => x.id === slip.value?.sc
 const zone = computed(() => task.value?.timeZone ?? machineTimeZone());
 const failed = computed(() => slip.value?.status === 'skipped' || slip.value?.status === 'failed');
 
-// How it ended when that is news: a run that did not happen, a missed reminder, a late catch-up.
+// How it ended when that is news: a run that did not happen, a missed reminder, a late catch-up,
+// one the computer's sleep held back.
 const badge = computed(() => {
   const s = slip.value;
   if (!s) return '';
   if (failed.value && s.status) return t(`cuk.schedule.status.${s.status}`);
   if (!s.late) return '';
+  if (s.reason === 'asleep') return t('cuk.notifications.slip.afterWake');
   return t(s.kind === 'reminder' ? 'cuk.notifications.slip.missed' : 'cuk.notifications.slip.late');
 });
 
