@@ -26,55 +26,72 @@
       <KBtn :loading="retry.busy.value" @click="retry.run()">{{ t('board.findings.retry') }}</KBtn>
     </div>
     <KSkeleton v-else-if="phase === 'skeleton'" variant="rows" :rows="6" />
-    <ul v-else-if="visible.length" class="inbox__list">
-      <li
-        v-for="f in visible"
-        :key="f.id"
-        class="inbox__item"
-        :class="{ 'inbox__item--dismissed': f.status === 'dismissed', 'inbox__item--open': expanded.has(f.id) }"
+    <!-- Open vulnerabilities first, as their own block (lib/findings.ts `groupFindings`); the
+         blocks are titled only when there are two. -->
+    <div v-else-if="visible.length" class="inbox__groups">
+      <section
+        v-for="g in groups"
+        :key="g.key"
+        class="inbox__group"
+        :class="`inbox__group--${g.key}`"
+        :aria-label="t(`board.findings.group.${g.key}`)"
       >
-        <div class="inbox__row">
-          <button type="button" class="inbox__toggle" :aria-expanded="expanded.has(f.id)" @click="toggle(f.id)">
-            <span class="inbox__caret mono" aria-hidden="true">{{ expanded.has(f.id) ? '▾' : '▸' }}</span>
-            <span class="inbox__name">{{ f.title }}</span>
-          </button>
-          <KTag class="inbox__kind">{{ t(`agents.findings.kind.${f.kind}`) }}</KTag>
-          <span class="inbox__meta mono">
-            <span v-if="multiProject" class="inbox__project">{{ projectName(f.projectId) ?? t('board.findings.removedProject') }}</span>
-            <span class="inbox__session">
-              <KMinionMark v-if="f.sessionOrigin === 'minion'" icon-only />
-              <KScheduleMark v-else-if="f.sessionOrigin === 'schedule'" :name="scheduleName(f)" icon-only />
-              <span class="inbox__session-name">{{ f.sessionName }}</span>
-            </span>
-            <span>{{ renderTime(t, relativeTime(f.createdAt, now)) }}</span>
-            <span v-if="findingSeenBy(f) > 1" v-tip="t('agents.findings.seenByTip')">{{
-              t('agents.findings.seenBy', { n: findingSeenBy(f) }, findingSeenBy(f))
-            }}</span>
-          </span>
-          <FindingState v-if="f.status !== 'open'" class="inbox__state" :finding="f" :card-title="cardTitle(f)" />
-        </div>
-        <div v-if="expanded.has(f.id)" class="inbox__body">
-          <FindingBody :finding="f" />
-          <FindingFoot
-            :finding="f"
-            :card-title="cardTitle(f)"
-            :busy="dismissAction.busyFor(f.id)"
-            :show-state="false"
-            @file="openFile(f)"
-            @dismiss="dismissAction.run(f.id)"
+        <h2 v-if="groups.length > 1" class="inbox__group-head mono">
+          {{ t(`board.findings.group.${g.key}`) }} · {{ g.rows.length }}
+        </h2>
+        <ul class="inbox__list">
+          <li
+            v-for="f in g.rows"
+            :key="f.id"
+            class="inbox__item"
+            :class="{ 'inbox__item--dismissed': f.status === 'dismissed', 'inbox__item--open': expanded.has(f.id) }"
           >
-            <!-- Only while this machine still holds the session: the operator may have deleted it. -->
-            <button
-              v-if="store.sessions.some((s) => s.id === f.sessionId)"
-              type="button"
-              class="inbox__link"
-              :title="t('agents.findings.openSessionTip')"
-              @click="openSession(f.sessionId)"
-            >{{ t('agents.findings.openSession') }}</button>
-          </FindingFoot>
-        </div>
-      </li>
-    </ul>
+            <div class="inbox__row">
+              <button type="button" class="inbox__toggle" :aria-expanded="expanded.has(f.id)" @click="toggle(f.id)">
+                <span class="inbox__caret mono" aria-hidden="true">{{ expanded.has(f.id) ? '▾' : '▸' }}</span>
+                <span class="inbox__name">{{ f.title }}</span>
+              </button>
+              <KTag class="inbox__kind" :class="{ 'inbox__kind--security': f.kind === 'security' }">{{
+                t(`agents.findings.kind.${f.kind}`)
+              }}</KTag>
+              <span class="inbox__meta mono">
+                <span v-if="multiProject" class="inbox__project">{{ projectName(f.projectId) ?? t('board.findings.removedProject') }}</span>
+                <span class="inbox__session">
+                  <KMinionMark v-if="f.sessionOrigin === 'minion'" icon-only />
+                  <KScheduleMark v-else-if="f.sessionOrigin === 'schedule'" :name="scheduleName(f)" icon-only />
+                  <span class="inbox__session-name">{{ f.sessionName }}</span>
+                </span>
+                <span>{{ renderTime(t, relativeTime(f.createdAt, now)) }}</span>
+                <span v-if="findingSeenBy(f) > 1" v-tip="t('agents.findings.seenByTip')">{{
+                  t('agents.findings.seenBy', { n: findingSeenBy(f) }, findingSeenBy(f))
+                }}</span>
+              </span>
+              <FindingState v-if="f.status !== 'open'" class="inbox__state" :finding="f" :card-title="cardTitle(f)" />
+            </div>
+            <div v-if="expanded.has(f.id)" class="inbox__body">
+              <FindingBody :finding="f" />
+              <FindingFoot
+                :finding="f"
+                :card-title="cardTitle(f)"
+                :busy="dismissAction.busyFor(f.id)"
+                :show-state="false"
+                @file="openFile(f)"
+                @dismiss="dismissAction.run(f.id)"
+              >
+                <!-- Only while this machine still holds the session: the operator may have deleted it. -->
+                <button
+                  v-if="store.sessions.some((s) => s.id === f.sessionId)"
+                  type="button"
+                  class="inbox__link"
+                  :title="t('agents.findings.openSessionTip')"
+                  @click="openSession(f.sessionId)"
+                >{{ t('agents.findings.openSession') }}</button>
+              </FindingFoot>
+            </div>
+          </li>
+        </ul>
+      </section>
+    </div>
     <!-- Said only once a list for this scope has answered. -->
     <p v-else-if="shown && phase === 'ready'" class="inbox__empty mono">
       {{ shown.length ? t('board.findings.noMatch') : t(`board.findings.empty.${status}`) }}
@@ -101,7 +118,7 @@ import FindingBody from './FindingBody.vue';
 import FindingFoot from './FindingFoot.vue';
 import FindingState from './FindingState.vue';
 import { api } from '../../lib/api';
-import { FINDING_AGES, filterFindings, type FindingAge } from '../../lib/findings';
+import { FINDING_AGES, filterFindings, groupFindings, type FindingAge } from '../../lib/findings';
 import { relativeTime, renderTime } from '../../lib/time';
 import { errorText, useAsyncAction } from '../../composables/useAsyncAction';
 import { useFindingDecisions } from '../../composables/useFindingDecisions';
@@ -212,6 +229,7 @@ const visible = computed(() =>
     ? filterFindings(shown.value, { kind: kind.value, projectId: multiProject.value ? projectFilter.value : '', age: age.value }, now.value)
     : [],
 );
+const groups = computed(() => groupFindings(visible.value));
 const countLine = computed(() => {
   const n = visible.value.length;
   const total = shown.value?.length ?? 0;
@@ -300,6 +318,28 @@ function openSession(id: string): void {
   gap: var(--k-sp-2);
 }
 
+.inbox__groups {
+  display: flex;
+  flex-direction: column;
+  gap: var(--k-sp-4);
+}
+
+.inbox__group-head {
+  margin: 0;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--k-line);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--k-muted);
+}
+
+.inbox__group--security .inbox__group-head {
+  color: var(--k-danger);
+  border-bottom-color: color-mix(in srgb, var(--k-danger) 45%, var(--k-line));
+}
+
 .inbox__list {
   margin: 0;
   padding: 0;
@@ -363,6 +403,14 @@ function openSession(id: string): void {
 
 .inbox__kind {
   flex: none;
+}
+
+// A vulnerability is told apart at a glance, in any block and in any state. Two classes: KTag's
+// own scoped rule has the same weight otherwise.
+.inbox__row .inbox__kind--security {
+  color: var(--k-danger);
+  background: color-mix(in srgb, var(--k-danger) 10%, transparent);
+  border-color: color-mix(in srgb, var(--k-danger) 45%, var(--k-line));
 }
 
 .inbox__meta {

@@ -1652,6 +1652,10 @@ export const en: MessageSchema = {
       },
       noMatch: 'Nothing matches these filters.',
       retry: 'Try again',
+      group: {
+        security: 'Open vulnerabilities',
+        rest: 'Other findings',
+      },
     },
     viewSwitch: {
       tasks: 'Tasks',

@@ -93,6 +93,24 @@ export function filterFindings<F extends Pick<ProjectFinding, 'kind' | 'projectI
   });
 }
 
+/** One block of the inbox: open vulnerabilities, then everything else. */
+export type FindingGroup<F> = { key: 'security' | 'rest'; rows: F[] };
+
+/**
+ * The inbox's rows in blocks: the open vulnerabilities first, so a leaked key does not wait
+ * among docs fixes, then every other row. Each block keeps the list's own order (newest first).
+ * Empty blocks are left out, so a list without open vulnerabilities is one block, as before.
+ */
+export function groupFindings<F extends Pick<AgentFinding, 'kind' | 'status'>>(list: readonly F[]): FindingGroup<F>[] {
+  const security: F[] = [];
+  const rest: F[] = [];
+  for (const f of list) (f.kind === 'security' && f.status === 'open' ? security : rest).push(f);
+  const groups: FindingGroup<F>[] = [];
+  if (security.length) groups.push({ key: 'security', rows: security });
+  if (rest.length) groups.push({ key: 'rest', rows: rest });
+  return groups;
+}
+
 /**
  * The open findings of a scope as the sessions already report them (`Session.openFindings`),
  * without a request: `total` is the «Знахідки» tab's count, `signature` changes whenever any

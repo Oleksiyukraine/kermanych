@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { AgentFinding } from "@kermanych/core";
 import {
   filterFindings,
+  groupFindings,
   pickFindingIssueType,
   pickPlaneFindingIssueType,
   scopeOpenFindings,
@@ -99,6 +100,28 @@ describe("filterFindings", () => {
   });
   it("counts a row exactly that old as older", () =>
     expect(filterFindings([{ kind: "bug", projectId: "a", createdAt: ago(7) }], { kind: "all", projectId: "", age: "week" }, now)).toHaveLength(1));
+});
+
+describe("groupFindings", () => {
+  const rows = [
+    { id: "docsNew", kind: "docs", status: "open" },
+    { id: "secNew", kind: "security", status: "open" },
+    { id: "bug", kind: "bug", status: "open" },
+    { id: "secFiled", kind: "security", status: "filed" },
+    { id: "secOld", kind: "security", status: "open" },
+  ] as const;
+  const blocks = (list: readonly (typeof rows)[number][]) =>
+    groupFindings(list).map((g) => [g.key, g.rows.map((r) => r.id)]);
+
+  it("puts the open vulnerabilities first, each block in the list's own order", () =>
+    expect(blocks(rows)).toEqual([
+      ["security", ["secNew", "secOld"]],
+      ["rest", ["docsNew", "bug", "secFiled"]],
+    ]));
+  it("leaves out an empty block", () => {
+    expect(blocks(rows.filter((r) => r.kind !== "security" || r.status !== "open"))).toEqual([["rest", ["docsNew", "bug", "secFiled"]]]);
+    expect(blocks(rows.filter((r) => r.id.startsWith("secN")))).toEqual([["security", ["secNew"]]]);
+  });
 });
 
 // The «Знахідки» tab's count and the inbox's reload signal, from the sessions alone.

@@ -2748,7 +2748,9 @@ problems in its reply.
   the findings of every session of the scope the sidebar selects — a workspace, a project, or all
   projects — including merged and archived sessions and «Посіпака» and «Розклад» runs, which you
   never open again. It shows the open ones by default, with «Усі» for the decided ones too, and
-  filters by kind, project and age. The tab label counts the open ones. Each row names its
+  filters by kind, project and age. The tab label counts the open ones. Open vulnerabilities
+  come first, in their own «Відкриті вразливості» block above the rest, and a vulnerability's
+  kind is marked in red in any state. Each row names its
   session (with a link to it on «Агенти») and opens to the full finding. The session's own
   **Знахідки** tab on «Агенти» lists that session's findings too (a research shows the same list
   behind «Знахідки N» in its panel, and a scheduled run's notification under its text). Its
