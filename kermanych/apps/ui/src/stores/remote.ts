@@ -5,7 +5,7 @@
 // store), so it comes from the local api and never from the cloud.
 import { defineStore } from 'pinia';
 import { ref } from 'vue';
-import type { RemoteState } from '@kermanych/core';
+import type { Locale, RemoteState } from '@kermanych/core';
 import { api } from '../lib/api';
 import { useOrchestrator } from './orchestrator';
 
@@ -60,6 +60,16 @@ export const useRemote = defineStore('remote', () => {
   // Linux (decision 10): the system's own password dialog, once.
   const grantOperator = () => write(() => api.remoteOperator());
   const removeDevice = (id: string) => write(() => api.removeRemoteDevice(id));
+  // The AI hint rechecks first: its state paints like a write's, the answer goes to the caller.
+  async function hint(locale: Locale): Promise<string> {
+    let text = '';
+    await write(async () => {
+      const r = await api.remoteHint(locale);
+      text = r.text;
+      return r.state;
+    });
+    return text;
+  }
 
-  return { state, loadError, load, setEnabled, recheck, grantOperator, removeDevice };
+  return { state, loadError, load, setEnabled, recheck, grantOperator, removeDevice, hint };
 });

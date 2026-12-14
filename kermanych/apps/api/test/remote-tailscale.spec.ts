@@ -1,10 +1,11 @@
 // «Пульт»'s Tailscale side (docs/specs/2026-11-24-mobile-remote-control.md → Tailscale, decisions 6
 // and 10): the CLI's JSON read by pure parsers, and the process calls over a fake runner. No real
 // Tailscale, no network.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ToolError, type RunOptions, type RunResult } from "../src/device/device-proc";
 import {
   chooseHttpsPort,
+  diagnoseStatus,
   findOnPath,
   isOurServeTarget,
   parseOperator,
@@ -114,6 +115,47 @@ describe("serveFailure", () => {
   });
 });
 
+describe("diagnoseStatus (the AI hint's facts, docs/specs/2026-12-14-remote-ai-hint.md)", () => {
+  it("keeps the state, the warnings and the devices, but no names, addresses or logins", () => {
+    const j = JSON.parse(STATUS_RUNNING) as Record<string, unknown>;
+    const status = JSON.stringify({
+      ...j,
+      BackendState: "Running",
+      Health: ["Tailscale could not connect to the DERP server"],
+      Peer: {
+        "nodekey:a": { HostName: "pixel-8-pro", DNSName: "pixel-8-pro.tail1234.ts.net.", TailscaleIPs: ["100.64.0.2"], OS: "android", Online: true, UserID: 12345 },
+        "nodekey:b": { HostName: "work-laptop", DNSName: "work-laptop.tail1234.ts.net.", TailscaleIPs: ["100.64.0.3"], OS: "windows", Online: false, UserID: 777 },
+      },
+    });
+    const d = diagnoseStatus({ code: 0, stdout: status, stderr: "" });
+    expect(d).toEqual({
+      answer: "json",
+      version: "1.78.1",
+      backendState: "Running",
+      health: ["Tailscale could not connect to the DERP server"],
+      magicDns: true,
+      peers: [
+        { os: "android", online: true, sameUser: true },
+        { os: "windows", online: false, sameUser: false },
+      ],
+    });
+    expect(JSON.stringify(d)).not.toMatch(/pixel|laptop|100\.64|example\.com|tail1234/);
+  });
+
+  it("keeps the CLI's own words when it did not answer JSON (the macOS app's GUI reply)", () => {
+    const gui = "The Tailscale GUI failed to start: Cannot run Tailscale GUI. Another instance is already running.\n";
+    expect(diagnoseStatus({ code: 0, stdout: gui, stderr: "" })).toEqual({ answer: "text", exitCode: 0, output: gui.trim() });
+    expect(diagnoseStatus({ code: 1, stdout: "", stderr: "failed to connect to local tailscaled" })).toMatchObject({ answer: "failed", exitCode: 1, output: "failed to connect to local tailscaled" });
+  });
+
+  it("reads a CLI that never answers as a timeout", async () => {
+    const hang = async (cmd: string, args: string[]): Promise<RunResult> => {
+      throw new ToolError(`${cmd} ${args.join(" ")} did not finish in 10 s`, null, "", "");
+    };
+    expect(await new Tailscale(hang, host()).diagnose("ts")).toEqual({ answer: "timeout" });
+  });
+});
+
 // ── Process calls over a fake runner ─────────────────────────────────────────
 
 function host(over: Partial<TailscaleHost> = {}, files: string[] = []): TailscaleHost {
@@ -157,6 +199,25 @@ describe("Tailscale", () => {
     const linux = new Tailscale(runner, host({ platform: "linux" }));
     expect(await linux.isOperator("ts")).toBe(true);
     expect(await new Tailscale(runner, host({ platform: "linux", user: () => ({ username: "bob", uid: 1001 }) })).isOperator("ts")).toBe(false);
+  });
+
+  it("runs the macOS app's binary as its CLI even with no shell environment (the app opened from the Dock)", async () => {
+    // The app bundle's binary is the GUI too: without a shell-like environment or
+    // TAILSCALE_BE_CLI=1 it tries to start a second GUI, prints this and exits 0.
+    const gui = "The Tailscale GUI failed to start: Cannot run Tailscale GUI. Another instance is already running.\n";
+    const appBinary = async (_cmd: string, _args: string[], opts?: RunOptions): Promise<RunResult> => {
+      const env = opts?.env ?? process.env;
+      const cli = env.TAILSCALE_BE_CLI === "1" || env.TERM !== undefined || env.SHLVL !== undefined;
+      return { code: 0, stdout: Buffer.from(cli ? STATUS_RUNNING : gui), stderr: "" };
+    };
+    vi.stubEnv("TERM", undefined);
+    vi.stubEnv("SHLVL", undefined);
+    try {
+      const t = new Tailscale(appBinary, host());
+      expect(await t.status("ts")).toEqual({ running: true, https: true, dnsName: "mac.tail1234.ts.net", login: "operator@example.com" });
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("turns our rule on and off with exactly the documented commands", async () => {

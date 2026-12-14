@@ -82,9 +82,14 @@ function make(opts: { answer?: (line: string) => Answer; cli?: boolean; platform
     pushes.push({ endpoint: sub.endpoint, payload: JSON.parse(payload), ttl: o.TTL, urgency: o.urgency });
     if (sub.endpoint.includes("gone")) throw Object.assign(new Error("gone"), { statusCode: 410 });
   };
-  const service = new RemoteService(registry, supervisor as never, auth as never, { tailscale: new Tailscale(runner, host), sendPush, clientDir: null });
+  const prompts: string[] = [];
+  const ask = async (prompt: string) => {
+    prompts.push(prompt);
+    return "Tailscale відповів вікном замість стану.";
+  };
+  const service = new RemoteService(registry, supervisor as never, auth as never, { tailscale: new Tailscale(runner, host), sendPush, ask, clientDir: null });
   services.push(service);
-  return { registry, events$, published, rows, calls, pushes, service };
+  return { registry, events$, published, rows, calls, pushes, prompts, service };
 }
 
 const services: RemoteService[] = [];
@@ -216,6 +221,33 @@ describe("the lifecycle (decision 6)", () => {
     expect(s.error).toContain("попередній перегляд");
     expect(t.calls.some((c) => c.includes(" serve --") || c.includes(" set "))).toBe(false);
     await expect(t.service.setOperator()).rejects.toThrow();
+  });
+});
+
+describe("the AI hint (docs/specs/2026-12-14-remote-ai-hint.md)", () => {
+  it("rechecks first, gives the model the CLI's own words, and no login or tailnet name", async () => {
+    let status = STATUS;
+    const t = make({
+      answer: (line) => {
+        if (line === `${CLI} status --json`) return status;
+        if (line === `${CLI} serve status --json`) return "{}";
+        return undefined;
+      },
+    });
+    t.service.onModuleInit();
+    await t.service.settled();
+    const ready = await t.service.hint("en");
+    expect(ready.state.tailscale).toMatchObject({ running: true, login: "operator@example.com", dnsName: "mac.tail1234.ts.net" });
+    expect(t.prompts[0]).toContain("Write in English");
+    expect(t.prompts[0]).not.toMatch(/operator@example\.com|tail1234/);
+
+    // Since then the CLI started answering with the GUI's words: the hint sees it, not the old state.
+    status = "The Tailscale GUI failed to start: Cannot run Tailscale GUI. Another instance is already running.";
+    const hint = await t.service.hint("uk");
+    expect(hint.text).toBe("Tailscale відповів вікном замість стану.");
+    expect(hint.state.tailscale).toMatchObject({ installed: true, running: false });
+    expect(t.prompts[1]).toContain("Cannot run Tailscale GUI");
+    expect(t.prompts[1]).toContain("Write in Ukrainian");
   });
 });
 

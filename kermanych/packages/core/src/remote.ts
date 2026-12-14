@@ -6,6 +6,7 @@
 // (apps/remote). Pure: no clock, no storage, no Tailscale shapes.
 
 import type { RpcExtensionUIRequest, RpcExtensionUIResponse, Session, SessionStatus, ToolDetail, ToolStat, TranscriptEntry } from "./types";
+import type { Locale } from "./i18n-codes";
 
 // ── Knobs ───────────────────────────────────────────────────────────────────
 
@@ -77,6 +78,14 @@ export type RemoteState = {
   /** Linux: whether `pkexec` exists, so the section offers the dialog or the `sudo` command. */
   pkexec: boolean;
 };
+
+/**
+ * POST /remote/hint (docs/specs/2026-12-14-remote-ai-hint.md): the checks again, then the AI's short
+ * explanation of what stands in the way and what to do, in the UI's language.
+ */
+export type RemoteHintRequest = { locale: Locale };
+/** `state` after the recheck the hint ran first; `text` is markdown. */
+export type RemoteHint = { state: RemoteState; text: string };
 
 /** «Підключити телефон»: what the desktop shows. */
 export type RemotePairing = {

@@ -165,7 +165,10 @@ Nothing else: no env, files, diff, git, terminal, preview, settings, cloud.
 
 ### Tailscale
 
-- Find the CLI: `tailscale` on `PATH`; on macOS also the App Store / standalone app bundle's binary.
+- Find the CLI: `tailscale` on `PATH`; on macOS also the App Store / standalone app bundle's binary
+  (taken first). That binary is the GUI too and acts as the CLI only in a shell-like environment, so
+  every call runs with `TAILSCALE_BE_CLI=1`: the desktop app opened from the Dock has no `TERM`
+  (docs/specs/2026-12-14-tailscale-app-cli-mode.md).
 - Checks shown in the section: installed, running and signed in (`tailscale status --json`),
   MagicDNS on and HTTPS certificates available; on Linux, whether this user is the operator.
 - On: `tailscale serve --bg --https=<port> http://127.0.0.1:<remote port>`. Off and on quit:

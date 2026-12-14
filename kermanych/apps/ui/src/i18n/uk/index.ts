@@ -2003,6 +2003,11 @@ export const uk = {
         error: 'Не вдалося запустити доступ через Tailscale.',
       },
       recheck: 'Перевірити знову',
+      hint: {
+        ask: 'ШІ: що не так і як виправити',
+        title: 'Підказка ШІ',
+        close: 'Закрити підказку',
+      },
       checks: {
         title: 'Tailscale на цьому комп’ютері',
         installed: 'Tailscale встановлено',

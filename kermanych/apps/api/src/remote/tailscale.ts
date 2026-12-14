@@ -117,6 +117,80 @@ export function parseTailscaleStatus(text: string): TailscaleStatus {
   return { running, https, ...(rawDns ? { dnsName: rawDns } : {}), ...(login ? { login } : {}) };
 }
 
+/**
+ * What the AI hint (docs/specs/2026-12-14-remote-ai-hint.md) tells the model about this
+ * computer's Tailscale beyond the four checks. Decision 4: no hostnames, tailnet names, IPs or
+ * logins — only the CLI's own non-JSON words, which are the evidence, and those capped.
+ */
+export type TailscaleDiagnosis = {
+  /** `json` — `status --json` answered JSON; `text` — something else, exit 0; `failed` — a non-zero exit with no JSON; `timeout` — no answer in time. */
+  answer: "json" | "text" | "failed" | "timeout";
+  exitCode?: number | null;
+  /** The CLI's last lines when it did not answer JSON (the macOS app's GUI text, «failed to connect»…). */
+  output?: string;
+  version?: string;
+  /** `Running`, `NeedsLogin`, `Stopped`, `Starting`, … */
+  backendState?: string;
+  /** Tailscale's own warnings. */
+  health?: string[];
+  magicDns?: boolean;
+  /** The other devices of the tailnet; `sameUser` — signed in as this computer's user. */
+  peers?: { os: string; online: boolean; sameUser: boolean }[];
+};
+
+// The CLI's non-JSON words sent to the model: enough for an error, never a dump.
+const DIAGNOSIS_OUTPUT_LINES = 6;
+const DIAGNOSIS_OUTPUT_CHARS = 600;
+// A tailnet of hundreds of devices says nothing more about «Пульт» than its first ones do.
+const DIAGNOSIS_PEERS = 30;
+
+type DiagnosisJson = {
+  Version?: unknown;
+  BackendState?: unknown;
+  Health?: unknown;
+  CurrentTailnet?: { MagicDNSEnabled?: unknown } | null;
+  Self?: { UserID?: unknown } | null;
+  Peer?: Record<string, { OS?: unknown; Online?: unknown; UserID?: unknown } | null> | null;
+};
+
+function clipOutput(text: string): string | undefined {
+  const lines = text.trim().split(/\r?\n/).slice(-DIAGNOSIS_OUTPUT_LINES).join("\n").trim();
+  return lines ? lines.slice(0, DIAGNOSIS_OUTPUT_CHARS) : undefined;
+}
+
+/** `tailscale status --json`'s raw answer → the diagnosis. Pure; `timedOut` for a call killed by its timeout. */
+export function diagnoseStatus(r: { code: number | null; stdout: string; stderr: string; timedOut?: boolean }): TailscaleDiagnosis {
+  const said = clipOutput(`${r.stdout}\n${r.stderr}`);
+  if (r.timedOut) return { answer: "timeout", ...(said ? { output: said } : {}) };
+  let j: DiagnosisJson | undefined;
+  try {
+    const parsed = JSON.parse(r.stdout) as unknown;
+    if (parsed && typeof parsed === "object") j = parsed as DiagnosisJson;
+  } catch {
+    j = undefined;
+  }
+  if (!j) return { answer: r.code === 0 ? "text" : "failed", exitCode: r.code, ...(said ? { output: said } : {}) };
+  const selfUser = j.Self?.UserID;
+  const peers = Object.values(j.Peer ?? {})
+    .filter((p): p is NonNullable<typeof p> => !!p && typeof p === "object")
+    .slice(0, DIAGNOSIS_PEERS)
+    .map((p) => ({
+      os: typeof p.OS === "string" && p.OS ? p.OS : "unknown",
+      online: p.Online === true,
+      sameUser: selfUser !== undefined && selfUser !== null && p.UserID === selfUser,
+    }));
+  const health = Array.isArray(j.Health) ? j.Health.filter((h): h is string => typeof h === "string" && h.length > 0) : [];
+  const magicDns = j.CurrentTailnet?.MagicDNSEnabled;
+  return {
+    answer: "json",
+    ...(typeof j.Version === "string" ? { version: j.Version } : {}),
+    ...(typeof j.BackendState === "string" ? { backendState: j.BackendState } : {}),
+    ...(health.length ? { health } : {}),
+    ...(typeof magicDns === "boolean" ? { magicDns } : {}),
+    peers,
+  };
+}
+
 type ServeConfigJson = {
   TCP?: Record<string, { HTTPS?: unknown; HTTP?: unknown; TCPForward?: unknown } | null> | null;
   Web?: Record<string, { Handlers?: Record<string, { Proxy?: unknown; Path?: unknown; Text?: unknown } | null> | null } | null> | null;
@@ -228,7 +302,8 @@ export class Tailscale {
    * The CLI, or undefined when Tailscale is not installed (spec → Tailscale → «Find the CLI»).
    * macOS: the app bundle's binary first. It is the only CLI that talks to the App Store /
    * standalone app's daemon; a Homebrew `tailscale` left on PATH talks only to Homebrew's own
-   * `tailscaled` and reads «failed to connect» next to a running app.
+   * `tailscaled` and reads «failed to connect» next to a running app. That binary is the GUI as
+   * well: every call runs it with TAILSCALE_BE_CLI=1 (see `exec`).
    */
   findCli(): string | undefined {
     if (this.host.platform === "darwin" && this.host.executable(MACOS_APP_CLI)) return MACOS_APP_CLI;
@@ -242,8 +317,23 @@ export class Tailscale {
 
   /** A stopped tailscaled answers with an error and no JSON: that is «not running», not a failure. */
   async status(cli: string): Promise<TailscaleStatus> {
-    const r = await this.runner(cli, ["status", "--json"], { timeoutMs: QUERY_TIMEOUT_MS, allowFail: true });
+    const r = await this.exec(cli, ["status", "--json"], { timeoutMs: QUERY_TIMEOUT_MS, allowFail: true });
     return parseTailscaleStatus(r.stdout.toString("utf8"));
+  }
+
+  /** The AI hint's facts: `status --json` once more, kept raw enough to tell a GUI reply or a hang from a stopped Tailscale. */
+  async diagnose(cli: string): Promise<TailscaleDiagnosis> {
+    try {
+      const r = await this.exec(cli, ["status", "--json"], { timeoutMs: QUERY_TIMEOUT_MS, allowFail: true });
+      return diagnoseStatus({ code: r.code, stdout: r.stdout.toString("utf8"), stderr: r.stderr });
+    } catch (err) {
+      // `run` rejects only on a timeout (the macOS app's binary starting its GUI never exits) or
+      // a spawn failure, which `allowFail` does not cover.
+      const timedOut = err instanceof ToolError && / did not finish in /.test(err.message);
+      if (timedOut) return diagnoseStatus({ code: null, stdout: err.stdout, stderr: err.stderr, timedOut });
+      const output = clipOutput((err as Error).message);
+      return { answer: "failed", ...(output ? { output } : {}) };
+    }
   }
 
   /** Always true off Linux: there `tailscale serve` needs no extra right. */
@@ -251,19 +341,19 @@ export class Tailscale {
     if (this.host.platform !== "linux") return true;
     const user = this.host.user();
     if (user.uid === 0) return true;
-    const r = await this.runner(cli, ["debug", "prefs"], { timeoutMs: QUERY_TIMEOUT_MS, allowFail: true });
+    const r = await this.exec(cli, ["debug", "prefs"], { timeoutMs: QUERY_TIMEOUT_MS, allowFail: true });
     return r.code === 0 && parseOperator(r.stdout.toString("utf8"), user);
   }
 
   async serveStatus(cli: string): Promise<Map<number, string[]>> {
-    const r = await this.runner(cli, ["serve", "status", "--json"], { timeoutMs: QUERY_TIMEOUT_MS, allowFail: true });
+    const r = await this.exec(cli, ["serve", "status", "--json"], { timeoutMs: QUERY_TIMEOUT_MS, allowFail: true });
     return r.code === 0 ? parseServeStatus(r.stdout.toString("utf8")) : new Map();
   }
 
   /** Our rule on: the tailnet's `https://<host>:<httpsPort>` → the remote server. Throws `serveFailure` words. */
   async serveOn(cli: string, httpsPort: number, localPort: number): Promise<void> {
     try {
-      await this.runner(cli, ["serve", "--bg", `--https=${httpsPort}`, `http://127.0.0.1:${localPort}`], { timeoutMs: SERVE_TIMEOUT_MS });
+      await this.exec(cli, ["serve", "--bg", `--https=${httpsPort}`, `http://127.0.0.1:${localPort}`], { timeoutMs: SERVE_TIMEOUT_MS });
     } catch (err) {
       throw new Error(serveFailure(err));
     }
@@ -272,10 +362,21 @@ export class Tailscale {
   /** Our rule off — only that port's rule, the operator's own config stays (decision 6). */
   async serveOff(cli: string, httpsPort: number): Promise<void> {
     try {
-      await this.runner(cli, ["serve", `--https=${httpsPort}`, "off"], { timeoutMs: SERVE_TIMEOUT_MS });
+      await this.exec(cli, ["serve", `--https=${httpsPort}`, "off"], { timeoutMs: SERVE_TIMEOUT_MS });
     } catch (err) {
       throw new Error(serveFailure(err));
     }
+  }
+
+  /**
+   * The CLI, always with TAILSCALE_BE_CLI=1 (docs/specs/2026-12-14-tailscale-app-cli-mode.md). The
+   * macOS app's binary acts as the CLI only in a shell-like environment (TERM, SHLVL) or with that
+   * switch; the packaged Kermanych opened from the Dock has neither, and the binary then tries to
+   * start a second GUI, prints «Cannot run Tailscale GUI», exits 0, and every check reads «not
+   * running». Any other `tailscale` ignores the variable.
+   */
+  private exec(cli: string, args: string[], opts: RunOptions): Promise<RunResult> {
+    return this.runner(cli, args, { ...opts, env: { ...process.env, TAILSCALE_BE_CLI: "1" } });
   }
 
   /** Decision 10: `pkexec <cli> set --operator=<user>` — the system's own password dialog, once. */

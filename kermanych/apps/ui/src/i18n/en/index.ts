@@ -1983,6 +1983,11 @@ export const en: MessageSchema = {
         error: 'Could not start access through Tailscale.',
       },
       recheck: 'Check again',
+      hint: {
+        ask: 'AI: what is wrong and how to fix it',
+        title: 'AI hint',
+        close: 'Close the hint',
+      },
       checks: {
         title: 'Tailscale on this computer',
         installed: 'Tailscale is installed',

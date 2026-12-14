@@ -68,7 +68,8 @@ export type KIconName =
   | 'feedback'
   | 'info'
   | 'moreVertical'
-  | 'folder';
+  | 'folder'
+  | 'sparkles';
 </script>
 
 <script setup lang="ts">
@@ -301,6 +302,15 @@ const ICONS: Record<KIconName, readonly string[]> = {
   moreVertical: ['M11 12a1 1 0 1 0 2 0a1 1 0 1 0-2 0', 'M11 5a1 1 0 1 0 2 0a1 1 0 1 0-2 0', 'M11 19a1 1 0 1 0 2 0a1 1 0 1 0-2 0'],
   // «Показати теку» in the same menu — Lucide's folder.
   folder: ['M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z'],
+  // ШІ-підказка «Пульта» — Lucide's sparkles: «ask the AI» without starting a session, which is
+  // what KAiMark's «ШІ» badge promises (docs/specs/2026-12-14-remote-ai-hint.md, decision 1).
+  sparkles: [
+    'M9.94 15.5A2 2 0 0 0 8.5 14.06l-6.13-1.58a.5.5 0 0 1 0-.96L8.5 9.94A2 2 0 0 0 9.94 8.5l1.58-6.13a.5.5 0 0 1 .96 0L14.06 8.5A2 2 0 0 0 15.5 9.94l6.13 1.58a.5.5 0 0 1 0 .96L15.5 14.06a2 2 0 0 0-1.44 1.44l-1.58 6.13a.5.5 0 0 1-.96 0z',
+    'M20 3v4',
+    'M22 5h-4',
+    'M4 17v2',
+    'M5 18H3',
+  ],
 };
 
 const props = defineProps<{ name: KIconName }>();
