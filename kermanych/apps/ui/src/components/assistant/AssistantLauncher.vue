@@ -13,6 +13,7 @@
       'asst-launch--out': overlay.open || overlay.unread || notifications.unread || anyBusy,
       'asst-launch--free': !docked,
       'asst-launch--held': !!dragAt,
+      'asst-launch--mirrored': facesLeft,
     }"
     :style="spotStyle"
     v-tip="launcherTip"
@@ -291,11 +292,18 @@ const room = computed(() => ({
 // Where the character is while it is carried; null when it is not.
 const dragAt = ref<{ left: number; top: number } | null>(null);
 const docked = computed(() => !dragAt.value && (assistantMascotSpot.value?.x ?? 0) === 0);
-const spotStyle = computed(() => {
+const spotAt = computed(() => {
   const spot = assistantMascotSpot.value;
-  const at = dragAt.value ?? (spot && { left: spot.x * room.value.w, top: spot.y * room.value.h });
+  return dragAt.value ?? (spot && { left: spot.x * room.value.w, top: spot.y * room.value.h });
+});
+const spotStyle = computed(() => {
+  const at = spotAt.value;
   return at ? { left: `${at.left}px`, top: `${at.top}px`, bottom: 'auto' } : undefined;
 });
+// Every drawing looks right, into the app. Standing in the right half of the window (its middle
+// past the window's), the character turns round to look left, into the app again — while it is
+// carried too, so it turns as it crosses the middle.
+const facesLeft = computed(() => (spotAt.value?.left ?? 0) > room.value.w / 2);
 
 let grab: { id: number; x0: number; y0: number; dx: number; dy: number } | null = null;
 // The click a drop ends with is not a summons.
@@ -527,6 +535,37 @@ useCircleGesture(assistantGestureOn, () => overlay.summon());
   &:focus-visible {
     cursor: grabbing;
     transform: rotate(-6deg) scale(1.08);
+  }
+}
+
+// In the right half it looks left: the drawing turns round, and the tilt and the shoulder dot
+// follow it. Only the drawing is mirrored, so the button's own transforms keep the same
+// function lists and still interpolate smoothly.
+.asst-launch :deep(.mascot) {
+  transition: transform 0.28s ease;
+}
+
+.asst-launch.asst-launch--mirrored {
+  :deep(.mascot) {
+    transform: scaleX(-1);
+  }
+
+  .asst-launch__dot {
+    right: auto;
+    left: 6px;
+  }
+
+  &:hover,
+  &:focus-visible {
+    transform: rotate(6deg);
+  }
+
+  &.asst-launch--held {
+    &,
+    &:hover,
+    &:focus-visible {
+      transform: rotate(6deg) scale(1.08);
+    }
   }
 }
 

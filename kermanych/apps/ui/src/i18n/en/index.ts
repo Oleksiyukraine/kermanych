@@ -354,6 +354,10 @@ export const en: MessageSchema = {
       unarchive: 'Return to active',
       agentMap: 'Agent map — this session’s subagents',
       minion: 'Hand to Minion (/minion): the agent makes the remaining decisions itself and opens a PR',
+      takeback: 'Continue with me',
+      takebackTip: 'Take the session back from Minion (/take): the agent continues from its analysis and asks you',
+      takebackDeep: 'Deep analysis',
+      takebackDeepTip: 'Continue as a deep analysis (/deep): the agent discusses the decisions with you and writes the document before any code',
     },
     map: {
       title: 'Agent map',
@@ -4208,6 +4212,10 @@ export const en: MessageSchema = {
       unassigned: 'Unassigned',
       assignee: 'Assignee: {name}',
       noAssignee: 'No assignee',
+      takeback: 'Continue with me',
+      takebackTip: 'Take the session back from Minion and open it: the agent continues from its analysis and asks you',
+      takebackDeep: 'Deep analysis',
+      takebackDeepTip: 'Take the session back from Minion as a deep analysis: the agent discusses the decisions with you and writes the document before any code',
     },
     fileView: {
       fileLabel: 'File {path}',
@@ -5042,6 +5050,7 @@ export const en: MessageSchema = {
     minion_takeover_unsupported:
       'Only an open agent session with a branch can be handed to Minion — not a chat, discussion, review, Synergy or scheduled run.',
     minion_takeover_running: 'Minion is already running this session on its own.',
+    minion_takeback_unsupported: 'Only an open session that Minion runs can be taken back from it.',
     // Decision questionnaire (2026-12-02-decision-questionnaire spec).
     questionnaire_closed: 'This questionnaire is already closed: the agent no longer waits for it.',
     questionnaire_invalid: 'The questionnaire is not complete: pick an option or write your own answer in every question.',
@@ -5171,6 +5180,8 @@ export const en: MessageSchema = {
     context_compacted: 'context compacted — the conversation history was condensed and token budget freed',
     context_compact_failed: 'could not compact context: {reason}',
     minion_takeover_started: 'session handed to Minion: the agent makes the remaining decisions itself and opens a PR',
+    minion_takeback_started: 'session taken back from Minion: the agent continues from its analysis with you',
+    minion_takeback_deep_started: 'session taken back from Minion as a deep analysis: the agent discusses the decisions with you first',
     base_fetch_failed: 'Could not update origin/{base} — the branch was created from {ref} as of the last successful fetch, so the base may not be the latest.',
     pr_behind_base: 'The PR is missing {count} commit from origin/{base}: the agent did not merge the base or did not push the merge. Press “Commit” in the “Finish the session” window. | The PR is missing {count} commits from origin/{base}: the agent did not merge the base or did not push the merge. Press “Commit” in the “Finish the session” window.',
     conflict_fix_merged_clean: 'Merged origin/{base} with no conflicts and pushed {branch}.',

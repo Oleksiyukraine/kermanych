@@ -38,6 +38,24 @@
       <KSpinner v-if="pending" :size="10" class="k-kanban-card__pending" />
       <span class="k-kanban-card__where">{{ project }} · {{ time }}</span>
     </div>
+    <!-- «Потрібне рішення» with its session on this machine: take it back from «Посіпака»
+         (docs/specs/2026-12-14-minion-needs-decision-handoff.md). Clicks stay off the card's own
+         click, which opens the editor. -->
+    <div v-if="needsDecision && takeback" class="k-kanban-card__actions" @click.stop @keydown.stop>
+      <KBtn
+        variant="primary"
+        :loading="takebackBusy === 'attended'"
+        :disabled="!!takebackBusy"
+        v-tip="t('kit.kanbanCard.takebackTip')"
+        @click="emit('takeback', 'attended')"
+      >{{ t('kit.kanbanCard.takeback') }}</KBtn>
+      <KBtn
+        :loading="takebackBusy === 'deep'"
+        :disabled="!!takebackBusy"
+        v-tip="t('kit.kanbanCard.takebackDeepTip')"
+        @click="emit('takeback', 'deep')"
+      >{{ t('kit.kanbanCard.takebackDeep') }}</KBtn>
+    </div>
   </div>
 </template>
 
@@ -57,6 +75,7 @@ import KDecisionMark from './KDecisionMark.vue';
 import KNotNeededMark from './KNotNeededMark.vue';
 import KSpinner from './KSpinner.vue';
 import KSkeleton from './KSkeleton.vue';
+import KBtn from './KBtn.vue';
 
 // `assignee` is the resolved person, not an id: the card cannot look one up, and the board
 // already owns that resolution for its filter and its editor. `null` is «не призначено».
@@ -79,6 +98,10 @@ const props = defineProps<{
   needsDecision?: string | undefined;
   // «Не потрібно», the agent's evidence (lib/minion.ts cardNotNeededReason); absent otherwise.
   notNeeded?: string | undefined;
+  // The card's «Посіпака» session lives on this machine: «потрібне рішення» gets its two ways
+  // back into a conversation. `takebackBusy`: the one in flight.
+  takeback?: boolean | undefined;
+  takebackBusy?: 'attended' | 'deep' | undefined;
   // A move or launch of this card is waiting for its result (stores/pending): dimmed, spinning.
   pending?: boolean | undefined;
   // The roster that resolves `assignee` is not read yet: a placeholder face, never a raw id.
@@ -93,7 +116,7 @@ const assigneeHint = computed(() =>
   props.assignee ? t('kit.kanbanCard.assignee', { name: props.assignee.name }) : t('kit.kanbanCard.noAssignee'),
 );
 
-const emit = defineEmits<{ click: [] }>();
+const emit = defineEmits<{ click: []; takeback: [mode: 'attended' | 'deep'] }>();
 </script>
 
 <style scoped lang="scss">
@@ -158,6 +181,13 @@ const emit = defineEmits<{ click: [] }>();
   font-family: var(--k-font-mono);
   font-size: var(--k-fs-xs);
   color: var(--k-faint);
+}
+
+.k-kanban-card__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--k-sp-1);
+  padding-top: var(--k-sp-1);
 }
 
 // Wraps: two marks («посіпака» with «потрібне рішення» or «не потрібно») and the project/time

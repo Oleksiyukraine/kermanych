@@ -219,7 +219,10 @@
           :auto-run="task.autoRun"
           :needs-decision="cardDecisionReason(t, task)"
           :not-needed="cardNotNeededReason(t, task)"
+          :takeback="!!takebackSessionOf(task)"
+          :takeback-busy="takebackBusy(task.id)"
           @click="openEdit(task)"
+          @takeback="(mode) => onTakeback(task, mode)"
         />
 
         <p v-if="!byColumn[col.key]?.length" class="board__column-empty mono">—</p>
@@ -261,7 +264,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
-import { INVESTIGATION_CARD_KIND, type Project } from '@kermanych/core';
+import { INVESTIGATION_CARD_KIND, minionTakebackAllowed, type Project, type Session } from '@kermanych/core';
 import type { Task, TaskStatus, WorkspaceMember } from '@kermanych/cloud';
 import { ACTIVE_STATUSES } from '@kermanych/core/status';
 import { useAuth } from 'stores/auth';
@@ -275,7 +278,7 @@ import KKanbanCard from 'components/kit/KKanbanCard.vue';
 import KSkeleton from 'components/kit/KSkeleton.vue';
 import KSpinner from 'components/kit/KSpinner.vue';
 import { useLoadPhase } from '../composables/useLoadPhase';
-import { useAsyncAction } from '../composables/useAsyncAction';
+import { useAsyncAction, useKeyedAction } from '../composables/useAsyncAction';
 import KKanbanColumn from 'components/kit/KKanbanColumn.vue';
 import { useNow } from '../composables/useNow';
 import { useDelayedTrue } from '../composables/useDelayedTrue';
@@ -285,7 +288,7 @@ import { api } from '../lib/api';
 import { installReconcile } from '../lib/reconcile';
 import { UNASSIGNED, filterTasks, scopedProjectIds } from '../lib/scope';
 import { boardTasks } from '../lib/tasks-view';
-import { cardDecisionReason, cardNotNeededReason } from '../lib/minion';
+import { cardDecisionReason, cardNotNeededReason, sessionNeedsDecision, takebackCommand, type TakebackMode } from '../lib/minion';
 import { repoNames, sharedWith, taskRepoIds } from '../lib/task-repos';
 import { useTaskEditor } from 'stores/task-editor';
 import JiraBoardView from 'components/jira/JiraBoardView.vue';
@@ -924,6 +927,28 @@ function openCreate(): void {
 }
 function openEdit(task: Task): void {
   taskEditor.openTaskEditor({ origin: 'board', card: task, forceStop: openForceStop });
+}
+
+// «Потрібне рішення» (docs/specs/2026-12-14-minion-needs-decision-handoff.md): a card whose
+// «Посіпака» session lives on this machine and waits on a decision can be taken back from here.
+// The button sends the composer's `/take` or `/deep` and opens the session in «Агенти», where
+// the conversation goes on; a refusal is the toast.
+function takebackSessionOf(task: Task): Session | undefined {
+  return local.sessions.find((s) => s.taskId === task.id && minionTakebackAllowed(s) && sessionNeedsDecision(s));
+}
+const takeback = useKeyedAction(async (_key: string, s: Session, mode: TakebackMode) => {
+  await local.sendMessage(s.id, takebackCommand(mode), 'prompt');
+  local.revealSession(s);
+  void router.push({ name: 'agents' });
+});
+function takebackBusy(taskId: string): TakebackMode | undefined {
+  if (takeback.busyFor(`${taskId}:attended`)) return 'attended';
+  if (takeback.busyFor(`${taskId}:deep`)) return 'deep';
+  return undefined;
+}
+async function onTakeback(task: Task, mode: TakebackMode): Promise<void> {
+  const s = takebackSessionOf(task);
+  if (s && !takebackBusy(task.id)) await takeback.run(`${task.id}:${mode}`, s, mode);
 }
 
 // «Завантажити ще» (decision 6): the next page of the workspace; a refusal is a toast.
