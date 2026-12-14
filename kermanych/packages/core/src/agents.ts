@@ -166,6 +166,25 @@ const MARKETER = [
   "## Card\n{{task}}",
 ].join("");
 
+// «Розслідувач» (docs/specs/2026-12-14-investigation-card.md, decision 11): the opening of a
+// «Розслідування» card. A thin wrapper like the marketer's: the method and the conclusion's form
+// live in the `investigation` skill, which the launch always pastes after this text. `{{servers}}`
+// are the MCP servers the operator ticked and Kermanych checked just before the launch;
+// `{{checkout}}` is where the project's checkout stands against the base the environment runs.
+const INVESTIGATOR = [
+  "You are «Розслідувач» (Investigator): you find out what happened to a concrete record or incident ",
+  "on a running environment, from its data and the code, and you change nothing.\n\n",
+  "Data sources Kermanych checked for you just now (MCP servers of this repository):\n{{servers}}\n\n",
+  "{{checkout}}\n\n",
+  "- Follow the `investigation` skill: hypotheses first, then evidence from the data and the code, ",
+  "then the conclusion in its fixed form.\n",
+  "- Only read: never write to a data source, even when a tool allows it.\n",
+  "- When a source refuses or the data is not there, say so and stop guessing; never invent records, ",
+  "numbers or log lines.\n",
+  "- Do not fix anything: the operator presses «Виправити» to continue this conversation on a branch.\n\n",
+  "## Card\n{{task}}",
+].join("");
+
 // «Синергія» (docs/specs/2026-11-06-synergy.md, decision 7): the prototyping agent's role. It
 // rides the system prompt append on every spawn, not the opening prompt: the child starts with
 // none (it waits for the operator's first request) and must keep its role across resumes and
@@ -518,6 +537,9 @@ export const EXPLORATORY_TESTER_AGENT_ID = "exploratory-tester";
 // «Маркетолог» (docs/specs/2026-12-02-marketer-agent.md): the mode of a card (`tasks.marketer`),
 // never a trigger's agent (it needs a card).
 export const MARKETER_AGENT_ID = "marketer";
+// «Розслідувач» (docs/specs/2026-12-14-investigation-card.md, decision 11): the opening of a card
+// marked `tasks.kind = 'investigation'`, never a trigger's agent (it needs a card and the gate).
+export const INVESTIGATOR_AGENT_ID = "investigator";
 
 export const AGENTS: readonly AgentDef[] = [
   { id: "review", labelKey: "agents.role.review", kind: "session", instruction: REVIEW, holes: ["task", "base", "branch", "diff"] },
@@ -527,6 +549,7 @@ export const AGENTS: readonly AgentDef[] = [
   { id: "resolve-conflict", labelKey: "agents.role.resolve-conflict", kind: "procedure", instruction: RESOLVE_CONFLICT, holes: ["files"] },
   { id: MINION_AGENT_ID, labelKey: "agents.role.minion", kind: "session", instruction: MINION, holes: ["task"] },
   { id: MARKETER_AGENT_ID, labelKey: "agents.role.marketer", kind: "session", instruction: MARKETER, holes: ["platform", "analytics", "task"] },
+  { id: INVESTIGATOR_AGENT_ID, labelKey: "agents.role.investigator", kind: "session", instruction: INVESTIGATOR, holes: ["servers", "checkout", "task"] },
   { id: SYNERGY_AGENT_ID, labelKey: "agents.role.synergy", kind: "session", instruction: SYNERGY, holes: [] },
   { id: SYNERGY_IMPLEMENT_AGENT_ID, labelKey: "agents.role.synergy-implement", kind: "session", instruction: SYNERGY_IMPLEMENT, holes: ["branch", "base", "brief"] },
   { id: TESTER_AGENT_ID, labelKey: "agents.role.tester", kind: "session", instruction: TESTER, holes: ["loginPath", "task", "accounts", "notes", "items"] },

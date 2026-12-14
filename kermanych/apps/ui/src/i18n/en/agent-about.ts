@@ -27,6 +27,19 @@ export const agentAbout: typeof uk = {
     adds: 'The product-analytics and analytics-setup skills after the assigned ones, plus the rules on commit co-authorship and keeping docs up to date.',
     ends: 'An analysis ends with a report in the session and Findings you turn into cards. A setup ends with a PR, like any task.',
   },
+  investigator: {
+    tagline: 'Finds out what happened to a record or an incident: data and code, no branch',
+    when: '“New task” ▾ → “Investigation”, or the “Investigation” checkbox in the task form. The mode is stored on the card, so any launch of it — from the backlog, the Board or by a teammate — goes through this agent. It starts from the form only, once every ticked MCP server of the repository answers on this machine. Not with the other modes; neither the Minion nor a trigger runs it.',
+    steps:
+      'Works in the project folder as it is: no worktree, no branch, only read, grep, glob and web_search plus the repository’s MCP servers.\nKnows which branch the folder is on and how far it is from the base the environment runs.\nFollowing the investigation skill, forms hypotheses and gathers evidence from the data and the code, reading only.\nAnswers with a conclusion: the record’s timeline, the cause with a link to the code, the evidence, the verdict.',
+    inputs: {
+      servers: 'The MCP servers you ticked in “Data access”, with their tools — Kermanych checked them before the launch.',
+      checkout: 'The project folder’s branch and commit, and how many commits it is behind or ahead of the base.',
+      task: 'The card name, plus its description when it differs from the name.',
+    },
+    adds: 'The investigation skill after the assigned ones. No commit or documentation rules: an investigation writes nothing.',
+    ends: 'With a conclusion in the session. “Fix” turns the same session into a fix/… branch with the full toolset; “Finding” files the conclusion as a finding; ✓ finishes with no commits or PR.',
+  },
   promote: {
     tagline: 'Moves a research into work with full access',
     when: 'The “▶” button of the Research panel in the avatar window (“Continue as an agent” → “New task”). A trigger can also run it. For a Deep analysis the agent gets that instruction instead.',

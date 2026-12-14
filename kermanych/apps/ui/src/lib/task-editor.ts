@@ -6,7 +6,7 @@
 // Two renamings live here and nowhere else: the form's `text` is the card's `description`, and
 // the fork base is `tasks.branch` (createSessionFromTask feeds it in as the base).
 import type { Task, TaskInsert, TaskPatch, TaskSource } from '@kermanych/cloud';
-import { BRANCH_PREFIXES, type BranchPrefix, type FindingKind, type FindingTarget, type ThinkingLevel } from '@kermanych/core';
+import { BRANCH_PREFIXES, INVESTIGATION_CARD_KIND, type BranchPrefix, type FindingKind, type FindingTarget, type ThinkingLevel } from '@kermanych/core';
 import { cardModesFromCard, estimateMinutesFromText, estimateTextFromMinutes, type NewTaskMode } from './tasks-view';
 import { taskRepoIds } from './task-repos';
 
@@ -42,6 +42,8 @@ export type TaskFields = {
   hidden: boolean;
   deepAnalysis: boolean;
   marketer: boolean;
+  /** «Розслідування» (docs/specs/2026-12-14-investigation-card.md): `tasks.kind = 'investigation'`. */
+  investigation: boolean;
   autoRun: boolean;
 };
 
@@ -142,17 +144,22 @@ export function fieldsProblem(f: TaskFields): 'noTitle' | 'noRepo' | 'estimate' 
 }
 
 // A multi-repo card always runs in worktrees, and the base is one repository's: several fork
-// each from its own default branch.
+// each from its own default branch. An investigation works in one repository and reads the
+// checkout as it is (docs/specs/2026-12-14-investigation-card.md, decisions 2 and 7).
 function launchShape(f: TaskFields): { projectId: string; linked: string[]; worktree: boolean; base: string } {
-  const [projectId = '', ...linked] = f.repos;
+  const [projectId = '', ...rest] = f.repos;
+  const linked = f.investigation ? [] : rest;
   const worktree = f.worktree || linked.length > 0;
-  return { projectId, linked, worktree, base: worktree && !linked.length ? f.baseBranch.trim() : '' };
+  return { projectId, linked, worktree, base: worktree && !linked.length && !f.investigation ? f.baseBranch.trim() : '' };
 }
 
-// The three modes exclude each other (docs/specs/2026-12-02-marketer-agent.md, decision 10);
-// a stored pair from an older client keeps deep analysis first.
-function modesOf(f: TaskFields): { deepAnalysis: boolean; marketer: boolean; autoRun: boolean } {
-  return { deepAnalysis: f.deepAnalysis, marketer: f.marketer && !f.deepAnalysis, autoRun: f.autoRun && !f.deepAnalysis && !f.marketer };
+// The modes exclude each other (docs/specs/2026-12-02-marketer-agent.md, decision 10); a stored
+// pair from an older client keeps the investigation first, then deep analysis.
+function modesOf(f: TaskFields): { deepAnalysis: boolean; marketer: boolean; investigation: boolean; autoRun: boolean } {
+  const investigation = f.investigation;
+  const deepAnalysis = f.deepAnalysis && !investigation;
+  const marketer = f.marketer && !investigation && !deepAnalysis;
+  return { deepAnalysis, marketer, investigation, autoRun: f.autoRun && !investigation && !deepAnalysis && !marketer };
 }
 
 /** Columns only an opener knows (the document a card came from, the finding, the prototype). */
@@ -181,6 +188,7 @@ export function taskInsertFromFields(f: TaskFields, extra: TaskInsertExtra = {})
     hidden: f.hidden,
     deepAnalysis: modes.deepAnalysis,
     ...(modes.marketer ? { marketer: true } : {}),
+    ...(modes.investigation ? { kind: INVESTIGATION_CARD_KIND } : {}),
     autoRun: modes.autoRun,
     ...(linked.length ? { linkedProjectIds: [...linked] } : {}),
     ...(f.branchSlug.trim() ? { branchSlug: f.branchSlug.trim() } : {}),
@@ -204,7 +212,7 @@ export function taskInsertFromFields(f: TaskFields, extra: TaskInsertExtra = {})
  *   within its workspace (docs/specs/2026-12-05-multi-repo-tasks.md, decision 1).
  * The assignee is not here: the editor writes it at once, as the board always did.
  */
-export function taskPatchFromFields(f: TaskFields, openedAutoRun: boolean, card: Pick<Task, 'projectId'>): TaskPatch {
+export function taskPatchFromFields(f: TaskFields, openedAutoRun: boolean, card: Pick<Task, 'projectId' | 'kind'>): TaskPatch {
   const { projectId, linked, worktree, base } = launchShape(f);
   const modes = modesOf(f);
   const estimate = estimateMinutesFromText(f.estimate);
@@ -219,6 +227,9 @@ export function taskPatchFromFields(f: TaskFields, openedAutoRun: boolean, card:
     hidden: f.hidden,
     deepAnalysis: modes.deepAnalysis,
     marketer: modes.marketer,
+    // The mode lives in `tasks.kind`, which other cards use for their own kinds: only an
+    // investigation's is written or cleared here.
+    ...(modes.investigation ? { kind: INVESTIGATION_CARD_KIND } : card.kind === INVESTIGATION_CARD_KIND ? { kind: '' } : {}),
     ...(modes.autoRun !== openedAutoRun ? { autoRun: modes.autoRun } : {}),
     branch: base,
     branchSlug: f.branchSlug.trim(),

@@ -24,7 +24,7 @@
 // per machine by the api (`/machine/resources`); so does the voice conversation's OpenAI key
 // («Голос», stored per machine by the api, `/voice/key`).
 
-import { EXPLORATORY_TESTER_AGENT_ID, MARKETER_AGENT_ID, MINION_AGENT_ID, PLATFORMS, SCENARIO_TESTER_AGENT_ID, SYNERGY_AGENT_ID, SYNERGY_IMPLEMENT_AGENT_ID, TESTER_AGENT_ID, type AgentDef, type EnvEntry, type MachineResources, type Platform, type RepoSkill, type ResourceLimits, type ResourcesUpdate, type SkillView } from '@kermanych/core';
+import { EXPLORATORY_TESTER_AGENT_ID, INVESTIGATOR_AGENT_ID, MARKETER_AGENT_ID, MINION_AGENT_ID, PLATFORMS, SCENARIO_TESTER_AGENT_ID, SYNERGY_AGENT_ID, SYNERGY_IMPLEMENT_AGENT_ID, TESTER_AGENT_ID, type AgentDef, type EnvEntry, type MachineResources, type Platform, type RepoSkill, type ResourceLimits, type ResourcesUpdate, type SkillView } from '@kermanych/core';
 import type { AiAgentSkill, TriggerSource } from '@kermanych/cloud';
 
 export type SettingsScope = 'project' | 'workspace' | 'app';
@@ -341,6 +341,8 @@ const NOT_TRIGGERABLE: readonly string[] = [
   EXPLORATORY_TESTER_AGENT_ID,
   // «Маркетолог» is a card's mode (docs/specs/2026-12-02-marketer-agent.md): it needs a card.
   MARKETER_AGENT_ID,
+  // «Розслідувач» is a card's mode behind its access gate (docs/specs/2026-12-14-investigation-card.md).
+  INVESTIGATOR_AGENT_ID,
 ];
 export function triggerAgentOptions(agents: readonly AgentDef[]): { value: string; labelKey: string }[] {
   return agents.filter((a) => a.instruction && !NOT_TRIGGERABLE.includes(a.id)).map((a) => ({ value: a.id, labelKey: a.labelKey }));

@@ -71,6 +71,7 @@
               <KHarnessMark v-if="data.node.session.kind !== 'task'" :harness="sessionLaunchMode(data.node.session)" />
               <KAnalysisMark v-if="data.node.session.deepAnalysis" />
               <KMarketerMark v-if="data.node.session.marketer" />
+              <KInvestigationMark v-if="data.node.session.investigation" />
               <KMinionMark v-if="data.node.session.minion" kind="running" />
               <KScheduleMark v-if="data.node.session.schedule" :name="data.node.session.schedule.name" />
               <KDecisionMark v-if="sessionDecisionReason(t, data.node.session)" :reason="sessionDecisionReason(t, data.node.session)!" />
@@ -210,6 +211,7 @@ import KStatusDot from 'components/kit/KStatusDot.vue';
 import KHarnessMark from 'components/kit/KHarnessMark.vue';
 import KAnalysisMark from 'components/kit/KAnalysisMark.vue';
 import KMarketerMark from 'components/kit/KMarketerMark.vue';
+import KInvestigationMark from 'components/kit/KInvestigationMark.vue';
 import KMinionMark from 'components/kit/KMinionMark.vue';
 import KScheduleMark from 'components/kit/KScheduleMark.vue';
 import KDecisionMark from 'components/kit/KDecisionMark.vue';

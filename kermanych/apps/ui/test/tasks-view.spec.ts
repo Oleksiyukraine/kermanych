@@ -12,6 +12,7 @@ import {
   estimateTextFromMinutes,
   withAutoRun,
   withDeepAnalysis,
+  withInvestigation,
 } from '../src/lib/tasks-view';
 
 const ME = 'u-me';
@@ -57,26 +58,34 @@ describe('«Оцінка, год»', () => {
 });
 
 // «Дозволити автовиконання» (docs/specs/2026-10-23-minion-auto-run.md, decision 3) and the other
-// two card modes (docs/specs/2026-12-02-marketer-agent.md, decision 10).
+// card modes (docs/specs/2026-12-02-marketer-agent.md, decision 10;
+// docs/specs/2026-12-14-investigation-card.md, decision 12).
 describe('the card modes', () => {
-  it('checking one mode clears the other two; unchecking leaves them alone', () => {
-    const none = { deepAnalysis: false, marketer: false, autoRun: false };
+  it('checking one mode clears the others; unchecking leaves them alone', () => {
+    const none = { deepAnalysis: false, marketer: false, investigation: false, autoRun: false };
     expect(withAutoRun({ ...none, deepAnalysis: true }, true)).toEqual({ ...none, autoRun: true });
     expect(withAutoRun({ ...none, marketer: true }, true)).toEqual({ ...none, autoRun: true });
     expect(withDeepAnalysis({ ...none, autoRun: true }, true)).toEqual({ ...none, deepAnalysis: true });
     expect(withDeepAnalysis({ ...none, marketer: true }, true)).toEqual({ ...none, deepAnalysis: true });
+    expect(withInvestigation({ ...none, autoRun: true }, true)).toEqual({ ...none, investigation: true });
+    expect(withDeepAnalysis({ ...none, investigation: true }, true)).toEqual({ ...none, deepAnalysis: true });
     expect(withAutoRun({ ...none, autoRun: true }, false)).toEqual(none);
     expect(withDeepAnalysis({ ...none, deepAnalysis: true }, false)).toEqual(none);
+    expect(withInvestigation({ ...none, investigation: true }, false)).toEqual(none);
   });
 
-  it('reads the triple from a card, and seeds a new one from the menu', () => {
-    const none = { deepAnalysis: false, marketer: false, autoRun: false };
+  it('reads the modes from a card, and seeds a new one from the menu', () => {
+    const none = { deepAnalysis: false, marketer: false, investigation: false, autoRun: false };
     expect(cardModesFromCard(task({ id: 'a', autoRun: true }))).toEqual({ ...none, autoRun: true });
     expect(cardModesFromCard(task({ id: 'b', deepAnalysis: true, autoRun: true }))).toEqual({ ...none, deepAnalysis: true });
     expect(cardModesFromCard(task({ id: 'c', marketer: true, autoRun: true }))).toEqual({ ...none, marketer: true });
     expect(cardModesFromCard(task({ id: 'd', deepAnalysis: true, marketer: true }))).toEqual({ ...none, deepAnalysis: true });
+    // The investigation is the card's kind: it wins over a stored flag an older client left.
+    expect(cardModesFromCard(task({ id: 'e', kind: 'investigation', deepAnalysis: true, autoRun: true }))).toEqual({ ...none, investigation: true });
+    expect(cardModesFromCard(task({ id: 'f', kind: 'worktree-setup' }))).toEqual(none);
     expect(cardModesFromCard(undefined, 'deepAnalysis')).toEqual({ ...none, deepAnalysis: true });
     expect(cardModesFromCard(undefined, 'marketer')).toEqual({ ...none, marketer: true });
+    expect(cardModesFromCard(undefined, 'investigation')).toEqual({ ...none, investigation: true });
     expect(cardModesFromCard(undefined)).toEqual(none);
   });
 

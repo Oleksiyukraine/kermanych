@@ -251,11 +251,22 @@ export const en: MessageSchema = {
       summary: 'Summary',
       minion: 'Minion',
       marketer: 'Marketer',
+      investigator: 'Investigator',
       tester: 'Tester',
       'scenario-tester': 'Scenario tester',
       'exploratory-tester': 'Exploratory tester',
       synergy: 'Synergy',
       'synergy-implement': 'Implement Synergy',
+    },
+    // «Розслідування» (docs/specs/2026-12-14-investigation-card.md, decisions 9, 10 and 14): the
+    // session header's actions.
+    investigation: {
+      fix: 'Fix',
+      fixTip: 'Turn this session into a fix/… branch with the full toolset — the agent fixes what it found',
+      finding: 'Finding',
+      findingTip: 'The agent files the conclusion as a finding: it can become a card, a Jira or a Plane issue',
+      finish: 'Finish the investigation (no commits, documentation or PR)',
+      waitTurn: 'Wait for the agent to finish its turn',
     },
     blank: {
       eyebrow: 'KERMANYCH',
@@ -271,6 +282,8 @@ export const en: MessageSchema = {
         deepAnalysisCaption: 'It asks you first and documents the decisions; code comes once you approve',
         marketer: 'Marketer',
         marketerCaption: 'Analyse behaviour or set tracking up',
+        investigation: 'Investigation',
+        investigationCaption: 'What happened to a record or an incident: data and code, no branch',
       },
       searchPlaceholder: 'Search: name, branch, model, brief',
       searchCount: '{n} of {total} matched',
@@ -846,6 +859,7 @@ export const en: MessageSchema = {
       authorOnly: 'Only the task’s author can allow auto-run',
       notWithDeep: 'Not with deep analysis: that agent interviews you, and the Minion works with nobody there',
       notWithMarketer: 'Not with Marketer: that agent interviews you, and the Minion works with nobody there',
+      notWithInvestigation: 'Not with Investigation: it starts from the form, where data access is shown',
     },
     needsDecision: 'Decision needed',
     notNeeded: 'Not needed',
@@ -922,6 +936,33 @@ export const en: MessageSchema = {
     deepLabel: 'Deep analysis',
     deepDesc: 'The agent first studies the code and asks you about every decision, writes them into the task document, and starts coding only once you approve.',
     notWithMarketer: 'Not with Marketer: a task has one mode at most.',
+    // «Розслідування» (docs/specs/2026-12-14-investigation-card.md): the mode, «Доступ до даних»
+    // and the checkout's drift.
+    investigation: {
+      label: 'Investigation',
+      title: 'Investigation',
+      desc: 'The agent finds out what happened to a record or an incident: it reads the code and the data through the repository’s MCP servers, with no branch and no changes. The conclusion: a timeline, the cause with a link to the code, the evidence and a verdict.',
+      oneMode: 'A task has one mode at most.',
+      notWith: 'Not with Investigation: a task has one mode at most.',
+      managedOnly: 'An investigation runs in Kermanych only: the other modes do not restrict the agent’s tools.',
+      access: 'Data access',
+      accessHint: 'The repository’s MCP servers, checked on this machine the way a session starts them. Every ticked one must work to launch; untick one this question does not need.',
+      checking: 'checking…',
+      works: 'works · {n} tool | works · {n} tools',
+      unset: 'not set: {vars} — “AI team → MCP servers”',
+      signIn: 'needs a sign-in (OAuth): /mcp in omp',
+      fails: 'does not start: {error}',
+      recheck: 'Again',
+      none: '“{project}” has no MCP servers — pick a repository that has them, or add a server in “AI team → MCP servers”.',
+      loadFailed: 'Could not read the MCP servers: {error}',
+      blocked: 'Not working: {servers} — set the variables or untick it.',
+      waitChecks: 'Checking data access…',
+      noneTicked: 'Tick at least one server — an investigation needs data.',
+      detached: 'detached HEAD',
+      behind: 'The folder is on {branch}, {n} commit behind {ref} — the agent will read this code. | The folder is on {branch}, {n} commits behind {ref} — the agent will read this code.',
+      ahead: 'The folder is on {branch}, {n} commit ahead of {ref} — the agent will read this code. | The folder is on {branch}, {n} commits ahead of {ref} — the agent will read this code.',
+      diverged: 'The folder on {branch} has diverged from {ref}: {behind} behind, {ahead} ahead — the agent will read this code.',
+    },
     qaTitle: 'QA checklist',
     qaHint: 'Generated when the PR was created. Tick what you have verified.',
     reposAndAssignee: 'Repositories & assignee',
@@ -4266,6 +4307,10 @@ export const en: MessageSchema = {
       label: 'marketer',
       tip: 'Marketer: user behaviour analysis or tracking setup',
     },
+    investigationMark: {
+      label: 'investigation',
+      tip: 'Investigation: the agent reads data and code without a branch',
+    },
     minionMark: {
       label: 'minion',
       allowed: 'Auto-run allowed',
@@ -5006,6 +5051,10 @@ export const en: MessageSchema = {
       'An agent without a worktree is already running in this project — finish or delete it, or turn “Isolate in a worktree” back on.',
     inplace_detached_head:
       'The project repository is on a detached HEAD — check out a branch, or turn “Isolate in a worktree” back on.',
+    // An investigation (2026-12-14-investigation-card spec, decisions 5–7).
+    investigation_access: 'Not every ticked MCP server answers: {servers}.',
+    investigation_no_servers: '“{project}” has no ticked MCP servers — the investigation has nowhere to read data from. Add a server in “AI team → MCP servers” or pick another repository.',
+    investigation_native: 'An investigation runs in Kermanych mode only.',
     // A multi-repo task (2026-12-05-multi-repo-tasks spec, decisions 2 and 5).
     repo_not_bound:
       'The repository “{project}” is not bound on this machine — bind its folder or remove it from the task.',

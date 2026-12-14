@@ -28,6 +28,7 @@
       <!-- A teammate's ▶ on this card launches the deep analysis too, so the board says so. -->
       <KAnalysisMark v-if="deepAnalysis" />
       <KMarketerMark v-if="marketer" />
+      <KInvestigationMark v-if="investigation" />
       <!-- «Посіпака» on the author's machine may take it; when its run stopped on a choice, the
            card says so «На ревʼю», where cards wait on a person; when it found nothing to change,
            «Завершені» says so, muted. The predicates exclude each other: one mark at most. -->
@@ -50,6 +51,7 @@ import KStatusDot from './KStatusDot.vue';
 import KAvatar from './KAvatar.vue';
 import KAnalysisMark from './KAnalysisMark.vue';
 import KMarketerMark from './KMarketerMark.vue';
+import KInvestigationMark from './KInvestigationMark.vue';
 import KMinionMark from './KMinionMark.vue';
 import KDecisionMark from './KDecisionMark.vue';
 import KNotNeededMark from './KNotNeededMark.vue';
@@ -69,6 +71,8 @@ const props = defineProps<{
   deepAnalysis?: boolean | undefined;
   // A «Маркетолог» card (KMarketerMark, docs/specs/2026-12-02-marketer-agent.md).
   marketer?: boolean | undefined;
+  // A «Розслідування» card (KInvestigationMark, docs/specs/2026-12-14-investigation-card.md).
+  investigation?: boolean | undefined;
   // «Дозволити автовиконання» (KMinionMark).
   autoRun?: boolean | undefined;
   // «Потрібне рішення», worded (lib/minion.ts minionReasonText); absent when nothing waits.

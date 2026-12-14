@@ -5,6 +5,7 @@
 // refusal. The form → card mapping is lib/task-editor.ts.
 import type { Task } from '@kermanych/cloud';
 import { SELF_DRIVING_TASK_STATUSES } from '@kermanych/cloud';
+import { INVESTIGATION_CARD_KIND } from '@kermanych/core';
 import { taskRepoIds } from './task-repos';
 
 /**
@@ -25,29 +26,38 @@ export function estimateTextFromMinutes(minutes: number | undefined): string {
   return String(Math.round((minutes / 60) * 100) / 100).replace('.', ',');
 }
 
-// The three card modes exclude each other (docs/specs/2026-12-02-marketer-agent.md, decision 10),
-// as one triple so every form flips them the same way.
-export type CardModes = { deepAnalysis: boolean; marketer: boolean; autoRun: boolean };
+// The card modes exclude each other (docs/specs/2026-12-02-marketer-agent.md, decision 10;
+// docs/specs/2026-12-14-investigation-card.md, decision 12), as one set so every form flips them
+// the same way.
+export type CardModes = { deepAnalysis: boolean; marketer: boolean; investigation: boolean; autoRun: boolean };
 
-// Checking one mode clears the other two; unchecking touches only itself.
+const NO_MODES: CardModes = { deepAnalysis: false, marketer: false, investigation: false, autoRun: false };
+
+// Checking one mode clears the others; unchecking touches only itself.
 export function withDeepAnalysis(modes: CardModes, on: boolean): CardModes {
-  return on ? { deepAnalysis: true, marketer: false, autoRun: false } : { ...modes, deepAnalysis: false };
+  return on ? { ...NO_MODES, deepAnalysis: true } : { ...modes, deepAnalysis: false };
 }
 
 export function withAutoRun(modes: CardModes, on: boolean): CardModes {
-  return on ? { deepAnalysis: false, marketer: false, autoRun: true } : { ...modes, autoRun: false };
+  return on ? { ...NO_MODES, autoRun: true } : { ...modes, autoRun: false };
+}
+
+export function withInvestigation(modes: CardModes, on: boolean): CardModes {
+  return on ? { ...NO_MODES, investigation: true } : { ...modes, investigation: false };
 }
 
 /** How a NEW card starts: the «Нова задача» menu's items. */
-export type NewTaskMode = 'task' | 'deepAnalysis' | 'marketer';
+export type NewTaskMode = 'task' | 'deepAnalysis' | 'marketer' | 'investigation';
 
-// A card → the task form's triple. `mode` seeds a NEW card (the «Нова задача»
-// menu); a stored card keeps its own. A stored card that somehow carries two (an older client
-// wrote one of them) shows deep analysis first, then the marketer: the minion skips both anyway.
+// A card → the task form's modes. `mode` seeds a NEW card (the «Нова задача» menu); a stored
+// card keeps its own. A stored card that somehow carries two (an older client wrote one of them)
+// shows the investigation first (its kind decides the launch), then deep analysis, then the
+// marketer: the minion skips all three anyway.
 export function cardModesFromCard(card: Task | undefined, mode: NewTaskMode = 'task'): CardModes {
-  const deep = card ? card.deepAnalysis : mode === 'deepAnalysis';
-  const marketer = !deep && (card ? card.marketer : mode === 'marketer');
-  return { deepAnalysis: deep, marketer, autoRun: !deep && !marketer && !!card?.autoRun };
+  const investigation = card ? card.kind === INVESTIGATION_CARD_KIND : mode === 'investigation';
+  const deep = !investigation && (card ? card.deepAnalysis : mode === 'deepAnalysis');
+  const marketer = !investigation && !deep && (card ? card.marketer : mode === 'marketer');
+  return { deepAnalysis: deep, marketer, investigation, autoRun: !investigation && !deep && !marketer && !!card?.autoRun };
 }
 
 // tasks_guard(): only the author switches auto-run ON; anyone may switch it off. A new card is

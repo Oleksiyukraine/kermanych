@@ -4,7 +4,7 @@
 // are the authorization surface; refusals surface as thrown postgrest messages.
 import type { RealtimeChannel, SupabaseClient } from "@supabase/supabase-js";
 import type { Task, TaskInsert, TaskPatch, TaskSource, TaskStatus } from "./types";
-import { WORKTREE_SETUP_CARD_KIND, isFindingKind, readDocsReport, readSessionReport, type QaChecklist } from "@kermanych/core";
+import { INVESTIGATION_CARD_KIND, WORKTREE_SETUP_CARD_KIND, isFindingKind, readDocsReport, readSessionReport, type QaChecklist } from "@kermanych/core";
 
 // The board's list shape: every column except the two report blobs. `qa_checklist` and
 // `docs_report` are most of a row's bytes (hundreds of kB per workspace) and only an opened
@@ -467,6 +467,10 @@ export async function releaseLaunchClaim(
   if (free.error) throw new Error(free.error.message);
 }
 
+// The card kinds «Посіпака» never takes: a plain card has no kind; the worktree setup card and a
+// «Розслідування» need their operator at hand. PostgREST's `not.in` drops NULLs, hence the `or`.
+const UNATTENDED_KIND = `kind.is.null,kind.not.in.(${WORKTREE_SETUP_CARD_KIND},${INVESTIGATION_CARD_KIND})`;
+
 // The cards «Посіпака» may take on this machine, oldest first across the given projects: the
 // caller's own (`created_by`), allowed to run by themselves, waiting in the backlog, unassigned or
 // already the caller's, and neither a deep analysis (it interviews a person) nor a Jira/Linear/
@@ -488,8 +492,9 @@ export async function listMinionCandidates(
     .eq("deep_analysis", false)
     // A marketer card may need a person (docs/specs/2026-12-02-marketer-agent.md, decision 10).
     .eq("marketer", false)
-    // The project's worktree setup card is the operator's to watch (docs/specs/2026-12-03-project-worktree-setup.md).
-    .or(`kind.is.null,kind.neq.${WORKTREE_SETUP_CARD_KIND}`)
+    // The project's worktree setup card is the operator's to watch (docs/specs/2026-12-03-project-worktree-setup.md),
+    // and a «Розслідування» starts behind its access gate (docs/specs/2026-12-14-investigation-card.md, decision 12).
+    .or(UNATTENDED_KIND)
     // A prototype is continued with a person at hand; nobody watches a minion run.
     .is("synergy_branch", null)
     .is("jira_key", null)
@@ -516,7 +521,7 @@ export async function claimMinionTask(client: SupabaseClient, id: string, userId
     .eq("deep_analysis", false)
     // A marketer card may need a person (docs/specs/2026-12-02-marketer-agent.md, decision 10).
     .eq("marketer", false)
-    .or(`kind.is.null,kind.neq.${WORKTREE_SETUP_CARD_KIND}`)
+    .or(UNATTENDED_KIND)
     .is("synergy_branch", null)
     .is("jira_key", null)
     .is("linear_key", null)

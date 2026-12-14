@@ -140,6 +140,7 @@
               :model="item.card.model"
               :deep-analysis="item.card.deepAnalysis"
               :marketer="item.card.marketer"
+              :investigation="item.card.kind === INVESTIGATION_CARD_KIND"
               :auto-run="item.card.autoRun"
               :needs-decision="cardDecisionReason(t, item.card)"
               :not-needed="cardNotNeededReason(t, item.card)"
@@ -167,6 +168,7 @@
               :harness="item.session.kind === 'task' ? undefined : sessionLaunchMode(item.session)"
               :deep-analysis="item.session.deepAnalysis"
               :marketer="item.session.marketer"
+              :investigation="item.session.investigation"
               :minion="item.session.minion"
               :schedule="item.session.schedule?.name"
               :needs-decision="sessionDecisionReason(t, item.session)"
@@ -261,6 +263,7 @@
             <KTag v-if="selectedSession.branch" class="agents__detail-branch">⑂ {{ selectedSession.branch }}</KTag>
             <KAnalysisMark v-if="selectedSession.deepAnalysis" />
             <KMarketerMark v-if="selectedSession.marketer" />
+            <KInvestigationMark v-if="selectedSession.investigation" />
               <KMinionMark v-if="selectedSession.minion" kind="running" />
             <KScheduleMark v-if="selectedSession.schedule" :name="selectedSession.schedule.name" />
             <!-- A tester walks this session's QA checklist: the run is one click away. A
@@ -314,11 +317,30 @@
                 >⤴</KIconButton>
               </template>
               <template v-else-if="!selectedSession.archived">
+                <!-- «Розслідування» (docs/specs/2026-12-14-investigation-card.md, decisions 9, 10 and
+                     14): fix what it found on a branch, or file the conclusion as a finding; ✓
+                     ends it without commits, documentation or a pull request. -->
+                <template v-if="selectedSession.investigation && selectedSession.status !== 'merged'">
+                  <KBtn
+                    variant="primary"
+                    :loading="fixInvestigationAction.busy.value"
+                    :disabled="selectedBlocked || ACTIVE_STATUSES.includes(selectedSession.status)"
+                    v-tip="ACTIVE_STATUSES.includes(selectedSession.status) ? t('agents.investigation.waitTurn') : t('agents.investigation.fixTip')"
+                    @click="fixInvestigationAction.run(selectedSession)"
+                  >{{ t('agents.investigation.fix') }}</KBtn>
+                  <KBtn
+                    :loading="findingInvestigationAction.busy.value"
+                    :disabled="selectedBlocked || ACTIVE_STATUSES.includes(selectedSession.status)"
+                    v-tip="ACTIVE_STATUSES.includes(selectedSession.status) ? t('agents.investigation.waitTurn') : t('agents.investigation.findingTip')"
+                    @click="findingInvestigationAction.run(selectedSession)"
+                  >{{ t('agents.investigation.finding') }}</KBtn>
+                </template>
                 <KIconButton
                   v-if="selectedSession.status !== 'merged'"
                   :disabled="selectedPending"
-                  :title="t('agents.actions.finish')"
-                  @click="openFinish(selectedSession)"
+                  :loading="finishInvestigationAction.busy.value"
+                  :title="selectedSession.investigation ? t('agents.investigation.finish') : t('agents.actions.finish')"
+                  @click="selectedSession.investigation ? finishInvestigationAction.run(selectedSession) : openFinish(selectedSession)"
                 >✓</KIconButton>
                 <KIconButton
                   v-if="selectedSession.status === 'merged'"
@@ -1250,6 +1272,7 @@ import KSessionCard from 'components/kit/KSessionCard.vue';
 import SessionFindings from 'components/agents/SessionFindings.vue';
 import KAnalysisMark from 'components/kit/KAnalysisMark.vue';
 import KMarketerMark from 'components/kit/KMarketerMark.vue';
+import KInvestigationMark from 'components/kit/KInvestigationMark.vue';
 import { useDocTaskRequest } from '../composables/useDocTaskRequest';
 import { useTaskEditor } from 'stores/task-editor';
 import { canTaskFromDoc, isDesignReadme, taskSourceLabel } from '../lib/doc-task';
@@ -1272,7 +1295,7 @@ import KModal from 'components/kit/KModal.vue';
 import KCheckbox from 'components/kit/KCheckbox.vue';
 import KField from 'components/kit/KField.vue';
 import KSelect from 'components/kit/KSelect.vue';
-import { minionTakeoverAllowed, platformHasBrowser, platformHasDevice } from '@kermanych/core';
+import { INVESTIGATION_CARD_KIND, minionTakeoverAllowed, platformHasBrowser, platformHasDevice } from '@kermanych/core';
 import { useNow } from '../composables/useNow';
 import { useMarkSeen } from '../composables/useMarkSeen';
 import { hasDraft, sessionDraftKey, taskDraftKey } from '../lib/drafts';
@@ -2155,8 +2178,10 @@ const detailTabs = computed(() => {
   ];
   // Always present, like the other tabs — a missing tab reads as breakage. The pane shows the
   // checklist for a task-linked session and an empty state otherwise (it fills after «Створити
-  // ПР»); the count is 0 until then.
-  tabs.push({ value: 'qa', label: t('agents.tabs.qa'), ...(qaNotLoaded.value ? {} : { count: qaChecklist.value?.items.length ?? 0 }) });
+  // ПР»); the count is 0 until then. A «Розслідування» writes nothing, so it has no «Зміни»,
+  // «Документація» or «QA» (docs/specs/2026-12-14-investigation-card.md, decision 14).
+  if (selectedSession.value?.investigation) tabs.splice(0, tabs.length, ...tabs.filter((x) => x.value !== 'changes' && x.value !== 'docs'));
+  else tabs.push({ value: 'qa', label: t('agents.tabs.qa'), ...(qaNotLoaded.value ? {} : { count: qaChecklist.value?.items.length ?? 0 }) });
   // Its dot pulses while the agent is driving the page (a browser tool call in the last few
   // seconds); its status mark is the live preview's (spinner starting, green running, red
   // crashed or failed). Beside the Лог («Поруч із логом») it has no tab of its own, and both
@@ -2193,7 +2218,7 @@ watch(
   (id) => {
     const saved = id ? localStorage.getItem(`kermanych.agents.tab.${id}`) : null;
     detailTab.value =
-      saved === 'changes' || saved === 'session' || saved === 'docs' || saved === 'findings' || saved === 'qa' ||
+      (!store.sessions.find((x) => x.id === id)?.investigation && (saved === 'changes' || saved === 'docs' || saved === 'qa')) || saved === 'session' || saved === 'findings' ||
       (saved === 'browser' && browserTab.value && !paneSplit.value) ||
       (saved === 'device' && deviceTab.value && !paneSplit.value)
         ? saved
@@ -2395,6 +2420,15 @@ const summaryAction = useAsyncAction((s: Session) => store.sendMessage(s.id, t('
 // The header's «Посіпака» button sends the composer's own command, so both reach the one api
 // path (docs/specs/2026-11-09-minion-takeover.md); a refusal comes back as the toast.
 const minionAction = useAsyncAction((s: Session) => store.sendMessage(s.id, '/minion', nextMode(s)));
+// «Розслідування» (docs/specs/2026-12-14-investigation-card.md): «Виправити» turns the same session
+// into an agent on a branch; «Знахідка» asks it to file the conclusion; ✓ ends it without git.
+const fixInvestigationAction = useAsyncAction(async (s: Session) => {
+  await pendingWhile(s.id, () => findSession(s.id)?.investigation === true, () => api.fixInvestigation(s.id));
+});
+const findingInvestigationAction = useAsyncAction((s: Session) => api.investigationFinding(s.id));
+const finishInvestigationAction = useAsyncAction(async (s: Session) => {
+  await pendingWhile(s.id, () => findSession(s.id)?.status !== 'merged', () => store.finishSession(s.id));
+});
 
 // Any session action in flight (the actions are page-wide, like the one header they serve).
 const actionInFlight = computed(
@@ -2408,7 +2442,10 @@ const actionInFlight = computed(
     unarchiveAction.busy.value ||
     resumeNativeAction.busy.value ||
     restartAction.busy.value ||
-    minionAction.busy.value,
+    minionAction.busy.value ||
+    fixInvestigationAction.busy.value ||
+    findingInvestigationAction.busy.value ||
+    finishInvestigationAction.busy.value,
 );
 function isSessionPending(id: string): boolean {
   return pending.isPending(sessionKey(id));
@@ -2956,6 +2993,12 @@ const newTaskModes = computed<{ value: NewTaskMode; label: string; caption: stri
     label: t('agents.board.newTaskModes.marketer'),
     caption: t('agents.board.newTaskModes.marketerCaption'),
     icon: 'marketer',
+  },
+  {
+    value: 'investigation',
+    label: t('agents.board.newTaskModes.investigation'),
+    caption: t('agents.board.newTaskModes.investigationCaption'),
+    icon: 'investigation',
   },
 ]);
 function onNewTaskMode(mode: NewTaskMode): void {
