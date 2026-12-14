@@ -21,7 +21,9 @@ The ask: Kermanych reads the real Tailscale state on macOS, whatever way the app
 - That binary is the Tailscale GUI and its CLI in one. It acts as the CLI only when its
   environment looks like a shell (`TERM`, `SHLVL`, …) or has `TAILSCALE_BE_CLI=1`. Otherwise it
   tries to start the GUI. With the GUI already running, it prints `The Tailscale GUI failed to start:
-  Cannot run Tailscale GUI. Another instance is already running.` and exits with 0.
+  Cannot run Tailscale GUI. Another instance is already running.` and exits with 0. With the GUI
+  not running (only the network extension up), it starts the GUI and never exits: the call hits
+  its 10 s timeout. Either way «Пульт» reads Tailscale as not running.
 - The packaged desktop app, opened from the Dock or Finder, adopts only the login shell's `PATH`
   (`apps/ui/src-electron/login-shell-path.ts`), not `TERM` or `SHLVL`. `parseTailscaleStatus`
   reads that GUI text as «not running». So the section shows ✓ installed, ✗ running and ✗ HTTPS,
