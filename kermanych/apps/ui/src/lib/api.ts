@@ -1045,6 +1045,14 @@ export const api = {
   setEffort: (id: string, level: ThinkingLevel): Promise<Session> =>
     post<Session>(`/sessions/${id}/effort`, { level }),
 
+  // Composer word completion (docs/specs/2026-12-14-composer-history-and-word-completion.md): the
+  // rest of the word at `cursor` from the session's running omp child, or null. Never wakes a
+  // dormant session. The feedback says whether the suggestion shown there was taken.
+  predictWord: (id: string, text: string, cursor: number): Promise<{ suffix: string | null }> =>
+    post<{ suffix: string | null }>(`/sessions/${id}/predict-word`, { text, cursor }),
+  predictWordFeedback: (id: string, text: string, cursor: number, suggestion: string, accepted: boolean): Promise<{ ok: true }> =>
+    post<{ ok: true }>(`/sessions/${id}/predict-word/feedback`, { text, cursor, suggestion, accepted }),
+
   // The local omp catalog for this machine — GET /models. Empty when omp is unreadable, and
   // the pickers degrade to «за замовчуванням» on their own.
   models: (): Promise<ModelOption[]> => get<ModelOption[]>('/models'),
@@ -1163,6 +1171,11 @@ export const api = {
 
   pullProject: (id: string): Promise<{ ok: boolean; out: string }> =>
     post<{ ok: boolean; out: string }>(`/projects/${id}/pull`, {}),
+
+  // The sidebar row menu (docs/specs/2026-12-12-sidebar-item-menu.md): the bound repo in the
+  // editor, or in the system file manager.
+  openProjectFolder: (id: string, target: 'editor' | 'reveal'): Promise<{ ok: true }> =>
+    post<{ ok: true }>(`/projects/${id}/${target}`, {}),
 
   projectIncoming: (id: string, fetch: boolean): Promise<{ behind: number; branch: string }> =>
     get<{ behind: number; branch: string }>(`/projects/${id}/incoming${fetch ? '?fetch=1' : ''}`),
