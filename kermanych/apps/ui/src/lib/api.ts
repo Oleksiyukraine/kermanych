@@ -65,6 +65,8 @@ import type {
   MachineResources,
   ResourcesUpdate,
   MinionState,
+  Locale,
+  RemoteHint,
   RemotePairing,
   RemoteState,
   PrLoopSettings,
@@ -843,6 +845,10 @@ export const api = {
 
   // Re-runs the Tailscale checks (and serve, while on) after the operator fixed something.
   recheckRemote: (): Promise<RemoteState> => post<RemoteState>('/remote/recheck', {}),
+
+  // The AI hint (docs/specs/2026-12-14-remote-ai-hint.md): the checks again, then a short answer
+  // in `locale` on what stands in the way and what to do. Waits on the model, ~10 s.
+  remoteHint: (locale: Locale): Promise<RemoteHint> => post<RemoteHint>('/remote/hint', { locale }),
 
   // Linux: `pkexec tailscale set --operator=$USER` — the system password dialog appears.
   remoteOperator: (): Promise<RemoteState> => post<RemoteState>('/remote/operator', {}),

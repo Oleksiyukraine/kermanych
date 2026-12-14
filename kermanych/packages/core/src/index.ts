@@ -1037,6 +1037,8 @@ export {
   type RemotePhase,
   type RemoteState,
   type RemotePairing,
+  type RemoteHintRequest,
+  type RemoteHint,
   type RemoteSession,
   type RemoteProject,
   type RemotePairRequest,

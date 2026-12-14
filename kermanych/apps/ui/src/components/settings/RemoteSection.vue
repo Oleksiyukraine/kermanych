@@ -23,11 +23,21 @@
             }"
           >{{ t(`settings.remote.phase.${remote.state.phase}`) }}</span>
           <KBtn variant="ghost" :loading="recheck.busy.value" @click="recheck.run()">{{ t('settings.remote.recheck') }}</KBtn>
+          <KIconButton :title="t('settings.remote.hint.ask')" :loading="hint.busy.value" @click="hint.run()"><KIcon name="sparkles" /></KIconButton>
         </div>
         <p v-if="remote.state.phase === 'on' && remote.state.url" class="rm__url mono">{{ remote.state.url }}</p>
         <!-- `error` names why serve failed; `blocked` may carry the api's own words as well
              (the live preview's api, for one, has no Tailscale at all). -->
         <p v-if="remote.state.error && remote.state.phase !== 'on'" class="rm__error mono" role="alert">{{ remote.state.error }}</p>
+        <!-- The AI hint (docs/specs/2026-12-14-remote-ai-hint.md, decision 7): markdown with raw
+             HTML off, until closed or replaced by the next one. -->
+        <div v-if="hintText" class="rm__hint" role="status">
+          <div class="rm__hint-head">
+            <span class="rm__hint-title"><KIcon name="sparkles" class="rm__hint-icon" />{{ t('settings.remote.hint.title') }}</span>
+            <KIconButton :title="t('settings.remote.hint.close')" @click="hintText = ''">✕</KIconButton>
+          </div>
+          <div class="k-log__markdown rm__hint-text" v-html="renderMarkdown(hintText)"></div>
+        </div>
       </div>
 
       <div class="rm__rule"></div>
@@ -181,6 +191,7 @@ import { useOrchestrator } from 'stores/orchestrator';
 import { api } from '../../lib/api';
 import { confirmAction } from '../../lib/confirm';
 import { locale } from '../../lib/locale';
+import { renderMarkdown } from '../../lib/markdown';
 import { remotePairingLeft } from '../../lib/settings';
 import { relativeTime, renderTime } from '../../lib/time';
 import { useNow } from '../../composables/useNow';
@@ -189,6 +200,8 @@ import { useOptimisticValue } from '../../composables/useOptimisticValue';
 import { useLoadPhase } from '../../composables/useLoadPhase';
 import KBtn from 'components/kit/KBtn.vue';
 import KCheckbox from 'components/kit/KCheckbox.vue';
+import KIcon from 'components/kit/KIcon.vue';
+import KIconButton from 'components/kit/KIconButton.vue';
 import KModal from 'components/kit/KModal.vue';
 import KSkeleton from 'components/kit/KSkeleton.vue';
 import KSpinner from 'components/kit/KSpinner.vue';
@@ -216,6 +229,12 @@ const enabledPick = useOptimisticValue(
 );
 const recheck = useAsyncAction(() => remote.recheck());
 const operator = useAsyncAction(() => remote.grantOperator());
+// The AI hint: the checks again, then a short answer in the UI's language. Kept until closed or
+// replaced; a failure (no omp, a slow model) is the usual error toast.
+const hintText = ref('');
+const hint = useAsyncAction(async () => {
+  hintText.value = await remote.hint(locale.value);
+});
 const copy = useAsyncAction(async () => {
   await navigator.clipboard.writeText(OPERATOR_COMMAND);
   store.notify(t('settings.remote.checks.copied'), 'info');
@@ -294,6 +313,12 @@ function dateText(iso: string): string {
 .rm__phase-text--warn { color: var(--k-warning); }
 .rm__phase-text--bad { color: var(--k-danger); }
 .rm__url { margin: 0; font-size: var(--k-fs-sm); color: var(--k-text); overflow-wrap: anywhere; }
+
+.rm__hint { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; padding: 10px 12px; border: 1px solid var(--k-line); border-radius: var(--k-r); background: var(--k-surface2); }
+.rm__hint-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.rm__hint-title { display: inline-flex; align-items: center; gap: 6px; font-size: var(--k-fs-sm); color: var(--k-muted); }
+.rm__hint-icon { --k-icon-size: var(--k-icon-sm); color: var(--k-accent); }
+.rm__hint-text { font-size: var(--k-fs-base); color: var(--k-text); overflow-wrap: anywhere; }
 
 .rm__checks { display: flex; flex-direction: column; gap: 10px; margin: 4px 0 0; padding: 0; list-style: none; }
 .rm__check { display: flex; gap: 10px; font-size: var(--k-fs-base); }

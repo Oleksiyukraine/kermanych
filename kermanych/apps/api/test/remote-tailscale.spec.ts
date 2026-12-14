@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { ToolError, type RunOptions, type RunResult } from "../src/device/device-proc";
 import {
   chooseHttpsPort,
+  diagnoseStatus,
   findOnPath,
   isOurServeTarget,
   parseOperator,
@@ -111,6 +112,47 @@ describe("serveFailure", () => {
   });
   it("keeps the CLI's own words otherwise", () => {
     expect(serveFailure(new ToolError("tailscale serve failed (exit 1): Access denied", 1, "Access denied"))).toBe("tailscale serve failed (exit 1): Access denied");
+  });
+});
+
+describe("diagnoseStatus (the AI hint's facts, docs/specs/2026-12-14-remote-ai-hint.md)", () => {
+  it("keeps the state, the warnings and the devices, but no names, addresses or logins", () => {
+    const j = JSON.parse(STATUS_RUNNING) as Record<string, unknown>;
+    const status = JSON.stringify({
+      ...j,
+      BackendState: "Running",
+      Health: ["Tailscale could not connect to the DERP server"],
+      Peer: {
+        "nodekey:a": { HostName: "pixel-8-pro", DNSName: "pixel-8-pro.tail1234.ts.net.", TailscaleIPs: ["100.64.0.2"], OS: "android", Online: true, UserID: 12345 },
+        "nodekey:b": { HostName: "work-laptop", DNSName: "work-laptop.tail1234.ts.net.", TailscaleIPs: ["100.64.0.3"], OS: "windows", Online: false, UserID: 777 },
+      },
+    });
+    const d = diagnoseStatus({ code: 0, stdout: status, stderr: "" });
+    expect(d).toEqual({
+      answer: "json",
+      version: "1.78.1",
+      backendState: "Running",
+      health: ["Tailscale could not connect to the DERP server"],
+      magicDns: true,
+      peers: [
+        { os: "android", online: true, sameUser: true },
+        { os: "windows", online: false, sameUser: false },
+      ],
+    });
+    expect(JSON.stringify(d)).not.toMatch(/pixel|laptop|100\.64|example\.com|tail1234/);
+  });
+
+  it("keeps the CLI's own words when it did not answer JSON (the macOS app's GUI reply)", () => {
+    const gui = "The Tailscale GUI failed to start: Cannot run Tailscale GUI. Another instance is already running.\n";
+    expect(diagnoseStatus({ code: 0, stdout: gui, stderr: "" })).toEqual({ answer: "text", exitCode: 0, output: gui.trim() });
+    expect(diagnoseStatus({ code: 1, stdout: "", stderr: "failed to connect to local tailscaled" })).toMatchObject({ answer: "failed", exitCode: 1, output: "failed to connect to local tailscaled" });
+  });
+
+  it("reads a CLI that never answers as a timeout", async () => {
+    const hang = async (cmd: string, args: string[]): Promise<RunResult> => {
+      throw new ToolError(`${cmd} ${args.join(" ")} did not finish in 10 s`, null, "", "");
+    };
+    expect(await new Tailscale(hang, host()).diagnose("ts")).toEqual({ answer: "timeout" });
   });
 });
 

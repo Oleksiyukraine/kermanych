@@ -1648,6 +1648,13 @@ kept for good, because the installed web app is bound to its address). Turning �
 quitting the app, removes that `serve` rule; anything else you serve through Tailscale is left
 alone. While «Пульт» is on, the bottom bar shows «Пульт · N телефонів» — a click opens the section.
 
+**Not sure what is wrong?** The ✦ icon next to «Перевірити знову» runs the checks again and asks
+the AI (the fast model, through `omp`) to explain in a few sentences what stands in the way and
+how to fix it. The answer appears in the section until you close it. The model gets the section's
+state and what `tailscale status --json` returned: the version, the daemon state, Tailscale's own
+warnings, the other devices of the tailnet as OS / online / same account, and the CLI's words when
+it did not answer JSON. It does not get device names, addresses, the tailnet name or your login.
+
 **Pairing a phone.** «Підключити телефон» shows a QR code and a 6-digit code, valid 10 minutes.
 
 - iPhone (iOS 16.4+): scan the QR with the camera, open the link in Safari, «Поділитися» → «На

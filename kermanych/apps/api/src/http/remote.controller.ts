@@ -1,5 +1,5 @@
 import { BadRequestException, Body, Controller, Delete, Get, NotFoundException, Param, Post, Put } from "@nestjs/common";
-import type { RemotePairing, RemoteState } from "@kermanych/core";
+import type { RemoteHint, RemotePairing, RemoteState } from "@kermanych/core";
 import { relay } from "../management/coded-error";
 import { RemoteService } from "../remote/remote.service";
 
@@ -27,6 +27,18 @@ export class RemoteController {
   @Post("recheck")
   recheck(): Promise<RemoteState> {
     return this.remote.recheck();
+  }
+
+  // The AI hint (docs/specs/2026-12-14-remote-ai-hint.md): the checks again, then the model's short
+  // answer in the UI's language. A missing omp or a slow model is a coded 400 the UI localizes.
+  @Post("hint")
+  async hint(@Body() b: { locale?: unknown }): Promise<RemoteHint> {
+    if (b?.locale !== "uk" && b?.locale !== "en") throw new BadRequestException("locale must be uk or en");
+    try {
+      return await this.remote.hint(b.locale);
+    } catch (err) {
+      relay(err);
+    }
   }
 
   // Linux (decision 10): the system's own password dialog through pkexec, then the checks again.

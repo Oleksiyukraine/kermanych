@@ -13,12 +13,15 @@
 //   - the live feed to the phones (RemoteFeed), Web Push on a question or a failure while the
 //     operator is away (decision 4, presence.ts), and the `remote` keep-awake holder while an
 //     agent works or waits (decision 9);
-//   - decision 10's Linux operator step.
+//   - decision 10's Linux operator step;
+//   - the AI hint next to «Перевірити знову» (docs/specs/2026-12-14-remote-ai-hint.md): the checks
+//     again, then one tool-less model answer over the facts of remote-hint.ts.
 //
 // A preview api (KERMANYCH_PREVIEW=1) never changes the computer's Tailscale config: it reads the
 // checks and reports «blocked» with the reason.
 import { Inject, Injectable, Optional, type OnModuleDestroy, type OnModuleInit } from "@nestjs/common";
 import type { Subscription } from "rxjs";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { toString as qrToString } from "qrcode";
 import { generateVAPIDKeys, sendNotification, type RequestOptions } from "web-push";
@@ -26,7 +29,9 @@ import {
   ACTIVE_STATUSES,
   REMOTE_DEVICE_IDLE_MS,
   remotePushKind,
+  type Locale,
   type RemoteDevice,
+  type RemoteHint,
   type RemotePairing,
   type RemotePhase,
   type RemotePush,
@@ -37,24 +42,50 @@ import {
   type Session,
   type SessionStatus,
 } from "@kermanych/core";
+import { FAST_MODEL, FAST_THINKING } from "../assistant/models";
 import { AuthService } from "../auth/auth.service";
 import { holdAwake } from "../minion/keep-awake";
+import { runOneShot } from "../runtime/one-shot";
 import { RegistryService, type RemoteDeviceRow } from "../registry/registry.service";
 import { SupervisorService } from "../supervisor/supervisor.service";
 import { Pairings } from "./pairing";
 import { operatorAway } from "./presence";
 import { RemoteFeed } from "./remote-feed";
 import { RemotePhone } from "./remote-phone";
+import { remoteHintFacts, remoteHintPrompt } from "./remote-hint";
 import { RemoteServer } from "./remote-server";
 import { chooseHttpsPort, isOurServeTarget, Tailscale } from "./tailscale";
 
 /** One Web Push delivery; web-push's sendNotification in the api, a fake in the specs. */
 export type SendPush = (sub: RemotePushSubscription, payload: string, opts: RequestOptions) => Promise<unknown>;
 
+/** The AI hint's one model call: prompt in, markdown out. runOneShot in the api, a fake in the specs. */
+export type AskModel = (prompt: string) => Promise<string>;
+
+// The operator waits on the icon: a fast model at low effort answers a few sentences in ~10 s, so
+// a minute means stuck (decision 5).
+const HINT_TURN_TIMEOUT_MS = 60_000;
+
+// Tool-less from the home directory: the answer comes from the facts in the prompt, and no
+// repository's rules belong in it.
+const askModel: AskModel = async (prompt) =>
+  (
+    await runOneShot({
+      cwd: homedir(),
+      prompt,
+      noTools: true,
+      model: FAST_MODEL,
+      thinking: FAST_THINKING,
+      startedAt: Date.now(),
+      turnTimeoutMs: HINT_TURN_TIMEOUT_MS,
+    })
+  ).text;
+
 /** What a spec swaps in. The api registers none of it: every field falls back to the real thing. */
 export type RemoteDeps = {
   tailscale?: Tailscale;
   sendPush?: SendPush;
+  ask?: AskModel;
   /** The built phone client; `null` = none (the server answers 503). Default: @kermanych/remote's dist. */
   clientDir?: string | null;
   now?: () => number;
@@ -105,6 +136,7 @@ export class RemoteService implements OnModuleInit, OnModuleDestroy {
 
   private readonly tailscale: Tailscale;
   private readonly sendPush: SendPush;
+  private readonly ask: AskModel;
   private readonly clientDir: string | undefined;
   private readonly now: () => number;
   private readonly pairings: Pairings;
@@ -119,6 +151,7 @@ export class RemoteService implements OnModuleInit, OnModuleDestroy {
   ) {
     this.tailscale = deps?.tailscale ?? new Tailscale();
     this.sendPush = deps?.sendPush ?? ((sub, payload, opts) => sendNotification(sub, payload, opts));
+    this.ask = deps?.ask ?? askModel;
     this.clientDir = deps?.clientDir === null ? undefined : (deps?.clientDir ?? defaultClientDir());
     this.now = deps?.now ?? Date.now;
     this.pairings = new Pairings(this.now);
@@ -193,6 +226,19 @@ export class RemoteService implements OnModuleInit, OnModuleDestroy {
   async recheck(): Promise<RemoteState> {
     await this.queue(() => this.boot());
     return this.state();
+  }
+
+  /**
+   * POST /remote/hint: the checks again (decision 2), then the model's short answer over the
+   * fresh state and the CLI's own answer (decisions 3–4). The model's failures (no omp, a timeout)
+   * are runOneShot's coded errors.
+   */
+  async hint(locale: Locale): Promise<RemoteHint> {
+    const state = await this.recheck();
+    const cli = this.cli;
+    const diagnosis = cli ? { cli: cli.replace(homedir(), "~"), ...(await this.tailscale.diagnose(cli)) } : undefined;
+    const text = await this.ask(remoteHintPrompt(remoteHintFacts(state, diagnosis), locale));
+    return { state: this.state(), text };
   }
 
   /** POST /remote/operator (decision 10): `pkexec tailscale set --operator=$USER`, then the checks again. */
