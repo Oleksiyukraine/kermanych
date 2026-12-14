@@ -3,8 +3,8 @@
 - **Date:** 2026-12-14
 - **Branch:** `feature/add-investigation-card-type`
 - **Status:** decisions agreed with the operator in the deep-analysis interview (2026-12-13 – 14);
-  approved on 2026-12-14 and implemented on this branch (see «Verification»). The backfill write
-  waits for the operator's review of the appendix.
+  approved on 2026-12-14 and implemented on this branch (see «Verification»). The backfill of the
+  36 cards in the appendix was written on 2026-12-14 after the operator's review.
 - **Origin:** finding `747945f7` from the scheduled run «Аналіз конкурентів» of 2026-12-13.
 - **Scope:** `packages/core` (the card kind, the `investigator` agent and its instruction, the
   `investigation` default skill, the session flag), `packages/cloud` (the minion filter),
@@ -304,9 +304,10 @@ variable points to on that machine.
   `main`, the untracked `.mcp.json` in place), and `POST /sessions/:id/reopen` brought it back to
   `done` as an investigation.
 - **Not exercised here** (the preview has no cloud board): a real launch and «Виправити» end to end
-  (covered by the api tests), «Знахідка» against a real omp, and the backfill write.
-- **Backfill:** the list in the appendix is for the operator's review; after the write, a read of
-  those ids shows `kind = 'investigation'` and nothing else changed.
+  (covered by the api tests) and «Знахідка» against a real omp.
+- **Backfill:** written on 2026-12-14 with the operator's token, one `PATCH` guarded by
+  `kind is null` (all 36 had none). A read of those ids afterwards shows `kind = 'investigation'`
+  on all 36, with `status` and `auto_run` unchanged.
 
 ## Risks
 
