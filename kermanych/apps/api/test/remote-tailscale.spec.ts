@@ -1,7 +1,7 @@
 // «Пульт»'s Tailscale side (docs/specs/2026-11-24-mobile-remote-control.md → Tailscale, decisions 6
 // and 10): the CLI's JSON read by pure parsers, and the process calls over a fake runner. No real
 // Tailscale, no network.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ToolError, type RunOptions, type RunResult } from "../src/device/device-proc";
 import {
   chooseHttpsPort,
@@ -157,6 +157,25 @@ describe("Tailscale", () => {
     const linux = new Tailscale(runner, host({ platform: "linux" }));
     expect(await linux.isOperator("ts")).toBe(true);
     expect(await new Tailscale(runner, host({ platform: "linux", user: () => ({ username: "bob", uid: 1001 }) })).isOperator("ts")).toBe(false);
+  });
+
+  it("runs the macOS app's binary as its CLI even with no shell environment (the app opened from the Dock)", async () => {
+    // The app bundle's binary is the GUI too: without a shell-like environment or
+    // TAILSCALE_BE_CLI=1 it tries to start a second GUI, prints this and exits 0.
+    const gui = "The Tailscale GUI failed to start: Cannot run Tailscale GUI. Another instance is already running.\n";
+    const appBinary = async (_cmd: string, _args: string[], opts?: RunOptions): Promise<RunResult> => {
+      const env = opts?.env ?? process.env;
+      const cli = env.TAILSCALE_BE_CLI === "1" || env.TERM !== undefined || env.SHLVL !== undefined;
+      return { code: 0, stdout: Buffer.from(cli ? STATUS_RUNNING : gui), stderr: "" };
+    };
+    vi.stubEnv("TERM", undefined);
+    vi.stubEnv("SHLVL", undefined);
+    try {
+      const t = new Tailscale(appBinary, host());
+      expect(await t.status("ts")).toEqual({ running: true, https: true, dnsName: "mac.tail1234.ts.net", login: "operator@example.com" });
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("turns our rule on and off with exactly the documented commands", async () => {
