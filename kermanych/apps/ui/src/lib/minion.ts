@@ -20,6 +20,13 @@ export function sessionNeedsDecision(session: Pick<Session, 'minionResult'>): bo
   return session.minionResult?.outcome === 'needs_decision';
 }
 
+// «Продовжити зі мною» / «Продовжити як глибокий аналіз» (docs/specs/2026-12-14-minion-needs-
+// decision-handoff.md): the composer command a button sends, so both reach the one api path.
+export type TakebackMode = 'attended' | 'deep';
+export function takebackCommand(mode: TakebackMode): string {
+  return mode === 'deep' ? '/deep' : '/take';
+}
+
 // Kermanych's own reason in words, then the free text (the agent's summary, an error message).
 // Neither present still names the state, so a tooltip is never empty.
 export function minionReasonText(t: Tr, result: MinionResult): string {

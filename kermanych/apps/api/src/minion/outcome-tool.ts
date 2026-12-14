@@ -3,13 +3,25 @@
 // hands Kermanych at the end of its work. It rides on the session's `kermanych` MCP server
 // (browser/browser-mcp.service.ts) beside the findings tools, and is listed only for minion
 // sessions. Like the findings tools, the description is the agent's instruction for the call;
-// MINION_OUTCOME_CONTRACT in its prompt says the same in prose.
-import { MINION_OUTCOME_TOOL, MINION_SUMMARY_MAX, MINION_VERDICTS, validateOutcomeReport, type MinionVerdictReport } from "@kermanych/core";
+// MINION_OUTCOME_CONTRACT in its prompt says the same in prose. The summary is the operator's
+// reading — the «потрібне рішення» tooltip on the card — so it is asked for in the operator's agent
+// language, resolved like the findings tools' (docs/specs/2026-12-14-minion-needs-decision-handoff.md,
+// decision 10).
+import {
+  MINION_OUTCOME_TOOL,
+  MINION_SUMMARY_MAX,
+  MINION_VERDICTS,
+  agentLanguageEnglishName,
+  validateOutcomeReport,
+  type AgentLanguage,
+  type MinionVerdictReport,
+} from "@kermanych/core";
 import type { RegistryService } from "../registry/registry.service";
 
 type ToolResult = { content: { type: "text"; text: string }[]; isError?: boolean };
 
-export const OUTCOME_TOOL = {
+/** `report_outcome` as `tools/list` hands it out, its summary asked for in `language`. */
+export const outcomeTool = (language: AgentLanguage | undefined) => ({
   name: MINION_OUTCOME_TOOL,
   description:
     "Report how this unattended «Посіпака» run ends. Nobody is watching the session: this call is the only way Kermanych learns the outcome. " +
@@ -19,7 +31,7 @@ export const OUTCOME_TOOL = {
     "Change nothing for it and remove anything you created to check; Kermanych closes the card only when the branch has no changes. " +
     "Use `needs_decision` when you cannot finish without a human: the card contradicts the code, a product choice that is not yours to make, missing access, credentials or data, a problem you cannot reproduce or code that exists only on another branch. " +
     "Do not guess past such a blocker. " +
-    "The summary: for `ready`, what you changed and the decisions you took within the card's scope; for `not_needed`, the evidence — `path:line` on this branch, a command's output, or the card it repeats; for `needs_decision`, exactly what blocks you and which decision is needed, plus what is already done. " +
+    "The summary: for `ready`, what you changed and the decisions you took within the card's scope; for `not_needed`, the evidence — `path:line` on this branch, a command's output, or the card it repeats; for `needs_decision`, a first sentence naming the decision needed, then exactly what blocks you, the evidence and what is already done. " +
     "Call it once, as the last action of your turn, then end the turn. A turn that ends without it counts as a failed run.",
   inputSchema: {
     type: "object",
@@ -33,13 +45,14 @@ export const OUTCOME_TOOL = {
         type: "string",
         maxLength: MINION_SUMMARY_MAX,
         description:
-          "A paragraph or two in English: what changed and the decisions taken, the evidence that nothing needs changing, or what blocks you and which decision is needed.",
+          `A paragraph or two in ${language ? agentLanguageEnglishName(language) : "English"}; code, identifiers, file paths and commands stay as they are. ` +
+          "What changed and the decisions taken, the evidence that nothing needs changing, or — for `needs_decision` — the decision needed in the first sentence, then what blocks you.",
       },
     },
     required: ["outcome", "summary"],
     additionalProperties: false,
   },
-};
+});
 
 /**
  * One `report_outcome` call for `sessionId`. `recorded` is told the verdict once it is accepted,

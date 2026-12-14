@@ -7,7 +7,8 @@
 // and the model reads it as part of the turn. A command never reaches the model as the operator's
 // text: the leading token is consumed and mapped to an action of Kermanych's — an RPC call against
 // the live omp child (`/compact`), or a change of the session's mode with Kermanych's own prompt
-// (`/minion`). That is why it lives in its own table here, with no `body` and no `kind`.
+// (`/minion`, `/take`, `/deep`). That is why it lives in its own table here, with no `body` and
+// no `kind`.
 
 export type CommandDef = {
   // The token after the slash the operator types (`/compact`).
@@ -34,6 +35,19 @@ export const DEFAULT_COMMANDS: readonly CommandDef[] = [
     name: "minion",
     label: "Передати Посіпаці",
     hint: "агент сам ухвалить рішення, що лишились, і відкриє ПР — без питань до вас",
+  },
+  {
+    // docs/specs/2026-12-14-minion-needs-decision-handoff.md: the reverse of `/minion` — a
+    // «Посіпака» session becomes an ordinary one on the same conversation and branch.
+    name: "take",
+    label: "Продовжити зі мною",
+    hint: "забрати сесію в Посіпаки: агент продовжить від свого аналізу й питатиме вас",
+  },
+  {
+    // The same, as a «Глибокий аналіз»: the document and the questions before any code.
+    name: "deep",
+    label: "Продовжити як глибокий аналіз",
+    hint: "забрати сесію в Посіпаки: агент обговорить рішення з вами й запише документ до коду",
   },
 ];
 

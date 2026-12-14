@@ -39,7 +39,7 @@ import { PreviewService, type PreviewStartOptions } from "../preview/preview.ser
 import { previewProject } from "../preview/preview-project";
 import { FINDING_TOOL_NAMES, callFindingTool, findingTools } from "../findings/findings-tools";
 import { resolveLanguage } from "../runtime/resolve-language";
-import { OUTCOME_TOOL, callOutcomeTool } from "../minion/outcome-tool";
+import { callOutcomeTool, outcomeTool } from "../minion/outcome-tool";
 import { PR_TOOLS, PR_TOOL_NAMES, callPrTool, ghAuthToken, type PrToolsPort } from "../git-host/pr-tools";
 import { AuthService } from "../auth/auth.service";
 import { IMPROVE_SKILL_TOOL_NAME, callImproveSkillTool, improveSkillTool } from "../skills/improve-skill-tool";
@@ -62,6 +62,7 @@ import {
   DEVICE_CREDENTIAL_TOOL,
   DEVICE_BUTTONS,
   DEVICE_PLATFORM_BUTTONS,
+  MINION_OUTCOME_TOOL,
   PREVIEW_CONFIG_PATH,
   PREVIEW_DEVICE_STEP,
   isDevicePlatform,
@@ -960,7 +961,7 @@ export class BrowserMcpService {
           // A «Синергія» prototype gets the browser and the preview only (decision 7): findings
           // belong to the agent that implements it.
           ...(session?.synergy || testRun ? [] : findings),
-          ...(session?.minion === true ? [OUTCOME_TOOL] : []),
+          ...(session?.minion === true ? [outcomeTool(language)] : []),
           ...(tester && !testRun ? [QA_RESULT_TOOL_DEF, QA_CHECKLIST_TOOL_DEF] : []),
           ...(testRun && session?.testRun ? (this.testRuns?.toolDefs(session.testRun) ?? []) : []),
           ...(improve ? [improveSkillTool(language, improve)] : []),
@@ -980,7 +981,7 @@ export class BrowserMcpService {
         else if (name === IMPROVE_SKILL_TOOL_NAME && this.improvements) {
           const improvements = this.improvements;
           run = Promise.resolve().then(() => callImproveSkillTool(improvements, sessionId, args));
-        } else if (name === OUTCOME_TOOL.name)
+        } else if (name === MINION_OUTCOME_TOOL)
           run = Promise.resolve().then(() => callOutcomeTool(this.registry, sessionId, args, (report) => this.outcomeReported$.next({ sessionId, report })));
         else if (PR_TOOL_NAMES.has(name)) {
           const prTools = this.prTools;

@@ -31,6 +31,9 @@ export type NoticeCode =
   | "context_compact_failed" // supervisor.service.ts — /compact failed (params: { reason })
   // supervisor.service.ts handToMinion — /minion (docs/specs/2026-11-09-minion-takeover.md):
   | "minion_takeover_started" // the session was handed to «Посіпака» (params: none)
+  // supervisor.service.ts takeBackFromMinion — /take, /deep (docs/specs/2026-12-14-minion-needs-decision-handoff.md):
+  | "minion_takeback_started" // the operator took the session back from «Посіпака» (params: none)
+  | "minion_takeback_deep_started" // … as a «Глибокий аналіз» (params: none)
   // supervisor.service.ts — the base-sync notices (docs/specs/2026-10-14-create-pr-base-sync.md):
   | "base_fetch_failed" // supervisor.service.ts launch — origin/<base> could not be refreshed; forked from the last-known base (params: { base, ref })
   | "pr_behind_base" // supervisor.service.ts after a PR/commit turn — the PR head lacks commits of origin/<base> (params: { base, count })
@@ -166,6 +169,8 @@ export type ApiErrorCode =
   // supervisor.service.ts handToMinion — /minion refused (docs/specs/2026-11-09-minion-takeover.md):
   | "minion_takeover_unsupported" // not an open agent session with a branch, or a design / «Синергія» / scheduled run (params: none)
   | "minion_takeover_running" // the session already runs as «Посіпака» on its own (params: none)
+  // supervisor.service.ts takeBackFromMinion — /take, /deep refused (docs/specs/2026-12-14-minion-needs-decision-handoff.md):
+  | "minion_takeback_unsupported" // not an open «Посіпака» session (params: none)
   // supervisor.service.ts answerQuestionnaire — «Анкета рішень» (docs/specs/2026-12-02-decision-questionnaire.md):
   | "questionnaire_closed" // the agent no longer waits on this form (answered, replaced by a message, or its child stopped) (params: none)
   | "questionnaire_invalid" // the answers do not cover every question with an option or an own answer (params: none)
@@ -241,6 +246,8 @@ export const NOTICE_CODES = [
   "context_compacted",
   "context_compact_failed",
   "minion_takeover_started",
+  "minion_takeback_started",
+  "minion_takeback_deep_started",
   "base_fetch_failed",
   "pr_behind_base",
   "conflict_fix_merged_clean",
@@ -344,6 +351,7 @@ export const API_ERROR_CODES = [
   "managed_claude_removed",
   "minion_takeover_unsupported",
   "minion_takeover_running",
+  "minion_takeback_unsupported",
   "questionnaire_closed",
   "questionnaire_invalid",
   "human_step_closed",

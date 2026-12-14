@@ -41,9 +41,11 @@ export class MinionService implements OnModuleInit, OnModuleDestroy {
     private runtimeCheck: RuntimeCheckService,
   ) {
     this.supervisor.minionResult$.subscribe((r) => this.onResult(r));
-    // A minion session that starts, settles or goes away moves the running count.
+    // A minion session that starts, settles or goes away moves the running count — and so does one
+    // the operator took back (`/take`), whose update no longer says `minion`: while a run is
+    // counted, any session's update recounts.
     this.supervisor.events$.subscribe((e) => {
-      if ((e.type === "session_update" && e.session.minion) || e.type === "session_removed") this.onSessions();
+      if ((e.type === "session_update" && (e.session.minion || this.running > 0)) || e.type === "session_removed") this.onSessions();
     });
   }
 

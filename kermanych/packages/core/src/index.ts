@@ -889,6 +889,8 @@ export {
   MINION_BASE_COMMITS_MAX,
   minionTakeoverAllowed,
   minionTakeoverPrompt,
+  minionTakebackAllowed,
+  minionTakebackPrompt,
   MINION_FINDINGS_SKILL,
   type MinionVerdict,
   type MinionVerdictReport,

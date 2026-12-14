@@ -144,8 +144,9 @@ export const MINION_OUTCOME_CONTRACT = [
   "cannot reproduce and cannot show fixed is not this case.\n",
   "- When you cannot finish without a human decision — the card contradicts the code, a product choice ",
   "that is not yours to make, missing access or data, a problem you cannot reproduce — stop. Call ",
-  `\`${MINION_OUTCOME_TOOL}\` with \`outcome: "needs_decision"\` and a summary that names exactly what `,
-  "blocks you and which decision is needed, then end your turn. Do not guess past such a blocker.\n",
+  `\`${MINION_OUTCOME_TOOL}\` with \`outcome: "needs_decision"\` and a summary whose first sentence names `,
+  "the decision needed, followed by exactly what blocks you, the evidence and what is already done, then ",
+  "end your turn. Do not guess past such a blocker.\n",
   `- Call \`${MINION_OUTCOME_TOOL}\` once, as the last action of your turn. A turn that ends without it `,
   "counts as a failed run.",
 ].join("");
@@ -247,5 +248,41 @@ export function minionTakeoverPrompt(note: string): string {
     "Kermanych runs that step after you report the outcome. The pull request description then lists ",
     "the decisions you took on your own under a `## Decisions` heading.",
     parting,
+  ].join("");
+}
+
+/**
+ * `/take` and `/deep` (docs/specs/2026-12-14-minion-needs-decision-handoff.md, decision 3): whether
+ * a session can be taken back from «Посіпака» — a minion session still open.
+ */
+export function minionTakebackAllowed(s: Pick<Session, "minion" | "status" | "archived">): boolean {
+  return s.minion === true && s.status !== "merged" && !s.archived;
+}
+
+/**
+ * Sent into a «Посіпака» session the operator took back with `/take` or `/deep` (decision 5), on
+ * the same conversation. The card instruction is still in the context, so the prompt says which of
+ * its rules are gone. `deep`: the text is the task a deep-analysis prompt wraps (the supervisor
+ * adds `deepAnalysisPrompt` and the skill), so it leaves the interview and approval to those steps.
+ * `note` is what the operator typed after the command.
+ */
+export function minionTakebackPrompt(note: string, opts: { deep: boolean }): string {
+  const words = note.trim() ? `\n\nThe operator's words:\n${note.trim()}` : "";
+  return [
+    "Kermanych: the operator has taken this session back from «Посіпака» (Minion), Kermanych's unattended ",
+    "executor, and works on it with you from here.\n\n",
+    "- The «Посіпака» rules of this run no longer apply: the smallest-change limit, stopping before a public ",
+    `API or schema change, a migration or a dependency, and \`${MINION_OUTCOME_TOOL}\` — it is gone; end your `,
+    "turns the ordinary way. A change the operator agrees to is in scope. Your tools for asking the operator ",
+    "are back.\n",
+    "- Your analysis and your work above are the starting point: build on them, do not redo the research ",
+    "this conversation already has, and do not start over.\n",
+    opts.deep
+      ? "- Continue the task this conversation started from, following the deep-analysis steps above.\n"
+      : "- A decision your report asked for is the operator's: ask it, with the options you see and your " +
+        "recommendation, before you implement anything it settles — unless the operator's words below " +
+        "already answer it. Then finish the task and check it the way the repository's instructions say.\n",
+    "- Follow the repository's own instructions (CLAUDE.md / AGENTS.md, conventions, documentation rules) as before.",
+    words,
   ].join("");
 }
