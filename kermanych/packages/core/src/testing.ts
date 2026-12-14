@@ -17,6 +17,9 @@ import { CREDENTIAL_TOOL, DEVICE_CREDENTIAL_TOOL, type TesterAccount } from "./t
 import type { FindingTarget } from "./findings";
 import type { ThinkingLevel } from "./thinking";
 
+// How a verdict reads in a prompt (model-facing, so English).
+const RESULT_MARK: Record<TestStepStatus, string> = { passed: "passed", failed: "FAILED", blocked: "BLOCKED", skipped: "not reached" };
+
 // ── names shared by the api, the UI and the model ───────────────────────────────────────────
 
 /** The MCP tool that records one step's verdict. */
@@ -190,7 +193,15 @@ export type TestStepResult = {
   /** Kermanych blocked it because this group (a referenced scenario) did not pass. */
   blockedBy?: string;
   at: string;
+  /**
+   * The agent changed this verdict in the run's «Обговорення»
+   * (docs/specs/2026-12-14-testing-verdict-dispute.md): `from` and `note` are its verdict from the
+   * run itself, kept through later changes; `by` the member whose dispute it answered last, `at` when.
+   */
+  revised?: TestStepRevision;
 };
+
+export type TestStepRevision = { from: TestStepStatus; note: string; by: string; at: string };
 
 /** One node of a run's plan: an action, or a referenced scenario's steps as a group. */
 export type TestRunNode =
@@ -893,6 +904,148 @@ export function parseDraftedSteps(raw: string, known: ReadonlySet<string>, newId
   return steps.length ? { steps, warnings: readWarnings(obj?.warnings) } : undefined;
 }
 
+// ── disputing a verdict (docs/specs/2026-12-14-testing-verdict-dispute.md) ───────────────────
+
+/** The longest message of a run's «Обговорення», the member's or the agent's. */
+export const TEST_RUN_MESSAGE_MAX = TEST_NOTE_MAX;
+
+/**
+ * One message of a finished run's «Обговорення»: a member disputing a verdict, or the tester
+ * agent's reply. Only the agent changes a verdict (decision 1); `verdict` is the change its reply
+ * made.
+ */
+export type TestRunMessage = {
+  id: string;
+  runId: string;
+  author: "member" | "agent";
+  /** Who wrote it; for the agent's reply, the member whose machine asked for it. */
+  memberId: string;
+  /** The step the message is about; absent for the run as a whole. */
+  stepId?: string;
+  text: string;
+  verdict?: { stepId: string; from: TestStepStatus; to: TestStepStatus };
+  at: string;
+};
+
+/**
+ * Whether the step carries a verdict the agent gave and may change (decision 4): not one it never
+ * reached (`skipped`) and not one Kermanych blocked after a failed group (nobody walked it).
+ */
+export function isDisputable(a: TestRunAction): boolean {
+  return !!a.result && a.result.status !== "skipped" && !a.result.blockedBy;
+}
+
+/** A disputable step of the plan by id, or undefined. */
+export function disputableStep(plan: TestRunPlan, stepId: string): TestRunAction | undefined {
+  const a = allPlanActions(plan).find((x) => x.id === stepId);
+  return a && isDisputable(a) ? a : undefined;
+}
+
+function disputeStepLine(a: TestRunAction, path: readonly string[]): string {
+  const where = path.length ? ` (in ${path.map((p) => `«${p}»`).join(" → ")})` : "";
+  const expected = a.expected.trim() ? ` — expected: ${a.expected.trim()}` : "";
+  const r = a.result;
+  const lines = [`- step \`${a.id}\`${where}: ${a.text.trim()}${expected}`];
+  if (!r) lines.push("  verdict: none — cannot be changed");
+  else if (r.blockedBy) lines.push("  verdict: blocked by an earlier failure, never walked — cannot be changed");
+  else if (r.status === "skipped") lines.push("  verdict: not reached — cannot be changed");
+  else {
+    lines.push(`  verdict: ${RESULT_MARK[r.status]}${r.screenshot ? " (a screenshot was taken)" : ""}`);
+    if (r.note.trim()) lines.push(`  your note: ${r.note.trim()}`);
+    if (r.revised) lines.push(`  during the run you said ${RESULT_MARK[r.revised.from]}: ${r.revised.note.trim() || "(no note)"}`);
+  }
+  return lines.join("\n");
+}
+
+function disputePlanLines(plan: TestRunPlan): string {
+  const out: string[] = [];
+  const visit = (nodes: readonly TestRunNode[], path: string[]) => {
+    for (const n of nodes) {
+      if (n.kind === "group") visit(n.children, [...path, n.title]);
+      else out.push(disputeStepLine(n, path));
+    }
+  };
+  visit(plan.main, []);
+  if (plan.cleanup.length) {
+    out.push("After the run (clean-up):");
+    visit(plan.cleanup, []);
+  }
+  return out.join("\n");
+}
+
+function discussionLine(m: TestRunMessage): string {
+  const about = m.stepId ? ` [about step \`${m.stepId}\`]` : "";
+  if (m.author === "member") return `Member${about}: ${m.text.trim()}`;
+  const change = m.verdict ? ` (you changed step \`${m.verdict.stepId}\` from ${RESULT_MARK[m.verdict.from]} to ${RESULT_MARK[m.verdict.to]})` : "";
+  return `You${about}: ${m.text.trim()}${change}`;
+}
+
+/**
+ * The one-turn prompt of the tester agent's reply in a run's «Обговорення»: the run with every
+ * step's id, verdict and note, the discussion (the last message is the member's to answer), and the
+ * step it is about. `screenshot`: the step's screenshot is attached to the prompt. The answer is
+ * JSON only: the reply and, when the agent changes its mind, the new verdict of one step.
+ */
+export function disputeReplyPrompt(input: {
+  run: Pick<TestRun, "scenarioTitle" | "target" | "plan" | "summary" | "exploration">;
+  messages: readonly TestRunMessage[];
+  stepId?: string | undefined;
+  screenshot: boolean;
+  context: StepDraftContext;
+}): string {
+  const { run, messages, stepId, screenshot, context } = input;
+  const what = run.exploration ? `an exploration of the app that built the flow «${run.scenarioTitle || "unnamed"}»` : `the test scenario «${run.scenarioTitle}»`;
+  return [
+    `You are the tester agent that walked ${what} in the running app (${testRunTargetLabel(run.target)}). The run has `,
+    "ended. A member of the team disputes a verdict you gave. Reconsider it honestly and answer them.\n\n",
+    'Answer with JSON only, no prose and no code fence: {"reply":"<your answer to the member>","verdict":null} or ',
+    '{"reply":"…","verdict":{"stepId":"<id>","status":"passed|failed|blocked","note":"<your new note>"}}.\n\n',
+    "Rules:\n",
+    "- Judge by evidence: the step's action and expected result, your note, the screenshot when there is one, and what ",
+    "the member explains. The member may know the product better than the step's wording: a control placed elsewhere, ",
+    "an expected result the app meets in another form, a message worded differently. When their explanation together ",
+    "with what you observed shows that the app did what the step requires, change the verdict.\n",
+    "- Do not change a verdict only because the member insists, or on a claim about something you did not observe. When ",
+    "your note shows the app failed (an error, a missing result, a wrong value), keep the verdict and say what you saw. ",
+    "When only walking the step again would settle it, keep the verdict and say so: the member can run the test again.\n",
+    "- You cannot open the app now: decide from what the run recorded and the code.\n",
+    context.code
+      ? "- You are in the app's repository with read, grep and glob. A few targeted searches may confirm what the app is " +
+        "meant to show; the checkout may be on another branch than the one tested, so the code is a hint, not proof. " +
+        "No other tools.\n"
+      : "- You cannot read the app's code here.\n",
+    "- `verdict` changes one step marked as changeable below, to a status different from its current one; `null` when ",
+    "you keep every verdict. `note` replaces your note on that step: what was done and seen and why the verdict is what ",
+    "it is now. `reply` is a few plain sentences to the member: whether you changed the verdict and why. Write `reply` ",
+    "and `note` in the language of the member's last message.\n\n",
+    contextBlock(context),
+    `Steps of the run:\n${disputePlanLines(run.plan)}\n\n`,
+    `Your summary of the run:\n${run.summary.trim() || "(none)"}\n\n`,
+    stepId ? `The member's last message is about step \`${stepId}\`${screenshot ? "; its screenshot is attached" : ""}.\n\n` : "The member's last message is about the run as a whole.\n\n",
+    `The discussion so far, oldest first:\n${messages.map(discussionLine).join("\n")}`,
+  ].join("");
+}
+
+export type DisputeReply = { reply: string; verdict?: { stepId: string; status: TestReportedStatus; note: string } };
+
+/**
+ * The reply model's answer → its reply and the verdict it changed, or undefined when it is not the
+ * asked-for JSON. A verdict for a step that cannot be changed, or to the status the step has, is
+ * dropped: the reply stays.
+ */
+export function parseDisputeReply(raw: string, plan: TestRunPlan): DisputeReply | undefined {
+  const obj = answerObject(raw);
+  if (!obj || !isStr(obj.reply) || !obj.reply.trim()) return undefined;
+  const reply = obj.reply.trim().slice(0, TEST_RUN_MESSAGE_MAX);
+  const v = obj.verdict;
+  if (typeof v !== "object" || v === null) return { reply };
+  const c = v as Record<string, unknown>;
+  const step = isStr(c.stepId) ? disputableStep(plan, c.stepId) : undefined;
+  if (!step || !isTestReportedStatus(c.status) || c.status === step.result?.status) return { reply };
+  const note = (isStr(c.note) && c.note.trim() ? c.note.trim() : reply).slice(0, TEST_NOTE_MAX);
+  return { reply, verdict: { stepId: step.id, status: c.status, note } };
+}
+
 // ── a scenario run twice in one run ─────────────────────────────────────────────────────────
 
 /**
@@ -940,8 +1093,6 @@ export function refineRunFor<T extends Pick<TestRun, "scenarioId" | "plan" | "st
 /** A rewrite of one action step the refining model proposes, with why. */
 export type TestStepChange = { stepId: string; text: string; expected: string; reason: string };
 export type RefinedSteps = { changes: TestStepChange[]; warnings: string[] };
-
-const RESULT_MARK: Record<TestStepStatus, string> = { passed: "passed", failed: "FAILED", blocked: "BLOCKED", skipped: "not reached" };
 
 function editableLine(s: TestStep, titles: ReadonlyMap<string, string>): string {
   if (s.kind === "scenario") return `- reference to the scenario «${titles.get(s.scenarioId) ?? "?"}» (not editable here)`;

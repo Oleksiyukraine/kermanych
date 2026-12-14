@@ -16,6 +16,10 @@
 // A testing copy (decision 7) is a detached worktree of `origin/<branch>`, one per project and
 // branch, reset before each run and removed by «Очистити» or by housekeeping once idle for
 // TESTING_COPY_IDLE_DAYS or once its branch is gone on origin.
+//
+// A finished run's «Обговорення» (docs/specs/2026-12-14-testing-verdict-dispute.md): a member
+// disputes a verdict and the tester agent answers in one model turn, changing the verdict when it
+// agrees (`discuss`).
 import { BadRequestException, Injectable, NotFoundException, Optional, type OnModuleDestroy, type OnModuleInit } from "@nestjs/common";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -26,16 +30,20 @@ import {
   TESTER_DEFAULT_MODEL,
   TESTING_COPY_IDLE_DAYS,
   TEST_EXPLORATION_HINT_MAX,
+  TEST_RUN_MESSAGE_MAX,
   TEST_SCENARIO_DESCRIPTION_MAX,
   TestScenarioCycleError,
   TestScenarioMissingError,
   allPlanActions,
+  disputableStep,
+  disputeReplyPrompt,
   draftStepsPrompt,
   expandScenario,
   finalizePlan,
   finishedRunStatus,
   isGitBranchName,
   isTestRunActive,
+  parseDisputeReply,
   parseDraftedSteps,
   parseRefinedSteps,
   platformHasDevice,
@@ -44,20 +52,33 @@ import {
   testRunRefusal,
   worktreeDir,
   type DraftedSteps,
+  type ImageInput,
   type Project,
   type RefinedSteps,
   type Session,
   type StepDraftContext,
   type TesterSettings,
   type TestRun,
+  type TestRunMessage,
   type TestRunPlan,
   type TestRunRefusal,
   type TestRunTarget,
   type TestScenario,
   type TestStep,
+  type ThinkingLevel,
   type TranscriptEntry,
 } from "@kermanych/core";
-import { getTestRun, insertTestRun, listTestRuns, listTestScenarios, updateTestRun } from "@kermanych/cloud";
+import {
+  downloadTestRunImage,
+  getTestRun,
+  insertTestRun,
+  insertTestRunMessage,
+  listTestRunMessages,
+  listTestRuns,
+  listTestScenarios,
+  recordTestRunReply,
+  updateTestRun,
+} from "@kermanych/cloud";
 import { RegistryService, type TestingCopyRow } from "../registry/registry.service";
 import { WorktreeService } from "../worktree/worktree.service";
 import { AuthService } from "../auth/auth.service";
@@ -108,6 +129,9 @@ const PREVIEW_SLICE_MS = 5_000;
 // Drafting and refining read the app's code a little and then answer once; past this the child is
 // wedged.
 const DRAFT_TIMEOUT_MS = 5 * 60_000;
+// The effort the agent answers a dispute on when the testing settings choose none: it weighs its
+// own evidence against a person's argument, which a draft of steps does not ask of it.
+const DISPUTE_DEFAULT_EFFORT: ThinkingLevel = "medium";
 // How an exploratory run is named while it waits or is waited for: its flow has no title yet.
 const EXPLORATION_TITLE = "дослідження застосунку";
 // How many of the project's newest runs are searched for the flows earlier explorations built.
@@ -617,6 +641,47 @@ export class TestingService implements OnModuleInit, OnModuleDestroy {
     return refined;
   }
 
+  // ── «Обговорення» of a finished run (docs/specs/2026-12-14-testing-verdict-dispute.md) ──────
+
+  /**
+   * A member's message in a finished run's «Обговорення», about step `stepId` or the run as a whole,
+   * and the tester agent's reply: one turn on the tester's model that may change one verdict. The
+   * member's message is saved before the turn, so an unreadable answer loses nothing they wrote.
+   * The run, changed or not, is pushed as `test_run_update`.
+   */
+  async discuss(runId: string, input: { text: string; stepId?: string | undefined }): Promise<{ message: TestRunMessage; reply: TestRunMessage; run: TestRun }> {
+    const text = input.text.trim();
+    if (!text) throw new BadRequestException("write a message first");
+    if (text.length > TEST_RUN_MESSAGE_MAX) throw new BadRequestException(`the message is longer than ${TEST_RUN_MESSAGE_MAX} characters`);
+    const client = this.auth.cloudClient();
+    const run = await getTestRun(client, runId);
+    if (!run) throw new NotFoundException("run not found");
+    const project = this.projectOf(run.projectId);
+    if (isTestRunActive(run.status)) throw new BadRequestException("the run has not ended yet: write to its agent in «Лог»");
+    const step = input.stepId ? disputableStep(run.plan, input.stepId) : undefined;
+    if (input.stepId && !step) throw new BadRequestException(`step ${input.stepId} has no verdict of the agent's to dispute`);
+
+    const message = await insertTestRunMessage(client, run.id, { text, stepId: step?.id });
+    const messages = await listTestRunMessages(client, run.id);
+    // The step's screenshot is the agent's own evidence; without it the reply still goes on the note.
+    const shot = step?.result?.screenshot
+      ? await downloadTestRunImage(client, step.result.screenshot).catch((err: unknown) => {
+          console.warn(`[testing] the screenshot of step ${step.id} of run ${run.id} was not read: ${errText(err)}`);
+          return undefined;
+        })
+      : undefined;
+    const images: ImageInput[] = shot ? [{ data: Buffer.from(shot.bytes).toString("base64"), mimeType: shot.contentType }] : [];
+    const cwd = this.draftCwd(project);
+    const settings = this.registry.getTesterSettings(project.id);
+    const prompt = disputeReplyPrompt({ run, messages, stepId: step?.id, screenshot: !!shot, context: draftContext(project, settings, !!cwd) });
+    const answer = parseDisputeReply(await this.askOnce(project, settings, cwd, prompt, { images, thinking: settings.effort || DISPUTE_DEFAULT_EFFORT }), run.plan);
+    if (!answer) throw new CodedError("testing_reply_unreadable", "тестувальник не відповів — повідомлення збережено, напишіть ще раз");
+    const reply = await recordTestRunReply(client, { runId: run.id, text: answer.reply, stepId: step?.id, verdict: answer.verdict });
+    const after = (await getTestRun(client, run.id)) ?? run;
+    this.supervisor.publish({ type: "test_run_update", run: after });
+    return { message, reply, run: after };
+  }
+
   private projectOf(projectId: string): Project {
     const project = this.registry.listProjects().find((p) => p.id === projectId);
     if (!project) throw new NotFoundException("project not found");
@@ -630,15 +695,21 @@ export class TestingService implements OnModuleInit, OnModuleDestroy {
   }
 
   // One turn on the tester's model: read-only tools in `cwd`, or none in the home folder.
-  private async askOnce(project: Project, settings: TesterSettings, cwd: string | undefined, prompt: string): Promise<string> {
+  private async askOnce(
+    project: Project,
+    settings: TesterSettings,
+    cwd: string | undefined,
+    prompt: string,
+    opts: { images?: ImageInput[]; thinking?: ThinkingLevel } = {},
+  ): Promise<string> {
     const model = (await this.models.validModel(settings.model || TESTER_DEFAULT_MODEL)) ?? (await this.models.validModel(project.defaultModel));
     const key = `testing-draft:${randomUUID()}`;
     const startedAt = Date.now();
     try {
       return await this.pool.enqueue(key, async () => {
         const where = cwd ? { cwd, tools: [...CHAT_TOOLS] } : { cwd: homedir(), noTools: true };
-        const live = await this.pool.child(key, () => ({ opts: { ...where, thinking: "low", ...(model ? { model } : {}) } }));
-        const { events, notices } = await this.pool.drive(key, live, prompt, []);
+        const live = await this.pool.child(key, () => ({ opts: { ...where, thinking: opts.thinking ?? "low", ...(model ? { model } : {}) } }));
+        const { events, notices } = await this.pool.drive(key, live, prompt, opts.images ?? []);
         return readTurn(events, notices, startedAt).raw;
       });
     } finally {

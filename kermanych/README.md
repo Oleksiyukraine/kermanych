@@ -3053,12 +3053,14 @@ and has an agent walk one in the live app (spec: `docs/specs/2026-12-02-testing-
   the scenario itself is refused, and so is deleting a scenario another one uses; a scenario a run
   would walk more than once («Логін» directly and again inside another reference) is warned about in
   the editor. «Після запуску» holds clean-up steps that run always, also after a failure.
-- **Shared with the team.** Scenarios, runs, verdicts and screenshots are in the cloud (tables
-  `test_scenarios`, `test_scenario_refs`, `test_runs`, `test_run_filings`, private bucket
-  `test-run-images`, migrations `20261202090000_testing_scenarios.sql` and
-  `20261206090000_testing_explorations.sql`). Every member of the project
-  reads, writes and deletes scenarios; a run's verdicts are written only by the machine of the member
-  who started it; a run is deleted by its author or the workspace owner. Test accounts and passwords
+- **Shared with the team.** Scenarios, runs, verdicts, screenshots and runs' discussions are in the
+  cloud (tables `test_scenarios`, `test_scenario_refs`, `test_runs`, `test_run_filings`,
+  `test_run_messages`, private bucket `test-run-images`, migrations
+  `20261202090000_testing_scenarios.sql`, `20261206090000_testing_explorations.sql` and
+  `20261214090000_testing_verdict_disputes.sql`). Every member of the project
+  reads, writes and deletes scenarios; during a run its verdicts are written only by the machine of
+  the member who started it, and afterwards only by the tester's reply in «Обговорення» (below); a
+  run is deleted by its author or the workspace owner. Test accounts and passwords
   stay on each machine («⚙ Налаштування тестування», the same settings «Тестувальник» uses): a step
   names an account, each machine types its own password.
 - **Settings.** «⚙ Налаштування тестування», pinned at the bottom of the rail, opens the project's
@@ -3093,6 +3095,20 @@ and has an agent walk one in the live app (spec: `docs/specs/2026-12-02-testing-
   problem with its screenshot. «Створити задачу» files one card / Jira issue / Plane work item for the
   issues you tick; «Створити задачу →» files one issue (the task form, as for «Знахідки»). A filed
   issue shows its card or key and cannot be filed again.
+- **Disputing a verdict.** When the agent got a step wrong — marked a correct flow ✗, or passed a
+  broken one — any member of the project, not only the one who ran it, opens «Оскаржити» on the step
+  (in «Кроки» or on the issue) or the run's «Обговорення» tab, next to «Кроки» and «Лог» once the run
+  has ended, and explains why (spec: `docs/specs/2026-12-14-testing-verdict-dispute.md`). The
+  tester answers with one model call on the writer's machine (the testing settings' model; their
+  effort, «Середній» when none is chosen; read-only tools in the project's checkout): it rereads the
+  step, its note and screenshot, the summary and the discussion, and either changes the verdict or
+  says why it keeps it — people do not change verdicts themselves. A changed verdict shows the
+  agent's verdict from the run struck through, with who disputed it and when; the run's status
+  follows (a run is ✓ once no step is ✗ or ⏸; a stopped run or one that ended in an error keeps its
+  status). Only a verdict the agent gave can be disputed: not a
+  step it never reached, and not one Kermanych blocked after a failed group — a rerun settles those.
+  The correction changes this run only, not the scenario or later runs. The thread is read when the
+  tab opens; teammates' new messages appear on the next opening.
 - **Refining the steps.** Once a run has verdicts for a scenario's own steps, its editor offers
   «✦ Уточнити кроки за запуском» (also «✦ Уточнити кроки» on the run): the model rereads the code and
   rewrites the steps whose wording the run showed wrong — a control that is elsewhere, an account that
@@ -3132,7 +3148,8 @@ and has an agent walk one in the live app (spec: `docs/specs/2026-12-02-testing-
   `scenarioId`), `POST /api/testing/runs/:id/stop`,
   `POST /api/testing/draft-steps` (`{ projectId, text }` → `{ steps, warnings }`),
   `POST /api/testing/refine-steps` (`{ projectId, runId, scenarioId, title, description, steps,
-  cleanup }` → `{ changes, warnings }`), `GET /api/testing/projects/:id/copies`,
+  cleanup }` → `{ changes, warnings }`), `POST /api/testing/runs/:id/messages` (`{ text, stepId? }`
+  → `{ message, reply, run }`), `GET /api/testing/projects/:id/copies`,
   `DELETE /api/testing/copies/:id`; the socket event `test_run_update`.
 
 ### Agents («ШІ-команда → Агенти»)

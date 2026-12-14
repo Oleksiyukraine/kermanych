@@ -25,7 +25,11 @@
           :current="current"
           :group-titles="groupTitles"
           :image-urls="imageUrls"
+          :disputes="disputes"
+          :who="who"
+          :when="when"
           @open="emit('open', $event)"
+          @dispute="emit('dispute', $event)"
         />
       </template>
       <div v-else class="tpl__row">
@@ -38,6 +42,11 @@
           <span class="tpl__text">{{ node.text }}</span>
           <span v-if="node.expected && (!verdicts || node.result?.status === 'failed')" class="tpl__expected">→ {{ node.expected }}</span>
           <span v-if="node.result?.note" class="tpl__note">{{ node.result.note }}</span>
+          <!-- The agent changed its verdict in «Обговорення»: what it said during the run stays visible. -->
+          <span v-if="node.result?.revised" class="tpl__note tpl__note--muted">
+            <s>{{ markOf(node.result.revised.from) }} {{ node.result.revised.note }}</s>
+            {{ t('testing.run.revised', { who: who?.(node.result.revised.by) ?? '—', when: when?.(node.result.revised.at) ?? '' }) }}
+          </span>
           <span v-if="node.result?.blockedBy" class="tpl__note tpl__note--muted">{{
             t('testing.run.blockedBy', { title: groupTitles?.get(node.result.blockedBy) ?? '—' })
           }}</span>
@@ -50,6 +59,9 @@
           >
             <img class="tpl__thumb" :src="imageUrls[node.result.screenshot]" :alt="t('testing.run.screenshot')" />
           </a>
+          <button v-if="disputes && isDisputable(node)" type="button" class="tpl__dispute mono" @click="emit('dispute', node.id)">
+            {{ t('testing.run.dispute') }}
+          </button>
         </div>
       </div>
     </li>
@@ -60,7 +72,7 @@
 // The read-only step tree of «Тестування» (docs/specs/2026-12-02-testing-scenarios.md, decision 4):
 // numbered by position («1», «1.2»), a group is a referenced scenario and opens it.
 import { useI18n } from 'vue-i18n';
-import { groupStatus, type TestRunNode, type TestStepStatus } from '@kermanych/core';
+import { groupStatus, isDisputable, type TestRunNode, type TestStepStatus } from '@kermanych/core';
 import KSpinner from 'components/kit/KSpinner.vue';
 
 const props = withDefaults(
@@ -78,10 +90,15 @@ const props = withDefaults(
     groupTitles?: ReadonlyMap<string, string> | undefined;
     /** Signed screenshot URLs by storage path. */
     imageUrls?: Readonly<Record<string, string>> | undefined;
+    /** A finished run: «Оскаржити» on each verdict the agent gave (docs/specs/2026-12-14-testing-verdict-dispute.md). */
+    disputes?: boolean | undefined;
+    /** A teammate's name and a time, for a verdict the agent changed after a dispute. */
+    who?: ((userId: string) => string) | undefined;
+    when?: ((iso: string) => string) | undefined;
   }>(),
-  { prefix: '', start: 1, nested: false, verdicts: false, current: undefined, groupTitles: undefined, imageUrls: undefined },
+  { prefix: '', start: 1, nested: false, verdicts: false, current: undefined, groupTitles: undefined, imageUrls: undefined, disputes: false, who: undefined, when: undefined },
 );
-const emit = defineEmits<{ open: [scenarioId: string] }>();
+const emit = defineEmits<{ open: [scenarioId: string]; dispute: [stepId: string] }>();
 const { t } = useI18n();
 
 const MARK: Record<TestStepStatus, string> = { passed: '✓', failed: '✗', blocked: '⏸', skipped: '–' };
@@ -209,6 +226,32 @@ function markClass(status: TestStepStatus | undefined): string {
 
 .tpl__shot {
   align-self: flex-start;
+}
+
+// Offered on every verdict, so it stays out of sight until the row is pointed at or focused.
+.tpl__dispute {
+  align-self: flex-start;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  font-size: var(--k-fs-xs);
+  color: var(--k-muted);
+  opacity: 0;
+
+  &:hover {
+    color: var(--k-text);
+    text-decoration: underline;
+  }
+
+  &:focus-visible {
+    opacity: 1;
+  }
+}
+
+.tpl__row:hover .tpl__dispute,
+.tpl__item--failed > .tpl__row .tpl__dispute {
+  opacity: 1;
 }
 
 .tpl__thumb {

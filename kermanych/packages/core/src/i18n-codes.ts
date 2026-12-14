@@ -212,6 +212,8 @@ export type ApiErrorCode =
   | "testing_draft_unreadable" // the model's answer held no steps in the asked-for JSON (params: none)
   // testing/testing.service.ts — «Уточнити кроки за запуском» (docs/specs/2026-12-04-ground-step-drafts.md):
   | "testing_refine_unreadable" // the model's answer held no changes in the asked-for JSON (params: none)
+  // testing/testing.service.ts — «Обговорення» of a run (docs/specs/2026-12-14-testing-verdict-dispute.md):
+  | "testing_reply_unreadable" // the tester's answer held no reply in the asked-for JSON; the member's message is saved (params: none)
   // supervisor.service.ts fixPrConflict — «Виправити» on a PR conflict refused (docs/specs/2026-12-02-status-line-conflict-fix.md):
   | "pr_conflict_busy" // the agent's turn is running or waits for a slot (params: none)
   | "pr_conflict_dirty" // the worktree has uncommitted changes (params: { count, files } — files: the first few paths, comma-joined, `…` when cut)
@@ -372,6 +374,7 @@ export const API_ERROR_CODES = [
   "worktree_setup_card_open",
   "testing_draft_unreadable",
   "testing_refine_unreadable",
+  "testing_reply_unreadable",
   "pr_conflict_busy",
   "pr_conflict_dirty",
   "pr_conflict_no_base",

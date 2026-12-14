@@ -13,14 +13,26 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { Subject } from "rxjs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HttpAdapterHost } from "@nestjs/core";
-import { TEST_EXPLORATION_STEPS_MAX, type PreviewState, type RpcEvent, type ServerEvent, type TestRun, type TestScenario } from "@kermanych/core";
+import {
+  TEST_EXPLORATION_STEPS_MAX,
+  allPlanActions,
+  finishedRunStatus,
+  withStepResult,
+  type PreviewState,
+  type RpcEvent,
+  type ServerEvent,
+  type TestRun,
+  type TestRunMessage,
+  type TestScenario,
+  type TestStepStatus,
+} from "@kermanych/core";
 import type { AuthService } from "../src/auth/auth.service";
 import type { PreviewService } from "../src/preview/preview.service";
 import type { ModelsService } from "../src/models/models.service";
 import type { MachineResourcesService } from "../src/machine/machine-resources.service";
 import { fakeDevice } from "./fake-device";
 
-type FakeChild = { opts: Record<string, unknown>; prompts: string[]; alive: boolean; stopped: boolean; emit: (e: RpcEvent) => void };
+type FakeChild = { opts: Record<string, unknown>; prompts: string[]; images: unknown[][]; alive: boolean; stopped: boolean; emit: (e: RpcEvent) => void };
 const instances: FakeChild[] = [];
 // What a drafting or refining child (no MCP, read-only tools or none) answers to its one prompt.
 let draftAnswer = "";
@@ -28,6 +40,7 @@ let draftAnswer = "";
 vi.mock("../src/rpc/rpc-session", () => {
   class FakeRpc {
     prompts: string[] = [];
+    images: unknown[][] = [];
     alive = true;
     stopped = false;
     droppedFrames = 0;
@@ -60,8 +73,9 @@ vi.mock("../src/rpc/rpc-session", () => {
       return this.alive;
     }
     abort() {}
-    prompt(text: string) {
+    prompt(text: string, images: unknown[] = []) {
       this.prompts.push(text);
+      this.images.push(images);
       if (!this.opts.mcp && (this.opts.noTools || this.opts.tools))
         setImmediate(() => {
           this.emit({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: draftAnswer } } as RpcEvent);
@@ -80,7 +94,7 @@ vi.mock("../src/rpc/rpc-session", () => {
 });
 
 // The cloud: scenarios and runs in memory, written the way the wrappers write them.
-const store = { scenarios: [] as TestScenario[], runs: new Map<string, TestRun>(), uploads: [] as string[], seq: 0 };
+const store = { scenarios: [] as TestScenario[], runs: new Map<string, TestRun>(), uploads: [] as string[], messages: [] as TestRunMessage[], replies: [] as unknown[], seq: 0 };
 vi.mock("@kermanych/cloud", () => ({
   listTestScenarios: async (_c: unknown, projectId: string) => store.scenarios.filter((s) => s.projectId === projectId),
   // Newest first, as the cloud lists them.
@@ -127,6 +141,29 @@ vi.mock("@kermanych/cloud", () => ({
     store.uploads.push(path);
     return path;
   },
+  // «Обговорення»: the member's message as RLS takes it; the reply as record_test_run_reply would
+  // record it (its verdict applied to the plan by the migration, which testing-rls.spec.ts covers).
+  insertTestRunMessage: async (_c: unknown, runId: string, input: { text: string; stepId?: string }) => {
+    const m: TestRunMessage = { id: `m-${++store.seq}`, runId, author: "member", memberId: "u1", text: input.text, at: new Date().toISOString(), ...(input.stepId ? { stepId: input.stepId } : {}) };
+    store.messages.push(m);
+    return m;
+  },
+  listTestRunMessages: async (_c: unknown, runId: string) => store.messages.filter((m) => m.runId === runId),
+  recordTestRunReply: async (_c: unknown, input: { runId: string; text: string; stepId?: string; verdict?: { stepId: string; status: TestStepStatus; note: string } }) => {
+    store.replies.push(input);
+    const run = store.runs.get(input.runId)!;
+    let verdict: TestRunMessage["verdict"];
+    if (input.verdict) {
+      const from = allPlanActions(run.plan).find((a) => a.id === input.verdict!.stepId)!.result!;
+      verdict = { stepId: input.verdict.stepId, from: from.status, to: input.verdict.status };
+      const plan = withStepResult(run.plan, input.verdict.stepId, { ...from, status: input.verdict.status, note: input.verdict.note });
+      store.runs.set(run.id, { ...run, plan, status: finishedRunStatus(plan) });
+    }
+    const m: TestRunMessage = { id: `m-${++store.seq}`, runId: input.runId, author: "agent", memberId: "u1", text: input.text, at: new Date().toISOString(), ...(input.stepId ? { stepId: input.stepId } : {}), ...(verdict ? { verdict } : {}) };
+    store.messages.push(m);
+    return m;
+  },
+  downloadTestRunImage: async () => ({ bytes: Uint8Array.from([137, 80, 78, 71]), contentType: "image/png" }),
   getTask: async () => undefined,
   patchTask: async () => undefined,
   listProjects: async () => [],
@@ -274,6 +311,8 @@ beforeEach(() => {
   instances.length = 0;
   store.runs.clear();
   store.uploads.length = 0;
+  store.messages.length = 0;
+  store.replies.length = 0;
   draftAnswer = "";
   seedScenarios();
   root = mkdtempSync(join(tmpdir(), "kmq-testing-"));
@@ -737,5 +776,86 @@ describe("refining steps from a run", () => {
     await expect(testing.refineSteps({ projectId: "p1", runId: "run-done", scenarioId: "s-other", title: "", description: "", steps: scenario.steps, cleanup: [] })).rejects.toThrow(
       "this run did not walk the scenario's steps",
     );
+  });
+});
+
+// docs/specs/2026-12-14-testing-verdict-dispute.md
+describe("disputing a verdict in a finished run's «Обговорення»", () => {
+  const at = "2026-12-14T10:00:00Z";
+  function seedFinished(status: TestRun["status"] = "failed"): TestRun {
+    const run: TestRun = {
+      id: "run-done",
+      projectId: "p1",
+      scenarioId: "s-product",
+      scenarioTitle: "Товар",
+      startedBy: "u-teammate",
+      target: { kind: "branch", branch: "main" },
+      status,
+      plan: {
+        main: [
+          { kind: "action", id: "1", text: "Open /login", expected: "The form", result: { status: "passed", note: "ok", at } },
+          { kind: "action", id: "2", text: "Create a product", expected: "It is listed", result: { status: "failed", note: "The list is empty", screenshot: "p1/run-done/s.png", at } },
+          { kind: "action", id: "3", text: "Deactivate it", expected: "", result: { status: "skipped", note: "", at } },
+        ],
+        cleanup: [],
+      },
+      problems: [],
+      summary: "1 passed, 1 failed",
+      filings: {},
+      startedAt: at,
+      finishedAt: at,
+    };
+    store.runs.set(run.id, run);
+    return run;
+  }
+
+  it("saves the member's message, asks the tester's model with the run, the discussion and the screenshot, and records the changed verdict", async () => {
+    const { testing, registry, events } = make();
+    registry.setTesterSettings("p1", { loginPath: "", notes: "", accounts: [], model: "", effort: "" });
+    seedFinished();
+    draftAnswer = '{"reply":"Так, товар на другій сторінці списку.","verdict":{"stepId":"2","status":"passed","note":"Товар є на другій сторінці"}}';
+    const out = await testing.discuss("run-done", { text: "  Товар на другій сторінці  ", stepId: "2" });
+
+    expect(out.message).toMatchObject({ author: "member", text: "Товар на другій сторінці", stepId: "2" });
+    expect(out.reply).toMatchObject({ author: "agent", text: "Так, товар на другій сторінці списку.", verdict: { stepId: "2", from: "failed", to: "passed" } });
+    expect(store.replies).toEqual([{ runId: "run-done", text: "Так, товар на другій сторінці списку.", stepId: "2", verdict: { stepId: "2", status: "passed", note: "Товар є на другій сторінці" } }]);
+    expect(out.run.status).toBe("passed");
+    expect(events).toContainEqual({ type: "test_run_update", run: out.run });
+
+    const child = instances.find((c) => !c.opts.mcp)!;
+    // The tester's model, read-only tools in the checkout, and more effort than a draft when none is set.
+    expect(child.opts).toMatchObject({ cwd: repo, tools: ["read", "grep", "glob"], model: "claude-sonnet-5-5", thinking: "medium" });
+    expect(child.prompts[0]).toContain("- step `2`: Create a product — expected: It is listed\n  verdict: FAILED (a screenshot was taken)\n  your note: The list is empty");
+    expect(child.prompts[0]).toContain("Member [about step `2`]: Товар на другій сторінці");
+    expect(child.images[0]).toEqual([{ data: Buffer.from([137, 80, 78, 71]).toString("base64"), mimeType: "image/png" }]);
+    expect(child.stopped).toBe(true);
+  });
+
+  it("keeps the verdict when the agent holds it, on the testing settings' effort", async () => {
+    const { testing, registry } = make();
+    registry.setTesterSettings("p1", { loginPath: "", notes: "", accounts: [], model: "", effort: "high" });
+    seedFinished();
+    draftAnswer = '{"reply":"Ні: на скріншоті список порожній.","verdict":null}';
+    const out = await testing.discuss("run-done", { text: "Це не помилка" });
+    expect(out.reply.verdict).toBeUndefined();
+    expect(out.run.status).toBe("failed");
+    expect(instances.find((c) => !c.opts.mcp)!.opts.thinking).toBe("high");
+    // About the run as a whole: no screenshot.
+    expect(instances.find((c) => !c.opts.mcp)!.images[0]).toEqual([]);
+  });
+
+  it("refuses an active run and a step with no verdict of the agent's; an unreadable answer keeps the member's message", async () => {
+    const { testing } = make();
+    seedFinished("running");
+    await expect(testing.discuss("run-done", { text: "x" })).rejects.toThrow("the run has not ended yet");
+    seedFinished();
+    await expect(testing.discuss("run-done", { text: "x", stepId: "3" })).rejects.toThrow("step 3 has no verdict of the agent's to dispute");
+    await expect(testing.discuss("run-done", { text: "   " })).rejects.toThrow("write a message first");
+    expect(store.messages).toEqual([]);
+
+    draftAnswer = "I am not sure.";
+    await expect(testing.discuss("run-done", { text: "Перевір ще раз", stepId: "2" })).rejects.toMatchObject({ code: "testing_reply_unreadable" });
+    expect(store.messages.map((m) => m.author)).toEqual(["member"]);
+    expect(store.replies).toEqual([]);
   });
 });

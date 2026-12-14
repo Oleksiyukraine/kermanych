@@ -23,7 +23,11 @@ import {
   TestScenarioCycleError,
   withExploredStep,
   withStepResult,
+  disputableStep,
+  disputeReplyPrompt,
+  parseDisputeReply,
   type TestRun,
+  type TestRunMessage,
   type TestRunPlan,
   type TestScenario,
   type TestStep,
@@ -311,5 +315,75 @@ describe("an exploratory run", () => {
     const named = renderTestRunTask("Товар: створити", [issue, issue], { ...origin, scenario: "Товар: створити" });
     expect(named.title).toBe("Дослідницьке тестування «Товар: створити»: 2 проблем");
     expect(named.description).toContain("flow «Товар: створити»");
+  });
+});
+
+// docs/specs/2026-12-14-testing-verdict-dispute.md
+describe("disputing a verdict", () => {
+  const ctx = { accounts: [{ name: "admin", note: "" }], loginPath: "/login", notes: "", platform: "web" as const, code: true };
+  // «Залогінитись» passed; «Створити товар» failed with a screenshot; the agent never reached
+  // «Деактивувати»; the clean-up step is one Kermanych blocked.
+  const plan: TestRunPlan = {
+    main: [
+      { kind: "group", id: "g1", scenarioId: "login", title: "Залогінитись", children: [{ kind: "action", id: "1", text: "Відкрити /login", expected: "Форма", result: { status: "passed", note: "ok", at: AT } }] },
+      { kind: "action", id: "2", text: "Створити товар", expected: "Товар у списку", result: { status: "failed", note: "Товару немає в списку", screenshot: "p/r/1.png", at: AT } },
+      { kind: "action", id: "3", text: "Деактивувати товар", expected: "", result: { status: "skipped", note: "", at: AT } },
+    ],
+    cleanup: [{ kind: "action", id: "4", text: "Видалити товар", expected: "", result: { status: "blocked", note: "", blockedBy: "g1", at: AT } }],
+  };
+  const run = { scenarioTitle: "Товар", target: { kind: "branch" as const, branch: "dev" }, plan, summary: "1 з 2 пройдено" };
+  const msg = (text: string, extra: Partial<TestRunMessage> = {}): TestRunMessage => ({ id: text, runId: "r", author: "member", memberId: "u2", text, at: AT, ...extra });
+
+  test("only a verdict the agent gave can be disputed: not a skipped step, not one Kermanych blocked", () => {
+    expect(["1", "2", "3", "4"].map((id) => !!disputableStep(plan, id))).toEqual([true, true, false, false]);
+    expect(disputableStep(plan, "nope")).toBeUndefined();
+  });
+
+  test("the prompt gives every step's id, verdict and note, marks what cannot change, and ends with the discussion", () => {
+    const prompt = disputeReplyPrompt({
+      run,
+      messages: [msg("Товар з'являється на другій сторінці", { stepId: "2" })],
+      stepId: "2",
+      screenshot: true,
+      context: ctx,
+    });
+    expect(prompt).toContain("the test scenario «Товар» in the running app (branch `dev`)");
+    expect(prompt).toContain("- step `1` (in «Залогінитись»): Відкрити /login — expected: Форма\n  verdict: passed\n  your note: ok");
+    expect(prompt).toContain("- step `2`: Створити товар — expected: Товар у списку\n  verdict: FAILED (a screenshot was taken)\n  your note: Товару немає в списку");
+    expect(prompt).toContain("- step `3`: Деактивувати товар\n  verdict: not reached — cannot be changed");
+    expect(prompt).toContain("After the run (clean-up):\n- step `4`: Видалити товар\n  verdict: blocked by an earlier failure, never walked — cannot be changed");
+    expect(prompt).toContain("about step `2`; its screenshot is attached");
+    expect(prompt).toContain("- «admin»");
+    expect(prompt.endsWith("Member [about step `2`]: Товар з'являється на другій сторінці")).toBe(true);
+  });
+
+  test("an earlier change is shown as the agent's own words and the verdict it gave during the run", () => {
+    const revised: TestRunPlan = withStepResult(plan, "2", { status: "passed", note: "На другій сторінці", at: AT, revised: { from: "failed", note: "Товару немає в списку", by: "u2", at: AT } });
+    const prompt = disputeReplyPrompt({
+      run: { ...run, plan: revised },
+      messages: [msg("перше"), { ...msg("Погоджуюсь"), author: "agent", stepId: "2", verdict: { stepId: "2", from: "failed", to: "passed" } }, msg("А крок 1?")],
+      screenshot: false,
+      context: { ...ctx, code: false },
+    });
+    expect(prompt).toContain("  during the run you said FAILED: Товару немає в списку");
+    expect(prompt).toContain("You [about step `2`]: Погоджуюсь (you changed step `2` from FAILED to passed)");
+    expect(prompt).toContain("about the run as a whole");
+    expect(prompt).toContain("You cannot read the app's code here.");
+  });
+
+  test("the answer: a reply, and a verdict only for a changeable step and a new status", () => {
+    expect(parseDisputeReply('{"reply":"Так, ви праві.","verdict":{"stepId":"2","status":"passed","note":"Товар на другій сторінці"}}', plan)).toEqual({
+      reply: "Так, ви праві.",
+      verdict: { stepId: "2", status: "passed", note: "Товар на другій сторінці" },
+    });
+    // Prose around the JSON, no note: the reply is the note.
+    expect(parseDisputeReply('Ось:\n{"reply":"Згоден","verdict":{"stepId":"2","status":"passed"}}', plan)?.verdict?.note).toBe("Згоден");
+    expect(parseDisputeReply('{"reply":"Лишаю ✗: на скріншоті порожній список","verdict":null}', plan)).toEqual({ reply: "Лишаю ✗: на скріншоті порожній список" });
+    // The same status, a step Kermanych blocked, a status the agent does not report: the reply stays, no change.
+    expect(parseDisputeReply('{"reply":"ok","verdict":{"stepId":"2","status":"failed"}}', plan)).toEqual({ reply: "ok" });
+    expect(parseDisputeReply('{"reply":"ok","verdict":{"stepId":"4","status":"passed"}}', plan)).toEqual({ reply: "ok" });
+    expect(parseDisputeReply('{"reply":"ok","verdict":{"stepId":"2","status":"skipped"}}', plan)).toEqual({ reply: "ok" });
+    expect(parseDisputeReply('{"verdict":null}', plan)).toBeUndefined();
+    expect(parseDisputeReply("Не можу відповісти", plan)).toBeUndefined();
   });
 });

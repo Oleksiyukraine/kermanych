@@ -16,7 +16,10 @@ import {
   fileTestRunIssues,
   getTestRun,
   insertTestRun,
+  insertTestRunMessage,
+  listTestRunMessages,
   listTestRuns,
+  recordTestRunReply,
   listTestScenarios,
   testRunImageUrls,
   updateTestRun,
@@ -284,6 +287,79 @@ describe.skipIf(!URL || !ANON || !SERVICE)("«Тестування» — RLS and
     const dropped = await owner.client.from("projects").delete().eq("id", doomed);
     expect(dropped.error).toBeNull();
     expect(await listTestRuns(owner.client, doomed)).toEqual([]);
+  });
+
+  // docs/specs/2026-12-14-testing-verdict-dispute.md (20261214090000_testing_verdict_disputes.sql).
+  it("«Обговорення»: any member disputes a finished run; only the agent's reply changes a verdict, and the status follows", async () => {
+    const s = await createTestScenario(member.client, projectId, { title: "Спір", description: "", steps: [action("a"), action("b")], cleanup: [] });
+    const at = "2026-12-14T10:00:00.000Z";
+    const disputed: TestRunPlan = {
+      main: [
+        { kind: "group", id: "g1", scenarioId: s.id, title: "Логін", children: [{ kind: "action", id: "1", text: "увійти", expected: "", result: { status: "failed", note: "немає кнопки", screenshot: "x.png", at } }] },
+        { kind: "action", id: "2", text: "створити", expected: "", result: { status: "blocked", note: "", blockedBy: "g1", at } },
+      ],
+      cleanup: [{ kind: "action", id: "3", text: "прибрати", expected: "", result: { status: "passed", note: "ok", at } }],
+    };
+    const run = await insertTestRun(member.client, { projectId, scenarioId: s.id, scenarioTitle: s.title, target: { kind: "branch", branch: "main" }, status: "running", plan: disputed });
+
+    // While it runs, nobody writes in the discussion.
+    await expect(insertTestRunMessage(colleague.client, run.id, { text: "ще йде" })).rejects.toThrow();
+    await expect(recordTestRunReply(colleague.client, { runId: run.id, text: "x" })).rejects.toThrow(/test_run_active/);
+    await updateTestRun(member.client, run.id, { status: "failed", finishedAt: at });
+
+    // A colleague who did not start it disputes; an outsider cannot, nor forge an author or a verdict.
+    const mine = await insertTestRunMessage(colleague.client, run.id, { text: "Кнопка є, вона в меню", stepId: "1" });
+    expect(mine).toMatchObject({ author: "member", memberId: colleague.id, stepId: "1" });
+    await expect(insertTestRunMessage(outsider.client, run.id, { text: "x" })).rejects.toThrow();
+    const forged = await colleague.client.from("test_run_messages").insert({ run_id: run.id, text: "x", author: "agent" });
+    expect(forged.error).not.toBeNull();
+    const forgedBy = await colleague.client.from("test_run_messages").insert({ run_id: run.id, text: "x", member_id: owner.id });
+    expect(forgedBy.error).not.toBeNull();
+    // Nor change the run directly: it is not theirs.
+    await expect(updateTestRun(colleague.client, run.id, { status: "passed" })).rejects.toThrow();
+
+    // The reply refuses what it cannot do: a step Kermanych blocked, a skipped status, an unknown step.
+    await expect(recordTestRunReply(colleague.client, { runId: run.id, text: "x", verdict: { stepId: "2", status: "passed", note: "" } })).rejects.toThrow(/test_verdict_step/);
+    await expect(recordTestRunReply(colleague.client, { runId: run.id, text: "x", verdict: { stepId: "1", status: "skipped", note: "" } })).rejects.toThrow(/test_verdict_status/);
+    await expect(recordTestRunReply(colleague.client, { runId: run.id, text: "x", verdict: { stepId: "9", status: "passed", note: "" } })).rejects.toThrow(/test_verdict_step/);
+    await expect(recordTestRunReply(outsider.client, { runId: run.id, text: "x" })).rejects.toThrow(/test_run_not_found/);
+
+    // The agent agrees about the step inside the group: the verdict changes, the first one is kept.
+    const reply = await recordTestRunReply(colleague.client, { runId: run.id, text: "Так, кнопка в меню", stepId: "1", verdict: { stepId: "1", status: "passed", note: "Кнопка в меню" } });
+    expect(reply).toMatchObject({ author: "agent", memberId: colleague.id, stepId: "1", verdict: { stepId: "1", from: "failed", to: "passed" } });
+    let after = (await getTestRun(member.client, run.id))!;
+    const step1 = after.plan.main[0]!.kind === "group" ? after.plan.main[0]!.children[0]! : undefined;
+    expect(step1).toMatchObject({ id: "1", result: { status: "passed", note: "Кнопка в меню", screenshot: "x.png", revised: { from: "failed", note: "немає кнопки", by: colleague.id } } });
+    // Step 2 stays blocked — nobody walked it — so the run stays failed.
+    expect(after.status).toBe("failed");
+
+    // A second change keeps the run's own verdict in `revised`; the same verdict again changes nothing.
+    await recordTestRunReply(owner.client, { runId: run.id, text: "Ні, таки ✗", verdict: { stepId: "1", status: "failed", note: "знову" } });
+    const same = await recordTestRunReply(owner.client, { runId: run.id, text: "Лишаю", verdict: { stepId: "1", status: "failed", note: "ще раз" } });
+    expect(same.verdict).toBeUndefined();
+    after = (await getTestRun(member.client, run.id))!;
+    const again = after.plan.main[0]!.kind === "group" ? after.plan.main[0]!.children[0]! : undefined;
+    expect(again).toMatchObject({ result: { status: "failed", note: "знову", revised: { from: "failed", note: "немає кнопки", by: owner.id } } });
+
+    // A run with only the clean-up step disputed: ✓ → ✗ fails a passed run, and back passes it.
+    const clean = await insertTestRun(member.client, {
+      projectId,
+      scenarioId: s.id,
+      scenarioTitle: s.title,
+      target: { kind: "branch", branch: "main" },
+      status: "passed",
+      plan: { main: [], cleanup: [{ kind: "action", id: "1", text: "прибрати", expected: "", result: { status: "passed", note: "ok", at } }] },
+    });
+    await recordTestRunReply(colleague.client, { runId: clean.id, text: "так", verdict: { stepId: "1", status: "failed", note: "лишилось" } });
+    expect((await getTestRun(member.client, clean.id))?.status).toBe("failed");
+    await recordTestRunReply(colleague.client, { runId: clean.id, text: "ні", verdict: { stepId: "1", status: "passed", note: "прибрано" } });
+    expect((await getTestRun(member.client, clean.id))?.status).toBe("passed");
+
+    // Every member reads the thread, oldest first; an outsider reads nothing; the run's deletion takes it.
+    expect((await listTestRunMessages(member.client, run.id)).map((m) => m.text)).toEqual(["Кнопка є, вона в меню", "Так, кнопка в меню", "Ні, таки ✗", "Лишаю"]);
+    expect(await listTestRunMessages(outsider.client, run.id)).toEqual([]);
+    await deleteTestRun(member.client, run);
+    expect(await listTestRunMessages(colleague.client, run.id)).toEqual([]);
   });
 
   it("screenshots are readable by members only and go with their run", async () => {
