@@ -1213,6 +1213,7 @@ import { computed, effectScope, onBeforeUnmount, onMounted, reactive, ref, watch
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import { confirmAction } from '../lib/confirm';
+import { IS_MAC, ROW_SHORTCUTS, shortcutLabel } from '../lib/row-menu';
 import type { EnvFileView, ThinkingLevel, AgentLanguage, DocsPolicyKey, DocsRule, LimitPauseSettings, MachineResources, NativeSettings, Platform, PrLoopSettings, ProjectWorktreeSetup, ProjectWorktreeSetupCard, QuestionnaireSettings, RestartResumeSettings, SessionStatus, SkillImprovementLevel } from '@kermanych/core';
 import {
   AGENT_LANGUAGES,
@@ -2417,6 +2418,22 @@ const KEYMAP: readonly { act: string; keys: string; where: string }[] = [
   { act: 'settings.keymap.acts.switchNav', keys: '← → ⇱ ⇲', where: 'settings.keymap.where.navBars' },
   { act: 'settings.keymap.acts.openRow', keys: '⏎', where: 'settings.keymap.where.tables' },
   { act: 'settings.keymap.acts.toggleFiles', keys: '⌘B', where: 'settings.keymap.where.everywhere' },
+  { act: 'settings.keymap.acts.toggleTerminal', keys: shortcutLabel(ROW_SHORTCUTS.terminal!, IS_MAC), where: 'settings.keymap.where.everywhere' },
+  // The sidebar row menu's own items (docs/specs/2026-12-12-sidebar-item-menu.md, decision 12).
+  ...(
+    [
+      ['newTask', 'newTask'],
+      ['editor', 'editor'],
+      ['reveal', 'reveal'],
+      ['copyPath', 'copyPath'],
+      ['pull', 'pull'],
+      ['settings:project-basics', 'settings'],
+    ] as const
+  ).map(([id, act]) => ({
+    act: `settings.keymap.acts.row.${act}`,
+    keys: shortcutLabel(ROW_SHORTCUTS[id]!, IS_MAC),
+    where: 'settings.keymap.where.selectedRow',
+  })),
   { act: 'settings.keymap.acts.focusMode', keys: '⌘\\', where: 'settings.keymap.where.everywhere' },
   { act: 'settings.keymap.acts.assistant', keys: '⌘K', where: 'settings.keymap.where.everywhere' },
   { act: 'settings.keymap.acts.assistantGesture', keys: '↺', where: 'settings.keymap.where.everywhere' },

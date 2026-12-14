@@ -65,7 +65,9 @@ export type KIconName =
   | 'agentExploratoryTester'
   | 'clock'
   | 'feedback'
-  | 'info';
+  | 'info'
+  | 'moreVertical'
+  | 'folder';
 </script>
 
 <script setup lang="ts">
@@ -282,6 +284,12 @@ const ICONS: Record<KIconName, readonly string[]> = {
   feedback: ['M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z', 'M13 8H7', 'M17 12H7'],
   // KInfoTip — an «i» in a disc (Lucide's info): the explanation of a field, one hover away.
   info: ['M2 12a10 10 0 1 0 20 0a10 10 0 1 0-20 0', 'M12 16v-4', 'M12 8h.01'],
+  // The sidebar row's menu button (docs/specs/2026-12-12-sidebar-item-menu.md, decision 1):
+  // Lucide's ellipsis-vertical. Drawn, because «⋮» comes from a fallback font off the row's
+  // centre line, the same trouble the workspace fold marker had.
+  moreVertical: ['M11 12a1 1 0 1 0 2 0a1 1 0 1 0-2 0', 'M11 5a1 1 0 1 0 2 0a1 1 0 1 0-2 0', 'M11 19a1 1 0 1 0 2 0a1 1 0 1 0-2 0'],
+  // «Показати теку» in the same menu — Lucide's folder.
+  folder: ['M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z'],
 };
 
 const props = defineProps<{ name: KIconName }>();
