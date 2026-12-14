@@ -23,7 +23,8 @@ export function formatFiring(at: Date | string, timeZone: string, locale: 'uk' |
   }).format(typeof at === 'string' ? new Date(at) : at);
 }
 
-// Every reason a run can be skipped or fail, each worded in `cuk.schedule.reason.<reason>`. A
+// Every reason a run carries — why it was skipped or failed, or `asleep` on one the computer's
+// sleep held back — each worded in `cuk.schedule.reason.<reason>`. A
 // Record over the union, so a reason core adds is a compile error here until it is worded.
 const RUN_REASONS: Record<ScheduleRunReason, true> = {
   overlap: true,
@@ -37,6 +38,8 @@ const RUN_REASONS: Record<ScheduleRunReason, true> = {
   timeout: true,
   usage_limit: true,
   app_restart: true,
+  asleep: true,
+  offline: true,
 };
 export const SCHEDULE_RUN_REASONS = Object.keys(RUN_REASONS) as ScheduleRunReason[];
 

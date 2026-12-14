@@ -121,13 +121,21 @@ function presence(): 'present' | 'away' | 'unknown' {
   return s === 'unknown' ? 'unknown' : 'away';
 }
 
+// A sleep holds back scheduled agent runs until the machine is fully awake
+// (docs/specs/2026-12-14-defer-scheduled-runs-until-wake.md). The api cannot import electron,
+// so it gets the system's suspend and resume through this subscription.
+function power(listener: (e: 'suspend' | 'resume') => void): void {
+  powerMonitor.on('suspend', () => listener('suspend'));
+  powerMonitor.on('resume', () => listener('resume'));
+}
+
 async function startBackend(port: number): Promise<void> {
   try {
     // Reports that arrive while nest.close() runs after `before-quit` must not bring the icon back.
     const schedules = (s: ScheduleTrayState) => {
       if (!quitting) scheduleTray.update(s);
     };
-    const res = await bootstrap({ port, browser: browsers, keepAwake, uiKey, schedules, presence });
+    const res = await bootstrap({ port, browser: browsers, keepAwake, uiKey, schedules, presence, power });
     nest = res.app;
     backend.resolve();
     void sweepPartitions(knownProjectIds(res.app));

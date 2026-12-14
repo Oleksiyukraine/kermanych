@@ -69,7 +69,8 @@
               <span class="stv__run-top mono">
                 <span>{{ formatFiring(r.scheduledFor ?? r.startedAt, zone, locale) }}</span>
                 <span class="stv__run-status">{{ t(`cuk.schedule.status.${r.status}`) }}</span>
-                <span v-if="r.trigger === 'catch-up'" class="stv__run-mark">{{ t('cuk.notifications.slip.late') }}</span>
+                <span v-if="r.reason === 'asleep'" class="stv__run-mark">{{ t('cuk.notifications.slip.afterWake') }}</span>
+                <span v-else-if="r.trigger === 'catch-up'" class="stv__run-mark">{{ t('cuk.notifications.slip.late') }}</span>
                 <span v-else-if="r.trigger === 'manual'" class="stv__run-mark">{{ t('cuk.schedule.detail.manual') }}</span>
                 <ScheduleRunReaction v-if="task.kind === 'agent' && r.status === 'done'" class="stv__run-reaction" :run="r" />
               </span>

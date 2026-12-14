@@ -9,6 +9,7 @@ import { setBrowserHost, type BrowserHost } from "./browser/browser-host";
 import { setKeepAwake, type KeepAwake } from "./minion/keep-awake";
 import { setPresence, type PresenceProbe } from "./remote/presence";
 import { setScheduleTray, type ScheduleTrayListener } from "./schedules/schedule-tray";
+import { setPowerSource, type PowerSource } from "./schedules/wake-gate";
 import { setUiProof, uiProofFor } from "./auth/ui-proof";
 import { ChildLedger, setChildLedger } from "./runtime/child-ledger";
 import { OmpServices, setOmpServices } from "./runtime/omp-services";
@@ -26,6 +27,7 @@ export type {
 export type { KeepAwake } from "./minion/keep-awake";
 export type { Presence, PresenceProbe } from "./remote/presence";
 export type { ScheduleTrayListener } from "./schedules/schedule-tray";
+export type { PowerEvent, PowerSource } from "./schedules/wake-gate";
 
 // Build + start the Kermanych API. Exported so the Electron main process can host
 // it in-process; still self-runs for standalone `node dist/main.js` / `pnpm dev:api`.
@@ -37,16 +39,19 @@ export type { ScheduleTrayListener } from "./schedules/schedule-tray";
 // push while they are; without it — or when it answers `unknown` — they count as away.
 // `schedules` hears whether any scheduled task is enabled
 // and the next firing (schedules/schedule-tray.ts) — at start and on every change — for the
-// desktop app's menu-bar icon and background mode. `uiKey` is the desktop app's per-launch
-// secret, also handed to its renderer: only a request carrying it (or the current bearer, or a
-// trusted dev-ui Origin) may hand over a session (auth/ui-proof.ts).
+// desktop app's menu-bar icon and background mode. `power` hands in the system's suspend and
+// resume (schedules/wake-gate.ts): after a sleep a scheduled agent waits for a full wake.
+// `uiKey` is the desktop app's per-launch secret, also handed to its renderer: only a request
+// carrying it (or the current bearer, or a trusted dev-ui Origin) may hand over a session
+// (auth/ui-proof.ts).
 export async function bootstrap(
-  opts: { port?: number; browser?: BrowserHost; keepAwake?: KeepAwake; presence?: PresenceProbe; schedules?: ScheduleTrayListener; uiKey?: string } = {},
+  opts: { port?: number; browser?: BrowserHost; keepAwake?: KeepAwake; presence?: PresenceProbe; schedules?: ScheduleTrayListener; power?: PowerSource; uiKey?: string } = {},
 ): Promise<{ app: INestApplication; url: string }> {
   setBrowserHost(opts.browser);
   setKeepAwake(opts.keepAwake);
   setPresence(opts.presence);
   setScheduleTray(opts.schedules);
+  setPowerSource(opts.power);
   setUiProof(uiProofFor(opts.uiKey, process.env.KERMANYCH_UI_ORIGINS));
   // Before Nest: the agents and previews a crashed predecessor left running are stopped first, so
   // the ports they held are free and nothing of theirs is mistaken for this api's. From here on

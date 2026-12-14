@@ -74,16 +74,20 @@ const heading = computed(() =>
 const line = computed(() => (failed.value ? reasonText(t, props.slip.reason, props.slip.text) : props.slip.text));
 
 // Decision 8: a reminder that fired late was missed (the Mac slept, the app was closed); a run
-// that did is a catch-up, «із запізненням». A skipped run says why in its line instead.
+// that did is a catch-up, «із запізненням» — or «після пробудження» when the computer slept
+// through its time (docs/specs/2026-12-14-defer-scheduled-runs-until-wake.md). A skipped run
+// says why in its line instead.
+const afterWake = computed(() => !failed.value && props.slip.reason === 'asleep');
 const marker = computed(() => {
   if (!props.slip.late || failed.value) return '';
+  if (afterWake.value) return t('cuk.notifications.slip.afterWake');
   return t(props.slip.kind === 'reminder' ? 'cuk.notifications.slip.missed' : 'cuk.notifications.slip.late');
 });
-const due = computed(() =>
-  props.slip.late && props.slip.scheduledFor
-    ? t('cuk.notifications.slip.due', { at: formatFiring(props.slip.scheduledFor, task.value?.timeZone ?? machineTimeZone(), locale.value) })
-    : '',
-);
+const due = computed(() => {
+  if (!props.slip.late || !props.slip.scheduledFor) return '';
+  const at = formatFiring(props.slip.scheduledFor, task.value?.timeZone ?? machineTimeZone(), locale.value);
+  return t(afterWake.value ? 'cuk.notifications.slip.sleptAt' : 'cuk.notifications.slip.due', { at });
+});
 
 // The run's session's open findings, live (docs/specs/2026-12-01-schedule-run-findings-in-slip.md,
 // decision 2): filing or dismissing one lowers it, and at 0 the mark goes.

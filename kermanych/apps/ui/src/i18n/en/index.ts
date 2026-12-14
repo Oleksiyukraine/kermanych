@@ -5274,6 +5274,9 @@ export const en: MessageSchema = {
         snooze60: 'Snooze 1 h',
         missed: 'missed',
         late: 'late',
+        // docs/specs/2026-12-14-defer-scheduled-runs-until-wake.md
+        afterWake: 'after wake',
+        sleptAt: 'the computer was asleep at {at}',
         due: 'scheduled for {at}',
         status: 'Status',
         scheduledFor: 'Scheduled for',
@@ -5378,6 +5381,8 @@ export const en: MessageSchema = {
         timeout: 'The run went over its time limit and was stopped.',
         usage_limit: 'Skipped: the plan’s usage limit ran out.',
         app_restart: 'Skipped: Kermanych was restarted during the run, and the next one was already due.',
+        asleep: 'The computer was asleep at the scheduled time — the run started after it woke.',
+        offline: 'Did not run: the cloud could not be reached — the computer was asleep or the network was down, and the retries did not help.',
       },
       detail: {
         gone: 'This task is no longer in the schedule.',

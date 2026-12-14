@@ -13,6 +13,13 @@
 // off after it fires; a changed schedule or a resumed task is re-armed from the moment of the
 // change («Editing never fires the past»).
 //
+// After a sleep (docs/specs/2026-12-14-defer-scheduled-runs-until-wake.md) agent tasks wait for the
+// wake gate (wake-gate.ts): nothing is claimed for them until the machine is fully awake and the
+// cloud answers, and the occurrence then fires as a catch-up. Launches run side by side, so one
+// that hangs holds no other task; the launch's cloud calls time out, a launch that failed on the
+// network or an expired token is tried again within the catch-up window, and a run whose child
+// died across a sleep gets one more session.
+//
 // Dependency direction: ScheduleService → { RegistryService, SupervisorService, AuthService,
 // SkillsService }. The supervisor never knows this service: a project run's end comes back on
 // its scheduleRunEnd$, and this service's events reach the socket through supervisor.publish,
@@ -22,8 +29,9 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { Injectable, Optional, type OnModuleDestroy, type OnModuleInit } from "@nestjs/common";
-import { claimTaskForLaunch, createTask, deleteTask } from "@kermanych/cloud";
+import { claimTaskForLaunch, cloudEnv, createTask, deleteTask } from "@kermanych/cloud";
 import {
+  catchUpWindowMs,
   dueOccurrence,
   formatZonedWall,
   limitStopOf,
@@ -55,12 +63,40 @@ import { CodedError } from "../management/coded-error";
 import { noAskOverlay } from "../minion/ask-overlay";
 import { holdAwake } from "../minion/keep-awake";
 import { scheduleTray } from "./schedule-tray";
+import { onPowerEvent, WakeGate } from "./wake-gate";
 import { firstLine, ONE_SHOT_TOOLS, runMemoryBlock, scheduledRunPrompt } from "./schedule-prompt";
 
 // The first tick waits for the api to listen: a project run launched before that gets no
 // `kermanych` MCP server, and so no `report_finding` (MinionService waits a whole poll for the
 // same reason). A few seconds cover the boot; the occurrence is still on time.
 export const SCHEDULE_START_DELAY_MS = 5_000;
+
+// A cloud call of a launch that has not answered in this long has failed: a request a sleep cut
+// can hang for good (on 12.12 one waited 23 min).
+export const LAUNCH_CALL_TIMEOUT_MS = 30_000;
+
+// After a launch failed on the network or an expired token, the next tries wait this long each,
+// while the occurrence's catch-up window lasts.
+export const LAUNCH_RETRY_MS = [60_000, 120_000, 300_000] as const;
+
+// How long the wake gate waits for the cloud to answer.
+const REACH_TIMEOUT_MS = 10_000;
+
+// The launch errors another try can cure: the network not up yet after a wake, a request a sleep
+// cut, a token the window has not refreshed yet.
+const TRANSIENT = /fetch failed|timed out|network|ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH|socket hang up|JWT expired/i;
+
+// `call`, or a rejection once LAUNCH_CALL_TIMEOUT_MS passes; `late` gets what a call that timed
+// out returns after all (a card filed late is deleted).
+function bounded<T>(call: Promise<T>, what: string, late?: (value: T) => void): Promise<T> {
+  const { promise: timeout, reject } = Promise.withResolvers<never>();
+  const timer = setTimeout(() => {
+    reject(new Error(`${what} timed out after ${LAUNCH_CALL_TIMEOUT_MS / 1000} s`));
+    if (late) call.then(late, () => {});
+  }, LAUNCH_CALL_TIMEOUT_MS);
+  timer.unref();
+  return Promise.race([call, timeout]).finally(() => clearTimeout(timer));
+}
 
 // A run without a project has no project to scope the skill library by. The skills resolver
 // needs a project id that is a valid path segment; the nil UUID owns no rows, so only the user's
@@ -128,6 +164,10 @@ function reasonText(reason: ScheduleRunReason, detail?: string): string {
       return "Пропущено: вичерпано ліміт плану";
     case "app_restart":
       return "Пропущено: Керманич перезапускався під час запуску, а вже настав час наступного";
+    case "asleep":
+      return "Комп’ютер спав у час запуску — запущено після пробудження";
+    case "offline":
+      return `Не виконано: немає зв’язку з хмарою — комп’ютер спав або мережа не працювала${detail ? `: ${detail}` : ""}`;
   }
 }
 
@@ -135,13 +175,17 @@ function reasonText(reason: ScheduleRunReason, detail?: string): string {
 export class ScheduleService implements OnModuleInit, OnModuleDestroy {
   private timer?: NodeJS.Timeout;
   private startTimer?: NodeJS.Timeout;
-  // Single flight, like MinionService.poll: a tick in progress absorbs every kick into one more.
-  private ticking?: Promise<void>;
-  private again = false;
   private destroyed = false;
   // The tray state last told to the desktop app; it hears changes only.
   private lastTray?: string;
   private pool: RpcChatPool;
+  private wake = new WakeGate(() => this.reachable());
+  private offPower?: () => void;
+  // Claimed runs waiting for another launch: after a launch failed on the network, or after a
+  // sleep killed the child. The tick starts each once its time has come and the gate is open.
+  private pending = new Map<string, { at: number; late: boolean }>();
+  // How many launches of a run failed on the network so far.
+  private launchFailures = new Map<string, number>();
 
   constructor(
     private registry: RegistryService,
@@ -164,7 +208,9 @@ export class ScheduleService implements OnModuleInit, OnModuleDestroy {
 
   onModuleInit(): void {
     this.recoverInterrupted();
-    this.timer = setInterval(() => this.kick(), SCHEDULE_TICK_MS);
+    this.wake = new WakeGate(() => this.reachable());
+    this.offPower = onPowerEvent((e) => (e === "suspend" ? this.wake.suspend() : this.wake.resume()));
+    this.timer = setInterval(() => void this.beat(), SCHEDULE_TICK_MS);
     this.timer.unref();
     this.startTimer = setTimeout(() => this.kick(), SCHEDULE_START_DELAY_MS);
     this.startTimer.unref();
@@ -175,6 +221,7 @@ export class ScheduleService implements OnModuleInit, OnModuleDestroy {
     this.destroyed = true;
     clearInterval(this.timer);
     clearTimeout(this.startTimer);
+    this.offPower?.();
     await this.pool.dropAll();
   }
 
@@ -367,44 +414,77 @@ export class ScheduleService implements OnModuleInit, OnModuleDestroy {
     void this.tick();
   }
 
-  tick(): Promise<void> {
-    if (this.ticking) {
-      this.again = true;
-      return this.ticking;
-    }
-    this.ticking = (async () => {
-      try {
-        do {
-          this.again = false;
-          await this.tickOnce().catch((err: unknown) => console.warn(`[schedules] tick failed: ${(err as Error).message}`));
-        } while (this.again && !this.destroyed);
-      } finally {
-        this.ticking = undefined;
-      }
-    })();
-    return this.ticking;
+  // The minute timer: the wake gate hears the beat first (a long gap is a sleep), then the tick.
+  private async beat(): Promise<void> {
+    await this.wake.beat();
+    this.kick();
   }
 
-  private async tickOnce(): Promise<void> {
-    if (this.destroyed) return;
+  // Whether the cloud answers at all, for the wake gate: any HTTP answer counts. A cloud setting
+  // that cannot be read says nothing about the network, and holds nothing back.
+  private async reachable(): Promise<boolean> {
+    let env: { url: string; apiKey: string };
+    try {
+      env = cloudEnv("api");
+    } catch {
+      return true;
+    }
+    try {
+      await fetch(`${env.url}/auth/v1/health`, { headers: { apikey: env.apiKey }, signal: AbortSignal.timeout(REACH_TIMEOUT_MS) });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  // Every claim is written before the tick returns, so two ticks never weigh the same occurrence
+  // twice. The launches it starts run side by side, and one that hangs holds no other; the
+  // promise settles once they are launched (the timer does not wait for it).
+  tick(): Promise<void> {
+    if (this.destroyed) return Promise.resolve();
+    const launches: Promise<void>[] = [];
+    try {
+      this.tickOnce(launches);
+    } catch (err) {
+      console.warn(`[schedules] tick failed: ${(err as Error).message}`);
+    }
+    return Promise.all(launches).then(() => undefined);
+  }
+
+  private tickOnce(launches: Promise<void>[]): void {
     const now = new Date();
     // Snoozed slips whose time came: the same slip again, new and unseen.
     for (const due of this.registry.dueSnoozedScheduleSlips(now.toISOString())) {
       const slip = this.registry.refireScheduleSlip(due.id, now.toISOString());
       if (slip) this.supervisor.publish({ type: "schedule_slip", slip });
     }
-    // Each task is read again right before it is weighed: a fire awaits a launch, and meanwhile
-    // the operator may have paused, edited or deleted a task further down the list.
+    // An agent run waits while the wake gate is closed; a reminder needs no network and lands.
+    const awake = this.wake.open;
     for (const { id } of this.registry.listSchedules()) {
       const t = this.registry.getSchedule(id);
-      if (!t?.enabled) continue;
+      if (!t?.enabled || (t.kind === "agent" && !awake)) continue;
       const at = new Date();
       const last = this.registry.lastScheduledFor(t.id);
       const due = dueOccurrence(t, last ? new Date(last) : undefined, at);
-      if (due) await this.fire(t, due, at);
+      if (due) launches.push(this.fire(t, due, at).catch((err: unknown) => console.warn(`[schedules] firing «${t.name}» failed: ${(err as Error).message}`)));
+    }
+    if (awake) {
+      for (const [runId, p] of this.pending) {
+        if (p.at > now.getTime()) continue;
+        this.pending.delete(runId);
+        launches.push(this.relaunch(runId, p.late).catch((err: unknown) => console.warn(`[schedules] relaunch of ${runId} failed: ${(err as Error).message}`)));
+      }
     }
     // The next firing moves with the clock even when nothing fired.
     this.tray();
+  }
+
+  // A pending run's next launch. Its task was deleted meanwhile, its runs with it: nothing to do.
+  private async relaunch(runId: string, late: boolean): Promise<void> {
+    const run = this.registry.getScheduleRun(runId);
+    const t = run ? this.registry.getSchedule(run.scheduleId) : undefined;
+    if (!run || !t || run.status !== "running") return;
+    await this.execute(t, run, late);
   }
 
   private async fire(t: ScheduleRow, due: ScheduleDue, now: Date): Promise<void> {
@@ -413,7 +493,9 @@ export class ScheduleService implements OnModuleInit, OnModuleDestroy {
     // Past the catch-up window (agent tasks only): recorded, announced, offered «Запустити зараз».
     if (due.fire === "missed") return this.skip(t, { id: randomUUID(), ...base, status: "skipped", reason: "missed", endedAt: at });
     if (t.kind === "agent" && this.isRunning(t.id)) return this.skip(t, { id: randomUUID(), ...base, status: "skipped", reason: "overlap", endedAt: at });
-    const run: ScheduleRun = { id: randomUUID(), ...base, status: "running" };
+    // Held back by a sleep through its time: the run says so, until a failure gives its own reason.
+    const asleep = t.kind === "agent" && due.late && this.wake.sleptThrough(due.at.getTime());
+    const run: ScheduleRun = { id: randomUUID(), ...base, status: "running", ...(asleep ? { reason: "asleep" as const } : {}) };
     if (!this.registry.claimScheduleRun(run)) return;
     this.switchOffOnce(t);
     this.runChanged(run);
@@ -455,6 +537,9 @@ export class ScheduleService implements OnModuleInit, OnModuleDestroy {
   // Preconditions first, nothing spent on a failing one: signed in, the project known and bound
   // here, every skill resolving in its checkout. Then the hidden card, claimed like a ▶ and
   // launched; a launch that throws deletes the card, so a failing daily task fills no backlog.
+  // A cloud call that does not answer times out; a launch that failed on the network or an
+  // expired token waits in `pending` for another try (retryLater), and fails as `offline` once
+  // the tries or the catch-up window run out.
   private async runProject(t: ScheduleRow, run: ScheduleRun, late: boolean): Promise<void> {
     const user = this.auth.current();
     if (!user) return this.fail(t, run, late, "not_signed_in");
@@ -469,24 +554,28 @@ export class ScheduleService implements OnModuleInit, OnModuleDestroy {
     let cardId: string | undefined;
     try {
       const model = t.model ?? project.defaultModel;
-      const card = await createTask(client, {
-        projectId: project.id,
-        title: `Розклад · ${t.name} · ${formatZonedWall(new Date(run.scheduledFor ?? run.startedAt), t.timeZone).replace("T", " ")}`,
-        description: t.prompt,
-        assigneeId: user.userId,
-        createdBy: user.userId,
-        hidden: true,
-        autoRun: false,
-        worktree: true,
-        prefix: "chore",
-        // A typed slug: the branch is named without a model call, and the supervisor still
-        // de-duplicates it.
-        branchSlug: `schedule-${t.id.slice(0, 8)}`,
-        ...(model ? { model } : {}),
-        ...(project.defaultEffort ? { effort: project.defaultEffort } : {}),
-      });
+      const card = await bounded(
+        createTask(client, {
+          projectId: project.id,
+          title: `Розклад · ${t.name} · ${formatZonedWall(new Date(run.scheduledFor ?? run.startedAt), t.timeZone).replace("T", " ")}`,
+          description: t.prompt,
+          assigneeId: user.userId,
+          createdBy: user.userId,
+          hidden: true,
+          autoRun: false,
+          worktree: true,
+          prefix: "chore",
+          // A typed slug: the branch is named without a model call, and the supervisor still
+          // de-duplicates it.
+          branchSlug: `schedule-${t.id.slice(0, 8)}`,
+          ...(model ? { model } : {}),
+          ...(project.defaultEffort ? { effort: project.defaultEffort } : {}),
+        }),
+        "filing the card",
+        (filed) => void deleteTask(client, filed.id).catch(() => {}),
+      );
       cardId = card.id;
-      const won = await claimTaskForLaunch(client, card.id, user.userId, card.status);
+      const won = await bounded(claimTaskForLaunch(client, card.id, user.userId, card.status), "claiming the card");
       if (!won) throw new Error("the card could not be claimed");
       const session = await this.supervisor.launchScheduled(won, user.userId, { id: t.id, name: t.name });
       // The run may have ended already (its end finds the run by task); the patch keeps its status.
@@ -496,8 +585,23 @@ export class ScheduleService implements OnModuleInit, OnModuleDestroy {
       const message = (err as Error).message;
       console.warn(`[schedules] launch of «${t.name}» failed: ${message}`);
       if (cardId) await deleteTask(client, cardId).catch((e: unknown) => console.warn(`[schedules] could not delete card ${cardId}: ${(e as Error).message}`));
-      this.fail(t, run, late, "launch_failed", message);
+      const transient = TRANSIENT.test(message);
+      if (transient && this.retryLater(t, run, late)) return;
+      this.fail(t, run, late, transient ? "offline" : "launch_failed", message);
     }
+  }
+
+  // The next try of a launch that failed on the network, after LAUNCH_RETRY_MS. `false` when the
+  // tries are spent or the next one would come after the occurrence's catch-up window.
+  private retryLater(t: ScheduleRow, run: ScheduleRun, late: boolean): boolean {
+    const failed = this.launchFailures.get(run.id) ?? 0;
+    const wait = LAUNCH_RETRY_MS[failed];
+    if (wait === undefined) return false;
+    const at = Date.now() + wait;
+    if (at > Date.parse(run.scheduledFor ?? run.startedAt) + catchUpWindowMs(t.schedule)) return false;
+    this.launchFailures.set(run.id, failed + 1);
+    this.pending.set(run.id, { at, late });
+    return true;
   }
 
   // The supervisor saw the run end. Recorded, announced, and — unless the operator stopped,
@@ -520,6 +624,9 @@ export class ScheduleService implements OnModuleInit, OnModuleDestroy {
         const summary = firstLine(body);
         if (this.finish(run, { status: "done", summary, sessionId: e.sessionId, ...(notes ? { notes } : {}) }))
           this.slip(t, { ...run, status: "done" }, { text: summary || `«${t.name}» виконано`, late, ...(body ? { body } : {}), ...extra });
+      } else if (e.outcome === "failed" && !e.byOperator && this.wake.sleptSince(Date.parse(run.startedAt)) && this.registry.bumpScheduleRunRestarts(run.id) === 1) {
+        // The child died across a sleep: one more session, through the wake gate.
+        this.pending.set(run.id, { at: Date.now(), late });
       } else {
         const reason: ScheduleRunReason = e.outcome === "timeout" ? "timeout" : "run_failed";
         if (this.finish(run, { status: "failed", reason, sessionId: e.sessionId, ...(e.detail ? { detail: e.detail } : {}) }))
@@ -585,6 +692,11 @@ export class ScheduleService implements OnModuleInit, OnModuleDestroy {
         this.slip(t, { ...run, status: "done" }, { text: summary || `«${t.name}» виконано`, late, ...(body ? { body } : {}) });
     } catch (err) {
       const timeout = err instanceof CodedError && err.code === "assistant_no_reply_timeout";
+      // The child died across a sleep: run once more from the start, through the wake gate.
+      if (!timeout && this.wake.sleptSince(startedAt) && this.registry.bumpScheduleRunRestarts(run.id) === 1) {
+        this.pending.set(run.id, { at: Date.now(), late });
+        return;
+      }
       this.fail(t, run, late, timeout ? "timeout" : "run_failed", (err as Error).message);
     } finally {
       await this.pool.reset(key).catch(() => {});
@@ -600,6 +712,8 @@ export class ScheduleService implements OnModuleInit, OnModuleDestroy {
 
   // `false` when the run's row is gone — its task was deleted meanwhile — and nothing is announced.
   private finish(run: ScheduleRun, patch: { status: ScheduleRunStatus; reason?: ScheduleRunReason; detail?: string; summary?: string; notes?: string; sessionId?: string }): boolean {
+    this.pending.delete(run.id);
+    this.launchFailures.delete(run.id);
     const done = this.registry.updateScheduleRun(run.id, { ...patch, endedAt: new Date().toISOString() });
     if (done) this.runChanged(done);
     return done !== undefined;

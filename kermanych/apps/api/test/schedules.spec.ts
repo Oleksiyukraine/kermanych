@@ -5,12 +5,13 @@
 // project run (the hidden card, the opening prompt, the no-ask overlay, the end that records,
 // announces and retires the worktree, the failed launch that deletes its card, the time cap),
 // a one-shot run (its folder, its tools, its stored answer), the preconditions that spend
-// nothing, and the controller's refusals. Real in-memory registry, a stubbed cloud, a fake
-// runtime the test drives, and a clock faked to the minute.
+// nothing, the controller's refusals, and a sleep (the wake gate, launches side by side, the
+// launch's timeout and retries, one more session for a child a sleep killed). Real in-memory
+// registry, a stubbed cloud, a fake runtime the test drives, and a clock faked to the minute.
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { BadRequestException, NotFoundException } from "@nestjs/common";
 import type { Task, TaskInsert } from "@kermanych/cloud";
 import {
@@ -40,6 +41,8 @@ type FakeChild = {
 const spawns: { opts: Record<string, unknown>; child: FakeChild }[] = [];
 // The next child's start fails the way omp fails it: the exit callbacks fire, then start() rejects.
 const startFailure = vi.hoisted(() => ({ next: undefined as string | undefined }));
+// The cloud's next answers to createTask: a hold the call waits on first, then errors to throw.
+const cloudCalls = vi.hoisted(() => ({ calls: 0, fail: [] as string[], hold: undefined as Promise<void> | undefined }));
 vi.mock("../src/runtime/agent-runtime", () => {
   class FakeRuntime {
     prompts: string[] = [];
@@ -112,10 +115,17 @@ const created: (TaskInsert & { createdBy: string })[] = [];
 const deleted: string[] = [];
 let cardSeq = 0;
 vi.mock("@kermanych/cloud", () => ({
+  cloudEnv: () => ({ url: "https://cloud.test", apiKey: "key" }),
   getTask: async (_c: unknown, id: string) => cards.get(id),
   listProjects: async () => [],
   patchTask: async () => undefined,
   createTask: async (_c: unknown, input: TaskInsert & { createdBy: string }) => {
+    cloudCalls.calls++;
+    const hold = cloudCalls.hold;
+    cloudCalls.hold = undefined;
+    if (hold) await hold;
+    const failure = cloudCalls.fail.shift();
+    if (failure) throw new Error(failure);
     created.push(input);
     const t: Task = {
       id: `card-${++cardSeq}`,
@@ -154,7 +164,8 @@ vi.mock("@kermanych/cloud", () => ({
 
 import { SupervisorService } from "../src/supervisor/supervisor.service";
 import { RegistryService } from "../src/registry/registry.service";
-import { ScheduleService, SCHEDULE_START_DELAY_MS, scheduleDir } from "../src/schedules/schedule.service";
+import { ScheduleService, LAUNCH_CALL_TIMEOUT_MS, SCHEDULE_START_DELAY_MS, scheduleDir } from "../src/schedules/schedule.service";
+import { emitPowerEvent } from "../src/schedules/wake-gate";
 import { SchedulesController } from "../src/http/schedules.controller";
 import { scheduledRunRules } from "../src/schedules/schedule-prompt";
 import { NO_ASK_OVERLAY } from "../src/minion/ask-overlay";
@@ -269,6 +280,9 @@ beforeEach(() => {
   created.length = 0;
   deleted.length = 0;
   cardSeq = 0;
+  cloudCalls.calls = 0;
+  cloudCalls.fail = [];
+  cloudCalls.hold = undefined;
   signedIn = true;
   agentSlots = null;
   knownSkills = new Set(["weekly-report"]);
@@ -283,6 +297,7 @@ afterEach(async () => {
     await p.sup.onModuleDestroy();
   }
   vi.useRealTimers();
+  vi.unstubAllGlobals();
   setKeepAwake(undefined);
   setScheduleTray(undefined);
   delete process.env.KERMANYCH_SKILLS_HOME;
@@ -422,32 +437,28 @@ describe("the tick", () => {
     svc.onModuleDestroy();
   });
 
-  it("reads each task again before firing it, so a pause or delete during a slow fire holds", async () => {
-    const { svc, registry, bindProject, assignedForNames } = make();
+  it("launches every due task side by side, so one launch that hangs holds no other", async () => {
+    const { svc, registry, bindProject } = make();
     bindProject("p1");
-    // First in the list: a project run whose skill check the test holds open. The list is ordered
+    // First in the list: a project run whose card the cloud is slow to file. The list is ordered
     // by `created_at`, then the random id: each task gets its own second so the order is fixed.
     at("2026-11-06T18:00:00Z");
-    const slow = await svc.create(draft({ kind: "agent", name: "Звіт", prompt: "x", projectId: "p1", skills: ["weekly-report"] }));
+    const slow = await svc.create(draft({ kind: "agent", name: "Звіт", prompt: "x", projectId: "p1", skills: [] }));
     at("2026-11-06T18:00:01Z");
-    const paused = await svc.create(draft({ name: "Пауза" }));
+    const reminder = await svc.create(draft({ name: "Вітаміни" }));
     at("2026-11-06T18:00:02Z");
-    const gone = await svc.create(draft({ name: "Разове", schedule: { type: "once", at: "2026-11-06T19:00" } }));
-    expect(registry.listSchedules().map((t) => t.id)).toEqual([slow.id, paused.id, gone.id]);
-    const gate = Promise.withResolvers<void>();
-    assignedForNames.mockImplementationOnce(async () => {
-      await gate.promise;
-      return { block: "", view: [], missing: ["weekly-report"] };
-    });
+    const other = await svc.create(draft({ kind: "agent", name: "Новини", prompt: "Збери новини", skills: [] }));
+    const hold = Promise.withResolvers<void>();
+    cloudCalls.hold = hold.promise;
     at("2026-11-06T19:00:20Z");
     const tick = svc.tick();
-    await vi.waitFor(() => expect(registry.listScheduleRuns(slow.id)).toHaveLength(1));
-    await svc.update(paused.id, { enabled: false });
-    svc.remove(gone.id);
-    gate.resolve();
+    expect(registry.listScheduleRuns(reminder.id)).toMatchObject([{ status: "done" }]);
+    await vi.waitFor(() => expect(childIn(scheduleDir(other.id))).toBeDefined());
+    expect(registry.listScheduleRuns(slow.id)).toMatchObject([{ status: "running" }]);
+    expect(registry.listScheduleRuns(slow.id)[0]!.sessionId).toBeUndefined();
+    hold.resolve();
     await tick;
-    expect(registry.listScheduleRuns(paused.id)).toEqual([]);
-    expect(registry.getSchedule(gone.id)).toBeUndefined();
+    expect(registry.listScheduleRuns(slow.id)[0]!.sessionId).toBeDefined();
   });
 
   it("switches a fired «once» off without reverting an edit made meanwhile", async () => {
@@ -602,6 +613,78 @@ describe("a project run", () => {
     expect(registry.listScheduleRuns(task.id)[0]).toMatchObject({ status: "failed", reason: "launch_failed" });
     expect(registry.listSessions()).toEqual([]);
     expect(slips().at(-1)).toMatchObject({ status: "failed", reason: "launch_failed" });
+  });
+
+  it("tries a launch that failed on the network again after 1 and then 2 minutes, and launches it", async () => {
+    const { svc, registry, bindProject, slips } = make();
+    bindProject("p1");
+    at("2026-11-06T18:00:00Z");
+    const task = await svc.create(agentDraft());
+    cloudCalls.fail = ["TypeError: fetch failed", "TypeError: fetch failed"];
+    at("2026-11-06T19:00:20Z");
+    await svc.tick();
+    const run = registry.listScheduleRuns(task.id)[0]!;
+    expect(run).toMatchObject({ status: "running" });
+    expect(slips()).toEqual([]);
+
+    at("2026-11-06T19:01:10Z");
+    await svc.tick();
+    expect(cloudCalls.calls).toBe(1);
+    at("2026-11-06T19:01:30Z");
+    await svc.tick();
+    expect(cloudCalls.calls).toBe(2);
+    at("2026-11-06T19:03:20Z");
+    await svc.tick();
+    expect(cloudCalls.calls).toBe(2);
+    at("2026-11-06T19:03:40Z");
+    await svc.tick();
+    expect(cloudCalls.calls).toBe(3);
+    expect(registry.getScheduleRun(run.id)).toMatchObject({ status: "running", sessionId: registry.listSessions()[0]!.id });
+    expect(slips()).toEqual([]);
+    // Another occurrence cannot fire while it waited: the run was running all along.
+    expect(registry.listScheduleRuns(task.id)).toHaveLength(1);
+  });
+
+  it("fails as offline, not with the network error, once the tries run out", async () => {
+    const { svc, registry, bindProject, slips } = make();
+    bindProject("p1");
+    at("2026-11-06T18:00:00Z");
+    const task = await svc.create(agentDraft());
+    cloudCalls.fail = ["JWT expired", "JWT expired", "JWT expired", "JWT expired"];
+    for (const when of ["19:00:20", "19:01:30", "19:03:40", "19:08:50"]) {
+      at(`2026-11-06T${when}Z`);
+      await svc.tick();
+    }
+    expect(cloudCalls.calls).toBe(4);
+    expect(registry.listScheduleRuns(task.id)[0]).toMatchObject({ status: "failed", reason: "offline", detail: "JWT expired" });
+    expect(slips()).toHaveLength(1);
+    expect(slips()[0]).toMatchObject({ status: "failed", reason: "offline" });
+    expect(slips()[0]!.text).toMatch(/^Не виконано: немає зв’язку з хмарою/);
+  });
+
+  it("times out a cloud call that hangs, deletes the card it files late, and tries again", async () => {
+    vi.useRealTimers();
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    const { svc, registry, bindProject, slips } = make();
+    bindProject("p1");
+    at("2026-11-06T18:00:00Z");
+    const task = await svc.create(agentDraft());
+    const hold = Promise.withResolvers<void>();
+    cloudCalls.hold = hold.promise;
+    at("2026-11-06T19:00:20Z");
+    const tick = svc.tick();
+    await vi.advanceTimersByTimeAsync(LAUNCH_CALL_TIMEOUT_MS);
+    await tick;
+    const run = registry.listScheduleRuns(task.id)[0]!;
+    expect(run).toMatchObject({ status: "running" });
+    expect(run.sessionId).toBeUndefined();
+    expect(slips()).toEqual([]);
+
+    hold.resolve();
+    await vi.waitFor(() => expect(deleted).toEqual(["card-1"]));
+    at("2026-11-06T19:02:00Z");
+    await svc.tick();
+    expect(registry.getScheduleRun(run.id)).toMatchObject({ status: "running", sessionId: registry.listSessions()[0]!.id });
   });
 
   it("fails without spending anything when signed out, unbound, or a skill is gone", async () => {
@@ -1083,6 +1166,106 @@ describe("a restart during a run", () => {
       expect(second.registry.getScheduleRun(id)).toMatchObject({ status: "failed", reason: "run_failed", detail: "Kermanych was restarted during the run" });
     await vi.waitFor(() => expect(second.registry.listSessions().find((s) => s.id === session.id)).toMatchObject({ status: "merged", worktreePath: "" }));
     expect(spawns).toHaveLength(2);
+  });
+});
+
+describe("after a sleep", () => {
+  const daily10 = (over: Partial<ScheduleDraft> = {}) => draft({ kind: "agent", name: "Новини", prompt: "Збери новини", skills: [], schedule: { type: "daily", time: "10:00" }, ...over });
+  let reach: Mock;
+
+  beforeEach(() => {
+    vi.useRealTimers();
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval", "setTimeout", "clearTimeout"] });
+    reach = vi.fn(async () => new Response("ok"));
+    vi.stubGlobal("fetch", reach);
+  });
+
+  // A process whose own timers run: the minute beat is what sees the sleep.
+  function started() {
+    const p = make();
+    restarted.push(p);
+    p.svc.onModuleInit();
+    return p;
+  }
+
+  it("holds an agent run through a dark wake and starts it as a catch-up once awake and the cloud answers", async () => {
+    at("2026-12-12T09:59:00Z");
+    const p = started();
+    const task = await p.svc.create(daily10());
+    const reminder = await p.svc.create(draft({ schedule: { type: "daily", time: "10:00" } }));
+    await vi.advanceTimersByTimeAsync(SCHEDULE_START_DELAY_MS);
+
+    // Asleep from 09:59:05 to a dark wake at 10:10:03, where the first beat after it comes.
+    at("2026-12-12T10:10:03Z");
+    await vi.advanceTimersByTimeAsync(SCHEDULE_TICK_MS - SCHEDULE_START_DELAY_MS);
+    // A reminder needs no network: it lands. The agent run does not start.
+    await vi.waitFor(() => expect(p.registry.listScheduleRuns(reminder.id)).toHaveLength(1));
+    expect(p.registry.listScheduleRuns(task.id)).toEqual([]);
+    expect(reach).not.toHaveBeenCalled();
+
+    // Asleep again until 10:13; awake a minute after the next beat, but the cloud does not answer.
+    at("2026-12-12T10:13:00Z");
+    await vi.advanceTimersByTimeAsync(SCHEDULE_TICK_MS);
+    reach.mockRejectedValueOnce(new TypeError("fetch failed"));
+    await vi.advanceTimersByTimeAsync(SCHEDULE_TICK_MS);
+    await vi.waitFor(() => expect(reach).toHaveBeenCalledTimes(1));
+    expect(p.registry.listScheduleRuns(task.id)).toEqual([]);
+
+    await vi.advanceTimersByTimeAsync(SCHEDULE_TICK_MS);
+    await vi.waitFor(() =>
+      expect(p.registry.listScheduleRuns(task.id)[0]).toMatchObject({ scheduledFor: "2026-12-12T10:00:00.000Z", trigger: "catch-up", status: "running", reason: "asleep" }),
+    );
+    expect(reach).toHaveBeenCalledWith("https://cloud.test/auth/v1/health", expect.objectContaining({ headers: { apikey: "key" } }));
+    await vi.waitFor(() => expect(childIn(scheduleDir(task.id))?.prompts).toHaveLength(1));
+    answer(childIn(scheduleDir(task.id))!, "Новин немає");
+    await vi.waitFor(() => expect(p.slips().at(-1)).toMatchObject({ kind: "run", status: "done", reason: "asleep", late: true, text: "Новин немає" }));
+  });
+
+  it("holds agent runs from a suspend until the machine has been awake a while after the resume", async () => {
+    at("2026-12-12T09:59:30Z");
+    const p = started();
+    const task = await p.svc.create(daily10());
+    // A sleep shorter than the beat's gap: only the power events tell of it.
+    emitPowerEvent("suspend");
+    at("2026-12-12T10:00:10Z");
+    emitPowerEvent("resume");
+    await vi.advanceTimersByTimeAsync(SCHEDULE_START_DELAY_MS);
+    expect(p.registry.listScheduleRuns(task.id)).toEqual([]);
+
+    await vi.advanceTimersByTimeAsync(SCHEDULE_TICK_MS - SCHEDULE_START_DELAY_MS);
+    await vi.waitFor(() => expect(p.registry.listScheduleRuns(task.id)[0]).toMatchObject({ scheduledFor: "2026-12-12T10:00:00.000Z", status: "running" }));
+  });
+
+  it("gives a project run whose child died across a sleep one more session, and only one", async () => {
+    at("2026-12-12T09:00:00Z");
+    const p = started();
+    p.bindProject("p1");
+    const task = await p.svc.create(daily10({ name: "Звіт", projectId: "p1" }));
+    const run = await p.svc.runNow(task.id);
+    await vi.waitFor(() => expect(p.registry.getScheduleRun(run.id)?.sessionId).toBeDefined());
+    const childOf = (sessionId: string) => spawns.find((s) => s.opts.cwd === p.registry.listSessions().find((x) => x.id === sessionId)!.worktreePath)!.child;
+    const first = p.registry.getScheduleRun(run.id)!.sessionId!;
+
+    // Asleep a quarter of an hour; the child dies as the machine wakes.
+    emitPowerEvent("suspend");
+    at("2026-12-12T09:15:00Z");
+    emitPowerEvent("resume");
+    childOf(first).exit(0, "omp child exited (code 0)");
+    expect(p.registry.getScheduleRun(run.id)).toMatchObject({ status: "running" });
+    expect(p.slips()).toEqual([]);
+
+    // The first beat after the sleep sees its gap; the next, a minute awake, opens the gate.
+    await vi.advanceTimersByTimeAsync(2 * SCHEDULE_TICK_MS);
+    await vi.waitFor(() => expect(p.registry.getScheduleRun(run.id)?.sessionId).not.toBe(first));
+    expect(created).toHaveLength(2);
+    const second = p.registry.getScheduleRun(run.id)!.sessionId!;
+
+    emitPowerEvent("suspend");
+    at("2026-12-12T09:40:00Z");
+    emitPowerEvent("resume");
+    childOf(second).exit(0, "omp child exited (code 0)");
+    await vi.waitFor(() => expect(p.registry.getScheduleRun(run.id)).toMatchObject({ status: "failed", reason: "run_failed", sessionId: second }));
+    expect(created).toHaveLength(2);
   });
 });
 
