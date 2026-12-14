@@ -7,6 +7,8 @@
          whole control, attachment strip included. It prevents Enter itself, so mounting it
          inside a form is safe too — ManagementPage does exactly that. -->
     <KHelperPicker :open="pickerOpen" :commands="DEFAULT_COMMANDS" @select="onHelper" @close="closePicker" />
+    <!-- Ctrl+R: the prompts sent from any composer (lib/prompt-history.ts). -->
+    <KPromptHistoryPicker :open="historyOpen" @select="onHistoryPick" @close="closeHistory" />
     <!-- The «@» file panel: the session's own tree, opened by `@` at a word start or by the
          @ button. Only when the host names a tree to read (`files`). -->
     <KFilePicker
@@ -31,19 +33,30 @@
     >
       <div class="k-composer__input">
         <span class="k-composer__prompt" aria-hidden="true">❯</span>
-        <textarea
-          ref="fieldEl"
-          class="k-composer__field mono"
-          :value="modelValue"
-          :placeholder="placeholder ?? t('kit.composer.placeholder')"
-          :disabled="disabled"
-          rows="1"
-          @focus="focused = true"
-          @blur="focused = false"
-          @paste="onImagePaste"
-          @input="onInput"
-          @keydown="onComposerKeydown"
-        ></textarea>
+        <!-- The ghost layer repeats the text in transparent ink over the field and draws omp's
+             completion of the last word after it: a textarea cannot style part of its text. -->
+        <div class="k-composer__field-wrap">
+          <textarea
+            ref="fieldEl"
+            class="k-composer__field mono"
+            :value="modelValue"
+            :placeholder="placeholder ?? t('kit.composer.placeholder')"
+            :disabled="disabled"
+            rows="1"
+            @focus="focused = true"
+            @blur="onBlur"
+            @paste="onImagePaste"
+            @input="onInput"
+            @keydown="onComposerKeydown"
+            @scroll="syncGhost"
+          ></textarea>
+          <div
+            v-if="ghost"
+            ref="ghostEl"
+            class="k-composer__ghost mono"
+            aria-hidden="true"
+          >{{ modelValue }}<span class="k-composer__ghost-suffix">{{ ghost }}</span></div>
+        </div>
       </div>
 
       <!-- Composer dictation (docs/specs/2026-11-14-local-voice-dictation.md): a slim line while
@@ -232,10 +245,14 @@ import KModelMark from './KModelMark.vue';
 import KIcon from './KIcon.vue';
 import KHelperPicker from './KHelperPicker.vue';
 import KFilePicker from './KFilePicker.vue';
+import KPromptHistoryPicker from './KPromptHistoryPicker.vue';
 import KTag from './KTag.vue';
 import KSpinner from './KSpinner.vue';
 import { useImageAttach } from '../../composables/useImageAttach';
 import { useFileMention } from '../../composables/useFileMention';
+import { opensHistorySearch, usePromptHistory } from '../../composables/usePromptHistory';
+import { useWordPrediction } from '../../composables/useWordPrediction';
+import { rememberPrompt } from '../../lib/prompt-history';
 import { EFFORT_OPTIONS } from '../../lib/effort';
 import { modelOptions } from '../../lib/models';
 import { tokens, usageTokens, usd } from '../../lib/format';
@@ -303,6 +320,9 @@ const props = withDefaults(
     stopping?: boolean | undefined;
     // «■» is shown but locked (the session is pending another action's result).
     stopDisabled?: boolean | undefined;
+    // The session whose running omp completes the word being typed, as ghost text
+    // (docs/specs/2026-12-14-composer-history-and-word-completion.md). Absent: no ghost text.
+    predict?: string | null | undefined;
   }>(),
   {
     disabled: false,
@@ -421,6 +441,7 @@ watch(() => props.modelValue, () => void nextTick(autoGrow));
 function onInput(e: Event): void {
   emit('update:modelValue', (e.target as HTMLTextAreaElement).value);
   autoGrow();
+  prediction.onInput();
 }
 
 // Хелпери: `/` on an empty draft opens the picker instead of typing the slash, the way `:` opens
@@ -451,6 +472,55 @@ const mention = useFileMention({
   enabled: () => !!props.files && !props.disabled,
 });
 
+// Ctrl+R: the history panel. Its pick replaces the draft, the way omp's search does, and the
+// caret goes to the end of it.
+const historyOpen = ref(false);
+function onHistoryPick(text: string): void {
+  prediction.clear();
+  emit('update:modelValue', text);
+}
+function closeHistory(): void {
+  historyOpen.value = false;
+  void nextTick(() => {
+    const el = fieldEl.value;
+    if (!el) return;
+    el.focus();
+    el.setSelectionRange(el.value.length, el.value.length);
+  });
+}
+// ↑ / ↓ through the sent prompts (usePromptHistory): only at the very start / end of the text.
+const history = usePromptHistory({ el: () => fieldEl.value, set: (v) => emit('update:modelValue', v) });
+
+// omp's completion of the word being typed, as ghost text (useWordPrediction): only for a
+// session the host names, and never on a locked composer.
+const prediction = useWordPrediction({
+  session: () => (props.disabled ? null : props.predict),
+  el: () => fieldEl.value,
+  set: (v) => emit('update:modelValue', v),
+});
+// Shown while the text on screen is still the one it continues; any other change — a send, a
+// recall, a dictated phrase, another session's draft — drops it.
+const ghost = computed(() =>
+  prediction.suffix.value && props.modelValue === prediction.anchor.value ? prediction.suffix.value : '',
+);
+watch(
+  () => props.modelValue,
+  (v) => {
+    if (prediction.suffix.value && v !== prediction.anchor.value) prediction.clear();
+  },
+);
+watch(() => props.predict, () => prediction.clear());
+const ghostEl = ref<HTMLElement | null>(null);
+// Past the height cap the field scrolls; the ghost layer follows it.
+function syncGhost(): void {
+  if (ghostEl.value && fieldEl.value) ghostEl.value.scrollTop = fieldEl.value.scrollTop;
+}
+watch(ghost, () => void nextTick(syncGhost));
+function onBlur(): void {
+  focused.value = false;
+  prediction.clear();
+}
+
 // Enter sends; Shift+Enter inserts a newline. Enter mid-IME-composition is
 // ignored so committing a candidate doesn't fire the message.
 function onComposerKeydown(e: KeyboardEvent): void {
@@ -461,13 +531,22 @@ function onComposerKeydown(e: KeyboardEvent): void {
     emit('dictate');
     return;
   }
+  // Tab / → / Esc on a shown suggestion; otherwise they keep their usual meaning.
+  if (prediction.onKeydown(e)) return;
   if (e.key === '/' && props.modelValue === '') {
     e.preventDefault();
     pickerOpen.value = true;
     return;
   }
+  if (opensHistorySearch(e)) {
+    e.preventDefault();
+    prediction.clear();
+    historyOpen.value = true;
+    return;
+  }
   mention.onKeydown(e);
   if (e.defaultPrevented) return;
+  if (history.onKeydown(e)) return;
   if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
   e.preventDefault();
   submit();
@@ -536,6 +615,7 @@ function submit(): void {
   const text = props.modelValue.trim();
   if (!text && !attachImages.value.length) return;
   emit('send', text, attachImages.value.map((i) => ({ data: i.data, mimeType: i.mimeType })));
+  rememberPrompt(text);
   emit('update:modelValue', '');
   clearImages();
   void nextTick(autoGrow);
@@ -598,6 +678,34 @@ function submit(): void {
 }
 .k-composer--focused .k-composer__prompt {
   color: var(--k-accent);
+}
+
+// Holds the field and its ghost layer: the layer is laid over the field box exactly.
+.k-composer__field-wrap {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+// Same font, size, line height, padding and wrapping as the field, so the transparent copy of
+// the text ends where the field's text ends and the suffix lands right after the caret.
+.k-composer__ghost {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  padding: 0;
+  font-size: var(--k-fs-sm);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  color: transparent;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.k-composer__ghost-suffix {
+  color: var(--k-muted);
 }
 
 .k-composer__field {

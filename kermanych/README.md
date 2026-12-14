@@ -2383,6 +2383,32 @@ A new free-text input binds its refs through `useDraft` (`apps/ui/src/lib/drafts
 `bind(key, base)` when the form opens on a target, with the text it opens with as `base`, and
 `discard()` after a successful save.
 
+### Prompt history and word completion
+
+The composers recall what you sent and complete the word you are typing, the way omp's terminal
+does. Spec: `docs/specs/2026-12-14-composer-history-and-word-completion.md`.
+
+- **History.** <kbd>↑</kbd> with the caret at the very start of the text brings back the previous
+  message you sent, and each further <kbd>↑</kbd> an earlier one. <kbd>↓</kbd> with the caret at
+  the very end goes forward, and past the newest message it returns what you had typed. Anywhere
+  else in the text the arrows move the caret as usual, so in a one-line draft the first <kbd>↑</kbd>
+  jumps to the start and the second recalls. Works in every composer: agents, research,
+  «Синергія», ЦУК, Менеджмент.
+- **Search.** <kbd>Ctrl</kbd>+<kbd>R</kbd> (not ⌘, which reloads the window) opens a search over
+  the sent messages: type words to narrow the list, <kbd>⏎</kbd> puts the message in the
+  composer in place of the draft, <kbd>Ctrl</kbd>+<kbd>R</kbd> or <kbd>↓</kbd> goes to the next
+  match, <kbd>Esc</kbd> closes.
+- The history is one list on this device (`localStorage`, key `kermanych.promptHistory`), the 200
+  latest messages, newest first. A message sent again moves to the top. Messages over 8 000
+  characters (pasted logs) are not kept.
+- **Word completion.** In an agent's composer the end of the word you are typing shows in grey
+  when the agent's omp has a guess. <kbd>Tab</kbd> takes it and adds a space, <kbd>→</kbd> takes it
+  without one, <kbd>Esc</kbd> hides it; typing on past it just ignores it. The guess comes from
+  omp's own word predictor (`predict_word` over RPC; the engine is omp's `spelling.autocomplete`
+  setting, learned from your prompts), so it costs no model request. Only while the agent's omp
+  is running: a dormant or native session shows none, and the first guess after omp starts can
+  take a while as its predictor loads.
+
 ## Cloud tasks and local sessions
 
 A **task** is a card in the shared cloud board; a **session** is its execution on one

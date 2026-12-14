@@ -172,3 +172,28 @@ test("a stop that has to signal reaches what the child started, not just omp", a
   };
   await vi.waitFor(() => expect(alive()).toBe(false), { timeout: 3_000 });
 });
+
+// omp's `predict_word` (omp://rpc.md «Word prediction»): the suffix when the engine has one, and
+// null both for «no guess» and for a refused request (the prediction daemon down), which hosts
+// must read as no ghost text rather than as an error.
+test("predictWord resolves omp's suffix, and null for no guess or a refused request", async () => {
+  const omp = fakeOmp(
+    "predict.mjs",
+    `import { createInterface } from "node:readline";` +
+      `const out = (o) => process.stdout.write(JSON.stringify(o) + "\\n");` +
+      `out({ type: "ready", protocolVersion: 2 });` +
+      `createInterface({ input: process.stdin }).on("line", (l) => {` +
+      `  const c = JSON.parse(l);` +
+      `  if (c.type !== "predict_word") return;` +
+      `  if (c.text === "down") return out({ type: "response", id: c.id, command: c.type, success: false, error: "daemon backing off" });` +
+      `  out({ type: "response", id: c.id, command: c.type, success: true, data: { suffix: c.text === "the fail" && c.cursor === 8 ? "ing" : null } });` +
+      `});`,
+  );
+  const rpc = new RpcSession({ cwd: dir, ompPath: omp });
+  rpc.onExit(() => {});
+  await rpc.start();
+  await expect(rpc.predictWord("the fail", 8)).resolves.toBe("ing");
+  await expect(rpc.predictWord("the ", 4)).resolves.toBeNull();
+  await expect(rpc.predictWord("down", 4)).resolves.toBeNull();
+  await rpc.stop();
+});
