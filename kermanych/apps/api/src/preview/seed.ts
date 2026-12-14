@@ -174,6 +174,14 @@ export function seedDemo(registry: RegistryService): void {
     paths: ["src/list/paginate.ts"],
     commits: [{ sha: "4f1c2a9e7b3d5f60a1b2c3d4e5f60718293a4b5c", subject: "fix(list): count pages with ceil", at: new Date().toISOString() }],
   });
+  // The same problem reported again by another session, still open: its row reads «схожу подано».
+  registry.addFinding(merged, {
+    title: "Пагінація: остання сторінка зникає при 20 рядках",
+    kind: "bug",
+    context: "При 20 рядках кнопки «Далі» немає, тож друга сторінка недосяжна.",
+    evidence: ["src/list/paginate.ts:31"],
+    acceptanceCriteria: ["Друга сторінка відкривається при 20 рядках"],
+  });
 
   // A second project so the project switcher has something to switch to.
   const kmqRows: Demo[] = [

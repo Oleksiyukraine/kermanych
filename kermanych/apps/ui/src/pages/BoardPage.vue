@@ -12,7 +12,8 @@
         :aria-selected="boardView === 'tasks'"
         @click="setBoardView('tasks')"
       >{{ t('board.viewSwitch.tasks') }}</button>
-      <!-- The count is the scope's open findings as its sessions report them: live, no request. -->
+      <!-- The count is the scope's open findings as its sessions report them: live, no request.
+           «⚠ N», the open vulnerabilities among them, is read (`openSecurity`). -->
       <button
         class="board__view mono"
         :class="{ 'board__view--on': boardView === 'findings' }"
@@ -21,7 +22,11 @@
         @click="setBoardView('findings')"
       >{{ t('board.viewSwitch.findings') }}<span v-if="openFindings.total > 0" class="board__view-count">{{
         openFindings.total
-      }}</span></button>
+      }}</span><span
+        v-if="openSecurity > 0"
+        v-tip="t('board.viewSwitch.findingsSecurity', { n: openSecurity })"
+        class="board__view-security"
+      >· ⚠ {{ openSecurity }}</span></button>
       <button
         v-if="jiraAvailable"
         class="board__view mono"
@@ -318,7 +323,33 @@ const jiraAvailable = computed(() => !!local.selectedWorkspaceId && !!jiraStore.
 const linearAvailable = computed(() => !!local.selectedWorkspaceId && !!linearStore.integration);
 const planeAvailable = computed(() => !!local.selectedWorkspaceId && !!planeStore.integration);
 // The «Знахідки» tab's count: the same scope the inbox lists (composables/useFindingsScope.ts).
-const { open: openFindings } = useFindingsScope();
+const { open: openFindings, scopeIds: findingScopeIds, scopeKey: findingScopeKey } = useFindingsScope();
+// «⚠ N» on the tab: the scope's open vulnerabilities. The sessions report only how many findings
+// are open, so this number is read from `GET /findings`: once the scope is known, and again
+// whenever an in-scope session's open count moves (a report, a decision). Nothing open, no read.
+const openSecurity = ref(0);
+// Only the newest read lands: the scope or the counts may move while one is in flight.
+let securitySeq = 0;
+watch(
+  [findingScopeKey, () => openFindings.value.signature],
+  async ([key]) => {
+    const mine = ++securitySeq;
+    if (!key || openFindings.value.total === 0) {
+      openSecurity.value = 0;
+      return;
+    }
+    // The local api is guarded: an unauthorised read signs the user out (stores/auth.ts).
+    await auth.ready;
+    try {
+      const list = await api.findings({ projectIds: findingScopeIds.value, status: 'open' });
+      if (mine === securitySeq) openSecurity.value = list.filter((f) => f.kind === 'security').length;
+    } catch {
+      // A count of another scope would mislead; the inbox says why its own read failed.
+      if (mine === securitySeq) openSecurity.value = 0;
+    }
+  },
+  { immediate: true },
+);
 
 const viewKey = (ws: string | undefined) => `kermanych.board-view.${ws ?? '-'}`;
 
@@ -991,6 +1022,10 @@ watch(
 
 .board__view-count {
   color: var(--k-faint);
+}
+
+.board__view-security {
+  color: var(--k-danger);
 }
 
 .board__more {

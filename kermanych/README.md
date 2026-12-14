@@ -2801,7 +2801,10 @@ problems in its reply.
   the findings of every session of the scope the sidebar selects — a workspace, a project, or all
   projects — including merged and archived sessions and «Посіпака» and «Розклад» runs, which you
   never open again. It shows the open ones by default, with «Усі» for the decided ones too, and
-  filters by kind, project and age. The tab label counts the open ones. Each row names its
+  filters by kind, project and age. The tab label counts the open ones, and «⚠ N» after the count
+  names the open vulnerabilities among them. Open vulnerabilities
+  come first, in their own «Відкриті вразливості» block above the rest, and a vulnerability's
+  kind is marked in red in any state. Each row names its
   session (with a link to it on «Агенти») and opens to the full finding. The session's own
   **Знахідки** tab on «Агенти» lists that session's findings too (a research shows the same list
   behind «Знахідки N» in its panel, and a scheduled run's notification under its text). Its
@@ -2814,7 +2817,9 @@ problems in its reply.
   with `duplicateOf: <id>` when it is the same problem: its evidence joins that finding and no
   new one is made. It calls with `distinct: true` when the problem is a different one. A joined
   finding reads «бачили N сесій», shows the added evidence, and files with all of it plus the
-  line «Seen again in N more sessions». The match only proposes: the agent decides.
+  line «Seen again in N more sessions». The match only proposes: the agent decides. In the
+  board's **Знахідки** tab an open finding that matches a filed one the same way reads «схожу
+  подано»; opened, it names that finding and where it went, so you can dismiss the repeat.
 - **Створити задачу →** opens one dialog for every target, prefilled and editable: the title,
   and a description with Context, Acceptance criteria, Evidence, Suggested fix and the origin
   (project, branch, session). A board card also records that it came from a finding and of
