@@ -57,16 +57,21 @@ function clamp(v: number, lo: number, hi: number): number {
  *
  * The result is rounded to whole pixels — half-pixel `left` on a fixed node blurs 12px
  * mono text on a 1× display.
+ *
+ * `cap` is the tallest the menu may get before it scrolls: MENU_MAX_H_PX for a list of
+ * choices; a command menu, whose items are read as a whole rather than scanned, passes
+ * Infinity and scrolls only when the window cannot hold it.
  */
 export function placeMenu(
   anchor: AnchorRect,
   menu: MenuBox,
   viewport: Viewport,
   prefer: 'top' | 'bottom' = 'bottom',
+  cap: number = MENU_MAX_H_PX,
 ): MenuPlacement {
   const below = viewport.height - anchor.bottom - MENU_GAP_PX - MENU_EDGE_PX;
   const above = anchor.top - MENU_GAP_PX - MENU_EDGE_PX;
-  const wanted = Math.min(menu.height, MENU_MAX_H_PX);
+  const wanted = Math.min(menu.height, cap);
 
   // The preferred side keeps the menu unless it cannot hold the list AND is the tighter of
   // the two: a flip that only buys fewer visible rows is a flip that should not happen.
@@ -78,7 +83,7 @@ export function placeMenu(
 
   // `max(room, MIN)` before the MAX cap: a cramped side gets the floor, never a negative
   // or absurd cap. The clamps below keep that floor on screen.
-  const maxHeight = Math.min(MENU_MAX_H_PX, Math.max(room, MENU_MIN_H_PX));
+  const maxHeight = Math.min(cap, Math.max(room, MENU_MIN_H_PX));
   const height = Math.min(menu.height, maxHeight);
 
   const rawTop = side === 'bottom' ? anchor.bottom + MENU_GAP_PX : anchor.top - MENU_GAP_PX - height;

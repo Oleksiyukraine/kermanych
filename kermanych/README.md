@@ -328,8 +328,35 @@ workspace ──► project ──► task ──► session
   a git worktree plus one `omp` child — on the machine of whoever runs it; see
   [Cloud tasks and local sessions](#cloud-tasks-and-local-sessions).
 
-Press **+** beside «Воркспейси» in the sidebar to create a workspace, then **+** on its row to
-create a project inside it — or follow the welcome screen below, which does the same.
+Press **+** beside «Воркспейси» in the sidebar to create a workspace, then **⋮ → «Новий проєкт…»**
+on its row to create a project inside it — or follow the welcome screen below, which does the same.
+
+#### The sidebar row menu
+
+Hovering a workspace or project row in the sidebar shows **⋮** at its right end, in place of the
+status mark; a click on it, or a right click anywhere on the row, opens the row's menu (spec:
+`docs/specs/2026-12-12-sidebar-item-menu.md`). In the collapsed sidebar the right click is the
+way in.
+
+- **Project:** «Нова задача» (the task form with this repository), «Відкрити в редакторі»
+  (`$KERMANYCH_EDITOR`, else `code`), «Показати в Finder» on macOS / «Відкрити теку» on Linux,
+  «Копіювати шлях до теки», «Pull», «Термінал», «Файли», «Перемістити у воркспейс…» (the same
+  move as dragging the row), then each settings section, and «Видалити проєкт…», which opens
+  «Небезпечна зона». A project not connected on this machine offers «Підключити теку…» instead
+  of the folder actions; one whose cloud project is gone offers neither a new task nor a move.
+- **Workspace:** «Нова задача у воркспейсі», «Новий проєкт…», «Основне», «Учасники» and
+  «Видалити воркспейс…» («Небезпечна зона»).
+
+Settings, «Термінал» and «Файли» work on the selected row, so they select it first; every other
+item leaves the selection as it is.
+
+The keys shown right of an item work without the menu too, on the selected project (or the
+selected workspace): <kbd>⌥⌘N</kbd> new task, <kbd>⇧⌘E</kbd> open in editor, <kbd>⌥⌘R</kbd>
+show the folder, <kbd>⌥⌘C</kbd> copy its path, <kbd>⇧⌘P</kbd> Pull, <kbd>⌘,</kbd> its settings
+(«Основне»), plus the existing <kbd>Ctrl</kbd>+<kbd>`</kbd> terminal and <kbd>⌘B</kbd> files. With
+the menu open they act on that menu's row. On Linux ⌘ is <kbd>Ctrl</kbd> and ⌥ is <kbd>Alt</kbd>.
+They do nothing while you type in a field or while a dialog is open, and the full list is in
+Settings → «Гарячі клавіші». In a browser tab Chrome keeps <kbd>⌥⌘C</kbd> for its DevTools.
 
 #### First run: the welcome screen
 
@@ -350,7 +377,7 @@ skills and the team.
 
 #### The project wizard
 
-**+** on a workspace row opens a four-step wizard. «Швидке створення: без теки на цій машині»
+**⋮ → «Новий проєкт…»** on a workspace row opens a four-step wizard. «Швидке створення: без теки на цій машині»
 on its first step opens the old short form instead (name, git remote, platform): a project in
 the cloud that this machine does not connect.
 

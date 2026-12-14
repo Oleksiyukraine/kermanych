@@ -19,6 +19,7 @@ import { messagesToTranscript } from "./messages-to-transcript";
 import { reduceRpcEvents, toolRowMatches, type SkillLabel, type SkillSource } from "./transcript-reducer";
 import { ToolDetailCache } from "./tool-detail-cache";
 import { clockLeft, readRunState, type FrozenClocks, type MinionPhase, type MinionRunState, type ScheduledRunState } from "./run-state";
+import { openFolder, type OpenFolderTarget } from "./open-folder";
 import { HandedSkills, SkillsService, libraryDir, type AiScopeSet } from "../skills/skills.service";
 import { copyCarryFiles } from "../env/carry-files";
 import { UsageService } from "../usage/usage.service";
@@ -1665,6 +1666,14 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // project throws via boundProject and surfaces as a 400.
   async projectPull(projectId: string): Promise<{ ok: boolean; out: string }> {
     return this.worktree.pull(this.boundProject(projectId).localRepoPath);
+  }
+
+  // The sidebar row menu's «Відкрити в редакторі» / «Показати теку» for the bound repo
+  // (docs/specs/2026-12-12-sidebar-item-menu.md). Unbound throws like projectPull; a missing
+  // binary rejects with a sentence the UI toasts.
+  async openProjectFolder(projectId: string, target: OpenFolderTarget): Promise<{ ok: true }> {
+    await openFolder(this.boundProject(projectId).localRepoPath, target);
+    return { ok: true };
   }
 
   // The footer's git read-out for the bound repo: the branch it is on (`""` on a detached
