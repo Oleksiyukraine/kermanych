@@ -120,6 +120,10 @@ export type Session = {
   // opening turn is the marketer's instruction with the `product-analytics` and `analytics-setup`
   // skills. Stamped from the card when the session is created and never changed.
   marketer?: boolean;
+  // Launched from a «Розслідування» card (docs/specs/2026-12-14-investigation-card.md): read-only,
+  // in the project's checkout, no worktree and no branch, opening with the investigator's
+  // instruction. Cleared by «Виправити», which promotes the same row into an ordinary agent.
+  investigation?: boolean;
   // Launched from the project's «Налаштувати підготовку worktree» card
   // (docs/specs/2026-12-03-project-worktree-setup.md, decision 2): the opening turn asks for
   // `.kermanych/worktree.json` alone, with the `worktree-config` skill. Stamped from the card when

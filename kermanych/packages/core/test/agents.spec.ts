@@ -18,9 +18,9 @@ import {
 import { tokenUsername } from "../src/git-provider";
 import { SKILL_NAME_RE } from "../src/skills";
 
-test("the registry describes fourteen agents, twelve of them instruction-bearing", () => {
+test("the registry describes fifteen agents, thirteen of them instruction-bearing", () => {
   expect(AGENTS.map((a) => a.id)).toEqual([
-    "review", "promote", "pull-request", "commit", "resolve-conflict", "minion", "marketer",
+    "review", "promote", "pull-request", "commit", "resolve-conflict", "minion", "marketer", "investigator",
     "synergy", "synergy-implement", "tester", "scenario-tester", "exploratory-tester", "finish", "summary",
   ]);
   for (const a of AGENTS) {
@@ -28,7 +28,7 @@ test("the registry describes fourteen agents, twelve of them instruction-bearing
     expect(a.labelKey).toBe(`agents.role.${a.id}`);
   }
   expect(AGENTS.filter((a) => a.instruction).map((a) => a.id)).toEqual([
-    "review", "promote", "pull-request", "commit", "resolve-conflict", "minion", "marketer",
+    "review", "promote", "pull-request", "commit", "resolve-conflict", "minion", "marketer", "investigator",
     "synergy", "synergy-implement", "tester", "scenario-tester", "exploratory-tester",
   ]);
   // `automation` means no model is involved, so there is nothing to display.

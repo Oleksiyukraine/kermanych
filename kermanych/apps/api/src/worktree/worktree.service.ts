@@ -4,7 +4,7 @@ import { spawn } from "node:child_process";
 import { appendFile, mkdir, readdir, readFile, realpath, rm, rmdir, stat } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { addedFileDiff, splitDiff, type SplitDiff } from "./split-diff";
-import { isGitBranchName, worktreeDir, WORKTREE_FOLDERS, type GitProvider, type TreeEntry, type FileContent, type ReleaseCommit } from "@kermanych/core";
+import { isGitBranchName, worktreeDir, WORKTREE_FOLDERS, type CheckoutState, type GitProvider, type TreeEntry, type FileContent, type ReleaseCommit } from "@kermanych/core";
 import { credentialEnv } from "../git/git-credentials";
 import { ompServices, within } from "../runtime/omp-services";
 import { runWorktreeTeardown } from "./worktree-config";
@@ -806,6 +806,24 @@ export class WorktreeService {
   async revParse(repoDir: string, ref: string): Promise<string> {
     const r = await gitStdout(repoDir, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]);
     return r.ok ? r.out.trim() : "";
+  }
+
+  // Where a checkout stands against the base an environment runs
+  // (docs/specs/2026-12-14-investigation-card.md, decision 3): its branch and short commit, and
+  // the commits it lacks from / has over forkRef's pick of `<base>` / `origin/<base>`, as the last
+  // fetch left them. No network. `base` absent or unknown to git: no comparison.
+  async checkoutState(repoDir: string, base: string | undefined): Promise<CheckoutState> {
+    const [branch, sha] = await Promise.all([this.currentBranch(repoDir), gitStdout(repoDir, ["rev-parse", "--short", "HEAD"])]);
+    const state: CheckoutState = { ...(branch ? { branch } : {}), sha: sha.ok ? sha.out.trim() : "", behind: 0, ahead: 0 };
+    const ref = base ? await this.forkRef(repoDir, base) : undefined;
+    if (!base || !ref) return state;
+    const count = async (range: string) => {
+      const r = await gitStdout(repoDir, ["rev-list", "--count", range]);
+      const n = r.ok ? Number(r.out.trim()) : 0;
+      return Number.isFinite(n) ? n : 0;
+    };
+    const [behind, ahead] = await Promise.all([count(`HEAD..${ref}`), count(`${ref}..HEAD`)]);
+    return { ...state, base, ref: ref.replace(/^refs\/remotes\//, ""), behind, ahead };
   }
 
   // A file as `ref` holds it, without a checkout; undefined when the tree has no such file (or

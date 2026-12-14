@@ -513,6 +513,41 @@ export const DEFAULT_SKILLS: readonly SkillDef[] = [
       "   the pull request with the variables each environment needs.",
     ].join("\n"),
   },
+  // «Розслідування» (docs/specs/2026-12-14-investigation-card.md, decision 11): the method behind
+  // the investigator's thin instruction and the conclusion's fixed form (decision 8). Every
+  // investigation launch pastes it; «Розклад» and «Дослідження» reach it from the library by name.
+  {
+    name: "investigation",
+    description:
+      "Use when asked what happened to a concrete record, order, job or user on a running environment, why it behaved that way, or to review server logs for an incident (a «Розслідування» card, a scheduled log review): gather evidence from the data and the code, read only, and answer with a conclusion of fixed sections.",
+    body: [
+      "# Investigation: evidence from the data and the code, then a verdict",
+      "",
+      "1. Pin the question: the record (its ID or link), the environment, the time window. When the",
+      "   card leaves the window open, take the record's own lifetime, and say so.",
+      "2. Hypotheses first: two or three plausible explanations, each with the evidence that would",
+      "   confirm or rule it out. Then collect that evidence; do not read everything.",
+      "3. Data only through the MCP servers you were given, and only reads: `SELECT`, describe, log",
+      "   queries. Never insert, update, delete, migrate, publish to a queue or call a mutating API,",
+      "   even when the tool allows it. Narrow every query to the record and the window; limit rows.",
+      "4. A source that refuses (401, connection error, no permission) or holds no such record is a",
+      "   finding in itself: say which and stop that line. Never guess or invent rows, numbers or log",
+      "   lines; mark every inference as one.",
+      "5. Tie the data to the code: the handler, job or mapper that wrote each state change, with",
+      "   `path:line`. The checkout may differ from what the environment runs: when the code you cite",
+      "   could have changed since the deploy, say so.",
+      "6. Personal data only as far as the question needs: refer to people by their internal ID;",
+      "   leave emails, phones, addresses and tokens out of the answer.",
+      "7. Answer with exactly these sections:",
+      "   - a first line naming the checkout's state and the data sources used;",
+      "   - «Хронологія запису»: each state change of the record with its time and where it came from;",
+      "   - «Причина»: the cause, with `path:line` links to the code;",
+      "   - «Докази»: the queries you ran and the log lines you read, quoted, each with what it shows;",
+      "   - «Вердикт»: one of «баг», «очікувана поведінка», «проблема даних», and one sentence why.",
+      "8. Do not fix anything. When the verdict is a bug, say what the fix would touch in one or two",
+      "   lines; the operator presses «Виправити» to continue on a branch, or «Знахідка» to file it.",
+    ].join("\n"),
+  },
   // «Посіпака» (docs/specs/2026-10-23-minion-auto-run.md, decision 14): the per-kind rules for a
   // card filed from a «Знахідка». The supervisor pastes it into such a minion run's opening
   // prompt only, after a line of its own naming the kind (minionFindingLine), so a repository,

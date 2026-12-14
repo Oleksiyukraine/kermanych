@@ -337,6 +337,7 @@ export {
   SCENARIO_TESTER_AGENT_ID,
   EXPLORATORY_TESTER_AGENT_ID,
   MARKETER_AGENT_ID,
+  INVESTIGATOR_AGENT_ID,
   PR_CONVENTIONS_FALLBACK,
   KERMANYCH_COAUTHOR,
   COAUTHOR_DIRECTIVE,
@@ -409,6 +410,19 @@ export {
   type HumanStepEnd,
 } from "./human-step";
 export { researchAppend, type ResearchProject } from "./research";
+export {
+  INVESTIGATION_CARD_KIND,
+  INVESTIGATION_FINDING_ASK,
+  INVESTIGATION_SKILL,
+  checkoutLine,
+  gateRefusals,
+  investigationAppend,
+  investigationHoles,
+  isInvestigationCard,
+  type CheckoutState,
+  type GateRefusal,
+  type InvestigationServer,
+} from "./investigation";
 export { DESIGN_SCREENS_DIR, designReadmePath, designDirOf, designScreenshots } from "./design";
 export {
   SYNERGY_DEFAULT_MODEL,

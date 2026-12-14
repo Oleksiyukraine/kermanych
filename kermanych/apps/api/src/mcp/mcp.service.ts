@@ -4,6 +4,7 @@
 // harness starts), merges them by server name, and writes `.mcp.json` with its codex mirror.
 // Nothing is committed and nothing goes to the cloud.
 import { Injectable } from "@nestjs/common";
+import { createHash } from "node:crypto";
 import { relative } from "node:path";
 import {
   MCP_CODEX_FILE,
@@ -285,8 +286,21 @@ export class McpService {
   /**
    * «Перевірити»: in the git root, with the api's environment plus the project's `.env`. A root
    * server the checkout's files lack is checked as the base branch defines it, as sessions get it.
+   * Always runs the server; the answer is remembered for the investigation gate (below).
    */
   async check(projectId: string, name: string, location: McpServerRow["location"]): Promise<McpCheckResult> {
+    const run = await this.prepare(projectId, name, location);
+    const result = await run.check();
+    this.checks.set(run.key, { at: Date.now(), result });
+    return result;
+  }
+
+  // The last check of each server, by everything that decides its answer (the project, the name,
+  // the folder and the definition with its variables expanded), so a changed `.env` or file is a
+  // new key. Memory only, nothing stored; a hash, so expanded secrets are not kept as keys.
+  private checks = new Map<string, { at: number; result: McpCheckResult }>();
+
+  private async prepare(projectId: string, name: string, location: McpServerRow["location"]): Promise<PreparedCheck> {
     const place = this.place(projectId);
     const found =
       (await this.scan(location === "root" ? place.root : place.repo, [], "")).get(name) ??
@@ -294,9 +308,51 @@ export class McpService {
     if (!found || (location === "subdir" && !place.subdir)) throw new McpError(`no server «${name}»`);
     const def = (found.files.get(MCP_JSON_FILE) ?? found.files.values().next().value!).def;
     const env = { ...process.env, ...readDotenv(place.repo) } as Record<string, string>;
-    return checkMcpServer(expandMcpDef(def, env), found.dir, env);
+    const expanded = expandMcpDef(def, env);
+    const key = createHash("sha256").update(JSON.stringify([projectId, name, found.dir, expanded])).digest("hex");
+    return { key, check: () => checkMcpServer(expanded, found.dir, env) };
+  }
+
+  /**
+   * The investigation gate (docs/specs/2026-12-14-investigation-card.md, decision 13): each named
+   * root server's check, reusing an answer of the last few minutes for the same definition — the
+   * form checked them a moment ago — and running the rest in parallel. A name the repository does
+   * not define answers as a failed check, not a throw, so the gate names it with the others.
+   */
+  async gate(projectId: string, names: readonly string[]): Promise<Record<string, McpCheckResult>> {
+    const now = Date.now();
+    const entries = await Promise.all(
+      names.map(async (name): Promise<[string, McpCheckResult]> => {
+        let run: PreparedCheck;
+        try {
+          run = await this.prepare(projectId, name, "root");
+        } catch (err) {
+          return [name, { ok: false, error: (err as Error).message, stderr: [], ms: 0 }];
+        }
+        const hit = this.checks.get(run.key);
+        if (hit && now - hit.at <= GATE_CHECK_REUSE_MS) return [name, hit.result];
+        const result = await run.check();
+        this.checks.set(run.key, { at: Date.now(), result });
+        return [name, result];
+      }),
+    );
+    return Object.fromEntries(entries);
+  }
+
+  /** The servers every session of the project gets: the git root's and the base branch's. */
+  async rootServerNames(projectId: string): Promise<string[]> {
+    const place = this.place(projectId);
+    const rows = await this.servers({ ...place, subdir: "" }, [], await this.base(place));
+    return rows.filter((r) => r.location === "root").map((r) => r.name);
   }
 }
+
+/** One server ready to check: the key its answer is remembered under, and the check itself. */
+type PreparedCheck = { key: string; check: () => Promise<McpCheckResult> };
+
+// How old a check the investigation gate takes as current: long enough to cover filling the form
+// in, short enough that a key revoked meanwhile is asked again.
+export const GATE_CHECK_REUSE_MS = 5 * 60_000;
 
 function placeOf(repo: string, defaultBranch?: string): Place {
   const root = findGitRoot(repo) ?? repo;

@@ -571,7 +571,7 @@ line of plain text, without its markdown.
 #### One task form
 
 Every place that files or edits a Kermanych card opens the same form: «Нова задача» on «Агенти»
-(and its ▾ «Глибокий аналіз» and «Маркетолог»), «Нова задача» and a card on «Дошка», a card in
+(and its ▾ «Глибокий аналіз», «Маркетолог» and «Розслідування»), «Нова задача» and a card on «Дошка», a card in
 «Задачі», a text selection in a transcript («Агенти», «Синергія», «Дослідження») and
 «Дослідження»'s ⊕, «Задача →» on a document, «Синергія»'s «Задача →», «Створити задачу →» on a
 finding or on a test run's problems, and a ЦТ slip's «Створити задачу». Spec:
@@ -730,13 +730,43 @@ magnifier. The agent's page at project scope lists the project's analytics serve
 `tasks_guard()`'s list; every task read selects it, so apply it before shipping a client that
 knows it. Spec: `docs/specs/2026-12-02-marketer-agent.md`.
 
+**«Розслідування» finds out what happened to a record or an incident on a running environment.**
+It is the fourth item of the «Нова задача» ▾ menu and a checkbox among the task form's modes, and
+it is stored on the card as `tasks.kind = 'investigation'` (no migration), so any launch of the
+card runs it. The session reads the project's checkout as it is: no worktree, no branch, the tools
+`read`, `grep`, `glob` and `web_search` plus the repository's MCP servers, and the code of the
+workspace's other bound projects; it runs in «Керманич» only. In this mode the form drops «Гілка»,
+the worktree and «Режим», keeps one repository, and shows «Доступ до даних»: the repository's MCP
+servers (the git root's and the base branch's), each ticked and checked on this machine with
+«Перевірити»'s check — ✓, or ✗ with the reason (an unset variable, an OAuth sign-in, the error).
+«Запустити» waits until every ticked server works; a server this question does not need can be
+unticked, and a repository without MCP servers cannot host an investigation. Under the list a
+warning says when the checkout is behind or ahead of `origin/<base>`; the agent is told the same.
+The launch request carries the ticked names, and the api checks them again (an answer of the last
+five minutes for the same definition and variables is reused) before it claims the card. The
+opening is the «Розслідувач» agent's instruction (editable in «ШІ-команда → Агенти») with the
+checked servers and their tools, followed by the default skill `investigation`: hypotheses, then
+evidence, reads only, and a conclusion of fixed sections — the checkout and sources, «Хронологія
+запису», «Причина» with `path:line`, «Докази», «Вердикт» (баг, очікувана поведінка or проблема
+даних). The session header has «Виправити» (the same session and card go on as an ordinary task on
+a `fix/…` branch in a worktree, with the full toolset and the `promote` instruction; the card loses
+its mode), «Знахідка» (the agent files the conclusion with `report_finding`) and ✓, which ends the
+investigation without commits, documentation or a pull request. «Зміни», «Документація» and «QA»
+are not shown. It does not combine with the other modes, «Посіпака» never takes such a card, and
+ЦУК does not file one. Kermanych cannot stop an MCP tool from writing: «reads only» rests on the
+instruction, the skill and the credentials a project gives its servers. Investigation cards and
+agents carry a scan mark. Routes: `POST /sessions/from-task` takes `servers`,
+`GET /projects/:id/checkout`, `POST /sessions/:id/investigation/fix`,
+`POST /sessions/:id/investigation/finding`. Spec: `docs/specs/2026-12-14-investigation-card.md`.
+
 **«Дозволити автовиконання» lets «Посіпака» take a card by itself.** The switch is in the
 task form, and it is stored on the
 card (`tasks.auto_run`). Only the card's author can switch it on; anyone can switch it off; and
 when anyone but the author changes what the card asks for (title, description, project, base
 branch, branch name, model, effort, prefix, worktree, images, «Глибокий аналіз», «Маркетолог»,
-linked repositories), the database switches it off. It does not combine with «Глибокий аналіз»
-or «Маркетолог», which need a person to interview.
+the card's kind, linked repositories), the database switches it off. It does not combine with
+«Глибокий аналіз» or «Маркетолог», which need a person to interview, nor with «Розслідування»,
+which starts behind its access check in the form.
 Such cards carry the «Посіпака» mark on «Дошка» and in «Задачі». What the minion does with them
 is described under [Cloud tasks and local sessions](#cloud-tasks-and-local-sessions) →
 «Посіпака».
@@ -3332,7 +3362,10 @@ request reaches every new session before the checkout is pulled.
   card shows one status line («Працює: N інструментів», or «Не запускається» and the error) with
   the tool list or the server's last stderr lines folded under it (60 s limit, because `npx -y`
   downloads on first use). A 401/403 from a URL server means it signs in with OAuth: sign in
-  inside the harness (`/mcp` in omp or claude, `codex mcp login`).
+  inside the harness (`/mcp` in omp or claude, `codex mcp login`). The api remembers each answer
+  in memory, by the server's definition with its variables expanded, and a «Розслідування» launch
+  reuses one of the last five minutes instead of starting the server again (see
+  [«Розслідування»](#workspaces-projects-and-tasks)).
 - **Routes.** `GET /api/projects/:id/mcp`, `POST /api/projects/:id/mcp` (`{ name, def, secrets? }`),
   `PUT /api/projects/:id/mcp/:name`, `DELETE /api/projects/:id/mcp/:name?location=root|subdir`
   (`subdir` removes the server from the bound subfolder's MCP files), `POST …/:name/copy`,
