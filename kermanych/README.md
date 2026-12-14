@@ -3746,7 +3746,8 @@ terminal bot (the default) to the original glossy drop, a cowboy, a Cossack and 
 choice is kept on this computer. (docs/specs/2026-11-03-assistant-mascot-choice.md) The character
 can also be dragged anywhere in the window: it stands there whole, keeps its place across restarts
 and window resizes (on this computer), and a drop near the left edge docks it back, peeking out at
-that height. A short press still opens the window.
+that height. In the right half of the window it turns round to look left, into the app. A short
+press still opens the window.
 (docs/specs/2026-12-11-draggable-assistant-mascot.md)
 
 ### «Розклад» — reminders and agent runs on a schedule
