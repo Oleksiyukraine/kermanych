@@ -91,6 +91,7 @@ import type {
   DraftedSteps,
   RefinedSteps,
   TestRun,
+  TestRunMessage,
   TestRunRefusal,
   TestScenarioInput,
 } from '@kermanych/core';
@@ -1007,6 +1008,11 @@ export const api = {
   // «Уточнити кроки за запуском»: the scenario as the editor holds it → the changes the run suggests.
   testingRefineSteps: (input: { projectId: string; runId: string; scenarioId: string } & TestScenarioInput): Promise<RefinedSteps> =>
     post<RefinedSteps>('/testing/refine-steps', input),
+
+  // «Обговорення» of a finished run (docs/specs/2026-12-14-testing-verdict-dispute.md): the
+  // member's message, the tester agent's reply (one model turn) and the run as the reply left it.
+  testingDiscuss: (runId: string, input: { text: string; stepId?: string | undefined }): Promise<{ message: TestRunMessage; reply: TestRunMessage; run: TestRun }> =>
+    post<{ message: TestRunMessage; reply: TestRunMessage; run: TestRun }>(`/testing/runs/${encodeURIComponent(runId)}/messages`, input),
 
   testingCopies: (projectId: string): Promise<TestingCopy[]> =>
     get<TestingCopy[]>(`/testing/projects/${encodeURIComponent(projectId)}/copies`),

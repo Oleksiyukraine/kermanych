@@ -82,13 +82,16 @@
           <a v-if="issue.screenshot && imageUrls[issue.screenshot]" class="trv__shot" :href="imageUrls[issue.screenshot]" target="_blank" rel="noopener">
             <img :src="imageUrls[issue.screenshot]" :alt="t('testing.run.screenshot')" />
           </a>
-          <span v-if="issue.filed" class="trv__filed mono">
-            <template v-if="issue.filed.kind === 'board'">
-              <RouterLink :to="{ name: 'board', query: { task: issue.filed.taskId } }">{{ t('testing.run.filedBoard') }}</RouterLink>
-            </template>
-            <a v-else :href="issue.filed.url" target="_blank" rel="noopener">{{ t('testing.run.filed', { key: issue.filed.key }) }}</a>
-          </span>
-          <KBtn v-else variant="ghost" class="trv__file" @click="openFiling([issue.ref])">{{ t('testing.run.fileOne') }}</KBtn>
+          <div class="trv__issue-actions">
+            <span v-if="issue.filed" class="trv__filed mono">
+              <template v-if="issue.filed.kind === 'board'">
+                <RouterLink :to="{ name: 'board', query: { task: issue.filed.taskId } }">{{ t('testing.run.filedBoard') }}</RouterLink>
+              </template>
+              <a v-else :href="issue.filed.url" target="_blank" rel="noopener">{{ t('testing.run.filed', { key: issue.filed.key }) }}</a>
+            </span>
+            <KBtn v-else variant="ghost" class="trv__file" @click="openFiling([issue.ref])">{{ t('testing.run.fileOne') }}</KBtn>
+            <KBtn v-if="issue.kind === 'step'" variant="ghost" class="trv__file" :title="t('testing.run.disputeTip')" @click="dispute(issue.ref)">{{ t('testing.run.dispute') }}</KBtn>
+          </div>
         </li>
       </ul>
     </div>
@@ -104,7 +107,11 @@
         :current="current"
         :group-titles="groups"
         :image-urls="imageUrls"
+        :disputes="!active"
+        :who="who"
+        :when="when"
         @open="emit('openScenario', $event)"
+        @dispute="dispute"
       />
       <template v-if="run.plan.cleanup.length">
         <div class="trv__label mono">{{ t('testing.run.cleanup') }}</div>
@@ -115,7 +122,11 @@
           :current="current"
           :group-titles="groups"
           :image-urls="imageUrls"
+          :disputes="!active"
+          :who="who"
+          :when="when"
           @open="emit('openScenario', $event)"
+          @dispute="dispute"
         />
       </template>
       <template v-if="run.problems.length">
@@ -127,6 +138,9 @@
           </li>
         </ul>
       </template>
+    </div>
+    <div v-else-if="sideTab === 'discussion'" class="trv__side-body trv__side-body--log">
+      <TestRunDiscussion v-model:step="disputeStep" :run="run" :numbers="numbers" :who="who" :when="when" />
     </div>
     <div v-else class="trv__side-body trv__side-body--log">
       <KPanel
@@ -180,6 +194,7 @@
 import { computed, ref, watch, type ComponentPublicInstance } from 'vue';
 import { useI18n } from 'vue-i18n';
 import {
+  allPlanActions,
   isTestRunActive,
   platformHasBrowser,
   platformHasDevice,
@@ -222,6 +237,7 @@ import KDevicePane from 'components/kit/KDevicePane.vue';
 import TaskEditor from 'components/tasks/TaskEditor.vue';
 import { findingPrefix, type TaskEditorRequest } from '../../lib/task-editor';
 import TestPlanList from './TestPlanList.vue';
+import TestRunDiscussion from './TestRunDiscussion.vue';
 
 const props = defineProps<{
   run: TestRun;
@@ -308,8 +324,9 @@ const waitText = computed(() => {
 
 // ── Screenshots ────────────────────────────────────────────────────────────
 const imageUrls = computed(() => testing.imageUrls);
+// Every step's screenshot: a step the agent passed after a dispute keeps the one of its failure.
 watch(
-  () => [...issues.value.flatMap((i) => (i.screenshot ? [i.screenshot] : []))],
+  () => [...allPlanActions(props.run.plan).flatMap((a) => (a.result?.screenshot ? [a.result.screenshot] : []))],
   (paths) => {
     if (paths.length) void testing.loadImageUrls(paths).catch(() => undefined);
   },
@@ -352,10 +369,22 @@ const { run: remove, busy: deleting } = useAsyncAction(async () => {
 
 // ── Right column ───────────────────────────────────────────────────────────
 const sideTab = ref('steps');
+// «Обговорення» (docs/specs/2026-12-14-testing-verdict-dispute.md): once the run has ended; while
+// it runs «Лог» talks to the live agent.
 const sideTabs = computed(() => [
   { value: 'steps', label: t('testing.run.tabSteps'), ...(props.run.status === 'running' ? { live: true } : {}) },
   { value: 'log', label: t('testing.run.tabLog') },
+  ...(active.value ? [] : [{ value: 'discussion', label: t('testing.run.tabDiscussion') }]),
 ]);
+watch(active, (on) => {
+  if (on && sideTab.value === 'discussion') sideTab.value = 'steps';
+});
+// «Оскаржити» on a step: the discussion, about that step.
+const disputeStep = ref('');
+function dispute(stepId: string): void {
+  disputeStep.value = stepId;
+  sideTab.value = 'discussion';
+}
 
 // The log reads the run session's transcript; it is never resumed — that would start the agent again.
 const logSession = runSession;
@@ -719,6 +748,13 @@ const filingRequest = computed<TaskEditorRequest>(() => ({
   a {
     color: inherit;
   }
+}
+
+.trv__issue-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
 }
 
 .trv__file {

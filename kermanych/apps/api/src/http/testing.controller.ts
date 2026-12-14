@@ -1,5 +1,5 @@
 import { BadRequestException, Body, Controller, Delete, Get, HttpException, Param, Post } from "@nestjs/common";
-import { readTestSteps, type DraftedSteps, type RefinedSteps, type TestRun } from "@kermanych/core";
+import { readTestSteps, type DraftedSteps, type RefinedSteps, type TestRun, type TestRunMessage } from "@kermanych/core";
 import { TestingService, type TestRunStart, type TestingCopyView } from "../testing/testing.service";
 import { relay } from "../management/coded-error";
 
@@ -20,6 +20,16 @@ export class TestingController {
   @Post("runs/:id/stop")
   stop(@Param("id") id: string): Promise<{ ok: true }> {
     return guard(() => this.testing.stop(id));
+  }
+
+  // «Обговорення» of a finished run: a member's message and the tester agent's reply, which may
+  // change a verdict (docs/specs/2026-12-14-testing-verdict-dispute.md).
+  @Post("runs/:id/messages")
+  discuss(@Param("id") id: string, @Body() b: unknown): Promise<{ message: TestRunMessage; reply: TestRunMessage; run: TestRun }> {
+    const body = object(b);
+    const stepId = body.stepId;
+    if (stepId !== undefined && stepId !== null && typeof stepId !== "string") throw new BadRequestException("stepId must be a string");
+    return guard(() => this.testing.discuss(id, { text: str(body.text, "text"), stepId: stepId || undefined }));
   }
 
   @Post("draft-steps")

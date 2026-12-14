@@ -15,12 +15,14 @@ import {
   type FindingTarget,
   type TestExploration,
   type TestRun,
+  type TestRunMessage,
   type TestRunPlan,
   type TestRunProblem,
   type TestRunStatus,
   type TestRunTarget,
   type TestScenario,
   type TestScenarioInput,
+  type TestStepStatus,
 } from "@kermanych/core";
 
 const SCENARIO_COLUMNS = "id, project_id, title, description, steps, cleanup, source_run_id, created_by, updated_by, created_at, updated_at";
@@ -342,6 +344,13 @@ export async function uploadTestRunImage(client: SupabaseClient, projectId: stri
   return path;
 }
 
+/** One screenshot's bytes, for the model that answers a dispute about its step. */
+export async function downloadTestRunImage(client: SupabaseClient, path: string): Promise<{ bytes: Uint8Array; contentType: string }> {
+  const { data, error } = await client.storage.from(TEST_RUN_IMAGE_BUCKET).download(path);
+  if (error) throw new Error(error.message);
+  return { bytes: new Uint8Array(await data.arrayBuffer()), contentType: data.type || "image/png" };
+}
+
 /** Short-lived signed URLs for run screenshots, by path; a path that could not be signed is absent. */
 export async function testRunImageUrls(client: SupabaseClient, paths: string[], expiresIn = 3600): Promise<Record<string, string>> {
   if (!paths.length) return {};
@@ -350,4 +359,66 @@ export async function testRunImageUrls(client: SupabaseClient, paths: string[], 
   const out: Record<string, string> = {};
   for (const d of data ?? []) if (d.path && d.signedUrl) out[d.path] = d.signedUrl;
   return out;
+}
+
+// ── «Обговорення» (docs/specs/2026-12-14-testing-verdict-dispute.md, 20261214090000_testing_verdict_disputes.sql) ──
+
+const MESSAGE_COLUMNS = "id, run_id, author, member_id, step_id, text, verdict, created_at";
+
+type MessageRow = {
+  id: string;
+  run_id: string;
+  author: "member" | "agent";
+  member_id: string;
+  step_id: string | null;
+  text: string;
+  verdict: unknown;
+  created_at: string;
+};
+
+export function toTestRunMessage(row: MessageRow): TestRunMessage {
+  const m: TestRunMessage = { id: row.id, runId: row.run_id, author: row.author, memberId: row.member_id, text: row.text, at: row.created_at };
+  if (row.step_id) m.stepId = row.step_id;
+  const v = row.verdict;
+  if (isObject(v) && typeof v.stepId === "string" && typeof v.from === "string" && typeof v.to === "string")
+    m.verdict = { stepId: v.stepId, from: v.from as TestStepStatus, to: v.to as TestStepStatus };
+  return m;
+}
+
+/** The run's discussion, oldest first. */
+export async function listTestRunMessages(client: SupabaseClient, runId: string): Promise<TestRunMessage[]> {
+  const { data, error } = await client.from("test_run_messages").select(MESSAGE_COLUMNS).eq("run_id", runId).order("created_at").order("id");
+  if (error) throw new Error(error.message);
+  return (data as MessageRow[]).map(toTestRunMessage);
+}
+
+/** A member's message, as themselves; refused (RLS) while the run is still active. */
+export async function insertTestRunMessage(client: SupabaseClient, runId: string, input: { text: string; stepId?: string | undefined }): Promise<TestRunMessage> {
+  // `author` defaults to 'member' and `member_id` to auth.uid(), which is what the insert policy requires.
+  const { data, error } = await client
+    .from("test_run_messages")
+    .insert({ run_id: runId, step_id: input.stepId ?? null, text: input.text })
+    .select(MESSAGE_COLUMNS)
+    .single();
+  if (error) throw new Error(error.message);
+  return toTestRunMessage(data as MessageRow);
+}
+
+/**
+ * The tester agent's reply (`record_test_run_reply`): its message and, with `verdict`, the step's new
+ * verdict and the run's status recomputed — whoever started the run. The message carries the change
+ * it made; none when the step already had that verdict.
+ */
+export async function recordTestRunReply(
+  client: SupabaseClient,
+  input: { runId: string; text: string; stepId?: string | undefined; verdict?: { stepId: string; status: string; note: string } | undefined },
+): Promise<TestRunMessage> {
+  const { data, error } = await client.rpc("record_test_run_reply", {
+    p_run_id: input.runId,
+    p_text: input.text,
+    p_step_id: input.stepId ?? null,
+    p_verdict: input.verdict ?? null,
+  });
+  if (error) throw new Error(error.message);
+  return toTestRunMessage(data as MessageRow);
 }

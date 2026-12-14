@@ -11,12 +11,13 @@
 // refused with a sentence the screen shows.
 import { defineStore } from 'pinia';
 import { ref, watch } from 'vue';
-import type { DraftedSteps, FindingTarget, RefinedSteps, TestRun, TestScenario, TestScenarioInput } from '@kermanych/core';
+import type { DraftedSteps, FindingTarget, RefinedSteps, TestRun, TestRunMessage, TestScenario, TestScenarioInput } from '@kermanych/core';
 import {
   createTestScenario as cloudCreateScenario,
   deleteTestRun as cloudDeleteRun,
   deleteTestScenario as cloudDeleteScenario,
   fileTestRunIssues as cloudFileIssues,
+  listTestRunMessages as cloudListMessages,
   listTestRuns as cloudListRuns,
   listTestScenarios as cloudListScenarios,
   testRunImageUrls as cloudImageUrls,
@@ -44,6 +45,9 @@ export const useTesting = defineStore('testing', () => {
   const runs = ref<Record<string, TestRun[]>>({});
   // Why the project's last read failed; cleared by the next good one.
   const loadError = ref<Record<string, string>>({});
+  // A finished run's «Обговорення» by run id, oldest first; absent until read
+  // (docs/specs/2026-12-14-testing-verdict-dispute.md).
+  const messages = ref<Record<string, TestRunMessage[]>>({});
   // Signed URLs of run screenshots by storage path, and when each stops being good.
   const imageUrls = ref<Record<string, string>>({});
   const imageExpiry = new Map<string, number>();
@@ -108,6 +112,7 @@ export const useTesting = defineStore('testing', () => {
     reads.clear();
     scenarios.value = {};
     runs.value = {};
+    messages.value = {};
     loadError.value = {};
     imageUrls.value = {};
     imageExpiry.clear();
@@ -225,6 +230,42 @@ export const useTesting = defineStore('testing', () => {
     if (list) runs.value = { ...runs.value, [run.projectId]: list.map((r) => (r.id === run.id ? withFilings(r, refs, target) : r)) };
   }
 
+  // ── «Обговорення» (docs/specs/2026-12-14-testing-verdict-dispute.md) ──────
+
+  function putMessages(runId: string, list: readonly TestRunMessage[]): void {
+    const known = messages.value[runId] ?? [];
+    const merged = [...known.filter((m) => !list.some((x) => x.id === m.id)), ...list].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id));
+    messages.value = { ...messages.value, [runId]: merged };
+  }
+
+  /** The run's discussion from the cloud: teammates' messages are not pushed, so each opening reads it. */
+  async function loadMessages(runId: string): Promise<void> {
+    if (IS_PREVIEW) {
+      messages.value = { ...messages.value, [runId]: [] };
+      return;
+    }
+    const at = epoch;
+    const list = await cloudListMessages(auth.client, runId);
+    if (at === epoch) messages.value = { ...messages.value, [runId]: list };
+  }
+
+  /**
+   * A message about step `stepId` (or the run) and the tester agent's reply, which may change the
+   * verdict; the run comes back as the reply left it. On a failure the member's message may already
+   * be saved, so the discussion is read again before the error goes on.
+   */
+  async function discuss(run: Pick<TestRun, 'id'>, text: string, stepId?: string): Promise<void> {
+    if (IS_PREVIEW) throw refused();
+    try {
+      const res = await api.testingDiscuss(run.id, { text, ...(stepId ? { stepId } : {}) });
+      putMessages(run.id, [res.message, res.reply]);
+      putRun(res.run);
+    } catch (e) {
+      await loadMessages(run.id).catch(() => undefined);
+      throw e;
+    }
+  }
+
   /**
    * Signed URLs for run screenshots (storage paths), from the cache while they are good; the
    * answer also lands in `imageUrls`. A path that could not be signed is absent.
@@ -253,6 +294,7 @@ export const useTesting = defineStore('testing', () => {
   return {
     scenarios,
     runs,
+    messages,
     loadError,
     imageUrls,
     loaded,
@@ -268,6 +310,8 @@ export const useTesting = defineStore('testing', () => {
     stopRun,
     deleteRun,
     fileIssues,
+    loadMessages,
+    discuss,
     loadImageUrls,
   };
 });

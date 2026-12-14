@@ -384,4 +384,8 @@ export {
   fileTestRunIssues,
   uploadTestRunImage,
   testRunImageUrls,
+  downloadTestRunImage,
+  listTestRunMessages,
+  insertTestRunMessage,
+  recordTestRunReply,
 } from "./testing";
