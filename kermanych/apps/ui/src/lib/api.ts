@@ -22,6 +22,7 @@ import type {
   SkillImportRead,
   SkillImportRoot,
   SkillImportScan,
+  CheckoutState,
   McpCheckResult,
   McpProjectView,
   McpSaveBody,
@@ -510,9 +511,10 @@ export const api = {
 
   // The user is NOT sent: the api takes it from the guard's cached token, so a board
   // client cannot launch a task on somebody else's behalf.
-  // `native` launches the harness's own TUI in a pty instead of a managed session.
-  createSessionFromTask: (taskId: string, images?: ImageInput[], native?: NativeHarness): Promise<Session> =>
-    post<Session>('/sessions/from-task', native ? { taskId, images, native } : { taskId, images }),
+  // `native` launches the harness's own TUI in a pty instead of a managed session. `servers`: the
+  // MCP servers a «Розслідування» card's form ticked (docs/specs/2026-12-14-investigation-card.md).
+  createSessionFromTask: (taskId: string, images?: ImageInput[], native?: NativeHarness, servers?: string[]): Promise<Session> =>
+    post<Session>('/sessions/from-task', { taskId, images, ...(native ? { native } : {}), ...(servers ? { servers } : {}) }),
 
   // ── Jira. The acting user comes from the guard's token; their Jira token from the
   // machine's registry. Every write returns the refreshed mirror issue so the caller can
@@ -1038,6 +1040,12 @@ export const api = {
   promoteChat: (id: string, taskId: string): Promise<Session> =>
     post<Session>(`/sessions/${id}/promote`, { taskId }),
 
+  // «Розслідування» (docs/specs/2026-12-14-investigation-card.md, decisions 9 and 10): «Виправити»
+  // turns the same session into an agent on a `fix/…` branch; «Знахідка» asks it to file its
+  // conclusion as a finding.
+  fixInvestigation: (id: string): Promise<Session> => post<Session>(`/sessions/${id}/investigation/fix`, {}),
+  investigationFinding: (id: string): Promise<{ ok: true }> => post<{ ok: true }>(`/sessions/${id}/investigation/finding`, {}),
+
   // `voice`: the text is a transcript from a voice conversation (docs/specs/2026-11-02-voice-conversation.md).
   sendMessage: (id: string, text: string, mode: MessageMode, images?: ImageInput[], voice?: boolean): Promise<unknown> =>
     post(`/sessions/${id}/message`, { text, mode, images, ...(voice ? { voice: true } : {}) }),
@@ -1160,6 +1168,10 @@ export const api = {
 
   listBranches: (id: string): Promise<{ branches: string[]; current: string; default: string | null }> =>
     get<{ branches: string[]; current: string; default: string | null }>(`/projects/${id}/branches`),
+
+  // Where the checkout stands against the base its environment runs, for a «Розслідування» card's
+  // form (decision 3). Local git, no fetch.
+  projectCheckout: (id: string): Promise<CheckoutState> => get<CheckoutState>(`/projects/${id}/checkout`),
 
   pullProject: (id: string): Promise<{ ok: boolean; out: string }> =>
     post<{ ok: boolean; out: string }>(`/projects/${id}/pull`, {}),

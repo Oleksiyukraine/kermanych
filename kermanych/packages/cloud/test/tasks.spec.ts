@@ -602,14 +602,14 @@ describe("releaseLaunchClaim", () => {
 describe("minion candidates and claim", () => {
   // Every condition is part of the trust rule: only the caller's own backlog cards that allow
   // auto-run, never a deep analysis, a «Маркетолог», the project's worktree setup card, a
-  // «Синергія» prototype, a Jira/Linear/Plane shadow card, or a colleague's assignment.
+  // «Розслідування», a «Синергія» prototype, a Jira/Linear/Plane shadow card, or a colleague's assignment.
   const predicate = (ops: Op[]) => [
     ["eq", "status", "backlog"],
     ["eq", "auto_run", true],
     ["eq", "created_by", "u1"],
     ["eq", "deep_analysis", false],
     ["eq", "marketer", false],
-    ["or", "kind.is.null,kind.neq.worktree-setup"],
+    ["or", "kind.is.null,kind.not.in.(worktree-setup,investigation)"],
     ["is", "synergy_branch", null],
     ["is", "jira_key", null],
     ["is", "linear_key", null],

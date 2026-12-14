@@ -44,12 +44,15 @@ export class SessionsController {
   // The task id is the ONLY identity input: who may run it comes from the guard's cached
   // token, never from the request body. `images` are the first prompt's attachments; they
   // stay on this machine and never reach the cloud. `native` launches the task as a native
-  // session of that harness (docs/specs/2026-10-05-native-sessions.md).
+  // session of that harness (docs/specs/2026-10-05-native-sessions.md). `servers`: the MCP
+  // servers a «Розслідування» card's form ticked (docs/specs/2026-12-14-investigation-card.md).
   @Post("from-task")
-  async createFromTask(@Body() b: { taskId: string; images?: ImageInput[]; native?: string }, @Req() req: { user: { id: string } }) {
+  async createFromTask(@Body() b: { taskId: string; images?: ImageInput[]; native?: string; servers?: unknown }, @Req() req: { user: { id: string } }) {
     if (b.native !== undefined && !isNativeHarness(b.native)) throw new BadRequestException(`unknown native harness ${JSON.stringify(b.native)}`);
+    if (b.servers !== undefined && !(Array.isArray(b.servers) && b.servers.every((s) => typeof s === "string")))
+      throw new BadRequestException("servers must be a list of server names");
     try {
-      return await this.sup.createSessionFromTask(b.taskId, req.user.id, b.images, b.native);
+      return await this.sup.createSessionFromTask(b.taskId, req.user.id, b.images, b.native, b.servers as string[] | undefined);
     } catch (err) {
       throw sessionFailure(err);
     }
@@ -85,6 +88,28 @@ export class SessionsController {
   async promote(@Param("id") id: string, @Body() b: { taskId: string }) {
     try {
       return await this.sup.promoteChatToAgent(id, b.taskId);
+    } catch (err) {
+      throw sessionFailure(err);
+    }
+  }
+
+  // «Розслідування» (docs/specs/2026-12-14-investigation-card.md, decisions 9 and 10): «Виправити»
+  // turns the same row into an agent on a `fix/…` branch; «Знахідка» asks the agent to file its
+  // conclusion as a finding.
+  @Post(":id/investigation/fix")
+  async fixInvestigation(@Param("id") id: string) {
+    try {
+      return await this.sup.fixInvestigation(id);
+    } catch (err) {
+      throw sessionFailure(err);
+    }
+  }
+
+  @Post(":id/investigation/finding")
+  async investigationFinding(@Param("id") id: string) {
+    try {
+      await this.sup.fileInvestigationFinding(id);
+      return { ok: true };
     } catch (err) {
       throw sessionFailure(err);
     }

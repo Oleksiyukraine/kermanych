@@ -140,24 +140,35 @@
           </div>
         </div>
 
-        <!-- The card modes (docs/specs/2026-12-02-marketer-agent.md, decision 10): checking one
-             clears the others. Auto-run is switched on only by the card's author. «Маркетолог» has
-             no checkbox here: a card becomes one only from the «Нова задача» ▾ menu. -->
+        <!-- The card modes (docs/specs/2026-12-02-marketer-agent.md, decision 10): one at most, so
+             each is greyed out while another is on. Auto-run is switched on only by the card's
+             author. «Маркетолог» has no checkbox here: a card becomes one only from the «Нова
+             задача» ▾ menu. «Розслідування» (docs/specs/2026-12-14-investigation-card.md) reads
+             data without a branch. -->
         <div v-if="onBoard" class="task-editor__block task-editor__block--stack">
+          <div class="task-editor__check-row">
+            <KCheckbox
+              :model-value="investigation"
+              :label="t('taskEditor.investigation.label')"
+              :disabled="deepAnalysis || autoRun || marketer"
+              @update:model-value="flipModes(withInvestigation, $event)"
+            />
+            <KInfoTip :text="deepAnalysis || autoRun || marketer ? t('taskEditor.investigation.oneMode') : t('taskEditor.investigation.desc')" />
+          </div>
           <div class="task-editor__check-row">
             <KCheckbox
               :model-value="deepAnalysis"
               :label="t('taskEditor.deepLabel')"
-              :disabled="autoRun || marketer"
+              :disabled="autoRun || marketer || investigation"
               @update:model-value="flipModes(withDeepAnalysis, $event)"
             />
-            <KInfoTip :text="marketer ? t('taskEditor.notWithMarketer') : t('taskEditor.deepDesc')" />
+            <KInfoTip :text="marketer ? t('taskEditor.notWithMarketer') : investigation ? t('taskEditor.investigation.notWith') : t('taskEditor.deepDesc')" />
           </div>
           <div class="task-editor__check-row">
             <KCheckbox
               :model-value="autoRun"
               :label="t('minion.autoRun.label')"
-              :disabled="deepAnalysis || marketer || autoRunLocked"
+              :disabled="deepAnalysis || marketer || investigation || autoRunLocked"
               @update:model-value="flipModes(withAutoRun, $event)"
             />
             <KInfoTip
@@ -168,7 +179,9 @@
                     ? t('minion.autoRun.notWithDeep')
                     : marketer
                       ? t('minion.autoRun.notWithMarketer')
-                      : t('minion.autoRun.caption')
+                      : investigation
+                        ? t('minion.autoRun.notWithInvestigation')
+                        : t('minion.autoRun.caption')
               "
             />
           </div>
@@ -275,6 +288,16 @@
             <div v-if="card?.source" class="task-editor__hint mono">{{ t('taskEditor.source', { source: taskSourceLabel(card.source, projectName) }) }}</div>
           </div>
 
+          <!-- «Доступ до даних» (docs/specs/2026-12-14-investigation-card.md, decisions 6 and 13): an
+               investigation's MCP servers with their checks, in place of «Гілка» and «Режим». -->
+          <InvestigationAccess
+            v-if="investigation"
+            v-model:ticked="ticked"
+            :project-id="firstRepo"
+            :project-name="firstRepo ? projectName(firstRepo) : ''"
+            @update:block="accessBlock = $event"
+          />
+
           <!-- Folded in a context flow (decision 4): one line says what the launch will be. -->
           <button
             v-if="folded"
@@ -291,7 +314,7 @@
             <!-- «Гілка» and where it is checked out, one section: the branch name as it lands,
                  `<prefix>/<slug>`, edited where it is read (left blank, the launch names it from the
                  task with a model), then the worktree and the base it forks from. -->
-            <div class="task-editor__branch">
+            <div v-if="!investigation" class="task-editor__branch">
               <div>
                 <div class="task-editor__label-group">
                   <span class="task-editor__label">{{ t('taskEditor.branch') }}</span>
@@ -357,7 +380,7 @@
 
             <!-- «Режим» — a launch choice, not a card field: Kermanych's managed session, or the
                  harness's own TUI in a terminal. -->
-            <div v-if="launchOffered">
+            <div v-if="launchOffered && !investigation">
               <div class="task-editor__label-group">
                 <span class="task-editor__label">{{ t('agents.native.modeLabel') }}</span>
                 <KInfoTip :text="t('agents.native.modeHint')" />
@@ -472,6 +495,7 @@ import {
   isStaleTask,
   withAutoRun,
   withDeepAnalysis,
+  withInvestigation,
   type CardModes,
 } from '../../lib/tasks-view';
 import {
@@ -500,6 +524,7 @@ import KInfoTip from 'components/kit/KInfoTip.vue';
 import KBtn from 'components/kit/KBtn.vue';
 import KKbd from 'components/kit/KKbd.vue';
 import KSkeleton from 'components/kit/KSkeleton.vue';
+import InvestigationAccess from './InvestigationAccess.vue';
 import KAttachStrip from 'components/kit/KAttachStrip.vue';
 import KHelperPicker from 'components/kit/KHelperPicker.vue';
 import KFilePicker from 'components/kit/KFilePicker.vue';
@@ -540,6 +565,11 @@ const hidden = ref(false);
 const deepAnalysis = ref(false);
 const marketer = ref(false);
 const autoRun = ref(false);
+const investigation = ref(false);
+// «Доступ до даних»: the servers ticked for this launch (not stored on the card) and why the
+// gate holds «Запустити» back, or '' (docs/specs/2026-12-14-investigation-card.md, decision 13).
+const ticked = ref<string[]>([]);
+const accessBlock = ref('');
 
 const fields = computed<TaskFields>(() => ({
   title: title.value,
@@ -557,6 +587,7 @@ const fields = computed<TaskFields>(() => ({
   deepAnalysis: deepAnalysis.value,
   marketer: marketer.value,
   autoRun: autoRun.value,
+  investigation: investigation.value,
 }));
 
 function apply(f: TaskFields): void {
@@ -573,6 +604,7 @@ function apply(f: TaskFields): void {
   deepAnalysis.value = f.deepAnalysis;
   marketer.value = f.marketer;
   autoRun.value = f.autoRun;
+  investigation.value = f.investigation;
 }
 
 // The title and the task text are kept as a draft (lib/drafts.ts), under the request's key: a
@@ -611,6 +643,7 @@ const heading = computed(() => {
   if (request.value?.heading) return request.value.heading;
   if (card.value) return t('taskEditor.editTitle');
   if (deepAnalysis.value) return t('taskEditor.deepTitle');
+  if (investigation.value) return t('taskEditor.investigation.title');
   return marketer.value ? t('taskEditor.marketerTitle') : t('taskEditor.newTitle');
 });
 
@@ -660,10 +693,11 @@ function onRepos(next: string[]): void {
     return;
   }
   const first = repos.value[0];
-  repos.value = next;
+  // An investigation works in one repository (decision 7): a new pick replaces the old one.
+  repos.value = investigation.value ? [next.find((id) => !repos.value.includes(id)) ?? next[0]!] : next;
   // A native harness cannot take a session folder: several repositories go back to «Керманич».
   if (next.length > 1 && native.value) mode.value = 'managed';
-  if (next[0] !== first) void loadBranches(undefined);
+  if (repos.value[0] !== first) void loadBranches(undefined);
 }
 
 // ── «Виконавець» ────────────────────────────────────────────────────────────
@@ -753,10 +787,17 @@ const paramsSummary = computed(() =>
 );
 
 function flipModes(flip: (m: CardModes, on: boolean) => CardModes, on: boolean): void {
-  const next = flip({ deepAnalysis: deepAnalysis.value, marketer: marketer.value, autoRun: autoRun.value }, on);
+  const next = flip({ deepAnalysis: deepAnalysis.value, marketer: marketer.value, investigation: investigation.value, autoRun: autoRun.value }, on);
   deepAnalysis.value = next.deepAnalysis;
   marketer.value = next.marketer;
   autoRun.value = next.autoRun;
+  investigation.value = next.investigation;
+  // An investigation runs in «Керманич» in one repository, and shows its own parameters.
+  if (next.investigation) {
+    mode.value = 'managed';
+    folded.value = false;
+    repos.value = repos.value.slice(0, 1);
+  }
 }
 // A colleague's card cannot be switched to auto-run by me (tasks_guard; the mirror greys it).
 const autoRunLocked = computed(() => autoRunSwitchLocked(autoRun.value, card.value, auth.user?.id ?? ''));
@@ -794,6 +835,7 @@ const native = computed(() => mode.value !== 'managed');
 function modeBlockReason(m: LaunchMode): string | undefined {
   if (m === 'managed') return undefined;
   if (request.value?.managedOnly || card.value?.synergyBranch) return t('agents.native.synergyManagedOnly');
+  if (investigation.value) return t('taskEditor.investigation.managedOnly');
   if (linked.value.length) return t('repos.managedOnly');
   return undefined;
 }
@@ -960,7 +1002,8 @@ async function onOpen(): Promise<void> {
   apply(f);
   openedAutoRun = f.autoRun;
   fillText(req.load ? null : draftKeyFor(req, stored), { title: f.title, text: f.text });
-  mode.value = defaultLaunchMode(auth.provider, { synergy: !!req.managedOnly || !!stored?.synergyBranch || f.repos.length > 1 });
+  mode.value = f.investigation ? 'managed' : defaultLaunchMode(auth.provider, { synergy: !!req.managedOnly || !!stored?.synergyBranch || f.repos.length > 1 });
+  if (f.investigation) folded.value = false;
   void loadBranches(f.baseBranch || undefined);
   if (req.images?.length) void addFiles(req.images);
   targets.pending();
@@ -1073,6 +1116,7 @@ const launchBlock = computed(() => {
   if (card.value && !canRunTask(card.value, userId)) return t('taskEditor.launchOther');
   if (card.value && isActive(card.value)) return t('taskEditor.launchActive');
   if (!text.value.trim()) return t('taskEditor.footDescribe');
+  if (investigation.value && accessBlock.value) return accessBlock.value;
   return '';
 });
 const canLaunch = computed(() => canSave.value && launchOffered.value && !launchBlock.value);
@@ -1196,7 +1240,7 @@ async function fileCard(launch: boolean): Promise<void> {
     }
   } else {
     if (!(await board.updateTaskFields(c.id, taskPatchFromFields(fields.value, openedAutoRun, c)))) throw new Error(t('taskEditor.updateFailed'));
-    openedAutoRun = autoRun.value && !deepAnalysis.value && !marketer.value;
+    openedAutoRun = autoRun.value && !deepAnalysis.value && !marketer.value && !investigation.value;
     if (fresh.length && (await board.addTaskImages(c.id, fresh.map(imageToFile)))) for (const img of fresh) onCard.add(img);
   }
   if (afterOwed) {
@@ -1214,7 +1258,12 @@ async function fileCard(launch: boolean): Promise<void> {
   const runtime = nativeRuntimeFor(mode.value);
   let session;
   try {
-    session = await api.createSessionFromTask(c.id, runtime ? undefined : images.value.map((i) => ({ data: i.data, mimeType: i.mimeType })), runtime);
+    session = await api.createSessionFromTask(
+      c.id,
+      runtime ? undefined : images.value.map((i) => ({ data: i.data, mimeType: i.mimeType })),
+      runtime,
+      investigation.value ? ticked.value : undefined,
+    );
   } catch (e) {
     // The card is saved either way; the editor stays open on it, so a retry launches the same card.
     throw new Error(launchErrorText(e));

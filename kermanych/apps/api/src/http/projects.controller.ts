@@ -70,6 +70,17 @@ export class ProjectsController {
     }
   }
 
+  // Where the checkout stands against the base the environment runs, for a «Розслідування» card's
+  // form (docs/specs/2026-12-14-investigation-card.md, decision 3). Local git, no fetch.
+  @Get(":id/checkout")
+  async checkout(@Param("id") id: string) {
+    try {
+      return await this.sup.checkoutState(id);
+    } catch (err) {
+      throw new BadRequestException((err as Error).message);
+    }
+  }
+
   @Post(":id/pull")
   async pull(@Param("id") id: string) {
     try {

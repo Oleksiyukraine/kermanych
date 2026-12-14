@@ -251,3 +251,28 @@ test("«Перевірити» reports a server that exits, with its stderr", as
   const res = await checkMcpServer({ kind: "stdio", command: process.execPath, args: ["-e", "console.error('DATABASE_URL is required'); process.exit(1)"], env: {} }, dir, { PATH: process.env.PATH ?? "" });
   expect(res).toMatchObject({ ok: false, error: expect.stringMatching(/exited/), stderr: ["DATABASE_URL is required"] });
 });
+
+// docs/specs/2026-12-14-investigation-card.md, decision 13: the launch's gate reuses the form's
+// check of a moment ago, asks again once the server's variables change, and names a server the
+// repository does not define as a failed check.
+test("the investigation gate reuses a fresh check and re-runs a changed server", async () => {
+  write("server.cjs", SERVER, dir);
+  const runs = join(dir, "runs.log");
+  // Each start of the server appends a line, so the test counts the real spawns.
+  write("counting.cjs", `require("fs").appendFileSync(${JSON.stringify(runs)}, "x\\n"); require(${JSON.stringify(join(dir, "server.cjs"))});`, dir);
+  const def = { command: process.execPath, args: [join(dir, "counting.cjs")], env: { PID_FILE: join(dir, "child.pid"), DB: "${GATE_DB_KMQ}" } };
+  write(".mcp.json", JSON.stringify({ mcpServers: { db: def } }));
+  write(".env", "GATE_DB_KMQ=one\n");
+  const mcp = service();
+  const spawns = () => (existsSync(runs) ? readFileSync(runs, "utf8").split("\n").filter(Boolean).length : 0);
+
+  expect(await mcp.check("p1", "db", "root")).toMatchObject({ ok: true });
+  expect(spawns()).toBe(1);
+  expect(await mcp.gate("p1", ["db"])).toMatchObject({ db: { ok: true, tools: [{ name: "echo" }] } });
+  expect(spawns()).toBe(1);
+
+  write(".env", "GATE_DB_KMQ=two\n");
+  expect(await mcp.gate("p1", ["db", "gone"])).toMatchObject({ db: { ok: true }, gone: { ok: false, error: "no server «gone»" } });
+  expect(spawns()).toBe(2);
+  expect(await mcp.rootServerNames("p1")).toEqual(["db"]);
+});

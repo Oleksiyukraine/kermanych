@@ -3,7 +3,8 @@
 - **Date:** 2026-12-14
 - **Branch:** `feature/add-investigation-card-type`
 - **Status:** decisions agreed with the operator in the deep-analysis interview (2026-12-13 – 14);
-  waiting for the go-ahead to implement.
+  approved on 2026-12-14 and implemented on this branch (see «Verification»). The backfill write
+  waits for the operator's review of the appendix.
 - **Origin:** finding `747945f7` from the scheduled run «Аналіз конкурентів» of 2026-12-13.
 - **Scope:** `packages/core` (the card kind, the `investigator` agent and its instruction, the
   `investigation` default skill, the session flag), `packages/cloud` (the minion filter),
@@ -184,7 +185,7 @@ variable points to on that machine.
 
 14. **The session (`session-header-investigation-mock@1280.png`).** The header shows «Виправити»
     (primary), «Знахідка» and ✓ «Завершити розслідування»; both new buttons are disabled while the
-    agent's turn runs. «Відкласти» and «Передати Посіпаці» are hidden, and so are the «Зміни»,
+    agent's turn runs. «Передати Посіпаці» is hidden (it needs a branch), and so are the «Зміни»,
     «Документація» and «QA» tabs. In place of the branch chip there is a «Розслідування» mark; the
     same mark sits on the card on «Агенти» and «Дошка», where deep analysis has its magnifier.
     ✓ ends the session without commits, a documentation check or a pull request; the card goes to
@@ -200,14 +201,15 @@ variable points to on that machine.
     implementation the classification is run again over the cards since 2026-11-01 (the same
     model question as in the finding; the run's own list was not kept). The candidates — closed
     (`merged`, `done`, `stopped`) cards of projects whose repository has MCP servers (Platinum OS -
-    BE / FE, BE / FE (fs)), about 35 — are listed in the appendix below (id, date, project, title).
+    BE, Platinum OS - FE, BE (fs); `fs-admin` has none) — 36 cards, are listed in the appendix
+    below (id, date, project, status, title).
     After the operator approves the list, `kind = 'investigation'` is set on exactly those rows in
     one REST request with the operator's own token (RLS `tasks_update_member` lets any member update
-    a card). The two `backlog` cards and the Multiagent-app cards are left as they are. No script in
+    a card). The `backlog` card and the Multiagent-app cards are left as they are. No script in
     the repository, no step after the deploy. Side effect: `tasks_guard()` sets `updated_at = now()`,
     so these cards show as just changed on «Дошка» and move up in their columns.
-    *Cost estimate:* the classification over ~900 short cards, a few tens of cents to $1 (an
-    estimate). *Rejected:* leaving them as they are (recommended in the interview; the operator
+    *Cost:* estimated in the interview at up to $1; the run cost $4.08 (896 cards, the judge ran on
+    Claude Opus). *Rejected:* leaving them as they are (recommended in the interview; the operator
     chose to mark them); marking all 51 closed or all 53; writing without review; a committed script.
 
 ### Decided during the analysis, not asked (the review can overrule)
@@ -220,7 +222,11 @@ variable points to on that machine.
 - **It takes an agent slot**, like any card's agent (it costs as much as one).
 - **The in-place guards do not apply.** They protect a checkout from an agent that switches its
   branch and commits; an investigation does neither, so a dirty checkout or another in-place agent
-  does not block it.
+  does not block it, and it does not hold the in-place slot for a real in-place agent either.
+- **Reopening** a finished investigation («↻» in «Завершені») puts it back to `done` as it was:
+  there is no git to bring back, and the next message wakes it in the checkout.
+- **A turn end** does not check the checkout for an unfinished merge: a merge there is the
+  operator's, not the investigation's.
 - **Documentation rules** are appended as they are for «Дослідження»; with no branch, there is
   nothing to check before work leaves it.
 
@@ -261,18 +267,46 @@ variable points to on that machine.
 
 ## Verification
 
-- **Unit:** core — the instruction's holes and rendering, the mode ↔ `kind` mapping and exclusions;
-  cloud — the minion filters; api — an investigation launch creates no worktree or branch, runs
-  with `RESEARCH_TOOLS` on spawn and wake, refuses on a ✗ ticked server and on a native harness,
-  opens with the agent's instruction and the skill; finish does not commit; «Виправити» makes a
-  worktree and a `fix/…` branch, clears `kind` and the flag, and reverts both on a failed launch;
-  ui — the form's gate states (checking, ✓, ✗, unticked, no servers) and the hidden blocks.
-- **Live preview:** the ▾ item, the form with the mode on (a seeded repository with a working and a
-  broken server), the disabled «Запустити» and its reason, the session header. The preview has no
-  cloud board, so a real launch, «Виправити» and the backfill write are checked on the operator's
-  app.
-- **Backfill:** the list in the appendix approved by the operator before the write; after the
-  write, a read of those ids shows `kind = 'investigation'` and nothing else changed.
+- **Plan:** unit tests for core, cloud, api and the ui's form mapping; the live preview for the
+  form and the session header; the backfill list reviewed by the operator before the write.
+- **core** (`vitest run --maxWorkers=4`, the package): 679 passed, including the new
+  `test/investigation.spec.ts` (the checkout line both ways, level, detached; the gate's refusals;
+  the holes; the card's kind) and the updated agent registry test. `tsc` build clean.
+- **cloud** `test/tasks.spec.ts`: 72 passed (the minion predicate now names both kinds).
+- **api** `tsc --noEmit` clean. `test/supervisor.investigation.spec.ts` (11): a launch reads the
+  checkout with no worktree or branch and the research tools on a dirty feature-branch checkout;
+  the opening carries the investigator, the checked servers with tools, the drift line and the
+  `investigation` skill, without the co-author or doc lines; no `servers` gates every server; a ✗
+  ticked server refuses with `investigation_access` before the claim; an unticked broken one does
+  not; no servers or an empty selection → `investigation_no_servers`; a native harness →
+  `investigation_native`; a wake keeps the research tools whatever the checkout's branch; finish
+  neither commits nor checks out; «Знахідка» sends the ask; «Виправити» keeps the row, makes a
+  worktree on `fix/…` from the default branch, forks the conversation with the full tools and
+  clears the card's kind; a failed launch puts the row and the kind back. `test/mcp.spec.ts` (16),
+  new case: the gate reuses «Перевірити»'s answer, re-runs after the `.env` value changed, and
+  names an unknown server as a failed check. The chat, from-task, create-guards, registry, minion,
+  worktree-setup and native suites (140) pass unchanged.
+- **ui** `vue-tsc --noEmit` clean (but for `src-electron`'s unbuilt `@kermanych/api`). The
+  task-editor, tasks-view, ai-team, settings, native-session and i18n suites pass, with new cases:
+  the modes exclude each other with the investigation, a card's `kind` reads as the mode and wins
+  over stale flags, the insert writes `kind` in one repository with no base, the patch writes or
+  clears only the investigation's kind.
+- **Live preview** (seeded api; the demo project «Acme Web» given a git checkout three commits
+  behind its `origin/main` and a `.mcp.json` with two working servers and one with an unset
+  variable): «Нова задача» ▾ shows «Розслідування» with its caption; it opens «Розслідування» with
+  the mode ticked, «Гілка», the worktree and «Режим» gone, «Доступ до даних» listing `dev-db` ✓ «працює
+  · 2 інструменти», `cloudwatch` ✗ «не задано: CLOUDWATCH_AWS_ACCESS_KEY_ID_DEMO» with «Ще раз»,
+  `nestjs-docs` ✓, and «Тека на main, на 3 коміти позаду origin/main». With the text typed,
+  «Запустити» stayed disabled with «Не працює: cloudwatch — задайте змінні або зніміть позначку»
+  in the footer; unticking `cloudwatch` enabled it. A seeded session turned into an investigation
+  showed the «розслідування» mark, «Виправити», «Знахідка» and ✓ in the header, and the tabs Лог,
+  Сесія, Знахідки, Браузер; ✓ left it `merged` with the checkout untouched (no commit, still on
+  `main`, the untracked `.mcp.json` in place), and `POST /sessions/:id/reopen` brought it back to
+  `done` as an investigation.
+- **Not exercised here** (the preview has no cloud board): a real launch and «Виправити» end to end
+  (covered by the api tests), «Знахідка» against a real omp, and the backfill write.
+- **Backfill:** the list in the appendix is for the operator's review; after the write, a read of
+  those ids shows `kind = 'investigation'` and nothing else changed.
 
 ## Risks
 
@@ -292,4 +326,48 @@ variable points to on that machine.
 
 ## Appendix: backfill candidates
 
-Filled during implementation (decision 16), for the operator's review before the write.
+The classification ran again on 2026-12-14 over the 896 cards created from 2026-11-01 to 2026-12-13:
+53 came out as investigations that need environment data (Platinum OS - BE 27, Multiagent-app 14,
+BE (fs) 8, Platinum OS - FE 2, FE (fs) 2). By decision 16, 36 of them are candidates: the closed
+cards of Platinum OS - BE, Platinum OS - FE and BE (fs). Left out: the 14 Multiagent-app cards, the 2
+of FE (fs) — `fs-admin` has no MCP server on its checkout or on `origin/main` — and one `backlog`
+card of Platinum OS - BE.
+
+| id | created | project | status | title |
+| --- | --- | --- | --- | --- |
+| `64181a3a-72f3-49c4-b501-4528b4939137` | 2026-11-10 | BE | merged | Ми робили зміни в онлайн оплати і синхронізацію з Poster. |
+| `28c8674e-8019-4334-bbda-36d747b68417` | 2026-11-10 | Platinum OS - FE | merged | Привіт треба подебажити один кейс, скажи чи підключений у те |
+| `96f22271-82a4-4924-8f52-b05eeb1f437e` | 2026-11-10 | Platinum OS - BE | merged | Привіт. треба подебаєити один кейс, перевір чи підключений у |
+| `a740882b-450a-4412-be24-48b0c690b335` | 2026-11-10 | Platinum OS - BE | merged | Привіт. треба подебаєити один кейс, перевір чи підключений у |
+| `864db6f8-bb9e-4dd4-bf1e-e0ea20b55bd6` | 2026-11-10 | BE | merged | Щойно зареєстрував нове господарство через додаток. В додатк |
+| `01596887-f836-4847-9f15-de0732521056` | 2026-11-11 | Platinum OS - BE | merged | Привіт у тебе має бути мсп сервер підключений до нашої бази |
+| `6155e4e2-285f-4a61-992c-a8886caa6cb2` | 2026-11-11 | Platinum OS - BE | merged | Дебаг кенсел ордерів. а підкажи у мене сьоголні закенселилис |
+| `8b1d858d-dbc3-4415-9e8e-d4c4a50d23db` | 2026-11-11 | Platinum OS - BE | merged | Дебаг боксування по версіям. вот бокс в який потрапили два з |
+| `431d3f00-b733-4a23-99be-649f36411dad` | 2026-11-13 | Platinum OS - BE | merged | Дебаг прінта бокса є бокс який я тобі скинув на скріні, і йо |
+| `dab70576-3cca-499d-ae1c-39df1db0c60a` | 2026-11-16 | BE | merged | Сьогодні ходив в "Ситна тарель". Робив замовлення онлайн. |
+| `b860784b-7fcc-4ec8-b095-530e5d7cc923` | 2026-11-17 | Platinum OS - BE | merged | Аналіз шіпменту бандл сетів. Зараз в базі є створений бокс з |
+| `44b50314-dbb7-4125-8633-d957b2aa9d83` | 2026-11-18 | Platinum OS - BE | merged | Якщо я правильно розумію то це значить що сервак упав |
+| `15b80835-5ca8-4c91-bc15-4eef8e809616` | 2026-11-18 | BE | merged | INITIATOR: BACK-END; |
+| `83d24927-6706-48c4-a143-fa135b622ad0` | 2026-11-19 | Platinum OS - BE | merged | треба перевірити чи правильно відпрацбвала логіка боксування |
+| `f5011ffe-a757-40fb-a7d4-3f7c477560e2` | 2026-11-23 | BE | merged | Запит від клієнта "Молочна королева". Можливо у неї ці пробл |
+| `eeae9538-871d-4658-9c98-d475d957d6db` | 2026-11-23 | BE | merged | Мені пише оператор з рестрану "Ситна тарель". |
+| `d2a44bcf-3bf3-4a3b-99d0-82ea9555dd26` | 2026-11-27 | Platinum OS - FE | merged | а ти моежш перевірити звідки взялись ці закенселені бокси |
+| `d16908b3-629d-471f-900f-7e1101f6f21a` | 2026-12-02 | Platinum OS - BE | merged | дебаг, а перевір що не так, є вот такий бокс в якому має бут |
+| `427f39a9-d197-4803-a464-2eca038ee8b8` | 2026-12-04 | Platinum OS - BE | merged | дебаг в дю ордерс зараз показує проблему що один з ордерів н |
+| `49b29cf6-ee6a-4c22-b3e5-da848021907e` | 2026-12-04 | Platinum OS - BE | merged | Дебаг боксування тік ток замовленя по покупцю і зіп. Ми дода |
+| `32557fe0-425a-4efe-88df-717942e6a60c` | 2026-12-07 | Platinum OS - BE | merged | Привіт. Давай зробимо аналіз того як БД працювали на вихідни |
+| `0b93721e-dcd7-4aa6-8421-d86fc0038255` | 2026-12-07 | Platinum OS - BE | merged | Привіт. Переглянь логи на сервері за останні 3-и дні. Сформу |
+| `a87d5ab4-b18e-4611-b9e7-8487f14b4fc5` | 2026-12-07 | Platinum OS - BE | stopped | Products sync TikTok-магазину: пошук listings на кожен продукт без придатного індексу, 2–… |
+| `177df6bf-c5a0-4d8f-9ee3-aac4bfed1de4` | 2026-12-07 | Platinum OS - BE | merged | деюмаг. А перевір вот цей бокс, я його наче запакував але ст |
+| `c62f75e5-7fc9-4bf0-a884-f8d73d24c285` | 2026-12-07 | BE | merged | Знайшов це в логах |
+| `5d84525e-0fe2-4a63-8ec2-783df556f2a2` | 2026-12-08 | BE | merged | Ми недавно зробили задачу яка мала би ввести поняття "сезон" |
+| `2c36b0d2-0a4f-41e2-a83c-f441d49bd224` | 2026-12-08 | Platinum OS - BE | merged | Повторний push трекінгу в TikTok: sent-рядок channel_shipment_syncs soft-видаляється і ст… |
+| `d4d1f333-ad04-4252-ba03-93040e989fca` | 2026-12-08 | Platinum OS - BE | merged | Дебаг фло. BOX-000766 - вот цей бокс зараз в нід етеншен, ал |
+| `0034d6d9-1ff6-4388-b984-f5f0d51ac4e1` | 2026-12-09 | Platinum OS - BE | merged | Server logs |
+| `0806ed02-38e8-40da-bdc6-81ee831d241d` | 2026-12-09 | Platinum OS - BE | merged | дебаг BOX-000767 - а скжаи що сталось з цим боксом, і які бу |
+| `13be02cd-51c5-4cf9-a434-63d2bc289c39` | 2026-12-09 | Platinum OS - BE | merged | Дбеаг, для девшопплат3 висів бокс з якиимо телевізором всере |
+| `b0aec6d2-1bfd-4e16-b9c2-9918c5d0d070` | 2026-12-10 | Platinum OS - BE | merged | Підклюення тестововго шопу перевір чи це тестовий шоп у нас |
+| `d896d26c-c50e-4a67-bf48-fc9fe56139f2` | 2026-12-11 | Platinum OS - BE | merged | дебаг  а скажи чому це ордер з ретерном, і чому він не в бок |
+| `1d61834a-5fb8-4e0c-ab75-2db7bc55f4fe` | 2026-12-11 | Platinum OS - BE | merged | чек перевір чи є у тебе доступ до бази в2, і клаудвотч |
+| `1b1f311f-2ff6-4806-86c7-8634dd220c13` | 2026-12-11 | Platinum OS - BE | merged | https://admin.dev.platinumcommerce.com/shipping/runs/01a2618 |
+| `13963cdb-804e-446a-82e6-c2d8bef62986` | 2026-12-12 | Platinum OS - BE | done | Аналіз функціоналу. Сьогодні я запустив симулятор тік тока я |

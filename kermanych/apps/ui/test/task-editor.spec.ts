@@ -47,6 +47,7 @@ const fields: TaskFields = {
   hidden: false,
   deepAnalysis: false,
   marketer: false,
+  investigation: false,
   autoRun: false,
 };
 
@@ -105,6 +106,16 @@ describe('taskInsertFromFields', () => {
     expect(taskInsertFromFields({ ...fields, hidden: true }).hidden).toBe(true);
   });
 
+  // docs/specs/2026-12-14-investigation-card.md, decisions 7, 12 and 15: the mode is the card's
+  // kind, one repository, no fork base, and it excludes every other mode.
+  it('writes an investigation as its kind, in one repository, without a base or another mode', () => {
+    const insert = taskInsertFromFields({ ...fields, investigation: true, deepAnalysis: true, autoRun: true, repos: ['p1', 'p2'] });
+    expect(insert).toMatchObject({ kind: 'investigation', deepAnalysis: false, autoRun: false, projectId: 'p1' });
+    expect(insert).not.toHaveProperty('linkedProjectIds');
+    expect(insert).not.toHaveProperty('branch');
+    expect(taskInsertFromFields(fields)).not.toHaveProperty('kind');
+  });
+
   // A pushed prototype goes back to the branch it forked from, whatever the form says.
   it('takes the opener\'s columns, and its base over the form\'s', () => {
     const source = { projectId: 'p0', branch: 'feature/api', doc: 'docs/api-requests/x.md' };
@@ -156,6 +167,14 @@ describe('taskPatchFromFields', () => {
     expect(taskPatchFromFields(fields, false, card)).not.toHaveProperty('projectId');
     expect(taskPatchFromFields({ ...fields, repos: ['p2', 'p1'] }, false, card)).toMatchObject({ projectId: 'p2', linkedProjectIds: ['p1'] });
     expect(taskPatchFromFields({ ...fields, worktree: false, repos: ['p1', 'p2'] }, false, card)).toMatchObject({ worktree: true, branch: '' });
+  });
+
+  // `tasks.kind` carries other kinds too: only an investigation's is written or cleared.
+  it('writes the investigation kind on, clears only its own kind off, and leaves other kinds alone', () => {
+    expect(taskPatchFromFields({ ...fields, investigation: true }, false, task({ id: 'a' }))).toMatchObject({ kind: 'investigation', linkedProjectIds: [] });
+    expect(taskPatchFromFields(fields, false, task({ id: 'b', kind: 'investigation' }))).toMatchObject({ kind: '' });
+    expect(taskPatchFromFields(fields, false, task({ id: 'c', kind: 'worktree-setup' }))).not.toHaveProperty('kind');
+    expect(taskPatchFromFields(fields, false, task({ id: 'd' }))).not.toHaveProperty('kind');
   });
 });
 

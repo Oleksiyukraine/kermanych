@@ -33,6 +33,7 @@ export type KIconName =
   | 'plus'
   | 'analysis'
   | 'marketer'
+  | 'investigation'
   | 'start'
   | 'minion'
   | 'decision'
@@ -150,6 +151,16 @@ const ICONS: Record<KIconName, readonly string[]> = {
   // «Маркетолог» — a rising line on axes (Lucide's chart-line): «how people use it». The menu
   // row, the agent's page and the mark a marketer card carries (KMarketerMark) share it.
   marketer: ['M3 3v16a2 2 0 0 0 2 2h16', 'm19 9-5 5-4-4-3 3'],
+  // «Розслідування» — a magnifier inside a scan frame (Lucide's scan-search): «look at what is
+  // running». The menu row and the mark an investigation card carries (KInvestigationMark).
+  investigation: [
+    'M3 7V5a2 2 0 0 1 2-2h2',
+    'M17 3h2a2 2 0 0 1 2 2v2',
+    'M21 17v2a2 2 0 0 1-2 2h-2',
+    'M7 21H5a2 2 0 0 1-2-2v-2',
+    'M9 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0',
+    'm16 16-1.9-1.9',
+  ],
   // «Розпочати» / Get started — a rocket (Lucide's): the first-run checklist's row in the
   // minified rail, where the mark alone has to say what it opens. Launch is what the
   // checklist walks toward («ready to run»).

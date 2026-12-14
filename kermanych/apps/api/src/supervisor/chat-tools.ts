@@ -3,7 +3,7 @@
 // mutating it. A research session («Дослідження», `kind: "chat"`) reads the same way and may
 // also search the web (docs/specs/2026-11-16-research-mode.md, decision 2). Promotion to an
 // agent later grants the full toolset. Named the omp way (lowercase).
-import { researchAppend, type Project, type ResearchProject, type Session } from "@kermanych/core";
+import { investigationAppend, researchAppend, type Project, type ResearchProject, type Session } from "@kermanych/core";
 import type { RuntimeLaunchOpts } from "../runtime/agent-runtime";
 
 export const CHAT_TOOLS = ["read", "grep", "glob"];
@@ -21,9 +21,11 @@ export const SYNERGY_TOOLS = ["read", "edit", "write", "grep", "glob"];
 // formatting after every edit cost seconds per change), until «Імплементувати» clears the
 // marker and the next spawn gets the full set. Research reads and searches the web, reviews
 // read; a discussion branch only talks (it sits in the parent's directory and must never touch
-// it); agents get the backend's full set.
-export function launchToolsFor(s: Pick<Session, "kind" | "synergy">): Pick<RuntimeLaunchOpts, "tools" | "noTools" | "noLsp"> {
+// it); agents get the backend's full set. A «Розслідування» agent reads like research
+// (docs/specs/2026-12-14-investigation-card.md, decision 4) until «Виправити» clears its flag.
+export function launchToolsFor(s: Pick<Session, "kind" | "synergy" | "investigation">): Pick<RuntimeLaunchOpts, "tools" | "noTools" | "noLsp"> {
   if (s.kind === "chat") return { tools: RESEARCH_TOOLS };
+  if (s.kind === "agent" && s.investigation) return { tools: RESEARCH_TOOLS };
   if (s.kind === "review") return { tools: CHAT_TOOLS };
   if (s.kind === "discussion") return { noTools: true };
   if (s.synergy) return { tools: SYNERGY_TOOLS, noLsp: true };
@@ -44,12 +46,16 @@ export const DISCUSSION_NO_TOOLS_APPEND =
   "When the operator asks for something only a tool can do — reading code, running a command, searching the internet — say plainly that this branch cannot do it and that the parent agent can, and give your best answer without it. " +
   "Never announce that you are about to run, check or look something up.";
 
+// `investigation`: an agent row of a «Розслідування» card, which gets its own role over the same
+// list of the workspace's projects.
 export function launchAppendFor(
   kind: Session["kind"],
   research?: { own: ResearchProject; others: ResearchProject[] },
+  investigation = false,
 ): string | undefined {
   if (kind === "discussion") return DISCUSSION_NO_TOOLS_APPEND;
   if (kind === "chat" && research) return researchAppend(research.own, research.others);
+  if (kind === "agent" && investigation && research) return investigationAppend(research.own, research.others);
   return undefined;
 }
 

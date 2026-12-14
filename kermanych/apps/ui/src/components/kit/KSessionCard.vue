@@ -66,10 +66,11 @@
           <span v-if="statusLine" v-tip.overflow="statusTip" class="k-session-card__status-line">{{ statusLine }}</span>
         </span>
         <!-- Marks as icons alone: the row is one line, and every mark's tooltip names it. -->
-        <span v-if="harness || deepAnalysis || marketer || minion || schedule || autoRun || needsDecision || notNeeded" class="k-session-card__marks mono">
+        <span v-if="harness || deepAnalysis || marketer || investigation || minion || schedule || autoRun || needsDecision || notNeeded" class="k-session-card__marks mono">
           <KHarnessMark v-if="harness" :harness="harness" />
           <KAnalysisMark v-if="deepAnalysis" icon-only />
           <KMarketerMark v-if="marketer" icon-only />
+          <KInvestigationMark v-if="investigation" icon-only />
           <KMinionMark v-if="minion" kind="running" icon-only />
           <KMinionMark v-else-if="autoRun" kind="allowed" icon-only />
           <KScheduleMark v-if="schedule" :name="schedule" icon-only />
@@ -106,6 +107,7 @@ import KStatusDot from './KStatusDot.vue';
 import KHarnessMark from './KHarnessMark.vue';
 import KAnalysisMark from './KAnalysisMark.vue';
 import KMarketerMark from './KMarketerMark.vue';
+import KInvestigationMark from './KInvestigationMark.vue';
 import KMinionMark from './KMinionMark.vue';
 import KScheduleMark from './KScheduleMark.vue';
 import KDecisionMark from './KDecisionMark.vue';
@@ -156,7 +158,8 @@ import type { RepoLoop } from '../../lib/status-line';
 //
 // `deepAnalysis` marks a «Глибокий аналіз» card (KAnalysisMark) in the status row, right
 // after the harness: it is HOW this agent works, and it never clips — the status does.
-// `marketer` marks a «Маркетолог» card (KMarketerMark) in the same place, for the same reason.
+// `marketer` marks a «Маркетолог» card (KMarketerMark) in the same place, for the same reason,
+// and `investigation` a «Розслідування» (KInvestigationMark).
 //
 // `minion` marks a session «Посіпака» runs, `autoRun` a card it may take (KMinionMark, the same
 // shape, a different tooltip); `needsDecision` is the worded reason of a run that stopped on a
@@ -186,6 +189,8 @@ const props = withDefaults(
     deepAnalysis?: boolean | undefined;
     // A «Маркетолог» task or session (docs/specs/2026-12-02-marketer-agent.md).
     marketer?: boolean | undefined;
+    // A «Розслідування» task or session (docs/specs/2026-12-14-investigation-card.md).
+    investigation?: boolean | undefined;
     // Run by «Посіпака».
     minion?: boolean | undefined;
     // A scheduled task's run: the task's name.
