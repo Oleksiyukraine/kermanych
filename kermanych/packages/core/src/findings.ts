@@ -234,21 +234,33 @@ function shared(a: ReadonlySet<string>, b: ReadonlySet<string>): number {
 
 type Comparable = Pick<FindingReport, "title" | "evidence">;
 
+/** What two findings are compared by: the stemmed words of the title, and the files named. */
+export type FindingKeys = { words: ReadonlySet<string>; files: ReadonlySet<string> };
+
+/**
+ * A finding's comparison keys. Computed once per finding when one finding meets many (the
+ * inbox matches every open finding against every filed one), instead of once per pair.
+ */
+export function findingKeys(f: Comparable): FindingKeys {
+  return { words: titleWords(f.title), files: fileKeys([f.title, ...f.evidence]) };
+}
+
 /**
  * How alike two findings are, 0 when they are not: titles sharing at least 40 % of their words,
  * or at least 25 % when at least half of the files the smaller one names are the same.
  */
-export function findingSimilarity(a: Comparable, b: Comparable): number {
-  const wa = titleWords(a.title);
-  const wb = titleWords(b.title);
-  const common = shared(wa, wb);
-  const words = common ? common / (wa.size + wb.size - common) : 0;
-  const fa = fileKeys([a.title, ...a.evidence]);
-  const fb = fileKeys([b.title, ...b.evidence]);
-  const smaller = Math.min(fa.size, fb.size);
-  const files = smaller ? shared(fa, fb) / smaller : 0;
+export function findingKeysSimilarity(a: FindingKeys, b: FindingKeys): number {
+  const common = shared(a.words, b.words);
+  const words = common ? common / (a.words.size + b.words.size - common) : 0;
+  const smaller = Math.min(a.files.size, b.files.size);
+  const files = smaller ? shared(a.files, b.files) / smaller : 0;
   if (words >= 0.4 || (words >= 0.25 && files >= 0.5)) return words + files / 2;
   return 0;
+}
+
+/** `findingKeysSimilarity` of two findings compared once. */
+export function findingSimilarity(a: Comparable, b: Comparable): number {
+  return findingKeysSimilarity(findingKeys(a), findingKeys(b));
 }
 
 /** The findings among `candidates` most like `report`, best first, at most `max`. */

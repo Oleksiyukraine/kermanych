@@ -5,6 +5,8 @@
 // and its live open count (docs/specs/2026-12-08-findings-inbox.md).
 import {
   findingIssueTypeName,
+  findingKeys,
+  findingKeysSimilarity,
   renderFindingDescription,
   type AgentFinding,
   type FindingKind,
@@ -109,6 +111,31 @@ export function groupFindings<F extends Pick<AgentFinding, 'kind' | 'status'>>(l
   if (security.length) groups.push({ key: 'security', rows: security });
   if (rest.length) groups.push({ key: 'rest', rows: rest });
   return groups;
+}
+
+/**
+ * The filed findings each open one looks like, best first, within its own project, by the match
+ * `report_finding` refuses a duplicate with (core `findingKeysSimilarity`). The inbox tells the
+ * operator that such a problem already has its card, so the open twin can be dismissed. Keys are
+ * computed once per finding: a scope holds hundreds of open and of filed ones.
+ */
+export function filedTwins<F extends Pick<ProjectFinding, 'id' | 'projectId' | 'status' | 'title' | 'evidence'>>(
+  list: readonly F[],
+): Map<string, F[]> {
+  const filed = list.filter((f) => f.status === 'filed').map((f) => ({ f, keys: findingKeys(f) }));
+  const out = new Map<string, F[]>();
+  if (!filed.length) return out;
+  for (const f of list) {
+    if (f.status !== 'open') continue;
+    const keys = findingKeys(f);
+    const twins = filed
+      .map((c) => ({ c: c.f, score: c.f.projectId === f.projectId ? findingKeysSimilarity(keys, c.keys) : 0 }))
+      .filter((x) => x.score > 0)
+      .sort((a, b) => b.score - a.score)
+      .map((x) => x.c);
+    if (twins.length) out.set(f.id, twins);
+  }
+  return out;
 }
 
 /**

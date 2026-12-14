@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AgentFinding } from "@kermanych/core";
 import {
+  filedTwins,
   filterFindings,
   groupFindings,
   pickFindingIssueType,
@@ -122,6 +123,35 @@ describe("groupFindings", () => {
     expect(blocks(rows.filter((r) => r.kind !== "security" || r.status !== "open"))).toEqual([["rest", ["docsNew", "bug", "secFiled"]]]);
     expect(blocks(rows.filter((r) => r.id.startsWith("secN")))).toEqual([["security", ["secNew"]]]);
   });
+});
+
+describe("filedTwins", () => {
+  // Two reports of one socket.io hole, as this machine's findings hold them, and a stranger.
+  const hole = "Default socket.io namespace is unauthenticated: any web page can stream all sessions' transcripts from 127.0.0.1";
+  const holeFiled = "Default socket.io namespace streams every session transcript to any origin without a bearer check";
+  type Row = { id: string; status: AgentFinding["status"]; title: string; projectId: string; evidence: string[] };
+  const row = (id: string, status: Row["status"], title: string, projectId = "k"): Row => ({
+    id,
+    status,
+    title,
+    projectId,
+    evidence: ["apps/api/src/ws/events.gateway.ts:40"],
+  });
+  const ids = (list: Row[]) => [...filedTwins(list)].map(([id, twins]) => [id, twins.map((t) => t.id)]);
+
+  it("names the filed finding an open one repeats, in the same project only", () =>
+    expect(
+      ids([
+        row("open", "open", hole),
+        row("filed", "filed", holeFiled),
+        row("elsewhere", "open", hole, "other"),
+        row("stranger", "open", "README describes a deploy command that package.json lacks"),
+      ]),
+    ).toEqual([["open", ["filed"]]]));
+  it("takes no dismissed finding for a twin and gives a filed one none", () =>
+    expect(ids([row("open", "open", hole), row("gone", "dismissed", holeFiled), row("filed", "filed", hole)])).toEqual([
+      ["open", ["filed"]],
+    ]));
 });
 
 // The «Знахідки» tab's count and the inbox's reload signal, from the sessions alone.
