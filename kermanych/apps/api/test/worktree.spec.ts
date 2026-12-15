@@ -241,6 +241,26 @@ test("incoming counts upstream commits the branch lacks, seen only once fetched"
   }
 });
 
+test("pull fired beside the footer's background fetch still fast-forwards", async () => {
+  // The window coming back to the front fetches (incoming(…, true)) right as the operator
+  // clicks Pull; run side by side, the two git processes fought over FETCH_HEAD and the
+  // remote-tracking ref, and the pull failed ("Cannot fast-forward to multiple branches").
+  const local = mkdtempSync(join(tmpdir(), "kmq-wt-clone-"));
+  try {
+    git(local, "clone", "-q", repo, ".");
+    for (const n of ["a", "b", "c", "d", "e"]) {
+      writeFileSync(join(repo, "file.txt"), `${n}\n`);
+      git(repo, "commit", "-qam", n);
+      const [, pulled] = await Promise.all([wt.incoming(local, true), wt.pull(local)]);
+      expect(pulled.out).not.toMatch(/fatal|error/);
+      expect(pulled.ok).toBe(true);
+      expect(readFileSync(join(local, "file.txt"), "utf8")).toBe(`${n}\n`);
+    }
+  } finally {
+    rmSync(local, { recursive: true, force: true });
+  }
+});
+
 test("incoming is 0 for a branch with no upstream", async () => {
   expect(await wt.incoming(repo, true)).toBe(0);
 });
