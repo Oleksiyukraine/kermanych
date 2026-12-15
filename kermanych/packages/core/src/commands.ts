@@ -17,7 +17,13 @@ export type CommandDef = {
   label: string;
   // One line under the label in the picker: what the command does.
   hint: string;
+  // A command only in a «Посіпака» session (`Session.minion`). Anywhere else the token is not a
+  // command and falls through to the helpers: `/deep` is also the helper «Думай глибше».
+  minionOnly?: true;
 };
+
+// Where a message is sent. `minion`: the session is a «Посіпака» run.
+export type CommandScope = { minion?: boolean | undefined };
 
 /**
  * The shipped set. Baked into the app on purpose: a command is a way of driving the harness, not
@@ -44,12 +50,19 @@ export const DEFAULT_COMMANDS: readonly CommandDef[] = [
     hint: "забрати сесію в Посіпаки: агент продовжить від свого аналізу й питатиме вас",
   },
   {
-    // The same, as a «Глибокий аналіз»: the document and the questions before any code.
+    // The same, as a «Глибокий аналіз»: the document and the questions before any code. Minion
+    // sessions only, so the helper `/deep` keeps working in every other session.
     name: "deep",
     label: "Продовжити як глибокий аналіз",
     hint: "забрати сесію в Посіпаки: агент обговорить рішення з вами й запише документ до коду",
+    minionOnly: true,
   },
 ];
+
+/** The commands a composer offers in `scope`: the `minionOnly` ones only in a «Посіпака» session. */
+export function commandsFor(scope: CommandScope): readonly CommandDef[] {
+  return scope.minion ? DEFAULT_COMMANDS : DEFAULT_COMMANDS.filter((c) => !c.minionOnly);
+}
 
 const COMMAND_BY_NAME: Record<string, CommandDef | undefined> = Object.fromEntries(
   DEFAULT_COMMANDS.map((c) => [c.name, c]),
@@ -72,13 +85,15 @@ export type ParsedCommand = {
  * Resolve the LEADING command token of an operator's message, or `null` when the message does not
  * begin with a known command. Leading only, exact-name only: a slash mid-sentence, a path, or an
  * unknown token all return `null` and leave the message to be delivered as an ordinary prompt.
+ * `scope` is the session the message goes to; a `minionOnly` command outside a «Посіпака» session
+ * is not a command either.
  */
-export function parseCommand(text: string): ParsedCommand | null {
+export function parseCommand(text: string, scope: CommandScope = {}): ParsedCommand | null {
   const head = text.trimStart();
   const m = COMMAND_TOKEN_RE.exec(head);
   if (!m) return null;
   const def = COMMAND_BY_NAME[m[1]!];
-  if (!def) return null;
+  if (!def || (def.minionOnly && !scope.minion)) return null;
   return { name: def.name, args: head.slice(m[0].length).trim() };
 }
 
@@ -88,6 +103,6 @@ export function parseCommand(text: string): ParsedCommand | null {
  * double pick costs nothing.
  */
 export function prependCommand(value: string, name: string): string {
-  if (parseCommand(value)?.name === name) return value;
+  if (COMMAND_TOKEN_RE.exec(value.trimStart())?.[1] === name) return value;
   return `/${name} ${value}`;
 }

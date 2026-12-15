@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { DEFAULT_COMMANDS, parseCommand, prependCommand } from "../src/commands";
+import { DEFAULT_COMMANDS, commandsFor, parseCommand, prependCommand } from "../src/commands";
 
 describe("parseCommand resolves the leading command token", () => {
   it("returns the command and no args for a bare token", () => {
@@ -27,6 +27,26 @@ describe("parseCommand resolves the leading command token", () => {
 
   it("only fires on the LEADING token", () => {
     expect(parseCommand("please /compact this")).toBeNull();
+  });
+});
+
+describe("a minion-only command (`/deep`)", () => {
+  it("is a command in a «Посіпака» session only, so the helper `/deep` keeps the token elsewhere", () => {
+    expect(parseCommand("/deep start with S1", { minion: true })).toEqual({ name: "deep", args: "start with S1" });
+    expect(parseCommand("/deep start with S1")).toBeNull();
+    expect(parseCommand("/deep start with S1", { minion: false })).toBeNull();
+    // `/take` stays a command everywhere: outside a minion run the supervisor refuses it.
+    expect(parseCommand("/take")).toEqual({ name: "take", args: "" });
+  });
+
+  it("is offered in a «Посіпака» session's composer only", () => {
+    expect(commandsFor({ minion: true }).map((c) => c.name)).toContain("deep");
+    expect(commandsFor({}).map((c) => c.name)).not.toContain("deep");
+    expect(commandsFor({}).map((c) => c.name)).toContain("take");
+  });
+
+  it("is not prepended twice", () => {
+    expect(prependCommand("/deep start with S1", "deep")).toBe("/deep start with S1");
   });
 });
 

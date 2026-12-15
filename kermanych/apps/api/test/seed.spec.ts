@@ -18,7 +18,7 @@ test("seedDemo populates an empty registry across every status, both modes, and 
   expect(ids.size).toBe(2);
   expect(reg.listSessions().every((s) => ids.has(s.projectId))).toBe(true);
   const sessions = reg.listSessions();
-  expect(sessions.length).toBe(19);
+  expect(sessions.length).toBe(20);
   // The «Синергія» page lists its sessions only; one is seeded so it has an entry.
   expect(sessions.some((s) => s.kind === "agent" && s.synergy && s.branch.startsWith("synergy/"))).toBe(true);
 

@@ -3674,7 +3674,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     if (written?.restartResumes) this.registry.setRestartResumes(id, 0);
     // `/minion` hands the session to «Посіпака» instead of taking it back: it must not attend the
     // run first. A voice transcript is never a command (deliverNow).
-    const cmd = opts.voice ? null : parseCommand(text);
+    const cmd = opts.voice ? null : parseCommand(text, { minion: written?.minion });
     if (cmd?.name === "minion") await this.handToMinion(id, text, cmd.args);
     else if (cmd?.name === "take" || cmd?.name === "deep") await this.takeBackFromMinion(id, text, cmd.args, cmd.name === "deep");
     else {
@@ -3860,7 +3860,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     this.refuseRetiring(id);
     // Refused now, not after a wait: a parked message the harness cannot take would vanish on
     // replay with nobody left to tell (deliverNative's own check).
-    if (row.native && (images?.length || (fromOperator && parseCommand(text)))) throw nativeUnsupported();
+    if (row.native && (images?.length || (fromOperator && parseCommand(text, { minion: row.minion })))) throw nativeUnsupported();
     // Refused before it could park: a removed managed claude-code row never spawns again.
     this.refuseManagedClaude(row);
     const parked = replay ?? (() => this.deliver(id, text, mode === "prompt" && this.turnRunning(row) ? "follow_up" : mode, images, fromOperator, undefined, opts));
@@ -3893,7 +3893,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // command line stays in the transcript, the way a helper's slash does.
     // A voice transcript is never a command: speech that happens to start with a slash is speech.
     if (fromOperator && !opts.voice) {
-      const cmd = parseCommand(text);
+      const cmd = parseCommand(text, { minion: s?.minion });
       if (cmd) {
         this.appendEntry(id, this.userEntry(text));
         await this.runCommand(id, l.rpc, cmd);

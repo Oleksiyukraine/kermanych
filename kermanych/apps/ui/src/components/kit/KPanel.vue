@@ -224,6 +224,7 @@
         :usage="session.usage"
         :files="session.worktree && !session.worktreePath ? null : { kind: 'session', id: session.id }"
         :predict="session.native ? null : session.id"
+        :minion="session.minion"
         :voice="voiceable"
         :voice-active="!!voice"
         :voice-modes="voiceModes"

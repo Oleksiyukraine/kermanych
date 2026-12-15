@@ -323,9 +323,11 @@ export {
 } from "./helpers";
 export {
   DEFAULT_COMMANDS,
+  commandsFor,
   parseCommand,
   prependCommand,
   type CommandDef,
+  type CommandScope,
   type ParsedCommand,
 } from "./commands";
 export {

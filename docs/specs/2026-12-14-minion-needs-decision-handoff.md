@@ -73,6 +73,12 @@ board shows must be in the operator's language and say first which decision is n
     contract says the same.
 11. **A plain answer** to a stopped run is unchanged (decision 9 of the 2026-10-23 spec): the run
     stays the minion's, attended. `/take` is the way out of the minion's rules.
+12. **`/deep` is a command only in a minion session** (amended 2026-12-15). `/deep` is also the
+    helper «Думай глибше» (`ultrathink`). As a command everywhere, it refused every `/deep` in an
+    ordinary session. So `deep` is `minionOnly` in `DEFAULT_COMMANDS`: `parseCommand(text,
+    { minion })` resolves it only for a session with `minion`, and the composer's `/` list offers
+    it only there (and hides the helper of the same name there). Anywhere else `/deep` is the
+    helper, as before. `/take` has no helper and stays refused outside a minion run.
 
 ## Changes
 
@@ -114,8 +120,8 @@ board shows must be in the operator's language and say first which decision is n
     the failure count stays where it was;
   - `/take` on a poll-started run still working: its child is stopped, the new one gets
     `minionTakebackPrompt("", { deep: false })` and the ask tools, the running count drops to 0;
-    `/take` on a session that is no minion run, and `/deep` on the one just taken back, are refused
-    with `minion_takeback_unsupported`.
+    `/take` on a session that is no minion run is refused with `minion_takeback_unsupported`;
+    `/deep` on the session just taken back is the helper (`ultrathink`), per decision 12.
 - core `vitest run`: 683 passed (the code-list exhaustiveness spec included).
 - ui `vitest run test/i18n-completeness.spec.ts test/minion-view.spec.ts`: 27 passed.
 - `tsc --noEmit` (api) and `vue-tsc --noEmit` (ui): clean.
