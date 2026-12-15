@@ -2955,6 +2955,15 @@ export const uk = {
       checkTools: 'Інструменти',
       checkStderr: 'Останні рядки stderr',
       checkAuth: 'Сервер вимагає входу (OAuth). Увійдіть у самому агенті: /mcp в omp або claude, codex mcp login.',
+      // A local server whose command Kermanych does not find on this machine
+      // (docs/specs/2026-12-15-mcp-missing-command.md).
+      missingCommand: {
+        install: 'На цьому компʼютері немає команди {command}, тож сервер не запуститься ні в агента, ні в перевірці. Встановіть її в терміналі командою нижче й натисніть «Оновити»; якщо вона й далі не знаходиться, перезапустіть Керманич.',
+        unknown: 'На цьому компʼютері немає команди {command}, тож сервер не запуститься ні в агента, ні в перевірці. Встановіть її й натисніть «Оновити»; якщо вона й далі не знаходиться, перезапустіть Керманич.',
+        recheck: 'Оновити',
+      },
+      copyCommand: 'Скопіювати',
+      commandCopied: 'Команду скопійовано',
       edit: 'Змінити',
       remove: 'Видалити',
       removeTitle: 'Видалити «{name}»?',
