@@ -299,8 +299,17 @@ export type McpCodexConflict = { current: CodexTable; next: CodexTable };
 /** What a write answers: the fresh view, or the codex table it stopped at (nothing was written). */
 export type McpWriteResult = { view: McpProjectView } | { conflict: McpCodexConflict };
 
+/**
+ * Whether «Перевірити» proved the server's credentials. `verified`: a request to the service's own
+ * API with them was accepted (the Supabase server). `unchecked`: a stdio server given environment
+ * variables, which may answer `tools/list` without using them, so a bad key shows only when a
+ * tool is called. Absent: the server is given no keys, or it is an HTTP server, whose own answer
+ * already went through its headers.
+ */
+export type McpCheckKeys = "verified" | "unchecked";
+
 export type McpCheckResult =
-  | { ok: true; tools: { name: string; description: string }[]; ms: number }
+  | { ok: true; tools: { name: string; description: string }[]; ms: number; keys?: McpCheckKeys }
   | { ok: false; error: string; auth?: true; stderr: string[]; ms: number };
 
 // The runtimes local MCP servers are launched through, by the command a definition names. macOS

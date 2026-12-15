@@ -745,7 +745,8 @@ card runs it. The session reads the project's checkout as it is: no worktree, no
 workspace's other bound projects; it runs in «Керманич» only. In this mode the form drops «Гілка»,
 the worktree and «Режим», keeps one repository, and shows «Доступ до даних»: the repository's MCP
 servers (the git root's and the base branch's), each ticked and checked on this machine with
-«Перевірити»'s check — ✓, or ✗ with the reason (an unset variable, an OAuth sign-in, the error).
+«Перевірити»'s check — ✓, or ✗ with the reason (an unset variable, an OAuth sign-in, the error); a
+stdio server whose keys the check could not prove says «ключі не перевірено» next to its ✓.
 «Запустити» waits until every ticked server works; a server this question does not need can be
 unticked, and a repository without MCP servers cannot host an investigation. Under the list a
 warning says when the checkout is behind or ahead of `origin/<base>`; the agent is told the same.
@@ -3416,7 +3417,13 @@ request reaches every new session before the checkout is pulled.
   card shows one status line («Працює: N інструментів», or «Не запускається» and the error) with
   the tool list or the server's last stderr lines folded under it (60 s limit, because `npx -y`
   downloads on first use). A 401/403 from a URL server means it signs in with OAuth: sign in
-  inside the harness (`/mcp` in omp or claude, `codex mcp login`). The api remembers each answer
+  inside the harness (`/mcp` in omp or claude, `codex mcp login`). A stdio server can list its
+  tools without touching its keys, so a stdio server given `env` reads «Запускається: N
+  інструментів» with «Ключі доступу не перевірено» under it: a bad key shows only when a tool is
+  called. The Supabase server (`@supabase/mcp-server-supabase`) is the exception: the check also
+  asks the Management API (`GET /v1/projects/<project-ref>`, or `/v1/projects`) with the token,
+  project and `--api-url` the server would use, and a 401 (or a 403/404 for the project) fails the
+  check with the reason; an accepted token adds «Ключ доступу перевірено». The api remembers each answer
   in memory, by the server's definition with its variables expanded, and a «Розслідування» launch
   reuses one of the last five minutes instead of starting the server again (see
   [«Розслідування»](#workspaces-projects-and-tasks)).

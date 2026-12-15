@@ -5,6 +5,9 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import type { McpServerDef } from "@kermanych/core";
 import { McpError, McpService } from "../src/mcp/mcp.service";
 import { commandFound, mcpLaunchEnv, replaceCodexTableText } from "../src/mcp/mcp-files";
@@ -282,6 +285,47 @@ test("«Перевірити» lists a stdio server's tools and stops its whole 
   const pid = Number(readFileSync(pidFile, "utf8"));
   await sleep(100);
   expect(() => process.kill(pid, 0)).toThrow();
+});
+
+// The Supabase server lists its tools with any token; the check asks the Management API with the
+// same token, project and API URL, here a local stand-in that knows one good token.
+test("«Перевірити» turns down a Supabase server whose token the API rejects, and proves a good one", async () => {
+  write("server.cjs", SERVER, dir);
+  const seen: string[] = [];
+  const api = createServer((req, res) => {
+    seen.push(`${req.url} ${req.headers.authorization}`);
+    const good = req.headers.authorization === "Bearer sbp_good";
+    res.writeHead(good ? 200 : 401, { "Content-Type": "application/json" }).end(JSON.stringify(good ? { id: "ref1" } : { message: "Invalid access token" }));
+  });
+  api.listen(0, "127.0.0.1");
+  await once(api, "listening");
+  try {
+    const { port } = api.address() as AddressInfo;
+    const def = (token: string): McpServerDef => ({
+      kind: "stdio",
+      command: process.execPath,
+      args: [join(dir, "server.cjs"), "@supabase/mcp-server-supabase@latest", "--project-ref=ref1", `--api-url=http://127.0.0.1:${port}/`],
+      env: { PID_FILE: join(dir, "child.pid"), SUPABASE_ACCESS_TOKEN: token },
+    });
+    expect(await checkMcpServer(def("sbp_revoked"), dir, { PATH: process.env.PATH ?? "" })).toMatchObject({
+      ok: false,
+      error: expect.stringContaining("Supabase rejected the access token (HTTP 401: Invalid access token)"),
+    });
+    expect(await checkMcpServer(def("sbp_good"), dir, { PATH: process.env.PATH ?? "" })).toMatchObject({ ok: true, keys: "verified", tools: [{ name: "echo" }] });
+    expect(seen).toEqual(["/v1/projects/ref1 Bearer sbp_revoked", "/v1/projects/ref1 Bearer sbp_good"]);
+  } finally {
+    api.close();
+  }
+});
+
+test("«Перевірити» says a stdio server's keys went unchecked, and has none to check without env", async () => {
+  write("server.cjs", SERVER, dir);
+  const pidFile = join(dir, "child.pid");
+  const env = { PATH: process.env.PATH ?? "", PID_FILE: pidFile };
+  expect(await checkMcpServer({ kind: "stdio", command: process.execPath, args: [join(dir, "server.cjs")], env: { API_KEY: "k" } }, dir, env)).toMatchObject({ ok: true, keys: "unchecked" });
+  const bare = await checkMcpServer({ kind: "stdio", command: process.execPath, args: [join(dir, "server.cjs")], env: {} }, dir, env);
+  expect(bare).toMatchObject({ ok: true });
+  expect(bare).not.toHaveProperty("keys");
 });
 
 test("«Перевірити» reports a server that exits, with its stderr", async () => {

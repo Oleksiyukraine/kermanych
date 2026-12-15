@@ -160,7 +160,10 @@
 
               <div v-if="checks[rowKey(s)]" class="mcp__check" :class="checks[rowKey(s)]!.ok ? 'mcp__check--ok' : 'mcp__check--fail'">
                 <template v-if="checks[rowKey(s)]!.ok">
-                  <p class="mcp__check-status">✓ {{ t('aiTeam.mcp.checkOk', { n: okTools(s).length, ms: checks[rowKey(s)]!.ms }, okTools(s).length) }}</p>
+                  <p class="mcp__check-status">
+                    ✓ {{ t(okKeys(s) === 'unchecked' ? 'aiTeam.mcp.checkStarts' : 'aiTeam.mcp.checkOk', { n: okTools(s).length, ms: checks[rowKey(s)]!.ms }, okTools(s).length) }}
+                  </p>
+                  <p v-if="okKeys(s)" class="mcp__hint">{{ t(okKeys(s) === 'unchecked' ? 'aiTeam.mcp.checkKeysUnchecked' : 'aiTeam.mcp.checkKeysVerified') }}</p>
                   <details v-if="okTools(s).length" class="mcp__fold">
                     <summary>{{ t('aiTeam.mcp.checkTools') }}</summary>
                     <ul class="mcp__tools">
@@ -376,6 +379,10 @@ async function check(s: McpServerRow): Promise<void> {
 function okTools(s: McpServerRow) {
   const c = checks[rowKey(s)];
   return c?.ok ? c.tools : [];
+}
+function okKeys(s: McpServerRow) {
+  const c = checks[rowKey(s)];
+  return c?.ok ? c.keys : undefined;
 }
 function failed(s: McpServerRow) {
   const c = checks[rowKey(s)];
