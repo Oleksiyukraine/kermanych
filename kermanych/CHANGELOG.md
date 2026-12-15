@@ -4,6 +4,46 @@ What changed in each release of the Kermanych desktop app. The newest version is
 The release workflow publishes a version's section as its GitHub Release notes, and the app
 shows it as «What's new». Write each section for the people who use the app, in English.
 
+## 1.7.0 — 2026-12-15
+
+### New
+
+- «Розслідування»: a new task mode for questions like «what happened to this record or
+  incident». Before it starts, Kermanych checks that the agent can reach your data through the
+  project's MCP servers. The agent only reads, works without a branch, and ends with a timeline,
+  the cause, the evidence and a verdict. «Виправити» turns the investigation into a fix on a
+  branch.
+- «Тестування»: a finished run has an «Обговорення» tab, and each step has «Оскаржити». Any
+  project member can explain why a verdict is wrong. The tester agent then changes the verdict or
+  explains why it keeps it, and the run's status follows.
+- A «Посіпака» run that stopped on «потрібне рішення» is no longer a dead end. «Продовжити зі
+  мною» (`/take`) or «Продовжити як глибокий аналіз» (`/deep`) continue the same session with you.
+- Prompt history in every composer: ↑ at the start of the text brings back earlier prompts, ↓ at
+  the end goes forward, and Ctrl+R searches them. In an agent's composer, Kermanych suggests the
+  next word in grey text: Tab or → takes it.
+- A «⋮» menu, or a right click, on sidebar workspace and project rows. It holds new task, open in
+  editor or Finder, copy the path, Pull, terminal, files and settings, with keyboard shortcuts.
+- Click an attached or pasted image to open it full size, with zoom and ← / → between images.
+- Drag the ЦТ character anywhere in the window. It remembers the spot and turns to face the
+  window when it stands in the right half.
+- «Пульт» settings: the ✦ button next to «Перевірити знову» explains in a few lines what blocks
+  remote access and how to fix it.
+
+### Improvements
+
+- «Знахідки» lists open vulnerabilities first, in their own block, and the tab shows how many
+  there are (⚠). An open finding that matches one already filed is marked «схожу подано».
+- «Куди: Дошка / Jira / Plane» is in every new task form, not only for findings and test runs.
+- «Додати репозиторій…» is disabled while the agent works, and says why. After you add a
+  repository, the session opens «Лог».
+
+### Fixes
+
+- «Пульт» on macOS now sees a signed-in Tailscale. Before, it could show «Tailscale не запущено
+  або не виконано вхід» or hang when Kermanych was opened from the Dock.
+- Scheduled agent runs no longer fail when the Mac is asleep at their time. They start once the
+  machine is fully awake and online, and one stuck launch no longer holds up the others.
+
 ## 1.6.0 — 2026-12-09
 
 ### New
