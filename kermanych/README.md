@@ -676,10 +676,12 @@ opens the next question and <kbd>⌘Enter</kbd> sends.
 The session waits as «потребує уваги» on «Агенти», on «Пульт» and in the voice conversation
 meanwhile. A message you write instead — in the composer, from the phone or by voice — closes
 the form and reaches the agent in its place, so you can ask what a question means or say that no
-option fits. The form says so in a line over its buttons, whose «Напишіть агенту» puts the caret
-in the composer, and the composer's placeholder reads «Або напишіть агенту своїми словами — анкета
-закриється» while the form waits; on «Пульт» the same line stands under the form's title. There
-is no «Скасувати», ■ stops the agent as usual. A stopped child (app quit, crash, `/minion`) takes its
+option fits. The form leads there itself: «Жоден не підходить» beside «Надіслати» puts the caret in
+the composer, whose placeholder asks what is wrong with the options while the form waits; once
+the composer holds text, the form fades back (it reads in full again once the focus is in it)
+and its bar says «Ваше повідомлення замінить анкету — агент отримає його замість
+відповідей». «Пульт» does the same with its form and composer. There is no «Скасувати», ■ stops
+the agent as usual. A stopped child (app quit, crash, `/minion`) takes its
 pending form with it and the agent asks again. «Посіпака», a scheduled run in flight, discussion
 branches and native sessions do not get the tool (native sessions ask through their harness's
 own form in the terminal). The default `deep-analysis` skill, the «Глибокий аналіз» prompt and
@@ -688,7 +690,7 @@ question at a time when you ask for it; the tool's own description tells them ho
 what they write (no numbers in the labels: the form numbers the options; Markdown in the
 question and the descriptions). Specs: `docs/specs/2026-12-02-decision-questionnaire.md`,
 `docs/specs/2026-12-05-decision-form-layout.md` (the form's layout),
-`docs/specs/2026-12-15-decision-form-free-reply-hint.md` (the line about writing instead).
+`docs/specs/2026-12-15-decision-form-free-reply-hint.md` (the way out by a message).
 
 **Switching «Анкета рішень» off.** «Налаштування → ШІ-провайдер → «Анкета рішень»» (on by default,
 this machine only) brings back the way agents asked before the form: with it off, no session gets

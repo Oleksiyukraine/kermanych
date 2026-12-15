@@ -6,6 +6,7 @@ import { computed, nextTick, onMounted, ref, watch } from "vue";
 // Values from core's own modules, not the barrel: the barrel drags the whole CJS core (prompts,
 // parsers) into the phone bundle.
 import { ACTIVE_STATUSES, INTERACTIVE_UI_METHODS } from "@kermanych/core/status";
+import { isQuestionnaire } from "@kermanych/core/decision-questionnaire";
 import { useAction, useLoadPhase, usePending } from "../lib/async";
 import { statusText, t } from "../lib/i18n";
 import { goList } from "../lib/route";
@@ -38,6 +39,10 @@ const question = computed(() => {
   return s && s.status === "waiting_input" && !s.native && req && req.method !== "human_step" && INTERACTIVE_UI_METHODS[req.method] ? req : undefined;
 });
 const nativeAsks = computed(() => session.value?.native === true && session.value.status === "waiting_input");
+// The composer under the form: «Жоден не підходить» puts the caret there, and its text makes a
+// waiting «Анкета рішень» step back (docs/specs/2026-12-15-decision-form-free-reply-hint.md).
+const composer = ref<InstanceType<typeof MessageComposer>>();
+const drafting = ref(false);
 
 // ── Stop, with a confirm; pending until the session's update shows it stopped ──
 const confirming = ref(false);
@@ -126,9 +131,16 @@ watch(
     </button>
 
     <footer v-if="session" class="session__dock pad-x">
-      <QuestionForm v-if="question" :key="question.id" :session-id="id" :request="question" />
+      <QuestionForm
+        v-if="question"
+        :key="question.id"
+        :session-id="id"
+        :request="question"
+        :superseded="drafting"
+        @reply="composer?.focus()"
+      />
       <p v-else-if="nativeAsks" class="session__native">{{ t("question.native") }}</p>
-      <MessageComposer :session-id="id" />
+      <MessageComposer ref="composer" :session-id="id" :form="isQuestionnaire(question)" @drafting="drafting = $event" />
     </footer>
 
     <div v-if="confirming" class="sheet" @click.self="!stopBusy && (confirming = false)">

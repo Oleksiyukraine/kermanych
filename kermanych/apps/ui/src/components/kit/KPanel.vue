@@ -82,6 +82,7 @@
         :request="questionnaire"
         :answering="answering"
         :reply="!isMerged && !composerDisabled"
+        :superseded="!isMerged && !!draft.trim()"
         @answer="(res) => emit('answer', res)"
         @open="showQuestion"
         @reply="focusComposer"
@@ -462,7 +463,7 @@ function attachImages(files: File[]): boolean {
   return true;
 }
 defineExpose({ restoreDraft, dictationHost, attachImages, focusForm });
-// «Напишіть агенту» in a waiting form: the caret goes to the composer, whose message replaces the form.
+// «Жоден не підходить» in a waiting form: the caret goes to the composer, whose message replaces the form.
 function focusComposer(): void {
   composerEl.value?.field()?.focus();
 }

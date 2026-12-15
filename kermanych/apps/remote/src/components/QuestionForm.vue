@@ -17,7 +17,10 @@ import { actions } from "../lib/store";
 import DecisionForm from "./DecisionForm.vue";
 import KButton from "./KButton.vue";
 
-const props = defineProps<{ sessionId: string; request: RpcExtensionUIRequest }>();
+// `superseded`: the composer holds a message that will replace the form; `reply`: «Жоден не
+// підходить» in the form — the screen puts the caret in its composer.
+const props = defineProps<{ sessionId: string; request: RpcExtensionUIRequest; superseded: boolean }>();
+const emit = defineEmits<{ reply: [] }>();
 
 const text = ref("");
 /** Which button sent the answer that is running — that one spins, every one is locked. */
@@ -55,9 +58,6 @@ const spins = (button: string) => busy.value && pressed.value === button;
   <section class="question" :aria-busy="locked || undefined">
     <h2 class="question__title">{{ questionnaire ? t("question.form") : request.title || t("question.title") }}</h2>
     <p v-if="request.message" class="question__message">{{ request.message }}</p>
-    <!-- The way out when no option fits: the composer under the form
-         (docs/specs/2026-12-15-decision-form-free-reply-hint.md). -->
-    <p v-if="questionnaire" class="question__message">{{ t("question.formReply") }}</p>
 
     <DecisionForm
       v-if="questionnaire"
@@ -65,7 +65,9 @@ const spins = (button: string) => busy.value && pressed.value === button;
       :questions="questionnaire.questions"
       :locked="locked"
       :sending="spins('decisions')"
+      :superseded="superseded"
       @send="(decisions) => run('decisions', { type: 'decisions', decisions })"
+      @reply="emit('reply')"
     />
 
     <div v-else-if="request.method === 'select'" class="question__options">

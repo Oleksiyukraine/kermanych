@@ -7,11 +7,17 @@
        when narrow; a single question has no list. Every question opens on the agent's
        recommendation. «Свій варіант» and «+ коментар» share one line, and their text field shows
        only when asked for. The last line («Далі», «Надіслати») sticks to the bottom of the log.
-       No «Скасувати»: the way out is a message from the composer, which replaces the form — and
-       the form says so in a line over its buttons, since an operator whose answer is not among
-       the options otherwise reads the form as a dead end
-       (docs/specs/2026-12-15-decision-form-free-reply-hint.md). -->
-  <div ref="rootEl" class="k-decision" :aria-busy="answering || undefined" @keydown="onKeydown">
+       No «Скасувати»: the way out is a message from the composer, which replaces the form. The
+       form leads there itself (docs/specs/2026-12-15-decision-form-free-reply-hint.md): «Жоден
+       не підходить» in the action bar puts the caret in the composer, and while the composer
+       holds text the form steps back and its bar says the message will take its place. -->
+  <div
+    ref="rootEl"
+    class="k-decision"
+    :class="{ 'k-decision--superseded': superseded }"
+    :aria-busy="answering || undefined"
+    @keydown="onKeydown"
+  >
     <div class="k-decision__head mono">
       <span>{{ t('kit.decisionForm.head') }}</span>
       <span v-if="many" class="k-decision__count">{{ t('kit.decisionForm.count', { n: questions.length }, questions.length) }}</span>
@@ -138,18 +144,11 @@
       </div>
     </div>
 
-    <!-- The way out when no option fits: a message to the agent. Shown only where a composer
-         takes it (`reply`); the link puts the caret there. -->
-    <i18n-t v-if="reply" keypath="kit.decisionForm.reply" tag="p" class="k-decision__reply">
-      <template #write>
-        <button type="button" class="k-decision__reply-link" :disabled="answering" @click="emit('reply')">
-          {{ t('kit.decisionForm.replyLink') }}
-        </button>
-      </template>
-    </i18n-t>
-
     <div class="k-decision__foot">
-      <span class="k-decision__hint mono" :class="{ 'k-decision__hint--warn': invalid >= 0 }">{{ hint }}</span>
+      <span class="k-decision__hint mono" :class="hintClass" aria-live="polite">{{ hint }}</span>
+      <KBtn v-if="reply && !superseded" variant="ghost" :disabled="answering" @click="emit('reply')">
+        {{ t('kit.decisionForm.none') }}
+      </KBtn>
       <KBtn v-if="place.open < questions.length - 1" variant="secondary" :disabled="answering" @click="next">
         {{ t('kit.decisionForm.next') }}<KKbd tone="muted" class="k-decision__kbd">⏎</KKbd>
       </KBtn>
@@ -177,12 +176,14 @@ const props = defineProps<{
   // The answer is being delivered, and stays so until the session drops the request
   // (AgentsPage's `answerKey` pending mark): the form is locked.
   answering?: boolean | undefined;
-  // A composer is there to write in instead: the form says so, and «напишіть агенту» emits `reply`.
+  // A composer is there to write in instead: «Жоден не підходить» shows and emits `reply`.
   reply?: boolean | undefined;
+  // The composer holds a message, which will replace the form once sent: the form steps back.
+  superseded?: boolean | undefined;
 }>();
 
 // `open`: the operator opened a question — the log brings its first line into view (KPanel).
-// `reply`: the operator wants to write to the agent instead — the host puts the caret in its composer.
+// `reply`: no option fits — the host puts the caret in its composer.
 const emit = defineEmits<{ answer: [res: RpcExtensionUIResponse]; open: []; reply: [] }>();
 
 const drafts = useDecisionDrafts();
@@ -210,10 +211,15 @@ const html = computed(() =>
 const rows = computed(() => questions.value.map((q, i) => decisionRow(q, answers.value[i]!)));
 
 const hint = computed(() => {
+  if (props.superseded) return t('kit.decisionForm.superseded');
   if (invalid.value >= 0) return many.value ? t('kit.decisionForm.ownEmptyAt', { n: invalid.value + 1 }) : t('kit.decisionForm.ownEmpty');
   const seen = place.value.seen.length;
   return seen < questions.value.length ? t('kit.decisionForm.seen', { seen, total: questions.value.length }) : '';
 });
+
+const hintClass = computed(() =>
+  props.superseded ? 'k-decision__hint--superseded' : invalid.value >= 0 ? 'k-decision__hint--warn' : undefined,
+);
 
 // The text field shows once it is asked for: «Свій варіант», «+ коментар», or text already in it.
 const commenting = ref(new Set<string>());
@@ -727,39 +733,31 @@ function onKeydown(e: KeyboardEvent): void {
   margin-left: 8px;
 }
 
-// The way out by a message: muted prose over the action bar, its link the only control.
-.k-decision__reply {
-  margin: 0;
-  padding: 0 14px 12px;
-  font-family: var(--k-font-ui);
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--k-muted);
+// A message in the composer will replace the form: the questions fade back, still usable, and the
+// bar's line is what is read.
+.k-decision__head,
+.k-decision__body {
+  transition: opacity 0.16s;
 }
 
-.k-decision__reply-link {
-  padding: 0;
-  border: 0;
-  background: none;
-  font: inherit;
+// Back in the form (the focus in it), the questions read in full again. Not on hover: the
+// pointer is still over the form right after «Жоден не підходить».
+.k-decision--superseded {
+  .k-decision__head,
+  .k-decision__body {
+    opacity: 0.4;
+  }
+
+  &:focus-within {
+    .k-decision__head,
+    .k-decision__body {
+      opacity: 1;
+    }
+  }
+}
+
+.k-decision__hint--superseded {
   color: var(--k-text);
-  text-decoration: underline;
-  text-decoration-color: var(--k-line-strong);
-  text-underline-offset: 2px;
-  cursor: pointer;
-
-  &:hover:not(:disabled) {
-    text-decoration-color: var(--k-accent);
-  }
-
-  &:focus-visible {
-    outline: 1px solid var(--k-accent);
-    outline-offset: 2px;
-  }
-
-  &:disabled {
-    cursor: default;
-  }
 }
 
 // A row on two lines: the answer under the header, which may wrap.

@@ -1,4 +1,4 @@
-# «Анкета рішень»: the form says you can write to the agent instead
+# «Анкета рішень»: the form leads to a message when no option fits
 
 - **Date:** 2026-12-15
 - **Branch:** `feature/add-questionnaire-free-reply-hint`
@@ -10,55 +10,64 @@
 
 ## Goal
 
-An operator whose answer is not among the options sees, on the form itself, that the way out is
-a message to the agent.
+An operator whose answer is not among the options finds the way out in the form itself: a
+message to the agent.
 
 ## Context
 
 A message from the composer while the form waits already replaces the form: the tool returns
 «the operator wrote instead: …» and the agent answers it (decision 7); there is no «Скасувати»
-(decision 8). Nothing on screen said so: the form showed options, «Свій варіант», «+ коментар»,
+(decision 8). Nothing in the form led there: it offered options, «Свій варіант», «+ коментар»,
 «Далі» and «Надіслати», and the composer kept its usual placeholder. The phone form
 (`apps/remote`) was the same.
 
 ## Decisions
 
-1. **A line over the form's action bar** (`KDecisionForm`): «Немає потрібної відповіді або питання
-   незрозуміле? Напишіть агенту у полі повідомлення внизу — анкета закриється, а агент прочитає
-   ваш текст і відповість.» Always shown, muted: the case is common, and a line that appears only
-   after some trigger would not be found by the operator who is stuck.
-2. **«Напишіть агенту» is a link that puts the caret in the composer**, so the hint is also the
-   action.
-3. **The composer's placeholder changes while a form waits** to «Або напишіть агенту своїми
-   словами — анкета закриється», where the operator's eye goes when they decide to type.
-4. **The line shows only where a composer takes the message** (`reply` prop: not merged, composer
-   not disabled); the hint would point nowhere otherwise.
-5. **«Пульт» gets the same line under the form's title**; its composer is right under the form.
-   *Rejected:* a «Жоден не підходить» button that sends an empty answer — the agent would learn
-   nothing about why, the same objection as to «Скасувати» (decision 8).
-   *Rejected:* a new sentence in the `ask_decisions` description — the agent already handles a
-   message in place of the form; the gap is the operator's, not the agent's.
+1. **«Жоден не підходить» in the action bar**, a ghost button beside «Далі» and «Надіслати». It names
+   the operator's situation, not the mechanism, and puts the caret in the composer. It sends
+   nothing and does not close the form, so decision 8 stands: the agent still gets a reason, the
+   operator's message.
+2. **The composer's placeholder changes while a form waits**: «Що не так з варіантами? Напишіть
+   агенту — анкета закриється».
+3. **Text in the composer makes the form step back**: the questions fade to 40 %, the bar's hint
+   reads «Ваше повідомлення замінить анкету — агент отримає його замість відповідей», and «Жоден не
+   підходить» goes away. The form stays usable; the focus back in it restores it in full (not the
+   hover: right after the button the pointer is still over the form). Emptying the composer
+   brings the form back.
+4. **Only where a composer takes the message**: not on a merged session or with the composer
+   disabled.
+5. **«Пульт» does the same**: the button, the placeholder, the fade. Its bar puts the hint on its
+   own line, since a phone's width holds three buttons, not a sentence beside them.
+
+*Rejected:* a line of text over the buttons explaining the composer (the first version on this
+branch) — the operator wants the form to lead to the action, not to describe it.
+*Rejected:* «Жоден не підходить» sending an empty answer — the agent learns nothing about why,
+the objection to «Скасувати» (decision 8).
+*Rejected:* a new sentence in the `ask_decisions` description — the agent already handles a
+message in place of the form; the gap is on the operator's side.
 
 ## Changes
 
-- `apps/ui/src/components/kit/KDecisionForm.vue`: `reply` prop, `reply` emit, the `.k-decision__reply`
-  line with its link.
-- `apps/ui/src/components/kit/KPanel.vue`: passes `reply`, focuses the composer on `reply`,
-  the questionnaire placeholder.
-- `apps/ui/src/i18n/{uk,en}/index.ts`: `kit.decisionForm.reply`, `replyLink`, `composerPlaceholder`.
-- `apps/remote/src/components/QuestionForm.vue`, `apps/remote/src/lib/i18n.ts`: `question.formReply`.
+- `apps/ui/src/components/kit/KDecisionForm.vue`: `reply` and `superseded` props, `reply` emit,
+  «Жоден не підходить», the superseded hint and fade.
+- `apps/ui/src/components/kit/KPanel.vue`: passes `reply` / `superseded` (the draft), focuses the
+  composer on `reply`, the questionnaire placeholder.
+- `apps/ui/src/i18n/{uk,en}/index.ts`: `kit.decisionForm.none`, `superseded`, `composerPlaceholder`.
+- `apps/remote/src/components/{DecisionForm,QuestionForm,MessageComposer,SessionScreen}.vue`,
+  `apps/remote/src/lib/i18n.ts`: the same on the phone (`drafting` from the composer,
+  `composer.formPlaceholder`, `question.none`, `question.superseded`).
 
 ## Verification
 
 - `apps/ui`: `vue-tsc --noEmit` clean; `vitest run` on `decision-form`, `i18n-completeness`,
   `i18n-plural` — 46 passed.
-- `apps/remote`: build (`vue-tsc --noEmit` + `vite build`) clean; `test/i18n.spec.ts` — 7 passed.
-- Live preview, `#/kit`: the line shows over «Далі» / «Надіслати»; clicking «Напишіть агенту» puts
-  the focus in that panel's composer, whose placeholder reads «Або напишіть агенту своїми словами —
-  анкета закриється».
-- Not verified: the phone form on a device (needs a paired phone); only its build and i18n test ran.
+- `apps/remote`: `vue-tsc --noEmit` clean, `vite build` clean, `test/i18n.spec.ts` — 7 passed.
+- Live preview, `#/kit`: «Жоден не підходить» stands beside «Далі» / «Надіслати»; clicking it puts
+  the focus in that panel's composer with the new placeholder; a typed character fades the form
+  and switches the bar's hint; deleting it brings the form and the button back.
+- Not verified: the phone form on a device (needs a paired phone); only its type check, build
+  and i18n test ran.
 
 ## Documentation impact
 
-`kermanych/README.md`, «Анкета рішень»: the line over the buttons, the composer's placeholder and
-the line on «Пульт».
+`kermanych/README.md`, «Анкета рішень»: «Жоден не підходить», the placeholder, the fade, «Пульт».

@@ -2,14 +2,17 @@
 // Sending a message from the phone, photos from the camera included (decision 3). POST /message.
 // The text and photos stay in the composer until the api accepts them, so a refused send (a
 // native agent mid-work → native_busy; a «/command», which the phone may not run) loses nothing.
-import { computed, nextTick, ref } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import { useAction } from "../lib/async";
 import { t } from "../lib/i18n";
 import { MAX_IMAGES, prepareImage, type PreparedImage } from "../lib/images";
 import { actions } from "../lib/store";
 import KButton from "./KButton.vue";
 
-const props = defineProps<{ sessionId: string }>();
+// `form`: an «Анкета рішень» waits, which a message replaces: the placeholder says what to write.
+const props = defineProps<{ sessionId: string; form?: boolean }>();
+// `drafting`: the field holds text — a waiting form steps back (docs/specs/2026-12-15-decision-form-free-reply-hint.md).
+const emit = defineEmits<{ drafting: [on: boolean] }>();
 
 const text = ref("");
 const images = ref<PreparedImage[]>([]);
@@ -18,6 +21,11 @@ const picker = ref<HTMLInputElement>();
 const photoError = ref<string | null>(null);
 
 const canSend = computed(() => text.value.trim().length > 0 || images.value.length > 0);
+watch(
+  () => text.value.trim().length > 0,
+  (on) => emit("drafting", on),
+);
+defineExpose({ focus: () => field.value?.focus() });
 
 const { run: send, busy: sending, error: sendError } = useAction(async () => {
   if (!canSend.value) return;
@@ -101,7 +109,7 @@ const error = computed(() => sendError.value ?? photoError.value);
         v-model="text"
         class="composer__field"
         rows="1"
-        :placeholder="t('composer.placeholder')"
+        :placeholder="t(form ? 'composer.formPlaceholder' : 'composer.placeholder')"
         :disabled="sending"
         enterkeyhint="enter"
         @input="fit"
