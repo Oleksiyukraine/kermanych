@@ -3366,6 +3366,11 @@ request reaches every new session before the checkout is pulled.
   when the checkout is on the base branch «Підтягнути» pulls it in (the footer's
   `git pull --ff-only`), after which it is edited as usual.
 - **Problems come with their fix** on the card:
+  - the server's command (`uvx`, `npx`, …) is not on Kermanych's `PATH` on this machine → the
+    install command for this platform when one is known (Homebrew on macOS for `uv`, `node`,
+    `bun` and Docker; on Linux the install scripts of `uv` and `bun`) with «Скопіювати», and
+    «Оновити», which reads the card again. Kermanych takes `PATH` from the login shell once, at
+    start: a command installed somewhere that `PATH` did not have yet is found after a restart;
   - codex has no table for the server → «Додати в codex» (the same definition saved again, which
     writes the table);
   - codex's table differs → «Порівняти» shows both tables and replaces only after you confirm;
