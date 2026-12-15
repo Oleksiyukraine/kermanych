@@ -925,7 +925,7 @@ describe("multi-repo cards", () => {
       bind(registry);
       registry.upsertProject({ id: PROJECT, name: "kermanych", workspaceId: WS, createdAt: NOW });
       registry.upsertProject({ id: BE, name: "Platinum BE", localRepoPath: "/tmp/be", workspaceId: WS, platform: "backend", defaultBranch: "dev", createdAt: NOW });
-      task({ assigneeId: USER, description: "the handoff text", source });
+      task({ assigneeId: USER, description: "the handoff text", source: [source] });
     }
 
     it("asks origin for the source branch and ends the opening prompt with where to read the document in the read-only copy", async () => {
@@ -954,7 +954,7 @@ describe("multi-repo cards", () => {
     it("launches a card whose source project is not on this machine, and says so", async () => {
       const { sup, registry, worktree } = make();
       bind(registry);
-      task({ assigneeId: USER, description: "the handoff text", source });
+      task({ assigneeId: USER, description: "the handoff text", source: [source] });
 
       await sup.createSessionFromTask("task-1", USER);
 

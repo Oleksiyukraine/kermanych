@@ -183,6 +183,46 @@ describe("a document for «Задача →»", () => {
   });
 });
 
+// docs/specs/2026-12-15-task-from-doc-picker.md, decision 1: what the task form's «Документ» offers.
+describe("documents for the task form's «Документ»", () => {
+  const WS = "33333333-cccc-4ccc-8ccc-333333333333";
+  const OLD = "docs/handoffs/old.md";
+  const NEW = "docs/handoffs/new.md";
+
+  it("lists the default branch's Markdown under docs/ and what a session of this machine wrote, live, finished and merged", async () => {
+    // No origin: the base is the local default branch, and nothing goes to the network.
+    for (const d of [fe, be]) git(d, "remote", "remove", "origin");
+    reg.upsertProject({ id: FE, name: "FE", localRepoPath: fe, platform: "web", workspaceId: WS });
+    reg.upsertProject({ id: BE, name: "BE", localRepoPath: be, platform: "backend", workspaceId: WS });
+    write(be, OLD, "# Old\n");
+    write(be, "docs/schema.txt", "not markdown\n");
+    git(be, "add", "-A");
+    git(be, "commit", "-q", "-m", "old handoff");
+    const baseSha = git(be, "rev-parse", "--short", "HEAD");
+    const { id, beWt } = await seed();
+    write(beWt, NEW, "# New\n");
+    write(beWt, "src/api.ts", "export const api = 1;\n");
+
+    const live = await sup.handoverDocs(WS);
+    expect(live).toContainEqual({ projectId: BE, path: OLD, from: { kind: "base", branch: "dev", sha: baseSha } });
+    expect(live).toContainEqual({ projectId: BE, path: NEW, from: { kind: "session", sessionId: id, branch: BRANCH, title: "task", finished: false } });
+    expect(live.map((d) => d.path)).not.toContain("docs/schema.txt");
+    expect(live.map((d) => d.path)).not.toContain("src/api.ts");
+    expect(await sup.handoverDocs("another-workspace")).toEqual([]);
+    expect(await sup.baseDoc(BE, OLD)).toEqual({ path: OLD, content: "# Old\n", binary: false, truncated: false, projectId: BE, branch: "dev", sha: baseSha });
+
+    // «Завершити» retires the worktree: the document is listed from the session's branch.
+    await sup.finishSession(id);
+    expect(await sup.handoverDocs(WS)).toContainEqual({ projectId: BE, path: NEW, from: { kind: "session", sessionId: id, branch: BRANCH, title: "task", finished: true } });
+
+    // Merged and its branch deleted here: the document is on the default branch, and read there.
+    git(be, "merge", "-q", "--no-ff", "-m", "merge", BRANCH);
+    git(be, "branch", "-D", BRANCH);
+    reg.updateSession(id, { status: "merged" });
+    expect(await sup.sessionDoc(id, NEW, BE)).toMatchObject({ path: NEW, content: "# New\n", projectId: BE });
+  });
+});
+
 // Decision 7: each repository answers to its own project's documentation policy.
 describe("the documentation gate per repository", () => {
   const SPEC = "docs/specs/2026-01-01-task.md";

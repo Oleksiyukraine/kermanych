@@ -9,6 +9,7 @@ import type { Task, TaskInsert, TaskPatch, TaskSource } from '@kermanych/cloud';
 import { BRANCH_PREFIXES, INVESTIGATION_CARD_KIND, type BranchPrefix, type FindingKind, type FindingTarget, type ThinkingLevel } from '@kermanych/core';
 import { cardModesFromCard, estimateMinutesFromText, estimateTextFromMinutes, type NewTaskMode } from './tasks-view';
 import { taskRepoIds } from './task-repos';
+import type { DocChip } from './doc-task';
 
 /**
  * Where the editor opened. It decides the starting «Виконавець», whether the launch parameters
@@ -164,7 +165,7 @@ function modesOf(f: TaskFields): { deepAnalysis: boolean; marketer: boolean; inv
 
 /** Columns only an opener knows (the document a card came from, the finding, the prototype). */
 export type TaskInsertExtra = {
-  source?: TaskSource | undefined;
+  source?: TaskSource[] | undefined;
   findingKind?: FindingKind | undefined;
   synergyBranch?: string | undefined;
   /** Overrides the form's base: a pushed prototype goes back to the branch it forked from. */
@@ -195,7 +196,7 @@ export function taskInsertFromFields(f: TaskFields, extra: TaskInsertExtra = {})
     ...(typeof estimate === 'number' ? { estimateMinutes: estimate } : {}),
     ...(branch ? { branch } : {}),
     ...(f.assigneeId ? { assigneeId: f.assigneeId } : {}),
-    ...(extra.source ? { source: extra.source } : {}),
+    ...(extra.source?.length ? { source: extra.source } : {}),
     ...(extra.findingKind ? { findingKind: extra.findingKind } : {}),
     ...(extra.synergyBranch ? { synergyBranch: extra.synergyBranch } : {}),
   };
@@ -262,7 +263,7 @@ export type TaskEditorRequest = {
    * project slot (shared by «Агенти» and «Дошка»), an edited card's own.
    */
   draftKey?: string | null | undefined;
-  /** Read after the editor opened, before the title and text show (a document). */
+  /** Read after the editor opened, before the title and text show («Задача →»: its document). */
   load?: (() => Promise<TaskEditorLoaded>) | undefined;
   /** Images read after the editor opened (a design's or a prototype's screens). */
   loadImages?: (() => Promise<File[]>) | undefined;
@@ -296,6 +297,8 @@ export type TaskEditorRequest = {
 export type TaskEditorLoaded = {
   title?: string | undefined;
   text?: string | undefined;
+  /** Documents the card starts with, read (docs/specs/2026-12-15-task-from-doc-picker.md, decision 14). */
+  docs?: DocChip[] | undefined;
   repos?: string[] | undefined;
   repoChoices?: string[] | undefined;
   deepAnalysis?: boolean | undefined;

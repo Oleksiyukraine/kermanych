@@ -7,7 +7,7 @@ import { realpathSync } from "node:fs";
 import { basename, dirname, join, posix } from "node:path";
 import { Observable, Subject } from "rxjs";
 import { RegistryService } from "../registry/registry.service";
-import { READ_COPY_FOLDER, WorktreeService, type ChangedFile } from "../worktree/worktree.service";
+import { READ_COPY_FOLDER, WorktreeService, type BranchFetch, type ChangedFile } from "../worktree/worktree.service";
 import { StartupGcService } from "../gc/startup-gc.service";
 import type { SplitDiff } from "../worktree/split-diff";
 import { createRuntime, type AgentRuntime, type HostToolContent, type RuntimeLaunchOpts } from "../runtime/agent-runtime";
@@ -122,6 +122,8 @@ import {
   type TreeEntry,
   type FileContent,
   type SessionDoc,
+  type HandoverDoc,
+  type BaseDoc,
   taskSourceBlock,
   type ThinkingLevel,
   type ToolLine,
@@ -193,6 +195,7 @@ import {
   reposBlock,
   readReposBlock,
   type ReadRepoEntry,
+  type TaskSourceEntry,
   repoScopeNote,
   docsWriteRepo,
   sessionFolderOf,
@@ -1959,7 +1962,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // that document and the code it describes are now ends the opening prompt. Part of the
     // prompt itself, so a launch parked for a slot replays it. Not for a native harness, which
     // gets no read-only copies to look in.
-    else if (task.source && !native)
+    else if (task.source?.length && !native)
       firstPrompt = `${task.description ?? task.title}\n\n${await this.taskSourceNote(task.source, [project, ...linked.map((l) => l.project)])}`;
     const session = this.registry.createSession({
       projectId: project.id,
@@ -5759,27 +5762,99 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     }
     const project = projectId === s.projectId ? g : this.linkedRepos(s).repos.find((r) => r.repo.projectId === projectId)?.project;
     if (!project) throw new Error("the session has no branch in that repository");
+    // A merged session whose branch was deleted here: its documents are on the default branch now
+    // (docs/specs/2026-12-15-task-from-doc-picker.md, decision 14).
+    if (!(await this.worktree.refExists(project.localRepoPath, `refs/heads/${s.branch}`))) return this.baseDoc(project.id, rel);
     const content = await this.worktree.showFile(project.localRepoPath, s.branch, rel);
     if (content === undefined) throw new Error(`the branch ${s.branch} has no ${rel}`);
     const sha = await this.worktree.fileCommit(project.localRepoPath, rel, s.branch);
     return { path: rel, content, binary: false, truncated: false, projectId, ...(sha ? { sha } : {}) };
   }
 
-  // What a card filed from a document is told about its origin (decision 14): the source branch
-  // is asked of origin now, in the source project's repository (a bounded fetch that answers
-  // «failed» rather than throwing), and the answer names where to read it — the task's own
-  // worktree when the task works in that repository (`repos`), else that repository's read-only
-  // copy.
-  private async taskSourceNote(source: TaskSource, repos: readonly Project[]): Promise<string> {
-    const from = this.registry.listProjects().find((p) => p.id === source.projectId);
-    const about = { project: from?.name ?? "another project of the workspace", branch: source.branch, doc: source.doc, sha: source.sha };
-    if (!from?.localRepoPath) return taskSourceBlock({ ...about, dir: undefined, state: "unknown" });
-    const fetched = await this.worktree.fetchBranch(from.localRepoPath, source.branch);
-    return taskSourceBlock({
-      ...about,
-      dir: repos.some((p) => p.localRepoPath === from.localRepoPath) ? "" : worktreeDir(from.localRepoPath, READ_COPY_FOLDER),
-      state: fetched === "fetched" || fetched === "absent" ? fetched : "unknown",
+  // What a card filed from documents is told about their origin (decision 14; several since
+  // docs/specs/2026-12-15-task-from-doc-picker.md, decision 13): each source branch is asked of
+  // origin now, once per repository and branch, in the source project's repository (a bounded
+  // fetch that answers «failed» rather than throwing) — but not a document taken from the
+  // project's default branch, which is on the base already. The answer names where to read it:
+  // the task's own worktree when the task works in that repository (`repos`), else that
+  // repository's read-only copy.
+  private async taskSourceNote(sources: readonly TaskSource[], repos: readonly Project[]): Promise<string> {
+    const projects = this.registry.listProjects();
+    const fetches = new Map<string, Promise<BranchFetch>>();
+    const entries = await Promise.all(
+      sources.map(async (source): Promise<TaskSourceEntry> => {
+        const from = projects.find((p) => p.id === source.projectId);
+        const about = { project: from?.name ?? "another project of the workspace", branch: source.branch, doc: source.doc, sha: source.sha };
+        if (!from?.localRepoPath) return { ...about, dir: undefined, state: "unknown" };
+        const dir = repos.some((p) => p.localRepoPath === from.localRepoPath) ? "" : worktreeDir(from.localRepoPath, READ_COPY_FOLDER);
+        if (from.defaultBranch && source.branch === from.defaultBranch) return { ...about, dir, state: "base" };
+        const key = `${from.localRepoPath}\n${source.branch}`;
+        if (!fetches.has(key)) fetches.set(key, this.worktree.fetchBranch(from.localRepoPath, source.branch));
+        const fetched = await fetches.get(key)!;
+        return { ...about, dir, state: fetched === "fetched" || fetched === "absent" ? fetched : "unknown" };
+      }),
+    );
+    return taskSourceBlock(entries);
+  }
+
+  // The task form's «Документ» (docs/specs/2026-12-15-task-from-doc-picker.md, decision 1): the
+  // Markdown under `docs/` of every project of the workspace bound on this machine, as its default
+  // branch holds it now (one read per checkout, cached two minutes), and the documents the agent
+  // sessions of this machine created or changed in those repositories — from the worktree while it
+  // stands, else from the session's branch, while that branch is still here. A repository or a
+  // session that cannot be read is left out; the list is never refused for it.
+  async handoverDocs(workspaceId: string): Promise<HandoverDoc[]> {
+    const projects = this.registry.listProjects().filter((p) => p.workspaceId === workspaceId && p.localRepoPath);
+    const seen = new Set<string>();
+    const base = projects.map(async (p): Promise<HandoverDoc[]> => {
+      if (seen.has(p.localRepoPath)) return [];
+      seen.add(p.localRepoPath);
+      try {
+        const branch = p.defaultBranch || (await this.worktree.currentBranch(p.localRepoPath));
+        const list = await this.worktree.baseDocs(p.localRepoPath, branch);
+        return list.paths.map((path) => ({ projectId: p.id, path, from: { kind: "base", branch, sha: list.sha } }));
+      } catch (err) {
+        console.warn(`[supervisor] no documents of ${p.name} for the task form: ${(err as Error).message}`);
+        return [];
+      }
     });
+    const ids = new Set(projects.map((p) => p.id));
+    const sessions = this.registry
+      .listSessions()
+      .filter((s) => s.kind === "agent" && !s.parentSessionId && !s.native && !s.synergy && s.worktree && s.branch && ids.has(s.projectId))
+      .map(async (s): Promise<HandoverDoc[]> => {
+        try {
+          const finished = !s.worktreePath || s.status === "merged";
+          const from = { kind: "session" as const, sessionId: s.id, branch: s.branch, title: s.name, finished };
+          const repos = [{ project: this.boundProject(s.projectId), dir: s.worktreePath, base: s.baseBranch }, ...this.linkedRepos(s).repos.map((r) => ({ project: r.project, dir: r.repo.worktreePath, base: r.repo.baseBranch }))];
+          const found = await Promise.all(
+            repos.map(async (r) => {
+              const target = r.base || (await this.worktree.currentBranch(r.project.localRepoPath));
+              if (r.dir) return (await this.worktree.changedDocs(r.dir, (await this.worktree.forkPoint(r.dir, target)) || target)).map((path) => ({ projectId: r.project.id, path, from }));
+              if (!target || !(await this.worktree.refExists(r.project.localRepoPath, `refs/heads/${s.branch}`))) return [];
+              return (await this.worktree.changedDocs(r.project.localRepoPath, target, s.branch)).map((path) => ({ projectId: r.project.id, path, from }));
+            }),
+          );
+          return found.flat();
+        } catch (err) {
+          console.warn(`[supervisor] no documents of session ${s.id} for the task form: ${(err as Error).message}`);
+          return [];
+        }
+      });
+    return (await Promise.all([...base, ...sessions])).flat();
+  }
+
+  // One document of «Документ» from a project's default branch (decision 1): as baseDocs listed
+  // it — the same commit — with the commit that last touched it.
+  async baseDoc(projectId: string, path: string): Promise<BaseDoc> {
+    const project = this.boundProject(projectId);
+    const rel = path.trim();
+    const branch = project.defaultBranch || (await this.worktree.currentBranch(project.localRepoPath));
+    const { ref } = await this.worktree.baseDocs(project.localRepoPath, branch);
+    const content = await this.worktree.showFile(project.localRepoPath, ref, rel);
+    if (content === undefined) throw new Error(`${branch || "HEAD"} has no ${rel}`);
+    const sha = await this.worktree.fileCommit(project.localRepoPath, rel, ref);
+    return { path: rel, content, binary: false, truncated: false, projectId, branch, ...(sha ? { sha } : {}) };
   }
 
   // Same resolution as sessionFile; the bytes back the viewer's preview mode (PDF).

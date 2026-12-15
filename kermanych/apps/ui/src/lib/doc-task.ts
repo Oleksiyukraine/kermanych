@@ -1,4 +1,5 @@
-import { DESIGN_SCREENS_DIR, designDirOf, designReadmePath, docsLayoutKind, type Platform } from '@kermanych/core';
+import type { DocReference } from '@kermanych/cloud';
+import { DESIGN_SCREENS_DIR, designDirOf, designReadmePath, docsLayoutKind, type HandoverDoc, type Platform } from '@kermanych/core';
 
 // «Задача з документа» (composables/useDocTaskRequest.ts): a document of a running session
 // becomes a card. The rules that decide WHICH documents, WHERE the card goes and WHAT it carries
@@ -11,12 +12,21 @@ export function isDesignReadme(path: string): boolean {
   return !!dir && path === designReadmePath(dir);
 }
 
-// The documents «Задача →» is offered for: an API request or a handoff goes to the other side's
-// project; a design README goes to whoever implements the screen
-// (docs/specs/2026-10-29-design-tab.md, «From design to implementation»).
+// The documents «Задача →» and the task form's «Документ» are offered for: any Markdown under
+// `docs/` (docs/specs/2026-12-15-task-from-doc-picker.md, decision 2). An API request or a
+// handoff goes to the other side's project with its framing; a design README goes to whoever
+// implements the screen (docs/specs/2026-10-29-design-tab.md, «From design to implementation»);
+// any other document goes as it is.
 export function canTaskFromDoc(path: string): boolean {
-  const kind = docsLayoutKind(path);
-  return kind === 'api-request' || kind === 'handoff' || isDesignReadme(path);
+  return /^docs\/.+\.mdx?$/i.test(path);
+}
+
+// Whether a document is addressed to a project of this platform: a handoff to a client (web or
+// mobile), an API request to a back end. Any other document is addressed to nobody in particular.
+export function docAddressedTo(path: string, platform: Platform | null | undefined): boolean {
+  const framing = docTaskFraming(path);
+  if (framing === 'handoff') return platform === 'web' || platform === 'mobile';
+  return framing === 'apiRequest' && platform === 'backend';
 }
 
 // The title the dialog proposes: the document's first heading, else its file name without the
@@ -41,13 +51,85 @@ export function docTaskTargets<P extends { id: string; workspaceId: string; plat
   path: string,
 ): P[] {
   const others = projects.filter((p) => p.workspaceId === home.workspaceId && p.id !== home.id);
-  if (isDesignReadme(path)) {
+  // A design, and any document that is neither a handoff nor a request, is usually worked on
+  // where it was written: its own project first, the rest of the workspace selectable.
+  if (!docTaskFraming(path)) {
     const own = projects.find((p) => p.id === home.id);
     return own ? [own, ...others] : others;
   }
-  const handoff = docTaskFraming(path) === 'handoff';
-  const wanted = (p: P): boolean => (handoff ? p.platform === 'web' || p.platform === 'mobile' : p.platform === 'backend');
+  const wanted = (p: P): boolean => docAddressedTo(path, p.platform);
   return [...others.filter(wanted), ...others.filter((p) => !wanted(p))];
+}
+
+// ── The task form's «Документ» (docs/specs/2026-12-15-task-from-doc-picker.md) ─────────────────
+
+/**
+ * One document on the form, as a chip over «Завдання» (decision 3). `folder`: a finished
+ * multi-repo session lists its documents by the repository's folder only; the read tells the
+ * project then. `content` is `undefined` while the document is read; `error` says why it was not.
+ */
+export type DocChip = {
+  key: string;
+  doc: HandoverDoc;
+  folder?: string | undefined;
+  content?: string | undefined;
+  sha?: string | undefined;
+  error?: string | undefined;
+};
+
+/** One document in the picker, and the cards that already took it (decision 6). */
+export type DocPick = HandoverDoc & { key: string; takenBy: DocReference[] };
+
+/** Which document, read from where: the same file of a session and of the base are two picks. */
+export function docKey(d: Pick<HandoverDoc, 'projectId' | 'path' | 'from'>): string {
+  return `${d.projectId}\n${d.path}\n${d.from.kind === 'session' ? d.from.sessionId : 'base'}`;
+}
+
+// The cards that took a document (decision 9): it is in a card's `source`, or its path is named
+// in the card's description, as the cards written by hand name it. `except`: the card of the
+// session that wrote it, which names its own document without taking it.
+export function docTakenBy(refs: readonly DocReference[], projectId: string, path: string, except?: string): DocReference[] {
+  return refs.filter((r) => r.id !== except && (r.source?.some((s) => s.projectId === projectId && s.doc === path) || r.description.includes(path)));
+}
+
+// A merged or finished session's document that the default branch holds as well is offered once,
+// from the base; a session still at work keeps its own copy beside the base's, which may differ.
+function withoutStaleCopies(docs: readonly HandoverDoc[]): HandoverDoc[] {
+  const onBase = new Set(docs.filter((d) => d.from.kind === 'base').map((d) => `${d.projectId}\n${d.path}`));
+  return docs.filter((d) => !(d.from.kind === 'session' && d.from.finished && onBase.has(`${d.projectId}\n${d.path}`)));
+}
+
+// Newest first: handoffs and requests are named by date, so the file name orders them.
+const newestFirst = (a: DocPick, b: DocPick): number =>
+  (b.path.split('/').pop() ?? '').localeCompare(a.path.split('/').pop() ?? '') || a.key.localeCompare(b.key);
+
+/**
+ * The picker's two groups (decisions 2 and 6). `here`: handoffs and API requests of the other
+ * repositories of the workspace addressed to a repository of the card — those not yet taken
+ * first, newest first. `rest`: every other document, which the search finds. `repos`: the card's
+ * repositories with their platforms.
+ */
+export function handoverGroups(
+  docs: readonly HandoverDoc[],
+  repos: readonly { id: string; platform?: Platform | null | undefined }[],
+  refs: readonly DocReference[],
+): { here: DocPick[]; rest: DocPick[] } {
+  const picks = withoutStaleCopies(docs).map((d) => ({ ...d, key: docKey(d), takenBy: docTakenBy(refs, d.projectId, d.path) }));
+  const forHere = (d: DocPick): boolean => !repos.some((r) => r.id === d.projectId) && repos.some((r) => docAddressedTo(d.path, r.platform));
+  const here = picks.filter(forHere).sort((a, b) => Number(a.takenBy.length > 0) - Number(b.takenBy.length > 0) || newestFirst(a, b));
+  return { here, rest: picks.filter((d) => !forHere(d)).sort(newestFirst) };
+}
+
+// The documents of the list whose path the task text names, not yet on the card (decision 7):
+// what «Підтягнути як документ» offers. One per document — the base's copy when there is one.
+export function docsNamedIn(text: string, docs: readonly HandoverDoc[], chosen: readonly Pick<HandoverDoc, 'projectId' | 'path'>[]): HandoverDoc[] {
+  const out = new Map<string, HandoverDoc>();
+  for (const d of withoutStaleCopies(docs)) {
+    const id = `${d.projectId}\n${d.path}`;
+    if (!text.includes(d.path) || chosen.some((c) => c.projectId === d.projectId && c.path === d.path)) continue;
+    if (!out.has(id) || d.from.kind === 'base') out.set(id, d);
+  }
+  return [...out.values()];
 }
 
 // The paragraph the card's description gets for the agent on the other side

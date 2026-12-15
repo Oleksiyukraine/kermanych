@@ -118,7 +118,7 @@ describe('taskInsertFromFields', () => {
 
   // A pushed prototype goes back to the branch it forked from, whatever the form says.
   it('takes the opener\'s columns, and its base over the form\'s', () => {
-    const source = { projectId: 'p0', branch: 'feature/api', doc: 'docs/api-requests/x.md' };
+    const source = [{ projectId: 'p0', branch: 'feature/api', doc: 'docs/api-requests/x.md' }];
     expect(taskInsertFromFields(fields, { source, findingKind: 'bug', synergyBranch: 'synergy/x', branch: 'main' })).toMatchObject({
       source,
       findingKind: 'bug',

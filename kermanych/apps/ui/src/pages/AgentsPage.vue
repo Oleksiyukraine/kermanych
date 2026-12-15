@@ -907,10 +907,13 @@
               <dt class="agents__meta-label">{{ t('agents.session.base') }}</dt>
               <dd class="agents__meta-value mono">{{ selectedSession.baseBranch || '—' }}</dd>
             </div>
-            <!-- «Джерело»: the document this task was filed from with «Задача →» (decision 14). -->
+            <!-- «Джерело»: the documents this task was filed from (decision 14; several since
+                 docs/specs/2026-12-15-task-from-doc-picker.md, decision 8). -->
             <div v-if="linkedTask?.source" class="agents__meta-row">
               <dt v-tip="t('agents.session.sourceHint')" class="agents__meta-label">{{ t('agents.session.source') }}</dt>
-              <dd class="agents__meta-value mono">{{ taskSourceLabel(linkedTask.source, projectName) }}</dd>
+              <dd class="agents__meta-value mono">
+                <div v-for="(s, i) in linkedTask.source" :key="i">{{ taskSourceLabel(s, projectName) }}</div>
+              </dd>
             </div>
             <!-- The PR «Створити ПР» opened and what GitHub says about it now. Checked only when
                  the session is selected and eligible (prCheckEligible); otherwise just the link.
@@ -1030,6 +1033,15 @@
                         <span class="agents__diff-del">−{{ d.removed }}</span>
                       </span>
                     </div>
+                    <!-- «Задача →» first: handing the document over with its framing and source is the
+                         action this row is for (docs/specs/2026-12-15-task-from-doc-picker.md, decision 10). -->
+                    <button
+                      v-if="canTaskFromDoc(docFile(d))"
+                      v-tip="t(isDesignReadme(docFile(d)) ? 'agents.docs.toTaskHintDesign' : 'agents.docs.toTaskHint')"
+                      type="button"
+                      class="agents__docs-handover mono"
+                      @click="openDocTask(d)"
+                    >{{ t('agents.docs.toTask') }}</button>
                     <button
                       v-tip="t('agents.docs.copyPath')"
                       type="button"
@@ -1037,13 +1049,6 @@
                       :aria-label="t('agents.docs.copyPath')"
                       @click="copyDocPath(d.path)"
                     ><KIcon name="copy" /></button>
-                    <button
-                      v-if="canTaskFromDoc(docFile(d)) && selectedSession.status !== 'merged'"
-                      v-tip="t(isDesignReadme(docFile(d)) ? 'agents.docs.toTaskHintDesign' : 'agents.docs.toTaskHint')"
-                      type="button"
-                      class="agents__docs-handover mono"
-                      @click="openDocTask(d)"
-                    >{{ t('agents.docs.toTask') }}</button>
                   </div>
                   <div v-else class="agents__docs-row">
                     <button
@@ -1062,13 +1067,8 @@
                         <span class="agents__diff-del">−{{ d.removed }}</span>
                       </span>
                     </button>
-                    <button
-                      v-tip="t('agents.docs.copyPath')"
-                      type="button"
-                      class="agents__docs-copy"
-                      :aria-label="t('agents.docs.copyPath')"
-                      @click="copyDocPath(d.path)"
-                    ><KIcon name="copy" /></button>
+                    <!-- «Задача →» first: handing the document over with its framing and source is the
+                         action this row is for (docs/specs/2026-12-15-task-from-doc-picker.md, decision 10). -->
                     <button
                       v-if="canTaskFromDoc(docFile(d))"
                       v-tip="t(isDesignReadme(docFile(d)) ? 'agents.docs.toTaskHintDesign' : 'agents.docs.toTaskHint')"
@@ -1076,7 +1076,21 @@
                       class="agents__docs-handover mono"
                       @click="openDocTask(d)"
                     >{{ t('agents.docs.toTask') }}</button>
+                    <button
+                      v-tip="t('agents.docs.copyPath')"
+                      type="button"
+                      class="agents__docs-copy"
+                      :aria-label="t('agents.docs.copyPath')"
+                      @click="copyDocPath(d.path)"
+                    ><KIcon name="copy" /></button>
                   </div>
+                  <!-- The cards that took this document (docs/specs/2026-12-15-task-from-doc-picker.md,
+                       decision 11): by `source`, or named in their description. -->
+                  <p v-for="r in takenOf(d)" :key="r.id" class="agents__docs-taken mono">
+                    <button type="button" class="agents__docs-handover mono" @click="router.push({ name: 'board', query: { task: r.id } })">
+                      {{ t('agents.docs.takenBy', { title: r.title, project: projectName(r.projectId) }) }}
+                    </button>
+                  </p>
                   <KDiffView
                     v-if="!changedDocsListOnly && isOpenFile(docFile(d), d.repo)"
                     class="agents__file-diff"
@@ -1293,7 +1307,9 @@ import KMarketerMark from 'components/kit/KMarketerMark.vue';
 import KInvestigationMark from 'components/kit/KInvestigationMark.vue';
 import { useDocTaskRequest } from '../composables/useDocTaskRequest';
 import { useTaskEditor } from 'stores/task-editor';
-import { canTaskFromDoc, isDesignReadme, taskSourceLabel } from '../lib/doc-task';
+import { canTaskFromDoc, docTakenBy, isDesignReadme, taskSourceLabel } from '../lib/doc-task';
+import { useDocReferences } from '../composables/useHandoverDocs';
+import type { DocReference } from '@kermanych/cloud';
 import KMinionMark from 'components/kit/KMinionMark.vue';
 import KScheduleMark from 'components/kit/KScheduleMark.vue';
 import KDecisionMark from 'components/kit/KDecisionMark.vue';
@@ -3732,6 +3748,27 @@ function openDocTask(d: DocRow): void {
   if (!s) return;
   taskEditor.openTaskEditor(docTaskRequest(s, docFile(d), ownRepo.value ? { id: d.repo, folder: d.path.slice(0, d.path.indexOf('/')) } : undefined));
 }
+
+// Who took the session's documents (docs/specs/2026-12-15-task-from-doc-picker.md, decision 11):
+// the workspace's cards, read when «Документація» opens on a session. The session's own card
+// names its documents without taking them.
+const docRefs = useDocReferences();
+watch(
+  () => {
+    const s = detailTab.value === 'docs' ? selectedSession.value : undefined;
+    const ws = s ? projects.byId.get(s.projectId)?.workspaceId : undefined;
+    return s && ws ? `${ws}\n${s.id}` : '';
+  },
+  (key) => {
+    if (key) void docRefs.load(key.split('\n')[0]);
+  },
+  { immediate: true },
+);
+function takenOf(d: DocRow): DocReference[] {
+  const s = selectedSession.value;
+  if (!s || !canTaskFromDoc(docFile(d))) return [];
+  return docTakenBy(docRefs.refs.value, d.repo ?? (ownRepo.value ? '' : s.projectId), docFile(d), s.taskId);
+}
 </script>
 
 <style scoped lang="scss">
@@ -4547,6 +4584,10 @@ function openDocTask(d: DocRow): void {
   min-width: 0;
 }
 .agents__docs-row .agents__file-row { flex: 1; min-width: 0; }
+// «у картці «…»» under a document some card took.
+.agents__docs-taken {
+  margin: 2px 0 0;
+}
 .agents__docs-handover {
   flex: none;
   padding: 2px 0;

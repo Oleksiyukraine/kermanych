@@ -375,23 +375,37 @@ describe("deepAnalysis on a task", () => {
 describe("source on a task", () => {
   const source = { projectId: "p2", branch: "feature/orders", doc: "docs/handoffs/2026-12-05-orders.md", taskId: "t0", sha: "abc1234" };
 
-  it("is selected, mapped when it names a project, a branch and a document, and absent otherwise", async () => {
-    const rows = [{ ...taskRow, source }, { ...taskRow, id: "t2", source: null }, { ...taskRow, id: "t3", source: { branch: "feature/orders" } }];
+  const second = { projectId: "p2", branch: "dev", doc: "docs/handoffs/2026-12-06-payouts.md", sha: "def5678" };
+
+  // An older client wrote one object; several documents are an array
+  // (docs/specs/2026-12-15-task-from-doc-picker.md, decision 8). Either reads as a list.
+  it("is selected, read as a list from an object or an array, and absent otherwise", async () => {
+    const rows = [
+      { ...taskRow, source },
+      { ...taskRow, id: "t2", source: null },
+      { ...taskRow, id: "t3", source: { branch: "feature/orders" } },
+      { ...taskRow, id: "t4", source: [source, { doc: "x" }, second] },
+    ];
     const { client, queries } = fakeClient({ data: rows, error: null });
-    const [filed, plain, broken] = (await listTaskPage(client, ["p1"])).tasks;
+    const [filed, plain, broken, several] = (await listTaskPage(client, ["p1"])).tasks;
     const [, columns] = queries[0]!.ops[0] as [string, string];
     expect(columns.split(", ")).toContain("source");
-    expect(filed!.source).toEqual(source);
+    expect(filed!.source).toEqual([source]);
     expect(plain).not.toHaveProperty("source");
     expect(broken).not.toHaveProperty("source");
+    expect(several!.source).toEqual([source, second]);
   });
 
-  it("is sent on create and never by a patch", async () => {
+  // One document stays an object, so a teammate's older client still reads it (decision 12).
+  it("is sent on create — one document as an object, several as an array — and never by a patch", async () => {
     const { client, queries } = fakeClient({ data: taskRow, error: null });
-    await createTask(client, { projectId: "p1", title: "T", source, createdBy: "u1" });
+    await createTask(client, { projectId: "p1", title: "T", source: [source], createdBy: "u1" });
     expect(queries[0]!.ops[0]).toEqual(["insert", { project_id: "p1", created_by: "u1", title: "T", source }]);
+    const many = fakeClient({ data: taskRow, error: null });
+    await createTask(many.client, { projectId: "p1", title: "T", source: [source, second], createdBy: "u1" });
+    expect(many.queries[0]!.ops[0]).toEqual(["insert", { project_id: "p1", created_by: "u1", title: "T", source: [source, second] }]);
     const patched = fakeClient({ data: taskRow, error: null });
-    await patchTask(patched.client, "t1", { title: "T2", ...{ source } });
+    await patchTask(patched.client, "t1", { title: "T2", ...{ source: [source] } });
     expect(patched.queries[0]!.ops[0]).toEqual(["update", { title: "T2" }]);
   });
 });
