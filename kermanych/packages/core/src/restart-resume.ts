@@ -19,3 +19,8 @@ export const RESTART_RESUME_MAX = 3;
 // of it.
 export const RESTART_RESUME_PROMPT =
   "Kermanych, the app that runs this session, was restarted while you were working, and your turn was cut off. The last tool call may not have finished, and anything you had running (a command, a dev server, a question to the operator) is gone. Check the state you left the work in, then continue from where you stopped. If nothing was left to do, say so in one line.";
+
+// «Продовжити» on a `stopped` session the restart did not cut (the operator's ■, a stopped run):
+// the operator asks the agent to go on. A cut one gets RESTART_RESUME_PROMPT from the same button.
+export const STOPPED_RESUME_PROMPT =
+  "Your turn was stopped earlier, and the operator now asks you to continue. The last tool call may not have finished. Check the state you left the work in, then continue from where you stopped. If nothing was left to do, say so in one line.";

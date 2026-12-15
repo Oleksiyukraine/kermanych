@@ -63,7 +63,7 @@ const restart = useAsyncAction(async () => {
   gap: var(--k-sp-2);
   padding: var(--k-sp-1) var(--k-sp-3);
   border-bottom: 1px solid var(--k-line);
-  background: var(--k-accent-bg);
+  background: color-mix(in srgb, var(--k-accent) 10%, var(--k-surface));
   color: var(--k-text);
   font-size: var(--k-fs-xs);
 }

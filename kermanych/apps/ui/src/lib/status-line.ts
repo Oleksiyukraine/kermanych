@@ -52,6 +52,8 @@ export type StatusLineLoading = {
   runNow?: boolean;
   restart?: boolean;
   resume?: boolean;
+  /** `stopped`: «Продовжити». */
+  continue?: boolean;
   resolve?: boolean;
   loopResume?: boolean;
   loopSend?: boolean;
