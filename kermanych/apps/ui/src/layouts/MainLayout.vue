@@ -2199,10 +2199,8 @@ const pullHint = computed(() => {
 }
 
 // ── Minified (Slack-style) rail — icons only, ~64px wide ─────────────────────
-// Expanded stays label-only, so the leading mark is hidden until the rail is minified.
-.shell__side-inner:not(.shell--min) :deep(.k-nav-item__icon) {
-  display: none;
-}
+// The only nav row here is «Розпочати», and it keeps its rocket at full width too: the mark is
+// what tells the checklist apart from the workspace tree below it.
 // A 76px rail has room for the icons and the toggle, nothing else.
 .shell--min .shell__side-label {
   display: none;
@@ -2351,6 +2349,15 @@ const pullHint = computed(() => {
   list-style: none;
 }
 
+// The tree is the one part of the sidebar that grows with the account, so it scrolls inside
+// the frame. Without `min-height: 0` a flex item never shrinks below its content, and a long
+// tree pushed the foot's «« past the frame's bottom border.
+.shell__projects {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
 // A group is the header plus its children; the gap between GROUPS is the parent list's.
 .shell__group {
   display: flex;
@@ -2363,10 +2370,12 @@ const pullHint = computed(() => {
   margin-top: var(--k-sp-1);
 }
 
+// No margin of its own: the checklist row's padding and the column's gap already space it, and
+// a margin on top of both left an empty band under «Розпочати».
 .shell__divider {
+  flex: none;
   height: 1px;
   background: var(--k-line);
-  margin: var(--k-sp-2) 0;
 }
 
 .shell__side-label--row {
@@ -2404,6 +2413,7 @@ const pullHint = computed(() => {
 
 // The sidebar's foot: the collapse toggle alone, pinned to the bottom and right-aligned.
 .shell__side-foot {
+  flex: none;
   margin-top: auto;
   display: flex;
   justify-content: flex-end;
