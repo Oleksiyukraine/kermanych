@@ -688,6 +688,12 @@ export const useOrchestrator = defineStore('orchestrator', () => {
     return loadTranscript(id);
   }
 
+  // «Продовжити» of a `stopped` session: the agent goes on, not only its log comes back.
+  async function continueSession(id: string) {
+    const s = await api.continueSession(id);
+    sessions.value = [...sessions.value.filter((x) => x.id !== s.id), s];
+  }
+
   // «Запустити зараз» on a session waiting for an agent slot: the api starts it past the
   // limit and returns the row, which also arrives as `session_update`.
   async function runSessionNow(id: string) {
@@ -994,6 +1000,7 @@ export const useOrchestrator = defineStore('orchestrator', () => {
     holdTranscript,
     subagents,
     resumeSession,
+    continueSession,
     runSessionNow,
     resumeAfterLimit,
     cancelLimitResume,
