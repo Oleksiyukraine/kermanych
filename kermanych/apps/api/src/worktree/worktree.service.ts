@@ -43,6 +43,10 @@ const BRANCH_FETCH_TIMEOUT_MS = 15_000;
 // waits on it in the «Задача →» dialog.
 const PUSH_TIMEOUT_MS = 60_000;
 
+// Ceiling on the footer's Pull: like the push, the operator waits on it, and it holds the repo's
+// serialRemote slot, so a hung remote must not queue every later fetch behind it.
+const PULL_TIMEOUT_MS = 60_000;
+
 // A repository's read-only copy (docs/specs/2026-12-05-multi-repo-tasks.md, decision 11): its
 // folder under the repository's worktrees folder, and how long a refresh is good for — sessions
 // that start within it share one.
@@ -767,8 +771,17 @@ export class WorktreeService {
   // upstream verbatim. `--ff-only` keeps it non-destructive: a diverged branch is reported,
   // never silently merged. There is no push counterpart — a branch reaches the remote through
   // the PR flow, which is the agent's own `git push` inside its worktree.
+  // A pull is a fetch too, so it queues behind the repo's other remote calls (serialRemote): run
+  // beside the footer's background `git fetch` — which fires when the window comes back to the
+  // front, i.e. right as the operator clicks Pull — both write FETCH_HEAD and the remote-tracking
+  // ref, and the pull fails with "Cannot fast-forward to multiple branches" or a ref-lock error.
   async pull(repoDir: string): Promise<{ ok: boolean; out: string }> {
-    return git(repoDir, ["pull", "--ff-only"]);
+    return this.serialRemote(repoDir, () =>
+      git(repoDir, ["pull", "--ff-only"], {
+        env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+        timeoutMs: PULL_TIMEOUT_MS,
+      }),
+    );
   }
 
   // Commits on the current branch's upstream that HEAD does not have yet — the count the
