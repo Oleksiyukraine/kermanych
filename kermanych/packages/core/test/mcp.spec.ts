@@ -4,6 +4,7 @@ import {
   expandMcpDef,
   mcpDefFromCodex,
   mcpDefFromJson,
+  mcpInstallCommand,
   mcpSecretVarName,
   mcpSeenBy,
   mcpToCodex,
@@ -13,6 +14,18 @@ import {
 
 const stdio = (over: Partial<Extract<McpServerDef, { kind: "stdio" }>> = {}): McpServerDef => ({ kind: "stdio", command: "npx", args: [], env: {}, ...over });
 const http = (over: Partial<Extract<McpServerDef, { kind: "http" }>> = {}): McpServerDef => ({ kind: "http", url: "https://mcp.example.com/mcp", headers: {}, ...over });
+
+describe("mcpInstallCommand", () => {
+  it("names the runtime's installer per platform, and nothing it does not know", () => {
+    expect(mcpInstallCommand("uvx", "darwin")).toBe("brew install uv");
+    expect(mcpInstallCommand("uv", "linux")).toBe("curl -LsSf https://astral.sh/uv/install.sh | sh");
+    expect(mcpInstallCommand("npx", "darwin")).toBe("brew install node");
+    expect(mcpInstallCommand("npx", "linux")).toBeUndefined();
+    expect(mcpInstallCommand("uvx", "win32")).toBeUndefined();
+    expect(mcpInstallCommand("toString", "darwin")).toBeUndefined();
+    expect(mcpInstallCommand("my-server", "darwin")).toBeUndefined();
+  });
+});
 
 describe("mcpToCodex", () => {
   it("maps a stdio server: literal env stays env, a same-name placeholder becomes env_vars", () => {

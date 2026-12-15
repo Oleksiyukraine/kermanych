@@ -2931,6 +2931,15 @@ export const en: MessageSchema = {
       checkTools: 'Tools',
       checkStderr: 'Last stderr lines',
       checkAuth: 'The server requires sign-in (OAuth). Sign in in the agent itself: /mcp in omp or claude, codex mcp login.',
+      // A local server whose command Kermanych does not find on this machine
+      // (docs/specs/2026-12-15-mcp-missing-command.md).
+      missingCommand: {
+        install: 'This computer has no {command} command, so the server will start neither for an agent nor in a check. Install it in a terminal with the command below and press «Refresh»; if it is still not found, restart Kermanych.',
+        unknown: 'This computer has no {command} command, so the server will start neither for an agent nor in a check. Install it and press «Refresh»; if it is still not found, restart Kermanych.',
+        recheck: 'Refresh',
+      },
+      copyCommand: 'Copy',
+      commandCopied: 'Command copied',
       edit: 'Edit',
       remove: 'Delete',
       removeTitle: 'Delete «{name}»?',

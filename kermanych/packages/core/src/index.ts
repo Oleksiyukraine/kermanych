@@ -1006,6 +1006,7 @@ export {
   expandMcpDef,
   mcpSecretVarName,
   mcpRailEntry,
+  mcpInstallCommand,
   type McpFile,
   type McpHarness,
   type McpServerDef,

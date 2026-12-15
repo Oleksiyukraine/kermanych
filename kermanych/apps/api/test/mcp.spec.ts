@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { McpServerDef } from "@kermanych/core";
 import { McpError, McpService } from "../src/mcp/mcp.service";
-import { mcpLaunchEnv, replaceCodexTableText } from "../src/mcp/mcp-files";
+import { commandFound, mcpLaunchEnv, replaceCodexTableText } from "../src/mcp/mcp-files";
 import { checkMcpServer } from "../src/mcp/mcp-check";
 import { EnvFileService } from "../src/env/env-file.service";
 import { WorktreeService } from "../src/worktree/worktree.service";
@@ -54,6 +54,43 @@ test("view merges one server across files, names its harnesses, and reports vari
   write(".env", "DEV_DB_RO_URL_KMQ=postgres://ro@db/app\n");
   const again = await service().view("p1");
   expect(again.servers.find((s) => s.name === "dev-db")!.vars[0]!.state).toBe("env-file");
+});
+
+test("a stdio server whose command is not on PATH is marked missing until it is installed", async () => {
+  const bin = join(dir, "bin");
+  mkdirSync(bin);
+  write(".mcp.json", JSON.stringify({ mcpServers: { tool: { command: "kmq-tool", args: ["serve"] }, sh: { command: "sh" }, web: { url: "https://x/mcp" } } }));
+  const by = async () => Object.fromEntries((await service().view("p1")).servers.map((s) => [s.name, s]));
+  const saved = process.env.PATH;
+  try {
+    process.env.PATH = `${bin}:${saved}`;
+    const before = await by();
+    expect(before.tool!.missingCommand).toEqual({ command: "kmq-tool" });
+    expect(before.sh!.missingCommand).toBeUndefined();
+    expect(before.web!.missingCommand).toBeUndefined();
+
+    // Installed meanwhile: the next read («Оновити») drops the mark.
+    write("kmq-tool", "#!/bin/sh\n", bin);
+    chmodSync(join(bin, "kmq-tool"), 0o755);
+    expect((await by()).tool!.missingCommand).toBeUndefined();
+  } finally {
+    process.env.PATH = saved;
+  }
+});
+
+test("commandFound resolves paths from the folder, skips placeholders, and ignores folders and non-executables", () => {
+  const bin = join(dir, "bin");
+  mkdirSync(join(bin, "uv"), { recursive: true }); // a folder named like the command
+  write("plain", "not executable", bin);
+  write("scripts/mcp.sh", "#!/bin/sh\n");
+  chmodSync(join(repo, "scripts/mcp.sh"), 0o755);
+  expect(commandFound("uv", repo, bin, "darwin")).toBe(false);
+  expect(commandFound("plain", repo, bin, "darwin")).toBe(false);
+  expect(commandFound("./scripts/mcp.sh", repo, "", "darwin")).toBe(true);
+  expect(commandFound(join(repo, "scripts/mcp.sh"), dir, "", "darwin")).toBe(true);
+  expect(commandFound("./scripts/missing.sh", repo, bin, "darwin")).toBe(false);
+  expect(commandFound("${TOOL_BIN}", repo, "", "darwin")).toBe(true);
+  expect(commandFound("kmq-no-such-tool", repo, "", "win32")).toBe(true);
 });
 
 test("a secret header goes to .env, the placeholder to .mcp.json, the mapped table to codex", async () => {
