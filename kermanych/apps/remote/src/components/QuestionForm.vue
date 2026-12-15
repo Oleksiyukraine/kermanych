@@ -17,7 +17,10 @@ import { actions } from "../lib/store";
 import DecisionForm from "./DecisionForm.vue";
 import KButton from "./KButton.vue";
 
-const props = defineProps<{ sessionId: string; request: RpcExtensionUIRequest }>();
+// `superseded`: the composer holds a message that will replace the form; `reply`: «Жоден не
+// підходить» in the form — the screen puts the caret in its composer.
+const props = defineProps<{ sessionId: string; request: RpcExtensionUIRequest; superseded: boolean }>();
+const emit = defineEmits<{ reply: [] }>();
 
 const text = ref("");
 /** Which button sent the answer that is running — that one spins, every one is locked. */
@@ -62,7 +65,9 @@ const spins = (button: string) => busy.value && pressed.value === button;
       :questions="questionnaire.questions"
       :locked="locked"
       :sending="spins('decisions')"
+      :superseded="superseded"
       @send="(decisions) => run('decisions', { type: 'decisions', decisions })"
+      @reply="emit('reply')"
     />
 
     <div v-else-if="request.method === 'select'" class="question__options">
