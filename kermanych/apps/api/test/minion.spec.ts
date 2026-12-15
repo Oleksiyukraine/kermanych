@@ -1047,7 +1047,9 @@ describe("`/take` and `/deep` take a session back (docs/specs/2026-12-14-minion-
 
     const plain = registry.createSession({ projectId: "p1", name: "n", task: "t", worktreePath: "", branch: "b" });
     await expect(sup.sendMessage(plain.id, "/take", "prompt")).rejects.toMatchObject({ code: "minion_takeback_unsupported" });
-    await expect(sup.sendMessage(s!.id, "/deep", "prompt")).rejects.toMatchObject({ code: "minion_takeback_unsupported" });
+    // Taken back, the session is no minion run: `/deep` is the helper «Думай глибше» again.
+    await sup.sendMessage(s!.id, "/deep check S1", "prompt");
+    expect(child.prompts.at(-1)).toBe("ultrathink check S1");
   });
 });
 

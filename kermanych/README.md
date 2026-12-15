@@ -3003,7 +3003,8 @@ request with nobody watching.
   the run, as with any minion run; `/minion` again hands it over again.
 - **Take a session back: `/take`, `/deep`.** The reverse of `/minion` (spec:
   `docs/specs/2026-12-14-minion-needs-decision-handoff.md`). «Продовжити зі мною» (`/take`) and
-  «Глибокий аналіз» (`/deep`, «Продовжити як глибокий аналіз» in the `/` list) sit beside
+  «Глибокий аналіз» (`/deep`, «Продовжити як глибокий аналіз» in the `/` list of a minion
+  session; in any other session `/deep` stays the helper «Думай глибше») sit beside
   «потрібне рішення» in the session header, and on the «Дошка» card when its session is on this
   machine (the card button also opens the session). Either one keeps the conversation and the
   branch, and the session stops being a minion run: the agent is restarted on the same
