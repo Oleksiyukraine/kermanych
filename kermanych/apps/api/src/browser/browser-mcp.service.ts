@@ -38,6 +38,8 @@ import { RegistryService } from "../registry/registry.service";
 import { PreviewService, type PreviewStartOptions } from "../preview/preview.service";
 import { previewProject } from "../preview/preview-project";
 import { FINDING_TOOL_NAMES, callFindingTool, findingTools } from "../findings/findings-tools";
+import { PORT_GUIDE_TOOL_DEF, callPortGuideTool } from "../port-guide/port-guide-tools";
+import { PortGuideService } from "../port-guide/port-guide.service";
 import { resolveLanguage } from "../runtime/resolve-language";
 import { callOutcomeTool, outcomeTool } from "../minion/outcome-tool";
 import { PR_TOOLS, PR_TOOL_NAMES, callPrTool, ghAuthToken, type PrToolsPort } from "../git-host/pr-tools";
@@ -785,6 +787,9 @@ export class BrowserMcpService {
     // «Тестування»'s run tools (docs/specs/2026-12-02-testing-scenarios.md). Optional and last, so
     // specs construct the service without it — then those tools refuse.
     @Optional() private testRuns?: TestRunRecorder,
+    // «Перенесення фічі»'s guide versions (docs/specs/2026-12-15-feature-port-guide.md, decision 4).
+    // Optional and last, so specs construct the service without it — then the tool is not listed.
+    @Optional() private portGuides?: PortGuideService,
   ) {}
 
   // Whose live preview — and, in a Mobile project, whose device — a session's tools act on: its
@@ -962,6 +967,7 @@ export class BrowserMcpService {
           // belong to the agent that implements it.
           ...(session?.synergy || testRun ? [] : findings),
           ...(session?.minion === true ? [outcomeTool(language)] : []),
+          ...(session?.featurePort && this.portGuides ? [PORT_GUIDE_TOOL_DEF] : []),
           ...(tester && !testRun ? [QA_RESULT_TOOL_DEF, QA_CHECKLIST_TOOL_DEF] : []),
           ...(testRun && session?.testRun ? (this.testRuns?.toolDefs(session.testRun) ?? []) : []),
           ...(improve ? [improveSkillTool(language, improve)] : []),
@@ -978,7 +984,12 @@ export class BrowserMcpService {
         if (testRunCaller) run = Promise.reject(new Error(`${name} is not available in a «Тестування» run: record a problem with report_test_problem.`));
         else if (FINDING_TOOL_NAMES.has(name))
           run = Promise.resolve().then(() => this.callFinding(sessionId, name, args));
-        else if (name === IMPROVE_SKILL_TOOL_NAME && this.improvements) {
+        else if (name === PORT_GUIDE_TOOL_DEF.name) {
+          const portGuides = this.portGuides;
+          run = portGuides
+            ? callPortGuideTool(portGuides, sessionId, args)
+            : Promise.reject(new Error(`${name} is not available: this api keeps no feature-port guides.`));
+        } else if (name === IMPROVE_SKILL_TOOL_NAME && this.improvements) {
           const improvements = this.improvements;
           run = Promise.resolve().then(() => callImproveSkillTool(improvements, sessionId, args));
         } else if (name === MINION_OUTCOME_TOOL)

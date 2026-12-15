@@ -141,6 +141,7 @@
               :deep-analysis="item.card.deepAnalysis"
               :marketer="item.card.marketer"
               :investigation="item.card.kind === INVESTIGATION_CARD_KIND"
+              :feature-port="item.card.kind === FEATURE_PORT_CARD_KIND"
               :auto-run="item.card.autoRun"
               :needs-decision="cardDecisionReason(t, item.card)"
               :not-needed="cardNotNeededReason(t, item.card)"
@@ -169,6 +170,7 @@
               :deep-analysis="item.session.deepAnalysis"
               :marketer="item.session.marketer"
               :investigation="item.session.investigation"
+              :feature-port="item.session.featurePort"
               :minion="item.session.minion"
               :schedule="item.session.schedule?.name"
               :needs-decision="sessionDecisionReason(t, item.session)"
@@ -264,6 +266,7 @@
             <KAnalysisMark v-if="selectedSession.deepAnalysis" />
             <KMarketerMark v-if="selectedSession.marketer" />
             <KInvestigationMark v-if="selectedSession.investigation" />
+            <KFeaturePortMark v-if="selectedSession.featurePort" />
               <KMinionMark v-if="selectedSession.minion" kind="running" />
             <KScheduleMark v-if="selectedSession.schedule" :name="selectedSession.schedule.name" />
             <!-- A tester walks this session's QA checklist: the run is one click away. A
@@ -357,8 +360,14 @@
                   v-if="selectedSession.status !== 'merged'"
                   :disabled="selectedPending"
                   :loading="finishInvestigationAction.busy.value"
-                  :title="selectedSession.investigation ? t('agents.investigation.finish') : t('agents.actions.finish')"
-                  @click="selectedSession.investigation ? finishInvestigationAction.run(selectedSession) : openFinish(selectedSession)"
+                  :title="
+                    selectedSession.investigation
+                      ? t('agents.investigation.finish')
+                      : selectedSession.featurePort
+                        ? t('agents.featurePort.finish')
+                        : t('agents.actions.finish')
+                  "
+                  @click="selectedSession.investigation || selectedSession.featurePort ? finishInvestigationAction.run(selectedSession) : openFinish(selectedSession)"
                 >✓</KIconButton>
                 <KIconButton
                   v-if="selectedSession.status === 'merged'"
@@ -1292,6 +1301,7 @@ import SessionFindings from 'components/agents/SessionFindings.vue';
 import KAnalysisMark from 'components/kit/KAnalysisMark.vue';
 import KMarketerMark from 'components/kit/KMarketerMark.vue';
 import KInvestigationMark from 'components/kit/KInvestigationMark.vue';
+import KFeaturePortMark from 'components/kit/KFeaturePortMark.vue';
 import { useDocTaskRequest } from '../composables/useDocTaskRequest';
 import { useTaskEditor } from 'stores/task-editor';
 import { canTaskFromDoc, isDesignReadme, taskSourceLabel } from '../lib/doc-task';
@@ -1314,7 +1324,7 @@ import KModal from 'components/kit/KModal.vue';
 import KCheckbox from 'components/kit/KCheckbox.vue';
 import KField from 'components/kit/KField.vue';
 import KSelect from 'components/kit/KSelect.vue';
-import { INVESTIGATION_CARD_KIND, minionTakebackAllowed, minionTakeoverAllowed, platformHasBrowser, platformHasDevice } from '@kermanych/core';
+import { FEATURE_PORT_CARD_KIND, INVESTIGATION_CARD_KIND, minionTakebackAllowed, minionTakeoverAllowed, platformHasBrowser, platformHasDevice } from '@kermanych/core';
 import { useNow } from '../composables/useNow';
 import { useMarkSeen } from '../composables/useMarkSeen';
 import { hasDraft, sessionDraftKey, taskDraftKey } from '../lib/drafts';
@@ -2198,8 +2208,9 @@ const detailTabs = computed(() => {
   // Always present, like the other tabs — a missing tab reads as breakage. The pane shows the
   // checklist for a task-linked session and an empty state otherwise (it fills after «Створити
   // ПР»); the count is 0 until then. A «Розслідування» writes nothing, so it has no «Зміни»,
-  // «Документація» or «QA» (docs/specs/2026-12-14-investigation-card.md, decision 14).
-  if (selectedSession.value?.investigation) tabs.splice(0, tabs.length, ...tabs.filter((x) => x.value !== 'changes' && x.value !== 'docs'));
+  // «Документація» or «QA» (docs/specs/2026-12-14-investigation-card.md, decision 14), and neither
+  // does a «Перенесення фічі» (docs/specs/2026-12-15-feature-port-guide.md).
+  if (selectedSession.value?.investigation || selectedSession.value?.featurePort) tabs.splice(0, tabs.length, ...tabs.filter((x) => x.value !== 'changes' && x.value !== 'docs'));
   else tabs.push({ value: 'qa', label: t('agents.tabs.qa'), ...(qaNotLoaded.value ? {} : { count: qaChecklist.value?.items.length ?? 0 }) });
   // Its dot pulses while the agent is driving the page (a browser tool call in the last few
   // seconds); its status mark is the live preview's (spinner starting, green running, red
@@ -2231,13 +2242,17 @@ const detailTabs = computed(() => {
   }
   return tabs;
 });
+// A session that writes nothing (an investigation, a feature port): no «Зміни», «Документація», «QA».
+function readOnlySession(s: Session | undefined): boolean {
+  return !!s?.investigation || !!s?.featurePort;
+}
 const detailTab = ref('log');
 watch(
   () => store.selectedSessionId,
   (id) => {
     const saved = id ? localStorage.getItem(`kermanych.agents.tab.${id}`) : null;
     detailTab.value =
-      (!store.sessions.find((x) => x.id === id)?.investigation && (saved === 'changes' || saved === 'docs' || saved === 'qa')) || saved === 'session' || saved === 'findings' ||
+      (!readOnlySession(store.sessions.find((x) => x.id === id)) && (saved === 'changes' || saved === 'docs' || saved === 'qa')) || saved === 'session' || saved === 'findings' ||
       (saved === 'browser' && browserTab.value && !paneSplit.value) ||
       (saved === 'device' && deviceTab.value && !paneSplit.value)
         ? saved
@@ -2444,7 +2459,8 @@ const minionAction = useAsyncAction((s: Session) => store.sendMessage(s.id, '/mi
 const takebackAction = useAsyncAction((s: Session) => store.sendMessage(s.id, takebackCommand('attended'), nextMode(s)));
 const takebackDeepAction = useAsyncAction((s: Session) => store.sendMessage(s.id, takebackCommand('deep'), nextMode(s)));
 // «Розслідування» (docs/specs/2026-12-14-investigation-card.md): «Виправити» turns the same session
-// into an agent on a branch; «Знахідка» asks it to file the conclusion; ✓ ends it without git.
+// into an agent on a branch; «Знахідка» asks it to file the conclusion; ✓ ends it without git —
+// and so it ends a «Перенесення фічі» (docs/specs/2026-12-15-feature-port-guide.md).
 const fixInvestigationAction = useAsyncAction(async (s: Session) => {
   await pendingWhile(s.id, () => findSession(s.id)?.investigation === true, () => api.fixInvestigation(s.id));
 });
@@ -2949,6 +2965,18 @@ function statusWord(s: Session): string {
   }
 }
 
+// A «Перенесення фічі» session's guide versions (docs/specs/2026-12-15-feature-port-guide.md):
+// read on every opening, so a version or a review that finished while another session was open
+// shows; `port_guide_update` keeps them current meanwhile. The guide blocks show a skeleton until
+// the first read answers.
+watch(
+  () => (selectedSession.value?.featurePort ? selectedSession.value.id : undefined),
+  (id) => {
+    if (id) void store.loadPortGuides(id).catch((e: unknown) => store.notify(errorText(e), 'error'));
+  },
+  { immediate: true },
+);
+
 // Bring the transcript back the first time a session is opened — resuming it when that is
 // what it takes. A plain load cannot rehydrate: after an app restart the api has no child for
 // the session, and once the idle reaper has stopped one but kept its Live, GET /transcript
@@ -3024,6 +3052,12 @@ const newTaskModes = computed<{ value: NewTaskMode; label: string; caption: stri
     label: t('agents.board.newTaskModes.investigation'),
     caption: t('agents.board.newTaskModes.investigationCaption'),
     icon: 'investigation',
+  },
+  {
+    value: 'featurePort',
+    label: t('agents.board.newTaskModes.featurePort'),
+    caption: t('agents.board.newTaskModes.featurePortCaption'),
+    icon: 'featurePort',
   },
 ]);
 function onNewTaskMode(mode: NewTaskMode): void {

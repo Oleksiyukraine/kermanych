@@ -88,6 +88,12 @@ import {
   INVESTIGATION_CARD_KIND,
   INVESTIGATION_SKILL,
   INVESTIGATION_FINDING_ASK,
+  FEATURE_PORT_SKILL,
+  PORT_GUIDE_AGENT_ID,
+  featurePortHoles,
+  isFeaturePortCard,
+  portGuideFixAsk,
+  portGuideOpenCount,
   investigationHoles,
   isInvestigationCard,
   gateRefusals,
@@ -245,9 +251,10 @@ import { limit } from "../runtime/limit";
 import { removeMcpConfig } from "../native/native-hooks";
 import { analyticsServersIn } from "../mcp/mcp-files";
 import { McpService } from "../mcp/mcp.service";
+import { PortGuideService } from "../port-guide/port-guide.service";
 import { todayIso } from "../management/management-prompt";
 import { allPrUrls, firstPrUrl } from "./pr-url";
-import { launchAppendFor, launchToolsFor, researchProjects } from "./chat-tools";
+import { launchAppendFor, launchToolsFor, readsCheckoutOnly, researchProjects } from "./chat-tools";
 import { MachineResourcesService } from "../machine/machine-resources.service";
 import { WatchdogService } from "../machine/watchdog.service";
 import { BranchNameService, type BranchContext } from "./branch-name.service";
@@ -716,7 +723,12 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // the ticked MCP servers are checked before the agent starts. Optional so specs construct the
     // supervisor without it — then an investigation card cannot be launched.
     @Optional() private mcp?: McpService,
+    // «Перенесення фічі» (docs/specs/2026-12-15-feature-port-guide.md, decisions 4–7): the guide
+    // versions whose changes reach the UI as `port_guide_update`, and «Попросити прибрати». Optional so
+    // specs construct the supervisor without it — then nothing is relayed and the ask is refused.
+    @Optional() private portGuides?: PortGuideService,
   ) {
+    this.portGuides?.changes$.subscribe(({ sessionId, guide }) => this.events.next({ type: "port_guide_update", sessionId, guide }));
     this.native?.events$.subscribe((e) => {
       if (e.type === "changed") {
         // A native agent holds its slot while its TUI lives, so its start and its death both
@@ -1772,6 +1784,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // ticked server answers on this machine (decision 6) — checked before the claim, so a refusal
     // leaves the card as it was.
     const investigation = isInvestigationCard(task) ? await this.investigationGate(task, native, servers) : undefined;
+    // A «Перенесення фічі» relies on omp's tool restriction and Kermanych's guide tool
+    // (docs/specs/2026-12-15-feature-port-guide.md): refused before the claim, like the investigation.
+    if (native && isFeaturePortCard(task)) throw new CodedError("feature_port_native", "Перенесення фічі працює лише в режимі «Керманич».");
 
     // A second launch of a running card mints a second worktree and a second omp child
     // bound to the same taskId; both would then mirror status for it and the board would
@@ -1878,6 +1893,10 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // A «Розслідування» (docs/specs/2026-12-14-investigation-card.md): no worktree, no branch, one
     // repository; the gate already passed in createSessionFromTask. Never unattended.
     const investigation = unattended ? undefined : opts.investigation;
+    // A «Перенесення фічі» (docs/specs/2026-12-15-feature-port-guide.md, decision 2) reads the checkout the
+    // same way: no worktree, no branch, one repository. Never unattended: «Посіпака» skips the kind.
+    const featurePort = !unattended && isFeaturePortCard(task);
+    const readOnly = !!investigation || featurePort;
     const client = this.auth.cloudClient();
     const local = this.registry.listProjects().find((p) => p.id === task.projectId);
     if (!local?.localRepoPath) throw new Error("project not bound");
@@ -1904,7 +1923,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // A multi-repo card (docs/specs/2026-12-05-multi-repo-tasks.md, decisions 1–3): its other
     // repositories, checked now so a refused launch leaves no git behind. Never for a «Синергія»
     // continuation or a scheduled run, and never native: the session folder is an omp launch.
-    const linked = synergyBranch || schedule || investigation ? [] : await this.taskRepos(task, cloudProject, cloudProjects);
+    const linked = synergyBranch || schedule || readOnly ? [] : await this.taskRepos(task, cloudProject, cloudProjects);
     if (linked.length && native) throw nativeUnsupported();
     const prefix: BranchPrefix = synergyBranch
       ? "synergy"
@@ -1919,11 +1938,11 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // works in that checkout.
     // A multi-repo card always gets worktrees: its session folder holds one per repository.
     const inPlace = !linked.length && !synergyBranch && !unattended && task.worktree === false && task.createdBy === userId;
-    // An investigation reads the checkout as it is (decision 2): no branch, so none of the
-    // in-place guards — it neither switches the checkout's branch nor commits.
-    const worktree = !inPlace && !investigation;
+    // An investigation or a feature port reads the checkout as it is (decision 2): no branch, so none
+    // of the in-place guards — it neither switches the checkout's branch nor commits.
+    const worktree = !inPlace && !readOnly;
 
-    const { branch, baseBranch } = investigation
+    const { branch, baseBranch } = readOnly
       ? { branch: "", baseBranch: undefined }
       : synergyBranch
         ? {
@@ -1974,17 +1993,19 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       model,
       // Unvalidated free-text, exactly like `effort`: omp clamps what it accepts.
       effort: native ? undefined : task.effort,
-      ...(investigation ? {} : { prefix }),
+      ...(readOnly ? {} : { prefix }),
       runtime,
       ...(native ? { native: true } : {}),
       // A «Глибокий аналіз» card opens with the wrapped prompt (launch → openingPrompt). The
       // minion never takes one: that agent interviews a person.
-      ...(task.deepAnalysis && !unattended && !investigation ? { deepAnalysis: true } : {}),
+      ...(task.deepAnalysis && !unattended && !readOnly ? { deepAnalysis: true } : {}),
       // A «Маркетолог» card opens with the marketer's instruction (docs/specs/2026-12-02-marketer-
       // agent.md). Neither the minion nor a scheduled run takes one: it may interview a person.
-      ...(task.marketer && !unattended && !investigation ? { marketer: true } : {}),
+      ...(task.marketer && !unattended && !readOnly ? { marketer: true } : {}),
       // A «Розслідування» opens with the investigator's instruction and reads only (decision 4).
       ...(investigation ? { investigation: true } : {}),
+      // A «Перенесення фічі» opens with the `port-guide` instruction and reads only.
+      ...(featurePort ? { featurePort: true } : {}),
       // The project's worktree setup card (docs/specs/2026-12-03-project-worktree-setup.md, decision
       // 2) opens with its own instruction. Never unattended: «Посіпака» does not take it.
       ...(task.kind === WORKTREE_SETUP_CARD_KIND && !unattended ? { worktreeConfig: true } : {}),
@@ -2184,7 +2205,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       // never switch the checkout's branch, and a pre-cutover backlog leftover never launched.
       const activeInPlace = this.registry
         .listSessions(project.id)
-        .some((s) => s.id !== excludeId && !s.worktree && s.kind === "agent" && !s.investigation && s.status !== "merged" && s.status !== "backlog");
+        .some((s) => s.id !== excludeId && !s.worktree && s.kind === "agent" && !readsCheckoutOnly(s) && s.status !== "merged" && s.status !== "backlog");
       if (activeInPlace)
         throw new CodedError(
           "inplace_already_active",
@@ -2247,13 +2268,13 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     const project = projects.find((p) => p.id === projectId);
     const docs = synergy || crossRepo ? undefined : project?.docsRequired ? docsPolicyAppend(docsPolicy(project.docsPolicy)) : undefined;
     const session = kind === "agent" ? this.registry.listSessions().find((s) => s.id === id) : undefined;
-    const research = (kind === "chat" || session?.investigation) && project ? researchProjects(project, projects) : undefined;
+    const research = (kind === "chat" || (session && readsCheckoutOnly(session))) && project ? researchProjects(project, projects) : undefined;
     const oneQuestion =
       kind !== "discussion" && !this.registry.getQuestionnaireSettings().enabled && !this.unattended(id) ? ONE_QUESTION_APPEND : undefined;
     // The machine resource paragraph (test workers, no watch mode) while limits apply; the
     // project's test accounts for a session that reaches the live preview; a multi-repo session's
     // repositories, roles and documentation policies, then the repositories it may only read, last.
-    const append = [language, docs, oneQuestion, this.resources?.promptParagraph(), launchAppendFor(kind, research, session?.investigation === true), this.accountsAppend(id, kind), synergy, crossRepo, readRepos].filter(Boolean).join("\n\n");
+    const append = [language, docs, oneQuestion, this.resources?.promptParagraph(), launchAppendFor(kind, research, session?.investigation ? "investigation" : session?.featurePort ? "featurePort" : undefined), this.accountsAppend(id, kind), synergy, crossRepo, readRepos].filter(Boolean).join("\n\n");
     return append ? { appendSystemPrompt: append } : {};
   }
 
@@ -2343,9 +2364,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
           made.push({ ...r, worktreePath: dir });
           await copyCarryFiles(linked.localRepoPath, dir, linked.carryFiles ?? [".env"]);
         }
-      } else if (!session.investigation) {
-        // An investigation has no git of its own: it reads the checkout as it is (decision 2 of
-        // docs/specs/2026-12-14-investigation-card.md).
+      } else if (!readsCheckoutOnly(session)) {
+        // An investigation or a feature port has no git of its own: it reads the checkout as it is
+        // (decision 2 of docs/specs/2026-12-14-investigation-card.md and of 2026-12-15-feature-port-guide.md).
         await this.worktree.createBranchHere(project.localRepoPath, branch);
         branchCreated = true;
       }
@@ -2478,8 +2499,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
         // A scheduled run commits nothing (docs/specs/2026-11-06-scheduled-tasks.md, decision 2),
         // so neither the co-author trailer nor the doc-maintain line applies to it.
         const scheduled = this.scheduleRuns.has(id);
-        // A «Розслідування» commits nothing either: it has no branch and no tools that write.
-        const directives = scheduled || saved.investigation ? "" : saved.taskId ? `${COAUTHOR_DIRECTIVE}\n\n${DOC_MAINTAIN_DIRECTIVE}` : COAUTHOR_DIRECTIVE;
+        // A «Розслідування» or a «Перенесення фічі» commits nothing either: no branch, no tools that write.
+        const directives = scheduled || readsCheckoutOnly(saved) ? "" : saved.taskId ? `${COAUTHOR_DIRECTIVE}\n\n${DOC_MAINTAIN_DIRECTIVE}` : COAUTHOR_DIRECTIVE;
         const modelPrompt = await this.openingPrompt(saved, helped.text, cwd);
         // A cross-repo session's opening names its repositories, their paths and roles (decision 6).
         const withRepos = cross.block ? `${modelPrompt}\n\n${cross.block}` : modelPrompt;
@@ -2589,6 +2610,15 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       this.investigationServers.delete(session.id);
       const checkout = await this.checkoutState(session.projectId).catch(() => undefined);
       return renderInstruction(agentById(INVESTIGATOR_AGENT_ID)!, investigationHoles(card, servers, checkout), template) + block;
+    }
+    // A «Перенесення фічі» card (docs/specs/2026-12-15-feature-port-guide.md): the `port-guide`
+    // instruction around the card — the «ШІ-команда» override and assigned skills — then the
+    // `feature-port-guide` skill, resolved by name; `{{checkout}}` read now, as the investigator's.
+    if (session.featurePort && firstPrompt.trim()) {
+      const { template, block } = await this.agentPrompt(session, PORT_GUIDE_AGENT_ID, cwd, [FEATURE_PORT_SKILL]);
+      const card = firstPrompt.trim() === session.name.trim() ? session.name : `${session.name}\n\n${firstPrompt}`;
+      const checkout = await this.checkoutState(session.projectId).catch(() => undefined);
+      return renderInstruction(agentById(PORT_GUIDE_AGENT_ID)!, featurePortHoles(card, checkout), template) + block;
     }
     // A «Маркетолог» card (docs/specs/2026-12-02-marketer-agent.md, decision 12): the marketer's
     // instruction around the card — the «ШІ-команда» override and assigned skills like every
@@ -3485,7 +3515,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     const s = this.registry.listSessions().find((x) => x.id === id);
     const g = s && this.registry.listProjects().find((p) => p.id === s.projectId);
     // A «Розслідування» has no branch of its own: a merge in the operator's checkout is not its.
-    if (!s || !g || s.kind !== "agent" || s.investigation) return;
+    if (!s || !g || s.kind !== "agent" || readsCheckoutOnly(s)) return;
     const dir = s.worktreePath || (s.worktree ? "" : g.localRepoPath);
     if (!dir) return;
     const l = this.map.get(id);
@@ -5918,7 +5948,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     const g = this.boundProject(s.projectId);
     if (s.kind !== "agent")
       throw new Error(`${s.kind} branches can't be finished — merge or discard instead`);
-    if (s.investigation) return this.finishInvestigation(s);
+    if (readsCheckoutOnly(s)) return this.finishReadOnly(s);
     const treeGone = s.worktree && !s.worktreePath;
     if (treeGone && s.status === "merged") throw new Error("session is already finished");
     if (!opts.skipDocsGate && !treeGone) await this.assertDocsGate(id);
@@ -5987,11 +6017,12 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     return { finished: true, branch: s.branch };
   }
 
-  // «Завершити розслідування» (docs/specs/2026-12-14-investigation-card.md, decision 14): no commit,
+  // «Завершити розслідування» (docs/specs/2026-12-14-investigation-card.md, decision 14) and
+  // «Завершити перенесення» (docs/specs/2026-12-15-feature-port-guide.md): no commit,
   // no documentation gate, no git — the session worked in the operator's checkout and wrote
   // nothing. The child stops, the card's reports take their last listing, and the row rests at
   // `merged`, which moves the card to «Завершені».
-  private async finishInvestigation(s: Session): Promise<{ finished: true; branch: string }> {
+  private async finishReadOnly(s: Session): Promise<{ finished: true; branch: string }> {
     const id = s.id;
     if (s.status === "merged") throw new Error("session is already finished");
     this.refuseRetiring(id);
@@ -6073,6 +6104,19 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       this.pushUpdate(id);
       throw err;
     }
+  }
+
+  // «Попросити прибрати» (docs/specs/2026-12-15-feature-port-guide.md, decision 7): the agent gets the
+  // version's word hits and the reviewer's notes, and is asked for a whole new version.
+  async askPortGuideFix(id: string, version: number): Promise<void> {
+    const s = this.registry.listSessions().find((x) => x.id === id);
+    if (!s) throw new Error("session not found");
+    if (s.kind !== "agent" || !s.featurePort) throw new Error("not a feature-port session");
+    if (s.status === "merged") throw new Error("the feature port is finished — reopen it first");
+    const guide = this.portGuides?.list(id).find((g) => g.version === version);
+    if (!guide) throw new Error("no such guide version");
+    if (!portGuideOpenCount(guide)) throw new Error("the checks found nothing to remove");
+    await this.sendAsKermanych(id, portGuideFixAsk(guide), this.turnRunning(s) ? "steer" : "prompt");
   }
 
   // «Знахідка» (decision 9): the agent files its conclusion through `report_finding`. Kermanych's
@@ -6305,7 +6349,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     if (s.kind !== "agent") throw new Error(`${s.kind} sessions can't be reopened`);
     // A finished «Розслідування» has no git to bring back: it is open again as it was, and the
     // next message wakes it in the checkout (docs/specs/2026-12-14-investigation-card.md).
-    if (s.investigation) {
+    if (readsCheckoutOnly(s)) {
       if (s.status !== "merged") throw new Error("session is not finished");
       this.registry.updateSession(id, { status: "done" });
       this.pushUpdate(id);
@@ -7414,7 +7458,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
         ? this.registry.listSessions().find((x) => x.id === s.parentSessionId)
         : undefined;
     const dir = this.sessionFolder(s) ?? (s.worktreePath || (s.tester === true ? this.testerCwd(s) : parent?.worktreePath || g.localRepoPath));
-    if (s.kind === "agent" && !s.worktree && !s.investigation && (await this.worktree.currentBranch(g.localRepoPath)) !== s.branch)
+    if (s.kind === "agent" && !s.worktree && !readsCheckoutOnly(s) && (await this.worktree.currentBranch(g.localRepoPath)) !== s.branch)
       throw new Error(`project is not on ${s.branch} — switch to it or delete the agent`);
     // omp reloads the saved session FILE through switch_session, re-rendering its transcript.
     const resumeHandle = s.ompSessionFile;

@@ -185,6 +185,25 @@ const INVESTIGATOR = [
   "## Card\n{{task}}",
 ].join("");
 
+// «Перенесення фічі» (docs/specs/2026-12-15-feature-port-guide.md): the opening of a «Перенесення
+// фічі» card. A thin wrapper like the investigator's: the method and the guide's form live in the
+// `feature-port-guide` skill, which the launch always pastes after this text. `{{checkout}}` is
+// where the project's checkout stands against its base.
+const PORT_GUIDE = [
+  "You are «Перенесення фічі» (Feature port): you write a guide that lets an agent in another client's ",
+  "project build a feature this workspace already has, without learning anything about this workspace. ",
+  "You read the code and change nothing.\n\n",
+  "{{checkout}}\n\n",
+  "- Follow the `feature-port-guide` skill: study the feature's documents and code first, then write ",
+  "the guide in its fixed form.\n",
+  "- Hand every version over with `submit_port_guide` (the whole text each time), never as a plain ",
+  "answer; Kermanych checks it for names of this workspace and the operator files it as a card in the ",
+  "target project. After the operator's remarks, hand over the whole new version.\n",
+  "- No name of the client, company, product, workspace, project, repository, domain, person or a ",
+  "business term of this domain may reach the guide; technologies are fine.\n\n",
+  "## Card\n{{task}}",
+].join("");
+
 // «Синергія» (docs/specs/2026-11-06-synergy.md, decision 7): the prototyping agent's role. It
 // rides the system prompt append on every spawn, not the opening prompt: the child starts with
 // none (it waits for the operator's first request) and must keep its role across resumes and
@@ -540,6 +559,9 @@ export const MARKETER_AGENT_ID = "marketer";
 // «Розслідувач» (docs/specs/2026-12-14-investigation-card.md, decision 11): the opening of a card
 // marked `tasks.kind = 'investigation'`, never a trigger's agent (it needs a card and the gate).
 export const INVESTIGATOR_AGENT_ID = "investigator";
+// «Перенесення фічі» (docs/specs/2026-12-15-feature-port-guide.md): the opening of a card marked
+// `tasks.kind = 'feature-port'`, never a trigger's agent (it needs a card).
+export const PORT_GUIDE_AGENT_ID = "port-guide";
 
 export const AGENTS: readonly AgentDef[] = [
   { id: "review", labelKey: "agents.role.review", kind: "session", instruction: REVIEW, holes: ["task", "base", "branch", "diff"] },
@@ -550,6 +572,7 @@ export const AGENTS: readonly AgentDef[] = [
   { id: MINION_AGENT_ID, labelKey: "agents.role.minion", kind: "session", instruction: MINION, holes: ["task"] },
   { id: MARKETER_AGENT_ID, labelKey: "agents.role.marketer", kind: "session", instruction: MARKETER, holes: ["platform", "analytics", "task"] },
   { id: INVESTIGATOR_AGENT_ID, labelKey: "agents.role.investigator", kind: "session", instruction: INVESTIGATOR, holes: ["servers", "checkout", "task"] },
+  { id: PORT_GUIDE_AGENT_ID, labelKey: "agents.role.port-guide", kind: "session", instruction: PORT_GUIDE, holes: ["checkout", "task"] },
   { id: SYNERGY_AGENT_ID, labelKey: "agents.role.synergy", kind: "session", instruction: SYNERGY, holes: [] },
   { id: SYNERGY_IMPLEMENT_AGENT_ID, labelKey: "agents.role.synergy-implement", kind: "session", instruction: SYNERGY_IMPLEMENT, holes: ["branch", "base", "brief"] },
   { id: TESTER_AGENT_ID, labelKey: "agents.role.tester", kind: "session", instruction: TESTER, holes: ["loginPath", "task", "accounts", "notes", "items"] },

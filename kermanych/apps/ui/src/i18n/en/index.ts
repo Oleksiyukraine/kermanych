@@ -252,6 +252,7 @@ export const en: MessageSchema = {
       minion: 'Minion',
       marketer: 'Marketer',
       investigator: 'Investigator',
+      'port-guide': 'Feature port',
       tester: 'Tester',
       'scenario-tester': 'Scenario tester',
       'exploratory-tester': 'Exploratory tester',
@@ -267,6 +268,47 @@ export const en: MessageSchema = {
       findingTip: 'The agent files the conclusion as a finding: it can become a card, a Jira or a Plane issue',
       finish: 'Finish the investigation (no commits, documentation or PR)',
       waitTurn: 'Wait for the agent to finish its turn',
+    },
+    // «Перенесення фічі» (docs/specs/2026-12-15-feature-port-guide.md): the session header's ✓.
+    featurePort: {
+      finish: 'Finish the feature port (no commits, documentation or PR)',
+    },
+    // The guide in «Лог» and its hand-over section (the same spec, decisions 4–8).
+    portGuide: {
+      coming: 'The guide is coming in…',
+      loading: 'Reading the guide’s versions…',
+      title: 'Guide · version {n}',
+      stale: 'outdated',
+      staleLine: 'Outdated: the agent handed over a newer version below.',
+      checks: 'Anonymity check',
+      clean: 'No names of the source found',
+      reviewing: 'The model review is running…',
+      reviewFailed: 'The review did not run: {error}',
+      retry: 'Retry',
+      under: 'under: {headings}',
+      top: 'the top',
+      source: {
+        workspace: 'workspace',
+        project: 'project',
+        remote: 'repository',
+        folder: 'folder',
+        manifest: 'manifest',
+        host: 'domain',
+        member: 'member',
+      },
+      askFix: 'Ask to remove',
+      askFixTip: 'Send the agent the list of matches and notes, as if you wrote it',
+      askFixSent: 'The list of matches was sent to the agent',
+      copy: 'Copy',
+      copied: 'Guide copied',
+      create: 'Create a task →',
+      createTip: 'The task form for any project: the guide becomes its description, with Deep analysis on',
+      confirmTitle: 'Create despite {n} match? | Create despite {n} matches?',
+      confirmMessage:
+        'The check of version {version} found {n} fragment that may reveal the source. The task gets the text as it is. | The check of version {version} found {n} fragments that may reveal the source. The task gets the text as it is.',
+      confirmLabel: 'Create the task',
+      framing:
+        'This is a guide to building a feature that already works in another project. Its architecture, decisions and pitfalls are proven, but the names of files, routes, tables and variables are only examples. Study this project first and do everything by its conventions; agree with the operator, before writing code, the decisions the guide leaves open and everything this project does differently.',
     },
     blank: {
       eyebrow: 'KERMANYCH',
@@ -284,6 +326,8 @@ export const en: MessageSchema = {
         marketerCaption: 'Analyse behaviour or set tracking up',
         investigation: 'Investigation',
         investigationCaption: 'What happened to a record or an incident: data and code, no branch',
+        featurePort: 'Feature port',
+        featurePortCaption: 'An anonymous guide to build the same feature in another project',
       },
       searchPlaceholder: 'Search: name, branch, model, brief',
       searchCount: '{n} of {total} matched',
@@ -864,6 +908,7 @@ export const en: MessageSchema = {
       notWithDeep: 'Not with deep analysis: that agent interviews you, and the Minion works with nobody there',
       notWithMarketer: 'Not with Marketer: that agent interviews you, and the Minion works with nobody there',
       notWithInvestigation: 'Not with Investigation: it starts from the form, where data access is shown',
+      notWithFeaturePort: 'Not with Feature port: you read and correct the guide, so a person is always there',
     },
     needsDecision: 'Decision needed',
     notNeeded: 'Not needed',
@@ -967,6 +1012,15 @@ export const en: MessageSchema = {
       behind: 'The folder is on {branch}, {n} commit behind {ref} — the agent will read this code. | The folder is on {branch}, {n} commits behind {ref} — the agent will read this code.',
       ahead: 'The folder is on {branch}, {n} commit ahead of {ref} — the agent will read this code. | The folder is on {branch}, {n} commits ahead of {ref} — the agent will read this code.',
       diverged: 'The folder on {branch} has diverged from {ref}: {behind} behind, {ahead} ahead — the agent will read this code.',
+    },
+    // «Перенесення фічі» (docs/specs/2026-12-15-feature-port-guide.md): the mode.
+    featurePort: {
+      label: 'Feature port',
+      title: 'Feature port',
+      desc: 'The agent studies a feature of this project and writes an anonymous guide to build the same one in another: it reads the code without a branch or changes, and Kermanych checks the text for names of the source. Under the guide, “Create a task →” for any project.',
+      oneMode: 'A task has one mode at most.',
+      notWith: 'Not with Feature port: a task has one mode at most.',
+      managedOnly: 'A feature port runs in Kermanych only: the other modes do not restrict the agent’s tools.',
     },
     qaTitle: 'QA checklist',
     qaHint: 'Generated when the PR was created. Tick what you have verified.',
@@ -4340,6 +4394,10 @@ export const en: MessageSchema = {
       label: 'investigation',
       tip: 'Investigation: the agent reads data and code without a branch',
     },
+    featurePortMark: {
+      label: 'feature port',
+      tip: 'Feature port: the agent writes an anonymous guide for another project, without a branch',
+    },
     minionMark: {
       label: 'minion',
       allowed: 'Auto-run allowed',
@@ -5085,6 +5143,8 @@ export const en: MessageSchema = {
     investigation_access: 'Not every ticked MCP server answers: {servers}.',
     investigation_no_servers: '“{project}” has no ticked MCP servers — the investigation has nowhere to read data from. Add a server in “AI team → MCP servers” or pick another repository.',
     investigation_native: 'An investigation runs in Kermanych mode only.',
+    // «Перенесення фічі» (the 2026-12-15-feature-port-guide spec).
+    feature_port_native: 'A feature port runs in Kermanych mode only.',
     // A multi-repo task (2026-12-05-multi-repo-tasks spec, decisions 2 and 5).
     repo_not_bound:
       'The repository “{project}” is not bound on this machine — bind its folder or remove it from the task.',

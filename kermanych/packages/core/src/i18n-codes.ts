@@ -187,6 +187,8 @@ export type ApiErrorCode =
   | "investigation_access" // a ticked MCP server did not answer its check (params: { servers } — `name: reason`, `; `-joined)
   | "investigation_no_servers" // the card's repository has no MCP server, or none was ticked (params: { project })
   | "investigation_native" // an investigation runs in «Керманич» only (params: none)
+  // supervisor.service.ts createSessionFromTask — a «Перенесення фічі» card refused (docs/specs/2026-12-15-feature-port-guide.md):
+  | "feature_port_native" // a feature port runs in «Керманич» only (params: none)
   // supervisor.service.ts launchTask — a multi-repo card refused (docs/specs/2026-12-05-multi-repo-tasks.md, decisions 2 and 5):
   | "repo_not_bound" // a repository the card names is not bound on this machine (params: { project })
   | "repo_other_workspace" // the card names a project of another workspace, or one the cloud no longer has (params: { project })
@@ -365,6 +367,7 @@ export const API_ERROR_CODES = [
   "investigation_access",
   "investigation_no_servers",
   "investigation_native",
+  "feature_port_native",
   "repo_not_bound",
   "repo_other_workspace",
   "session_folder_taken",

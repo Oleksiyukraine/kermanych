@@ -4,7 +4,7 @@
 // are the authorization surface; refusals surface as thrown postgrest messages.
 import type { RealtimeChannel, SupabaseClient } from "@supabase/supabase-js";
 import type { Task, TaskInsert, TaskPatch, TaskSource, TaskStatus } from "./types";
-import { INVESTIGATION_CARD_KIND, WORKTREE_SETUP_CARD_KIND, isFindingKind, readDocsReport, readSessionReport, type QaChecklist } from "@kermanych/core";
+import { FEATURE_PORT_CARD_KIND, INVESTIGATION_CARD_KIND, WORKTREE_SETUP_CARD_KIND, isFindingKind, readDocsReport, readSessionReport, type QaChecklist } from "@kermanych/core";
 
 // The board's list shape: every column except the two report blobs. `qa_checklist` and
 // `docs_report` are most of a row's bytes (hundreds of kB per workspace) and only an opened
@@ -467,9 +467,10 @@ export async function releaseLaunchClaim(
   if (free.error) throw new Error(free.error.message);
 }
 
-// The card kinds «Посіпака» never takes: a plain card has no kind; the worktree setup card and a
-// «Розслідування» need their operator at hand. PostgREST's `not.in` drops NULLs, hence the `or`.
-const UNATTENDED_KIND = `kind.is.null,kind.not.in.(${WORKTREE_SETUP_CARD_KIND},${INVESTIGATION_CARD_KIND})`;
+// The card kinds «Посіпака» never takes: a plain card has no kind; the worktree setup card, a
+// «Розслідування» and a «Перенесення фічі» (docs/specs/2026-12-15-feature-port-guide.md) need their
+// operator at hand. PostgREST's `not.in` drops NULLs, hence the `or`.
+const UNATTENDED_KIND = `kind.is.null,kind.not.in.(${WORKTREE_SETUP_CARD_KIND},${INVESTIGATION_CARD_KIND},${FEATURE_PORT_CARD_KIND})`;
 
 // The cards «Посіпака» may take on this machine, oldest first across the given projects: the
 // caller's own (`created_by`), allowed to run by themselves, waiting in the backlog, unassigned or

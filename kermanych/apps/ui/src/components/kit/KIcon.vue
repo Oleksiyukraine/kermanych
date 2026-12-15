@@ -34,6 +34,7 @@ export type KIconName =
   | 'analysis'
   | 'marketer'
   | 'investigation'
+  | 'featurePort'
   | 'start'
   | 'minion'
   | 'decision'
@@ -164,6 +165,9 @@ const ICONS: Record<KIconName, readonly string[]> = {
     'M9 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0',
     'm16 16-1.9-1.9',
   ],
+  // «Перенесення фічі» — an arrow leaving a frame (Lucide's square-arrow-out-up-right): «carry it
+  // out to another project». The menu row and the mark a feature-port card carries (KFeaturePortMark).
+  featurePort: ['M21 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h6', 'm21 3-9 9', 'M15 3h6v6'],
   // «Розпочати» / Get started — a rocket (Lucide's): the first-run checklist's row in the
   // minified rail, where the mark alone has to say what it opens. Launch is what the
   // checklist walks toward («ready to run»).

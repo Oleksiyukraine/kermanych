@@ -66,11 +66,12 @@
           <span v-if="statusLine" v-tip.overflow="statusTip" class="k-session-card__status-line">{{ statusLine }}</span>
         </span>
         <!-- Marks as icons alone: the row is one line, and every mark's tooltip names it. -->
-        <span v-if="harness || deepAnalysis || marketer || investigation || minion || schedule || autoRun || needsDecision || notNeeded" class="k-session-card__marks mono">
+        <span v-if="harness || deepAnalysis || marketer || investigation || featurePort || minion || schedule || autoRun || needsDecision || notNeeded" class="k-session-card__marks mono">
           <KHarnessMark v-if="harness" :harness="harness" />
           <KAnalysisMark v-if="deepAnalysis" icon-only />
           <KMarketerMark v-if="marketer" icon-only />
           <KInvestigationMark v-if="investigation" icon-only />
+          <KFeaturePortMark v-if="featurePort" icon-only />
           <KMinionMark v-if="minion" kind="running" icon-only />
           <KMinionMark v-else-if="autoRun" kind="allowed" icon-only />
           <KScheduleMark v-if="schedule" :name="schedule" icon-only />
@@ -108,6 +109,7 @@ import KHarnessMark from './KHarnessMark.vue';
 import KAnalysisMark from './KAnalysisMark.vue';
 import KMarketerMark from './KMarketerMark.vue';
 import KInvestigationMark from './KInvestigationMark.vue';
+import KFeaturePortMark from './KFeaturePortMark.vue';
 import KMinionMark from './KMinionMark.vue';
 import KScheduleMark from './KScheduleMark.vue';
 import KDecisionMark from './KDecisionMark.vue';
@@ -159,7 +161,8 @@ import type { RepoLoop } from '../../lib/status-line';
 // `deepAnalysis` marks a «Глибокий аналіз» card (KAnalysisMark) in the status row, right
 // after the harness: it is HOW this agent works, and it never clips — the status does.
 // `marketer` marks a «Маркетолог» card (KMarketerMark) in the same place, for the same reason,
-// and `investigation` a «Розслідування» (KInvestigationMark).
+// and `investigation` a «Розслідування» (KInvestigationMark), `featurePort` a «Перенесення фічі»
+// (KFeaturePortMark).
 //
 // `minion` marks a session «Посіпака» runs, `autoRun` a card it may take (KMinionMark, the same
 // shape, a different tooltip); `needsDecision` is the worded reason of a run that stopped on a
@@ -191,6 +194,8 @@ const props = withDefaults(
     marketer?: boolean | undefined;
     // A «Розслідування» task or session (docs/specs/2026-12-14-investigation-card.md).
     investigation?: boolean | undefined;
+    // A «Перенесення фічі» task or session (docs/specs/2026-12-15-feature-port-guide.md).
+    featurePort?: boolean | undefined;
     // Run by «Посіпака».
     minion?: boolean | undefined;
     // A scheduled task's run: the task's name.

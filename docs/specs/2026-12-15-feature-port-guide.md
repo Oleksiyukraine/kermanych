@@ -3,7 +3,7 @@
 - **Date:** 2026-12-15
 - **Branch:** `feature/add-feature-port-guide-tool`
 - **Status:** decisions agreed with the operator in the deep-analysis interview (2026-12-15);
-  waiting for the go-ahead before implementation.
+  approved the same day and implemented on this branch (see «Verification results»).
 - **Scope:** `packages/core` (the card kind, the `port-guide` agent and its instruction, the
   `feature-port-guide` default skill, the leak check, the framing text, the session flag),
   `packages/cloud` (the minion filter), `apps/api` (launch without a branch, the guide tool, the
@@ -120,7 +120,8 @@ checked for leaks, and a button that turns it into a card in any project.
    Matching ignores case and treats `-`, `_`, `.`, a space and none alike (`platinum-commerce` =
    `Platinum Commerce` = `platinumcommerce`). Words of three characters or fewer and generic names
    (`BE`, `FE`, `api`, `web`, `admin`, `app`, `backend`, `frontend`, `landing`, `mobile` and the like)
-   are not searched. Pure, in core, no cost. *Rejected:* an extra list of words typed into the
+   are not searched. A place a longer word covers counts for that word alone (`api.acme-shop.io` is
+   one hit, not also `acme-shop` and `acme` inside it). Pure, in core, no cost. *Rejected:* an extra list of words typed into the
    workspace settings or the form (the operator: not needed; a word can be named to the agent in the
    task or a remark).
 
@@ -261,6 +262,51 @@ checked for leaks, and a button that turns it into a card in any project.
 - **Measured:** the reviewer's time and tokens on the two real guides of 07.12 and 08.12, and whether
   it flags anything in them (the word check found none).
 
+## Verification results
+
+- **core** (`vitest run --maxWorkers=4`): 701 passed, among them `test/feature-port.spec.ts` (the
+  word sources and their stop list, separators and case, whole words, a place counted once for the
+  longest word, headings outside code fences, env hosts without values, manifest names, the review
+  parser dropping invented quotes, the fix ask) and the agent registry with `port-guide`; `tsc` build
+  clean.
+- **cloud** `test/tasks.spec.ts`: 72 passed (the minion predicate names `feature-port`).
+- **api** `tsc --noEmit` clean. `test/supervisor.feature-port.spec.ts` (8): a launch reads the
+  checkout with no worktree or branch, the research tools and the role in the append, the
+  `port-guide` opening with the drift line and `<skill feature-port-guide>` and no co-author line,
+  the card's stale deep analysis dropped; a native launch refused with `feature_port_native` before
+  the claim; a wake keeps the research tools; finish neither commits nor checks out; versions stored
+  in order with the workspace's words (cloud workspace and members, the `origin`, the manifest, the
+  `.env` host; `api.openai.com` ignored) and the review's verbatim notes; a failed review kept apart
+  and «Ще раз» re-running it; empty, oversized and non-feature-port calls refused; «Попросити
+  прибрати» sending the hits and notes; versions removed with their session. The investigation,
+  browser MCP, findings, registry, from-task, create-guards, minion, native and worktree-setup suites
+  (20 files, 338 tests) pass.
+- **ui** `vue-tsc --noEmit` clean; 15 test files (221 tests) pass, with new cases for the mode's
+  exclusions and kind mapping, the card insert and patch, the hand-over request (no workspace,
+  repositories or source; framing + guide; deep analysis) and the calls ↔ versions match from the
+  end. The «Нова задача» ▾ menu now grows to its five items instead of scrolling at 320 px
+  (`KSplitButton` places it as a command menu).
+- **The review, measured** on the two real guides (`pi/smol`, which resolves to Claude Opus 5.5 on
+  this machine): the 51k-character assistant guide — 8.7 s, ~29.5k input tokens (cache write +
+  read), 830 output, $0.22 at API prices; it flagged «щодо доз — звірятися з офіційними
+  джерелами» as pointing at the source's domain. The 24k-character voice guide — 5.7 s, ~16.6k input,
+  356 output, $0.10, no notes. The word check found nothing in either.
+- **Live preview** (seeded api; «Acme Web» given a git checkout with `origin`
+  `acme-shop/acme-web`, a `package.json` and an `.env`; a feature-port session with an omp
+  conversation of two hand-overs, resumed without a turn): «Лог» showed «Інструкція · версія 1» as
+  «застаріла» and «версія 2» with «Перевірка анонімності» ✓, «Копіювати», «Створити задачу →»; the
+  real word check of version 1 listed «Acme Web», «acme-shop» and «api.acme-shop.io» under their
+  headings, and the real review «Ресторан «Ситна тарель»» and «поріг 0.42». With a hit and a note on
+  the latest version, «Попросити прибрати» appeared, «Створити задачу →» asked «Створити попри 2
+  збіги?» and then opened the task form with the framing, the guide's title, «Глибокий аналіз»
+  ticked, no repository and «я». The header showed the «перенесення» mark and ✓ «Завершити
+  перенесення», the tabs Лог, Сесія, Знахідки, Браузер. The ▾ item opened the form with the mode on
+  and «Гілка» and «Режим» gone. «Попросити прибрати» woke the real agent, which read the
+  `feature-port-guide` skill and, asked to, handed version 3 over through `submit_port_guide` on the
+  `kermanych` MCP server; it appeared in «Лог» with its checks done.
+- **Not exercised here** (the preview has no cloud board): a real launch from a card and filing the
+  target card (covered by the api and ui tests).
+
 ## Risks
 
 - **No check proves anonymity.** The word list misses what is not a name, and the fast model may
@@ -268,6 +314,8 @@ checked for leaks, and a button that turns it into a card in any project.
   section says what was checked, not that the text is clean.
 - **False positives.** A project named with a common word (a product called «Assistant») makes
   hits in every guide; the confirmation lets the operator go on.
+- **The review runs on whatever `pi/smol` is.** On this machine that is Opus: about $0.10–0.22 per
+  version at API prices (measured above), from the plan's limits on a subscription.
 - **The checkout may not be the code that runs.** The drift line shows it, as for an investigation.
 - **The source's code reaches the model provider,** as it does in every session today.
 

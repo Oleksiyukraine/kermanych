@@ -135,7 +135,9 @@ function place(): void {
   m.style.minWidth = `${Math.round(r.width)}px`;
   m.style.maxHeight = '';
   const box = { width: m.offsetWidth, height: m.offsetHeight };
-  const at = placeMenu({ top: r.top, bottom: r.bottom, width: r.width, left: r.right - box.width }, box, viewport);
+  // A command menu: read as a whole, so it grows to its items and scrolls only when the window
+  // cannot hold it (placeMenu, `cap`).
+  const at = placeMenu({ top: r.top, bottom: r.bottom, width: r.width, left: r.right - box.width }, box, viewport, 'bottom', Infinity);
   m.style.left = `${at.left}px`;
   m.style.top = `${at.top}px`;
   m.style.maxHeight = `${at.maxHeight}px`;

@@ -1,5 +1,5 @@
 // apps/api/src/http/sessions.controller.ts
-import { BadRequestException, Body, Controller, Delete, Get, NotFoundException, Param, Patch, Post, Put, Query, Req, StreamableFile } from "@nestjs/common";
+import { BadRequestException, Body, Controller, Delete, Get, NotFoundException, Optional, Param, Patch, Post, Put, Query, Req, StreamableFile } from "@nestjs/common";
 import { isDevicePlatform, isNativeHarness, isQaRunScope, isThinkingLevel, parseFindingTarget } from "@kermanych/core";
 import type { BranchPrefix, DocsWriteKind, ImageInput, RpcExtensionUIResponse, ThinkingLevel } from "@kermanych/core";
 import { SupervisorService } from "../supervisor/supervisor.service";
@@ -7,6 +7,7 @@ import { sessionFailure } from "./session-failure";
 import { RegistryService } from "../registry/registry.service";
 import { PreviewService, type PreviewAppAction } from "../preview/preview.service";
 import { EnvFileService } from "../env/env-file.service";
+import { PortGuideService } from "../port-guide/port-guide.service";
 
 // A findings failure: an unknown session or finding is a 404, an already-decided one a 400.
 function findingFailure(err: unknown): Error {
@@ -30,6 +31,8 @@ export class SessionsController {
     private reg: RegistryService,
     private preview: PreviewService,
     private env: EnvFileService,
+    // «Перенесення фічі»'s guide versions. Optional and last, so specs construct the controller without it.
+    @Optional() private portGuides?: PortGuideService,
   ) {}
 
   @Get()
@@ -118,6 +121,34 @@ export class SessionsController {
   async investigationFinding(@Param("id") id: string) {
     try {
       await this.sup.fileInvestigationFinding(id);
+      return { ok: true };
+    } catch (err) {
+      throw sessionFailure(err);
+    }
+  }
+
+  // «Перенесення фічі» (docs/specs/2026-12-15-feature-port-guide.md, decisions 4–7): the guide's
+  // versions with their checks, «Ще раз» for a failed review, and «Попросити прибрати».
+  @Get(":id/port-guides")
+  portGuideVersions(@Param("id") id: string) {
+    if (!this.reg.listSessions().some((s) => s.id === id)) throw new NotFoundException("session not found");
+    return this.portGuides?.list(id) ?? [];
+  }
+
+  @Post(":id/port-guides/:version/review")
+  async portGuideReview(@Param("id") id: string, @Param("version") version: string) {
+    if (!this.portGuides) throw new BadRequestException("feature-port guides are not available");
+    try {
+      return await this.portGuides.rereview(id, guideVersion(version));
+    } catch (err) {
+      throw sessionFailure(err);
+    }
+  }
+
+  @Post(":id/port-guides/:version/ask-fix")
+  async portGuideAskFix(@Param("id") id: string, @Param("version") version: string) {
+    try {
+      await this.sup.askPortGuideFix(id, guideVersion(version));
       return { ok: true };
     } catch (err) {
       throw sessionFailure(err);
@@ -769,4 +800,11 @@ export class SessionsController {
     }
     return { ok: true };
   }
+}
+
+// A guide version from the path: a positive integer, else 400.
+function guideVersion(raw: string): number {
+  const v = Number(raw);
+  if (!Number.isInteger(v) || v < 1) throw new BadRequestException("version must be a positive integer");
+  return v;
 }

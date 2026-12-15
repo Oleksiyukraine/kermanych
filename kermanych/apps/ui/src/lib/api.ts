@@ -28,6 +28,7 @@ import type {
   McpSaveBody,
   McpServerRow,
   McpSummary,
+  PortGuideVersion,
   McpWriteResult,
   TranscriptEntry,
   ThinkingLevel,
@@ -1057,6 +1058,14 @@ export const api = {
   // conclusion as a finding.
   fixInvestigation: (id: string): Promise<Session> => post<Session>(`/sessions/${id}/investigation/fix`, {}),
   investigationFinding: (id: string): Promise<{ ok: true }> => post<{ ok: true }>(`/sessions/${id}/investigation/finding`, {}),
+
+  // «Перенесення фічі» (docs/specs/2026-12-15-feature-port-guide.md, decisions 4–7): the guide's
+  // versions with their checks, ascending; «Ще раз» restarts a version's model review (its result
+  // arrives as `port_guide_update`); «Попросити прибрати» sends the agent the hits and notes.
+  portGuides: (id: string): Promise<PortGuideVersion[]> => get<PortGuideVersion[]>(`/sessions/${id}/port-guides`),
+  reviewPortGuide: (id: string, version: number): Promise<PortGuideVersion> =>
+    post<PortGuideVersion>(`/sessions/${id}/port-guides/${version}/review`, {}),
+  askPortGuideFix: (id: string, version: number): Promise<{ ok: true }> => post<{ ok: true }>(`/sessions/${id}/port-guides/${version}/ask-fix`, {}),
 
   // `voice`: the text is a transcript from a voice conversation (docs/specs/2026-11-02-voice-conversation.md).
   sendMessage: (id: string, text: string, mode: MessageMode, images?: ImageInput[], voice?: boolean): Promise<unknown> =>

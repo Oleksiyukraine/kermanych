@@ -12,6 +12,7 @@ import {
   estimateTextFromMinutes,
   withAutoRun,
   withDeepAnalysis,
+  withFeaturePort,
   withInvestigation,
 } from '../src/lib/tasks-view';
 
@@ -62,7 +63,7 @@ describe('«Оцінка, год»', () => {
 // docs/specs/2026-12-14-investigation-card.md, decision 12).
 describe('the card modes', () => {
   it('checking one mode clears the others; unchecking leaves them alone', () => {
-    const none = { deepAnalysis: false, marketer: false, investigation: false, autoRun: false };
+    const none = { deepAnalysis: false, marketer: false, investigation: false, featurePort: false, autoRun: false };
     expect(withAutoRun({ ...none, deepAnalysis: true }, true)).toEqual({ ...none, autoRun: true });
     expect(withAutoRun({ ...none, marketer: true }, true)).toEqual({ ...none, autoRun: true });
     expect(withDeepAnalysis({ ...none, autoRun: true }, true)).toEqual({ ...none, deepAnalysis: true });
@@ -74,8 +75,20 @@ describe('the card modes', () => {
     expect(withInvestigation({ ...none, investigation: true }, false)).toEqual(none);
   });
 
+  // docs/specs/2026-12-15-feature-port-guide.md: «Перенесення фічі» excludes every other mode, both ways.
+  it('a feature port clears every other mode, and every other mode clears it', () => {
+    const none = { deepAnalysis: false, marketer: false, investigation: false, featurePort: false, autoRun: false };
+    const all = { deepAnalysis: true, marketer: true, investigation: true, featurePort: false, autoRun: true };
+    expect(withFeaturePort(all, true)).toEqual({ ...none, featurePort: true });
+    const port = { ...none, featurePort: true };
+    expect(withDeepAnalysis(port, true)).toEqual({ ...none, deepAnalysis: true });
+    expect(withInvestigation(port, true)).toEqual({ ...none, investigation: true });
+    expect(withAutoRun(port, true)).toEqual({ ...none, autoRun: true });
+    expect(withFeaturePort(port, false)).toEqual(none);
+  });
+
   it('reads the modes from a card, and seeds a new one from the menu', () => {
-    const none = { deepAnalysis: false, marketer: false, investigation: false, autoRun: false };
+    const none = { deepAnalysis: false, marketer: false, investigation: false, featurePort: false, autoRun: false };
     expect(cardModesFromCard(task({ id: 'a', autoRun: true }))).toEqual({ ...none, autoRun: true });
     expect(cardModesFromCard(task({ id: 'b', deepAnalysis: true, autoRun: true }))).toEqual({ ...none, deepAnalysis: true });
     expect(cardModesFromCard(task({ id: 'c', marketer: true, autoRun: true }))).toEqual({ ...none, marketer: true });
@@ -86,6 +99,9 @@ describe('the card modes', () => {
     expect(cardModesFromCard(undefined, 'deepAnalysis')).toEqual({ ...none, deepAnalysis: true });
     expect(cardModesFromCard(undefined, 'marketer')).toEqual({ ...none, marketer: true });
     expect(cardModesFromCard(undefined, 'investigation')).toEqual({ ...none, investigation: true });
+    // A feature port is the card's kind too, and wins over stale flags the same way.
+    expect(cardModesFromCard(task({ id: 'g', kind: 'feature-port', deepAnalysis: true, marketer: true, autoRun: true }))).toEqual({ ...none, featurePort: true });
+    expect(cardModesFromCard(undefined, 'featurePort')).toEqual({ ...none, featurePort: true });
     expect(cardModesFromCard(undefined)).toEqual(none);
   });
 

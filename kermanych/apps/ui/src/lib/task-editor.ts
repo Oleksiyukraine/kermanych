@@ -6,7 +6,7 @@
 // Two renamings live here and nowhere else: the form's `text` is the card's `description`, and
 // the fork base is `tasks.branch` (createSessionFromTask feeds it in as the base).
 import type { Task, TaskInsert, TaskPatch, TaskSource } from '@kermanych/cloud';
-import { BRANCH_PREFIXES, INVESTIGATION_CARD_KIND, type BranchPrefix, type FindingKind, type FindingTarget, type ThinkingLevel } from '@kermanych/core';
+import { BRANCH_PREFIXES, FEATURE_PORT_CARD_KIND, INVESTIGATION_CARD_KIND, type BranchPrefix, type FindingKind, type FindingTarget, type ThinkingLevel } from '@kermanych/core';
 import { cardModesFromCard, estimateMinutesFromText, estimateTextFromMinutes, type NewTaskMode } from './tasks-view';
 import { taskRepoIds } from './task-repos';
 
@@ -19,8 +19,9 @@ import { taskRepoIds } from './task-repos';
  * - `slip`: «Створити задачу» of a ЦТ schedule slip.
  * - `doc`: «Задача з документа». `synergy`: Синергія «Задача →».
  * - `finding`: a finding. `testRun`: a test run's problems.
+ * - `portGuide`: «Створити задачу →» under a «Перенесення фічі» guide.
  */
-export type TaskEditorOrigin = 'agents' | 'board' | 'selection' | 'slip' | 'doc' | 'synergy' | 'finding' | 'testRun';
+export type TaskEditorOrigin = 'agents' | 'board' | 'selection' | 'slip' | 'doc' | 'synergy' | 'finding' | 'testRun' | 'portGuide';
 
 /** The form, as typed. Blank strings mean «за замовчуванням» / «не призначено» / «не оцінено». */
 export type TaskFields = {
@@ -44,6 +45,8 @@ export type TaskFields = {
   marketer: boolean;
   /** «Розслідування» (docs/specs/2026-12-14-investigation-card.md): `tasks.kind = 'investigation'`. */
   investigation: boolean;
+  /** «Перенесення фічі» (docs/specs/2026-12-15-feature-port-guide.md): `tasks.kind = 'feature-port'`. */
+  featurePort: boolean;
   autoRun: boolean;
 };
 
@@ -75,6 +78,7 @@ const ORIGINS: Record<TaskEditorOrigin, { folded: boolean; own: boolean }> = {
   synergy: { folded: true, own: false },
   finding: { folded: true, own: false },
   testRun: { folded: true, own: false },
+  portGuide: { folded: true, own: true },
 };
 
 /** Whether the launch parameters start folded: a context flow's new card. Editing shows them all. */
@@ -145,22 +149,35 @@ export function fieldsProblem(f: TaskFields): 'noTitle' | 'noRepo' | 'estimate' 
 
 // A multi-repo card always runs in worktrees, and the base is one repository's: several fork
 // each from its own default branch. An investigation works in one repository and reads the
-// checkout as it is (docs/specs/2026-12-14-investigation-card.md, decisions 2 and 7).
+// checkout as it is (docs/specs/2026-12-14-investigation-card.md, decisions 2 and 7); so does a
+// feature port (docs/specs/2026-12-15-feature-port-guide.md, decision 2).
 function launchShape(f: TaskFields): { projectId: string; linked: string[]; worktree: boolean; base: string } {
   const [projectId = '', ...rest] = f.repos;
-  const linked = f.investigation ? [] : rest;
+  const checkout = f.investigation || f.featurePort;
+  const linked = checkout ? [] : rest;
   const worktree = f.worktree || linked.length > 0;
-  return { projectId, linked, worktree, base: worktree && !linked.length && !f.investigation ? f.baseBranch.trim() : '' };
+  return { projectId, linked, worktree, base: worktree && !linked.length && !checkout ? f.baseBranch.trim() : '' };
 }
 
 // The modes exclude each other (docs/specs/2026-12-02-marketer-agent.md, decision 10); a stored
-// pair from an older client keeps the investigation first, then deep analysis.
-function modesOf(f: TaskFields): { deepAnalysis: boolean; marketer: boolean; investigation: boolean; autoRun: boolean } {
+// pair from an older client keeps the kind first (an investigation, then a feature port), then
+// deep analysis.
+function modesOf(f: TaskFields): { deepAnalysis: boolean; marketer: boolean; investigation: boolean; featurePort: boolean; autoRun: boolean } {
   const investigation = f.investigation;
-  const deepAnalysis = f.deepAnalysis && !investigation;
-  const marketer = f.marketer && !investigation && !deepAnalysis;
-  return { deepAnalysis, marketer, investigation, autoRun: f.autoRun && !investigation && !deepAnalysis && !marketer };
+  const featurePort = f.featurePort && !investigation;
+  const kind = investigation || featurePort;
+  const deepAnalysis = f.deepAnalysis && !kind;
+  const marketer = f.marketer && !kind && !deepAnalysis;
+  return { deepAnalysis, marketer, investigation, featurePort, autoRun: f.autoRun && !kind && !deepAnalysis && !marketer };
 }
+
+// The card's own kind for its mode; '' when the form has neither.
+function modeKind(modes: { investigation: boolean; featurePort: boolean }): string {
+  return modes.investigation ? INVESTIGATION_CARD_KIND : modes.featurePort ? FEATURE_PORT_CARD_KIND : '';
+}
+
+// The kinds this form writes; `tasks.kind` carries others too, which the form leaves alone.
+const MODE_KINDS: readonly string[] = [INVESTIGATION_CARD_KIND, FEATURE_PORT_CARD_KIND];
 
 /** Columns only an opener knows (the document a card came from, the finding, the prototype). */
 export type TaskInsertExtra = {
@@ -188,7 +205,7 @@ export function taskInsertFromFields(f: TaskFields, extra: TaskInsertExtra = {})
     hidden: f.hidden,
     deepAnalysis: modes.deepAnalysis,
     ...(modes.marketer ? { marketer: true } : {}),
-    ...(modes.investigation ? { kind: INVESTIGATION_CARD_KIND } : {}),
+    ...(modeKind(modes) ? { kind: modeKind(modes) } : {}),
     autoRun: modes.autoRun,
     ...(linked.length ? { linkedProjectIds: [...linked] } : {}),
     ...(f.branchSlug.trim() ? { branchSlug: f.branchSlug.trim() } : {}),
@@ -228,8 +245,8 @@ export function taskPatchFromFields(f: TaskFields, openedAutoRun: boolean, card:
     deepAnalysis: modes.deepAnalysis,
     marketer: modes.marketer,
     // The mode lives in `tasks.kind`, which other cards use for their own kinds: only an
-    // investigation's is written or cleared here.
-    ...(modes.investigation ? { kind: INVESTIGATION_CARD_KIND } : card.kind === INVESTIGATION_CARD_KIND ? { kind: '' } : {}),
+    // investigation's or a feature port's is written or cleared here.
+    ...(modeKind(modes) ? { kind: modeKind(modes) } : MODE_KINDS.includes(card.kind ?? '') ? { kind: '' } : {}),
     ...(modes.autoRun !== openedAutoRun ? { autoRun: modes.autoRun } : {}),
     branch: base,
     branchSlug: f.branchSlug.trim(),
@@ -249,6 +266,12 @@ export type TaskEditorRequest = {
   seed?: TaskFieldsSeed | undefined;
   /** The workspace whose projects «Репозиторії» offers while none is picked. */
   workspaceId?: string | undefined;
+  /**
+   * No workspace at all: «Репозиторії» offers every workspace's projects until the first pick, and
+   * the form neither seeds the selected project nor falls back to the selected workspace (a
+   * «Перенесення фічі» guide going to another client's project).
+   */
+  anyWorkspace?: boolean | undefined;
   /** Only these projects are offered («Задача з документа»: the other side). */
   repoChoices?: string[] | undefined;
   /** The modal's title; by default «Нова задача» (its mode's) or the card's. */

@@ -55,6 +55,7 @@ import { NativeSessionService } from "./native/native-session.service";
 import { NativeController } from "./http/native.controller";
 import { BrowserMcpController } from "./http/browser-mcp.controller";
 import { BrowserMcpService } from "./browser/browser-mcp.service";
+import { PortGuideService } from "./port-guide/port-guide.service";
 import { MachineController } from "./http/machine.controller";
 import { MachineResourcesService } from "./machine/machine-resources.service";
 import { WatchdogService } from "./machine/watchdog.service";
@@ -185,6 +186,10 @@ import { TestRunRecorder } from "./testing/test-run-recorder";
     // bearer per session; the supervisor and NativeSessionService hand its binding to each
     // launch. The browser itself is the desktop app's (`bootstrap({ browser })`).
     BrowserMcpService,
+    // «Перенесення фічі» (docs/specs/2026-12-15-feature-port-guide.md): a feature-port session's guide
+    // versions and their checks. BrowserMcpService takes them from its tool, the supervisor relays
+    // their changes as `port_guide_update`; it depends on neither.
+    PortGuideService,
     // The machine resource profile (docs/specs/2026-10-21-machine-resource-profile.md): this
     // machine's limits and consent (RegistryService), and the memory watchdog over the agent
     // trees the supervisor tracks. The supervisor depends on both; neither knows it, so its

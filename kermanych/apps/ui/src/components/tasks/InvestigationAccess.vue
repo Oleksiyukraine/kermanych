@@ -27,7 +27,7 @@
           </KBtn>
         </li>
       </ul>
-      <p v-if="driftText" class="inv-access__hint inv-access__hint--warn mono">{{ driftText }}</p>
+      <CheckoutDrift :project-id="projectId" />
     </template>
   </div>
 </template>
@@ -39,7 +39,7 @@
 // reads `block`: why «Запустити» cannot act, or '' when every ticked server answered.
 import { computed, reactive, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { CheckoutState, McpCheckResult, McpServerRow } from '@kermanych/core';
+import type { McpCheckResult, McpServerRow } from '@kermanych/core';
 import { api } from '../../lib/api';
 import { useOrchestrator } from 'stores/orchestrator';
 import { errorText, useKeyedAction } from '../../composables/useAsyncAction';
@@ -48,6 +48,7 @@ import KBtn from 'components/kit/KBtn.vue';
 import KCheckbox from 'components/kit/KCheckbox.vue';
 import KInfoTip from 'components/kit/KInfoTip.vue';
 import KSkeleton from 'components/kit/KSkeleton.vue';
+import CheckoutDrift from './CheckoutDrift.vue';
 
 const props = defineProps<{ projectId: string | undefined; projectName: string; ticked: string[] }>();
 const emit = defineEmits<{ 'update:ticked': [names: string[]]; 'update:block': [reason: string] }>();
@@ -57,7 +58,6 @@ const store = useOrchestrator();
 const bound = computed(() => !!props.projectId && !!store.projects.find((p) => p.id === props.projectId)?.localRepoPath);
 const rows = ref<McpServerRow[]>([]);
 const loadError = ref('');
-const checkout = ref<CheckoutState>();
 // `pending` while a server's check runs; absent before the first.
 const checks = reactive<Record<string, McpCheckResult | 'pending'>>({});
 // The project whose read last finished, either way: anything else is the skeleton.
@@ -68,13 +68,11 @@ let run = 0;
 async function load(projectId: string): Promise<void> {
   const mine = ++run;
   for (const k of Object.keys(checks)) delete checks[k];
-  checkout.value = undefined;
   try {
-    const [view, state] = await Promise.all([api.mcpView(projectId), api.projectCheckout(projectId).catch(() => undefined)]);
+    const view = await api.mcpView(projectId);
     if (mine !== run) return;
     // The servers every session of the project gets: the git root's and the base branch's.
     rows.value = view.servers.filter((r) => r.location === 'root');
-    checkout.value = state;
     loadError.value = '';
     emit('update:ticked', rows.value.map((r) => r.name));
   } catch (e) {
@@ -149,16 +147,6 @@ function stateText(row: McpServerRow): string {
   return failText(row, c);
 }
 
-// The checkout's drift (decision 3): said whenever the checkout is not level with the base.
-const driftText = computed(() => {
-  const c = checkout.value;
-  if (!c?.ref || (!c.behind && !c.ahead)) return '';
-  const branch = c.branch ?? t('taskEditor.investigation.detached');
-  if (c.behind && c.ahead) return t('taskEditor.investigation.diverged', { branch, ref: c.ref, behind: c.behind, ahead: c.ahead });
-  if (c.behind) return t('taskEditor.investigation.behind', { branch, ref: c.ref, n: c.behind }, c.behind);
-  return t('taskEditor.investigation.ahead', { branch, ref: c.ref, n: c.ahead }, c.ahead);
-});
-
 // Why «Запустити» cannot act yet, or '' when every ticked server answered.
 const block = computed(() => {
   if (!props.projectId || !bound.value) return '';
@@ -186,5 +174,4 @@ watch(block, (reason) => emit('update:block', reason), { immediate: true });
 .inv-access__state { font-size: 11.5px; color: var(--k-muted); overflow-wrap: anywhere; }
 .inv-access__hint { margin: 0; font-size: 11.5px; color: var(--k-muted); overflow-wrap: anywhere; }
 .inv-access__hint--bad { color: var(--k-accent); }
-.inv-access__hint--warn { color: var(--k-warning); }
 </style>
