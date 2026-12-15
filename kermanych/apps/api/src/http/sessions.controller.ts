@@ -702,6 +702,16 @@ export class SessionsController {
     }
   }
 
+  // «Продовжити» of a `stopped` session: wakes it and tells the agent to go on.
+  @Post(":id/continue")
+  async continueStopped(@Param("id") id: string) {
+    try {
+      return await this.sup.continueStopped(id);
+    } catch (err) {
+      throw sessionFailure(err);
+    }
+  }
+
   @Post(":id/restart")
   async restart(@Param("id") id: string) {
     try {

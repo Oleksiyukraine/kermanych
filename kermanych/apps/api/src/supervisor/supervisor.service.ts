@@ -71,6 +71,7 @@ import {
   type LimitStop,
   RESTART_RESUME_MAX,
   RESTART_RESUME_PROMPT,
+  STOPPED_RESUME_PROMPT,
   type RestartHold,
   slugify,
   taskNameFromText,
@@ -3662,6 +3663,29 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     return { ok: true };
   }
 
+  // «Продовжити» of a `stopped` session (the status line): the operator wants the work to go on,
+  // not only its log back — a wake alone (resume) leaves a stopped session as it was. A native
+  // harness starts on its saved conversation, as resume does; a managed one gets Kermanych's own
+  // continue: RESTART_RESUME_PROMPT for a turn the restart cut (`restartHold`), else
+  // STOPPED_RESUME_PROMPT. A human's action, so the automatic continues count from zero.
+  async continueStopped(id: string): Promise<Session> {
+    const row = this.registry.listSessions().find((x) => x.id === id);
+    if (!row) throw new Error("session not found");
+    if (row.status !== "stopped" || row.archived) throw new Error("session is not stopped");
+    if (row.native) await this.resume(id);
+    else {
+      this.refuseManagedClaude(row);
+      if (row.restartResumes) this.registry.setRestartResumes(id, 0);
+      if (row.limitResumes) this.registry.setLimitResumes(id, 0);
+      this.attendMinionRun(id);
+      const notice: Notice = { text: "Продовжено на твою команду.", code: "session_continued" };
+      await this.sendAsKermanych(id, row.restartHold ? RESTART_RESUME_PROMPT : STOPPED_RESUME_PROMPT, "prompt", undefined, notice);
+    }
+    const s = this.registry.listSessions().find((x) => x.id === id);
+    if (!s) throw new Error("session not found");
+    return this.merge(s);
+  }
+
   // The OPERATOR's own message. Everything Kermanych sends itself goes through
   // `sendAsKermanych`, which is the same delivery with the operator's own affordances off.
   // `voice`: said in a voice conversation (docs/specs/2026-11-02-voice-conversation.md, decision 6).
@@ -6809,11 +6833,11 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     const notice: Notice =
       hold === "cap"
         ? {
-            text: `Перезапуск Керманича обірвав цей хід. Автопродовжень після перезапуску вже було ${RESTART_RESUME_MAX} поспіль — напиши агенту, щоб продовжити.`,
+            text: `Перезапуск Керманича обірвав цей хід. Автопродовжень після перезапуску вже було ${RESTART_RESUME_MAX} поспіль — напиши агенту або натисни «Продовжити».`,
             code: "restart_cut_cap",
             params: { max: RESTART_RESUME_MAX },
           }
-        : { text: "Перезапуск Керманича обірвав цей хід. Автопродовження вимкнено в налаштуваннях — напиши агенту, щоб продовжити.", code: "restart_cut_off" };
+        : { text: "Перезапуск Керманича обірвав цей хід. Автопродовження вимкнено в налаштуваннях — напиши агенту або натисни «Продовжити».", code: "restart_cut_off" };
     return { kind: "notice", id: "restart-cut", at: this.stamp(), level: "warn", text: notice.text, code: notice.code, ...(notice.params ? { params: notice.params } : {}) };
   }
 
