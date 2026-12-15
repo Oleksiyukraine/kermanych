@@ -93,7 +93,7 @@ const checking = useKeyedAction(async (name: string) => {
 function checkText(name: string): string {
   const c = checks[name];
   if (!c) return t('aiTeam.marketer.unchecked');
-  if (c.ok) return t('aiTeam.mcp.checkOk', { n: c.tools.length, ms: c.ms }, c.tools.length);
+  if (c.ok) return t(c.keys === 'unchecked' ? 'aiTeam.mcp.checkStarts' : 'aiTeam.mcp.checkOk', { n: c.tools.length, ms: c.ms }, c.tools.length);
   return c.auth ? t('aiTeam.marketer.signIn') : t('aiTeam.mcp.checkFail', { ms: c.ms });
 }
 

@@ -145,7 +145,7 @@ function failText(row: McpServerRow, c: Extract<McpCheckResult, { ok: false }>):
 function stateText(row: McpServerRow): string {
   const c = checks[row.name];
   if (!c || c === 'pending') return t('taskEditor.investigation.checking');
-  if (c.ok) return t('taskEditor.investigation.works', { n: c.tools.length }, c.tools.length);
+  if (c.ok) return t(c.keys === 'unchecked' ? 'taskEditor.investigation.worksUnchecked' : 'taskEditor.investigation.works', { n: c.tools.length }, c.tools.length);
   return failText(row, c);
 }
 

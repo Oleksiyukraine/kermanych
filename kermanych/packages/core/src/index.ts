@@ -1021,6 +1021,7 @@ export {
   type McpCodexConflict,
   type McpWriteResult,
   type McpCheckResult,
+  type McpCheckKeys,
   type McpRailEntry,
   type McpSummary,
 } from "./mcp";
