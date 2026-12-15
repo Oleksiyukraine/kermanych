@@ -148,7 +148,10 @@ export function decisionMessageResultText(message: string): string {
     "",
     message,
     "",
-    "Answer the message; if a decision is still open, ask again.",
+    "The form is closed. If the message settles the decisions, act on it. Otherwise reply to it in plain text " +
+      "(the operator reads only your text, never your thinking) and end your turn: do not open a form again in " +
+      "this turn unless the message asks you for a new or changed form. A decision still open after the " +
+      "operator's next message goes into a form then.",
   ].join("\n");
 }
 
