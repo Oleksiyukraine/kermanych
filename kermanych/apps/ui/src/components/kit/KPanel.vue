@@ -81,8 +81,10 @@
         :key="questionnaire.id"
         :request="questionnaire"
         :answering="answering"
+        :reply="!isMerged && !composerDisabled"
         @answer="(res) => emit('answer', res)"
         @open="showQuestion"
+        @reply="focusComposer"
       />
 
       <!-- «Крок для людини» — a command the agent handed over, its terminal inside the card
@@ -212,7 +214,7 @@
       <KComposer
         ref="composerEl"
         v-model="draft"
-        :placeholder="placeholder"
+        :placeholder="questionnaire ? t('kit.decisionForm.composerPlaceholder') : placeholder"
         :disabled="composerDisabled"
         :model="modelOverride ?? session.model"
         :models="models"
@@ -460,6 +462,10 @@ function attachImages(files: File[]): boolean {
   return true;
 }
 defineExpose({ restoreDraft, dictationHost, attachImages, focusForm });
+// «Напишіть агенту» in a waiting form: the caret goes to the composer, whose message replaces the form.
+function focusComposer(): void {
+  composerEl.value?.field()?.focus();
+}
 // The option or button a dictated phrase picked, lit until the countdown answers with it.
 const picked = computed(() => props.dictation?.highlight ?? null);
 

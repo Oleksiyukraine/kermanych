@@ -675,8 +675,11 @@ opens the next question and <kbd>⌘Enter</kbd> sends.
 «+ коментар» adds a comment to the chosen option; «Свій варіант» answers with your text alone.
 The session waits as «потребує уваги» on «Агенти», on «Пульт» and in the voice conversation
 meanwhile. A message you write instead — in the composer, from the phone or by voice — closes
-the form and reaches the agent in its place, so you can ask what a question means; there is no
-«Скасувати», ■ stops the agent as usual. A stopped child (app quit, crash, `/minion`) takes its
+the form and reaches the agent in its place, so you can ask what a question means or say that no
+option fits. The form says so in a line over its buttons, whose «Напишіть агенту» puts the caret
+in the composer, and the composer's placeholder reads «Або напишіть агенту своїми словами — анкета
+закриється» while the form waits; on «Пульт» the same line stands under the form's title. There
+is no «Скасувати», ■ stops the agent as usual. A stopped child (app quit, crash, `/minion`) takes its
 pending form with it and the agent asks again. «Посіпака», a scheduled run in flight, discussion
 branches and native sessions do not get the tool (native sessions ask through their harness's
 own form in the terminal). The default `deep-analysis` skill, the «Глибокий аналіз» prompt and
@@ -684,7 +687,8 @@ the `/ask` helper tell agents to put independent questions into one form and to 
 question at a time when you ask for it; the tool's own description tells them how the form shows
 what they write (no numbers in the labels: the form numbers the options; Markdown in the
 question and the descriptions). Specs: `docs/specs/2026-12-02-decision-questionnaire.md`,
-`docs/specs/2026-12-05-decision-form-layout.md` (the form's layout).
+`docs/specs/2026-12-05-decision-form-layout.md` (the form's layout),
+`docs/specs/2026-12-15-decision-form-free-reply-hint.md` (the line about writing instead).
 
 **Switching «Анкета рішень» off.** «Налаштування → ШІ-провайдер → «Анкета рішень»» (on by default,
 this machine only) brings back the way agents asked before the form: with it off, no session gets

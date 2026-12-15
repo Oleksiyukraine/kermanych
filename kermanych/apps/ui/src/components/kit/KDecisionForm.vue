@@ -7,7 +7,10 @@
        when narrow; a single question has no list. Every question opens on the agent's
        recommendation. «Свій варіант» and «+ коментар» share one line, and their text field shows
        only when asked for. The last line («Далі», «Надіслати») sticks to the bottom of the log.
-       No «Скасувати»: the way out is a message from the composer, which replaces the form. -->
+       No «Скасувати»: the way out is a message from the composer, which replaces the form — and
+       the form says so in a line over its buttons, since an operator whose answer is not among
+       the options otherwise reads the form as a dead end
+       (docs/specs/2026-12-15-decision-form-free-reply-hint.md). -->
   <div ref="rootEl" class="k-decision" :aria-busy="answering || undefined" @keydown="onKeydown">
     <div class="k-decision__head mono">
       <span>{{ t('kit.decisionForm.head') }}</span>
@@ -135,6 +138,16 @@
       </div>
     </div>
 
+    <!-- The way out when no option fits: a message to the agent. Shown only where a composer
+         takes it (`reply`); the link puts the caret there. -->
+    <i18n-t v-if="reply" keypath="kit.decisionForm.reply" tag="p" class="k-decision__reply">
+      <template #write>
+        <button type="button" class="k-decision__reply-link" :disabled="answering" @click="emit('reply')">
+          {{ t('kit.decisionForm.replyLink') }}
+        </button>
+      </template>
+    </i18n-t>
+
     <div class="k-decision__foot">
       <span class="k-decision__hint mono" :class="{ 'k-decision__hint--warn': invalid >= 0 }">{{ hint }}</span>
       <KBtn v-if="place.open < questions.length - 1" variant="secondary" :disabled="answering" @click="next">
@@ -164,10 +177,13 @@ const props = defineProps<{
   // The answer is being delivered, and stays so until the session drops the request
   // (AgentsPage's `answerKey` pending mark): the form is locked.
   answering?: boolean | undefined;
+  // A composer is there to write in instead: the form says so, and «напишіть агенту» emits `reply`.
+  reply?: boolean | undefined;
 }>();
 
 // `open`: the operator opened a question — the log brings its first line into view (KPanel).
-const emit = defineEmits<{ answer: [res: RpcExtensionUIResponse]; open: [] }>();
+// `reply`: the operator wants to write to the agent instead — the host puts the caret in its composer.
+const emit = defineEmits<{ answer: [res: RpcExtensionUIResponse]; open: []; reply: [] }>();
 
 const drafts = useDecisionDrafts();
 const questions = computed(() => props.request.questions);
@@ -709,6 +725,41 @@ function onKeydown(e: KeyboardEvent): void {
 
 .k-decision__kbd {
   margin-left: 8px;
+}
+
+// The way out by a message: muted prose over the action bar, its link the only control.
+.k-decision__reply {
+  margin: 0;
+  padding: 0 14px 12px;
+  font-family: var(--k-font-ui);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--k-muted);
+}
+
+.k-decision__reply-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--k-text);
+  text-decoration: underline;
+  text-decoration-color: var(--k-line-strong);
+  text-underline-offset: 2px;
+  cursor: pointer;
+
+  &:hover:not(:disabled) {
+    text-decoration-color: var(--k-accent);
+  }
+
+  &:focus-visible {
+    outline: 1px solid var(--k-accent);
+    outline-offset: 2px;
+  }
+
+  &:disabled {
+    cursor: default;
+  }
 }
 
 // A row on two lines: the answer under the header, which may wrap.

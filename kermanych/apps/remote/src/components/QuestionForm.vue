@@ -55,6 +55,9 @@ const spins = (button: string) => busy.value && pressed.value === button;
   <section class="question" :aria-busy="locked || undefined">
     <h2 class="question__title">{{ questionnaire ? t("question.form") : request.title || t("question.title") }}</h2>
     <p v-if="request.message" class="question__message">{{ request.message }}</p>
+    <!-- The way out when no option fits: the composer under the form
+         (docs/specs/2026-12-15-decision-form-free-reply-hint.md). -->
+    <p v-if="questionnaire" class="question__message">{{ t("question.formReply") }}</p>
 
     <DecisionForm
       v-if="questionnaire"

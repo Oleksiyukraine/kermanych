@@ -93,6 +93,7 @@ const uk = {
   "question.native": "Цей агент працює в терміналі — відповісти можна лише на комп'ютері.",
   // «Анкета рішень» (DecisionForm, docs/specs/2026-12-05-decision-form-layout.md)
   "question.form": "Анкета рішень",
+  "question.formReply": "Немає потрібної відповіді або питання незрозуміле? Напишіть агенту в полі під анкетою — вона закриється, а агент прочитає ваш текст і відповість.",
   "question.listAria": "Питання анкети",
   "question.recommended": "рекомендовано",
   "question.own": "Свій варіант",
@@ -206,6 +207,7 @@ const en: Record<TextKey, string> = {
   "question.placeholder": "Your answer",
   "question.native": "This agent runs in a terminal — it can be answered only on the computer.",
   "question.form": "Decision questionnaire",
+  "question.formReply": "No option fits, or the question is unclear? Write to the agent in the field under the form — it closes, and the agent reads your text and answers it.",
   "question.listAria": "Questions of the form",
   "question.recommended": "recommended",
   "question.own": "Own answer",
