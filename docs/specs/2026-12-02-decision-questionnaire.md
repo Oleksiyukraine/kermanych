@@ -94,7 +94,9 @@ recommendation already selected, and get every answer back in one go.
    `/minion` and the «Посіпака» header button (`2026-11-09-minion-takeover.md`).
 7. **A message from the composer while the form waits replaces the form.** The form closes, the
    tool returns «the operator did not fill in the form and wrote instead: <text>», and the agent
-   answers that text (asks again, reshapes the questions). The message shows in the log as the
+   answers that text (asks again, reshapes the questions; since
+   `2026-12-15-decision-form-reply-in-text.md` it replies in text and ends its turn, and asks again
+   only after the operator's next message). The message shows in the log as the
    operator's ordinary message. Same as omp's TUI form. The same holds for a message from «Пульт»
    and for a voice phrase that is not «надсилай» (decision 9).
    *Rejected:* a blocked composer (no way to ask the agent what question 2 means); today's queued
