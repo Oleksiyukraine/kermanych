@@ -2742,7 +2742,7 @@ const pullHint = computed(() => {
 }
 
 .shell__runtime-option--selected {
-  background: var(--k-accent-bg);
+  background: color-mix(in srgb, var(--k-accent) 10%, var(--k-surface));
   border-color: var(--k-accent);
   color: var(--k-accent);
 }
