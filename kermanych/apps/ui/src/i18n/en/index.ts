@@ -2935,6 +2935,15 @@ export const en: MessageSchema = {
       checkTools: 'Tools',
       checkStderr: 'Last stderr lines',
       checkAuth: 'The server requires sign-in (OAuth). Sign in in the agent itself: /mcp in omp or claude, codex mcp login.',
+      // A local server whose command Kermanych does not find on this machine
+      // (docs/specs/2026-12-15-mcp-missing-command.md).
+      missingCommand: {
+        install: 'This computer has no {command} command, so the server will start neither for an agent nor in a check. Install it in a terminal with the command below and press «Refresh»; if it is still not found, restart Kermanych.',
+        unknown: 'This computer has no {command} command, so the server will start neither for an agent nor in a check. Install it and press «Refresh»; if it is still not found, restart Kermanych.',
+        recheck: 'Refresh',
+      },
+      copyCommand: 'Copy',
+      commandCopied: 'Command copied',
       edit: 'Edit',
       remove: 'Delete',
       removeTitle: 'Delete «{name}»?',
@@ -5163,8 +5172,9 @@ export const en: MessageSchema = {
     usage_limit_resumed_now: 'usage limit: continued on your command',
     usage_limit_cancelled: 'automatic continue cancelled — write to the agent when you want to continue',
     restart_resumed: 'Kermanych was restarted mid-turn — it continued the work ({n} of {max} automatic continues)',
-    restart_cut_off: 'a restart of Kermanych cut this turn · automatic continue is off in Settings — write to the agent to continue',
-    restart_cut_cap: 'a restart of Kermanych cut this turn · that is {max} automatic continues in a row already — write to the agent to continue',
+    restart_cut_off: 'a restart of Kermanych cut this turn · automatic continue is off in Settings — write to the agent or press «Continue»',
+    restart_cut_cap: 'a restart of Kermanych cut this turn · that is {max} automatic continues in a row already — write to the agent or press «Continue»',
+    session_continued: 'continued on your command',
     worktree_setup_wait: 'sent, waiting for the worktree setup to finish',
     worktree_setup_failed: 'Worktree setup failed: {reason}\n{tail}',
     slot_wait_background: 'sent, waiting for a slot · {running} of {limit} running, {background} of them background schedule runs · «Run now» starts it without waiting',

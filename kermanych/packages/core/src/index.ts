@@ -54,7 +54,7 @@ export {
   type LimitStop,
   type LimitStopMessage,
 } from "./usage-limit";
-export { isRestartHold, RESTART_RESUME_MAX, RESTART_RESUME_PROMPT, type RestartHold } from "./restart-resume";
+export { isRestartHold, RESTART_RESUME_MAX, RESTART_RESUME_PROMPT, STOPPED_RESUME_PROMPT, type RestartHold } from "./restart-resume";
 export {
   slugify,
   taskNameFromText,
@@ -1006,6 +1006,7 @@ export {
   expandMcpDef,
   mcpSecretVarName,
   mcpRailEntry,
+  mcpInstallCommand,
   type McpFile,
   type McpHarness,
   type McpServerDef,

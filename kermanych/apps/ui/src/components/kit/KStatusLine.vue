@@ -77,7 +77,7 @@
         v-tip="busySession ? t('statusLine.fixBusy') : ''"
         @click="emit('resolve')"
       >{{ t('statusLine.action.resolve') }}</KBtn>
-      <KBtn v-if="session.status === 'stopped' && !session.archived" variant="secondary" :loading="busy.resume" :disabled="blocked" @click="emit('resume')">{{ t('statusLine.action.continue') }}</KBtn>
+      <KBtn v-if="session.status === 'stopped' && !session.archived" variant="secondary" :loading="busy.continue" :disabled="blocked" @click="emit('continue')">{{ t('statusLine.action.continue') }}</KBtn>
       <!-- Paused on the plan's usage limit: continue now, or keep the pause without its timer. -->
       <template v-if="session.status === 'paused_limit'">
         <KBtn variant="secondary" :loading="busy.limitResume" :disabled="blocked" @click="emit('limitResume')">{{ t('statusLine.action.limitResume') }}</KBtn>
@@ -287,8 +287,10 @@ const emit = defineEmits<{
   restart: [];
   /** `waiting_input`: «Відповісти» — the page focuses where the answer goes. */
   answer: [];
-  /** `error` «Відновити», `stopped` «Продовжити»: wake the session. */
+  /** `error` «Відновити»: wake the session. */
   resume: [];
+  /** `stopped` «Продовжити»: the agent goes on with its work. */
+  continue: [];
   /** A provider sign-in error: «Увійти» — the page re-checks the sign-in. */
   signIn: [];
   /** «Виправити»: a turn that ended mid-merge (`conflict`), or an open PR that conflicts with its

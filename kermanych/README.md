@@ -231,8 +231,14 @@ those turns go on by themselves (spec: `docs/specs/2026-12-05-resume-agents-afte
 - **At most 3 times in a row** without you. The fourth cut in a row is not continued, and nothing
   is while Settings → Застосунок → ШІ-провайдер → «Продовжити після перезапуску» is off (on by
   default, this machine only, read when the app starts). Such a session rests «зупинено», never
-  «готово», and its log says why when you open it; your next message goes on from there. A turn
-  that ends by itself, or any message you write, starts the count over.
+  «готово», and its log says why when you open it; your next message or «Продовжити» on the
+  status line goes on from there. A turn that ends by itself, any message you write, or
+  «Продовжити» starts the count over.
+- **«Продовжити» of a stopped session.** On any «зупинено» agent (cut by a restart, or stopped
+  with ■) the status line's «Продовжити» wakes it and sends Kermanych's continue: the restart's
+  message above for a cut turn, else «Your turn was stopped earlier, and the operator now asks you
+  to continue…». The log shows «продовжено за вашою командою» under it. A native session starts
+  its harness on the saved conversation instead, and you go on in its terminal.
 - **Unattended work.** A «Посіпака» run goes on in the phase it was in, with the verdict it had
   already reported and what was left of its 2-hour cap: the cap stands still while the app is
   closed. A «Розклад» run with a project is continued the same way and ends like any run; one
@@ -244,7 +250,8 @@ those turns go on by themselves (spec: `docs/specs/2026-12-05-resume-agents-afte
 - **Not continued.** A «Тестування» run (it is recorded as failed, its preview is gone), a hidden
   or finished session, and a turn started by a build older than this feature. A launch cut before
   omp saved its conversation starts again from its task.
-- **API.** `GET`/`PUT /api/account/restart-resume` (`{ autoResume }`).
+- **API.** `GET`/`PUT /api/account/restart-resume` (`{ autoResume }`); `POST
+  /api/sessions/:id/continue` («Продовжити» of a stopped session; refused unless it is `stopped`).
 
 ### Agent communication language
 
@@ -3360,6 +3367,11 @@ request reaches every new session before the checkout is pulled.
   when the checkout is on the base branch «Підтягнути» pulls it in (the footer's
   `git pull --ff-only`), after which it is edited as usual.
 - **Problems come with their fix** on the card:
+  - the server's command (`uvx`, `npx`, …) is not on Kermanych's `PATH` on this machine → the
+    install command for this platform when one is known (Homebrew on macOS for `uv`, `node`,
+    `bun` and Docker; on Linux the install scripts of `uv` and `bun`) with «Скопіювати», and
+    «Оновити», which reads the card again. Kermanych takes `PATH` from the login shell once, at
+    start: a command installed somewhere that `PATH` did not have yet is found after a restart;
   - codex has no table for the server → «Додати в codex» (the same definition saved again, which
     writes the table);
   - codex's table differs → «Порівняти» shows both tables and replaces only after you confirm;

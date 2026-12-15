@@ -15,6 +15,7 @@ import {
   MINION_TIME_CAP_PROMPT,
   RESTART_RESUME_MAX,
   RESTART_RESUME_PROMPT,
+  STOPPED_RESUME_PROMPT,
   type MinionVerdictReport,
   type RpcEvent,
   type Session,
@@ -400,6 +401,47 @@ describe("a start that finds cut turns", () => {
     await vi.waitFor(() => expect(send).toHaveBeenCalledWith(n.id, RESTART_RESUME_PROMPT));
     await vi.waitFor(() => expect(row(n.id).restartResumes).toBe(1));
     expect(row(n.id).turnOpenAt).toBeUndefined();
+    expect(instances).toHaveLength(0);
+  });
+});
+
+// «Продовжити» on the status line of a `stopped` session: the agent goes on, not only its log
+// comes back (a wake alone left the session stopped and the click looked ignored).
+describe("«Продовжити» of a stopped session", () => {
+  it("sends a cut turn the restart's continue, opened or not, and clears the hold and the count", async () => {
+    const { sup, registry, cut, row, notices } = make();
+    registry.setRestartResumeSettings({ autoResume: false });
+    const a = cut("a", T0 - 1_000);
+    registry.setRestartResumes(a.id, 2);
+    await sup.onModuleInit();
+    expect(row(a.id)).toMatchObject({ status: "stopped", restartHold: "setting" });
+    // Opened first: the wake shows the log and sends nothing.
+    await sup.resume(a.id);
+    expect(instances[0].prompts).toEqual([]);
+
+    await sup.continueStopped(a.id);
+    expect(instances[0].prompts).toEqual([RESTART_RESUME_PROMPT]);
+    expect(row(a.id).restartHold).toBeUndefined();
+    expect(row(a.id).restartResumes).toBeUndefined();
+    expect(notices(a.id).at(-1)).toMatchObject({ code: "session_continued" });
+  });
+
+  it("sends a session the operator stopped the plain continue", async () => {
+    const { sup, agent, row } = make();
+    const a = agent("a");
+    await sup.sendMessage(a.id, "go on", "follow_up");
+    instances[0].emit({ type: "agent_start" } as RpcEvent);
+    await sup.stopSession(a.id);
+    expect(row(a.id).status).toBe("stopped");
+
+    await sup.continueStopped(a.id);
+    expect(instances.at(-1)!.prompts).toEqual([STOPPED_RESUME_PROMPT]);
+  });
+
+  it("refuses a session that is not stopped", async () => {
+    const { sup, agent } = make();
+    const a = agent("a");
+    await expect(sup.continueStopped(a.id)).rejects.toThrow("session is not stopped");
     expect(instances).toHaveLength(0);
   });
 });

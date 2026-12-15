@@ -1449,6 +1449,11 @@ export const api = {
   resumeSession: (id: string): Promise<{ ok: boolean }> =>
     post<{ ok: boolean }>(`/sessions/${id}/resume`, {}),
 
+  // «Продовжити» of a `stopped` session: wakes it and tells the agent to go on (a native one only
+  // starts its harness). Returns the row, which also arrives as `session_update`.
+  continueSession: (id: string): Promise<Session> =>
+    post<Session>(`/sessions/${id}/continue`, {}),
+
   // Starts a session waiting for an agent slot past the limit, for that one session only.
   runSessionNow: (id: string): Promise<Session> =>
     post<Session>(`/sessions/${id}/run-now`, {}),

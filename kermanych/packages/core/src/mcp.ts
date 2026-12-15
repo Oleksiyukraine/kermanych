@@ -251,6 +251,12 @@ export type McpServerRow = {
   codex?: McpCodexState;
   vars: McpVar[];
   /**
+   * A local server whose command this machine's Kermanych cannot find on its `PATH`
+   * (docs/specs/2026-12-15-mcp-missing-command.md): no session started here can run it. `install`
+   * is the command that installs it on this platform, when one is known.
+   */
+  missingCommand?: { command: string; install?: string };
+  /**
    * The server is committed on the base branch new sessions fork from (`McpProjectView.base`),
    * and the checkout's files do not have it: it was merged after the checkout was last pulled.
    * Sessions get it; the editor does not own it until it is pulled.
@@ -305,6 +311,32 @@ export type McpCheckKeys = "verified" | "unchecked";
 export type McpCheckResult =
   | { ok: true; tools: { name: string; description: string }[]; ms: number; keys?: McpCheckKeys }
   | { ok: false; error: string; auth?: true; stderr: string[]; ms: number };
+
+// The runtimes local MCP servers are launched through, by the command a definition names. macOS
+// installs each with Homebrew; Linux only where one command works on every distribution.
+const MCP_INSTALL: Record<string, { darwin: string; linux?: string }> = {
+  uv: { darwin: "brew install uv", linux: "curl -LsSf https://astral.sh/uv/install.sh | sh" },
+  node: { darwin: "brew install node" },
+  bun: { darwin: "brew install oven-sh/bun/bun", linux: "curl -fsSL https://bun.sh/install | bash" },
+  docker: { darwin: "brew install --cask docker" },
+};
+const MCP_RUNTIME_OF: Record<string, keyof typeof MCP_INSTALL> = {
+  uv: "uv",
+  uvx: "uv",
+  node: "node",
+  npx: "node",
+  npm: "node",
+  bun: "bun",
+  bunx: "bun",
+  docker: "docker",
+};
+
+/** The command that installs what a server's `command` needs on `platform`; undefined when unknown. */
+export function mcpInstallCommand(command: string, platform: string): string | undefined {
+  const runtime = Object.hasOwn(MCP_RUNTIME_OF, command) ? MCP_INSTALL[MCP_RUNTIME_OF[command]!] : undefined;
+  if (!runtime) return undefined;
+  return platform === "darwin" ? runtime.darwin : platform === "linux" ? runtime.linux : undefined;
+}
 
 /** The `.env` variable a secret header is stored under: `<SERVER>_<HEADER>`, upper snake case. */
 export function mcpSecretVarName(server: string, key: string): string {
