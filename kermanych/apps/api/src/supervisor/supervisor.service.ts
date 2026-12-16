@@ -255,7 +255,7 @@ import { NativeSessionService, nativeUnsupported } from "../native/native-sessio
 import { CodedError } from "../management/coded-error";
 import { limit } from "../runtime/limit";
 import { removeMcpConfig } from "../native/native-hooks";
-import { analyticsServersIn } from "../mcp/mcp-files";
+import { analyticsServersIn, mcpLaunchEnv } from "../mcp/mcp-files";
 import { McpService } from "../mcp/mcp.service";
 import { PortGuideService } from "../port-guide/port-guide.service";
 import { todayIso } from "../management/management-prompt";
@@ -265,11 +265,12 @@ import { MachineResourcesService } from "../machine/machine-resources.service";
 import { WatchdogService } from "../machine/watchdog.service";
 import { BranchNameService, type BranchContext } from "./branch-name.service";
 import { noAskOverlay } from "../minion/ask-overlay";
+import { carriedSecrets, distinctSecrets, secretsOverlay, writeSessionSecrets, type SessionSecret } from "../secrets/session-secrets";
 import { EARLIER_FINDINGS_MAX, runMemoryBlock, scheduledRunPrompt } from "../schedules/schedule-prompt";
 import { findingBaseCheck } from "../findings/finding-base-check";
 import { EnvFileService } from "../env/env-file.service";
 import { createGitHost, hostFailure, type GitHost, type GitHostEtagCache, type HostPull } from "../git-host";
-import { scrubToken } from "../git/git-credentials";
+import { originCredentialEnv, scrubToken, type OriginCredential } from "../git/git-credentials";
 import { PreviewService } from "../preview/preview.service";
 import { PREVIEW_CONFIG_SKILL, previewConfigPrompt } from "../preview/preview-prompt";
 import { previewProject } from "../preview/preview-project";
@@ -1361,12 +1362,16 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // (docs/specs/2026-12-02-decision-questionnaire-switch.md); systemAppendOpts then asks one
   // question per message. `hand_to_operator` («Крок для людини», docs/specs/2026-12-07-human-step.md,
   // decision 8) goes to the same sessions, whatever that switch says.
-  private async spawnOpts(id: string, cwd: string, skillsConfig: string | undefined): Promise<Pick<RuntimeLaunchOpts, "configPaths" | "onSpawn" | "hostTools">> {
+  //
+  // Every spawn also locks the session's secrets (docs/specs/2026-12-16-session-secrets.md): omp
+  // runs with `secrets.enabled: "on"` and reads them from the session folder's `.omp/secrets.yml`
+  // (lockSecrets), and the child's environment lets git push as the project's account.
+  private async spawnOpts(id: string, cwd: string, skillsConfig: string | undefined): Promise<Pick<RuntimeLaunchOpts, "configPaths" | "onSpawn" | "hostTools" | "env">> {
     const row = this.registry.listSessions().find((x) => x.id === id);
     const unattended = this.unattended(id);
-    const overlay = await this.resources?.ompOverlay(cwd);
+    const [overlay, secretsOn, locked] = await Promise.all([this.resources?.ompOverlay(cwd), secretsOverlay(), this.lockSecrets(row, cwd)]);
     const noAsk = unattended ? await noAskOverlay() : undefined;
-    const configPaths = [skillsConfig, overlay, noAsk].filter((p): p is string => !!p);
+    const configPaths = [skillsConfig, overlay, secretsOn, noAsk].filter((p): p is string => !!p);
     const operated = !unattended && row?.kind !== "discussion";
     const language = resolveLanguage(process.env.KERMANYCH_LANGUAGE, this.registry.getAuthSession()?.agentLanguage);
     const hostTools = operated
@@ -1375,13 +1380,57 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     return {
       ...(configPaths.length ? { configPaths } : {}),
       ...(hostTools.length ? { hostTools } : {}),
+      ...(Object.keys(locked.env).length ? { env: locked.env } : {}),
       onSpawn: (pid) => {
         this.resources?.renice(pid);
         // wireLive ran before start(), so this is the Live of the child just spawned.
         const l = this.map.get(id);
-        if (l) l.pid = pid;
+        if (!l) return;
+        l.pid = pid;
+        if (locked.labels?.length) l.live.hiddenSecrets = locked.labels;
+        else delete l.live.hiddenSecrets;
       },
     };
+  }
+
+  // The repositories one spawn's secrets come from, each with the folder it is checked out in: a
+  // multi-repo session's worktrees (its children's too), else the session's project in `cwd`.
+  private secretRepos(row: Session, cwd: string): { project: Project; dir: string }[] {
+    const cross = this.crossRepoEntries(row).entries;
+    if (cross.length) return cross.map((e) => ({ project: e.project, dir: e.path }));
+    const project = this.registry.listProjects().find((p) => p.id === row.projectId);
+    return project ? [{ project, dir: cwd }] : [];
+  }
+
+  // «Секрети під замком» for one spawn (docs/specs/2026-12-16-session-secrets.md): every secret
+  // Kermanych put within the agent's reach goes into `<cwd>/.omp/secrets.yml` — the secret values
+  // of each repository's carried files (and the variables its MCP servers take), its project's
+  // `GIT_TOKEN`, its test accounts' passwords — and each https `origin` whose project has a token
+  // gets a credential helper in the child's environment, so the agent never needs to read the
+  // token. `labels`: what the card names, undefined when the file was not Kermanych's to write.
+  // Never throws: the agent starts either way.
+  private async lockSecrets(row: Session | undefined, cwd: string): Promise<{ env: Record<string, string>; labels?: string[] }> {
+    if (!row || !cwd) return { env: {} };
+    try {
+      const secrets: SessionSecret[] = [];
+      const creds: OriginCredential[] = [];
+      for (const { project, dir } of this.secretRepos(row, cwd)) {
+        const carried = carriedSecrets(dir, project.carryFiles ?? [".env"], new Set(Object.keys(mcpLaunchEnv(dir))));
+        // The bound checkout's token is the project's current one; the worktree's copy may be older.
+        const token = (project.localRepoPath && (await this.gitToken(project.localRepoPath))) || carried.find((s) => s.label === "GIT_TOKEN")?.value.trim() || "";
+        if (token) secrets.push({ label: "GIT_TOKEN", value: token });
+        secrets.push(...carried);
+        for (const a of this.registry.getTesterSettings(project.id).accounts) secrets.push({ label: `tester:${a.name}`, value: a.password });
+        if (!token) continue;
+        const url = await this.worktree.originUrl(dir).catch(() => "");
+        if (url) creds.push({ url, token, ...(project.gitProvider ? { provider: project.gitProvider } : {}) });
+      }
+      const labels = await writeSessionSecrets(cwd, distinctSecrets(secrets));
+      return { env: originCredentialEnv(creds), ...(labels ? { labels } : {}) };
+    } catch (err) {
+      console.warn(`[supervisor] secrets of session ${row.id} not locked: ${(err as Error).message}`);
+      return { env: {} };
+    }
   }
 
   // A run no operator answers while it is in flight: «Посіпака», «Тестування», a scheduled run.
@@ -4502,11 +4551,11 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // Kermanych's base sync (docs/specs/2026-10-14-create-pr-base-sync.md, decision 8) goes right
     // after the instruction, whatever its source, so an overridden PR agent still brings the base in.
     // Then how the branch is pushed and the PR opened (docs/specs/2026-12-07-git-providers.md,
-    // decision 6): the token form of the project's provider and the `open_pull_request` tool, which
+    // decision 6): the shared git-auth rule and the `open_pull_request` tool on the project's provider, which
     // also prefixes a «Посіпака» session's title (decision 14).
     const base = this.syncBase(s, g);
     const provider = await this.repoProvider(g, s.prUrl);
-    const sync = (base ? `\n\n${baseSyncBlock(base, provider)}` : "") + `\n\n${openPrBlock(provider)}`;
+    const sync = (base ? `\n\n${baseSyncBlock(base)}` : "") + `\n\n${openPrBlock(provider)}`;
     // The size warning (docs/specs/2026-11-26-agentic-maturity-quick-wins.md) is measured here over
     // the same listing the «Завершити» sheet shows. A listing that fails only loses the warning:
     // it must never stop the pull request.
@@ -4514,7 +4563,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // A cross-repo session opens one PR per repository with changes, cross-linked
     // (docs/specs/2026-12-02-cross-repo-cards.md, decision 8); its URLs are matched to their
     // repositories by `origin`, read before the send so the turn's first URL already matches.
-    const cross = await this.withProviders(this.crossRepoEntries(s).entries);
+    const cross = this.crossRepoEntries(s).entries;
     const repos = cross.length ? `\n\n${crossRepoPrBlock(cross)}` : "";
     const repoKeys = cross.length ? await this.repoKeys(s) : undefined;
     // The reflection step (docs/specs/2026-11-06-skill-improvement-reflection.md) goes last, after
@@ -4584,9 +4633,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // The same base sync as createPullRequest: «Закоміти» is the one-click update for an open PR
     // whose base moved.
     const base = this.syncBase(s, g);
-    const provider = await this.repoProvider(g, s.prUrl);
     // Every repository of a cross-repo session (docs/specs/2026-12-02-cross-repo-cards.md, decision 8).
-    const cross = await this.withProviders(this.crossRepoEntries(s).entries);
+    const cross = this.crossRepoEntries(s).entries;
     const repoKeys = cross.length ? await this.repoKeys(s) : undefined;
     const prompt =
       renderInstruction(
@@ -4597,8 +4645,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
         },
         template,
       ) +
-      (base ? `\n\n${baseSyncBlock(base, provider)}` : "") +
-      `\n\n${gitPushBlock(provider)}` +
+      (base ? `\n\n${baseSyncBlock(base)}` : "") +
+      `\n\n${gitPushBlock()}` +
       (cross.length ? `\n\n${crossRepoCommitBlock(cross)}` : "") +
       block +
       (this.browser?.skillReflection(id) ?? "");
@@ -6595,12 +6643,6 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       /* no readable origin: the override or the stored URL decides */
     }
     return gitProviderOf(g.gitProvider, origin) ?? parsePullUrl(prUrl)?.provider;
-  }
-
-  // A multi-repo session's entries with each repository's own provider, so a task across GitHub
-  // and GitLab repositories pushes each with its own token username.
-  private withProviders(entries: RepoEntry[]): Promise<RepoEntry[]> {
-    return Promise.all(entries.map(async (e) => ({ ...e, provider: await this.repoProvider(e.project) })));
   }
 
   // Local mergeability (prMergeable) by `<base commit>:<head commit>`: merge-tree runs once per

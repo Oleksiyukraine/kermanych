@@ -4409,6 +4409,7 @@ export const en: MessageSchema = {
       findings: 'Open findings: {n}',
       draft: 'Draft: unsent text waits here',
       repos: 'The task’s repositories',
+      secrets: 'Secrets locked: {n} — the model sees placeholders only. {names}',
     },
     analysisMark: {
       label: 'analysis',

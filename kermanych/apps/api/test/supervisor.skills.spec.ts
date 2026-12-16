@@ -77,6 +77,9 @@ afterEach(() => {
   delete process.env.KERMANYCH_SKILLS_HOME;
 });
 
+// Every spawn also gets omp's secrets overlay (docs/specs/2026-12-16-session-secrets.md), last.
+const SECRETS_ON = "/tmp/kmq-skills-home/secrets/secrets-on.config.yml";
+
 describe("the overlay reaches the omp child", () => {
   it("is passed in configPaths, scanned in the session's own directory", async () => {
     const seen: { projectId: string; cwd: string }[] = [];
@@ -89,20 +92,20 @@ describe("the overlay reaches the omp child", () => {
 
     await sup.createChat(project.id);
 
-    expect(started.at(-1)).toMatchObject({ cwd: "/tmp/proj", configPaths: ["/tmp/p1.config.yml"] });
+    expect(started.at(-1)).toMatchObject({ cwd: "/tmp/proj", configPaths: ["/tmp/p1.config.yml", SECRETS_ON] });
     // A chat runs in the bound repository, so that is the directory scanned for the
     // repository skills that would shadow the library.
     expect(seen).toEqual([{ projectId: "p1", cwd: "/tmp/proj" }]);
   });
 
-  it("is omitted entirely when the overlay was not written", async () => {
+  it("is left out when the overlay was not written", async () => {
     // `materialize` leaves configPath absent when the write failed — passing omp a --config
     // that does not exist would break the session outright.
     const { sup, project } = make(skillsStub(async () => ({ view: [], stale: true })));
 
     await sup.createChat(project.id);
 
-    expect(started.at(-1)).not.toHaveProperty("configPaths");
+    expect(started.at(-1)?.configPaths).toEqual([SECRETS_ON]);
   });
 
   it("does not block the launch when the library fails outright", async () => {
@@ -115,7 +118,7 @@ describe("the overlay reaches the omp child", () => {
     const chat = await sup.createChat(project.id);
 
     expect(chat.status).toBe("done");
-    expect(started.at(-1)).not.toHaveProperty("configPaths");
+    expect(started.at(-1)?.configPaths).toEqual([SECRETS_ON]);
   });
 
   // omp's later --config wins, and the machine limits are written around the operator's own
@@ -137,7 +140,7 @@ describe("the overlay reaches the omp child", () => {
 
     await sup.createChat(project.id);
 
-    expect(started.at(-1)?.configPaths).toEqual(["/tmp/p1.config.yml", "/tmp/resources.yml"]);
+    expect(started.at(-1)?.configPaths).toEqual(["/tmp/p1.config.yml", "/tmp/resources.yml", SECRETS_ON]);
     expect(asked).toEqual(["/tmp/proj"]);
   });
 });

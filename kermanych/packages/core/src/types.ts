@@ -187,6 +187,12 @@ export type Session = {
   // still wait for the operator (status `open`). Counted by the registry on every read, never
   // written through updateSession. Absent or 0 means nothing waits.
   openFindings?: number;
+  // Live-only: «Секрети під замком» (docs/specs/2026-12-16-session-secrets.md). What Kermanych
+  // registered with omp as reversible secrets for the running child — the labels only (a `.env`
+  // variable name, «GIT_TOKEN», a test account's name), never a value; the model sees each of
+  // them as a `$$…$$` placeholder. Set at every spawn of its omp child and kept after the child
+  // exits; absent before the first spawn since the app started, for a native session, and when none.
+  hiddenSecrets?: string[];
   // Live-only: the pty (`TerminalInfo.id`) a native session's harness runs in, while it runs.
   terminalId?: string;
   // Live-only: this agent waits for a slot of the machine resource profile

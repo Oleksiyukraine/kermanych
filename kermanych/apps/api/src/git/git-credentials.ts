@@ -41,6 +41,54 @@ export function credentialEnv(token: string, url?: string, provider?: GitProvide
   return env;
 }
 
+// One repository of an agent session whose project has a Git token: its `origin`, the token and
+// the project's provider (else the one the URL's host says).
+export type OriginCredential = { url: string; token: string; provider?: GitProvider };
+
+// What an agent's own git needs to push and fetch as the project's account without ever reading
+// the token (docs/specs/2026-12-16-session-secrets.md): for each https `origin`, a credential
+// helper scoped to that URL — git matches `credential.<url>.*` against the repository it talks
+// to, so the machine's helpers are reset for that repository only and keep answering for every
+// other one (another repository without a token, a read-only copy, an ssh remote). Both the URL
+// with `.git` and without it, since git matches the path exactly. The token rides its own
+// variable, `KERMANYCH_GIT_TOKEN_<n>`, never the command line: omp hides the values of such
+// variables from the model. Appended after any `GIT_CONFIG_*` entries `base` already has.
+export function originCredentialEnv(repos: readonly OriginCredential[], base: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  const env: Record<string, string> = {};
+  let n = Number(base.GIT_CONFIG_COUNT) || 0;
+  const add = (key: string, value: string) => {
+    env[`GIT_CONFIG_KEY_${n}`] = key;
+    env[`GIT_CONFIG_VALUE_${n}`] = value;
+    n++;
+  };
+  repos.forEach((r, i) => {
+    const scope = httpsScope(r.url);
+    if (!scope || !r.token) return;
+    const variable = `KERMANYCH_GIT_TOKEN_${i}`;
+    env[variable] = r.token;
+    const helper = `!f() { test "$1" = get && echo username=${tokenUsername(r.provider ?? detectGitProvider(r.url))} && echo "password=$${variable}"; }; f`;
+    for (const url of [scope, `${scope}.git`]) {
+      add(`credential.${url}.helper`, "");
+      add(`credential.${url}.helper`, helper);
+    }
+  });
+  if (n !== (Number(base.GIT_CONFIG_COUNT) || 0)) env.GIT_CONFIG_COUNT = String(n);
+  return env;
+}
+
+// `scheme://host[:port]/path` of an http(s) remote, without credentials, a trailing slash or
+// `.git`; undefined for ssh and anything unparsable.
+function httpsScope(url: string): string | undefined {
+  if (!/^https?:\/\//i.test(url.trim())) return undefined;
+  try {
+    const u = new URL(url.trim());
+    const path = u.pathname.replace(/\/+$/, "").replace(/\.git$/i, "");
+    return path ? `${u.protocol}//${u.host}${path}` : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 // `text` with every occurrence of `token` masked: git echoes URLs and helper output in its
 // errors, and none of it may carry the secret back to the UI or a log.
 export function scrubToken(text: string, token?: string): string {

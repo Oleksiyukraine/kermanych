@@ -7,7 +7,7 @@
 // host shapes; the api normalises GitHub's, GitLab's and Bitbucket's answers into the inputs below
 // (docs/specs/2026-12-07-git-providers.md).
 
-import { GIT_TOKEN_HOWTO, KERMANYCH_COAUTHOR, PR_TOOL_CI_LOG, PR_TOOL_REPLY, gitHostName, gitWithToken } from "./agents";
+import { GIT_AUTH_RULE, KERMANYCH_COAUTHOR, PR_TOOL_CI_LOG, PR_TOOL_REPLY, gitHostName } from "./agents";
 import type { GitProvider } from "./git-provider";
 
 // ── Knobs ───────────────────────────────────────────────────────────────────
@@ -349,10 +349,7 @@ export function prFeedbackPrompt(i: PrFeedbackInput): string {
   }
   out.push(
     "## Authentication\n",
-    "Read `GIT_TOKEN` from the `.env` at the root of this worktree into a shell variable WITHOUT printing it, e.g. ",
-    "`TOKEN=\"$(grep -E '^GIT_TOKEN=' .env | head -n1 | cut -d= -f2-)\"`, and push with ",
-    `\`${gitWithToken(i.provider)} push origin HEAD\`. ${GIT_TOKEN_HOWTO} The token is for the push only: everything `,
-    `you do on ${host} goes through the tools named here.\n\n`,
+    `${GIT_AUTH_RULE} Everything you do on ${host} goes through the tools named here.\n\n`,
     "## Steps\n",
     "1. Fix what the feedback asks for. Follow the repository's own commit conventions (CLAUDE.md / AGENTS.md).\n",
     `2. Commit, ending every commit message with a blank line and \`Co-Authored-By: ${KERMANYCH_COAUTHOR}\`.\n`,

@@ -2,7 +2,7 @@
 // docs/specs/2026-12-05-multi-repo-tasks.md: which repository a pull request URL belongs to, the
 // merged-PR answer over several PRs, and what the agent is told about the repositories.
 import { describe, expect, it } from "vitest";
-import { crossRepoCommitBlock, crossRepoPrBlock, crossRepoPrState, docsWriteRepo, previewProjectId, prRepoKey, readReposBlock, remoteRepoKey, repoAddedNotice, repoScopeNote, reposBlock, taskSourceBlock, type RepoPull } from "../src";
+import { GIT_AUTH_RULE, crossRepoCommitBlock, crossRepoPrBlock, crossRepoPrState, docsWriteRepo, previewProjectId, prRepoKey, readReposBlock, remoteRepoKey, repoAddedNotice, repoScopeNote, reposBlock, taskSourceBlock, type RepoPull } from "../src";
 
 describe("matching a PR URL to its repository", () => {
   it("names the same repository for every remote form and every forge's PR URL", () => {
@@ -143,14 +143,11 @@ describe("the prompts", () => {
     }
   });
 
-  // docs/specs/2026-12-07-git-providers.md: one task across GitHub and GitLab repositories.
-  it("each repository on another git provider gets its own push username", () => {
-    const one = repos.map((r) => ({ ...r, provider: "github" as const }));
-    expect(crossRepoPrBlock(one)).not.toContain("push with");
-    const mixed = [{ ...repos[0]!, provider: "github" as const }, { ...repos[1]!, provider: "gitlab" as const }];
-    for (const text of [crossRepoPrBlock(mixed), crossRepoCommitBlock(mixed)]) {
-      expect(text).toMatch(/plat-front-end`.*username=x-access-token/);
-      expect(text).toMatch(/plat-back-end`.*username=oauth2/);
+  // docs/specs/2026-12-16-session-secrets.md: each repository's token comes from the environment by `origin`.
+  it("carries the shared git-auth rule and never tells the agent to read GIT_TOKEN", () => {
+    for (const text of [crossRepoPrBlock(repos), crossRepoCommitBlock(repos)]) {
+      expect(text).toContain(GIT_AUTH_RULE);
+      expect(text).not.toMatch(/from THAT worktree|username=/);
     }
   });
 

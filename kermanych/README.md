@@ -2226,6 +2226,46 @@ it and shows the screen live in the tab, in the desktop app and the web build al
   `GET /api/sessions/:id/device/screenshot`, and the `/device` socket.io namespace (`watch`,
   `unwatch`, `input`, `frame`), authenticated like `/terminal`.
 
+## Secrets under lock («Секрети під замком»)
+
+Kermanych puts secrets within the agent's reach itself: the carried `.env`, the project's
+`GIT_TOKEN`, the variables its MCP servers take, its test accounts. Each of them reaches the model
+only as an omp placeholder (`$$GITTOKEN_3P8W5JH1TK2Q:L$$`), even when the agent runs `cat .env`.
+A command that uses the placeholder still gets the real value. Spec:
+`docs/specs/2026-12-16-session-secrets.md`.
+
+- **Every omp session Kermanych starts** (agents, chats, discussions, reviews, testers, «Синергія»)
+  runs with omp's `secrets.enabled: "on"`, set through a `--config` overlay
+  (`~/.kermanych/secrets/secrets-on.config.yml`). So does a scheduled run that has no project.
+  omp then also hides secret-named variables of its own environment and credential-shaped tokens
+  (GitHub, GitLab, OpenAI, Anthropic, AWS, Stripe, JWT, PEM keys and others).
+- **The session's list is `.omp/secrets.yml` in the folder the agent starts in.** For a single
+  repository that is its worktree, for several repositories the session folder, and for a chat the
+  project's checkout. The list is rewritten at every start of the agent. It holds:
+  - every value of a variable whose name ends in `KEY`, `SECRET`, `TOKEN`, `PASSWORD`, `PASS`,
+    `PWD`, `AUTH`, `CREDENTIAL`, `PRIVATE` or `OAUTH`, in each of the project's carried files;
+  - the password of every connection URL in those files (`mongodb+srv://user:password@…`);
+  - every variable a server in the project's MCP files takes;
+  - the project's `GIT_TOKEN`;
+  - the passwords of the project's test accounts.
+
+  omp ignores values shorter than 8 characters, so Kermanych does not list them. The file is
+  readable by its owner only and goes into the repository's `info/exclude`, so it never reaches a
+  commit. When the folder already has an `.omp/secrets.yml` that Kermanych did not write, that file
+  is left as it is.
+- **git authenticates without the token in the conversation.** For each repository of the session
+  whose project has a `GIT_TOKEN` and an https `origin`, the agent's environment gives git a
+  credential helper scoped to that `origin`. It answers with the token and the provider's username.
+  A plain `git push` or `git fetch` is then the project's account. Other remotes, an ssh `origin`
+  and a project without a token keep the machine's own credentials. The prompts of «Створити ПР»,
+  «Закоміти», the base sync and «Петля після ПР» no longer tell the agent to read `GIT_TOKEN`.
+- **The card shows it.** A lock with a number in the session card's marks row counts the hidden
+  values; its tooltip names them (`GIT_TOKEN`, `DB_ATLAS_URI:password`, `tester:<account>`) and
+  never shows a value. The mark appears once the agent has started since the app launched.
+- **Not covered:** native sessions (Claude Code, Codex in their own terminal), the Менеджмент chat
+  and other helper calls. omp's own session files (`~/.omp/agent/sessions`) of a covered session
+  keep the placeholders, not the values.
+
 ## Worktree setup («Підготовка worktree»)
 
 A new worktree gets the branch's files and the project's `carryFiles`, but no `node_modules`,
@@ -2749,8 +2789,10 @@ developer's machine. The direction is always task → session.
    reviewer. Like the base sync, it rides any «Провізор» instruction, an override included.
 
    **Git providers.** GitHub, GitLab (gitlab.com or self-managed) and Bitbucket Cloud work
-   alike. The agent pushes with git — the project's `GIT_TOKEN` passed inline as a credential
-   helper with the provider's username, or the machine's SSH key for an ssh `origin` — and opens
+   alike. The agent pushes with a plain `git push`: the session's environment gives git a
+   credential helper scoped to each repository's https `origin` that answers with the project's
+   `GIT_TOKEN` and the provider's username, so the agent never reads the token (an ssh `origin`
+   uses the machine's key; spec: `docs/specs/2026-12-16-session-secrets.md`) — and opens
    the PR only with the `open_pull_request` tool of its `kermanych` MCP server, never `gh`,
    `glab` or curl: the local API asks the provider with the project's token and records the PR's
    URL on the session at once. That step is Kermanych's own, appended after the «Провізор»
@@ -2851,7 +2893,8 @@ even when the two live in separate repositories (separate projects of one worksp
   session folder, keeping the branch in each repository; reopening brings them all back; deleting
   the session removes them and their branches.
 - **Pull requests.** «Створити ПР» asks the agent for one PR per repository that has changes,
-  each base-synced and pushed with that repository's own `GIT_TOKEN` and opened on that
+  each base-synced and pushed with that repository's own `GIT_TOKEN` (given to git by the
+  session's environment for that repository's `origin`) and opened on that
   repository's own git provider, then a `## Related pull requests` section in each PR linking the
   others (`edit_pull_request` with `repository`). The PR URLs are matched to repositories by
   `origin`. After the turn, every repository's pushed branch is
