@@ -4,7 +4,7 @@
 // as a new commit and hands over to an ordinary agent. The omp child is a FakeRpc the test
 // drives; git is a real temporary repository behind the real WorktreeService.
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
 import { join } from "node:path";
@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { docsPolicy, docsPolicyAppend, synergyMessage, type RpcEvent, type ServerEvent } from "@kermanych/core";
 import type { MachineResourcesService } from "../src/machine/machine-resources.service";
 import type { ModelsService } from "../src/models/models.service";
+import { SECRETS_OVERLAY } from "../src/secrets/session-secrets";
 
 type FakeChild = { opts: Record<string, unknown>; prompts: string[]; alive: boolean; stopped: boolean; emit: (e: RpcEvent) => void };
 const instances: FakeChild[] = [];
@@ -142,7 +143,8 @@ describe("createSynergy", () => {
     const child = instances[0]!;
     expect(child.prompts).toEqual([]);
     expect(child.opts).toMatchObject({ model: "claude-sonnet-5-5", thinking: "low", tools: ["read", "edit", "write", "grep", "glob"], noLsp: true });
-    expect(child.opts.configPaths ?? []).toEqual([]);
+    // No skills overlay: only omp's secrets one (docs/specs/2026-12-16-session-secrets.md).
+    expect((child.opts.configPaths ?? []).map((p) => readFileSync(p, "utf8"))).toEqual([SECRETS_OVERLAY]);
     expect(child.opts.extensionPath).toBeUndefined();
     // The «Синергія» instruction replaces the docs-policy line the project would otherwise get.
     expect(child.opts.appendSystemPrompt).toContain("«Синергія»");
@@ -340,5 +342,34 @@ describe("checkpoints, restore and implement", () => {
       rmSync(origin, { recursive: true, force: true });
       rmSync(clone, { recursive: true, force: true });
     }
+  });
+});
+
+// «Секрети під замком» (docs/specs/2026-12-16-session-secrets.md), through this file's real
+// worktree: what the spawn hands omp and the agent's git, and what the card shows.
+describe("the session's secrets", () => {
+  it("go to the worktree's .omp/secrets.yml, and git gets the token for origin from the environment", async () => {
+    git(repo, "remote", "add", "origin", "https://github.com/acme/shop.git");
+    writeFileSync(join(repo, ".env"), "PORT=3000\nGIT_TOKEN=ghp_project_token_1\nJWT_SECRET=jwt-secret-value-1\n");
+    const { sup, row } = make();
+    const s = await sup.createSynergy({ projectId: "p1", topic: "Кошик" });
+    const child = instances[0]!;
+    (child.opts.onSpawn as (pid: number) => void)(4242);
+
+    const dir = row(s.id).worktreePath;
+    const listed = JSON.parse(readFileSync(join(dir, ".omp", "secrets.yml"), "utf8").replace(/^#.*\n/gm, "")) as { content: string; friendlyName: string }[];
+    expect(listed.map((e) => [e.friendlyName, e.content])).toEqual([
+      ["GIT_TOKEN", "ghp_project_token_1"],
+      ["JWT_SECRET", "jwt-secret-value-1"],
+    ]);
+    // Out of the agent's commits.
+    expect(git(dir, "status", "--porcelain", "--untracked-files=all")).not.toContain(".omp");
+
+    const env = child.opts.env as Record<string, string>;
+    expect(env.KERMANYCH_GIT_TOKEN_0).toBe("ghp_project_token_1");
+    const keys = Object.entries(env).filter(([k]) => k.startsWith("GIT_CONFIG_KEY_")).map(([, v]) => v);
+    expect(keys).toContain("credential.https://github.com/acme/shop.git.helper");
+
+    expect(sup.snapshot().sessions.find((x) => x.id === s.id)?.hiddenSecrets).toEqual(["GIT_TOKEN", "JWT_SECRET"]);
   });
 });

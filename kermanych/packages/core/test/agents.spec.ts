@@ -11,11 +11,10 @@ import {
   COAUTHOR_DIRECTIVE,
   baseSyncBlock,
   gitPushBlock,
-  gitWithToken,
+  GIT_AUTH_RULE,
   openPrBlock,
   PR_TOOL_OPEN,
 } from "../src/agents";
-import { tokenUsername } from "../src/git-provider";
 import { SKILL_NAME_RE } from "../src/skills";
 
 test("the registry describes sixteen agents, fourteen of them instruction-bearing", () => {
@@ -130,30 +129,21 @@ test("Kermanych credits itself as a commit co-author on every path that commits"
 // whatever the host — every host action is a Kermanych tool, the token only feeds git itself.
 const GH_CLI = /\bgh (pr|api|run|auth)\b|GH_TOKEN/;
 
-test("the PR, commit and base-sync steps hand GIT_TOKEN to git the same way, with the provider's username", () => {
-  for (const provider of ["github", "gitlab", "bitbucket"] as const) {
-    const user = tokenUsername(provider);
-    const texts = {
-      pr: renderInstruction(agentById("pull-request")!, { branch: "b", conventions: "c", baseLine: "l" }) + openPrBlock(provider),
-      commit: renderInstruction(agentById("commit")!, { branch: "b", conventions: "c" }) + gitPushBlock(provider),
-      sync: baseSyncBlock("dev", provider),
-    };
-    const forms = new Set<string>();
-    for (const [name, text] of Object.entries(texts)) {
-      expect(text, name).not.toMatch(GH_CLI);
-      // git does not read an env variable itself: a bare `GIT_TOKEN=… git push` sends no credential.
-      const found = [...text.matchAll(/GIT_TOKEN="\$TOKEN" git( .*?)? (push|fetch)\b/g)].map((m) => m[1] ?? "");
-      expect(found.length, name).toBeGreaterThan(0);
-      for (const f of found) forms.add(f);
-      expect(text, name).toMatch(/not an `https:\/\/` URL[^]*SSH key/);
-    }
-    expect([...forms]).toEqual([
-      ` -c credential.helper= -c 'credential.helper=!f() { test "$1" = get && echo username=${user} && echo "password=$GIT_TOKEN"; }; f'`,
-    ]);
-    expect(texts.sync).toContain(`echo username=${user} && echo "password=$GIT_TOKEN"; }; f' fetch origin dev`);
+// docs/specs/2026-12-16-session-secrets.md: git authenticates through the session's environment,
+// so every step that pushes or fetches carries the one shared rule and none reads the token itself.
+test("the PR, commit and base-sync steps carry the shared git-auth rule and never read GIT_TOKEN", () => {
+  const texts = {
+    pr: renderInstruction(agentById("pull-request")!, { branch: "b", conventions: "c", baseLine: "l" }) + openPrBlock("gitlab"),
+    commit: renderInstruction(agentById("commit")!, { branch: "b", conventions: "c" }) + gitPushBlock(),
+    sync: baseSyncBlock("dev"),
+  };
+  for (const [name, text] of Object.entries(texts)) {
+    expect(text, name).not.toMatch(GH_CLI);
+    expect(text, name).toContain(GIT_AUTH_RULE);
+    expect(text, name).not.toMatch(/GIT_TOKEN=|grep[^`]*GIT_TOKEN|credential\.helper/);
   }
-  expect(gitWithToken("gitlab")).toContain("username=oauth2");
-  expect(gitWithToken("bitbucket")).toContain("username=x-token-auth");
+  expect(texts.sync).toContain("`git fetch origin dev`");
+  expect(texts.pr).toContain("`git push -u origin HEAD`");
 });
 
 test("the default PR template names no CLI; Kermanych's open-PR block is the mechanism, also after an override", () => {

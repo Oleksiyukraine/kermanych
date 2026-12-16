@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { GIT_AUTH_RULE } from "../src/agents";
 import {
   PR_LOOP_CI_STUCK_MS,
   PR_LOOP_MARKER,
@@ -145,7 +146,8 @@ describe("prFeedbackPrompt", () => {
     }
     const lab = prFeedbackPrompt({ branch: "feature/x", pr, failed: [], comments: [comment(0)], provider: "gitlab" });
     expect(lab).toContain("on GitLab");
-    expect(lab).toContain("echo username=oauth2");
+    expect(lab).toContain(GIT_AUTH_RULE);
+    expect(lab).not.toMatch(/GIT_TOKEN=|grep[^`]*GIT_TOKEN|username=/);
     expect(lab).not.toContain("read_ci_log");
     const ciOnly = prFeedbackPrompt({ branch: "feature/x", pr, failed, comments: [], provider: "github" });
     expect(ciOnly).not.toContain("reply_to_review_comment");
@@ -154,6 +156,5 @@ describe("prFeedbackPrompt", () => {
   it("names the repository for a multi-repo session's tools", () => {
     const text = prFeedbackPrompt({ branch: "b", pr, failed: [], comments: [comment(0)], repo: { name: "api", path: "/w/api" }, provider: "bitbucket" });
     expect(text).toContain('`repository: "api"`');
-    expect(text).toContain("username=x-token-auth");
   });
 });

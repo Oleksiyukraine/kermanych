@@ -70,7 +70,8 @@ export type KIconName =
   | 'info'
   | 'moreVertical'
   | 'folder'
-  | 'sparkles';
+  | 'sparkles'
+  | 'lock';
 </script>
 
 <script setup lang="ts">
@@ -149,6 +150,8 @@ const ICONS: Record<KIconName, readonly string[]> = {
   // The «Нова задача» split button's menu, where each way of starting a task is a row with a
   // mark in a disc. `plus` is the plain «create» the main button already says in words.
   plus: ['M12 5v14', 'M5 12h14'],
+  // Session secrets under lock — a padlock (Lucide's lock): the model sees placeholders only.
+  lock: ['M5 11h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2z', 'M7 11V7a5 5 0 0 1 10 0v4'],
   // «Глибокий аналіз» — a magnifier: «look closely first». Also the mark a deep-analysis card
   // carries (KAnalysisMark), so the menu row and the card it produces share one shape.
   analysis: ['M3 11a8 8 0 1 0 16 0a8 8 0 1 0-16 0', 'm21 21-4.3-4.3'],

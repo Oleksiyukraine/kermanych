@@ -33,7 +33,7 @@ import { offlineAuth } from "./offline-auth";
 import { stubSkills } from "./skills-stub";
 import type { SkillsService } from "../src/skills/skills.service";
 import type { HttpAdapterHost } from "@nestjs/core";
-import { skillReflectionBlock } from "@kermanych/core";
+import { GIT_AUTH_RULE, skillReflectionBlock } from "@kermanych/core";
 import { BrowserMcpService } from "../src/browser/browser-mcp.service";
 import type { PreviewService } from "../src/preview/preview.service";
 import type { SkillImprovementService } from "../src/skills/skill-improvement.service";
@@ -96,12 +96,10 @@ describe("createPullRequest", () => {
     // Opens the PR with Kermanych's tool, never a CLI (docs/specs/2026-12-07-git-providers.md).
     expect(p).toContain("`open_pull_request`");
     expect(p).not.toMatch(/\bgh (pr|api|run|auth)\b|GH_TOKEN/);
-    expect(p).toContain("echo username=x-access-token"); // GitHub's token username for the push
     expect(p).toMatch(/push/i); // pushes the branch first
     expect(p).toMatch(/Conventional Commits/); // Kermanych's built-in fallback conventions
-    expect(p).toContain("GIT_TOKEN"); // reads the project's configured token from .env first
-    expect(p).toMatch(/prefer it over any/i); // GIT_TOKEN preferred over ambient creds
-    expect(p).toMatch(/fall back/i); // ambient gh/git credentials only as the fallback
+    expect(p).toContain(GIT_AUTH_RULE); // git authenticates through the session's environment
+    expect(p).not.toMatch(/GIT_TOKEN=|grep[^`]*GIT_TOKEN/); // never reads the token from .env
     expect(p).toMatch(/Co-Authored-By: Kermanych </); // credits Kermanych as a commit co-author
     // Only a «Посіпака» session's PR title carries the minion prefix.
     expect(p).not.toContain("[Minion]");
@@ -220,9 +218,8 @@ describe("createPullRequest", () => {
     warn.mockRestore();
   });
 
-  // docs/specs/2026-12-07-git-providers.md, decision 10: the push and the base fetch take the
-  // provider's token username, read off `origin` or the project's own setting.
-  it("writes the PR and commit turns for the project's Git provider", async () => {
+  // docs/specs/2026-12-07-git-providers.md: the PR turn names the provider read off `origin`.
+  it("writes the PR turn for the project's Git provider", async () => {
     const { sup, registry, worktree } = make();
     worktree.originUrl.mockResolvedValue("https://gitlab.example.com/g/sub/r.git");
     const g = registry.upsertProject({ id: "p1", name: "g", localRepoPath: "/tmp/proj" });
@@ -231,14 +228,7 @@ describe("createPullRequest", () => {
 
     await sup.createPullRequest(s.id);
     const pr = prompts.at(-1)!;
-    expect(pr).toContain("echo username=oauth2");
     expect(pr).toContain("on GitLab");
-    expect(pr).not.toContain("x-access-token");
-
-    registry.upsertProject({ id: "p1", name: "g", localRepoPath: "/tmp/proj", gitProvider: "bitbucket" });
-    registry.updateSession(s.id, { status: "in_review" });
-    await sup.commitChanges(s.id);
-    expect(prompts.at(-1)!).toContain("echo username=x-token-auth");
   });
 
   // docs/specs/2026-12-07-git-providers.md, decision 15: `open_pull_request` records its PR at once.
@@ -348,7 +338,8 @@ describe("commitChanges", () => {
     expect(p).not.toContain("open_pull_request"); // never opens a second PR
     expect(p).toMatch(/do NOT open a new one/i); // explicit about the existing PR
     expect(p).toMatch(/Conventional Commits/); // built-in commit conventions fallback
-    expect(p).toContain("GIT_TOKEN"); // reads the project's configured token from .env
+    expect(p).toContain(GIT_AUTH_RULE); // git authenticates through the session's environment
+    expect(p).not.toMatch(/GIT_TOKEN=|grep[^`]*GIT_TOKEN/);
     expect(p).toMatch(/Co-Authored-By: Kermanych </); // credits Kermanych as a commit co-author
     expect(p).toContain("git merge --no-commit origin/dev"); // the one-click update for a PR whose base moved
   });

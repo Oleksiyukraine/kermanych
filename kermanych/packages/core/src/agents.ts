@@ -10,7 +10,7 @@
 //   procedure  — sends a message into a child that is already running
 //   automation — no model involved at all, so no instruction to show
 
-import { GIT_PROVIDER_NAMES, tokenUsername, type GitProvider } from "./git-provider";
+import { GIT_PROVIDER_NAMES, type GitProvider } from "./git-provider";
 
 export type AgentKind = "session" | "procedure" | "automation";
 
@@ -317,25 +317,17 @@ const EXPLORATORY_TESTER = [
   "## Flows already covered\n{{flows}}",
 ].join("");
 
-// How GIT_TOKEN reaches `git push`/`git fetch` over HTTPS — ONE form for every Kermanych block
-// that pushes or fetches, so agents never improvise their own (docs/specs/2026-12-07-git-providers.md,
-// decision 10). git does not read an env variable itself: the two `-c` flags make an inline helper
-// (the same one git-credentials.ts hands the api's own clone) git's credential helper for that one
-// command — the empty one clears any stored helper first — answering with the provider's token
-// username and `$GIT_TOKEN`, set inline on the same command. No `gh`: its helper answers GitHub only.
-// Nothing is written to the operator's git config. Over SSH the key authenticates and the token is
-// not used.
-export function gitWithToken(provider?: GitProvider): string {
-  return (
-    `GIT_TOKEN="$TOKEN" git -c credential.helper= -c 'credential.helper=!f() { test "$1" = get && ` +
-    `echo username=${tokenUsername(provider)} && echo "password=$GIT_TOKEN"; }; f'`
-  );
-}
-export const GIT_TOKEN_HOWTO =
-  "git does not read `GIT_TOKEN` by itself: those two `-c` flags hand it to git through an inline credential " +
-  "helper for that one command — never store the token in git's config or a credential store. If `git remote " +
-  "get-url origin` is not an `https://` URL (`git@…`, `ssh://…` or an SSH host alias), git authenticates with " +
-  "the SSH key: run `git fetch`/`git push` without the token.";
+// How git authenticates in a Kermanych session (docs/specs/2026-12-16-session-secrets.md): the
+// supervisor gives the omp child a credential helper scoped to each repository's https `origin`
+// that answers with the project's Git token, so a plain `git push`/`git fetch` is the project's
+// account and the token never enters the model's context. ONE wording for every block that pushes
+// or fetches, so they never drift.
+export const GIT_AUTH_RULE =
+  "Git authentication is Kermanych's: its environment already gives git the project's Git token for this " +
+  "repository's `origin`, so run plain `git push`/`git fetch` — they authenticate as the project's account, not " +
+  "whatever ambient credential the machine has. Never read `GIT_TOKEN` from `.env`, and never put a token on a " +
+  "command line, in a URL or in git config. An SSH `origin`, or a project without a token, uses the machine's own " +
+  "credentials. If git refuses with a 401/403/404, report git's error as it is rather than hunting for the token.";
 
 // The session's host tools on Kermanych's `kermanych` MCP server (apps/api/src/git-host/pr-tools.ts,
 // docs/specs/2026-12-07-git-providers.md, decision 3): every host action goes through them, for every
@@ -350,31 +342,14 @@ export function gitHostName(provider?: GitProvider): string {
   return provider ? GIT_PROVIDER_NAMES[provider] : "the Git host";
 }
 
-// The auth block is the load-bearing part: `git push` otherwise picks up whatever ambient
-// credential the machine has (a stored login, an ssh key, a credential helper), which is often the
-// wrong account. Kermanych copies the project's configured Git token into every worktree's `.env`
-// as GIT_TOKEN for exactly this, so the agent is told to PREFER it and only fall back to ambient
-// credentials when it is absent. Read without echoing: the token must never reach the transcript.
-// The template names no provider and no tool: the token form for the push and the way the PR is
-// opened are Kermanych's own block appended after it (openPrBlock), so a saved override stays
-// valid and still gets them.
+// The template names no provider, no tool and no credentials: how git authenticates (GIT_AUTH_RULE)
+// and how the PR is opened are Kermanych's own block appended after it (openPrBlock), so a saved
+// override stays valid and still gets them.
 const PULL_REQUEST = [
   "Open a pull request for this session's branch `{{branch}}`.\n\n",
   "Follow the repository's own `### PR Conventions` and `### Commit Conventions` from its ",
   "CLAUDE.md / AGENTS.md if they exist. If the repo defines none, follow these defaults instead:\n",
   "{{conventions}}\n\n",
-  "Authentication — settle this BEFORE pushing, and prefer it over any ambient git credentials, ",
-  "which may belong to the wrong account:\n",
-  "1. Read `GIT_TOKEN` from the `.env` at the root of this worktree — Kermanych copies the ",
-  "project's configured Git token there for exactly this. Load it into a shell variable WITHOUT ",
-  "printing it, e.g. `TOKEN=\"$(grep -E '^GIT_TOKEN=' .env | head -n1 | cut -d= -f2-)\"`; never echo ",
-  "the token or paste it into a command whose output is shown.\n",
-  "2. When it is non-empty, apply it INLINE on the SAME command as every `git push`/`git fetch` you run, ",
-  "in the token form given below. Do NOT `export` it once and push in a later step: each command may run ",
-  "in a fresh shell, and a bare push then silently uses the ambient account. If `.env` has no `GIT_TOKEN`, ",
-  "or it is empty, fall back to the environment's existing git credentials.\n",
-  "3. A `403`/`404` on push while `GIT_TOKEN` is set means the token was not applied, NOT that it lacks ",
-  "rights: re-run the push in the token form before reporting a permissions block.\n\n",
   "Steps:\n",
   "1. Commit any uncommitted work, following the commit conventions. End every commit message ",
   `you write with a blank line and the trailer \`Co-Authored-By: ${KERMANYCH_COAUTHOR}\`, so `,
@@ -388,26 +363,13 @@ const PULL_REQUEST = [
 // The commit-and-push counterpart to PULL_REQUEST, for a branch whose pull request ALREADY
 // exists (a session already «На ревʼю»). It must never open a second PR — it only lands the
 // follow-up work the operator asked for after the PR was opened onto the same branch, which
-// updates the open PR. The auth block mirrors PULL_REQUEST's for the same reason (a push
-// otherwise picks up the wrong ambient credential); the token form is gitPushBlock's, appended.
+// updates the open PR. How git authenticates is gitPushBlock's, appended.
 const COMMIT = [
   "Commit and push any pending work on this session's branch `{{branch}}` so its open pull ",
   "request is up to date. A pull request already exists for this branch — do NOT open a new one.\n\n",
   "Follow the repository's own `### Commit Conventions` from its CLAUDE.md / AGENTS.md if they ",
   "exist. If the repo defines none, follow these defaults instead:\n",
   "{{conventions}}\n\n",
-  "Authentication — settle this BEFORE pushing, and prefer it over any ambient git ",
-  "credentials, which may belong to the wrong account:\n",
-  "1. Read `GIT_TOKEN` from the `.env` at the root of this worktree — Kermanych copies the ",
-  "project's configured Git token there for exactly this. Load it into a shell variable WITHOUT ",
-  "printing it, e.g. `TOKEN=\"$(grep -E '^GIT_TOKEN=' .env | head -n1 | cut -d= -f2-)\"`; never echo ",
-  "the token or paste it into a command whose output is shown.\n",
-  "2. When it is non-empty, apply it INLINE on the SAME command as every `git push`/`git fetch` you run, ",
-  "in the token form given below. Do NOT `export` it once and push in a later ",
-  "step: each command may run in a fresh shell, and a bare push then silently uses the ambient account. ",
-  "If `.env` has no `GIT_TOKEN`, or it is empty, fall back to the environment's existing git credentials.\n",
-  "3. A `403`/`404` on push while `GIT_TOKEN` is set means the token was not applied, NOT that it lacks ",
-  "rights: re-run the push in the token form before reporting a permissions block.\n\n",
   "Steps:\n",
   "1. Commit any uncommitted work, following the commit conventions. End every commit message ",
   `you write with a blank line and the trailer \`Co-Authored-By: ${KERMANYCH_COAUTHOR}\`, so `,
@@ -425,14 +387,12 @@ const COMMIT = [
 // saved override, which would then silently fall back to the default. Merge, never rebase: the
 // session branch is never rewritten (kermanych-session), and an open PR must not be force-pushed
 // over reviewed history. `base` lands in shell commands the agent runs — the caller passes only a
-// name that isGitBranchName accepts. `provider` picks the token username of the fetch.
-export function baseSyncBlock(base: string, provider?: GitProvider): string {
+// name that isGitBranchName accepts.
+export function baseSyncBlock(base: string): string {
   return [
     `Before you push, bring the base branch \`${base}\` in. This step is Kermanych's own and applies `,
     "whatever the instruction above says:\n",
-    `1. Fetch it with the project's Git token, read from \`.env\` into \`TOKEN\` as for the push: `,
-    `\`${gitWithToken(provider)} fetch origin ${base}\`. ${GIT_TOKEN_HOWTO} With no \`GIT_TOKEN\`, run a bare `,
-    `\`git fetch origin ${base}\`. If \`origin\` has no \`${base}\`, skip this step and say so.\n`,
+    `1. \`git fetch origin ${base}\`. ${GIT_AUTH_RULE} If \`origin\` has no \`${base}\`, skip this step and say so.\n`,
     `2. \`git merge --no-commit origin/${base}\` — merge, never rebase, never force-push. A fast-forward `,
     `or "Already up to date" needs nothing more; otherwise finish the merge with \`git commit --no-edit `,
     `--trailer "Co-Authored-By: ${KERMANYCH_COAUTHOR}"\`.\n`,
@@ -449,16 +409,11 @@ export function baseSyncBlock(base: string, provider?: GitProvider): string {
   ].join("");
 }
 
-// The token form of the push, for «Закоміти» (docs/specs/2026-12-07-git-providers.md, decision 10):
-// the COMMIT template names none, since the username depends on the project's provider and a saved
-// override must stay valid. Appended after the instruction like baseSyncBlock. `HEAD`, not the
-// branch name: nothing of the session's lands in the shell command.
-export function gitPushBlock(provider?: GitProvider): string {
-  return [
-    "The token form for every `git push`/`git fetch` over HTTPS — Kermanych's own, whatever the instruction above ",
-    `says: \`${gitWithToken(provider)} push origin HEAD\`. ${GIT_TOKEN_HOWTO} With no \`GIT_TOKEN\`, run a bare `,
-    "`git push origin HEAD`.",
-  ].join("");
+// How git authenticates, for «Закоміти» (docs/specs/2026-12-16-session-secrets.md): the COMMIT
+// template says nothing of credentials, so a saved override stays valid and still gets the rule.
+// Appended after the instruction like baseSyncBlock.
+export function gitPushBlock(): string {
+  return `Pushing — Kermanych's own rule, whatever the instruction above says: ${GIT_AUTH_RULE}`;
 }
 
 // How «Створити ПР» pushes and opens the PR (docs/specs/2026-12-07-git-providers.md, decision 6):
@@ -470,9 +425,7 @@ export function openPrBlock(provider?: GitProvider): string {
   return [
     "Pushing and opening the pull request — this step is Kermanych's own and applies whatever the instruction ",
     "above says:\n",
-    "1. Push the branch to `origin` with the project's token, read from `.env` into `TOKEN` as above: ",
-    `\`${gitWithToken(provider)} push -u origin HEAD\`. ${GIT_TOKEN_HOWTO} With no \`GIT_TOKEN\`, run a bare `,
-    "`git push -u origin HEAD`.\n",
+    `1. Push the branch: \`git push -u origin HEAD\`. ${GIT_AUTH_RULE}\n`,
     `2. Open the pull request ONLY with the \`${PR_TOOL_OPEN}\` tool of the \`kermanych\` MCP server: \`title\` and `,
     "`body` as the conventions above say, `base` the branch named above (leave it out for the repository's base), ",
     `\`draft\` only when you were asked for a draft. The tool opens it on ${gitHostName(provider)} with the project's `,

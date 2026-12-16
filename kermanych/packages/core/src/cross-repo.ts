@@ -4,8 +4,7 @@
 // repositories, and how a pull request URL is matched to the repository it belongs to. Pure: no
 // git, no fs.
 
-import { KERMANYCH_COAUTHOR, PR_TOOL_EDIT, PR_TOOL_OPEN, gitWithToken } from "./agents";
-import type { GitProvider } from "./git-provider";
+import { GIT_AUTH_RULE, KERMANYCH_COAUTHOR, PR_TOOL_EDIT, PR_TOOL_OPEN } from "./agents";
 import type { DocsWriteKind } from "./doc-policy";
 import { platformHasPreview, type Platform } from "./platform";
 import type { PrCheckState, RepoPull, Session } from "./types";
@@ -23,8 +22,6 @@ export type CrossRepoEntry = {
   platform?: Platform;
   /** The PR and commit conventions its commits follow: its project's own, else Kermanych's fallback. */
   conventions?: string;
-  /** Its git provider (docs/specs/2026-12-07-git-providers.md): the token username its push uses. */
-  provider?: GitProvider;
 };
 
 /** What the repository is for, from its project's platform; "" when the project does not say. */
@@ -53,7 +50,7 @@ export function reposBlock(branch: string, folder: string, repos: readonly Cross
     "\nNo repository is the main one. Make each change in the repository it belongs to, and follow that repository's ",
     "own `AGENTS.md` / `CLAUDE.md`. Run git, package managers, tests and other checks inside the repository's folder ",
     "(`git -C <folder> …`), never from the session folder. Commit in each repository separately, and never switch, ",
-    "rename or delete the branch in any of them. Each repository has its own `.env` (with its own `GIT_TOKEN`) and ",
+    "rename or delete the branch in any of them. Each repository has its own `.env`, its own Git token (git applies it by `origin`) and ",
     "its own checks: run the checks of every repository you changed. Create no files in the session folder itself.",
   ].join("");
 }
@@ -157,12 +154,9 @@ export function taskSourceBlock(sources: readonly TaskSourceEntry[]): string {
   ].join("\n");
 }
 
-// A task whose repositories live on different git providers pushes each with its own token
-// username, so each one's push form is spelled out; one provider for all reads as before.
 function repoTargets(repos: readonly CrossRepoEntry[]): string {
-  const mixed = repos.some((r) => r.provider !== repos[0]?.provider);
   return repos
-    .map((r) => `- **${r.name}**: \`${r.path}\`${r.base ? `, base \`${r.base}\`` : ""}${mixed ? ` — push with \`${gitWithToken(r.provider)} push -u origin HEAD\`` : ""}\n`)
+    .map((r) => `- **${r.name}**: \`${r.path}\`${r.base ? `, base \`${r.base}\`` : ""}\n`)
     .join("");
 }
 
@@ -221,11 +215,11 @@ export function crossRepoPrBlock(repos: readonly CrossRepoEntry[]): string {
     "apply to EACH repository below that has commits or uncommitted changes against its base, with ITS base in ",
     "place of any base named above:\n",
     repoTargets(repos),
-    "\nFor each such repository: `cd` into its worktree, read `GIT_TOKEN` from THAT worktree's `.env`, commit, ",
+    "\nFor each such repository: `cd` into its worktree, commit, ",
     "bring its own base in exactly as described above (with its base, not another repository's), push the branch ",
     `and open one pull request into its base with \`${PR_TOOL_OPEN}\`, passing \`repository\` (the repository's name `,
     "as listed) and `base` (its base). Skip a repository with nothing to push and say so — never open an ",
-    "empty pull request.\n",
+    `empty pull request. ${GIT_AUTH_RULE}\n`,
     conventions && `\n${conventions}\n\n`,
     "Once every pull request is open, edit the description of each one so that it ends with a ",
     "`## Related pull requests` section linking every OTHER pull request of this task, with ",
@@ -245,12 +239,12 @@ export function crossRepoCommitBlock(repos: readonly CrossRepoEntry[]): string {
     "apply to EACH repository below that has commits or uncommitted changes, with ITS base in place of any base ",
     "named above:\n",
     repoTargets(repos),
-    "\nFor each such repository: `cd` into its worktree, read `GIT_TOKEN` from THAT worktree's `.env`, commit ",
+    "\nFor each such repository: `cd` into its worktree, commit ",
     `(ending every message with \`Co-Authored-By: ${KERMANYCH_COAUTHOR}\`), bring its own base in as described above `,
     `and push. A repository that has changes but no pull request yet gets one into its base with \`${PR_TOOL_OPEN}\` `,
     "(`repository` and `base` as listed); then add it to the `## Related pull requests` section of every other pull ",
     `request of this task with \`${PR_TOOL_EDIT}\`, and link them in its own. `,
-    "List every pull request URL you opened or pushed to in your final reply.",
+    `List every pull request URL you opened or pushed to in your final reply. ${GIT_AUTH_RULE}`,
     conventions && `\n\n${conventions}`,
   ].join("");
 }

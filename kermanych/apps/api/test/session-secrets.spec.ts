@@ -1,0 +1,142 @@
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { carriedSecrets, distinctSecrets, dotenvSecrets, SECRETS_FILE_MARK, writeSessionSecrets } from "../src/secrets/session-secrets";
+import { originCredentialEnv } from "../src/git/git-credentials";
+
+// «Секрети під замком» (docs/specs/2026-12-16-session-secrets.md): what Kermanych put within the
+// agent's reach goes to omp's `.omp/secrets.yml`, and git authenticates per `origin` from the
+// child's environment.
+
+let dir: string;
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "kmq-secrets-"));
+});
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+const git = (cwd: string, args: string[], env?: NodeJS.ProcessEnv) => execFileSync("git", args, { cwd, encoding: "utf8", ...(env ? { env } : {}) });
+
+describe("which values are secrets", () => {
+  test("secret-named variables and connection-URL passwords, not ordinary settings", () => {
+    const text = [
+      "PORT=3000",
+      "NODE_ENV=development",
+      "API_URL=http://localhost:3000/api",
+      "JWT_SECRET=jwt-secret-value-1",
+      'GIT_TOKEN="ghp_abcdefghijklmnop"',
+      "DB_PASS=dbpass-value",
+      "DB_ATLAS_URI=mongodb+srv://fayno:Pa%24sw0rd-long@cluster0.example.net/app",
+      "STRIPE_PUBLISHABLE=pk_live_notasecretname",
+    ].join("\n");
+    expect(dotenvSecrets(text)).toEqual([
+      { label: "JWT_SECRET", value: "jwt-secret-value-1" },
+      { label: "GIT_TOKEN", value: "ghp_abcdefghijklmnop" },
+      { label: "DB_PASS", value: "dbpass-value" },
+      { label: "DB_ATLAS_URI:password", value: "Pa%24sw0rd-long" },
+      { label: "DB_ATLAS_URI:password", value: "Pa$sw0rd-long" },
+    ]);
+  });
+
+  test("a variable an MCP server takes is a secret whatever its name", () => {
+    expect(dotenvSecrets("LINEAR=lin_api_value_123\nOTHER=plain-value-123", new Set(["LINEAR"]))).toEqual([{ label: "LINEAR", value: "lin_api_value_123" }]);
+  });
+
+  test("every carried file is read; one outside the folder or missing is skipped", () => {
+    writeFileSync(join(dir, ".env"), "API_KEY=key-value-from-root\n");
+    mkdirSync(join(dir, "apps", "api"), { recursive: true });
+    writeFileSync(join(dir, "apps", "api", ".env"), "SESSION_SECRET=nested-secret-value\n");
+    writeFileSync(join(dir, "..", "kmq-outside.env"), "API_KEY=outside-value-123\n");
+    try {
+      const found = carriedSecrets(dir, [".env", "apps/api/.env", "../kmq-outside.env", "missing.env", "apps"]);
+      expect(found.map((s) => s.value)).toEqual(["key-value-from-root", "nested-secret-value"]);
+    } finally {
+      rmSync(join(dir, "..", "kmq-outside.env"), { force: true });
+    }
+  });
+
+  test("one entry per value, and none omp would not hide", () => {
+    const list = distinctSecrets([
+      { label: "GIT_TOKEN", value: "ghp_same_value" },
+      { label: "GH_TOKEN", value: "ghp_same_value" },
+      { label: "tester:Admin", value: "short" },
+    ]);
+    expect(list).toEqual([{ label: "GIT_TOKEN", value: "ghp_same_value" }]);
+  });
+});
+
+describe(".omp/secrets.yml", () => {
+  const path = () => join(dir, ".omp", "secrets.yml");
+  beforeEach(() => git(dir, ["-c", "init.defaultBranch=dev", "init", "-q"]));
+
+  test("is written for the owner only, kept out of git, and read by omp as a list", async () => {
+    const labels = await writeSessionSecrets(dir, [{ label: "GIT_TOKEN", value: 'ghp_"quoted": value' }]);
+    expect(labels).toEqual(["GIT_TOKEN"]);
+    const text = readFileSync(path(), "utf8");
+    expect(text.startsWith(SECRETS_FILE_MARK)).toBe(true);
+    expect(JSON.parse(text.split("\n").filter((l) => !l.startsWith("#")).join("\n"))).toEqual([
+      { type: "plain", content: 'ghp_"quoted": value', friendlyName: "GIT_TOKEN" },
+    ]);
+    expect(statSync(path()).mode & 0o777).toBe(0o600);
+    expect(git(dir, ["status", "--porcelain", "--untracked-files=all"])).toBe("");
+    // A second start adds no second rule.
+    await writeSessionSecrets(dir, [{ label: "JWT_SECRET", value: "jwt-secret-value-1" }]);
+    expect(readFileSync(join(dir, ".git", "info", "exclude"), "utf8").split("\n").filter((l) => l === "/.omp/secrets.yml")).toHaveLength(1);
+  });
+
+  test("the operator's own file is left as it is", async () => {
+    mkdirSync(join(dir, ".omp"));
+    writeFileSync(path(), "- type: plain\n  content: mine-own-secret\n");
+    expect(await writeSessionSecrets(dir, [{ label: "GIT_TOKEN", value: "ghp_abcdefghijklmnop" }])).toBeUndefined();
+    expect(readFileSync(path(), "utf8")).toBe("- type: plain\n  content: mine-own-secret\n");
+  });
+
+  test("Kermanych's file goes when nothing is left to hide", async () => {
+    await writeSessionSecrets(dir, [{ label: "GIT_TOKEN", value: "ghp_abcdefghijklmnop" }]);
+    expect(await writeSessionSecrets(dir, [])).toEqual([]);
+    expect(() => statSync(path())).toThrow();
+  });
+});
+
+describe("git credentials per origin", () => {
+  // The machine's own helper, as a system config would have it (osxkeychain on a Mac).
+  let env: NodeJS.ProcessEnv;
+  beforeEach(() => {
+    git(dir, ["-c", "init.defaultBranch=dev", "init", "-q"]);
+    writeFileSync(join(dir, "system.cfg"), '[credential]\n\thelper = "!f() { test \\"$1\\" = get && echo username=ambient && echo password=ambient-pw; }; f"\n');
+    env = { PATH: process.env.PATH, HOME: dir, GIT_CONFIG_SYSTEM: join(dir, "system.cfg"), GIT_CONFIG_GLOBAL: "/dev/null", GIT_TERMINAL_PROMPT: "0" };
+  });
+  const fill = (url: string, extra: Record<string, string>) => {
+    const out = execFileSync("git", ["credential", "fill"], { cwd: dir, encoding: "utf8", input: `url=${url}\n\n`, env: { ...env, ...extra } });
+    return Object.fromEntries(out.trim().split("\n").map((l) => l.split("=", 2) as [string, string]));
+  };
+
+  test("a repository's origin gets its project's token, with or without `.git`; other URLs keep the machine's helper", () => {
+    const extra = originCredentialEnv([{ url: "https://x-access-token:old@github.com/acme/app.git", token: "ghp_project_token" }], env);
+    expect(fill("https://github.com/acme/app.git", extra)).toMatchObject({ username: "x-access-token", password: "ghp_project_token" });
+    expect(fill("https://github.com/acme/app", extra)).toMatchObject({ username: "x-access-token", password: "ghp_project_token" });
+    expect(fill("https://github.com/acme/other.git", extra)).toMatchObject({ username: "ambient", password: "ambient-pw" });
+  });
+
+  test("each repository its own token and its provider's username; an ssh origin gets nothing", () => {
+    const extra = originCredentialEnv(
+      [
+        { url: "https://github.com/acme/web.git", token: "ghp_web_token" },
+        { url: "https://git.acme.dev/group/api.git", token: "glpat_api_token", provider: "gitlab" },
+        { url: "git@github.com:acme/mobile.git", token: "ghp_mobile_token" },
+      ],
+      { ...env, GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "user.name", GIT_CONFIG_VALUE_0: "Kept" },
+    );
+    expect(extra.GIT_CONFIG_KEY_0).toBeUndefined();
+    expect(Object.values(extra).join("\n")).not.toContain("ghp_mobile_token");
+    const all = { ...extra, GIT_CONFIG_KEY_0: "user.name", GIT_CONFIG_VALUE_0: "Kept" };
+    expect(fill("https://github.com/acme/web.git", all)).toMatchObject({ username: "x-access-token", password: "ghp_web_token" });
+    expect(fill("https://git.acme.dev/group/api.git", all)).toMatchObject({ username: "oauth2", password: "glpat_api_token" });
+    expect(git(dir, ["config", "user.name"], { ...env, ...all }).trim()).toBe("Kept");
+  });
+
+  test("no token, no entries", () => {
+    expect(originCredentialEnv([{ url: "https://github.com/acme/app.git", token: "" }], env)).toEqual({});
+  });
+});

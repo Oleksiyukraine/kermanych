@@ -419,7 +419,7 @@ export class PrLoopService implements OnModuleInit, OnModuleDestroy {
       provider: snap.provider,
       ...(snap.repo ? { repo: snap.repo } : {}),
     });
-    return snap.base ? `${text}\n\n${baseSyncBlock(snap.base, snap.provider)}` : text;
+    return snap.base ? `${text}\n\n${baseSyncBlock(snap.base)}` : text;
   }
 
   // ── State ──────────────────────────────────────────────────────────────────────────────────

@@ -66,7 +66,7 @@
           <span v-if="statusLine" v-tip.overflow="statusTip" class="k-session-card__status-line">{{ statusLine }}</span>
         </span>
         <!-- Marks as icons alone: the row is one line, and every mark's tooltip names it. -->
-        <span v-if="harness || deepAnalysis || marketer || investigation || featurePort || minion || schedule || autoRun || needsDecision || notNeeded" class="k-session-card__marks mono">
+        <span v-if="harness || deepAnalysis || marketer || investigation || featurePort || minion || schedule || autoRun || needsDecision || notNeeded || secretsTip" class="k-session-card__marks mono">
           <KHarnessMark v-if="harness" :harness="harness" />
           <KAnalysisMark v-if="deepAnalysis" icon-only />
           <KMarketerMark v-if="marketer" icon-only />
@@ -77,6 +77,11 @@
           <KScheduleMark v-if="schedule" :name="schedule" icon-only />
           <KDecisionMark v-if="needsDecision" :reason="needsDecision" icon-only />
           <KNotNeededMark v-else-if="notNeeded" :reason="notNeeded" icon-only />
+          <!-- The session's secrets reach the model only as placeholders
+               (docs/specs/2026-12-16-session-secrets.md): a lock and how many, labels in the tip. -->
+          <span v-if="secretsTip" v-tip="secretsTip" class="k-session-card__secrets" role="img" :aria-label="secretsTip">
+            <KIcon name="lock" />{{ session?.hiddenSecrets?.length }}
+          </span>
         </span>
         <span v-if="spend" v-tip="spend" class="k-session-card__spend" role="img" :aria-label="spend">
           <KIcon name="coins" />
@@ -230,6 +235,10 @@ defineEmits<{ click: []; remove: [] }>();
 
 const { t } = useI18n();
 const removeTitleLabel = computed(() => props.removeTitle ?? t('kit.sessionCard.remove'));
+const secretsTip = computed(() => {
+  const names = props.session?.hiddenSecrets;
+  return names?.length ? t('kit.sessionCard.secrets', { n: names.length, names: names.join(', ') }) : '';
+});
 // The statuses the status dot pulses for. Deliberately not `isRunningStatus` (lib/attention),
 // which also counts `queued` for the attention marks.
 const working = computed(() => props.status === 'thinking' || props.status === 'tool');
@@ -598,6 +607,14 @@ const spend = computed(() => {
   font-size: var(--k-fs-xs);
   color: var(--k-faint);
   white-space: nowrap;
+}
+
+.k-session-card__secrets {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--k-muted);
+  --k-icon-size: var(--k-icon-sm);
 }
 
 .k-session-card__spend {

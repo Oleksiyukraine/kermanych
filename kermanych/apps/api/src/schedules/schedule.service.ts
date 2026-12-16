@@ -61,6 +61,7 @@ import { MachineResourcesService } from "../machine/machine-resources.service";
 import { RpcChatPool, readTurn } from "../assistant/rpc-chat-pool";
 import { CodedError } from "../management/coded-error";
 import { noAskOverlay } from "../minion/ask-overlay";
+import { secretsOverlay } from "../secrets/session-secrets";
 import { holdAwake } from "../minion/keep-awake";
 import { scheduleTray } from "./schedule-tray";
 import { onPowerEvent, WakeGate } from "./wake-gate";
@@ -672,9 +673,12 @@ export class ScheduleService implements OnModuleInit, OnModuleDestroy {
         if (resolved.missing.length) return this.fail(t, run, late, "skill_missing", resolved.missing.join(", "));
         block = resolved.block;
       }
-      const noAsk = await noAskOverlay();
+      // A project-less run reads whatever it is pointed at, `.env` files included: omp hides the
+      // values of secret-named variables and credential-shaped tokens from the model
+      // (docs/specs/2026-12-16-session-secrets.md, decision 7).
+      const configPaths = [await secretsOverlay(), await noAskOverlay()].filter((p): p is string => !!p);
       const live = await this.pool.child(key, () => ({
-        opts: { cwd, tools: [...ONE_SHOT_TOOLS], ...(t.model ? { model: t.model } : {}), ...(noAsk ? { configPaths: [noAsk] } : {}) },
+        opts: { cwd, tools: [...ONE_SHOT_TOOLS], ...(t.model ? { model: t.model } : {}), ...(configPaths.length ? { configPaths } : {}) },
       }));
       const memoryBlock = runMemoryBlock(t, this.registry.listScheduleRuns(t.id), []);
       const { events, notices } = await this.pool.drive(key, live, scheduledRunPrompt({ name: t.name, prompt: t.prompt, skillsBlock: block, memoryBlock, project: false }), []);
