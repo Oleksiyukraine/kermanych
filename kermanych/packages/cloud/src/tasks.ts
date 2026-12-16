@@ -55,13 +55,22 @@ type TaskRow = {
   updated_at: string;
 };
 
-// `tasks.source` as the dialog wrote it. Anything else — a row from before the column, a value
-// of another shape — reads as «not filed from a document», never as a half-known origin.
-function readTaskSource(value: unknown): TaskSource | undefined {
+// One document of `tasks.source`. Anything else — a value of another shape — reads as «not this
+// document», never as a half-known origin.
+function readSourceEntry(value: unknown): TaskSource | undefined {
   if (!value || typeof value !== "object") return undefined;
   const { projectId, branch, doc, taskId, sha } = value as Record<string, unknown>;
   if (typeof projectId !== "string" || typeof branch !== "string" || typeof doc !== "string" || !projectId || !branch || !doc) return undefined;
   return { projectId, branch, doc, ...(typeof taskId === "string" && taskId ? { taskId } : {}), ...(typeof sha === "string" && sha ? { sha } : {}) };
+}
+
+// `tasks.source` in either of its shapes (docs/specs/2026-12-15-task-from-doc-picker.md, decisions
+// 8 and 12): one document as an object — the shape clients before 1.8 write and read — several as
+// an array. Read as a list either way; a row from before the column, or with nothing readable,
+// reads as «not filed from a document».
+function readTaskSource(value: unknown): TaskSource[] | undefined {
+  const entries = (Array.isArray(value) ? value : [value]).flatMap((v) => readSourceEntry(v) ?? []);
+  return entries.length ? entries : undefined;
 }
 
 export function toTask(row: TaskRow): Task {
@@ -254,6 +263,39 @@ export async function listTasksByIds(client: SupabaseClient, ids: readonly strin
   return out;
 }
 
+/** A card that may name a document: what «вже в картці» needs of it, and nothing more. */
+export type DocReference = {
+  id: string;
+  projectId: string;
+  title: string;
+  status: TaskStatus;
+  description: string;
+  source?: TaskSource[];
+};
+
+// The newest cards are enough: a document handed over long ago has long been worked on.
+const DOC_REFERENCE_LIMIT = 1000;
+
+// The cards of these projects that may have taken a document
+// (docs/specs/2026-12-15-task-from-doc-picker.md, decisions 9 and 19): filed from one (`source`),
+// or naming a path under `docs/` in their description, as the cards written by hand do. Which
+// document each one names is the caller's match; newest first.
+export async function listDocReferences(client: SupabaseClient, projectIds: readonly string[]): Promise<DocReference[]> {
+  if (projectIds.length === 0) return [];
+  const { data, error } = await client
+    .from("tasks")
+    .select("id, project_id, title, status, description, source")
+    .in("project_id", [...projectIds])
+    .or("source.not.is.null,description.ilike.*docs/*")
+    .order("created_at", { ascending: false })
+    .limit(DOC_REFERENCE_LIMIT);
+  if (error) throw new Error(error.message);
+  return (data as Pick<TaskRow, "id" | "project_id" | "title" | "status" | "description" | "source">[]).map((r) => {
+    const source = readTaskSource(r.source);
+    return { id: r.id, projectId: r.project_id, title: r.title, status: r.status, description: r.description ?? "", ...(source ? { source } : {}) };
+  });
+}
+
 // `undefined` means "no row this caller may see" — either the id does not exist or the
 // tasks SELECT policy filtered it out. Both are the same thing to a client.
 export async function getTask(client: SupabaseClient, id: string): Promise<Task | undefined> {
@@ -319,8 +361,10 @@ export async function createTask(
     ...(input.findingKind ? { finding_kind: input.findingKind } : {}),
     // Insert-only too: «Задача →» names the prototype's branch once (no patch carries it).
     ...(input.synergyBranch ? { synergy_branch: input.synergyBranch } : {}),
-    // Insert-only as well: where the card came from is frozen by tasks_guard().
-    ...(input.source ? { source: input.source } : {}),
+    // Insert-only as well: where the card came from is frozen by tasks_guard(). One document stays
+    // an object, so a teammate's older client still shows its «Джерело» and tells its agent where
+    // the branch is (docs/specs/2026-12-15-task-from-doc-picker.md, decision 12).
+    ...(input.source?.length ? { source: input.source.length === 1 ? input.source[0] : input.source } : {}),
   };
   const { data, error } = await client.from("tasks").insert(row).select(TASK_COLUMNS).single();
   if (error) throw new Error(error.message);

@@ -919,6 +919,7 @@ export {
   crossRepoPrState,
   type CrossRepoEntry,
   type ReadRepoEntry,
+  type TaskSourceEntry,
 } from "./cross-repo";
 export {
   PR_LOOP_MODES,

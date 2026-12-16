@@ -36,6 +36,8 @@ import type {
   TreeEntry,
   FileContent,
   SessionDoc,
+  HandoverDoc,
+  BaseDoc,
   DocLinkEmbedCheck,
   ModelOption,
   NailGameBoard,
@@ -1324,6 +1326,15 @@ export const api = {
   // starts with the repository's folder, as its card lists it.
   sessionDoc: (id: string, path: string, repo?: string): Promise<SessionDoc> =>
     get<SessionDoc>(`/sessions/${id}/doc?path=${encodeURIComponent(path)}${repoQuery(repo)}`),
+
+  // The task form's «Документ» (docs/specs/2026-12-15-task-from-doc-picker.md, decision 1): the
+  // documents of the workspace's repositories bound here and of this machine's sessions in them.
+  handoverDocs: (workspaceId: string): Promise<HandoverDoc[]> =>
+    get<HandoverDoc[]>(`/projects/handover-docs?workspace=${encodeURIComponent(workspaceId)}`),
+
+  // One of them from its project's default branch, with the commit that last touched it.
+  baseDoc: (projectId: string, path: string): Promise<BaseDoc> =>
+    get<BaseDoc>(`/projects/${projectId}/base-doc?path=${encodeURIComponent(path)}`),
 
   // Raw bytes for the viewer's preview mode — a PDF has no text body for sessionFile to carry.
   sessionRaw: (id: string, path: string, repo?: string): Promise<Blob> =>

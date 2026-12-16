@@ -91,19 +91,34 @@ describe("the prompts", () => {
   it("a card filed from a document is told where the document and its code are now", () => {
     const src = { project: "Platinum OS - BE", branch: "feature/orders", doc: "docs/handoffs/orders.md", sha: "abc1234" };
     const copy = "/code/plat-back-end/.worktrees/kermanych-read";
-    const onOrigin = taskSourceBlock({ ...src, dir: copy, state: "fetched" });
+    const onOrigin = taskSourceBlock([{ ...src, dir: copy, state: "fetched" }]);
     expect(onOrigin).toContain("`docs/handoffs/orders.md` of the project **Platinum OS - BE**, written on the branch `feature/orders` (commit `abc1234`)");
     expect(onOrigin).toContain(`\`git -C ${copy} show origin/feature/orders:docs/handoffs/orders.md\``);
     expect(onOrigin).toContain("without checking the branch out");
 
-    const gone = taskSourceBlock({ ...src, dir: copy, state: "absent" });
+    const gone = taskSourceBlock([{ ...src, dir: copy, state: "absent" }]);
     expect(gone).toContain("no longer on origin: it was merged or deleted");
     expect(gone).not.toContain("show origin/");
 
     // A design implemented where it was drawn: the branch is in the task's own repository.
-    expect(taskSourceBlock({ ...src, sha: undefined, dir: "", state: "fetched" })).toContain("`git show origin/feature/orders:docs/handoffs/orders.md`");
-    expect(taskSourceBlock({ ...src, dir: copy, state: "unknown" })).toContain(`\`git -C ${copy} fetch origin feature/orders\``);
-    expect(taskSourceBlock({ ...src, dir: undefined, state: "unknown" })).toContain("not on this machine");
+    expect(taskSourceBlock([{ ...src, sha: undefined, dir: "", state: "fetched" }])).toContain("`git show origin/feature/orders:docs/handoffs/orders.md`");
+    expect(taskSourceBlock([{ ...src, dir: copy, state: "unknown" }])).toContain(`\`git -C ${copy} fetch origin feature/orders\``);
+    expect(taskSourceBlock([{ ...src, dir: undefined, state: "unknown" }])).toContain("not on this machine");
+  });
+
+  // docs/specs/2026-12-15-task-from-doc-picker.md, decision 13: several documents, one from the
+  // default branch, each told where it is now.
+  it("a card filed from several documents names each, and one from the default branch needs no branch to fetch", () => {
+    const copy = "/code/plat-back-end/.worktrees/kermanych-read";
+    const text = taskSourceBlock([
+      { project: "BE", branch: "dev", doc: "docs/handoffs/a.md", sha: "abc1234", dir: copy, state: "base" },
+      { project: "BE", branch: "feature/b", doc: "docs/handoffs/b.md", dir: copy, state: "fetched" },
+    ]);
+    expect(text).toContain("filed from 2 documents");
+    expect(text).toContain("- `docs/handoffs/a.md` of the project **BE**, written on the branch `dev` (commit `abc1234`). It is on the repository's default branch");
+    expect(text).not.toContain("show origin/dev:");
+    expect(text).toContain(`\`git -C ${copy} show origin/feature/b:docs/handoffs/b.md\``);
+    expect(taskSourceBlock([])).toBe("");
   });
 
   it("the PR step opens one PR per repository with changes and links them to each other", () => {
