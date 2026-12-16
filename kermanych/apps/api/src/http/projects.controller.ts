@@ -37,6 +37,14 @@ export class ProjectsController {
     }
   }
 
+  // The task form's «Документ» (docs/specs/2026-12-15-task-from-doc-picker.md, decision 1): the
+  // documents of a workspace's repositories bound here and of this machine's sessions in them.
+  @Get("handover-docs")
+  async handoverDocs(@Query("workspace") workspace?: string) {
+    if (!workspace) throw new BadRequestException("workspace required");
+    return this.sup.handoverDocs(workspace);
+  }
+
   @Patch(":id")
   async update(
     @Param("id") id: string,
@@ -56,6 +64,16 @@ export class ProjectsController {
   async bind(@Param("id") id: string, @Body() b: { localRepoPath: string }) {
     try {
       return await this.sup.bindProject(id, b.localRepoPath ?? "");
+    } catch (err) {
+      throw new BadRequestException((err as Error).message);
+    }
+  }
+
+  // One of those documents, from the project's default branch.
+  @Get(":id/base-doc")
+  async baseDoc(@Param("id") id: string, @Query("path") path?: string) {
+    try {
+      return await this.sup.baseDoc(id, path ?? "");
     } catch (err) {
       throw new BadRequestException((err as Error).message);
     }

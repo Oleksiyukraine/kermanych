@@ -63,6 +63,23 @@ export type FileContent = { path: string; content: string; binary: boolean; trun
 // is edited or was never committed.
 export type SessionDoc = FileContent & { projectId: string; sha?: string };
 
+// A document the task form's «Документ» offers (GET /projects/handover-docs,
+// docs/specs/2026-12-15-task-from-doc-picker.md, decision 1): a project of the workspace bound on
+// this machine, the document's path in that repository, and where it is read from — the
+// repository's default branch at the commit a session launched now would fork from, or a session
+// of this machine that created or changed it (read then with GET /sessions/:id/doc).
+export type HandoverDoc = {
+  projectId: string;
+  path: string;
+  from:
+    | { kind: "base"; branch: string; sha: string }
+    | { kind: "session"; sessionId: string; branch: string; title: string; finished: boolean };
+};
+
+// A document of a project's default branch as the task form hands it over
+// (GET /projects/:id/base-doc): its text, the branch and the commit that last touched it.
+export type BaseDoc = FileContent & { projectId: string; branch: string; sha?: string };
+
 // Whether a Project Documentation link's page may be drawn inside the app (GET
 // /docs/embed-check). A site opts out of being framed with X-Frame-Options or a CSP
 // `frame-ancestors` directive, and an iframe it refuses renders blank — so the screen asks

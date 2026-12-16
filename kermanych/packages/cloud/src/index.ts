@@ -170,7 +170,7 @@ export {
   setMemberRole,
 } from "./workspaces";
 
-export type { TaskChange, TaskChannelState, TaskCursor, TaskPage, TaskVersion } from "./tasks";
+export type { DocReference, TaskChange, TaskChannelState, TaskCursor, TaskPage, TaskVersion } from "./tasks";
 export {
   toTask,
   toTaskRow,
@@ -179,6 +179,7 @@ export {
   listTaskVersions,
   listTaskVersionsSince,
   listTasksByIds,
+  listDocReferences,
   getTask,
   findOpenTaskOfKind,
   createTask,

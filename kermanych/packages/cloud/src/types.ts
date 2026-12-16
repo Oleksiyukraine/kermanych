@@ -140,10 +140,11 @@ export type Task = {
   // all equal; the launch makes a worktree of each on the same branch. Absent means a card of
   // one repository.
   linkedProjectIds?: string[];
-  // The document the card was filed from with «Задача →» (docs/specs/2026-12-05-multi-repo-tasks.md,
-  // decision 14); absent for every other card. Set once by the dialog and frozen by tasks_guard():
-  // the launch fetches that branch and tells the agent where the document and its code are.
-  source?: TaskSource;
+  // The documents the card was filed from (docs/specs/2026-12-05-multi-repo-tasks.md, decision 14;
+  // several since docs/specs/2026-12-15-task-from-doc-picker.md, decision 8); absent for every
+  // other card. Set once on insert and frozen by tasks_guard(): the launch fetches each branch and
+  // tells the agent where the documents and their code are.
+  source?: TaskSource[];
   // Storage object paths in the `task-images` bucket (private). The board mints signed
   // URLs from these on demand; the row never carries a URL. Absent when the task has none.
   imagePaths?: string[];
@@ -206,7 +207,7 @@ export type TaskInsert = {
   synergyBranch?: string;
   estimateMinutes?: number;
   linkedProjectIds?: string[];
-  source?: TaskSource;
+  source?: TaskSource[];
   imagePaths?: string[];
   jiraKey?: string;
   linearKey?: string;

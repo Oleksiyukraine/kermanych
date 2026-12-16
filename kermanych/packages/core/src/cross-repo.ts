@@ -110,29 +110,51 @@ export function readReposBlock(repos: readonly ReadRepoEntry[]): string {
 }
 
 /**
- * Ends the opening prompt of a card filed from a document with «Задача →» (decision 14): where
- * the document came from, and where it and the code it describes are now. `state`: what origin
- * said about the source branch at launch. `dir`: where to read it — a read-only copy, "" for a
- * repository the task itself works in, undefined when that repository is not on this machine.
+ * One document a card was filed from, as the launch found it. `state`: what origin said about
+ * the source branch at launch — `base` when the document was taken from the repository's default
+ * branch, which needs no asking (docs/specs/2026-12-15-task-from-doc-picker.md, decision 13).
+ * `dir`: where to read it — a read-only copy, "" for a repository the task itself works in,
+ * undefined when that repository is not on this machine.
  */
-export function taskSourceBlock(src: {
+export type TaskSourceEntry = {
   project: string;
   branch: string;
   doc: string;
   sha?: string | undefined;
   dir: string | undefined;
-  state: "fetched" | "absent" | "unknown";
-}): string {
-  const head = `This task was filed from the document \`${src.doc}\` of the project **${src.project}**, written on the branch \`${src.branch}\`${src.sha ? ` (commit \`${src.sha}\`)` : ""}. The text above is that document as it was then.`;
-  if (src.dir === undefined) return `${head} That repository is not on this machine, so the text above is all there is of it here.`;
+  state: "fetched" | "absent" | "unknown" | "base";
+};
+
+// Where one document and the code it describes are now, after the sentence that names it.
+function sourceWhere(src: TaskSourceEntry): string {
+  if (src.dir === undefined) return "That repository is not on this machine, so the text above is all there is of it here.";
   const git = src.dir ? `git -C ${src.dir}` : "git";
   const where = src.dir ? `the read-only copy \`${src.dir}\`` : "this task's own worktree of that repository";
+  if (src.state === "base") return `It is on the repository's default branch, and so is the code it describes: read them in ${where}.`;
   if (src.state === "absent")
-    return `${head} That branch is no longer on origin: it was merged or deleted. Look for the document and the code it describes on the repository's default branch, in ${where}.`;
+    return `That branch is no longer on origin: it was merged or deleted. Look for the document and the code it describes on the repository's default branch, in ${where}.`;
   const read = `read them in ${where} with \`${git} show origin/${src.branch}:${src.doc}\` and \`${git} diff HEAD...origin/${src.branch} --stat\`, without checking the branch out`;
   if (src.state === "fetched")
-    return `${head} The branch is on origin and may not be merged yet, so the document may have changed since and the code it describes may not be on the default branch: ${read}.`;
-  return `${head} Kermanych could not ask origin about that branch now. \`${git} fetch origin ${src.branch}\` tells whether it still exists; if it does, ${read}.`;
+    return `The branch is on origin and may not be merged yet, so the document may have changed since and the code it describes may not be on the default branch: ${read}.`;
+  return `Kermanych could not ask origin about that branch now. \`${git} fetch origin ${src.branch}\` tells whether it still exists; if it does, ${read}.`;
+}
+
+/**
+ * Ends the opening prompt of a card filed from documents (decision 14; several since
+ * docs/specs/2026-12-15-task-from-doc-picker.md, decision 13): where each document came from,
+ * and where it and the code it describes are now. "" for none.
+ */
+export function taskSourceBlock(sources: readonly TaskSourceEntry[]): string {
+  const named = (s: TaskSourceEntry) =>
+    `\`${s.doc}\` of the project **${s.project}**, written on the branch \`${s.branch}\`${s.sha ? ` (commit \`${s.sha}\`)` : ""}`;
+  const [only] = sources;
+  if (sources.length === 1 && only)
+    return `This task was filed from the document ${named(only)}. The text above is that document as it was then. ${sourceWhere(only)}`;
+  if (!sources.length) return "";
+  return [
+    `This task was filed from ${sources.length} documents. The text above holds each of them as it was then:`,
+    ...sources.map((s) => `- ${named(s)}. ${sourceWhere(s)}`),
+  ].join("\n");
 }
 
 // A task whose repositories live on different git providers pushes each with its own token

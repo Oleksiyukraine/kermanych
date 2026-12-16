@@ -23,6 +23,24 @@
             <span class="task-editor__label task-editor__label--strong">{{ t('taskEditor.taskLabel') }}</span>
             <span v-if="onBoard && launchOffered" class="task-editor__hint-inline mono">{{ t('taskEditor.taskKbd') }}</span>
           </div>
+          <!-- The documents the card carries (docs/specs/2026-12-15-task-from-doc-picker.md,
+               decisions 3 and 5): each is read when added and goes into the description after
+               the text below, with its framing. -->
+          <ul v-if="chips.length" class="task-editor__docs">
+            <li v-for="c in chips" :key="c.key" class="task-editor__doc mono" :class="{ 'task-editor__doc--error': c.error }">
+              <span class="task-editor__doc-name">{{ chipLabel(c) }}</span>
+              <span v-if="c.error" class="task-editor__doc-state">{{ t('taskEditor.docs.chipFailed', { error: c.error }) }}</span>
+              <span v-else-if="c.content === undefined" class="task-editor__doc-state">{{ t('taskEditor.docs.chipReading') }}</span>
+              <button
+                v-if="docsOffered"
+                v-tip="t('taskEditor.docs.remove')"
+                type="button"
+                class="task-editor__doc-x"
+                :aria-label="t('taskEditor.docs.remove')"
+                @click="docChips.remove(c.key)"
+              >✕</button>
+            </li>
+          </ul>
           <KSkeleton v-if="readPhase === 'skeleton'" variant="lines" :rows="6" :label="t('taskEditor.taskLabel')" />
           <!-- Хелпери, the same panel as the chat composer's: `/` on an empty task or the
                «/ Хелпери» button below prepends a helper, and the launch expands it. A native
@@ -37,7 +55,7 @@
               v-model="text"
               class="task-editor__task"
               rows="6"
-              :placeholder="t('taskEditor.taskPlaceholder')"
+              :placeholder="chips.length ? t('taskEditor.docs.taskPlaceholder') : t('taskEditor.taskPlaceholder')"
               @keydown="onTaskKeydown"
               @paste="onPasteEvent"
               @drop.prevent="onDropEvent"
@@ -52,28 +70,57 @@
             :level="dictation.level.value"
             @toggle="dictation.toggle"
           />
+          <!-- A path typed or pasted into the text (decision 7): one click makes it a chip. -->
+          <p v-for="d in namedDocs" :key="`${d.projectId}:${d.path}`" class="task-editor__hint mono">
+            <button type="button" class="task-editor__pull" @click="addDoc(d)">{{ t('taskEditor.docs.pullIn', { path: d.path }) }}</button>
+          </p>
         </div>
 
         <!-- In a native «Режим» the «Керманич»-only controls stay on screen, blocked with their
              reason: `aria-disabled` rather than `disabled`, because v-tip listens for
              mouseenter/focusin and Chromium dispatches neither on a disabled button. -->
-        <div v-if="onBoard" class="task-editor__attach">
+        <div v-if="onBoard || docsOffered" class="task-editor__attach">
+          <template v-if="onBoard">
+            <button
+              type="button"
+              class="task-editor__attach-btn mono"
+              :class="{ 'task-editor__attach-btn--blocked': native }"
+              :aria-disabled="native || undefined"
+              v-tip="native ? t('agents.native.managedOnly') : t('taskEditor.helpersTip')"
+              @click="onHelpersBtn"
+            >{{ t('taskEditor.helpers') }}</button>
+            <button
+              type="button"
+              class="task-editor__attach-btn mono"
+              v-tip="filesSource ? t('taskEditor.filesTip') : linked.length ? t('repos.filesMulti') : t('taskEditor.filesUnbound')"
+              :disabled="!filesSource"
+              @click="mention.toggle"
+            >{{ t('taskEditor.files') }}</button>
+          </template>
+          <!-- «Документ» (decisions 3 and 4): the count is of the handoffs and requests for this
+               card's repositories that no card took yet. -->
+          <span v-if="docsOffered" class="task-editor__doc-anchor">
+            <button
+              type="button"
+              class="task-editor__attach-btn mono"
+              :aria-expanded="docPickerOpen"
+              v-tip="t('taskEditor.docs.tip')"
+              @click="docPickerOpen = !docPickerOpen"
+            >{{ docsFresh ? t('taskEditor.docs.buttonCount', { n: docsFresh }) : t('taskEditor.docs.button') }}</button>
+            <DocPicker
+              :open="docPickerOpen"
+              :loading="handover.loading.value"
+              :error="handover.error.value"
+              :here="docGroups.here"
+              :rest="docGroups.rest"
+              :picked="chips.map((c) => c.key)"
+              :name-of="projectName"
+              @toggle="toggleDoc"
+              @close="docPickerOpen = false"
+            />
+          </span>
           <button
-            type="button"
-            class="task-editor__attach-btn mono"
-            :class="{ 'task-editor__attach-btn--blocked': native }"
-            :aria-disabled="native || undefined"
-            v-tip="native ? t('agents.native.managedOnly') : t('taskEditor.helpersTip')"
-            @click="onHelpersBtn"
-          >{{ t('taskEditor.helpers') }}</button>
-          <button
-            type="button"
-            class="task-editor__attach-btn mono"
-            v-tip="filesSource ? t('taskEditor.filesTip') : linked.length ? t('repos.filesMulti') : t('taskEditor.filesUnbound')"
-            :disabled="!filesSource"
-            @click="mention.toggle"
-          >{{ t('taskEditor.files') }}</button>
-          <button
+            v-if="onBoard"
             type="button"
             class="task-editor__attach-btn mono"
             :class="{ 'task-editor__attach-btn--blocked': native }"
@@ -81,7 +128,7 @@
             v-tip="native ? t('agents.native.managedOnly') : undefined"
             @click="onImageBtn"
           >{{ t('taskEditor.image') }}</button>
-          <template v-if="!native">
+          <template v-if="onBoard && !native">
             <input
               ref="fileInput"
               type="file"
@@ -170,7 +217,7 @@
               :model-value="deepAnalysis"
               :label="t('taskEditor.deepLabel')"
               :disabled="autoRun || marketer || investigation || featurePort"
-              @update:model-value="flipModes(withDeepAnalysis, $event)"
+              @update:model-value="onDeepAnalysis($event)"
             />
             <KInfoTip
               :text="
@@ -306,8 +353,9 @@
                 @update:model-value="onAssignee"
               />
             </div>
-            <!-- «Джерело»: the document the card was filed from (multi-repo spec, decision 14). -->
-            <div v-if="card?.source" class="task-editor__hint mono">{{ t('taskEditor.source', { source: taskSourceLabel(card.source, projectName) }) }}</div>
+            <!-- «Джерело»: the documents the card was filed from (multi-repo spec, decision 14;
+                 docs/specs/2026-12-15-task-from-doc-picker.md, decision 16). -->
+            <div v-for="(s, i) in card?.source ?? []" :key="i" class="task-editor__hint mono">{{ t('taskEditor.source', { source: taskSourceLabel(s, projectName) }) }}</div>
           </div>
 
           <!-- «Доступ до даних» (docs/specs/2026-12-14-investigation-card.md, decisions 6 and 13): an
@@ -458,7 +506,7 @@
         <button v-if="bindable" type="button" class="task-editor__bind mono" :disabled="locked" @click="bindRepo">{{ t('taskEditor.bind') }}</button>
         <span class="task-editor__spacer"></span>
         <KBtn variant="ghost" :disabled="locked" @click="close(false)">{{ t('taskEditor.cancel') }}</KBtn>
-        <KBtn v-if="request?.copyable" variant="secondary" :disabled="!text.trim() || locked" @click="copy">{{ t('taskEditor.copy') }}</KBtn>
+        <KBtn v-if="request?.copyable" variant="secondary" :disabled="(!text.trim() && !docChips.ready.value.length) || locked" @click="copy">{{ t('taskEditor.copy') }}</KBtn>
         <KBtn
           :variant="launchOffered ? 'secondary' : 'primary'"
           :loading="submitting && pressed === 'save'"
@@ -492,7 +540,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRouter } from 'vue-router';
-import { branchName, prependHelper, slugify, taskNameFromText, BRANCH_PREFIXES, type BranchPrefix, type FindingTarget, type ThinkingLevel } from '@kermanych/core';
+import { branchName, prependHelper, slugify, taskNameFromText, BRANCH_PREFIXES, type BranchPrefix, type FindingTarget, type HandoverDoc, type ThinkingLevel } from '@kermanych/core';
 import type { Task } from '@kermanych/cloud';
 import { ACTIVE_STATUSES } from '@kermanych/core/status';
 import { useOrchestrator } from 'stores/orchestrator';
@@ -511,7 +559,7 @@ import { EFFORT_OPTIONS } from '../../lib/effort';
 import { modelOptions, effortOptions } from '../../lib/models';
 import { defaultLaunchMode, nativeRuntimeFor, LAUNCH_MODES, type LaunchMode } from '../../lib/native-session';
 import { repoNames, repoOptions } from '../../lib/task-repos';
-import { taskSourceLabel } from '../../lib/doc-task';
+import { docTaskFraming, docTaskTitle, docsNamedIn, handoverGroups, taskSourceLabel, type DocChip, type DocPick } from '../../lib/doc-task';
 import {
   autoRunSwitchLocked,
   canAssignTask,
@@ -536,6 +584,8 @@ import {
   type TaskInsertExtra,
 } from '../../lib/task-editor';
 import { useImageAttach } from '../../composables/useImageAttach';
+import { useDocChips } from '../../composables/useDocChips';
+import { useHandoverDocs } from '../../composables/useHandoverDocs';
 import { useFileMention } from '../../composables/useFileMention';
 import { useDictationField } from '../../composables/useDictationField';
 import { useTaskDetails } from '../../composables/useTaskDetails';
@@ -552,6 +602,7 @@ import KKbd from 'components/kit/KKbd.vue';
 import KSkeleton from 'components/kit/KSkeleton.vue';
 import InvestigationAccess from './InvestigationAccess.vue';
 import CheckoutDrift from './CheckoutDrift.vue';
+import DocPicker from './DocPicker.vue';
 import KAttachStrip from 'components/kit/KAttachStrip.vue';
 import KHelperPicker from 'components/kit/KHelperPicker.vue';
 import KFilePicker from 'components/kit/KFilePicker.vue';
@@ -637,10 +688,21 @@ function apply(f: TaskFields): void {
   featurePort.value = f.featurePort;
 }
 
+// The documents on the card (docs/specs/2026-12-15-task-from-doc-picker.md) and the list
+// «Документ» picks them from.
+const docChips = useDocChips();
+const chips = docChips.chips;
+const handover = useHandoverDocs();
+const docPickerOpen = ref(false);
+// What the draft keeps of the chips (decision 18): which documents, as text.
+const docsDraft = ref('');
+
 // The title and the task text are kept as a draft (lib/drafts.ts), under the request's key: a
 // new card's per project — the slot «Агенти» and «Дошка» share — an edited card's per card, a
-// context's own. Closing the editor keeps them; a save drops them.
-const draft = useDraft({ title, description: text });
+// context's own — and with them the documents picked. Closing the editor keeps them; a save drops
+// them.
+const draft = useDraft({ title, description: text, docs: docsDraft });
+watch(chips, () => (docsDraft.value = docChips.stored()), { flush: 'sync' });
 
 // ── The request and the card ────────────────────────────────────────────────
 const request = computed(() => props.request);
@@ -816,6 +878,14 @@ const paramsSummary = computed(() =>
     mode.value === 'managed' ? t('agents.native.modeManaged') : mode.value,
   ].join(' · '),
 );
+
+// «Глибокий аналіз» as the operator left it: a request's chip ticks it only while untouched
+// (decision 15).
+let deepTouched = false;
+function onDeepAnalysis(on: boolean): void {
+  deepTouched = true;
+  flipModes(withDeepAnalysis, on);
+}
 
 function flipModes(flip: (m: CardModes, on: boolean) => CardModes, on: boolean): void {
   const next = flip(
@@ -997,11 +1067,15 @@ function draftKeyFor(req: TaskEditorRequest, c: Task | undefined): string | null
   return scope ? newTaskDraftKey(scope) : null;
 }
 
-// Fills the title and text from the opener (a seed, a loaded document), then the draft typed
-// over that same prefill. Unbound first, so the prefill is not stored as an edit.
-function fillText(key: string | null, base: { title: string; text: string }): void {
+// Fills the title, the text and the documents from the opener (a seed, a loaded document), then
+// the draft typed over that same prefill: a draft that picked other documents reads those again.
+// Unbound first, so the prefill is not stored as an edit.
+function fillText(key: string | null, base: { title: string; text: string; docs?: DocChip[] | undefined }): void {
   draft.bind(null);
-  draft.bind(key, { title: base.title, description: base.text });
+  docChips.reset(base.docs);
+  const opened = docChips.stored();
+  draft.bind(key, { title: base.title, description: base.text, docs: opened });
+  if (docsDraft.value !== opened) docChips.restore(docsDraft.value);
   nameEdited.value = !!card.value || !!base.title || title.value !== taskNameFromText(text.value);
 }
 
@@ -1022,6 +1096,12 @@ async function onOpen(): Promise<void> {
   error.value = null;
   imagesFailed.value = null;
   helperOpen.value = false;
+  docPickerOpen.value = false;
+  deepTouched = false;
+  // Unbound before the chips are cleared: a request that arrived with the open may have bound
+  // this open's draft already, and the clearing must not be stored in it.
+  draft.bind(null);
+  docChips.reset();
   clearImages();
   folded.value = foldedAtOpen(req.origin, !!stored);
   // `anyWorkspace`: no workspace at all, so every workspace's projects are offered.
@@ -1061,6 +1141,8 @@ async function onOpen(): Promise<void> {
   }
   void loadMembers(workspaceId.value);
   if (!stored && !boardOnly.value) targets.reset(workspaceId.value);
+  // «Документ» lists the workspace's documents for a new card only: a card's `source` is frozen.
+  if (!stored) void handover.load(workspaceId.value);
   if (req.loadImages) void readImages(gen, req.loadImages);
   if (req.load) await readText(gen, req);
 }
@@ -1076,7 +1158,7 @@ async function readText(gen: number, req: TaskEditorRequest): Promise<void> {
     loadedInsert = { ...loadedInsert, ...got.insert };
     title.value = got.title ?? title.value;
     text.value = got.text ?? text.value;
-    fillText(draftKeyFor(req, undefined), { title: title.value, text: text.value });
+    fillText(draftKeyFor(req, undefined), { title: title.value, text: text.value, docs: got.docs });
   } catch (e) {
     if (gen === generation) error.value = errorText(e);
   } finally {
@@ -1105,6 +1187,7 @@ watch(
       dictation.cancel();
       helperOpen.value = false;
       mention.open.value = false;
+      docPickerOpen.value = false;
       draft.bind(null);
     }
   },
@@ -1133,15 +1216,58 @@ onBeforeUnmount(() => {
   generation += 1;
 });
 
+// ── «Документ» (docs/specs/2026-12-15-task-from-doc-picker.md) ──────────────
+// A new card's only: an edited card's documents are its frozen `source` (decision 16).
+const docsOffered = computed(() => !card.value);
+watch(workspaceId, (ws, was) => {
+  if (props.modelValue && docsOffered.value && ws !== was) void handover.load(ws);
+});
+function platformOf(id: string) {
+  return projects.byId.get(id)?.platform ?? store.projects.find((p) => p.id === id)?.platform;
+}
+const docGroups = computed(() =>
+  handoverGroups(
+    handover.docs.value,
+    repos.value.map((id) => ({ id, platform: platformOf(id) })),
+    handover.refs.value,
+  ),
+);
+// The handoffs and requests for this card that nobody took and that are not on it yet (decision 4).
+const docsFresh = computed(() => (handover.loading.value ? 0 : docGroups.value.here.filter((d) => !d.takenBy.length && !chips.value.some((c) => c.key === d.key)).length));
+// Paths of listed documents the text names (decision 7).
+const namedDocs = computed(() => (docsOffered.value ? docsNamedIn(text.value, handover.docs.value, chips.value.map((c) => c.doc)) : []));
+
+function chipLabel(c: DocChip): string {
+  const { doc } = c;
+  const at = doc.from.kind === 'base' ? (c.sha ?? doc.from.sha) : c.sha;
+  return [doc.projectId ? projectName(doc.projectId) : c.folder, doc.path, `${doc.from.branch}${at ? `@${at}` : ''}`].filter(Boolean).join(' · ');
+}
+
+// A document read: it names a card that has no name yet, and a request asks for deep analysis
+// while the operator has not touched that box (decisions 5 and 15).
+function onChipRead(c: DocChip): void {
+  if (!nameEdited.value && !text.value.trim() && c.content !== undefined && chips.value[0]?.key === c.key) title.value = docTaskTitle(c.doc.path, c.content);
+  if (!deepTouched && !deepAnalysis.value && docTaskFraming(c.doc.path) === 'apiRequest' && !investigation.value && !marketer.value && !featurePort.value) flipModes(withDeepAnalysis, true);
+}
+function addDoc(doc: HandoverDoc): void {
+  void docChips.add(doc, onChipRead);
+}
+function toggleDoc(d: DocPick): void {
+  if (chips.value.some((c) => c.key === d.key)) docChips.remove(d.key);
+  else addDoc({ projectId: d.projectId, path: d.path, from: d.from });
+}
+
 // ── What may be done ────────────────────────────────────────────────────────
 const launchOffered = computed(() => request.value?.launchable !== false && onBoard.value);
 const unboundRepo = computed(() => repos.value.find((id) => !store.projects.find((p) => p.id === id)?.localRepoPath));
-const loading = computed(() => reading.value || cloudReading.value || imagesLoading.value || imagesReading.value > 0);
+const loading = computed(() => reading.value || cloudReading.value || imagesLoading.value || imagesReading.value > 0 || docChips.reading.value);
+// A document that could not be read is not dropped from the card silently: it is removed by hand.
+const docsUnread = computed(() => chips.value.some((c) => !!c.error));
 // A card needs a project the cloud can check membership against; the publish hatch below is the
 // way out of a local-only one.
 const needsPublish = computed(() => onBoard.value && !!firstRepo.value && projects.listRead && !projects.byId.has(firstRepo.value));
 const canSave = computed(() => {
-  if (loading.value || !title.value.trim()) return false;
+  if (loading.value || docsUnread.value || !title.value.trim()) return false;
   if (!onBoard.value) return targets.trackerReady.value;
   return !fieldsProblem(fields.value) && !needsPublish.value;
 });
@@ -1153,7 +1279,7 @@ const launchBlock = computed(() => {
   if (assigneeId.value && assigneeId.value !== userId) return t('taskEditor.launchOther');
   if (card.value && !canRunTask(card.value, userId)) return t('taskEditor.launchOther');
   if (card.value && isActive(card.value)) return t('taskEditor.launchActive');
-  if (!text.value.trim()) return t('taskEditor.footDescribe');
+  if (!text.value.trim() && !chips.value.length) return t('taskEditor.footDescribe');
   if (investigation.value && accessBlock.value) return accessBlock.value;
   return '';
 });
@@ -1161,6 +1287,7 @@ const canLaunch = computed(() => canSave.value && launchOffered.value && !launch
 const staleCard = computed(() => !!card.value && isStaleTask(card.value, now.value));
 const footNote = computed(() => {
   if (staleCard.value) return t('taskEditor.staleNote');
+  if (docsUnread.value) return t('taskEditor.docs.unreadNote');
   if (launchOffered.value && launchBlock.value) return launchBlock.value;
   return request.value?.footNote ?? '';
 });
@@ -1260,8 +1387,9 @@ async function fileCard(launch: boolean): Promise<void> {
   const fresh = images.value.filter((img) => !onCard.has(img));
   let c = card.value;
   if (!c) {
-    const extra = { ...loadedInsert, ...(req.before ? await req.before() : {}) };
-    const made = await board.createTask(taskInsertFromFields(fields.value, extra), fresh.map(imageToFile));
+    const source = docChips.sources();
+    const extra = { ...loadedInsert, ...(source.length ? { source } : {}), ...(req.before ? await req.before() : {}) };
+    const made = await board.createTask(taskInsertFromFields({ ...fields.value, text: docChips.description(text.value) }, extra), fresh.map(imageToFile));
     if (!made) throw new Error(t('taskEditor.createFailed'));
     c = made;
     createdCard.value = made;
@@ -1277,7 +1405,9 @@ async function fileCard(launch: boolean): Promise<void> {
       req.onCreated?.(made);
     }
   } else {
-    if (!(await board.updateTaskFields(c.id, taskPatchFromFields(fields.value, openedAutoRun, c)))) throw new Error(t('taskEditor.updateFailed'));
+    // A card this form just created keeps its documents in the description on a retry.
+    const patch = taskPatchFromFields({ ...fields.value, text: docChips.description(text.value) }, openedAutoRun, c);
+    if (!(await board.updateTaskFields(c.id, patch))) throw new Error(t('taskEditor.updateFailed'));
     openedAutoRun = autoRun.value && !deepAnalysis.value && !marketer.value && !investigation.value && !featurePort.value;
     if (fresh.length && (await board.addTaskImages(c.id, fresh.map(imageToFile)))) for (const img of fresh) onCard.add(img);
   }
@@ -1319,7 +1449,7 @@ async function fileIssue(): Promise<void> {
   const req = request.value;
   if (!req) return;
   error.value = null;
-  filedTarget ??= await targets.createIssue(title.value.trim(), text.value, req.tracker?.labels ?? []);
+  filedTarget ??= await targets.createIssue(title.value.trim(), docChips.description(text.value), req.tracker?.labels ?? []);
   if (!filedTarget) return;
   await req.record?.(filedTarget);
   const dest = filedTarget;
@@ -1363,7 +1493,7 @@ function onForceStop(c: Task): void {
 
 async function copy(): Promise<void> {
   try {
-    await navigator.clipboard.writeText(text.value);
+    await navigator.clipboard.writeText(docChips.description(text.value));
     store.notify(t('taskEditor.copied'), 'info');
   } catch (e) {
     store.notify(errorText(e), 'error');
@@ -1542,6 +1672,70 @@ function close(open: boolean): void {
 .task-editor__attach-btn--blocked {
   opacity: 0.5;
   cursor: default;
+}
+// «Документ»'s list hangs from its button.
+.task-editor__doc-anchor {
+  position: relative;
+}
+// The documents on the card, over «Завдання».
+.task-editor__docs {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+.task-editor__doc {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--k-line-strong);
+  border-radius: var(--k-r);
+  background: var(--k-bg);
+  font-size: 12px;
+  color: var(--k-text);
+}
+.task-editor__doc--error {
+  border-color: var(--k-danger);
+}
+.task-editor__doc-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.task-editor__doc-state {
+  flex: none;
+  color: var(--k-muted);
+  font-size: 11.5px;
+}
+.task-editor__doc--error .task-editor__doc-state {
+  color: var(--k-danger);
+}
+.task-editor__doc-x {
+  flex: none;
+  padding: 0 2px;
+  border: none;
+  background: transparent;
+  color: var(--k-muted);
+  cursor: pointer;
+}
+.task-editor__doc-x:hover {
+  color: var(--k-text);
+}
+// «Підтягнути … як документ»: a link-like button in the hint line.
+.task-editor__pull {
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--k-accent);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.task-editor__pull:hover {
+  text-decoration: underline;
 }
 .task-editor__attach-note {
   font-size: 11.5px;

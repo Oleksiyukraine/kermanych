@@ -56,6 +56,12 @@ const READ_COPY_REFRESH_MS = 120_000;
 /** A read-only copy as it stands: where, at which commit, and whether origin could not be asked. */
 export type ReadCopy = { path: string; sha: string; stale: boolean };
 
+// What baseDocs answers: the ref it read, its commit (abbreviated) and the documents' paths.
+export type BaseDocList = { ref: string; sha: string; paths: string[] };
+
+// A document the task form offers: Markdown, under `docs/` by the callers' pathspec.
+const MARKDOWN_RE = /\.mdx?$/i;
+
 // A small extension→MIME table for the docs raw route. Anything not listed streams as
 // application/octet-stream, which a browser downloads rather than mis-renders.
 const DOC_MIME: Record<string, string> = {
@@ -964,6 +970,45 @@ export class WorktreeService {
       if (blob.ok) out.set(m[2]!, blob.out);
     }
     return out;
+  }
+
+  // The task form's «Документ» (docs/specs/2026-12-15-task-from-doc-picker.md, decision 1): the
+  // Markdown under `docs/` of the commit a session launched now would fork from (forkStart of
+  // `base`, the default branch; HEAD without one) — the commit the read-only copy is reset to —
+  // read from the object store, no checkout. One answer per repository is good for two minutes,
+  // like the copy's refresh: a form that opens again soon asks origin once. An empty list when
+  // the repository has no such commit.
+  private baseDocLists = new Map<string, { at: number; list: Promise<BaseDocList> }>();
+
+  baseDocs(repoDir: string, base: string): Promise<BaseDocList> {
+    const known = this.baseDocLists.get(repoDir);
+    if (known && Date.now() - known.at < READ_COPY_REFRESH_MS) return known.list;
+    const list = this.readBaseDocs(repoDir, base);
+    this.baseDocLists.set(repoDir, { at: Date.now(), list });
+    // A failure is not remembered: the next form asks again.
+    list.catch(() => this.baseDocLists.delete(repoDir));
+    return list;
+  }
+
+  private async readBaseDocs(repoDir: string, base: string): Promise<BaseDocList> {
+    const ref = base ? (await this.forkStart(repoDir, base)).ref : "HEAD";
+    const sha = await gitStdout(repoDir, ["rev-parse", "--short", `${ref}^{commit}`]);
+    if (!sha.ok) return { ref, sha: "", paths: [] };
+    const tree = await gitStdout(repoDir, ["ls-tree", "-r", "-z", "--name-only", "--full-tree", `${ref}^{commit}`, "--", "docs"]);
+    return { ref, sha: sha.out.trim(), paths: tree.ok ? tree.out.split("\0").filter((p) => MARKDOWN_RE.test(p)) : [] };
+  }
+
+  // The Markdown under `docs/` a session created or changed since `from` and still has: in its
+  // worktree (`dir`, committed or not, untracked included) or, with `branch`, on that branch of the
+  // repository (`dir` its checkout) once «Завершити» retired the worktree. Empty on any git failure.
+  async changedDocs(dir: string, from: string, branch?: string): Promise<string[]> {
+    const range = branch ? [`${from}...refs/heads/${branch}`] : [from];
+    const [tracked, untracked] = await Promise.all([
+      gitStdout(dir, [...RAW_PATHS, "diff", "--name-only", "-z", "--no-renames", "--diff-filter=AM", ...range, "--", "docs"]),
+      branch ? Promise.resolve({ ok: false, out: "" }) : gitStdout(dir, [...RAW_PATHS, "ls-files", "-z", "--others", "--exclude-standard", "--", "docs"]),
+    ]);
+    const paths = [...(tracked.ok ? tracked.out.split("\0") : []), ...(untracked.ok ? untracked.out.split("\0") : [])];
+    return [...new Set(paths.filter((p) => MARKDOWN_RE.test(p)))];
   }
 }
 
