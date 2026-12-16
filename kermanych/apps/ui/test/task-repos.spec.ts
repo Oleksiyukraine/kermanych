@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Project, Session } from '@kermanych/core';
-import { listedUnder, previewProjectOf, repoNames, repoOptions, sessionRepoIds, sharedWith, taskRepoIds, type RepoChoice } from '../src/lib/task-repos';
+import { listedUnder, pickRepos, previewProjectOf, repoNames, repoOptions, sessionRepoIds, sharedWith, taskRepoIds, type RepoChoice } from '../src/lib/task-repos';
 
 // docs/specs/2026-12-05-multi-repo-tasks.md, decisions 1, 3 and 4.
 
@@ -70,11 +70,39 @@ describe('repoOptions', () => {
     expect(offered(['fe', 'other'])).toEqual(['fe', 'be', 'other']);
   });
 
+  // docs/specs/2026-12-15-feature-port-guide.md, decision 8 as amended on 2026-12-16.
+  it('keeps every workspace offered, each row naming its workspace, in a form opened for any project', () => {
+    const rows = repoOptions({ projects, picked: ['be'], anyWorkspace: true, workspaceName: (id) => ({ w1: 'Shop', w2: 'Blog' })[id], nameOf, bound: (id) => id !== 'other', t: (key, p) => `${key}:${String(p?.project)}/${String(p?.workspace)}` });
+    expect(rows).toEqual([
+      { value: 'fe', label: 'repos.inWorkspace:shop-web/Shop' },
+      { value: 'be', label: 'repos.inWorkspace:shop-api/Shop' },
+      { value: 'other', label: 'repos.notBound:repos.inWorkspace:blog/Blog/undefined' },
+    ]);
+  });
+
   it('marks a project not bound on this machine instead of withholding it', () => {
     const rows = repoOptions({ projects, picked: ['fe'], nameOf, bound: (id) => id === 'fe', t });
     expect(rows).toEqual([
       { value: 'fe', label: 'shop-web' },
       { value: 'be', label: 'repos.notBound:shop-api' },
     ]);
+  });
+});
+
+describe('pickRepos', () => {
+  const workspaceOf = (id: string): string | undefined => projects.find((p) => p.id === id)?.workspaceId;
+
+  it('adds a project of the same workspace beside the picked ones', () => {
+    expect(pickRepos(['fe'], ['fe', 'be'], { single: false, workspaceOf })).toEqual(['fe', 'be']);
+    expect(pickRepos(['fe', 'be'], ['be'], { single: false, workspaceOf })).toEqual(['be']);
+  });
+
+  it('replaces the picks with a project of another workspace', () => {
+    expect(pickRepos(['fe', 'be'], ['fe', 'be', 'other'], { single: false, workspaceOf })).toEqual(['other']);
+    expect(pickRepos(['other'], ['other', 'fe'], { single: false, workspaceOf })).toEqual(['fe']);
+  });
+
+  it('keeps one repository for an investigation or a feature port', () => {
+    expect(pickRepos(['fe'], ['fe', 'be'], { single: true, workspaceOf })).toEqual(['be']);
   });
 });

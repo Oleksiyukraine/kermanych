@@ -1134,6 +1134,7 @@ export const en: MessageSchema = {
     pickOne: 'Pick at least one repository',
     min: 'A task works in at least one repository: to replace it, tick another one first.',
     notBound: '{project} — not bound on this machine',
+    inWorkspace: '{project} ({workspace})',
     bindOne: 'The repository “{project}” is not bound on this machine: the task can go to the backlog, it cannot launch here.',
     started: 'The task has started: its repositories change only in its session.',
     worktreeForced: 'A task of several repositories always runs in worktrees — one per repository.',
