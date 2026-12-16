@@ -5266,6 +5266,8 @@ export const en: MessageSchema = {
     restart_cut_off: 'a restart of Kermanych cut this turn · automatic continue is off in Settings — write to the agent or press «Continue»',
     restart_cut_cap: 'a restart of Kermanych cut this turn · that is {max} automatic continues in a row already — write to the agent or press «Continue»',
     session_continued: 'continued on your command',
+    restart_questionnaire_kept: 'Kermanych restarted while the form waited for your answer · it is the same form — your answer will reach the agent as a new message',
+    restart_human_step_kept: 'Kermanych restarted while the step waited for you · it is the same step — its result will reach the agent as a new message',
     worktree_setup_wait: 'sent, waiting for the worktree setup to finish',
     worktree_setup_failed: 'Worktree setup failed: {reason}\n{tail}',
     slot_wait_background: 'sent, waiting for a slot · {running} of {limit} running, {background} of them background schedule runs · «Run now» starts it without waiting',

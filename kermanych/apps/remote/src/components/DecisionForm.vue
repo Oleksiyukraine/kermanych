@@ -17,6 +17,7 @@ import {
   decisionRow,
   decisionWithOption,
   decisionWithText,
+  readDecisionDraft,
   type DecisionRow,
 } from "@kermanych/core/decision-questionnaire";
 import { t, type TextKey } from "../lib/i18n";
@@ -26,6 +27,8 @@ const props = defineProps<{
   /** The request's id: it names the radio groups. */
   id: string;
   questions: DecisionQuestion[];
+  /** The form as the operator left it on the computer (docs/specs/2026-12-16-persist-decision-questionnaire.md). */
+  draft?: DecisionAnswer[] | undefined;
   /** The answer is on its way or accepted: nothing can be changed. */
   locked: boolean;
   /** «Надіслати» spins. */
@@ -44,7 +47,7 @@ const TAGS: Record<DecisionRow["tags"][number], TextKey> = {
   comment: "question.tagComment",
 };
 
-const answers = ref<DecisionAnswer[]>(decisionDefaults(props.questions));
+const answers = ref<DecisionAnswer[]>(readDecisionDraft(props.questions, props.draft) ?? decisionDefaults(props.questions));
 /** The open question; -1: the list alone, as a form of several questions arrives. */
 const open = ref(props.questions.length > 1 ? -1 : 0);
 /** The questions opened so far; the rest still stand on the recommendation, unread. */

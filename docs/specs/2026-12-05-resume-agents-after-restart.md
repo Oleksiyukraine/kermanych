@@ -101,6 +101,9 @@ changed and why.
    dev server, a question to the operator) is gone. Check the state you left the work in, then
    continue from where you stopped. If nothing was left to do, say so in one line.» A session that
    was waiting on `ask_decisions` thus asks again.
+   *Changed on 2026-12-16* (`2026-12-16-persist-decision-questionnaire.md`): a turn that waited on
+   an `ask_decisions` form or a `hand_to_operator` step whose command had not run is not continued;
+   the form or step is shown again and the operator's answer goes on with the turn.
 5. **When:** right after the start, once the api listens (the same hook `restoreSlotQueue` uses, so
    every service has had its say about the run a turn belonged to), in the order the turns were
    opened (`turn_open_at`). They go through the slot queue, parked ahead of the restored waiting

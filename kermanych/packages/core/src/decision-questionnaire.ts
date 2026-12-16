@@ -62,6 +62,28 @@ export function readDecisionQuestions(args: unknown): { questions: DecisionQuest
   return { questions };
 }
 
+// The longest text one answer of a saved draft keeps (docs/specs/2026-12-16-persist-decision-questionnaire.md).
+export const DECISION_DRAFT_TEXT_MAX = 8000;
+
+/**
+ * The form as the operator left it, read from the wire or from the api's store: one answer per
+ * question, an option of that question or none («Свій варіант»), its text if any. A draft may be
+ * unfinished (an own answer with no text yet); anything that does not fit the questions reads as
+ * no draft at all, so the form opens on the recommendations instead of on garbage.
+ */
+export function readDecisionDraft(questions: readonly DecisionQuestion[], raw: unknown): DecisionAnswer[] | undefined {
+  if (!Array.isArray(raw) || raw.length !== questions.length) return undefined;
+  const draft: DecisionAnswer[] = [];
+  for (const [i, a] of raw.entries()) {
+    if (typeof a !== "object" || a === null) return undefined;
+    const { option, text } = a as Record<string, unknown>;
+    if (option !== undefined && !(Number.isInteger(option) && (option as number) >= 0 && (option as number) < questions[i]!.options.length)) return undefined;
+    if (text !== undefined && (typeof text !== "string" || text.length > DECISION_DRAFT_TEXT_MAX)) return undefined;
+    draft.push(option === undefined ? { text: (text as string | undefined) ?? "" } : { option: option as number, ...(text ? { text: text as string } : {}) });
+  }
+  return draft;
+}
+
 /** The form as it opens: every question on its recommended option, no comment. */
 export function decisionDefaults(questions: readonly DecisionQuestion[]): DecisionAnswer[] {
   return questions.map((q) => ({ option: q.recommended }));

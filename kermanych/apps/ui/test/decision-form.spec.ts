@@ -8,7 +8,8 @@ import type { DecisionQuestion, ServerEvent, Session } from '@kermanych/core';
 // operator edits them, and what «Надіслати» sends.
 
 let reduce: ((e: ServerEvent) => void) | undefined;
-vi.mock('../src/lib/api', () => ({ api: { models: () => Promise.resolve([]) } }));
+const saveDecisionDraft = vi.hoisted(() => vi.fn((_id: string, _requestId: string, _answers: unknown) => Promise.resolve({ saved: true })));
+vi.mock('../src/lib/api', () => ({ api: { models: () => Promise.resolve([]), saveDecisionDraft } }));
 vi.mock('../src/lib/socket', () => ({
   connectSocket: (fn: (e: ServerEvent) => void) => {
     reduce = fn;
@@ -72,6 +73,35 @@ describe('the questionnaire form', () => {
     reduce!({ type: 'session_update', session: session({ status: 'thinking' }) });
     await nextTick();
     expect(drafts.answers(req)).toEqual([{ option: 1 }, { option: 0 }]);
+  });
+
+  // docs/specs/2026-12-16-persist-decision-questionnaire.md: the draft lives on the api too, so a
+  // reloaded window and a restart open the form as it was left.
+  it('opens on the draft the api kept, and hands the api the edits once they rest', async () => {
+    vi.useFakeTimers();
+    try {
+      const orchestrator = useOrchestrator();
+      orchestrator.connect();
+      reduce!({ type: 'session_update', session: session({ pendingUiRequest: { ...req, draft: [{ option: 0, text: 'без міграції' }, { text: '' }] } }) });
+      const drafts = useDecisionDrafts();
+      expect(drafts.answers(req)).toEqual([{ option: 0, text: 'без міграції' }, { text: '' }]);
+
+      saveDecisionDraft.mockClear();
+      drafts.write(req, 1, 'о');
+      drafts.write(req, 1, 'обидва');
+      expect(saveDecisionDraft).not.toHaveBeenCalled();
+      await vi.runAllTimersAsync();
+      expect(saveDecisionDraft.mock.calls).toEqual([['s1', 'q1', [{ option: 0, text: 'без міграції' }, { text: 'обидва' }]]]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('opens on the recommendations when the kept draft does not fit the questions', () => {
+    const orchestrator = useOrchestrator();
+    orchestrator.connect();
+    reduce!({ type: 'session_update', session: session({ pendingUiRequest: { ...req, draft: [{ option: 7 }, { option: 0 }] } }) });
+    expect(useDecisionDrafts().answers(req)).toEqual([{ option: 1 }, { option: 0 }]);
   });
 
   // docs/specs/2026-12-05-decision-form-layout.md, decision 12: where the operator is in the form.

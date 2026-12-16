@@ -54,4 +54,11 @@ describe('historyLoadFor', () => {
     expect(historyLoadFor(session({ status: 'queued' }))).toBe('load');
     expect(historyLoadFor(session({ status: 'waiting_input' }))).toBe('load');
   });
+
+  // docs/specs/2026-12-16-persist-decision-questionnaire.md: a form kept through a restart waits
+  // with no child behind it, so its log comes back only through a wake.
+  it('resumes a session waiting on a form kept through a restart', () => {
+    const pendingUiRequest = { type: 'extension_ui_request' as const, id: 'h1', method: 'questionnaire', questions: [], restored: true };
+    expect(historyLoadFor(session({ status: 'waiting_input', pendingUiRequest }))).toBe('resume');
+  });
 });

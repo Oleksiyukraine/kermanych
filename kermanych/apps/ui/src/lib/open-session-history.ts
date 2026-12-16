@@ -25,6 +25,8 @@ export function historyLoadFor(s: Session): 'resume' | 'load' {
   // Never launched: no conversation to rehydrate, and a resume would spawn a child for a card
   // the operator has not started.
   if (s.status === 'backlog') return 'load';
+  // A form or step kept through a restart waits with no child: only a wake brings its log back.
+  if (s.pendingUiRequest?.restored) return 'resume';
   if (RUNNING_STATUSES.includes(s.status)) return 'load';
   return 'resume';
 }

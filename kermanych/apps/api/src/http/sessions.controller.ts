@@ -307,12 +307,21 @@ export class SessionsController {
   }
 
   @Post(":id/answer")
-  answer(@Param("id") id: string, @Body() b: { res: RpcExtensionUIResponse }) {
+  async answer(@Param("id") id: string, @Body() b: { res: RpcExtensionUIResponse }) {
     try {
-      return this.sup.answerUi(id, b.res);
+      return await this.sup.answerUi(id, b.res);
     } catch (err) {
       throw sessionFailure(err);
     }
+  }
+
+  // «Анкета рішень» as the operator left it on screen
+  // (docs/specs/2026-12-16-persist-decision-questionnaire.md). `saved` is false when the form has
+  // closed meanwhile or the answers do not fit it: a late save is not an error.
+  @Put(":id/decision-draft")
+  saveDecisionDraft(@Param("id") id: string, @Body() b: { requestId?: unknown; answers?: unknown }) {
+    if (typeof b?.requestId !== "string") throw new BadRequestException("requestId must be a string");
+    return { saved: this.sup.saveDecisionDraft(id, b.requestId, b.answers) };
   }
 
   @Post(":id/stop")
