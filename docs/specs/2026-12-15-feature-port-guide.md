@@ -159,6 +159,11 @@ checked for leaks, and a button that turns it into a card in any project.
    інструкція виносить на погодження, і все, що в цьому проєкті влаштовано інакше, погодь з
    оператором до коду.» *Rejected:* deep analysis off (the guide asks for agreed decisions anyway);
    keeping `tasks.source` as a handoff does (the source's name on the target's board).
+   *Amended 2026-12-16:* the list does not narrow to the picked workspace — a wrong pick could not be
+   undone, since the last repository is never unpicked. Every workspace's projects stay offered,
+   each named with its workspace («BE (Platinum OS)»); a project of the picked workspace joins the
+   picks, one of another workspace replaces them, and «Куди» and «Виконавець» follow the new
+   workspace (its trackers; the card back to the operator).
 
 9. **The source agent is not told about the target.** The operator names the target's stack in the
    task text when it matters; the target is picked only in the task form. One guide serves several

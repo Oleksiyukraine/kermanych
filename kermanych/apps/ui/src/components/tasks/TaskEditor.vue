@@ -558,7 +558,7 @@ import { useDraft, newTaskDraftKey, taskDraftKey } from '../../lib/drafts';
 import { EFFORT_OPTIONS } from '../../lib/effort';
 import { modelOptions, effortOptions } from '../../lib/models';
 import { defaultLaunchMode, nativeRuntimeFor, LAUNCH_MODES, type LaunchMode } from '../../lib/native-session';
-import { repoNames, repoOptions } from '../../lib/task-repos';
+import { pickRepos, repoNames, repoOptions } from '../../lib/task-repos';
 import { docTaskFraming, docTaskTitle, docsNamedIn, handoverGroups, taskSourceLabel, type DocChip, type DocPick } from '../../lib/doc-task';
 import {
   autoRunSwitchLocked,
@@ -749,9 +749,15 @@ const linked = computed(() => repos.value.slice(1));
 const localProject = computed(() => store.projects.find((p) => p.id === firstRepo.value));
 // The workspace the editor opened in: whose projects «Репозиторії» offers while none is picked.
 const workspaceAtOpen = ref<string | undefined>(undefined);
+// A new card opened for any project (`anyWorkspace`, «Перенесення фічі»): «Репозиторії» keeps
+// offering every workspace's projects after a pick, so a wrong one can be replaced.
+const anyWorkspace = ref(false);
+function workspaceOfProject(id: string): string | undefined {
+  return projects.byId.get(id)?.workspaceId ?? store.projectWorkspace[id];
+}
 const workspaceId = computed(() => {
   const id = firstRepo.value;
-  return (id ? (projects.byId.get(id)?.workspaceId ?? store.projectWorkspace[id]) : undefined) ?? workspaceAtOpen.value;
+  return (id ? workspaceOfProject(id) : undefined) ?? workspaceAtOpen.value;
 });
 // The single accented context name in the head: the workspace the task lands in, or the project
 // of a local one that has no workspace yet.
@@ -769,6 +775,8 @@ const repoPickOptions = computed(() => {
       : store.projects.map((p) => ({ id: p.id, name: p.name, workspaceId: store.projectWorkspace[p.id] })),
     picked: repos.value,
     workspaceId: workspaceId.value,
+    anyWorkspace: anyWorkspace.value,
+    workspaceName: (id) => projects.workspaceById.get(id)?.name,
     nameOf: projectName,
     bound: (id) => !!store.projects.find((p) => p.id === id)?.localRepoPath,
     t,
@@ -786,11 +794,17 @@ function onRepos(next: string[]): void {
     return;
   }
   const first = repos.value[0];
-  // An investigation and a feature port work in one repository: a new pick replaces the old one.
-  repos.value = investigation.value || featurePort.value ? [next.find((id) => !repos.value.includes(id)) ?? next[0]!] : next;
+  const wasIn = workspaceId.value;
+  repos.value = pickRepos(repos.value, next, { single: investigation.value || featurePort.value, workspaceOf: workspaceOfProject });
   // A native harness cannot take a session folder: several repositories go back to «Керманич».
-  if (next.length > 1 && native.value) mode.value = 'managed';
+  if (repos.value.length > 1 && native.value) mode.value = 'managed';
   if (repos.value[0] !== first) void loadBranches(undefined);
+  // Another workspace (a form opened for any project): its trackers, and an assignee of its own —
+  // the card goes back to the operator. The members and the documents follow `workspaceId` itself.
+  if (!card.value && workspaceId.value !== wasIn) {
+    if (assigneeId.value && assigneeId.value !== auth.user?.id) assigneeId.value = auth.user?.id ?? '';
+    if (!boardOnly.value) targets.reset(workspaceId.value);
+  }
 }
 
 // ── «Виконавець» ────────────────────────────────────────────────────────────
@@ -1106,6 +1120,7 @@ async function onOpen(): Promise<void> {
   folded.value = foldedAtOpen(req.origin, !!stored);
   // `anyWorkspace`: no workspace at all, so every workspace's projects are offered.
   workspaceAtOpen.value = req.anyWorkspace ? undefined : (req.workspaceId ?? store.selectedWorkspaceId);
+  anyWorkspace.value = !!req.anyWorkspace && !stored;
 
   let f: TaskFields;
   if (stored) {

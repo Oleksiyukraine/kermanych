@@ -67,19 +67,45 @@ export function previewProjectOf(s: Session, sessions: readonly Session[], proje
  * list cannot place in a workspace (a local-only one, one deleted since) offers nothing beside
  * itself, and any picked id stays offered so it can be unpicked. A project not bound on this
  * machine is marked, not withheld: a card may be filed for it, only the launch refuses it.
+ * `anyWorkspace` (a form opened for any project, as «Перенесення фічі»'s): the list never narrows,
+ * so a wrong pick can be replaced by another workspace's project (pickRepos), and each row names
+ * its workspace — two workspaces often hold a «BE» each.
  */
 export function repoOptions(args: {
   projects: readonly RepoChoice[];
   picked: readonly string[];
   workspaceId?: string | undefined;
+  anyWorkspace?: boolean | undefined;
+  workspaceName?: ((id: string) => string | undefined) | undefined;
   nameOf: (id: string) => string;
   bound: (id: string) => boolean;
   t: Translate;
 }): { value: string; label: string }[] {
-  const { projects, picked, nameOf, bound, t } = args;
+  const { projects, picked, anyWorkspace, nameOf, bound, t } = args;
   const known = new Map(projects.map((p) => [p.id, p] as const));
-  const workspaceId = picked.length ? picked.map((id) => known.get(id)?.workspaceId).find(Boolean) : args.workspaceId;
-  const offered = picked.length && !workspaceId ? [] : projects.filter((p) => !workspaceId || p.workspaceId === workspaceId);
+  const workspaceId = anyWorkspace ? undefined : picked.length ? picked.map((id) => known.get(id)?.workspaceId).find(Boolean) : args.workspaceId;
+  const offered = picked.length && !workspaceId && !anyWorkspace ? [] : projects.filter((p) => !workspaceId || p.workspaceId === workspaceId);
   const strays = picked.filter((id) => !offered.some((p) => p.id === id)).map((id): RepoChoice => known.get(id) ?? { id, name: nameOf(id) });
-  return [...offered, ...strays].map((p) => ({ value: p.id, label: bound(p.id) ? p.name : t('repos.notBound', { project: p.name }) }));
+  const nameIn = (p: RepoChoice): string => {
+    const ws = anyWorkspace && p.workspaceId ? args.workspaceName?.(p.workspaceId) : undefined;
+    return ws ? t('repos.inWorkspace', { project: p.name, workspace: ws }) : p.name;
+  };
+  return [...offered, ...strays].map((p) => ({ value: p.id, label: bound(p.id) ? nameIn(p) : t('repos.notBound', { project: nameIn(p) }) }));
+}
+
+/**
+ * The repositories after a change in «Репозиторії» (`next`, the select's new values). An
+ * investigation and a feature port work in one repository: a new pick replaces the old one. All
+ * of a card's repositories are one workspace's: a pick from another workspace — offered only by a
+ * form opened for any project — replaces the picks instead of joining them.
+ */
+export function pickRepos(
+  prev: readonly string[],
+  next: readonly string[],
+  opts: { single: boolean; workspaceOf: (id: string) => string | undefined },
+): string[] {
+  const added = next.find((id) => !prev.includes(id));
+  if (opts.single) return [added ?? next[0]!];
+  if (added && prev.length && opts.workspaceOf(added) !== opts.workspaceOf(prev[0]!)) return [added];
+  return [...next];
 }
