@@ -63,6 +63,7 @@ const spins = (button: string) => busy.value && pressed.value === button;
       v-if="questionnaire"
       :id="request.id"
       :questions="questionnaire.questions"
+      :draft="questionnaire.draft"
       :locked="locked"
       :sending="spins('decisions')"
       :superseded="superseded"

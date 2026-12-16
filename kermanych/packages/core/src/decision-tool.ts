@@ -45,7 +45,7 @@ export function askDecisionsTool(language: AgentLanguage | undefined): HostToolD
       "The operator may pick another option, add a comment to the chosen one, or answer in their own words. " +
       "The operator may also write you a message instead of filling in the form: the result then says so and carries the message — reply to it in plain text and end your turn; open a form again only after the operator's next message leaves a decision open, or at once when the message asks you for a new or changed form. " +
       "When the operator asks you to put questions one at a time, use one question per call. " +
-      "If the call fails because the session was interrupted, ask again. " +
+      "If the call fails because the session was interrupted, ask again — unless a later message says Kermanych kept the form and carries the operator's reply to it. " +
       `Write every field in ${lang}; code, identifiers, file paths and commands stay as they are.`,
     parameters: {
       type: "object",
@@ -105,7 +105,7 @@ export function handToOperatorTool(language: AgentLanguage | undefined): HostToo
       "`purpose` says in a sentence why the operator should run it and what it will change; `expected` (optional) says what output means it worked. " +
       `The result gives the command as actually run (and says when the operator edited it), its exit code, and the last ${HUMAN_STEP_TAIL_LINES} lines of what it printed; a non-zero exit code is a normal result, read it. ` +
       "The operator may write you a message instead of running the command: the result then says so and carries the message — answer it. " +
-      "If the call fails because the session was interrupted, hand the step over again. " +
+      "If the call fails because the session was interrupted, hand the step over again — unless a later message says Kermanych kept the step and carries its result. " +
       `Write \`purpose\` and \`expected\` in ${lang}; the command stays as it is.`,
     parameters: {
       type: "object",

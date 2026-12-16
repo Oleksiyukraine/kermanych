@@ -54,7 +54,7 @@ export {
   type LimitStop,
   type LimitStopMessage,
 } from "./usage-limit";
-export { isRestartHold, RESTART_RESUME_MAX, RESTART_RESUME_PROMPT, STOPPED_RESUME_PROMPT, type RestartHold } from "./restart-resume";
+export { isRestartHold, keptCallPrompt, RESTART_RESUME_MAX, RESTART_RESUME_PROMPT, STOPPED_RESUME_PROMPT, type RestartHold } from "./restart-resume";
 export {
   slugify,
   taskNameFromText,
@@ -395,6 +395,8 @@ export {
   decisionMessageResultText,
   decisionResultText,
   isQuestionnaire,
+  DECISION_DRAFT_TEXT_MAX,
+  readDecisionDraft,
   readDecisionQuestions,
 } from "./decision-questionnaire";
 export { askDecisionsTool, handToOperatorTool, type HostToolDefinition } from "./decision-tool";

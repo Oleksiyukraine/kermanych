@@ -227,7 +227,9 @@ those turns go on by themselves (spec: `docs/specs/2026-12-05-resume-agents-afte
   were working… Check the state you left the work in, then continue from where you stopped.» — in
   the order the turns started, through the agent slots, ahead of the sessions that were already
   waiting for one. The log shows the message with a notice under it. A message of yours that
-  waited for a slot goes in instead of it.
+  waited for a slot goes in instead of it. A turn that waited on an «Анкета рішень» or a «Крок
+  для людини» card is not continued: the form or the card is shown again, and your answer goes on
+  with the turn (spec: `docs/specs/2026-12-16-persist-decision-questionnaire.md`).
 - **At most 3 times in a row** without you. The fourth cut in a row is not continued, and nothing
   is while Settings → Застосунок → ШІ-провайдер → «Продовжити після перезапуску» is off (on by
   default, this machine only, read when the app starts). Such a session rests «зупинено», never
@@ -683,8 +685,15 @@ placeholder asks what is wrong with the options while the form waits; once
 the composer holds text, the form fades back (it reads in full again once the focus is in it)
 and its bar says «Ваше повідомлення замінить анкету — агент отримає його замість
 відповідей». «Пульт» does the same with its form and composer. There is no «Скасувати», ■ stops
-the agent as usual. A stopped child (app quit, crash, `/minion`) takes its
-pending form with it and the agent asks again. «Посіпака», a scheduled run in flight, discussion
+the agent as usual. The form as you left it — the picks and the text typed in it — is kept by the
+api a moment after each change, so a reloaded window and «Пульт» open it where it was. A form
+still open when Kermanych quits, updates or crashes is shown again after the start, the same and
+with your draft, in the session, on «Пульт» and in the voice conversation, with a notice in «Лог»
+that the restart caught it; that session's turn is not continued by itself
+([Restart](#restart-продовжити-після-перезапуску)), and «Надіслати» or a message written instead
+reaches the agent as a new message that says the restart cut its form. ■ withdraws such a form.
+A child that stops while the app runs (a crash of that child, `/minion`) takes its pending form
+with it and the agent asks again. «Посіпака», a scheduled run in flight, discussion
 branches and native sessions do not get the tool (native sessions ask through their harness's
 own form in the terminal). The default `deep-analysis` skill, the «Глибокий аналіз» prompt and
 the `/ask` helper tell agents to put independent questions into one form and to go back to one
@@ -696,7 +705,8 @@ form, and to ask in plain text once you ask for plain answers. Specs:
 `docs/specs/2026-12-02-decision-questionnaire.md`,
 `docs/specs/2026-12-05-decision-form-layout.md` (the form's layout),
 `docs/specs/2026-12-15-decision-form-free-reply-hint.md` (the way out by a message),
-`docs/specs/2026-12-15-decision-form-reply-in-text.md` (a reply in text, not the next form).
+`docs/specs/2026-12-15-decision-form-reply-in-text.md` (a reply in text, not the next form),
+`docs/specs/2026-12-16-persist-decision-questionnaire.md` (a form kept through a restart).
 
 **Switching «Анкета рішень» off.** «Налаштування → ШІ-провайдер → «Анкета рішень»» (on by default,
 this machine only) brings back the way agents asked before the form: with it off, no session gets
@@ -722,8 +732,11 @@ session, and <kbd>Ctrl</kbd>+<kbd>C</kbd> stops the command. Once the command en
 the command as run (and that you edited it, if you did), its exit code (130 after
 <kbd>Ctrl</kbd>+<kbd>C</kbd>) and the last 200 lines of its output, at most 16 KB, by itself and
 goes on. A message you write before running it closes the card and reaches the agent instead;
-one written while the command runs reaches the agent after the result. ■, a stopped child (app
-quit, crash) or an aborted turn hang the command up; a resumed agent hands the step over again. The tool goes to the
+one written while the command runs reaches the agent after the result. A card whose command you
+have not run yet survives a restart of Kermanych like «Анкета рішень» does: it is shown again,
+and its result (or your message instead) reaches the agent as a new message. ■, a stopped child
+(a crash of that child) or an aborted turn hang the command up, and a restart hangs up a command
+that runs — that turn is then continued like any turn the restart cut. The tool goes to the
 sessions that get «Анкета рішень», whether that switch is on or off; «Посіпака», scheduled runs in
 flight, discussion branches and native sessions do not get it. «Пульт» shows the session as
 «потребує уваги» but no card: the command runs only on the computer. Spec:

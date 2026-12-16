@@ -20,6 +20,22 @@ export const RESTART_RESUME_MAX = 3;
 export const RESTART_RESUME_PROMPT =
   "Kermanych, the app that runs this session, was restarted while you were working, and your turn was cut off. The last tool call may not have finished, and anything you had running (a command, a dev server, a question to the operator) is gone. Check the state you left the work in, then continue from where you stopped. If nothing was left to do, say so in one line.";
 
+// «Анкета рішень» or «Крок для людини» the restart cut
+// (docs/specs/2026-12-16-persist-decision-questionnaire.md): Kermanych kept the open form or step
+// and showed it again, so the turn is not continued with RESTART_RESUME_PROMPT. omp has already
+// ended the call with an error, so the operator's reply goes in as this message instead of the
+// call's result. `reply`: what the call would have returned.
+export function keptCallPrompt(tool: "ask_decisions" | "hand_to_operator", reply: string): string {
+  const form = tool === "ask_decisions";
+  return [
+    `Kermanych, the app that runs this session, was restarted while your \`${tool}\` call waited for the operator, so that call ended with an error and your turn was cut off. ` +
+      `Kermanych kept the ${form ? "form" : "step"} and showed it to the operator again after the restart. This is the operator's reply to it: treat it as that call's result, and do not ${form ? "ask the same questions" : "hand the same step over"} again. ` +
+      "Anything else you had running when the app restarted (a command, a dev server) is gone: check it before you rely on it.",
+    "",
+    reply,
+  ].join("\n");
+}
+
 // «Продовжити» on a `stopped` session the restart did not cut (the operator's ■, a stopped run):
 // the operator asks the agent to go on. A cut one gets RESTART_RESUME_PROMPT from the same button.
 export const STOPPED_RESUME_PROMPT =

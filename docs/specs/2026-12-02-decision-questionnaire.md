@@ -131,6 +131,10 @@ recommendation already selected, and get every answer back in one go.
     completed», into the history; the resumed child has `ask_decisions` again and asks anew.
     *Rejected:* persisting the form in SQLite and delivering late answers as a message — a second
     delivery path for a rare case.
+    *Changed on 2026-12-16* (`2026-12-16-persist-decision-questionnaire.md`): the recount showed
+    a restart cutting 11 of 116 forms, 5 of the 21 that waited an hour or more. A form open when the
+    app quits or crashes is now kept on the row and shown again after the start; the answer goes to
+    the agent as a message. A child stopped while the app runs still takes its form with it.
 13. **The rule changes in code and in the operator's library copy.** The four places above get:
     independent questions of one level of the decision tree go into one `ask_decisions` call;
     dependent ones follow as the next wave; without `ask_decisions` (native sessions), use the

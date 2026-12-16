@@ -934,6 +934,15 @@ export class RegistryService {
         /* column already exists */
       }
     }
+    // Additive migration: the «Анкета рішень» or «Крок для людини» a session waits on
+    // (docs/specs/2026-12-16-persist-decision-questionnaire.md), the supervisor's own JSON
+    // (supervisor/kept-call.ts), opaque here except for its `callId`. Written only by its targeted
+    // setters, like `run_state`.
+    try {
+      this.db.exec(`ALTER TABLE sessions ADD COLUMN pending_host_call TEXT`);
+    } catch {
+      /* column already exists */
+    }
     // Additive migration: the linked repositories of a cross-repo session
     // (docs/specs/2026-12-02-cross-repo-cards.md, decision 5), a JSON SessionRepo list; NULL for
     // every single-repository session.
@@ -1767,6 +1776,24 @@ export class RegistryService {
   // clears it.
   setRunState(id: string, state: string | undefined): void {
     this.db.prepare(`UPDATE sessions SET run_state = ? WHERE id = ?`).run(state ?? null, id);
+  }
+
+  // The open form or step a session waits on (see the `pending_host_call` column). `undefined`
+  // clears it.
+  setPendingHostCall(id: string, call: string | undefined): void {
+    this.db.prepare(`UPDATE sessions SET pending_host_call = ? WHERE id = ?`).run(call ?? null, id);
+  }
+
+  // Clears the stored call only when it is `callId`: a form and a step the agent opened together
+  // close one by one, and the one stored may be the other.
+  clearPendingHostCall(id: string, callId: string): void {
+    this.db.prepare(`UPDATE sessions SET pending_host_call = NULL WHERE id = ? AND json_extract(pending_host_call, '$.callId') = ?`).run(id, callId);
+  }
+
+  // Every stored open call, by session, for the supervisor to show again at start.
+  pendingHostCalls(): Map<string, string> {
+    const rows = this.db.prepare(`SELECT id, pending_host_call FROM sessions WHERE pending_host_call IS NOT NULL`).all() as { id: string; pending_host_call: string }[];
+    return new Map(rows.map((r) => [r.id, r.pending_host_call]));
   }
 
   // Every stored run state, by session, for the supervisor to rebuild its runs from at start.

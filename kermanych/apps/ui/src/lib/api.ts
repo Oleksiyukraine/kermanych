@@ -6,6 +6,7 @@ import type {
   AssistantStreamFrame,
   CukChatAsk,
   CukChatReply,
+  DecisionAnswer,
   DirListing,
   ImageInput,
   ManagementChatAsk,
@@ -1105,6 +1106,11 @@ export const api = {
 
   answerUi: (id: string, res: RpcExtensionUIResponse): Promise<unknown> =>
     post(`/sessions/${id}/answer`, { res }),
+
+  // «Анкета рішень» as it stands on screen, kept by the api so a reloaded window, «Пульт» and a
+  // restart open the form where it was (docs/specs/2026-12-16-persist-decision-questionnaire.md).
+  saveDecisionDraft: (id: string, requestId: string, answers: DecisionAnswer[]): Promise<{ saved: boolean }> =>
+    put<{ saved: boolean }>(`/sessions/${id}/decision-draft`, { requestId, answers }),
 
   stopSession: (id: string): Promise<{ ok: boolean }> =>
     post<{ ok: boolean }>(`/sessions/${id}/stop`, {}),

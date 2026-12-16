@@ -19,6 +19,7 @@ import { messagesToTranscript } from "./messages-to-transcript";
 import { reduceRpcEvents, toolRowMatches, type SkillLabel, type SkillSource } from "./transcript-reducer";
 import { ToolDetailCache } from "./tool-detail-cache";
 import { clockLeft, readRunState, type FrozenClocks, type MinionPhase, type MinionRunState, type ScheduledRunState } from "./run-state";
+import { keptRequest, readKeptCall, type KeptCall } from "./kept-call";
 import { openFolder, type OpenFolderTarget } from "./open-folder";
 import { HandedSkills, SkillsService, libraryDir, type AiScopeSet } from "../skills/skills.service";
 import { copyCarryFiles } from "../env/carry-files";
@@ -71,6 +72,7 @@ import {
   type LimitStop,
   RESTART_RESUME_MAX,
   RESTART_RESUME_PROMPT,
+  keptCallPrompt,
   STOPPED_RESUME_PROMPT,
   type RestartHold,
   slugify,
@@ -184,6 +186,7 @@ import {
   askDecisionsTool,
   decisionAnswersValid,
   decisionMessageResultText,
+  readDecisionDraft,
   decisionResultText,
   readDecisionQuestions,
   type DecisionAnswer,
@@ -367,7 +370,8 @@ type Live = {
   // «Анкета рішень» (docs/specs/2026-12-02-decision-questionnaire.md): the `ask_decisions` host
   // call this child waits on. omp sends the call before the tool's `tool_execution_start`, and the
   // form opens on that start (`started`), so the tool row is in the log above it.
-  questionnaire?: { callId: string; toolCallId: string; questions: DecisionQuestion[]; started: boolean };
+  // `draft`: the answers as the operator left them on screen (saveDecisionDraft).
+  questionnaire?: { callId: string; toolCallId: string; questions: DecisionQuestion[]; started: boolean; draft?: DecisionAnswer[] };
   // «Крок для людини» (docs/specs/2026-12-07-human-step.md): the `hand_to_operator` host call this
   // child waits on, shown on its tool's start like the questionnaire. `terminalId`: the pty the
   // operator started its command in; `ran`: that command as run.
@@ -398,6 +402,17 @@ const DIRTY_FILES_SHOWN = 5;
 // decision 7), inside the deep-analysis wrapper: the conversation it continues holds the feature.
 const DEEP_ANALYSIS_PROMOTE_ASK =
   "Run a deep analysis of the feature researched in the conversation above. Treat that conversation as context, not as decisions: every decision still goes through the interview.";
+
+// How a message is delivered (deliver / deliverNow). `voice`: said in a voice conversation.
+// `notice`: a row the log shows under the message. `kept`: the operator wrote instead of
+// answering a form or step the restart cut (docs/specs/2026-12-16-persist-decision-questionnaire.md).
+type DeliverOpts = { voice?: boolean; notice?: Notice; kept?: KeptCall };
+
+// A form or step answered after it closed: the agent no longer waits on it.
+const questionnaireClosed = () => new CodedError("questionnaire_closed", "Ця анкета вже закрита: агент більше на неї не чекає.");
+const questionnaireInvalid = () =>
+  new CodedError("questionnaire_invalid", "Анкета заповнена не до кінця: у кожному питанні оберіть варіант або напишіть свій.");
+const humanStepClosed = () => new CodedError("human_step_closed", "Цей крок уже закритий: агент більше на нього не чекає, або команда вже запущена.");
 
 // One agent waiting for a slot (docs/specs/2026-10-21-machine-resource-profile.md, decision 5).
 type SlotWaiter = {
@@ -637,6 +652,11 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // The sessions being retired — a scheduled run's retirement, or finishSession's. Their rows stay
   // as they were until the worktree is gone, and nothing may start them meanwhile (refuseRetiring).
   private retiring = new Set<string>();
+  // The forms and steps a restart of the app cut, shown again from the row
+  // (docs/specs/2026-12-16-persist-decision-questionnaire.md): the session waits on the operator
+  // with no call open in any child, and the answer goes to the agent as a message (answerKept).
+  // `terminalId` / `ran`: a kept step's command the operator started after the restart.
+  private kept = new Map<string, KeptCall & { terminalId?: string; ran?: string }>();
   // «Петля після ПР» (docs/specs/2026-11-23-pr-feedback-loop.md, decisions 8 and 10). `loopTurns`:
   // the sessions whose running or last settled turn the loop started — `Session.loopTurn` on the
   // merged row, managed and native alike; live-only. `operatorPrompt$`: the id of every session the
@@ -913,6 +933,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // The unattended runs of the previous process first: a restored launch or a continued turn of
     // theirs then starts as the run it was.
     this.restoreRuns();
+    // Before the queue: a row whose parked message goes in drops its kept form there.
+    this.restoreKeptCalls();
     this.restoreSlotQueue();
   }
 
@@ -978,6 +1000,15 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       const l: Partial<Session> = this.map.get(s.id)?.live ?? {};
       merged = { ...s, ...l, status: l.status ?? s.status };
     }
+    // A form or step kept through a restart: the session waits on the operator until it is
+    // answered, whatever a child woken to read the log says (doResume rests it at `done`).
+    const kept = this.kept.get(s.id);
+    if (kept && !s.archived && s.status !== "merged" && !ACTIVE_STATUSES.includes(merged.status))
+      merged = {
+        ...merged,
+        status: "waiting_input",
+        pendingUiRequest: keptRequest(kept, kept.kind === "human_step" && kept.terminalId ? { terminalId: kept.terminalId, ran: kept.ran ?? kept.step.command } : undefined),
+      };
     if (this.loopTurns.has(s.id)) merged.loopTurn = true;
     // A session waiting for a slot reads `queued` (decision 5: no status of its own) and says
     // where it stands; the field is simply absent once it starts.
@@ -3480,8 +3511,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       this.drainSlots();
       // A turn cannot end waiting on a tool: a form or a step still held here belongs to an
       // aborted call, and a step's command still running is stopped with it.
-      l.questionnaire = undefined;
-      this.dropHumanStep(l);
+      this.dropQuestionnaire(id, l);
+      this.dropHumanStep(id, l);
     }
     if ((l.state.status === "thinking" || l.state.status === "tool") && !l.poll)
       l.poll = setInterval(() => this.refreshState(id), 2000);
@@ -3489,7 +3520,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // The questionnaire and the step open once their tool row is in the log, and close with that tool.
     const q = l.questionnaire;
     if (q && (e.type === "tool_execution_start" || e.type === "tool_execution_end") && "toolCallId" in e && e.toolCallId === q.toolCallId) {
-      if (e.type === "tool_execution_end") l.questionnaire = undefined;
+      if (e.type === "tool_execution_end") this.dropQuestionnaire(id, l);
       else if (!q.started) {
         q.started = true;
         this.showQuestionnaire(id, q);
@@ -3497,7 +3528,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     }
     const step = l.humanStep;
     if (step && (e.type === "tool_execution_start" || e.type === "tool_execution_end") && "toolCallId" in e && e.toolCallId === step.toolCallId) {
-      if (e.type === "tool_execution_end") this.dropHumanStep(l);
+      if (e.type === "tool_execution_end") this.dropHumanStep(id, l);
       else if (!step.started) {
         step.started = true;
         this.showHumanStep(id, step);
@@ -3910,7 +3941,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     images: ImageInput[] | undefined,
     fromOperator: boolean,
     replay?: () => Promise<unknown>,
-    opts: { voice?: boolean; notice?: Notice } = {},
+    opts: DeliverOpts = {},
   ): Promise<boolean> {
     const row = this.registry.listSessions().find((x) => x.id === id);
     if (!row) throw new Error("session not found");
@@ -3920,8 +3951,18 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     if (row.native && (images?.length || (fromOperator && parseCommand(text, { minion: row.minion })))) throw nativeUnsupported();
     // Refused before it could park: a removed managed claude-code row never spawns again.
     this.refuseManagedClaude(row);
-    const parked = replay ?? (() => this.deliver(id, text, mode === "prompt" && this.turnRunning(row) ? "follow_up" : mode, images, fromOperator, undefined, opts));
-    return this.withSlot(row, () => this.deliverNow(row, text, mode, images, fromOperator, opts), parked, { text, images });
+    // A form or step kept through a restart closes with the message that goes in, now rather than
+    // when a slot frees up: the operator's message replaces it and goes to the agent saying so,
+    // Kermanych's own leaves it behind (docs/specs/2026-12-16-persist-decision-questionnaire.md).
+    // A harness command (`/compact`) is not a reply: the form stays.
+    const kept = fromOperator && !opts.voice && parseCommand(text, { minion: row.minion }) ? undefined : this.takeKept(id);
+    const sent = kept && fromOperator ? { ...opts, kept } : opts;
+    if (kept) this.pushUpdate(id);
+    // The session looked as if a turn waited on the operator (a composer then steers), but no turn
+    // runs behind a kept call — nor behind a kept step whose command runs: the message starts one.
+    const how = (kept || this.kept.has(id)) && !this.turnRunning(row) ? "prompt" : mode;
+    const parked = replay ?? (() => this.deliver(id, text, how === "prompt" && this.turnRunning(row) ? "follow_up" : how, images, fromOperator, undefined, sent));
+    return this.withSlot(row, () => this.deliverNow(row, text, how, images, fromOperator, sent), parked, { text, images });
   }
 
   private async deliverNow(
@@ -3930,7 +3971,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     mode: "prompt" | "follow_up" | "steer",
     images: ImageInput[] | undefined,
     fromOperator: boolean,
-    opts: { voice?: boolean; notice?: Notice } = {},
+    opts: DeliverOpts = {},
   ): Promise<void> {
     const id = row.id;
     // A message goes in: what the restart left unfinished is behind it, and the note about it
@@ -3993,13 +4034,20 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // The voice note goes in front of everything, so the history re-read after a restart can
     // recognise the message by its first line and show the operator's words again
     // (messages-to-transcript.ts).
-    const body = opts.voice ? voiceMessagePrompt(prompted) : prompted;
+    const said = opts.voice ? voiceMessagePrompt(prompted) : prompted;
+    // The operator wrote instead of answering a form or step the restart cut: the agent hears what
+    // the call would have returned (decision 7 of the questionnaire spec) as this message.
+    const body = opts.kept
+      ? opts.kept.kind === "questionnaire"
+        ? keptCallPrompt(ASK_DECISIONS_TOOL, decisionMessageResultText(said))
+        : keptCallPrompt(HAND_TO_OPERATOR_TOOL, humanStepMessageResultText(said))
+      : said;
     // The operator wrote while the questionnaire waits: the message replaces the form and reaches
     // the agent as the tool's result (docs/specs/2026-12-02-decision-questionnaire.md, decision 7).
     // A steer would sit in omp's queue until the form is answered.
     const q = fromOperator ? l.questionnaire : undefined;
     if (q) {
-      l.questionnaire = undefined;
+      this.dropQuestionnaire(id, l);
       const pictures: HostToolContent[] = (images ?? []).map((i) => ({ type: "image", data: i.data, mimeType: i.mimeType }));
       l.rpc.hostToolResult(q.callId, [{ type: "text", text: decisionMessageResultText(body) }, ...pictures], { details: { message: true } });
       return;
@@ -4009,7 +4057,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // the step's result is in, so the agent reads the result first.
     const step = fromOperator && !l.humanStep?.terminalId ? l.humanStep : undefined;
     if (step) {
-      l.humanStep = undefined;
+      this.dropHumanStep(id, l);
       const pictures: HostToolContent[] = (images ?? []).map((i) => ({ type: "image", data: i.data, mimeType: i.mimeType }));
       l.rpc.hostToolResult(step.callId, [{ type: "text", text: humanStepMessageResultText(body) }, ...pictures], { details: { message: true } });
       return;
@@ -4903,26 +4951,184 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     return shots;
   }
 
-  answerUi(id: string, res: RpcExtensionUIResponse) {
+  // Sync for a call a child waits on, so its refusals throw at once; a promise for a form or step
+  // kept through a restart, whose answer is delivered as a message.
+  answerUi(id: string, res: RpcExtensionUIResponse): void | Promise<void> {
     if (this.registry.listSessions().find((x) => x.id === id)?.native) throw nativeUnsupported();
+    const kept = this.kept.get(id);
+    if (kept?.callId === res.id) return this.answerKept(id, kept, res);
     const l = this.map.get(id);
+    if ("decisions" in res) return this.answerQuestionnaire(id, l, res.id, res.decisions);
     if (!l) return;
-    if ("decisions" in res) return this.answerQuestionnaire(l, res.id, res.decisions);
     if ("run" in res) return this.runHumanStep(id, l, res.id, res.run);
     l.rpc.answerUi(res);
   }
 
   // «Анкета рішень» (docs/specs/2026-12-02-decision-questionnaire.md): the form's answers become
   // the `ask_decisions` call's result; the tool's end frame then clears the pending request.
-  private answerQuestionnaire(l: Live, requestId: string, decisions: DecisionAnswer[]) {
-    const q = l.questionnaire;
-    if (!q || q.callId !== requestId) throw new CodedError("questionnaire_closed", "Ця анкета вже закрита: агент більше на неї не чекає.");
-    if (!decisionAnswersValid(q.questions, decisions))
-      throw new CodedError("questionnaire_invalid", "Анкета заповнена не до кінця: у кожному питанні оберіть варіант або напишіть свій.");
-    l.questionnaire = undefined;
+  private answerQuestionnaire(id: string, l: Live | undefined, requestId: string, decisions: DecisionAnswer[]) {
+    const q = l?.questionnaire;
+    if (!l || !q || q.callId !== requestId) throw questionnaireClosed();
+    if (!decisionAnswersValid(q.questions, decisions)) throw questionnaireInvalid();
+    this.dropQuestionnaire(id, l);
     l.rpc.hostToolResult(q.callId, [{ type: "text", text: decisionResultText(q.questions, decisions) }], {
       details: { answers: q.questions.map((question, i) => ({ id: question.id, ...decisions[i], recommended: decisions[i]!.option === question.recommended })) },
     });
+  }
+
+  // The answers as the operator left them on screen (docs/specs/2026-12-16-persist-decision-questionnaire.md):
+  // kept on the form, so a reloaded window and a restart open it where it was. Not pushed to the
+  // clients: the window that typed it has it, and a draft is not worth a broadcast per keystroke.
+  // False when no form `requestId` waits any more, or the draft does not fit its questions.
+  saveDecisionDraft(id: string, requestId: string, raw: unknown): boolean {
+    const kept = this.kept.get(id);
+    if (kept?.kind === "questionnaire" && kept.callId === requestId) {
+      const draft = readDecisionDraft(kept.questions, raw);
+      if (!draft) return false;
+      kept.draft = draft;
+      this.registry.setPendingHostCall(id, JSON.stringify(kept));
+      return true;
+    }
+    const l = this.map.get(id);
+    const q = l?.questionnaire;
+    if (!l || !q?.started || q.callId !== requestId) return false;
+    const draft = readDecisionDraft(q.questions, raw);
+    if (!draft) return false;
+    q.draft = draft;
+    if (l.live.pendingUiRequest?.id === requestId) l.live.pendingUiRequest = { ...l.live.pendingUiRequest, draft };
+    this.storeQuestionnaire(id, q);
+    return true;
+  }
+
+  // ── A form or step kept through a restart (docs/specs/2026-12-16-persist-decision-questionnaire.md) ──
+  //
+  // The open `ask_decisions` / `hand_to_operator` call is written to the row when it shows and
+  // cleared when it closes — except while the app quits, whose stop of the child ends every call.
+  // A start that finds one shows it again with no child (`kept`); the turn it cut is not continued.
+  // The operator's answer, the step's result or the message written instead goes to the agent as
+  // Kermanych's message, keptCallPrompt: omp ended the call with an error when its child stopped.
+
+  // Shown again at start, before the slot queue is restored.
+  private restoreKeptCalls(): void {
+    const rows = new Map(this.registry.listSessions().map((s) => [s.id, s]));
+    for (const [id, raw] of this.registry.pendingHostCalls()) {
+      const s = rows.get(id);
+      const call = readKeptCall(raw);
+      // Nowhere to show it, nothing to deliver the answer to, or a parked message goes in instead
+      // (restoreSlotQueue replays it): the call is forgotten, and a cut turn goes its usual way.
+      if (!s || !call || s.archived || s.status === "merged" || s.native || this.managedClaude(s) || !s.ompSessionFile || s.pendingPrompt !== undefined) {
+        this.registry.setPendingHostCall(id, undefined);
+        continue;
+      }
+      this.kept.set(id, call);
+      // The turn waited on the operator, so nothing continues it; the row rests as a wake rests it.
+      this.registry.setTurnOpen(id, undefined);
+      if (s.status === "queued") this.registry.updateSession(id, { status: "done" });
+    }
+  }
+
+  // The kept call of `id`, taken off the session — not a step whose command runs: its result is
+  // still to come.
+  private takeKept(id: string): KeptCall | undefined {
+    const kept = this.kept.get(id);
+    if (!kept || (kept.kind === "human_step" && kept.terminalId)) return undefined;
+    this.kept.delete(id);
+    this.registry.clearPendingHostCall(id, kept.callId);
+    return kept;
+  }
+
+  // ■, finishing or deleting the session: the kept call goes, a step's running command with it.
+  // True when there was one.
+  private dropKept(id: string): boolean {
+    const kept = this.kept.get(id);
+    if (!kept) return false;
+    this.kept.delete(id);
+    this.registry.clearPendingHostCall(id, kept.callId);
+    if (kept.kind === "human_step" && kept.terminalId) {
+      this.terminals?.kill(kept.terminalId);
+      // Its result would have gone on with the turn: nothing goes on now.
+      this.closeTurn(id);
+    }
+    return true;
+  }
+
+  private async answerKept(id: string, kept: KeptCall & { terminalId?: string }, res: RpcExtensionUIResponse): Promise<void> {
+    if (kept.kind === "human_step") {
+      if (!("run" in res)) throw humanStepClosed();
+      return this.runKeptStep(id, kept, res.run);
+    }
+    if (!("decisions" in res)) throw questionnaireClosed();
+    if (!decisionAnswersValid(kept.questions, res.decisions)) throw questionnaireInvalid();
+    this.kept.delete(id);
+    this.registry.clearPendingHostCall(id, kept.callId);
+    // The operator's answer: the automatic continues count from zero, as after their message.
+    const row = this.registry.listSessions().find((x) => x.id === id);
+    if (row?.restartResumes) this.registry.setRestartResumes(id, 0);
+    if (row?.limitResumes) this.registry.setLimitResumes(id, 0);
+    try {
+      await this.deliver(id, keptCallPrompt(ASK_DECISIONS_TOOL, decisionResultText(kept.questions, res.decisions)), "prompt", undefined, false);
+    } catch (err) {
+      // Nothing went in (the session would not wake): the form is there to answer again.
+      this.kept.set(id, kept);
+      this.registry.setPendingHostCall(id, JSON.stringify(kept));
+      this.pushUpdate(id);
+      throw err;
+    }
+    this.pushUpdate(id);
+  }
+
+  // «Запустити в терміналі» on a kept step: the command runs as on a live one, and its result goes
+  // to the agent once it ends. From here a restart cuts a command, not a form: the row is marked
+  // like a running turn (resumeCutTurns continues it) and the call is no longer kept on it.
+  private runKeptStep(id: string, kept: KeptCall & { kind: "human_step"; terminalId?: string; ran?: string }, run: { command: string; cols?: number; rows?: number }): void {
+    if (kept.terminalId) throw humanStepClosed();
+    const started = this.openStepTerminal(id, kept.callId, kept.step.cwd, run, (end) => this.endKeptStep(id, kept.callId, end));
+    kept.terminalId = started.terminalId;
+    kept.ran = started.ran;
+    this.registry.clearPendingHostCall(id, kept.callId);
+    this.registry.setTurnOpen(id, new Date().toISOString());
+    this.pushUpdate(id);
+  }
+
+  private endKeptStep(id: string, callId: string, end: StepEnd): void {
+    const kept = this.kept.get(id);
+    if (kept?.kind !== "human_step" || kept.callId !== callId) return;
+    this.kept.delete(id);
+    const text = keptCallPrompt(HAND_TO_OPERATOR_TOOL, this.stepResult(kept.step, kept.ran ?? kept.step.command, end).text);
+    const row = this.registry.listSessions().find((x) => x.id === id);
+    void this.deliver(id, text, row && this.turnRunning(row) ? "follow_up" : "prompt", undefined, false).catch((err: unknown) => {
+      console.warn(`[supervisor] the kept step's result of session ${id} was not delivered: ${(err as Error).message}`);
+    });
+    this.pushUpdate(id);
+  }
+
+  // What the log says of a kept call, where the log is built: after a wake's rehydrate, and as the
+  // dormant log's only row. Synthesised, so a fixed id is enough.
+  private keptNotice(kept: KeptCall): TranscriptEntry {
+    const notice: Notice =
+      kept.kind === "questionnaire"
+        ? { text: "Керманич перезапустився, поки анкета чекала відповіді · анкета та сама — відповідь піде агенту новим повідомленням", code: "restart_questionnaire_kept" }
+        : { text: "Керманич перезапустився, поки крок для людини чекав на вас · крок той самий — результат піде агенту новим повідомленням", code: "restart_human_step_kept" };
+    return { kind: "notice", id: "restart-kept", at: this.stamp(), level: "info", text: notice.text, code: notice.code };
+  }
+
+  // The open form on the row, so a restart can show it again. Not while the app quits: its stop
+  // of the child ends every call, and those are the ones to keep.
+  private storeQuestionnaire(id: string, q: NonNullable<Live["questionnaire"]>): void {
+    const call: KeptCall = { kind: "questionnaire", callId: q.callId, toolCallId: q.toolCallId, questions: q.questions, ...(q.draft ? { draft: q.draft } : {}) };
+    this.registry.setPendingHostCall(id, JSON.stringify(call));
+  }
+
+  // The call `callId` closed: off the row, unless the app is quitting (storeQuestionnaire).
+  private forgetStoredCall(id: string, callId: string): void {
+    if (!this.destroyed) this.registry.clearPendingHostCall(id, callId);
+  }
+
+  // The form is over: answered, replaced by a message, withdrawn, or its turn ended.
+  private dropQuestionnaire(id: string, l: Live): void {
+    const q = l.questionnaire;
+    l.questionnaire = undefined;
+    if (q) this.forgetStoredCall(id, q.callId);
   }
 
   // omp's host tool frames: `ask_decisions` and `hand_to_operator` are the host tools Kermanych
@@ -4932,8 +5138,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     if (e.type === "host_tool_cancel") {
       // The turn was aborted: the tool's end frame (or agent_end) clears the request. A step's
       // command still running is stopped now: nobody waits for its result any more.
-      if ("targetId" in e && l.questionnaire?.callId === e.targetId) l.questionnaire = undefined;
-      if ("targetId" in e && l.humanStep?.callId === e.targetId) this.dropHumanStep(l);
+      if ("targetId" in e && l.questionnaire?.callId === e.targetId) this.dropQuestionnaire(id, l);
+      if ("targetId" in e && l.humanStep?.callId === e.targetId) this.dropHumanStep(id, l);
       return;
     }
     const call = e as Extract<RpcEvent, { type: "host_tool_call" }>;
@@ -4954,8 +5160,10 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
 
   // The form enters the status reducer as an interactive UI request, so the session waits on the
   // operator (`waiting_input` + `pendingUiRequest`) the way every other surface already reads.
+  // Shown, it is also kept on the row (storeQuestionnaire).
   private showQuestionnaire(id: string, q: NonNullable<Live["questionnaire"]>) {
-    this.onRpcEvent(id, { type: "extension_ui_request", id: q.callId, method: QUESTIONNAIRE_METHOD, questions: q.questions });
+    this.storeQuestionnaire(id, q);
+    this.onRpcEvent(id, { type: "extension_ui_request", id: q.callId, method: QUESTIONNAIRE_METHOD, questions: q.questions, ...(q.draft ? { draft: q.draft } : {}) });
   }
 
   // ── «Крок для людини» (docs/specs/2026-12-07-human-step.md) ───────────────────────────────
@@ -4991,8 +5199,14 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     return roots.filter((r, i) => r.path && roots.findIndex((x) => x.path === r.path) === i);
   }
 
-  // The step as the card reads it: `terminalId` set once its command runs.
+  // The step as the card reads it: `terminalId` set once its command runs. Kept on the row until
+  // then; a restart that cuts its running command is a cut turn.
   private showHumanStep(id: string, step: NonNullable<Live["humanStep"]>) {
+    if (step.terminalId) this.forgetStoredCall(id, step.callId);
+    else {
+      const call: KeptCall = { kind: "human_step", callId: step.callId, toolCallId: step.toolCallId, step: step.step };
+      this.registry.setPendingHostCall(id, JSON.stringify(call));
+    }
     this.onRpcEvent(id, {
       type: "extension_ui_request",
       id: step.callId,
@@ -5005,8 +5219,23 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // card attaches to the pty through the `/terminal` socket once the step carries its id.
   private runHumanStep(id: string, l: Live, requestId: string, run: { command: string; cols?: number; rows?: number }) {
     const step = l.humanStep;
-    if (!step || step.callId !== requestId || step.terminalId)
-      throw new CodedError("human_step_closed", "Цей крок уже закритий: агент більше на нього не чекає, або команда вже запущена.");
+    if (!step || step.callId !== requestId || step.terminalId) throw humanStepClosed();
+    const started = this.openStepTerminal(id, step.callId, step.step.cwd, run, (end) => this.endHumanStep(id, l, step.callId, end));
+    step.terminalId = started.terminalId;
+    step.ran = started.ran;
+    this.showHumanStep(id, step);
+    this.pushUpdate(id);
+  }
+
+  // The command as the operator left it, in its own pty (decision 2), for a step a child waits on
+  // or one kept through a restart.
+  private openStepTerminal(
+    id: string,
+    callId: string,
+    cwd: string,
+    run: { command: string; cols?: number; rows?: number },
+    onEnd: (end: StepEnd) => void,
+  ): { terminalId: string; ran: string } {
     const command = typeof run.command === "string" ? run.command.trim() : "";
     if (!command) throw new CodedError("human_step_empty", "Команда порожня: впишіть, що запустити.");
     const s = this.registry.listSessions().find((x) => x.id === id);
@@ -5015,41 +5244,47 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       const info = this.terminals.openStep({
         sessionId: id,
         projectId: s.projectId,
-        stepOf: step.callId,
-        cwd: step.step.cwd,
+        stepOf: callId,
+        cwd,
         command,
         ...(typeof run.cols === "number" ? { cols: run.cols } : {}),
         ...(typeof run.rows === "number" ? { rows: run.rows } : {}),
-        onEnd: (end) => this.endHumanStep(l, step.callId, end),
+        onEnd,
       });
-      step.terminalId = info.id;
-      step.ran = command;
+      return { terminalId: info.id, ran: command };
     } catch (err) {
       const reason = err instanceof TerminalRefusal ? err.message : (err as Error).message;
       throw new CodedError("human_step_failed", reason, { reason });
     }
-    this.showHumanStep(id, step);
-    this.pushUpdate(id);
+  }
+
+  // What the agent reads of a step's command that ended (decision 4).
+  private stepResult(step: HumanStep, ran: string, end: StepEnd): { text: string; details: Record<string, unknown> } {
+    const tail = humanStepTail(end.lines);
+    return {
+      text: humanStepResultText(step, ran, { exitCode: end.exitCode, ...(end.signal ? { signal: end.signal } : {}), tail }),
+      details: { exitCode: humanStepExitCode(end), ...(end.signal ? { signal: end.signal } : {}), edited: ran !== step.command, cwd: step.cwd },
+    };
   }
 
   // The command ended: its result goes to the agent at once (decision 4). Nothing when the step
   // was dropped meanwhile (the turn aborted, the child gone) — its pty was killed for that.
-  private endHumanStep(l: Live, callId: string, end: StepEnd) {
+  private endHumanStep(id: string, l: Live, callId: string, end: StepEnd) {
     const step = l.humanStep;
     if (!step || step.callId !== callId) return;
     l.humanStep = undefined;
-    const ran = step.ran ?? step.step.command;
-    const tail = humanStepTail(end.lines);
-    l.rpc.hostToolResult(callId, [{ type: "text", text: humanStepResultText(step.step, ran, { exitCode: end.exitCode, ...(end.signal ? { signal: end.signal } : {}), tail }) }], {
-      details: { exitCode: humanStepExitCode(end), ...(end.signal ? { signal: end.signal } : {}), edited: ran !== step.step.command, cwd: step.step.cwd },
-    });
+    const result = this.stepResult(step.step, step.ran ?? step.step.command, end);
+    l.rpc.hostToolResult(callId, [{ type: "text", text: result.text }], { details: result.details });
+    this.forgetStoredCall(id, callId);
   }
 
   // The step is over without a result: its pty, if the command runs, is hung up.
-  private dropHumanStep(l: Live) {
+  private dropHumanStep(id: string, l: Live) {
     const step = l.humanStep;
     l.humanStep = undefined;
-    if (step?.terminalId) this.terminals?.kill(step.terminalId);
+    if (!step) return;
+    if (step.terminalId) this.terminals?.kill(step.terminalId);
+    this.forgetStoredCall(id, step.callId);
   }
 
   async stopSession(id: string) {
@@ -5078,10 +5313,13 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       this.pushUpdate(id);
       return;
     }
+    // A form or step kept through a restart is withdrawn: the session stops waiting on the operator.
+    const kept = this.dropKept(id);
     const l = this.map.get(id);
     if (!l) {
-      // A paused session woken by nothing since a restart has no child: the stop only settles it.
-      if (paused) {
+      // A paused session woken by nothing since a restart has no child: the stop only settles it,
+      // and so does one whose kept form had no child to stop.
+      if (paused || kept) {
         this.settleStopped(id);
         this.pushUpdate(id);
       }
@@ -5134,6 +5372,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
 
     // Off the slot queue first, so nothing starts it while it is being torn down.
     this.unpark(id);
+    this.dropKept(id);
     await this.endMinionRun(id);
     this.endScheduleRun(id, { outcome: "failed", detail: "deleted by the operator", byOperator: true });
     // Before the worktree goes: the preview runs in it. PREVIEW_DIR goes too (decision 3), and
@@ -6060,6 +6299,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       await this.endMinionRun(id);
       this.endScheduleRun(id, { outcome: "failed", detail: "finished by the operator", byOperator: true });
       this.dropLimitPause(id);
+      this.dropKept(id);
       // A «Тестувальник» run of this session stops before the worktree it tests in goes
       // (docs/specs/2026-11-04-qa-tester-agent.md, decision 13). closeMerged finishes through here.
       for (const t of this.registry.listSessions().filter((x) => x.parentSessionId === id && x.tester === true && x.status !== "merged"))
@@ -6105,6 +6345,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     try {
       await this.resuming.get(id)?.catch(() => {});
       this.dropLimitPause(id);
+      this.dropKept(id);
       await this.queueTaskReport(id, this.map.get(id)?.transcript);
       this.unpark(id);
       const l = this.map.get(id);
@@ -6512,6 +6753,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     if (l) return l.transcript;
     // Dormant: in the registry but no live process (e.g. after an api restart).
     const s = this.registry.listSessions().find((x) => x.id === id);
+    // A form kept through the restart: the log says why it is there, not «send a message».
+    const kept = this.kept.get(id);
+    if (s && kept) return [this.keptNotice(kept)];
     if (s) {
       // Synthesised on every read, never appended to a transcript, so a fixed id is enough.
       const dormant: Notice =
@@ -6887,7 +7131,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // restart — or is settled for good.
   private resumeCutTurns(): void {
     const autoResume = this.registry.getRestartResumeSettings().autoResume;
-    const cut = this.registry.listSessions().flatMap((s) => (s.turnOpenAt && !this.retiring.has(s.id) ? [{ s, at: Date.parse(s.turnOpenAt) }] : []));
+    // A turn that waited on a kept form or step is not continued: the operator's answer goes on with it.
+    const cut = this.registry.listSessions().flatMap((s) => (s.turnOpenAt && !this.retiring.has(s.id) && !this.kept.has(s.id) ? [{ s, at: Date.parse(s.turnOpenAt) }] : []));
     for (const { s, at } of cut.sort((a, b) => a.at - b.at)) {
       // A message already waits on the row, and restoreSlotQueue replays it: that is what the
       // turn goes on with. A waiting message is a human's, so the continues count from zero.
@@ -7451,8 +7696,11 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     this.map.set(sessionId, live);
     rpc.onExit((_code, reason, cause) => {
       this.stopPoll(live);
-      // A step's command dies with the child that waits for it: nobody would read its result.
-      this.dropHumanStep(live);
+      // A step's command dies with the child that waits for it: nobody would read its result. A
+      // form or step it waited on is over, and off the row — unless the app is quitting: those
+      // are kept for the next start (forgetStoredCall).
+      this.dropHumanStep(sessionId, live);
+      this.dropQuestionnaire(sessionId, live);
       // The app is quitting and stopped this child itself: not a failure, and the row keeps the
       // status it had — the next start wakes a session caught mid-turn the way it wakes one after
       // a crash (doResume settles it). No slot is handed on either: nothing may start now.
@@ -7601,6 +7849,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     live.live.status = rested;
     this.registry.updateSession(id, { status: rested });
     if (s.restartHold) live.transcript.push(this.restartCutNotice(s.restartHold));
+    const kept = this.kept.get(id);
+    if (kept) live.transcript.push(this.keptNotice(kept));
     this.events.next({ type: "transcript_reset", sessionId: id, entries: live.transcript });
     this.pushUpdate(id);
     return live;

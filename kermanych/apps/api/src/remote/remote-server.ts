@@ -187,7 +187,7 @@ export class RemoteServer {
       const [, id, action] = m as unknown as [string, string, string];
       if (action === "transcript" && method === "GET") return this.json(res, 200, await this.phone.transcript(id));
       if (action === "message" && method === "POST") return this.json(res, 200, await this.phone.message(id, await readJson(req)));
-      if (action === "answer" && method === "POST") return this.json(res, 200, this.phone.answer(id, await readJson(req)));
+      if (action === "answer" && method === "POST") return this.json(res, 200, await this.phone.answer(id, await readJson(req)));
       if (action === "stop" && method === "POST") return this.json(res, 200, await this.phone.stop(id));
     }
     throw new RemoteFailure("not_found", "not found");

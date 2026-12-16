@@ -16,6 +16,7 @@ vi.mock('../src/lib/api', () => ({
     answerUi: (...args: unknown[]) => answerUi(...args),
     voiceSession: () => Promise.resolve({ id: 'live_1', sdp: 'answer' }),
     models: () => Promise.resolve([]),
+    saveDecisionDraft: () => Promise.resolve({ saved: true }),
   },
 }));
 vi.mock('../src/lib/socket', () => ({

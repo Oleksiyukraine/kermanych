@@ -200,14 +200,14 @@ export class RemotePhone {
   }
 
   /** The answer to the open question. A native agent is answered only on the computer (decision 8). */
-  answer(id: string, body: unknown): { ok: true } {
+  async answer(id: string, body: unknown): Promise<{ ok: true }> {
     const s = this.listed(id);
     if (s.native) throw new RemoteFailure("native_unsupported", "Нативному агентові відповідають на комп'ютері, у його терміналі.");
     const res = readAnswer((body as { res?: unknown } | null)?.res);
     if (!res) throw new RemoteFailure("bad_request", "Відповідь не впізнано.");
     if (s.pendingUiRequest?.id !== res.id) throw new RemoteFailure("bad_request", "Це питання вже закрите.");
     try {
-      this.deps.supervisor.answerUi(id, res);
+      await this.deps.supervisor.answerUi(id, res);
     } catch (err) {
       throw relay(err);
     }

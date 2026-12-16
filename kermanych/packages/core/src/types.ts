@@ -365,6 +365,12 @@ export type RpcExtensionUIRequest = {
   title?: string; message?: string; placeholder?: string; options?: string[]; timeout?: number;
   questions?: DecisionQuestion[];
   step?: HumanStep;
+  // A questionnaire's answers as the operator left them, saved by the api so a reloaded window or
+  // a restart opens the form where it was (docs/specs/2026-12-16-persist-decision-questionnaire.md).
+  draft?: DecisionAnswer[];
+  // The form or step outlived a restart of Kermanych: the agent no longer waits on its call, and
+  // the answer reaches it as a message. The session has no child until something wakes it.
+  restored?: boolean;
 };
 // `decisions` answers a `questionnaire`, `run` starts a `human_step`'s command (as the operator
 // left it in the card, in a pty of `cols` × `rows`); the api handles both and never writes them
