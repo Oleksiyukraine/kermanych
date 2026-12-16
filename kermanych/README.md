@@ -231,8 +231,14 @@ those turns go on by themselves (spec: `docs/specs/2026-12-05-resume-agents-afte
 - **At most 3 times in a row** without you. The fourth cut in a row is not continued, and nothing
   is while Settings → Застосунок → ШІ-провайдер → «Продовжити після перезапуску» is off (on by
   default, this machine only, read when the app starts). Such a session rests «зупинено», never
-  «готово», and its log says why when you open it; your next message goes on from there. A turn
-  that ends by itself, or any message you write, starts the count over.
+  «готово», and its log says why when you open it; your next message or «Продовжити» on the
+  status line goes on from there. A turn that ends by itself, any message you write, or
+  «Продовжити» starts the count over.
+- **«Продовжити» of a stopped session.** On any «зупинено» agent (cut by a restart, or stopped
+  with ■) the status line's «Продовжити» wakes it and sends Kermanych's continue: the restart's
+  message above for a cut turn, else «Your turn was stopped earlier, and the operator now asks you
+  to continue…». The log shows «продовжено за вашою командою» under it. A native session starts
+  its harness on the saved conversation instead, and you go on in its terminal.
 - **Unattended work.** A «Посіпака» run goes on in the phase it was in, with the verdict it had
   already reported and what was left of its 2-hour cap: the cap stands still while the app is
   closed. A «Розклад» run with a project is continued the same way and ends like any run; one
@@ -244,7 +250,8 @@ those turns go on by themselves (spec: `docs/specs/2026-12-05-resume-agents-afte
 - **Not continued.** A «Тестування» run (it is recorded as failed, its preview is gone), a hidden
   or finished session, and a turn started by a build older than this feature. A launch cut before
   omp saved its conversation starts again from its task.
-- **API.** `GET`/`PUT /api/account/restart-resume` (`{ autoResume }`).
+- **API.** `GET`/`PUT /api/account/restart-resume` (`{ autoResume }`); `POST
+  /api/sessions/:id/continue` («Продовжити» of a stopped session; refused unless it is `stopped`).
 
 ### Agent communication language
 
@@ -668,16 +675,28 @@ opens the next question and <kbd>⌘Enter</kbd> sends.
 «+ коментар» adds a comment to the chosen option; «Свій варіант» answers with your text alone.
 The session waits as «потребує уваги» on «Агенти», on «Пульт» and in the voice conversation
 meanwhile. A message you write instead — in the composer, from the phone or by voice — closes
-the form and reaches the agent in its place, so you can ask what a question means; there is no
-«Скасувати», ■ stops the agent as usual. A stopped child (app quit, crash, `/minion`) takes its
+the form and reaches the agent in its place, so you can ask what a question means or say that no
+option fits. The agent replies to it in text and ends its turn: it opens a form again only after
+your next message leaves a decision open, or at once when you ask it for new options. The form
+leads there itself: «Жоден не підходить» beside «Надіслати» puts the caret in the composer, whose
+placeholder asks what is wrong with the options while the form waits; once
+the composer holds text, the form fades back (it reads in full again once the focus is in it)
+and its bar says «Ваше повідомлення замінить анкету — агент отримає його замість
+відповідей». «Пульт» does the same with its form and composer. There is no «Скасувати», ■ stops
+the agent as usual. A stopped child (app quit, crash, `/minion`) takes its
 pending form with it and the agent asks again. «Посіпака», a scheduled run in flight, discussion
 branches and native sessions do not get the tool (native sessions ask through their harness's
 own form in the terminal). The default `deep-analysis` skill, the «Глибокий аналіз» prompt and
 the `/ask` helper tell agents to put independent questions into one form and to go back to one
 question at a time when you ask for it; the tool's own description tells them how the form shows
 what they write (no numbers in the labels: the form numbers the options; Markdown in the
-question and the descriptions). Specs: `docs/specs/2026-12-02-decision-questionnaire.md`,
-`docs/specs/2026-12-05-decision-form-layout.md` (the form's layout).
+question and the descriptions), to write findings and answers as text before a form rather than
+inside its questions, to answer a question or a request for an explanation in text, never with a
+form, and to ask in plain text once you ask for plain answers. Specs:
+`docs/specs/2026-12-02-decision-questionnaire.md`,
+`docs/specs/2026-12-05-decision-form-layout.md` (the form's layout),
+`docs/specs/2026-12-15-decision-form-free-reply-hint.md` (the way out by a message),
+`docs/specs/2026-12-15-decision-form-reply-in-text.md` (a reply in text, not the next form).
 
 **Switching «Анкета рішень» off.** «Налаштування → ШІ-провайдер → «Анкета рішень»» (on by default,
 this machine only) brings back the way agents asked before the form: with it off, no session gets
@@ -738,7 +757,8 @@ card runs it. The session reads the project's checkout as it is: no worktree, no
 workspace's other bound projects; it runs in «Керманич» only. In this mode the form drops «Гілка»,
 the worktree and «Режим», keeps one repository, and shows «Доступ до даних»: the repository's MCP
 servers (the git root's and the base branch's), each ticked and checked on this machine with
-«Перевірити»'s check — ✓, or ✗ with the reason (an unset variable, an OAuth sign-in, the error).
+«Перевірити»'s check — ✓, or ✗ with the reason (an unset variable, an OAuth sign-in, the error); a
+stdio server whose keys the check could not prove says «ключі не перевірено» next to its ✓.
 «Запустити» waits until every ticked server works; a server this question does not need can be
 unticked, and a repository without MCP servers cannot host an investigation. Under the list a
 warning says when the checkout is behind or ahead of `origin/<base>`; the agent is told the same.
@@ -3359,6 +3379,11 @@ request reaches every new session before the checkout is pulled.
   when the checkout is on the base branch «Підтягнути» pulls it in (the footer's
   `git pull --ff-only`), after which it is edited as usual.
 - **Problems come with their fix** on the card:
+  - the server's command (`uvx`, `npx`, …) is not on Kermanych's `PATH` on this machine → the
+    install command for this platform when one is known (Homebrew on macOS for `uv`, `node`,
+    `bun` and Docker; on Linux the install scripts of `uv` and `bun`) with «Скопіювати», and
+    «Оновити», which reads the card again. Kermanych takes `PATH` from the login shell once, at
+    start: a command installed somewhere that `PATH` did not have yet is found after a restart;
   - codex has no table for the server → «Додати в codex» (the same definition saved again, which
     writes the table);
   - codex's table differs → «Порівняти» shows both tables and replaces only after you confirm;
@@ -3404,7 +3429,13 @@ request reaches every new session before the checkout is pulled.
   card shows one status line («Працює: N інструментів», or «Не запускається» and the error) with
   the tool list or the server's last stderr lines folded under it (60 s limit, because `npx -y`
   downloads on first use). A 401/403 from a URL server means it signs in with OAuth: sign in
-  inside the harness (`/mcp` in omp or claude, `codex mcp login`). The api remembers each answer
+  inside the harness (`/mcp` in omp or claude, `codex mcp login`). A stdio server can list its
+  tools without touching its keys, so a stdio server given `env` reads «Запускається: N
+  інструментів» with «Ключі доступу не перевірено» under it: a bad key shows only when a tool is
+  called. The Supabase server (`@supabase/mcp-server-supabase`) is the exception: the check also
+  asks the Management API (`GET /v1/projects/<project-ref>`, or `/v1/projects`) with the token,
+  project and `--api-url` the server would use, and a 401 (or a 403/404 for the project) fails the
+  check with the reason; an accepted token adds «Ключ доступу перевірено». The api remembers each answer
   in memory, by the server's definition with its variables expanded, and a «Розслідування» launch
   reuses one of the last five minutes instead of starting the server again (see
   [«Розслідування»](#workspaces-projects-and-tasks)).

@@ -192,6 +192,14 @@ checkout's git root, with `process.env` plus the referenced `.env` variables. It
   Kermanych does not do OAuth.
 - The result is the list of tool names with their descriptions, or the error and the last
   stderr lines. It is kept in memory until the file changes, and nothing is stored.
+- Keys (added 2026-12-15). A stdio server can answer `tools/list` without using its keys: the
+  Supabase server listed its 17 tools with a revoked token and failed every call with
+  «Unauthorized». So a stdio server given `env` answers `keys: "unchecked"`, shown as
+  «Запускається: N інструментів» and «Ключі доступу не перевірено». For
+  `@supabase/mcp-server-supabase` the check then sends `GET <--api-url>/v1/projects/<--project-ref>`
+  (or `/v1/projects`) with `--access-token` or `SUPABASE_ACCESS_TOKEN`: 2xx → `keys: "verified"`;
+  401, or 403/404 for the project → a failed check with Supabase's message; anything else or no
+  answer in 15 s → `unchecked`. HTTP servers are unchanged: their own 401/403 already says it.
 - A server with an unset variable is still checked, because the server's own error says the
   most.
 - A minimal JSON-RPC client in the api (newline-delimited stdio, HTTP POST that accepts JSON and

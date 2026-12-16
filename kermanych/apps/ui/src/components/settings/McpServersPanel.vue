@@ -143,7 +143,16 @@
 
               <!-- Every problem with the row, each with the action that fixes it next to it. -->
               <div v-for="n in notices(s)" :key="n.key" class="mcp__notice" :class="'mcp__notice--' + n.tone">
-                <p>{{ n.text }}</p>
+                <div class="mcp__notice-body">
+                  <p>{{ n.text }}</p>
+                  <!-- A command the operator runs in a terminal, with its copy button. -->
+                  <p v-if="n.command" class="mcp__notice-command">
+                    <code class="mono">{{ n.command }}</code>
+                    <KBtn class="mcp__act" variant="ghost" :loading="act.busyFor('copy:' + rowKey(s))" @click="act.run('copy:' + rowKey(s), () => copyCommand(n.command!))">
+                      {{ t('aiTeam.mcp.copyCommand') }}
+                    </KBtn>
+                  </p>
+                </div>
                 <KBtn v-if="n.action" class="mcp__act" :loading="act.busyFor(rowKey(s))" @click="act.run(rowKey(s), n.action.run)">
                   {{ n.action.label }}
                 </KBtn>
@@ -151,7 +160,10 @@
 
               <div v-if="checks[rowKey(s)]" class="mcp__check" :class="checks[rowKey(s)]!.ok ? 'mcp__check--ok' : 'mcp__check--fail'">
                 <template v-if="checks[rowKey(s)]!.ok">
-                  <p class="mcp__check-status">✓ {{ t('aiTeam.mcp.checkOk', { n: okTools(s).length, ms: checks[rowKey(s)]!.ms }, okTools(s).length) }}</p>
+                  <p class="mcp__check-status">
+                    ✓ {{ t(okKeys(s) === 'unchecked' ? 'aiTeam.mcp.checkStarts' : 'aiTeam.mcp.checkOk', { n: okTools(s).length, ms: checks[rowKey(s)]!.ms }, okTools(s).length) }}
+                  </p>
+                  <p v-if="okKeys(s)" class="mcp__hint">{{ t(okKeys(s) === 'unchecked' ? 'aiTeam.mcp.checkKeysUnchecked' : 'aiTeam.mcp.checkKeysVerified') }}</p>
                   <details v-if="okTools(s).length" class="mcp__fold">
                     <summary>{{ t('aiTeam.mcp.checkTools') }}</summary>
                     <ul class="mcp__tools">
@@ -277,7 +289,7 @@ function varTone(v: McpVar): 'set' | 'unset' | 'default' {
   return v.optional ? 'default' : 'unset';
 }
 
-type Notice = { key: string; tone: 'warn' | 'info'; text: string; action?: { label: string; run: () => Promise<void> } };
+type Notice = { key: string; tone: 'warn' | 'info'; text: string; command?: string; action?: { label: string; run: () => Promise<void> } };
 
 // A save of the definition already on screen writes only what is missing: the codex table. A
 // hand-written table that differs comes back as a conflict, and the modal compares both.
@@ -285,6 +297,17 @@ const syncCodex = (s: McpServerRow) => () => write(s.name, (replace) => api.mcpU
 
 function notices(s: McpServerRow): Notice[] {
   const out: Notice[] = [];
+  // First: while the command is missing, nothing else on the card makes the server start.
+  const m = s.missingCommand;
+  if (m) {
+    out.push({
+      key: 'command',
+      tone: 'warn',
+      text: m.install ? t('aiTeam.mcp.missingCommand.install', { command: m.command }) : t('aiTeam.mcp.missingCommand.unknown', { command: m.command }),
+      ...(m.install ? { command: m.install } : {}),
+      action: { label: t('aiTeam.mcp.missingCommand.recheck'), run: async () => changed(await api.mcpView(props.projectId)) },
+    });
+  }
   if (duplicate(s)) {
     out.push({ key: 'dup', tone: 'warn', text: t('aiTeam.mcp.duplicate', { name: s.name }), action: { label: t('aiTeam.mcp.removeCopy'), run: () => remove(s) } });
   }
@@ -345,12 +368,21 @@ async function load(): Promise<void> {
 
 const act = useKeyedAction(async (_key: string, fn: () => Promise<void>) => fn());
 
+async function copyCommand(command: string): Promise<void> {
+  await navigator.clipboard.writeText(command);
+  orch.notify(t('aiTeam.mcp.commandCopied'), 'info');
+}
+
 async function check(s: McpServerRow): Promise<void> {
   checks[rowKey(s)] = await api.mcpCheck(props.projectId, s.name, s.location);
 }
 function okTools(s: McpServerRow) {
   const c = checks[rowKey(s)];
   return c?.ok ? c.tools : [];
+}
+function okKeys(s: McpServerRow) {
+  const c = checks[rowKey(s)];
+  return c?.ok ? c.keys : undefined;
 }
 function failed(s: McpServerRow) {
   const c = checks[rowKey(s)];
@@ -508,7 +540,6 @@ watch(view, (v) => {
   background: var(--k-surface2);
 
   p {
-    flex: 1;
     margin: 0;
   }
 
@@ -519,6 +550,27 @@ watch(view, (v) => {
 
   &--info {
     color: var(--k-muted);
+  }
+}
+
+.mcp__notice-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--k-sp-1);
+  min-width: 0;
+}
+
+.mcp__notice-command {
+  display: flex;
+  align-items: center;
+  gap: var(--k-sp-2);
+
+  code {
+    padding: 2px 6px;
+    border-radius: var(--k-r-sm);
+    background: var(--k-surface);
+    overflow-wrap: anywhere;
   }
 }
 

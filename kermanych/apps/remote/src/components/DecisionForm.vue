@@ -30,8 +30,12 @@ const props = defineProps<{
   locked: boolean;
   /** «Надіслати» spins. */
   sending: boolean;
+  /** The composer holds a message, which will replace the form once sent: the form steps back. */
+  superseded: boolean;
 }>();
-const emit = defineEmits<{ send: [decisions: DecisionAnswer[]] }>();
+// `reply`: «Жоден не підходить» — the screen puts the caret in its composer
+// (docs/specs/2026-12-15-decision-form-free-reply-hint.md).
+const emit = defineEmits<{ send: [decisions: DecisionAnswer[]]; reply: [] }>();
 
 const TAGS: Record<DecisionRow["tags"][number], TextKey> = {
   rec: "question.tagRec",
@@ -58,6 +62,7 @@ const fieldShown = computed(() => own.value || !!answer.value?.text || commentin
 const fieldLabel = computed(() => t(own.value ? "question.ownField" : "question.commentField"));
 const hint = computed(() => {
   const total = props.questions.length;
+  if (props.superseded) return t("question.superseded");
   if (invalid.value >= 0) return total > 1 ? t("question.ownEmptyAt", { n: invalid.value + 1 }) : t("question.ownEmpty");
   return seen.value.size < total ? t("question.seen", { seen: seen.value.size, total }) : "";
 });
@@ -92,7 +97,7 @@ function addComment(): void {
 </script>
 
 <template>
-  <div ref="root" class="dform">
+  <div ref="root" class="dform" :class="{ 'dform--superseded': superseded }">
     <ol v-if="questions.length > 1" class="dform__list" :aria-label="t('question.listAria')">
       <li v-for="(q, i) in questions" :key="q.id">
         <button
@@ -153,7 +158,17 @@ function addComment(): void {
     </fieldset>
 
     <div class="dform__bar">
-      <p class="dform__hint" :class="{ 'dform__hint--warn': invalid >= 0 }">{{ hint }}</p>
+      <p
+        v-if="hint"
+        class="dform__hint"
+        :class="superseded ? 'dform__hint--superseded' : { 'dform__hint--warn': invalid >= 0 }"
+        aria-live="polite"
+      >
+        {{ hint }}
+      </p>
+      <KButton v-if="!superseded" class="dform__none" variant="ghost" :disabled="locked" @click="emit('reply')">
+        {{ t("question.none") }}
+      </KButton>
       <KButton v-if="open < questions.length - 1" :disabled="locked" @click="show(open + 1)">{{ t("question.next") }}</KButton>
       <KButton variant="primary" :loading="sending" :disabled="locked || invalid >= 0" @click="emit('send', decisionPayload(answers))">
         {{ t("question.send") }}
@@ -341,11 +356,15 @@ function addComment(): void {
 /* ── «Далі» and «Надіслати», stuck to the bottom of the box. A sticky box stops at the
    scroller's padding, so the offset takes the box's bottom padding back (`--k-sp-3`,
    QuestionForm's `.question`) and the bar reaches its sides. ── */
+/* The hint takes a line of its own over the buttons: a phone's width holds three buttons, not
+   a sentence beside them. «Жоден не підходить» stands apart on the left. */
 .dform__bar {
   position: sticky;
   bottom: calc(-1 * var(--k-sp-3));
   z-index: 1;
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   align-items: center;
   gap: var(--k-sp-2);
   margin: 0 calc(-1 * var(--k-sp-3));
@@ -354,7 +373,7 @@ function addComment(): void {
   background: var(--k-surface);
 }
 .dform__hint {
-  flex: 1;
+  flex: 1 0 100%;
   min-width: 0;
   margin: 0;
   font-size: var(--k-fs-sm);
@@ -362,5 +381,19 @@ function addComment(): void {
 }
 .dform__hint--warn {
   color: var(--k-warning);
+}
+.dform__hint--superseded {
+  color: var(--k-text);
+}
+.dform__none {
+  margin-right: auto;
+}
+/* A message in the composer will replace the form: the questions fade back, still usable. */
+.dform--superseded > :not(.dform__bar) {
+  opacity: 0.4;
+  transition: opacity 0.16s;
+}
+.dform--superseded:focus-within > :not(.dform__bar) {
+  opacity: 1;
 }
 </style>

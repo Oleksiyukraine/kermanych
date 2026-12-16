@@ -15,6 +15,7 @@ import {
   codexKnown,
   codexTablesEqual,
   expandMcpDef,
+  mcpInstallCommand,
   mcpRailEntry,
   mcpSeenBy,
   mcpToCodex,
@@ -34,7 +35,7 @@ import { RegistryService } from "../registry/registry.service";
 import { EnvFileService } from "../env/env-file.service";
 import { WorktreeService } from "../worktree/worktree.service";
 import { checkMcpServer } from "./mcp-check";
-import { findGitRoot, parseMcpFile, readCodexTable, readDotenv, readMcpFile, removeServer, writeCodexTable, writeJsonServer, type McpFileServer } from "./mcp-files";
+import { commandFound, findGitRoot, parseMcpFile, readCodexTable, readDotenv, readMcpFile, removeServer, writeCodexTable, writeJsonServer, type McpFileServer } from "./mcp-files";
 
 /** A refusal the controller turns into 400, or 409 with the codex tables to compare. */
 export class McpError extends Error {
@@ -126,8 +127,12 @@ export class McpService {
   private async servers({ repo, root, subdir }: Place, errors: McpFileError[], base: Base | undefined): Promise<McpServerRow[]> {
     const dotenv = readDotenv(repo);
     const rows = (found: Map<string, Found>, location: McpServerRow["location"], onlyInBase = false): McpServerRow[] =>
-      [...found].map(([name, { files }]) => {
+      [...found].map(([name, { dir, files }]) => {
         const def = (files.get(MCP_JSON_FILE) ?? files.values().next().value!).def;
+        // Sessions spawn with the api's own PATH (the login shell's, taken once at start), so a
+        // command missing from it fails every launch on this machine, the check included.
+        const missing = def.kind === "stdio" && !commandFound(def.command, dir);
+        const install = missing ? mcpInstallCommand(def.command, process.platform) : undefined;
         const editable = !onlyInBase && location === "root" && files.has(MCP_JSON_FILE);
         return {
           name,
@@ -141,6 +146,7 @@ export class McpService {
             ...v,
             state: dotenv[v.name] ? "env-file" : process.env[v.name] ? "process" : "unset",
           })),
+          ...(missing ? { missingCommand: { command: def.command, ...(install ? { install } : {}) } } : {}),
           ...(onlyInBase ? { onlyInBase: true as const } : {}),
         };
       });

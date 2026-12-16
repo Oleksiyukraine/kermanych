@@ -127,8 +127,17 @@ changed and why.
    is kept on the row (`sessions.restart_hold`: `setting` / `cap`) and shown as a notice where the
    log is built — after a wake's rehydrate, after a native session's history — (`restart_cut_off` /
    `restart_cut_cap`): «перезапуск Керманича обірвав цей хід · автопродовження вимкнено в
-   Налаштуваннях — напишіть агенту, щоб продовжити» / «… · це вже 3 автопродовження поспіль — …».
-   The next message delivered to the session (or «Продовжити» of a native one) clears it.
+   Налаштуваннях — напишіть агенту або натисніть «Продовжити»» / «… · це вже 3 автопродовження
+   поспіль — …». The next message delivered to the session, or the status line's «Продовжити»,
+   clears it.
+   *Changed after release:* «Продовжити» of a managed `stopped` session used to call the wake
+   (`POST /sessions/:id/resume`), which only rehydrates the log — on a session already open the
+   button spun for a second and did nothing. It now calls `POST /sessions/:id/continue`
+   (`SupervisorService.continueStopped`): the operator's action, so both continue counters go to 0,
+   and Kermanych's own prompt goes out through `sendAsKermanych` with the notice
+   `session_continued` — `RESTART_RESUME_PROMPT` when the row has a `restartHold`, else
+   `STOPPED_RESUME_PROMPT` (a session the operator stopped with ■). A native session still only
+   starts its harness on the saved conversation. Refused unless the row is `stopped`.
    *Changed while implementing:* the proposal appended the notice once in `doResume`; a notice kept
    only in memory would be gone after the next wake, and a native session has no `doResume`.
    `stopped` is an existing status (cloud `task_status` has it), so no migration. The reaper now

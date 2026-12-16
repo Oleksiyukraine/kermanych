@@ -5,9 +5,12 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import type { McpServerDef } from "@kermanych/core";
 import { McpError, McpService } from "../src/mcp/mcp.service";
-import { mcpLaunchEnv, replaceCodexTableText } from "../src/mcp/mcp-files";
+import { commandFound, mcpLaunchEnv, replaceCodexTableText } from "../src/mcp/mcp-files";
 import { checkMcpServer } from "../src/mcp/mcp-check";
 import { EnvFileService } from "../src/env/env-file.service";
 import { WorktreeService } from "../src/worktree/worktree.service";
@@ -54,6 +57,43 @@ test("view merges one server across files, names its harnesses, and reports vari
   write(".env", "DEV_DB_RO_URL_KMQ=postgres://ro@db/app\n");
   const again = await service().view("p1");
   expect(again.servers.find((s) => s.name === "dev-db")!.vars[0]!.state).toBe("env-file");
+});
+
+test("a stdio server whose command is not on PATH is marked missing until it is installed", async () => {
+  const bin = join(dir, "bin");
+  mkdirSync(bin);
+  write(".mcp.json", JSON.stringify({ mcpServers: { tool: { command: "kmq-tool", args: ["serve"] }, sh: { command: "sh" }, web: { url: "https://x/mcp" } } }));
+  const by = async () => Object.fromEntries((await service().view("p1")).servers.map((s) => [s.name, s]));
+  const saved = process.env.PATH;
+  try {
+    process.env.PATH = `${bin}:${saved}`;
+    const before = await by();
+    expect(before.tool!.missingCommand).toEqual({ command: "kmq-tool" });
+    expect(before.sh!.missingCommand).toBeUndefined();
+    expect(before.web!.missingCommand).toBeUndefined();
+
+    // Installed meanwhile: the next read («Оновити») drops the mark.
+    write("kmq-tool", "#!/bin/sh\n", bin);
+    chmodSync(join(bin, "kmq-tool"), 0o755);
+    expect((await by()).tool!.missingCommand).toBeUndefined();
+  } finally {
+    process.env.PATH = saved;
+  }
+});
+
+test("commandFound resolves paths from the folder, skips placeholders, and ignores folders and non-executables", () => {
+  const bin = join(dir, "bin");
+  mkdirSync(join(bin, "uv"), { recursive: true }); // a folder named like the command
+  write("plain", "not executable", bin);
+  write("scripts/mcp.sh", "#!/bin/sh\n");
+  chmodSync(join(repo, "scripts/mcp.sh"), 0o755);
+  expect(commandFound("uv", repo, bin, "darwin")).toBe(false);
+  expect(commandFound("plain", repo, bin, "darwin")).toBe(false);
+  expect(commandFound("./scripts/mcp.sh", repo, "", "darwin")).toBe(true);
+  expect(commandFound(join(repo, "scripts/mcp.sh"), dir, "", "darwin")).toBe(true);
+  expect(commandFound("./scripts/missing.sh", repo, bin, "darwin")).toBe(false);
+  expect(commandFound("${TOOL_BIN}", repo, "", "darwin")).toBe(true);
+  expect(commandFound("kmq-no-such-tool", repo, "", "win32")).toBe(true);
 });
 
 test("a secret header goes to .env, the placeholder to .mcp.json, the mapped table to codex", async () => {
@@ -245,6 +285,47 @@ test("«Перевірити» lists a stdio server's tools and stops its whole 
   const pid = Number(readFileSync(pidFile, "utf8"));
   await sleep(100);
   expect(() => process.kill(pid, 0)).toThrow();
+});
+
+// The Supabase server lists its tools with any token; the check asks the Management API with the
+// same token, project and API URL, here a local stand-in that knows one good token.
+test("«Перевірити» turns down a Supabase server whose token the API rejects, and proves a good one", async () => {
+  write("server.cjs", SERVER, dir);
+  const seen: string[] = [];
+  const api = createServer((req, res) => {
+    seen.push(`${req.url} ${req.headers.authorization}`);
+    const good = req.headers.authorization === "Bearer sbp_good";
+    res.writeHead(good ? 200 : 401, { "Content-Type": "application/json" }).end(JSON.stringify(good ? { id: "ref1" } : { message: "Invalid access token" }));
+  });
+  api.listen(0, "127.0.0.1");
+  await once(api, "listening");
+  try {
+    const { port } = api.address() as AddressInfo;
+    const def = (token: string): McpServerDef => ({
+      kind: "stdio",
+      command: process.execPath,
+      args: [join(dir, "server.cjs"), "@supabase/mcp-server-supabase@latest", "--project-ref=ref1", `--api-url=http://127.0.0.1:${port}/`],
+      env: { PID_FILE: join(dir, "child.pid"), SUPABASE_ACCESS_TOKEN: token },
+    });
+    expect(await checkMcpServer(def("sbp_revoked"), dir, { PATH: process.env.PATH ?? "" })).toMatchObject({
+      ok: false,
+      error: expect.stringContaining("Supabase rejected the access token (HTTP 401: Invalid access token)"),
+    });
+    expect(await checkMcpServer(def("sbp_good"), dir, { PATH: process.env.PATH ?? "" })).toMatchObject({ ok: true, keys: "verified", tools: [{ name: "echo" }] });
+    expect(seen).toEqual(["/v1/projects/ref1 Bearer sbp_revoked", "/v1/projects/ref1 Bearer sbp_good"]);
+  } finally {
+    api.close();
+  }
+});
+
+test("«Перевірити» says a stdio server's keys went unchecked, and has none to check without env", async () => {
+  write("server.cjs", SERVER, dir);
+  const pidFile = join(dir, "child.pid");
+  const env = { PATH: process.env.PATH ?? "", PID_FILE: pidFile };
+  expect(await checkMcpServer({ kind: "stdio", command: process.execPath, args: [join(dir, "server.cjs")], env: { API_KEY: "k" } }, dir, env)).toMatchObject({ ok: true, keys: "unchecked" });
+  const bare = await checkMcpServer({ kind: "stdio", command: process.execPath, args: [join(dir, "server.cjs")], env: {} }, dir, env);
+  expect(bare).toMatchObject({ ok: true });
+  expect(bare).not.toHaveProperty("keys");
 });
 
 test("«Перевірити» reports a server that exits, with its stderr", async () => {

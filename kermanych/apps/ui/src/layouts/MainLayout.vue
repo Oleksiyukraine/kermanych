@@ -528,26 +528,43 @@
         <p class="shell__hint">
           {{ t('onboarding.provider.blurb') }}
         </p>
-        <div class="shell__runtime-picker">
+        <!-- One row per provider, stacked: three side-by-side cards left each hint a word or two
+             per line in the 440px modal. A radio group, so the choice reads as one of three. -->
+        <div class="shell__runtime-picker" role="radiogroup" :aria-label="t('onboarding.provider.title')">
           <button
             v-for="opt in providerOptions"
             :key="opt.value"
+            type="button"
+            role="radio"
             class="shell__runtime-option"
             :class="{ 'shell__runtime-option--selected': onboardingChoice === opt.value }"
+            :aria-checked="onboardingChoice === opt.value"
             @click="onboardingChoice = opt.value"
           >
-            <span>{{ opt.label }}</span>
-            <span class="shell__runtime-option-hint">{{ opt.hint }}</span>
+            <span class="shell__runtime-option-mark" aria-hidden="true" />
+            <span class="shell__runtime-option-text">
+              <span class="shell__runtime-option-name mono">{{ opt.label }}</span>
+              <span class="shell__runtime-option-hint">{{ opt.hint }}</span>
+            </span>
           </button>
         </div>
-        <p class="shell__hint">{{ t('onboarding.provider.ompNote') }}</p>
 
         <!-- OMP CHECK — every choice uses omp for Kermanych's AI functions, so omp is asked once
              when the gate opens. Advisory: it never blocks the choice (the operator may be
-             about to install or sign in); it names the one command that repairs it. -->
-        <p v-if="ompChecking" class="shell__hint">{{ t('onboarding.provider.checking') }}</p>
-        <p v-else-if="ompProblem" class="shell__error" role="alert">{{ ompProblem }}</p>
-        <p v-else-if="ompOk" class="shell__runtime-ok">{{ t('onboarding.provider.ready') }}</p>
+             about to install or sign in); it names the one command that repairs it. The note
+             and the check's verdict share one box: the verdict is about what the note says. -->
+        <div class="shell__runtime-note">
+          <p class="shell__hint">{{ t('onboarding.provider.ompNote') }}</p>
+          <p v-if="ompChecking" class="shell__runtime-status">
+            <KSpinner :size="10" />
+            {{ t('onboarding.provider.checking') }}
+          </p>
+          <p v-else-if="ompProblem" class="shell__error" role="alert">{{ ompProblem }}</p>
+          <p v-else-if="ompOk" class="shell__runtime-status">
+            <span class="shell__runtime-status-dot" aria-hidden="true" />
+            {{ t('onboarding.provider.ready') }}
+          </p>
+        </div>
       </div>
       <template #controls>
         <KBtn
@@ -2182,10 +2199,8 @@ const pullHint = computed(() => {
 }
 
 // ── Minified (Slack-style) rail — icons only, ~64px wide ─────────────────────
-// Expanded stays label-only, so the leading mark is hidden until the rail is minified.
-.shell__side-inner:not(.shell--min) :deep(.k-nav-item__icon) {
-  display: none;
-}
+// The only nav row here is «Розпочати», and it keeps its rocket at full width too: the mark is
+// what tells the checklist apart from the workspace tree below it.
 // A 76px rail has room for the icons and the toggle, nothing else.
 .shell--min .shell__side-label {
   display: none;
@@ -2334,6 +2349,15 @@ const pullHint = computed(() => {
   list-style: none;
 }
 
+// The tree is the one part of the sidebar that grows with the account, so it scrolls inside
+// the frame. Without `min-height: 0` a flex item never shrinks below its content, and a long
+// tree pushed the foot's «« past the frame's bottom border.
+.shell__projects {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
 // A group is the header plus its children; the gap between GROUPS is the parent list's.
 .shell__group {
   display: flex;
@@ -2346,10 +2370,12 @@ const pullHint = computed(() => {
   margin-top: var(--k-sp-1);
 }
 
+// No margin of its own: the checklist row's padding and the column's gap already space it, and
+// a margin on top of both left an empty band under «Розпочати».
 .shell__divider {
+  flex: none;
   height: 1px;
   background: var(--k-line);
-  margin: var(--k-sp-2) 0;
 }
 
 .shell__side-label--row {
@@ -2387,6 +2413,7 @@ const pullHint = computed(() => {
 
 // The sidebar's foot: the collapse toggle alone, pinned to the bottom and right-aligned.
 .shell__side-foot {
+  flex: none;
   margin-top: auto;
   display: flex;
   justify-content: flex-end;
@@ -2708,52 +2735,113 @@ const pullHint = computed(() => {
 
 .shell__runtime-picker {
   display: flex;
-  gap: 12px;
-  margin-top: 8px;
+  flex-direction: column;
+  gap: 8px;
 }
 
 .shell__runtime-option {
-  flex: 1;
   display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 12px 16px;
+  align-items: flex-start;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 14px;
   background: var(--k-bg);
-  border: 2px solid var(--k-line);
+  border: 1px solid var(--k-line-strong);
   border-radius: var(--k-r);
   color: var(--k-text);
-  font-size: 14px;
-  font-weight: 500;
+  font: inherit;
   text-align: left;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+
+  &:hover {
+    background: var(--k-surface);
+  }
+
+  &:focus-visible {
+    outline: 1px solid var(--k-accent);
+    outline-offset: 2px;
+  }
+}
+
+// Selected: an accent frame and a faint accent wash; the text keeps its own colours so the
+// hint stays readable.
+.shell__runtime-option--selected,
+.shell__runtime-option--selected:hover {
+  background: color-mix(in srgb, var(--k-accent) 8%, var(--k-surface));
+  border-color: var(--k-accent);
+}
+
+// The radio circle: an empty ring, filled with an accent dot once chosen.
+.shell__runtime-option-mark {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin-top: 2px;
+  border: 1px solid var(--k-line-strong);
+  border-radius: 50%;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+
+  .shell__runtime-option:hover & {
+    border-color: var(--k-muted);
+  }
+
+  .shell__runtime-option--selected & {
+    border-color: var(--k-accent);
+    background: var(--k-accent);
+    box-shadow: inset 0 0 0 3px color-mix(in srgb, var(--k-accent) 8%, var(--k-surface));
+  }
+}
+
+.shell__runtime-option-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.shell__runtime-option-name {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
 }
 
 .shell__runtime-option-hint {
   font-size: 12px;
-  font-weight: 400;
-  line-height: 1.4;
+  line-height: 1.45;
   color: var(--k-muted);
 }
 
-.shell__runtime-option:hover {
+// What every choice shares (omp behind the AI functions) and the check of that omp, in one
+// quiet box under the choices.
+.shell__runtime-note {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
   background: var(--k-surface);
-  border-color: var(--k-line-strong);
+  border: 1px solid var(--k-line);
+  border-radius: var(--k-r);
 }
 
-.shell__runtime-option--selected {
-  background: var(--k-accent-bg);
-  border-color: var(--k-accent);
-  color: var(--k-accent);
-}
-
-/* The omp check's affirmative line. Muted rather than loud: a working omp is the expected
-   case, and only the failure above it needs to catch the eye. */
-.shell__runtime-ok {
-  margin-top: 8px;
-  font-size: 13px;
+/* The omp check's line. Muted rather than loud: a working omp is the expected case, and only
+   the failure needs to catch the eye. */
+.shell__runtime-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 12.5px;
   line-height: 1.5;
-  color: var(--k-ok, var(--k-muted));
+  color: var(--k-muted);
+}
+
+.shell__runtime-status-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--k-success);
 }
 // A non-owner sees the value, cannot change it, and gets the same greyed-out signal as a
 // disabled KField (which is why the opacity matches KField's :disabled rule).

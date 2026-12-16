@@ -529,6 +529,7 @@
           @restart="onRestart"
           @answer="onLineAnswer"
           @resume="onLineResume"
+          @continue="onLineContinue"
           @sign-in="ompCheck.recheck()"
           @resolve="onLineResolve"
           @loop-resume="onLoopResume"
@@ -3344,6 +3345,19 @@ async function onLineResume(): Promise<void> {
   else await onRefreshChat();
 }
 
+// «Продовжити» of a `stopped` session: the agent goes on — a wake alone left the session stopped,
+// so the click looked ignored. A native one starts its harness, as «Відновити»; a managed one gets
+// Kermanych's continue, and the line spins until the status leaves `stopped`.
+const continueAction = useAsyncAction(async (s: Session) => {
+  await pendingWhile(s.id, () => findSession(s.id)?.status !== 'stopped', () => store.continueSession(s.id));
+});
+async function onLineContinue(): Promise<void> {
+  const s = selectedSession.value;
+  if (!s || sessionBlocked(s)) return;
+  if (s.native) await onResumeNative(s);
+  else await continueAction.run(s);
+}
+
 // «Відповісти»: the answer goes where the Лог takes it — an «Анкета рішень» when one waits (its
 // open question, the focus on the chosen option), the decision block when the agent asked
 // through one, else the composer; a native session's answer is typed into its terminal.
@@ -3439,6 +3453,7 @@ const lineLoading = computed<StatusLineLoading>(() => {
     runNow: runNowAction.busy.value,
     restart: restartAction.busy.value || selectedPending.value,
     resume: resumeNativeAction.busy.value || (!!s && refreshingId.value === s.id),
+    continue: continueAction.busy.value || resumeNativeAction.busy.value,
     resolve: resolveAction.busy.value,
     loopResume: loopResumeAction.busyFor(''),
     loopSend: loopSendAction.busyFor(''),

@@ -33,7 +33,9 @@ export function askDecisionsTool(language: AgentLanguage | undefined): HostToolD
     description:
       "Ask the operator to decide several things at once: the questions open as one form («Анкета рішень») in the operator's session, and the call returns every answer together. " +
       "Use it whenever the operator has to choose, instead of asking in plain text and ending your turn. " +
-      "A question the operator asks you is not a decision to put in a form: answer it in plain text first, and open the form only for what is still open after your answer, never in place of the answer. " +
+      "The form asks; it does not report. Write your findings, explanation or answer as text before the call (the operator reads only your text, never your thinking), and give each question only the context needed to choose. " +
+      "A question or a request the operator writes you (what something means, an explanation, a short or plain answer) is not a decision to put in a form: answer it in plain text first, and open the form only for what is still open after your answer, never in place of the answer. " +
+      "When the operator asks for plain answers or no forms, ask in plain text from then on. " +
       `Put every question whose answer does not depend on another open question into the same call (${DECISION_QUESTIONS_MIN}–${DECISION_QUESTIONS_MAX} questions); ask the questions that depend on these answers in the next call. ` +
       `Each question has a short header, the question itself, ${DECISION_OPTIONS_MIN}–${DECISION_OPTIONS_MAX} options with a one-line description of what choosing each means, and \`recommended\`: the index of the option you recommend. ` +
       "The operator sees a list of the decisions, each row a header beside the label of the chosen option, and opens one question at a time: the header names the decision, and the label reads as its answer. " +
@@ -41,7 +43,7 @@ export function askDecisionsTool(language: AgentLanguage | undefined): HostToolD
       "`question` and `description` are shown as Markdown with their line breaks: use backticks for code, and give a long context as short paragraphs or a list, not as one block. " +
       "The form opens with your recommended option already selected, so the operator accepts it by leaving the question as it is: recommend the option you would choose yourself and say why in its description. " +
       "The operator may pick another option, add a comment to the chosen one, or answer in their own words. " +
-      "The operator may also write you a message instead of filling in the form: the result then says so and carries the message — answer it, and ask again if a decision is still open. " +
+      "The operator may also write you a message instead of filling in the form: the result then says so and carries the message — reply to it in plain text and end your turn; open a form again only after the operator's next message leaves a decision open, or at once when the message asks you for a new or changed form. " +
       "When the operator asks you to put questions one at a time, use one question per call. " +
       "If the call fails because the session was interrupted, ask again. " +
       `Write every field in ${lang}; code, identifiers, file paths and commands stay as they are.`,
