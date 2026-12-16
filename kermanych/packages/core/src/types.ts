@@ -8,6 +8,7 @@ import type { Notice, NoticeCode, NoticeParams } from "./i18n-codes";
 import type { NativeHarness } from "./runtime";
 import type { MachineAlert } from "./machine-profile";
 import type { MinionResult, MinionState } from "./minion";
+import type { PortGuideVersion } from "./feature-port";
 import type { FindingKind } from "./findings";
 import type { GitCloneState } from "./git-setup";
 import type { QaChecklist } from "./task-actions";
@@ -141,6 +142,9 @@ export type Session = {
   // in the project's checkout, no worktree and no branch, opening with the investigator's
   // instruction. Cleared by «Виправити», which promotes the same row into an ordinary agent.
   investigation?: boolean;
+  // Launched from a «Перенесення фічі» card (docs/specs/2026-12-15-feature-port-guide.md): read-only,
+  // in the project's checkout, no worktree and no branch, opening with the `port-guide` instruction.
+  featurePort?: boolean;
   // Launched from the project's «Налаштувати підготовку worktree» card
   // (docs/specs/2026-12-03-project-worktree-setup.md, decision 2): the opening turn asks for
   // `.kermanych/worktree.json` alone, with the `worktree-config` skill. Stamped from the card when
@@ -460,6 +464,9 @@ export type ServerEvent =
   // A «Синергія» session's steps changed (docs/specs/2026-11-06-synergy.md): a checkpoint or a
   // restore was committed. The UI re-reads `GET /sessions/:id/synergy/steps`.
   | { type: "synergy_steps"; sessionId: string }
+  // A «Перенесення фічі» session's guide version was handed over or its checks moved on
+  // (docs/specs/2026-12-15-feature-port-guide.md, decisions 4–7): the version as it is now.
+  | { type: "port_guide_update"; sessionId: string; guide: PortGuideVersion }
   // The api wrote a card's QA checklist (docs/specs/2026-11-04-qa-tester-agent.md): a tester
   // verdict, a checklist the tester or «Створити ПР» composed, or verdicts cleared at a run's
   // start. Carries the checklist as written, so an open QA tab updates without re-reading the

@@ -48,6 +48,7 @@ const fields: TaskFields = {
   deepAnalysis: false,
   marketer: false,
   investigation: false,
+  featurePort: false,
   autoRun: false,
 };
 
@@ -116,6 +117,15 @@ describe('taskInsertFromFields', () => {
     expect(taskInsertFromFields(fields)).not.toHaveProperty('kind');
   });
 
+  // docs/specs/2026-12-15-feature-port-guide.md: the same shape as an investigation, its own kind.
+  it('writes a feature port as its kind, in one repository, without a base or another mode', () => {
+    const insert = taskInsertFromFields({ ...fields, featurePort: true, deepAnalysis: true, marketer: true, autoRun: true, repos: ['p1', 'p2'] });
+    expect(insert).toMatchObject({ kind: 'feature-port', deepAnalysis: false, autoRun: false, projectId: 'p1' });
+    expect(insert).not.toHaveProperty('marketer');
+    expect(insert).not.toHaveProperty('linkedProjectIds');
+    expect(insert).not.toHaveProperty('branch');
+  });
+
   // A pushed prototype goes back to the branch it forked from, whatever the form says.
   it('takes the opener\'s columns, and its base over the form\'s', () => {
     const source = [{ projectId: 'p0', branch: 'feature/api', doc: 'docs/api-requests/x.md' }];
@@ -176,20 +186,27 @@ describe('taskPatchFromFields', () => {
     expect(taskPatchFromFields(fields, false, task({ id: 'c', kind: 'worktree-setup' }))).not.toHaveProperty('kind');
     expect(taskPatchFromFields(fields, false, task({ id: 'd' }))).not.toHaveProperty('kind');
   });
+
+  it('writes the feature-port kind on, clears only its own kind off, and swaps it for an investigation', () => {
+    expect(taskPatchFromFields({ ...fields, featurePort: true }, false, task({ id: 'a' }))).toMatchObject({ kind: 'feature-port', linkedProjectIds: [], branch: '' });
+    expect(taskPatchFromFields(fields, false, task({ id: 'b', kind: 'feature-port' }))).toMatchObject({ kind: '' });
+    expect(taskPatchFromFields({ ...fields, investigation: true }, false, task({ id: 'c', kind: 'feature-port' }))).toMatchObject({ kind: 'investigation' });
+    expect(taskPatchFromFields({ ...fields, featurePort: true }, false, task({ id: 'd', kind: 'investigation' }))).toMatchObject({ kind: 'feature-port' });
+  });
 });
 
 // docs/specs/2026-12-08-unified-task-form.md, decisions 4 and 5.
 describe('where the editor opened', () => {
-  const origins: TaskEditorOrigin[] = ['agents', 'board', 'selection', 'slip', 'doc', 'synergy', 'finding', 'testRun'];
+  const origins: TaskEditorOrigin[] = ['agents', 'board', 'selection', 'slip', 'doc', 'synergy', 'finding', 'testRun', 'portGuide'];
 
   it('starts a new card as mine from «Агенти», a selection or a slip, nobody\'s from anywhere else', () => {
     const mine = origins.filter((o) => defaultAssignee(o, ME) === ME);
-    expect(mine).toEqual(['agents', 'selection', 'slip']);
+    expect(mine).toEqual(['agents', 'selection', 'slip', 'portGuide']);
     expect(origins.filter((o) => defaultAssignee(o, ME) === '')).toEqual(['board', 'doc', 'synergy', 'finding', 'testRun']);
   });
 
   it('folds the launch parameters of a context flow\'s new card only', () => {
-    expect(origins.filter((o) => foldedAtOpen(o, false))).toEqual(['selection', 'slip', 'doc', 'synergy', 'finding', 'testRun']);
+    expect(origins.filter((o) => foldedAtOpen(o, false))).toEqual(['selection', 'slip', 'doc', 'synergy', 'finding', 'testRun', 'portGuide']);
     expect(origins.filter((o) => foldedAtOpen(o, true))).toEqual([]);
   });
 

@@ -191,31 +191,51 @@
              each is greyed out while another is on. Auto-run is switched on only by the card's
              author. «Маркетолог» has no checkbox here: a card becomes one only from the «Нова
              задача» ▾ menu. «Розслідування» (docs/specs/2026-12-14-investigation-card.md) reads
-             data without a branch. -->
+             data without a branch. «Перенесення фічі» (docs/specs/2026-12-15-feature-port-guide.md)
+             writes an anonymised guide from the checkout, also without a branch. -->
         <div v-if="onBoard" class="task-editor__block task-editor__block--stack">
           <div class="task-editor__check-row">
             <KCheckbox
               :model-value="investigation"
               :label="t('taskEditor.investigation.label')"
-              :disabled="deepAnalysis || autoRun || marketer"
+              :disabled="deepAnalysis || autoRun || marketer || featurePort"
               @update:model-value="flipModes(withInvestigation, $event)"
             />
-            <KInfoTip :text="deepAnalysis || autoRun || marketer ? t('taskEditor.investigation.oneMode') : t('taskEditor.investigation.desc')" />
+            <KInfoTip :text="deepAnalysis || autoRun || marketer || featurePort ? t('taskEditor.investigation.oneMode') : t('taskEditor.investigation.desc')" />
+          </div>
+          <div class="task-editor__check-row">
+            <KCheckbox
+              :model-value="featurePort"
+              :label="t('taskEditor.featurePort.label')"
+              :disabled="deepAnalysis || autoRun || marketer || investigation"
+              @update:model-value="flipModes(withFeaturePort, $event)"
+            />
+            <KInfoTip :text="deepAnalysis || autoRun || marketer || investigation ? t('taskEditor.featurePort.oneMode') : t('taskEditor.featurePort.desc')" />
           </div>
           <div class="task-editor__check-row">
             <KCheckbox
               :model-value="deepAnalysis"
               :label="t('taskEditor.deepLabel')"
-              :disabled="autoRun || marketer || investigation"
+              :disabled="autoRun || marketer || investigation || featurePort"
               @update:model-value="onDeepAnalysis($event)"
             />
-            <KInfoTip :text="marketer ? t('taskEditor.notWithMarketer') : investigation ? t('taskEditor.investigation.notWith') : t('taskEditor.deepDesc')" />
+            <KInfoTip
+              :text="
+                marketer
+                  ? t('taskEditor.notWithMarketer')
+                  : investigation
+                    ? t('taskEditor.investigation.notWith')
+                    : featurePort
+                      ? t('taskEditor.featurePort.notWith')
+                      : t('taskEditor.deepDesc')
+              "
+            />
           </div>
           <div class="task-editor__check-row">
             <KCheckbox
               :model-value="autoRun"
               :label="t('minion.autoRun.label')"
-              :disabled="deepAnalysis || marketer || investigation || autoRunLocked"
+              :disabled="deepAnalysis || marketer || investigation || featurePort || autoRunLocked"
               @update:model-value="flipModes(withAutoRun, $event)"
             />
             <KInfoTip
@@ -228,7 +248,9 @@
                       ? t('minion.autoRun.notWithMarketer')
                       : investigation
                         ? t('minion.autoRun.notWithInvestigation')
-                        : t('minion.autoRun.caption')
+                        : featurePort
+                          ? t('minion.autoRun.notWithFeaturePort')
+                          : t('minion.autoRun.caption')
               "
             />
           </div>
@@ -345,6 +367,9 @@
             :project-name="firstRepo ? projectName(firstRepo) : ''"
             @update:block="accessBlock = $event"
           />
+          <!-- «Перенесення фічі» reads the checkout as it is (docs/specs/2026-12-15-feature-port-guide.md,
+               decision 2): its drift from the base is said, never a block. -->
+          <CheckoutDrift v-if="featurePort && firstRepo && !unboundRepo" :project-id="firstRepo" />
 
           <!-- Folded in a context flow (decision 4): one line says what the launch will be. -->
           <button
@@ -362,7 +387,7 @@
             <!-- «Гілка» and where it is checked out, one section: the branch name as it lands,
                  `<prefix>/<slug>`, edited where it is read (left blank, the launch names it from the
                  task with a model), then the worktree and the base it forks from. -->
-            <div v-if="!investigation" class="task-editor__branch">
+            <div v-if="!investigation && !featurePort" class="task-editor__branch">
               <div>
                 <div class="task-editor__label-group">
                   <span class="task-editor__label">{{ t('taskEditor.branch') }}</span>
@@ -428,7 +453,7 @@
 
             <!-- «Режим» — a launch choice, not a card field: Kermanych's managed session, or the
                  harness's own TUI in a terminal. -->
-            <div v-if="launchOffered && !investigation">
+            <div v-if="launchOffered && !investigation && !featurePort">
               <div class="task-editor__label-group">
                 <span class="task-editor__label">{{ t('agents.native.modeLabel') }}</span>
                 <KInfoTip :text="t('agents.native.modeHint')" />
@@ -543,6 +568,7 @@ import {
   isStaleTask,
   withAutoRun,
   withDeepAnalysis,
+  withFeaturePort,
   withInvestigation,
   type CardModes,
 } from '../../lib/tasks-view';
@@ -575,6 +601,7 @@ import KBtn from 'components/kit/KBtn.vue';
 import KKbd from 'components/kit/KKbd.vue';
 import KSkeleton from 'components/kit/KSkeleton.vue';
 import InvestigationAccess from './InvestigationAccess.vue';
+import CheckoutDrift from './CheckoutDrift.vue';
 import DocPicker from './DocPicker.vue';
 import KAttachStrip from 'components/kit/KAttachStrip.vue';
 import KHelperPicker from 'components/kit/KHelperPicker.vue';
@@ -617,6 +644,7 @@ const deepAnalysis = ref(false);
 const marketer = ref(false);
 const autoRun = ref(false);
 const investigation = ref(false);
+const featurePort = ref(false);
 // «Доступ до даних»: the servers ticked for this launch (not stored on the card) and why the
 // gate holds «Запустити» back, or '' (docs/specs/2026-12-14-investigation-card.md, decision 13).
 const ticked = ref<string[]>([]);
@@ -639,6 +667,7 @@ const fields = computed<TaskFields>(() => ({
   marketer: marketer.value,
   autoRun: autoRun.value,
   investigation: investigation.value,
+  featurePort: featurePort.value,
 }));
 
 function apply(f: TaskFields): void {
@@ -656,6 +685,7 @@ function apply(f: TaskFields): void {
   marketer.value = f.marketer;
   autoRun.value = f.autoRun;
   investigation.value = f.investigation;
+  featurePort.value = f.featurePort;
 }
 
 // The documents on the card (docs/specs/2026-12-15-task-from-doc-picker.md) and the list
@@ -706,6 +736,7 @@ const heading = computed(() => {
   if (card.value) return t('taskEditor.editTitle');
   if (deepAnalysis.value) return t('taskEditor.deepTitle');
   if (investigation.value) return t('taskEditor.investigation.title');
+  if (featurePort.value) return t('taskEditor.featurePort.title');
   return marketer.value ? t('taskEditor.marketerTitle') : t('taskEditor.newTitle');
 });
 
@@ -755,8 +786,8 @@ function onRepos(next: string[]): void {
     return;
   }
   const first = repos.value[0];
-  // An investigation works in one repository (decision 7): a new pick replaces the old one.
-  repos.value = investigation.value ? [next.find((id) => !repos.value.includes(id)) ?? next[0]!] : next;
+  // An investigation and a feature port work in one repository: a new pick replaces the old one.
+  repos.value = investigation.value || featurePort.value ? [next.find((id) => !repos.value.includes(id)) ?? next[0]!] : next;
   // A native harness cannot take a session folder: several repositories go back to «Керманич».
   if (next.length > 1 && native.value) mode.value = 'managed';
   if (repos.value[0] !== first) void loadBranches(undefined);
@@ -857,13 +888,17 @@ function onDeepAnalysis(on: boolean): void {
 }
 
 function flipModes(flip: (m: CardModes, on: boolean) => CardModes, on: boolean): void {
-  const next = flip({ deepAnalysis: deepAnalysis.value, marketer: marketer.value, investigation: investigation.value, autoRun: autoRun.value }, on);
+  const next = flip(
+    { deepAnalysis: deepAnalysis.value, marketer: marketer.value, investigation: investigation.value, featurePort: featurePort.value, autoRun: autoRun.value },
+    on,
+  );
   deepAnalysis.value = next.deepAnalysis;
   marketer.value = next.marketer;
   autoRun.value = next.autoRun;
   investigation.value = next.investigation;
-  // An investigation runs in «Керманич» in one repository, and shows its own parameters.
-  if (next.investigation) {
+  featurePort.value = next.featurePort;
+  // An investigation or a feature port runs in «Керманич» in one repository, and shows its own parameters.
+  if (next.investigation || next.featurePort) {
     mode.value = 'managed';
     folded.value = false;
     repos.value = repos.value.slice(0, 1);
@@ -906,6 +941,7 @@ function modeBlockReason(m: LaunchMode): string | undefined {
   if (m === 'managed') return undefined;
   if (request.value?.managedOnly || card.value?.synergyBranch) return t('agents.native.synergyManagedOnly');
   if (investigation.value) return t('taskEditor.investigation.managedOnly');
+  if (featurePort.value) return t('taskEditor.featurePort.managedOnly');
   if (linked.value.length) return t('repos.managedOnly');
   return undefined;
 }
@@ -1068,7 +1104,8 @@ async function onOpen(): Promise<void> {
   docChips.reset();
   clearImages();
   folded.value = foldedAtOpen(req.origin, !!stored);
-  workspaceAtOpen.value = req.workspaceId ?? store.selectedWorkspaceId;
+  // `anyWorkspace`: no workspace at all, so every workspace's projects are offered.
+  workspaceAtOpen.value = req.anyWorkspace ? undefined : (req.workspaceId ?? store.selectedWorkspaceId);
 
   let f: TaskFields;
   if (stored) {
@@ -1076,14 +1113,15 @@ async function onOpen(): Promise<void> {
     // Ids the cloud list no longer holds (a deleted project) are dropped once it is an answer.
     f.repos = f.repos.filter((id, i) => i === 0 || !projects.listRead || projects.byId.has(id));
   } else {
-    const seedRepos = req.seed?.repos ?? (store.selectedProjectId ? [store.selectedProjectId] : []);
+    const seedRepos = req.seed?.repos ?? (store.selectedProjectId && !req.anyWorkspace ? [store.selectedProjectId] : []);
     f = newTaskFields(req.origin, { ...req.seed, repos: seedRepos }, defaultsOf(seedRepos[0]), userId);
   }
   apply(f);
   openedAutoRun = f.autoRun;
   fillText(req.load ? null : draftKeyFor(req, stored), { title: f.title, text: f.text });
-  mode.value = f.investigation ? 'managed' : defaultLaunchMode(auth.provider, { synergy: !!req.managedOnly || !!stored?.synergyBranch || f.repos.length > 1 });
-  if (f.investigation) folded.value = false;
+  const checkoutMode = f.investigation || f.featurePort;
+  mode.value = checkoutMode ? 'managed' : defaultLaunchMode(auth.provider, { synergy: !!req.managedOnly || !!stored?.synergyBranch || f.repos.length > 1 });
+  if (checkoutMode) folded.value = false;
   void loadBranches(f.baseBranch || undefined);
   if (req.images?.length) void addFiles(req.images);
   targets.pending();
@@ -1209,7 +1247,7 @@ function chipLabel(c: DocChip): string {
 // while the operator has not touched that box (decisions 5 and 15).
 function onChipRead(c: DocChip): void {
   if (!nameEdited.value && !text.value.trim() && c.content !== undefined && chips.value[0]?.key === c.key) title.value = docTaskTitle(c.doc.path, c.content);
-  if (!deepTouched && !deepAnalysis.value && docTaskFraming(c.doc.path) === 'apiRequest' && !investigation.value && !marketer.value) flipModes(withDeepAnalysis, true);
+  if (!deepTouched && !deepAnalysis.value && docTaskFraming(c.doc.path) === 'apiRequest' && !investigation.value && !marketer.value && !featurePort.value) flipModes(withDeepAnalysis, true);
 }
 function addDoc(doc: HandoverDoc): void {
   void docChips.add(doc, onChipRead);
@@ -1370,7 +1408,7 @@ async function fileCard(launch: boolean): Promise<void> {
     // A card this form just created keeps its documents in the description on a retry.
     const patch = taskPatchFromFields({ ...fields.value, text: docChips.description(text.value) }, openedAutoRun, c);
     if (!(await board.updateTaskFields(c.id, patch))) throw new Error(t('taskEditor.updateFailed'));
-    openedAutoRun = autoRun.value && !deepAnalysis.value && !marketer.value && !investigation.value;
+    openedAutoRun = autoRun.value && !deepAnalysis.value && !marketer.value && !investigation.value && !featurePort.value;
     if (fresh.length && (await board.addTaskImages(c.id, fresh.map(imageToFile)))) for (const img of fresh) onCard.add(img);
   }
   if (afterOwed) {

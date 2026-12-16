@@ -40,6 +40,18 @@ export const agentAbout: typeof uk = {
     adds: 'The investigation skill after the assigned ones. No commit or documentation rules: an investigation writes nothing.',
     ends: 'With a conclusion in the session. “Fix” turns the same session into a fix/… branch with the full toolset; “Finding” files the conclusion as a finding; ✓ finishes with no commits or PR.',
   },
+  'port-guide': {
+    tagline: 'Writes an anonymous guide to build the same feature in another project',
+    when: '“New task” ▾ → “Feature port”, or the “Feature port” checkbox in the task form; the task text says which feature to carry over. The mode is stored on the card, so any launch of it — from the backlog, the Board or by a teammate — goes through this agent. Kermanych mode only. Not with the other modes; neither the Minion nor a trigger runs it.',
+    steps:
+      'Works in the project folder as it is: no worktree, no branch, only read, grep, glob and web_search; it reads the code of the workspace’s other bound projects too.\nKnows which branch the folder is on and how far it is from the base.\nFollowing the feature-port-guide skill, studies the feature’s specs and code, asking you through the decision form what to cover when needed.\nWrites the guide in fixed sections without any name of the client, product, project, repository, domain or person, and hands every version over with the submit_port_guide tool.\nKermanych searches each version for the workspace’s names and asks a fast model for any other trace of the source; you see the matches under the guide.',
+    inputs: {
+      checkout: 'The project folder’s branch and commit, and how many commits it is behind or ahead of the base.',
+      task: 'The card name, plus its description when it differs from the name.',
+    },
+    adds: 'The feature-port-guide skill after the assigned ones. No commit or documentation rules: a feature port writes nothing to the repository.',
+    ends: 'With the guide in the Log. Your remarks go as ordinary messages, and the agent answers with a new version. “Create a task →” under the latest version opens the task form for any project with the guide and Deep analysis; ✓ finishes with no commits or PR.',
+  },
   promote: {
     tagline: 'Moves a research into work with full access',
     when: 'The “▶” button of the Research panel in the avatar window (“Continue as an agent” → “New task”). A trigger can also run it. For a Deep analysis the agent gets that instruction instead.',

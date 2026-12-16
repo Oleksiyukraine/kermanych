@@ -2,7 +2,10 @@
   <!-- `turn` is ledger data for block summaries, not a row: it renders nothing at
        all, wrapper included, so it leaves no phantom gap in the log. -->
   <div v-if="entry.kind !== 'turn'" class="k-log" :class="`k-log--${entry.kind}`">
-    <KToolRow v-if="entry.kind === 'tool'" :entry="entry" :session-id="sessionId" :expand-all="expandAll" />
+    <!-- A «Перенесення фічі» guide handed over with `submit_port_guide` is the agent's answer, not
+         a tool row (docs/specs/2026-12-15-feature-port-guide.md, decision 4). -->
+    <PortGuideBlock v-if="entry.kind === 'tool' && portGuide" :entry="entry" :session-id="sessionId" :expand-all="expandAll" />
+    <KToolRow v-else-if="entry.kind === 'tool'" :entry="entry" :session-id="sessionId" :expand-all="expandAll" />
 
     <!-- assistant_text — Markdown-rendered prose, UI font -->
     <div v-else-if="entry.kind === 'assistant_text'" class="k-log__markdown" @click="onMarkdownClick" v-html="renderedText" />
@@ -62,6 +65,8 @@ import { dur, renderTime } from '../../lib/time';
 import { tokens } from '../../lib/format';
 import KToolRow from './KToolRow.vue';
 import KImageThumb from './KImageThumb.vue';
+import PortGuideBlock from 'components/agents/PortGuideBlock.vue';
+import { isPortGuideCall } from '../../lib/port-guide';
 
 // One transcript block. Tool rows delegate to KToolRow; `turn` entries are ledger
 // data for block summaries and deliberately render nothing.
@@ -91,6 +96,7 @@ const renderedText = computed(() =>
 // resolves against the app's own origin and is not a page at all. Web links keep the default
 // (the main process sends them to the default browser).
 const store = useOrchestrator();
+const portGuide = computed(() => isPortGuideCall(props.entry) && !!store.sessions.find((s) => s.id === props.sessionId)?.featurePort);
 function onMarkdownClick(e: MouseEvent): void {
   const a = e.target instanceof Element ? e.target.closest('a') : null;
   if (!a) return;

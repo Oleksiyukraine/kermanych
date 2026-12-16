@@ -578,7 +578,7 @@ line of plain text, without its markdown.
 #### One task form
 
 Every place that files or edits a Kermanych card opens the same form: «Нова задача» on «Агенти»
-(and its ▾ «Глибокий аналіз», «Маркетолог» and «Розслідування»), «Нова задача» and a card on «Дошка», a card in
+(and its ▾ «Глибокий аналіз», «Маркетолог», «Розслідування» and «Перенесення фічі»), «Нова задача» and a card on «Дошка», a card in
 «Задачі», a text selection in a transcript («Агенти», «Синергія», «Дослідження») and
 «Дослідження»'s ⊕, «Задача →» on a document, «Синергія»'s «Задача →», «Створити задачу →» on a
 finding or on a test run's problems, and a ЦТ slip's «Створити задачу». Spec:
@@ -779,6 +779,50 @@ agents carry a scan mark. Routes: `POST /sessions/from-task` takes `servers`,
 `GET /projects/:id/checkout`, `POST /sessions/:id/investigation/fix`,
 `POST /sessions/:id/investigation/finding`. Spec: `docs/specs/2026-12-14-investigation-card.md`.
 
+**«Перенесення фічі» writes an anonymised guide for building a feature in another client's project.**
+It is the fifth item of the «Нова задача» ▾ menu and a checkbox among the task form's modes, and it
+is stored on the card as `tasks.kind = 'feature-port'` (no migration). The card lives in the project
+that already has the feature; its text says which feature to carry over. The session reads like
+«Розслідування»: the project's checkout as it is, no worktree, no branch, the tools `read`, `grep`,
+`glob` and `web_search`, and the code of the workspace's other bound projects, so a feature split
+across a back end and a front end is read whole; it runs in «Керманич» only. The form drops «Гілка»,
+the worktree and «Режим», keeps one repository and warns when the checkout is behind or ahead of
+`origin/<base>`. The opening is the «Перенесення фічі» agent's instruction (editable in «ШІ-команда
+→ Агенти») followed by the default skill `feature-port-guide`: study the feature, write the guide in
+fixed sections (how to use it, what we build, what to find out in the target, decisions to agree,
+architecture and contract, phases with their checks, pitfalls, «Що зробити людині», how to verify),
+with no name of the client, product, workspace, project, repository, domain or person — every file,
+route or table name is an example. The agent hands each version over with its `submit_port_guide`
+tool, and «Лог» shows it as the agent's answer with a section under it; an earlier version is marked
+«застаріла». Kermanych checks each version twice:
+
+- **Words.** The names that identify the source workspace — its name and its projects', each bound
+  repository's `origin` owner and name and folder, the `name` of its root manifests, the host names in
+  its `.env*` files and `package.json`'s `homepage` / `repository` (public hosts left out), and its
+  members' names — searched ignoring case and separators (`Platinum-Commerce` = `platinum commerce`),
+  whole words only, a place counted once for the longest word covering it; names of three characters
+  or fewer and generic ones (`BE`, `FE`, `admin`, `web`) are skipped. The section lists each hit with
+  how often and under which heading.
+- **A model review.** The provider's fast model (`pi/smol`, no tools) reads the guide with those names
+  and lists any other fragment that identifies the source, each a verbatim quote with a reason;
+  quotes not in the text are dropped. A failed review says so with «Ще раз» and blocks nothing.
+
+The section has «Попросити прибрати» (the agent gets the hits and notes and is asked for a whole new
+version), «Копіювати» and «Створити задачу →». The last one asks «Створити попри N збігів?» while
+anything is open, then opens the ordinary task form with no repository and no workspace picked, so
+any project of any of your workspaces can be chosen (several repositories of one workspace too); the
+title is the guide's first heading, the description a paragraph for the receiving agent (the
+architecture and pitfalls are proven, the names are examples, study this project and agree the
+decisions before code) followed by the guide, «Глибокий аналіз» is ticked, and the card carries no
+«Джерело» and no line about where it came from. It can be pressed again for another target.
+Remarks go into the chat as usual. The versions are kept on this machine only (SQLite `port_guides`),
+nothing is committed to the source repository, and ✓ ends the session without commits,
+documentation or a pull request; «Зміни», «Документація» and «QA» are not shown. It does not combine
+with the other modes, «Посіпака» never takes such a card, and ЦУК does not file one. No check proves
+anonymity: the operator's reading stays the last gate. Feature-port cards and agents carry their own
+mark. Routes: `GET /sessions/:id/port-guides`, `POST /sessions/:id/port-guides/:version/review`,
+`POST /sessions/:id/port-guides/:version/ask-fix`. Spec: `docs/specs/2026-12-15-feature-port-guide.md`.
+
 **«Дозволити автовиконання» lets «Посіпака» take a card by itself.** The switch is in the
 task form, and it is stored on the
 card (`tasks.auto_run`). Only the card's author can switch it on; anyone can switch it off; and
@@ -786,7 +830,8 @@ when anyone but the author changes what the card asks for (title, description, p
 branch, branch name, model, effort, prefix, worktree, images, «Глибокий аналіз», «Маркетолог»,
 the card's kind, linked repositories), the database switches it off. It does not combine with
 «Глибокий аналіз» or «Маркетолог», which need a person to interview, nor with «Розслідування»,
-which starts behind its access check in the form.
+which starts behind its access check in the form, nor with «Перенесення фічі», whose guide the
+operator reads before it goes anywhere.
 Such cards carry the «Посіпака» mark on «Дошка» and in «Задачі». What the minion does with them
 is described under [Cloud tasks and local sessions](#cloud-tasks-and-local-sessions) →
 «Посіпака».

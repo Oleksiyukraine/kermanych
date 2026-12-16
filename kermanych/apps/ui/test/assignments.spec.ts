@@ -35,6 +35,7 @@ test('only instruction-bearing agents can be assigned to', () => {
     'minion',
     'marketer',
     'investigator',
+    'port-guide',
     'synergy',
     'synergy-implement',
     'tester',

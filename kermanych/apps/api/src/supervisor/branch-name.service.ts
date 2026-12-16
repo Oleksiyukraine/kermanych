@@ -21,7 +21,7 @@ const TURN_TIMEOUT_MS = 15_000;
 const MAX_DESCRIPTION_CHARS = 4_000;
 
 // omp's configured smol role, whatever provider the operator set it to.
-const FAST_MODEL = "pi/smol";
+export const FAST_MODEL = "pi/smol";
 
 export function branchNamePrompt(ctx: BranchContext): string {
   const description = (ctx.description ?? "").trim().slice(0, MAX_DESCRIPTION_CHARS);

@@ -20,6 +20,7 @@ import type {
   QaRunScope,
   TesterSettings,
   SynergyStepsView,
+  PortGuideVersion,
 } from '@kermanych/core';
 import { connectSocket } from '../lib/socket';
 import { api, type MessageMode } from '../lib/api';
@@ -143,6 +144,10 @@ export const useOrchestrator = defineStore('orchestrator', () => {
   // `synergy_steps` (a checkpoint or a restore was committed), so the open strip re-reads the
   // steps. The steps themselves are read on demand, never held here.
   const synergyStepsRev = ref<Record<string, number>>({});
+  // «Перенесення фічі» (docs/specs/2026-12-15-feature-port-guide.md): each feature-port session's
+  // guide versions, ascending; read when the session opens, kept current by `port_guide_update`.
+  // Absent: not read yet.
+  const portGuides = ref<Record<string, PortGuideVersion[]>>({});
   const toasts = ref<Toast[]>([]);
   // The omp model catalog for THIS machine (see loadModels). Empty until it lands — and empty
   // for good if omp cannot be read — so every picker built on it degrades to «за замовчуванням».
@@ -301,6 +306,7 @@ export const useOrchestrator = defineStore('orchestrator', () => {
       // deleted/merged session's entries for the window's whole life, and a long-running board
       // only ever added to it.
       dropTranscripts([e.sessionId]);
+      if (portGuides.value[e.sessionId]) portGuides.value = withoutKey(portGuides.value, e.sessionId);
       // Free the removed session's subagent tree too, exactly as the transcript above.
       if (subagents.value[e.sessionId]) {
         const next = { ...subagents.value };
@@ -338,6 +344,10 @@ export const useOrchestrator = defineStore('orchestrator', () => {
       previews.value = e.state ? { ...previews.value, [e.sessionId]: e.state } : withoutKey(previews.value, e.sessionId);
     } else if (e.type === 'synergy_steps') {
       synergyStepsRev.value = { ...synergyStepsRev.value, [e.sessionId]: (synergyStepsRev.value[e.sessionId] ?? 0) + 1 };
+    } else if (e.type === 'port_guide_update') {
+      // A new version, or a version whose review finished. Only a read session keeps them: one
+      // never opened reads them all when it opens.
+      putPortGuide(e.sessionId, e.guide);
     } else if (e.type === 'conflict_fix') {
       // «Виправити» on a PR conflict (docs/specs/2026-12-02-status-line-conflict-fix.md, decision 6):
       // the api's push, done or failed. The only word a native session gets of it.
@@ -673,6 +683,27 @@ export const useOrchestrator = defineStore('orchestrator', () => {
     return api.renameSession(id, name);
   }
 
+  // One version, new or changed, into a session whose versions were read (see `portGuides`).
+  function putPortGuide(sessionId: string, guide: PortGuideVersion): void {
+    const list = portGuides.value[sessionId];
+    if (!list) return;
+    const next = [...list.filter((v) => v.version !== guide.version), guide].sort((a, b) => a.version - b.version);
+    portGuides.value = { ...portGuides.value, [sessionId]: next };
+  }
+
+  // A feature-port session's guide versions (see `portGuides`). The api's answer replaces the list.
+  // A first read that fails leaves an empty list, so the log falls back to plain tool rows instead
+  // of a skeleton that never ends; the caller reports the error.
+  async function loadPortGuides(id: string): Promise<void> {
+    try {
+      const versions = await api.portGuides(id);
+      portGuides.value = { ...portGuides.value, [id]: versions };
+    } catch (e) {
+      if (!portGuides.value[id]) portGuides.value = { ...portGuides.value, [id]: [] };
+      throw e;
+    }
+  }
+
   async function loadTranscript(id: string) {
     const entries = await api.loadTranscript(id);
     putTranscript(id, entries);
@@ -954,6 +985,9 @@ export const useOrchestrator = defineStore('orchestrator', () => {
     projects,
     sessions,
     transcripts,
+    portGuides,
+    loadPortGuides,
+    putPortGuide,
     outgoing,
     snapshotReceived,
     selectedProjectId,

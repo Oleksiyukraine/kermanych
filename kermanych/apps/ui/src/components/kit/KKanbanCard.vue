@@ -29,6 +29,7 @@
       <KAnalysisMark v-if="deepAnalysis" />
       <KMarketerMark v-if="marketer" />
       <KInvestigationMark v-if="investigation" />
+      <KFeaturePortMark v-if="featurePort" />
       <!-- «Посіпака» on the author's machine may take it; when its run stopped on a choice, the
            card says so «На ревʼю», where cards wait on a person; when it found nothing to change,
            «Завершені» says so, muted. The predicates exclude each other: one mark at most. -->
@@ -70,6 +71,7 @@ import KAvatar from './KAvatar.vue';
 import KAnalysisMark from './KAnalysisMark.vue';
 import KMarketerMark from './KMarketerMark.vue';
 import KInvestigationMark from './KInvestigationMark.vue';
+import KFeaturePortMark from './KFeaturePortMark.vue';
 import KMinionMark from './KMinionMark.vue';
 import KDecisionMark from './KDecisionMark.vue';
 import KNotNeededMark from './KNotNeededMark.vue';
@@ -92,6 +94,8 @@ const props = defineProps<{
   marketer?: boolean | undefined;
   // A «Розслідування» card (KInvestigationMark, docs/specs/2026-12-14-investigation-card.md).
   investigation?: boolean | undefined;
+  // A «Перенесення фічі» card (KFeaturePortMark, docs/specs/2026-12-15-feature-port-guide.md).
+  featurePort?: boolean | undefined;
   // «Дозволити автовиконання» (KMinionMark).
   autoRun?: boolean | undefined;
   // «Потрібне рішення», worded (lib/minion.ts minionReasonText); absent when nothing waits.
