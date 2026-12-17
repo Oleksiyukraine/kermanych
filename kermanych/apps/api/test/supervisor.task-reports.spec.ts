@@ -147,7 +147,7 @@ describe("a managed turn", () => {
 describe("a native turn", () => {
   it("queues the history the harness's turn just produced", async () => {
     const events$ = new Subject<NativeEvent>();
-    const native = { events$, live: () => ({}) } as unknown as NativeSessionService;
+    const native = { events$, live: () => ({}), usePrLookup: () => {} } as unknown as NativeSessionService;
     const { registry, project } = make(native);
     const s = registry.createSession({ projectId: project.id, taskId: "task-1", name: "A", task: "t", worktreePath: "/tmp/wt", branch: "feature/a", baseBranch: "dev", native: true, runtime: "claude-code" });
     const entries: TranscriptEntry[] = [

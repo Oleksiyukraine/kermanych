@@ -209,6 +209,19 @@ const scopeOptions = computed(() => AI_TEAM_SCOPES.map((s) => ({ value: s, label
 function setScope(s: string): void {
   scope.value = s as AiScope;
 }
+// A link may still name the scope it means (`?scope=project`, the sidebar's «Посіпака» mark):
+// taken once, then replaced away so the URL never contradicts the switcher.
+watch(
+  () => route.query.scope,
+  (s) => {
+    if (typeof s !== 'string') return;
+    if ((AI_TEAM_SCOPES as readonly string[]).includes(s)) scope.value = s as AiScope;
+    const query = { ...route.query };
+    delete query.scope;
+    void router.replace({ query });
+  },
+  { immediate: true },
+);
 
 // The three subjects, each from the sidebar selection or the session. The LOCAL project row
 // carries this machine's name for an unpublished project; the CLOUD row is the source of truth.

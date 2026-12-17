@@ -229,7 +229,7 @@ config). claude's own trust dialog is unchanged.
 | `PermissionRequest` | `waiting_input` |
 | `Stop` | `done` / `in_review` (managed rule) |
 | `Interrupt` | `done` / `in_review` |
-| pty exit | `stopped` |
+| pty exit | `stopped`; `in_review` stays (docs/specs/2026-12-17-native-session-own-pr.md) |
 
 - `request_user_input` is codex's ask-the-operator tool [INFERENCE: not observed]; checked in
   the smoke.

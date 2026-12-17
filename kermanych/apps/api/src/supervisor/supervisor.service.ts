@@ -252,7 +252,7 @@ import {
 import { claimTaskForLaunch, createTask, deleteTask, findOpenTaskOfKind, getTask, listProjects, patchQaItems, patchTask, releaseLaunchClaim, setQaChecklistIfEmpty, type CloudProject, type AiTrigger, type Task, type TaskSource } from "@kermanych/cloud";
 import { AuthService } from "../auth/auth.service";
 import { ModelsService } from "../models/models.service";
-import { NativeSessionService, nativeUnsupported, ompFileMessages } from "../native/native-session.service";
+import { NativeSessionService, nativeUnsupported, ompFileMessages, type NativePrHost } from "../native/native-session.service";
 import { idleChats, onChatResident } from "../assistant/rpc-chat-pool";
 import { CodedError } from "../management/coded-error";
 import { limit } from "../runtime/limit";
@@ -817,6 +817,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // The pull-request tools (docs/specs/2026-12-07-git-providers.md, decision 3) read and record
     // through this service: the browser server cannot inject it, since this one depends on it.
     this.browser?.usePrTools(this);
+    // A native session's PR opened by the agent itself is found on its branch's host.
+    this.native?.usePrLookup((s) => this.nativePrHost(s));
     // «Тестувальник»: a verdict or a composed checklist reaches every open card view.
     this.browser?.qaChecklistChanged$.subscribe(({ taskId, checklist }) => this.events.next({ type: "qa_checklist_update", taskId, checklist }));
     // A raised limit starts waiting sessions at once, a lowered one stops nothing (decision 5);
@@ -6805,6 +6807,15 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     const remote = parseRemote(origin, provider) ?? (stored ? { provider, host: stored.host, path: stored.path } : null);
     const host = remote?.host ?? stored?.host ?? GIT_PROVIDER_DEFAULT_HOST[provider];
     return { provider, token, stored, remote, host: createGitHost(provider, host, token, { etags }) };
+  }
+
+  // Where a native session's own branch would have its pull request (NativePrLookup): a branch
+  // that is not its base and already reached `origin` — no host request before the push.
+  private async nativePrHost(s: Session): Promise<NativePrHost | undefined> {
+    const r = this.prRepos(s)[0];
+    if (!r || !s.branch || s.branch === r.base || !(await this.branchPushed(r.dir, s.branch))) return undefined;
+    const src = await this.prSource(r);
+    return src.host && src.remote ? { host: src.host, remote: src.remote } : undefined;
   }
 
   // The session's own PRs of a branch listing: into the repository's base (when one is known),

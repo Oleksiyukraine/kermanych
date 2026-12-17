@@ -31,7 +31,10 @@ import KIcon from './KIcon.vue';
 // is the question the rail gets scanned for. The active row gets a subtle surface
 // highlight — no colour fill, no initials chip. A project where «Посіпака» is activated on this
 // machine (docs/specs/2026-10-23-minion-auto-run.md, decision 6) carries its bot mark before the
-// name: it says the backlog may move without the operator, not that anything waits. Right of it,
+// name: it says the backlog may move without the operator, not that anything waits. With
+// `minionLink` on (the sidebar, docs/specs/2026-12-17-sidebar-minion-link.md) the mark stands on
+// every row, faint where the minion is not activated, and is a button to «Посіпака»'s page — a
+// sibling laid over a placeholder in the row, for the same reason as the «⋮» below. Right of it,
 // the project's MCP mark (docs/specs/2026-12-02-sidebar-mcp-mark.md): a plug whose tooltip lists
 // the servers its sessions get, grey with advice on adding one when there are none.
 //
@@ -56,6 +59,10 @@ const props = withDefaults(
     draggable?: boolean;
     // «Посіпака» is activated for this project on this machine (MinionState.projects).
     minion?: boolean;
+    // The mark is on every row and opens «Посіпака»'s page (`minion` event); faint while `minion`
+    // is off. Off in the header switcher, whose rows only select: there the mark shows only
+    // where the minion is active, and is not a control.
+    minionLink?: boolean;
     // The project's MCP servers (stores/mcp-summary.ts); absent while unknown or unbound, and
     // then there is no mark at all.
     mcp?: McpRailEntry | undefined;
@@ -64,10 +71,10 @@ const props = withDefaults(
     // Its menu is open: the «⋮» stays on screen while the pointer is away.
     menuOpen?: boolean;
   }>(),
-  { indent: false, draggable: false, minion: false, mcp: undefined, menu: false, menuOpen: false },
+  { indent: false, draggable: false, minion: false, minionLink: false, mcp: undefined, menu: false, menuOpen: false },
 );
 
-const emit = defineEmits<{ dragstart: [id: string]; dragend: []; menu: [request: RowMenuRequest] }>();
+const emit = defineEmits<{ dragstart: [id: string]; dragend: []; menu: [request: RowMenuRequest]; minion: [] }>();
 
 const { t } = useI18n();
 
@@ -127,6 +134,9 @@ const label = computed(() => {
 });
 const initials = computed(() => initialsOf(props.project.name, '#'));
 const menuLabel = computed(() => t('kit.railItem.menu', { name: props.project.name }));
+const minionLabel = computed(() =>
+  t(props.minion ? 'kit.railItem.minionOn' : 'kit.railItem.minionOff', { name: props.project.name }),
+);
 
 const rowEl = ref<HTMLButtonElement | null>(null);
 
@@ -166,7 +176,8 @@ function onDragStart(e: DragEvent): void {
       <span class="k-rail__initials" aria-hidden="true">{{ initials }}</span>
       <!-- Aria-hidden like the badge: the button's label says it. `k-rail__minion` names the slot
            so the minified rail can hide it with the name. -->
-      <KIcon v-if="minion" name="minion" class="k-rail__minion" />
+      <span v-if="minionLink" class="k-rail__minion k-rail__minion-slot" aria-hidden="true"></span>
+      <KIcon v-else-if="minion" name="minion" class="k-rail__minion" />
       <!-- Its own bubble, over the row's: hovering the plug swaps the row's tooltip for the list. -->
       <span v-if="mcp" class="k-rail__mcp" :class="`k-rail__mcp--${mcpTone}`" v-tip.lines="mcpTip" aria-hidden="true">
         <KIcon name="integrations" />
@@ -176,6 +187,17 @@ function onDragStart(e: DragEvent): void {
            can hide it; the look lives in KAttentionBadge. -->
       <KAttentionBadge class="k-rail__agents" :attention="attention" />
     </button>
+    <!-- Over the placeholder above, same box and column. `k-rail__minion` lets the minified rail
+         hide it together with the placeholder. -->
+    <button
+      v-if="minionLink"
+      class="k-rail__minion k-rail__minion-link"
+      :class="{ 'k-rail__minion-link--off': !minion, 'k-rail__minion-link--indent': indent }"
+      type="button"
+      v-tip="minionLabel"
+      :aria-label="minionLabel"
+      @click.stop="emit('minion')"
+    ><KIcon name="minion" /></button>
     <!-- Over the mark's slot, not in the row: it takes turns with the mark (hover, focus, open
          menu) and the name never reflows when it appears. `k-rail__more` names it so the
          minified rail hides it; the right click is the way to the menu there. -->
@@ -315,6 +337,59 @@ function onDragStart(e: DragEvent): void {
 .k-rail__minion {
   --k-icon-size: var(--k-icon-sm);
   color: var(--k-muted);
+}
+
+// Holds the mark's place in the row so the name never moves; the button lies over it.
+.k-rail__minion-slot {
+  flex: none;
+  width: var(--k-icon-sm);
+  height: var(--k-icon-sm);
+}
+
+// A 20px hit box centred on the slot: the row's border + its left padding, less the 3px the box
+// is wider than the icon on each side.
+.k-rail__minion-link {
+  position: absolute;
+  top: 50%;
+  left: calc(1px + var(--k-sp-3) - 3px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: var(--k-r);
+  background: transparent;
+  cursor: pointer;
+  transform: translateY(-50%);
+  transition: color 0.12s, opacity 0.12s;
+
+  &:hover {
+    color: var(--k-text);
+  }
+
+  &:focus-visible {
+    outline: 1px solid var(--k-accent);
+    outline-offset: 1px;
+  }
+}
+
+// Matches `.k-rail--indent`'s 48px padding.
+.k-rail__minion-link--indent {
+  left: calc(1px + 48px - 3px);
+}
+
+// Not activated: the faint grey of the MCP mark's «nothing connected», not the error red — on
+// most projects the minion is off by choice, and red belongs to the attention badge.
+.k-rail__minion-link--off {
+  color: var(--k-faint);
+  opacity: 0.6;
+
+  &:hover,
+  &:focus-visible {
+    opacity: 1;
+  }
 }
 
 // The plug is `KToolCommandsRow`'s MCP mark. Its colours stay off the accent and the green, which

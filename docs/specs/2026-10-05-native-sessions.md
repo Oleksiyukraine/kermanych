@@ -95,14 +95,16 @@ Agreed with the operator (session `clear-omp-clear-claude-code`, 2026-10-05):
   | `PreToolUse` `AskUserQuestion`/`ExitPlanMode`, `PermissionRequest`, `Notification` `permission_prompt`/`elicitation_dialog`/`elicitation_url_dialog`/`agent_needs_input` | `tool_execution_start` `ask`, `tool_approval_requested` | `waiting_input` |
   | `Stop` | `agent_end` | `done`, or `in_review` (below) |
   | — | `agent_end` with `stopReason: "error"` | `error` + message |
-  | pty exit | pty exit | `stopped` |
+  | pty exit | pty exit | `stopped`; `in_review` stays (below) |
 
   `in_review` follows the managed rule: the session already has a PR (`prOpened`), or a
   «Закоміти» helper is landing on it.
 - **After every turn (`Stop` / `agent_end`)** the adapter reads the session file and
   writes: **usage** as an absolute total (`RegistryService.setUsage`; claude deduped by
   `message.id`, cost unknown → `0`; omp sums `usage.cost.total`), the **model** last used,
-  the **PR link** (`PR_URL_RE`) when a «Створити ПР» helper armed it → `prOpened`, and a
+  the **PR link** (`PR_URL_RE`) when a «Створити ПР» helper armed it → `prOpened` — else a
+  PR the agent opened on its own, looked up on the git host by the session's branch
+  (docs/specs/2026-12-17-native-session-own-pr.md) — and a
   `transcript_reset` with the history. claude's file is read ~300 ms late — the `Stop`
   hook fires before the transcript is flushed.
 - **History** (`GET /sessions/:id/transcript`, used by Сесія/Документація) is read from
@@ -132,7 +134,8 @@ Agreed with the operator (session `clear-omp-clear-claude-code`, 2026-10-05):
   continues the conversation the operator last had open.
 - **Lifecycle.** Stop/delete/finish kill the pty (SIGHUP, SIGKILL after 3 s); restart =
   kill, wait for exit, resume. The api writes `stopped` for running native rows on
-  shutdown, and on start sets native rows left in an active status to `stopped` (their
+  shutdown (a row at rest on `in_review` keeps it, as at a pty exit), and on start sets
+  native rows left in an active status to `stopped` (their
   pty died with the previous process). The idle reaper does not apply.
 - **Not available for native** (`native_unsupported`): model and effort changes,
   `/compact` and other harness commands from the composer, interactive answers

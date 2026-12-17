@@ -127,7 +127,7 @@ function make(opts: { native?: boolean; review?: (prompt: string) => Promise<str
   const changes: PortGuideVersion[] = [];
   guides.changes$.subscribe(({ guide }) => changes.push(guide));
   const none = undefined;
-  const native = opts.native ? ({ events$: { subscribe: () => {} } } as unknown as NativeSessionService) : none;
+  const native = opts.native ? ({ events$: { subscribe: () => {} }, usePrLookup: () => {} } as unknown as NativeSessionService) : none;
   const sup = new SupervisorService(
     registry, worktree as unknown as WorktreeService, auth, skills, models,
     native, none, none, none, none, none, none, none, none, none, none, none, none, none, guides,

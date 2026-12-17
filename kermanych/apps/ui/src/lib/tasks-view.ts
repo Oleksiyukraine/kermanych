@@ -33,21 +33,22 @@ export type CardModes = { deepAnalysis: boolean; marketer: boolean; investigatio
 
 const NO_MODES: CardModes = { deepAnalysis: false, marketer: false, investigation: false, featurePort: false, autoRun: false };
 
-// Checking one mode clears the others; unchecking touches only itself.
+// Turning deep analysis on clears the others; turning it off touches only itself.
 export function withDeepAnalysis(modes: CardModes, on: boolean): CardModes {
   return on ? { ...NO_MODES, deepAnalysis: true } : { ...modes, deepAnalysis: false };
 }
 
-export function withAutoRun(modes: CardModes, on: boolean): CardModes {
-  return on ? { ...NO_MODES, autoRun: true } : { ...modes, autoRun: false };
+/** The task form's «Тип задачі»: a plain task, or one of the modes. */
+export type CardType = 'task' | keyof CardModes;
+
+// The type the modes read as: the first one on (the form keeps at most one), else a plain task.
+export function cardTypeOf(modes: CardModes): CardType {
+  return (Object.keys(modes) as (keyof CardModes)[]).find((k) => modes[k]) ?? 'task';
 }
 
-export function withInvestigation(modes: CardModes, on: boolean): CardModes {
-  return on ? { ...NO_MODES, investigation: true } : { ...modes, investigation: false };
-}
-
-export function withFeaturePort(modes: CardModes, on: boolean): CardModes {
-  return on ? { ...NO_MODES, featurePort: true } : { ...modes, featurePort: false };
+// Picking a type clears every other mode.
+export function withCardType(type: CardType): CardModes {
+  return type === 'task' ? { ...NO_MODES } : { ...NO_MODES, [type]: true };
 }
 
 /** How a NEW card starts: the «Нова задача» menu's items. */

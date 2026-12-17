@@ -903,13 +903,9 @@ export const en: MessageSchema = {
   // pauses as the operator reads them, the map strip and the «ШІ-команда» card.
   minion: {
     autoRun: {
-      label: 'Allow auto-run',
+      label: 'Auto-run (Minion)',
       caption: 'The Minion on the author’s machine may take the task by itself',
       authorOnly: 'Only the task’s author can allow auto-run',
-      notWithDeep: 'Not with deep analysis: that agent interviews you, and the Minion works with nobody there',
-      notWithMarketer: 'Not with Marketer: that agent interviews you, and the Minion works with nobody there',
-      notWithInvestigation: 'Not with Investigation: it starts from the form, where data access is shown',
-      notWithFeaturePort: 'Not with Feature port: you read and correct the guide, so a person is always there',
     },
     needsDecision: 'Decision needed',
     notNeeded: 'Not needed',
@@ -940,7 +936,7 @@ export const en: MessageSchema = {
       resume: 'Resume',
     },
     panel: {
-      lead: 'Takes your own tasks marked «Allow auto-run» in this project and brings them to a PR on this machine by itself: it does not ask, it decides within the task, and whatever needs your decision it leaves «In review».',
+      lead: 'Takes your own tasks of type «Auto-run (Minion)» in this project and brings them to a PR on this machine by itself: it does not ask, it decides within the task, and whatever needs your decision it leaves «In review».',
       active: 'active on this machine',
       activate: 'Activate on this machine',
       deactivate: 'Deactivate',
@@ -985,15 +981,19 @@ export const en: MessageSchema = {
     defaultOption: 'default',
     deepLabel: 'Deep analysis',
     deepDesc: 'The agent first studies the code and asks you about every decision, writes them into the task document, and starts coding only once you approve.',
-    notWithMarketer: 'Not with Marketer: a task has one mode at most.',
+    // «Тип задачі»: the card's mode, one at most, picked in one select.
+    cardType: {
+      label: 'Task type',
+      task: 'Regular task',
+      taskDesc: 'The agent gets to work right away — no interview, no special mode.',
+      marketerFixed: 'A Marketer task is chosen only from the “New task” ▾ menu and keeps its type.',
+    },
     // «Розслідування» (docs/specs/2026-12-14-investigation-card.md): the mode, «Доступ до даних»
     // and the checkout's drift.
     investigation: {
       label: 'Investigation',
       title: 'Investigation',
       desc: 'The agent finds out what happened to a record or an incident: it reads the code and the data through the repository’s MCP servers, with no branch and no changes. The conclusion: a timeline, the cause with a link to the code, the evidence and a verdict.',
-      oneMode: 'A task has one mode at most.',
-      notWith: 'Not with Investigation: a task has one mode at most.',
       managedOnly: 'An investigation runs in Kermanych only: the other modes do not restrict the agent’s tools.',
       access: 'Data access',
       accessHint: 'The repository’s MCP servers, checked on this machine the way a session starts them. Every ticked one must work to launch; untick one this question does not need.',
@@ -1019,8 +1019,6 @@ export const en: MessageSchema = {
       label: 'Feature port',
       title: 'Feature port',
       desc: 'The agent studies a feature of this project and writes an anonymous guide to build the same one in another: it reads the code without a branch or changes, and Kermanych checks the text for names of the source. Under the guide, “Create a task →” for any project.',
-      oneMode: 'A task has one mode at most.',
-      notWith: 'Not with Feature port: a task has one mode at most.',
       managedOnly: 'A feature port runs in Kermanych only: the other modes do not restrict the agent’s tools.',
     },
     qaTitle: 'QA checklist',
@@ -4455,6 +4453,9 @@ export const en: MessageSchema = {
       orphan: ' · outside the cloud',
       menu: 'Actions for “{name}”',
       minion: ' · Minion active on this machine',
+      // The mark's own tooltip in the sidebar (docs/specs/2026-12-17-sidebar-minion-link.md).
+      minionOn: 'Minion is active for “{name}” on this machine. Open the Minion page',
+      minionOff: 'Minion is not connected to “{name}”. Open the Minion page to connect it',
       // The MCP mark (docs/specs/2026-12-02-sidebar-mcp-mark.md): its tooltip, one item per line.
       mcpCount: 'MCP servers: {count}',
       mcpUnset: 'not set: {vars}',
