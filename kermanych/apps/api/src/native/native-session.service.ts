@@ -13,13 +13,14 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { Subject, type Subscription } from "rxjs";
 import { getSessionMessages, type SessionMessage, type GetSessionMessagesOptions } from "@anthropic-ai/claude-agent-sdk";
-import { ACTIVE_STATUSES, type NativeHarness, type Session, type SessionStatus, type Usage } from "@kermanych/core";
+import { ACTIVE_STATUSES, type NativeHarness, type RepoRef, type Session, type SessionStatus, type Usage } from "@kermanych/core";
 import { RegistryService, type LedgerSource, type UsageHourEntry } from "../registry/registry.service";
 import { TerminalService } from "../terminal/terminal.service";
 import { CodedError } from "../management/coded-error";
 import { claudeHistoryToOmp } from "../runtime/claude-history";
 import { messagesToTranscript, type OmpMessage, type Rehydrated } from "../supervisor/messages-to-transcript";
-import { firstPrUrl } from "../supervisor/pr-url";
+import { allPrUrls, firstPrUrl } from "../supervisor/pr-url";
+import type { GitHost } from "../git-host/git-host";
 import { recordSelfInstall, selfInstallEligible, shellCommandsIn } from "../worktree/self-install";
 import { claudeMcpConfigPath, claudeSettingsPath, codexConfigArgs, codexHookPath, NATIVE_TOKEN_ENV, NATIVE_URL_ENV, ompExtensionPath } from "./native-hooks";
 import { BrowserMcpService } from "../browser/browser-mcp.service";
@@ -37,6 +38,12 @@ export type NativeEvent =
 
 // claude's switch off the alternate screen (core NativeSettings.claudeFullScreen).
 export const CLAUDE_INLINE_ENV = "CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN";
+
+// Where a native session's branch would have its pull request: the session's own repository on
+// its git host. Undefined while it cannot have one: no branch of its own, the branch not on
+// `origin`, no host known. SupervisorService provides it (usePrLookup).
+export type NativePrHost = { host: GitHost; remote: RepoRef };
+export type NativePrLookup = (s: Session) => Promise<NativePrHost | undefined>;
 
 // The live overlay the supervisor merges over a native row while its harness runs.
 export type NativeLive = Pick<Session, "status" | "currentTool" | "error" | "terminalId">;
@@ -443,6 +450,8 @@ export class NativeSessionService implements OnModuleInit, OnModuleDestroy {
   private sub: Subscription;
   // The SDK's history reader — a test seam.
   readClaudeHistory: (sessionId: string, options?: GetSessionMessagesOptions) => Promise<SessionMessage[]> = getSessionMessages;
+  // Without it only a PR opened after «Створити ПР» is seen (the supervisor hands it over; specs may not).
+  private prLookup?: NativePrLookup;
 
   constructor(
     private registry: RegistryService,
@@ -475,7 +484,7 @@ export class NativeSessionService implements OnModuleInit, OnModuleDestroy {
   }
 
   // App close: TerminalService kills every pty, and their exit events may never be processed,
-  // so the rows are written `stopped` here — reopening shows «Продовжити», not a stale state.
+  // so the rows are written here — reopening shows «Продовжити», not a stale state.
   // A harness caught mid-turn (working, or waiting on the operator inside a turn) is marked first:
   // the next start continues that turn (docs/specs/2026-12-05-resume-agents-after-restart.md,
   // decision 3). A managed row is marked while its turn runs; a native one only here, from the
@@ -485,9 +494,14 @@ export class NativeSessionService implements OnModuleInit, OnModuleDestroy {
     const rows = new Map(this.registry.listSessions().map((s) => [s.id, s]));
     for (const [id, run] of this.runs) {
       if (ACTIVE_STATUSES.includes(run.status)) this.registry.setTurnOpen(id, rows.get(id)?.lastActivityAt ?? new Date().toISOString());
-      this.persist(id, "stopped");
+      // A session at rest on review (its PR) stays there, as at a pty exit (onExit).
+      this.persist(id, run.status === "in_review" ? "in_review" : "stopped");
     }
     this.runs.clear();
+  }
+
+  usePrLookup(lookup: NativePrLookup): void {
+    this.prLookup = lookup;
   }
 
   isRunning(id: string): boolean {
@@ -877,11 +891,18 @@ export class NativeSessionService implements OnModuleInit, OnModuleDestroy {
     // are checked for a self-made install like the managed stream's; the `changed` below carries it.
     if (selfInstallEligible(session)) recordSelfInstall(this.registry, session, shellCommandsIn(messages));
     const transcript = messagesToTranscript(messages);
-    const prUrl = run?.prRequested && !session.prOpened ? this.prUrlIn(messages.slice(run.prFrom ?? 0)) : undefined;
-    if (run && prUrl) {
-      run.prRequested = false;
-      this.registry.updateSession(id, { prOpened: true, prUrl, prOpenedAt: new Date().toISOString() });
-      if (run.status === "done") this.setStatus(id, run, "in_review");
+    if (!session.prOpened) {
+      const armed = run?.prRequested ? this.prUrlIn(messages.slice(run.prFrom ?? 0)) : undefined;
+      const prUrl = armed ?? (await this.branchPrUrl(session, transcript));
+      // The host lookup awaited: a concurrent read may have recorded the PR meanwhile.
+      if (prUrl && !this.registry.listSessions().find((s) => s.id === id)?.prOpened) {
+        this.registry.updateSession(id, { prOpened: true, prUrl, prOpenedAt: new Date().toISOString() });
+        const live = this.runs.get(id);
+        if (live) {
+          live.prRequested = false;
+          if (live.status === "done") this.setStatus(id, live, "in_review");
+        }
+      }
     }
     this.events$.next({ type: "transcript", sessionId: id, transcript });
     this.events$.next({ type: "changed", sessionId: id });
@@ -891,6 +912,24 @@ export class NativeSessionService implements OnModuleInit, OnModuleDestroy {
   private prUrlIn(messages: OmpMessage[]): string | undefined {
     const { entries, full } = messagesToTranscript(messages);
     return firstPrUrl(entries, full);
+  }
+
+  // A PR the agent opened on its own — `gh pr create`, a skill of the repository, by hand — on
+  // the session's branch, as the git host lists it: a PR URL in the text alone (another branch's,
+  // somebody's «please follow …/pull/N») never counts. Only PRs opened since the session, open or
+  // merged (a reused branch name's old PR, or one closed unmerged, is not this session's). The
+  // one the conversation names wins, then an open one. A host failure is no PR this turn.
+  private async branchPrUrl(session: Session, transcript: Rehydrated): Promise<string | undefined> {
+    if (!this.prLookup || !session.branch) return undefined;
+    const at = await this.prLookup(session).catch(() => undefined);
+    if (!at) return undefined;
+    const since = Date.parse(session.createdAt);
+    const pulls = (await at.host.pullsByBranch(at.remote, session.branch, "all").catch(() => [])).filter(
+      (p) => p.headBranch === session.branch && p.state !== "closed" && Date.parse(p.createdAt) >= since,
+    );
+    if (!pulls.length) return undefined;
+    const named = new Set(allPrUrls(transcript.entries, transcript.full).map((u) => u.toLowerCase()));
+    return (pulls.find((p) => named.has(p.url.toLowerCase())) ?? pulls.find((p) => p.state === "open") ?? pulls[0]!).url;
   }
 
   // The rest state after a turn: on review when the branch has a PR or a «Закоміти» landed.
@@ -925,7 +964,9 @@ export class NativeSessionService implements OnModuleInit, OnModuleDestroy {
 
   private onExit(id: string, run: Run): void {
     this.runs.delete(id);
-    this.persist(id, "stopped");
+    // A turn cut mid-way, or a session at rest without a PR, is `stopped`. One at rest on review
+    // stays there: its PR still waits on review and merge, and the board must show «На рев'ю».
+    this.persist(id, run.status === "in_review" ? "in_review" : "stopped");
     run.onExit();
     this.events$.next({ type: "changed", sessionId: id });
   }

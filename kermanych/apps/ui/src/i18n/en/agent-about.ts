@@ -5,7 +5,7 @@ import type { agentAbout as uk } from '../uk/agent-about';
 export const agentAbout: typeof uk = {
   minion: {
     tagline: 'Picks up cards allowed to auto-run and works them on its own',
-    when: 'There is no button: once a minute the Minion looks for your backlog cards marked “Allow auto-run” (not deep analysis) and takes one when a slot is free. A trigger cannot run it.',
+    when: 'There is no button: once a minute the Minion looks for your backlog cards of type “Auto-run (Minion)” and takes one when a slot is free. A trigger cannot run it.',
     steps:
       'Opens its own session in its own worktree; the ask tool is off, so it cannot ask the operator.\nChecks whether the card still applies.\nMakes the smallest change; if it would touch an API, schema, migration or dependency, it stops and asks for a decision.\nChecks the work against the acceptance criteria, runs the checks and commits without pushing or opening a PR.\nIt has 2 hours; then it is asked to wrap up, and 10 minutes later the turn is stopped.',
     inputs: {

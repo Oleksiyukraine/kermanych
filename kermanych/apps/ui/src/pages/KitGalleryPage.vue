@@ -288,11 +288,14 @@
             :project="r.project"
             :active="r.project.id === wsDragged"
             :attention="r.attention"
+            :minion="!!r.minion"
+            minion-link
             :mcp="r.mcp"
             indent
             draggable
             menu
             :menu-open="galleryMenu?.rowId === r.project.id"
+            @minion="lastAction = `minion: ${r.project.id}`"
             @menu="openGalleryMenu(r.project.id, r.project.name, $event, galleryProjectMenu(r.project))"
             @dragstart="wsDragged = $event"
             @dragend="wsDragged = ''"
@@ -1277,13 +1280,15 @@ const logSamples: TranscriptEntry[] = [
 // One row per attention level, top priority first, so every mark the sidebar can wear shows —
 // plus a running pill that also carries the error flag.
 // The MCP mark's three looks: servers (p1), a server missing its variable (p4), none (p5); the
-// unbound p2 has no checkout to read, so no mark.
-const railProjects: { project: RailProject; active: boolean; attention: Attention; workspaceId: string; mcp?: McpRailEntry }[] = [
+// unbound p2 has no checkout to read, so no mark. In the tree every row carries the «Посіпака»
+// link: bright on p1, where it is active, faint on the rest.
+const railProjects: { project: RailProject; active: boolean; attention: Attention; workspaceId: string; mcp?: McpRailEntry; minion?: boolean }[] = [
   {
     project: { id: 'p1', name: 'api-gateway', state: 'bound' },
     active: true,
     attention: { ...NO_ATTENTION, input: 1, running: 3 },
     workspaceId: 'w1',
+    minion: true,
     mcp: { servers: [{ name: 'project-docs', seenBy: ['omp', 'claude'], unset: [] }, { name: 'playwright', seenBy: ['omp', 'claude', 'codex'], unset: [] }], hidden: [], errors: [] },
   },
   { project: { id: 'p2', name: 'web client', state: 'unbound' }, active: false, attention: NO_ATTENTION, workspaceId: 'w1' },
