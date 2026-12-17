@@ -220,9 +220,18 @@ describe("ManagementChatService", () => {
     turns = [reply("ок")];
     await svc.ask(ask("/el10 що в нас із ризиками?"), "u1");
     const el10 = DEFAULT_HELPERS.find((h) => h.name === "el10")!;
-    expect(sent[0]?.text).toContain(el10.body.trim());
+    expect(sent[0]?.text).toContain(el10.body.uk.trim());
     expect(sent[0]?.text).toContain("що в нас із ризиками?");
     expect(sent[0]?.text).not.toContain("/el10");
+  });
+
+  it("gives the helper's instruction in the operator's UI language", async () => {
+    const svc = make();
+    turns = [reply("ok")];
+    await svc.ask({ ...ask("/el10 how are our risks?"), locale: "en" }, "u1");
+    const el10 = DEFAULT_HELPERS.find((h) => h.name === "el10")!;
+    expect(sent[0]?.text).toContain(el10.body.en.trim());
+    expect(sent[0]?.text).not.toContain(el10.body.uk.trim());
   });
 
   it("reports the helper it expanded", async () => {

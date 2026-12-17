@@ -93,7 +93,8 @@ declare global {
     stop: (sessionId: string) => void;
     openDevTools: (sessionId: string) => void;
     // Resolves with the clicked element, or null when cancelled (Esc / cancelPick / navigation).
-    pick: (sessionId: string) => Promise<KermanychBrowserPick | null>;
+    // `hint` is the overlay's how-to banner, in the UI language.
+    pick: (sessionId: string, hint: string) => Promise<KermanychBrowserPick | null>;
     cancelPick: (sessionId: string) => void;
     // Type a «Тестувальник» account into the page's sign-in form and submit it; a page with no
     // form opens `loginUrl` first when it is given (docs/specs/2026-11-08-synergy-login-and-session-env.md).
@@ -185,6 +186,9 @@ declare global {
       onBootStatus?: (cb: (status: KermanychBootStatus) => void) => () => void;
       // The applied theme's canvas colour, kept by main as the next launch's window background.
       reportTheme?: (background: string) => void;
+      // Electron only, optional for the same stale-preload reason. The UI language, so main's own
+      // text (the menu-bar icon, the OAuth return page) follows it.
+      setLocale?: (locale: 'uk' | 'en') => void;
       // Electron only. The renderer cannot receive a browser redirect, so main
       // runs a one-shot loopback listener and resolves with the PKCE code.
       // Optional so a stale packaged preload degrades to the browser flow

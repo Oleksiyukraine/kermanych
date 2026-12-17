@@ -114,7 +114,7 @@ test("one undecodable frame yields exactly one warning notice and the stream kee
   await rpc.stop();
 
   expect(notices).toHaveLength(1);
-  expect(notices[0]).toMatchObject({ level: "warn", message: "втрачено кадр від omp" });
+  expect(notices[0]).toMatchObject({ level: "warn", message: "втрачено 1 кадр від omp", code: "frames_lost", params: { count: 1 } });
   expect(rpc.droppedFrames).toBe(1);
   expect(deltas).toBe(3);
 });

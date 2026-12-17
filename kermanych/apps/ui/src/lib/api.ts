@@ -904,6 +904,9 @@ export const api = {
   setLimitPauseSettings: (s: LimitPauseSettings): Promise<LimitPauseSettings> =>
     put<LimitPauseSettings>('/account/limit-pause', s),
 
+  // The UI's language on this machine: the api names the sessions and cards it creates in it.
+  setUiLocale: (locale: Locale): Promise<{ locale: Locale }> => put<{ locale: Locale }>('/account/ui-locale', { locale }),
+
   // «Продовжити після перезапуску» (docs/specs/2026-12-05-resume-agents-after-restart.md, decision
   // 12): whether a turn the app's restart cut is continued after the start; local-only, read at start.
   restartResumeSettings: (): Promise<RestartResumeSettings> => get<RestartResumeSettings>('/account/restart-resume'),

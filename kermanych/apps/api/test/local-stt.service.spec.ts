@@ -134,6 +134,7 @@ describe("LocalSttService — model download", () => {
     const failed = await settled(svc);
     expect(failed.state).toBe("absent");
     expect(failed.error).toMatch(/перервалося/);
+    expect(failed).toMatchObject({ errorCode: "stt_download_interrupted", errorParams: { file: expect.any(String) } });
     const kept = statSync(join(dir(), "a.bin.part")).size;
     expect(kept).toBeGreaterThan(0);
     expect(kept).toBeLessThan(FILES["a.bin"].length);
@@ -162,6 +163,7 @@ describe("LocalSttService — model download", () => {
     const s = await settled(svc);
     expect(s.state).toBe("absent");
     expect(s.error).toMatch(/b\.bin.*контрольна сума/);
+    expect(s).toMatchObject({ errorCode: "stt_download_corrupt", errorParams: { file: "b.bin" } });
     expect(existsSync(join(dir(), "b.bin.part"))).toBe(false);
     expect(existsSync(join(dir(), "b.bin"))).toBe(false);
     // The file that matched stays verified.

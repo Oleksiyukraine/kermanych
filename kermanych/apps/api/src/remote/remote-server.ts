@@ -12,7 +12,7 @@ import { createServer, type IncomingMessage, type Server as HttpServer, type Ser
 import { readFile, stat } from "node:fs/promises";
 import { extname, join, normalize, sep } from "node:path";
 import { Server as IoServer } from "socket.io";
-import { REMOTE_API_PREFIX, REMOTE_KEY_HEADER, REMOTE_SOCKET_PATH, type RemoteError, type RemoteEvent } from "@kermanych/core";
+import { REMOTE_API_PREFIX, REMOTE_KEY_HEADER, REMOTE_SOCKET_PATH, type RemoteEvent } from "@kermanych/core";
 import { RemoteFailure, type RemotePhone } from "./remote-phone";
 import type { RemoteDeviceRow } from "../registry/registry.service";
 
@@ -98,7 +98,7 @@ export class RemoteServer {
       } catch (err) {
         // The phone reads `err.data.code` (and the bare code as `err.message`) off `connect_error`.
         const f = err instanceof RemoteFailure ? err : new RemoteFailure("failed", (err as Error).message);
-        next(Object.assign(new Error(f.code), { data: { code: f.code, message: f.message } satisfies RemoteError }));
+        next(Object.assign(new Error(f.code), { data: f.body() }));
       }
     });
     io.on("connection", (socket) => {
@@ -169,7 +169,7 @@ export class RemoteServer {
       const f = err instanceof RemoteFailure ? err : new RemoteFailure("failed", (err as Error)?.message ?? String(err));
       if (!(err instanceof RemoteFailure)) console.warn(`[remote] ${req.method} ${path}: ${f.message}`);
       if (res.headersSent) return void res.destroy();
-      return this.json(res, f.status, { code: f.code, message: f.message });
+      return this.json(res, f.status, f.body());
     }
   }
 
@@ -247,18 +247,18 @@ async function fileAt(path: string): Promise<string | undefined> {
 // The JSON body, at most BODY_LIMIT. No body reads as `{}`.
 async function readJson(req: IncomingMessage): Promise<unknown> {
   const declared = Number(req.headers["content-length"]);
-  if (declared > BODY_LIMIT) throw new RemoteFailure("bad_request", "Повідомлення завелике.");
+  if (declared > BODY_LIMIT) throw new RemoteFailure("bad_request", "Повідомлення завелике.", "body_too_large");
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req as AsyncIterable<Buffer>) {
     size += chunk.length;
-    if (size > BODY_LIMIT) throw new RemoteFailure("bad_request", "Повідомлення завелике.");
+    if (size > BODY_LIMIT) throw new RemoteFailure("bad_request", "Повідомлення завелике.", "body_too_large");
     chunks.push(chunk);
   }
   if (!size) return {};
   try {
     return JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
   } catch {
-    throw new RemoteFailure("bad_request", "Тіло запиту — не JSON.");
+    throw new RemoteFailure("bad_request", "Тіло запиту — не JSON.", "body_not_json");
   }
 }

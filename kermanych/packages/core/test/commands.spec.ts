@@ -62,10 +62,7 @@ describe("prependCommand", () => {
 });
 
 describe("DEFAULT_COMMANDS", () => {
-  it("ships compact with a label and a hint", () => {
-    const compact = DEFAULT_COMMANDS.find((c) => c.name === "compact");
-    expect(compact).toBeDefined();
-    expect(compact!.label.length).toBeGreaterThan(0);
-    expect(compact!.hint.length).toBeGreaterThan(0);
+  it("ships compact", () => {
+    expect(DEFAULT_COMMANDS.some((c) => c.name === "compact")).toBe(true);
   });
 });

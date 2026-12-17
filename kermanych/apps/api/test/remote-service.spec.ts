@@ -188,7 +188,8 @@ describe("the lifecycle (decision 6)", () => {
     const s = await turnOn(t);
     expect(s.phase).toBe("error");
     expect(s.error).toContain("https://login.tailscale.com/f/serve?node=x");
-    await expect(t.service.createPairing()).rejects.toThrow();
+    expect(s).toMatchObject({ errorCode: "remote_serve_consent", errorParams: { url: "https://login.tailscale.com/f/serve?node=x" } });
+    await expect(t.service.createPairing()).rejects.toMatchObject({ code: "remote_not_running" });
   });
 
   it("removes a leftover rule of ours at start while off, never the operator's", async () => {
@@ -219,8 +220,9 @@ describe("the lifecycle (decision 6)", () => {
     const s = await turnOn(t);
     expect(s.phase).toBe("blocked");
     expect(s.error).toContain("попередній перегляд");
+    expect(s.errorCode).toBe("remote_preview_blocked");
     expect(t.calls.some((c) => c.includes(" serve --") || c.includes(" set "))).toBe(false);
-    await expect(t.service.setOperator()).rejects.toThrow();
+    await expect(t.service.setOperator()).rejects.toMatchObject({ code: "remote_preview_blocked" });
   });
 });
 

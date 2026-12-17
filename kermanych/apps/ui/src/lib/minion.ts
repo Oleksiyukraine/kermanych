@@ -70,9 +70,21 @@ export function sessionNotNeededReason(t: Tr, session: Pick<Session, 'minionResu
 // Why the minion is paused, worded, with the api's detail (the provider's sign-in error, the
 // last failure) after it.
 export function minionPauseText(t: Tr, pause: MinionPause): string {
-  const detail = pause.detail?.trim();
+  const detail = pauseFailureText(t, pause) ?? pause.detail?.trim();
   const base = t(`minion.pause.${pause.code}`);
   return detail ? `${base} — ${detail}` : base;
+}
+
+// The failure that paused it, as the api now stores it: «card»: Kermanych's reason, with the
+// launch's coded error worded in place of its raw message. Undefined for a pause stored before
+// (a plain `detail` sentence), which then shows as it was written.
+function pauseFailureText(t: Tr, pause: MinionPause): string | undefined {
+  if (!pause.title || !pause.result) return undefined;
+  const key = pause.error ? `errors.${pause.error.code}` : '';
+  // vue-i18n answers a key it has no message for with the key: keep the api's message then.
+  const worded = key ? t(key, { ...pause.error?.params }) : '';
+  const result = worded && worded !== key ? { ...pause.result, reason: worded } : pause.result;
+  return `«${pause.title}»: ${minionReasonText(t, result)}`;
 }
 
 // The active projects by name, in the order the api lists them. An id this machine has no row

@@ -25,7 +25,25 @@ export function localizeNotice(tr: Translator, notice: Notice): string {
     const roleKey = `agents.role.${params.agent}`;
     if (tr.te(roleKey)) params.agent = tr.t(roleKey);
   }
+  // A notice that wraps a coded failure (`trigger_agent_launch_failed`) carries that failure's
+  // own code and params beside its `reason` prose, so the reason is worded in the locale too.
+  if (typeof params.reasonCode === 'string') {
+    params.reason = localizeError(tr, params.reasonCode, nestedParams(params.reasonParams), String(params.reason ?? ''));
+    delete params.reasonCode;
+    delete params.reasonParams;
+  }
   return typeof params.count === 'number' ? tr.t(key, params, params.count) : tr.t(key, params);
+}
+
+// `reasonParams` travels as JSON: notice params are flat strings and numbers.
+function nestedParams(raw: unknown): NoticeParams | undefined {
+  if (typeof raw !== 'string') return undefined;
+  try {
+    const v = JSON.parse(raw) as unknown;
+    return v && typeof v === 'object' && !Array.isArray(v) ? (v as NoticeParams) : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 // A management action-rejection's localized line. Mirrors `localizeNotice`: resolve
@@ -47,5 +65,13 @@ export function localizeError(tr: Translator, code: string | undefined, params: 
   if (!code) return fallback;
   const key = tr.te(`errors.${code}`) ? `errors.${code}` : `rejections.${code}`;
   if (!tr.te(key)) return fallback;
-  return tr.t(key, { ...params });
+  const named: NoticeParams = { ...params };
+  // `investigation_access`: the MCP servers that need an OAuth sign-in come as bare names and are
+  // worded here, after the ones that failed with an error of their own.
+  if (typeof named.oauth === 'string' && named.oauth) {
+    const signIn = named.oauth.split(', ').map((name) => tr.t('errors.mcpServerSignIn', { name }));
+    named.servers = [named.servers, ...signIn].filter(Boolean).join('; ');
+    delete named.oauth;
+  }
+  return tr.t(key, named);
 }

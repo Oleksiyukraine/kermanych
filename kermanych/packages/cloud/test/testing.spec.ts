@@ -172,6 +172,9 @@ describe("toTestRunRow", () => {
     expect(toTestRunRow({ status: "running", sessionId: "s", error: undefined })).toEqual({ status: "running", session_id: "s", error: null });
     expect(toTestRunRow({ finishedAt: "2026-12-02T10:06:00.000Z", summary: "" })).toEqual({ finished_at: "2026-12-02T10:06:00.000Z", summary: "" });
     expect(toTestRunRow({})).toEqual({});
+    // The structured note goes with the column; a present undefined clears it as the run starts.
+    expect(toTestRunRow({ error: "Чекає", note: { code: "waiting", title: "Товар" } })).toEqual({ error: "Чекає", note: { code: "waiting", title: "Товар" } });
+    expect(toTestRunRow({ status: "preparing", note: undefined })).toEqual({ status: "preparing", note: null });
     expect(toTestRunRow({ scenarioTitle: "Товар: створити", exploration: { hint: "", description: "Створити товар." } })).toEqual({
       scenario_title: "Товар: створити",
       exploration: { hint: "", description: "Створити товар." },

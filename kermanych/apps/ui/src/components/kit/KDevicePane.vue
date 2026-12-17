@@ -159,6 +159,7 @@ import { useOrchestrator } from 'stores/orchestrator';
 import { api } from '../../lib/api';
 import { confirmAction } from '../../lib/confirm';
 import { saveFile } from '../../lib/export-file';
+import { localizeError } from '../../lib/i18n-coded';
 import { errorText, useAsyncAction } from '../../composables/useAsyncAction';
 import { useDeviceStream } from '../../composables/useDeviceStream';
 import { useLoadPhase } from '../../composables/useLoadPhase';
@@ -180,7 +181,7 @@ const PLATFORM_NAMES: Record<DevicePlatform, string> = { ios: 'iOS', android: 'A
 const NAV_BUTTONS: readonly DeviceButton[] = ['home', 'back', 'recents'];
 const BUTTON_GLYPHS: Partial<Record<DeviceButton, string>> = { home: '⌂', back: '◁', recents: '▢' };
 
-const { t } = useI18n();
+const { t, te } = useI18n();
 const store = useOrchestrator();
 const router = useRouter();
 const browser = useSessionBrowser();
@@ -251,7 +252,8 @@ const missingTools = computed(() => {
   if (!i) return [];
   const missing = platforms.value.flatMap((platform) => {
     const tool = i.tools[platform];
-    return tool.ok ? [] : [{ platform, reason: tool.reason }];
+    // The api's reason is Ukrainian prose; its code words it in the UI's locale.
+    return tool.ok ? [] : [{ platform, reason: localizeError({ t, te }, tool.code, tool.params, tool.reason) }];
   });
   return missing.length === platforms.value.length ? missing : [];
 });

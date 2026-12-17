@@ -1,4 +1,4 @@
-import { clampLines, toolDisplay, type Notice, type RpcEvent, type ToolLine, type TranscriptEntry, type Usage } from "@kermanych/core";
+import { clampLines, toolDisplay, type Notice, type RpcEvent, type ToolLine, type ToolStat, type TranscriptEntry, type Usage } from "@kermanych/core";
 
 export type ToolEntry = Extract<TranscriptEntry, { kind: "tool" }>;
 export type TurnEntry = Extract<TranscriptEntry, { kind: "turn" }>;
@@ -90,7 +90,7 @@ export function joinResultText(content: { type?: string; text?: string }[] | und
 // The source badge for a skill row: `stat` shows collapsed (KToolRow renders tool/target/stat
 // on the closed row), `intent` only when the row is expanded, so the badge belongs in `stat`
 // and the file path in `intent`.
-export type SkillLabel = { stat?: string; intent?: string };
+export type SkillLabel = { stat?: ToolStat; intent?: string };
 export type SkillSource = (name: string) => SkillLabel | undefined;
 
 // omp has no dedicated tool for skills: a skill is used by reading `skill://<name>`. The
@@ -270,7 +270,8 @@ export function reduceRpcEvents(events: RpcEvent[], opts?: ReduceOpts): Reduced 
       // omp spells it `warning`, the transcript union spells it `warn`; anything else omp
       // adds later reads as `info` rather than leaking an unknown value into a typed field.
       const level = ev.level === "warn" || ev.level === "warning" ? "warn" : ev.level === "error" ? "error" : "info";
-      for (const n of toolCommandNotices(text) ?? [{ text }]) {
+      const own: Notice = { text, ...(ev.code ? { code: ev.code } : {}), ...(ev.params ? { params: ev.params } : {}) };
+      for (const n of toolCommandNotices(text) ?? [own]) {
         const at = stamp();
         entries.push({ kind: "notice", id: `n${at}`, at, level, ...n });
       }

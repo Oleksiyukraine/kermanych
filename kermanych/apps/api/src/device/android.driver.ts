@@ -11,6 +11,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import * as grpc from "@grpc/grpc-js";
 import * as protoLoader from "@grpc/proto-loader";
 import { DEVICE_CLONE_PREFIX, type DeviceBase, type DeviceButton, type DeviceElement, type DeviceOrientation, type DeviceRuntime, type DeviceToolStatus, type SessionDevice } from "@kermanych/core";
+import { CodedError } from "../management/coded-error";
 import type { BootedDevice, DeviceDriver, DeviceLog, FrameSink } from "./device.driver";
 import { avdOs, avdRunning, avdTopIni, displayToPanel, parseDisplayRotation, parseIni, parseListAvds, parseUiautomator, parseWmSize, rewriteAvdText, splitTyping, type CloneOnDisk } from "./device-parse";
 import { abortError, abortableSleep, freePort, lastLines, onLines, portFree, run, runText, stopGroup } from "./device-proc";
@@ -40,6 +41,16 @@ export function androidSdk(): string | null {
     if (dir?.trim() && existsSync(dir)) return dir;
   }
   return null;
+}
+
+// No SDK anywhere androidSdk looks: tools() reports it, and any SDK call that runs anyway throws it.
+function sdkMissing(): CodedError {
+  const dir = `~/${STUDIO_SDK_DIR.join("/")}`;
+  return new CodedError(
+    "device_android_sdk_missing",
+    `Android SDK не знайдено: встановіть Android Studio (або Android SDK) і задайте ANDROID_HOME, якщо SDK не в ${dir}`,
+    { dir },
+  );
 }
 
 // Where the emulator keeps AVDs, as it resolves it itself.
@@ -89,18 +100,38 @@ export class AndroidDriver implements DeviceDriver {
 
   private sdk(): Sdk {
     const dir = androidSdk();
-    if (!dir) throw new Error("Android SDK не знайдено: встановіть Android Studio і задайте ANDROID_HOME");
+    if (!dir) throw sdkMissing();
     return sdkTools(dir);
   }
 
   async tools(): Promise<DeviceToolStatus> {
     const dir = androidSdk();
-    if (!dir) return { ok: false, reason: `Android SDK не знайдено: встановіть Android Studio (або Android SDK) і задайте ANDROID_HOME, якщо SDK не в ~/${STUDIO_SDK_DIR.join("/")}` };
+    if (!dir) {
+      const err = sdkMissing();
+      return { ok: false, reason: err.message, code: err.code, params: err.params };
+    }
     const t = sdkTools(dir);
-    if (!existsSync(t.emulator)) return { ok: false, reason: `В Android SDK (${dir}) немає емулятора: встановіть «Android Emulator» у SDK Manager Android Studio` };
-    if (!existsSync(t.adb)) return { ok: false, reason: `В Android SDK (${dir}) немає adb: встановіть «Android SDK Platform-Tools» у SDK Manager Android Studio` };
+    if (!existsSync(t.emulator))
+      return {
+        ok: false,
+        reason: `В Android SDK (${dir}) немає емулятора: встановіть «Android Emulator» у SDK Manager Android Studio`,
+        code: "device_android_emulator_missing",
+        params: { dir },
+      };
+    if (!existsSync(t.adb))
+      return {
+        ok: false,
+        reason: `В Android SDK (${dir}) немає adb: встановіть «Android SDK Platform-Tools» у SDK Manager Android Studio`,
+        code: "device_android_adb_missing",
+        params: { dir },
+      };
     if (!existsSync(join(t.protoDir, "emulator_controller.proto"))) {
-      return { ok: false, reason: `Емулятор у ${dir} застарий (немає emulator/lib/emulator_controller.proto): оновіть «Android Emulator» у SDK Manager Android Studio` };
+      return {
+        ok: false,
+        reason: `Емулятор у ${dir} застарий (немає emulator/lib/emulator_controller.proto): оновіть «Android Emulator» у SDK Manager Android Studio`,
+        code: "device_android_emulator_old",
+        params: { dir },
+      };
     }
     return { ok: true };
   }
@@ -142,9 +173,14 @@ export class AndroidDriver implements DeviceDriver {
   async clone(base: DeviceBase, name: string, log: DeviceLog, signal: AbortSignal): Promise<string> {
     const home = avdHome();
     const src = await this.avdDir(base.id);
-    if (!existsSync(src)) throw new Error(`AVD ${base.name} не знайдено: виберіть інший пристрій`);
+    if (!existsSync(src)) throw new CodedError("device_avd_missing", `AVD ${base.name} не знайдено: виберіть інший пристрій`, { name: base.name });
     // A running emulator holds the AVD's images (decision 4, edge cases).
-    if (avdRunning(await psArgs(), base.id)) throw new Error(`Закрийте AVD ${base.name}: він запущений (наприклад, в Android Studio), і Kermanych не може зробити його копію`);
+    if (avdRunning(await psArgs(), base.id))
+      throw new CodedError(
+        "device_avd_running",
+        `Закрийте AVD ${base.name}: він запущений (наприклад, в Android Studio), і Kermanych не може зробити його копію`,
+        { name: base.name },
+      );
     const dst = join(home, `${name}.avd`);
     await this.delete(name);
     log(`cloning ${base.name} (${base.os}) as ${name}`);

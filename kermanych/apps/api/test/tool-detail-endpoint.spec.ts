@@ -30,6 +30,12 @@ test("the service serves cached lines and 410s on an unknown call id or session 
   expect(sup.getToolDetail("s1", "c1")).toEqual({ lines: [{ t: "ctx", text: "x" }], totalLines: 1 });
   expect(() => sup.getToolDetail("s1", "nope")).toThrow(GoneException);
   expect(() => sup.getToolDetail("nope", "c1")).toThrow(GoneException);
+  // Coded, so the UI words «no longer available» in its locale (KToolRow via the api client).
+  try {
+    sup.getToolDetail("s1", "nope");
+  } catch (err) {
+    expect((err as GoneException).getResponse()).toMatchObject({ code: "tool_output_gone" });
+  }
 });
 
 // The effort route is the one place an operator-supplied string becomes an omp RPC field, so

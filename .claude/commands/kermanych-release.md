@@ -77,6 +77,8 @@ Stop before changing anything, and name the failed check, if any of these is not
    - Leave internal work out (`chore`, `docs`, `test`, `ci`, `build`, refactoring, specs) unless a
      user would notice it.
    - Use plain English, short sentences, no marketing words.
+   - Name controls, tabs and features by their English UI names (`apps/ui/src/i18n/en`), never
+     by Ukrainian labels: «What's new» shows the notes in both interface languages.
 4. Run `pnpm release:prepare <version>` (in `kermanych/`), then replace the placeholder line
    `- ` of the new section in `CHANGELOG.md` with your notes. Check with
    `pnpm -s release:notes <version>`: it must print your notes.

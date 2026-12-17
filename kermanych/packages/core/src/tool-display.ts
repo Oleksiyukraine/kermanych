@@ -150,7 +150,7 @@ const grepDisplay: Reducer = (args, d) => {
   const scope = shortPath(str(args["path"]), 1);
   const target = `/${pattern}/${scope ? ` ${scope}` : ""}`;
   const matches = num(d["matchCount"]);
-  if (matches === undefined) return { target, stat: "0 збігів", count: 0, lines: [], totalLines: 0 };
+  if (matches === undefined) return { target, stat: { key: "chat.toolStat.noMatches" }, count: 0, lines: [], totalLines: 0 };
   const lines: ToolLine[] = [];
   for (const fm of (d["fileMatches"] as { path: string; count: number }[] | undefined) ?? [])
     lines.push({ t: "head", text: `${shortPath(fm.path)}  ${fm.count}` });
@@ -185,8 +185,9 @@ const TODO_GLYPH: Record<string, string> = {
 };
 
 // The bash card's wall-time form: sub-second in whole milliseconds, then tenths of a second.
-// `bashDisplay` prints both its footer and its stat with it.
-const msLabel = (v: number): string => (v < 1000 ? `${Math.round(v)} ms` : `${(v / 1000).toFixed(1)} с`);
+// `bashDisplay` prints both its footer and its stat with it. Unit symbols, so the same in every
+// UI language.
+const msLabel = (v: number): string => (v < 1000 ? `${Math.round(v)} ms` : `${(v / 1000).toFixed(1)} s`);
 
 const bashDisplay: Reducer = (args, d, content) => {
   const command = str(args["command"]).split(/\s+/).join(" ");
@@ -232,7 +233,7 @@ const hubDisplay: Reducer = (args, d, content) => {
   // No op in either the result or the call means there is no stat to name. An omitted stat
   // renders as a bare cell on both the live and the rehydrated path; an empty string is a
   // cell that claims a fact and shows none.
-  const parts = [op, d["timedOut"] ? "таймаут" : ""].filter(Boolean);
+  const parts = [op, d["timedOut"] ? "timeout" : ""].filter(Boolean);
   return { target: who, ...(parts.length ? { stat: parts.join(" · ") } : {}), lines, totalLines: lines.length };
 };
 

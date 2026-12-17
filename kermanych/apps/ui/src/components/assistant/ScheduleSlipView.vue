@@ -52,7 +52,7 @@
           </template>
         </dl>
         <p v-if="failed" class="ssv__reason">{{ reasonText(t, slip.reason, slip.text) }}</p>
-        <div v-else class="k-log__markdown ssv__text" v-html="renderMarkdown(slip.body ?? slip.text)"></div>
+        <div v-else class="k-log__markdown ssv__text" v-html="renderMarkdown(slip.body ?? doneText(slip))"></div>
         <!-- The run's findings live in its session; shown once its list says there are any. -->
         <section v-if="session" v-show="showFindings" class="ssv__findings" :aria-labelledby="findingsId">
           <h3 :id="findingsId" class="ssv__findings-head mono">
@@ -195,10 +195,15 @@ async function deleteSlip(): Promise<void> {
   await remove.run();
 }
 
+// A run that finished without a summary carries no text: «done» is worded here, in the UI's language.
+function doneText(s: NonNullable<typeof slip.value>): string {
+  return s.text || (s.status === 'done' ? t('cuk.schedule.doneText') : '');
+}
+
 // What the panel shows, headed by where it came from (decision 4): the answer, the reason a run
 // did not happen, or the reminder's text. The title comes from the text, not from the header.
 function taskSeed(s: NonNullable<typeof slip.value>): { title: string; text: string } {
-  const content = failed.value ? reasonText(t, s.reason, s.text) : (s.body ?? s.text);
+  const content = failed.value ? reasonText(t, s.reason, s.text) : (s.body ?? doneText(s));
   const params = { name: s.scheduleName, when: formatFiring(s.at, zone.value, locale.value) };
   const head =
     s.kind === 'reminder'

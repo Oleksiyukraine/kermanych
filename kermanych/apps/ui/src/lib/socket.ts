@@ -103,11 +103,13 @@ export function installRefusalRetry(
  * `handler`. The handshake carries the operator's bearer, read on every (re)connect so a
  * refreshed token is the one presented. socket.io reconnects on a clean drop for free;
  * {@link installRefusalRetry} covers a refused handshake and {@link installVisibilityResync}
- * the silent-death-after-sleep case the built-in reconnect misses.
+ * the silent-death-after-sleep case the built-in reconnect misses. `onConnect` runs on every
+ * (re)connect, for state the api must hear again after a drop.
  */
-export function connectSocket(handler: ServerEventHandler): Socket {
+export function connectSocket(handler: ServerEventHandler, onConnect?: () => void): Socket {
   const socket = io(SOCKET_ORIGIN, { auth: (cb) => cb({ token: getAuthToken() }) });
   socket.on('event', (e: ServerEvent) => handler(e));
+  if (onConnect) socket.on('connect', onConnect);
   installRefusalRetry(socket);
   if (typeof document !== 'undefined') installVisibilityResync(socket, document);
   return socket;

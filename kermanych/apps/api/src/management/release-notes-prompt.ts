@@ -133,7 +133,8 @@ export function buildReleaseNotesPrompt(input: {
     // Stated as its own rule, ahead of the readability rule, because the commits printed
     // below are routinely Ukrainian and a model left alone mirrors the language it reads.
     `- МОВА ДОКУМЕНТА — АНГЛІЙСЬКА, завжди: заголовки, пункти, речення й заголовок першого рівня. Мова комітів, репозиторію чи цього завдання на неї не впливає — коміти іншою мовою перекладай англійською, не цитуй.`,
-    `- Власні назви не перекладай: назву продукту, імена людей і підписи інтерфейсу пиши так, як вони існують, усередині англійського речення.`,
+    `- Власні назви не перекладай: назву продукту й імена людей пиши так, як вони існують, усередині англійського речення.`,
+    `- Кнопки, вкладки, екрани й функції продукту називай їхніми англійськими назвами з англійського інтерфейсу (якщо його немає — перекладай назву англійською), ніколи не цитуй українські підписи.`,
   ];
   // The rule this layout exists for: a long period must still name every change. A model
   // left alone compresses a long tail into «and 45 other changes», which tells the reader

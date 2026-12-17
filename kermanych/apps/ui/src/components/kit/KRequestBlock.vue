@@ -77,7 +77,7 @@ import { usd } from '../../lib/format';
 
 const props = defineProps<{ block: ChatBlock; sessionId: string; open: boolean; expandAll: ExpandAllCommand }>();
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
 // A coalesced group's summed count plus its unit word, which core hands over as an i18n key
 // so the whole row reads in the active locale. See core/chat-blocks.ts `groupStat`.
 function groupStatText(stat?: GroupStat): string {
@@ -170,7 +170,7 @@ const rows = computed(() =>
 );
 
 const clock = computed(() =>
-  props.block.request ? new Date(props.block.request.at).toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit' }) : '',
+  props.block.request ? new Date(props.block.request.at).toLocaleTimeString(locale.value === 'uk' ? 'uk-UA' : 'en-GB', { hour: '2-digit', minute: '2-digit' }) : '',
 );
 
 // Five facts, all derived from the block's own entries — see the spec's requirement 8.

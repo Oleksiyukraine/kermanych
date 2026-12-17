@@ -186,18 +186,18 @@ describe("the materialised view labels the session's skill rows", () => {
       .getTranscript(chat.id)
       .filter((e): e is Extract<TranscriptEntry, { kind: "tool" }> => e.kind === "tool");
     expect(rows.map((r) => [r.id, r.tool, r.status, r.stat, r.intent])).toEqual([
-      ["c1", "skill", "ok", "бібліотека", "/tmp/kmq-skills-home/skills/p1/kermanych-session/SKILL.md"],
-      ["c2", "skill", "ok", "проєкт", "/tmp/kmq-skills-home/skills/p1/house-style/SKILL.md"],
+      ["c1", "skill", "ok", { key: "chat.toolStat.skill.library" }, "/tmp/kmq-skills-home/skills/p1/kermanych-session/SKILL.md"],
+      ["c2", "skill", "ok", { key: "chat.toolStat.skill.project" }, "/tmp/kmq-skills-home/skills/p1/house-style/SKILL.md"],
       // The agent read the REPOSITORY's file, so the badge says so and the expanded row
       // points at that file — never at a Kermanych path.
-      ["c3", "skill", "ok", "репо", "/tmp/proj/.claude/skills/probe-beta/SKILL.md"],
+      ["c3", "skill", "ok", { key: "chat.toolStat.skill.repo" }, "/tmp/proj/.claude/skills/probe-beta/SKILL.md"],
       // The owner scope, not a flattened «проєкт»: that is the scope to edit to get the
       // default back.
       [
-        "c4", "skill", "ok", "воркспейс · замість дефолту",
+        "c4", "skill", "ok", { key: "chat.toolStat.skill.workspaceOverride" },
         "/tmp/kmq-skills-home/skills/p1/kermanych-pull-request/SKILL.md",
       ],
-      ["c5", "skill", "ok", "користувач", "/tmp/kmq-skills-home/skills/p1/my-notes/SKILL.md"],
+      ["c5", "skill", "ok", { key: "chat.toolStat.skill.user" }, "/tmp/kmq-skills-home/skills/p1/my-notes/SKILL.md"],
     ]);
   });
 
@@ -250,8 +250,8 @@ describe("the materialised view labels the session's skill rows", () => {
     // there is worse than no link. A shadowed row's repository path came from a scan that
     // found the file, so it survives.
     expect(rows.map((r) => [r.id, r.stat, r.intent])).toEqual([
-      ["c1", "бібліотека", undefined],
-      ["c2", "репо", "/tmp/proj/.claude/skills/probe-beta/SKILL.md"],
+      ["c1", { key: "chat.toolStat.skill.library" }, undefined],
+      ["c2", { key: "chat.toolStat.skill.repo" }, "/tmp/proj/.claude/skills/probe-beta/SKILL.md"],
     ]);
   });
 });

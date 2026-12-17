@@ -18,6 +18,30 @@ describe('i18n completeness', () => {
     expect(keys(en).sort()).toEqual(keys(uk).sort());
   });
 
+  // With English active no Ukrainian may reach the screen, so no en message may hold Cyrillic.
+  // `en` embeds agent-about.ts (agents.about), so this walk covers it too.
+  const EN_CYRILLIC_ALLOWED: ReadonlySet<string> = new Set([
+    // Endonyms on purpose go here, by key path. None today: the language toggle's own names are
+    // literals in KLangToggle.vue, and common.nav.langUk is the English word "Ukrainian".
+  ]);
+  function messages(o: unknown, prefix = ''): [string, string][] {
+    if (typeof o === 'string') return [[prefix, o]];
+    if (Array.isArray(o)) return o.flatMap((v, i) => messages(v, `${prefix}[${i}]`));
+    if (o && typeof o === 'object') {
+      return Object.entries(o as Record<string, unknown>).flatMap(([k, v]) =>
+        messages(v, prefix ? `${prefix}.${k}` : k));
+    }
+    return [];
+  }
+
+  it('no en message contains Cyrillic', () => {
+    const cyrillic = /[\u0400-\u04FF]/;
+    const leaks = messages(en)
+      .filter(([path, text]) => cyrillic.test(text) && !EN_CYRILLIC_ALLOWED.has(path))
+      .map(([path]) => path);
+    expect(leaks).toEqual([]);
+  });
+
   // The guarantee core's i18n-codes.ts documents ("extend by adding a member here AND its
   // uk/en message — the completeness test in the message catalogs fails otherwise") was not
   // actually enforced anywhere: the check above only compares the two locales to EACH OTHER,

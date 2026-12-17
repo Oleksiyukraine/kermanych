@@ -579,7 +579,7 @@ describe("createSessionFromTask", () => {
 
     const el10 = DEFAULT_HELPERS.find((h) => h.name === "el10")!;
     const [text] = prompts.at(-1) as [string];
-    expect(text.startsWith(`${el10.body.trim()}\n\nwire GitHub OAuth\n\n`)).toBe(true);
+    expect(text.startsWith(`${el10.body.uk.trim()}\n\nwire GitHub OAuth\n\n`)).toBe(true);
     const entries = sup.getTranscript(session.id);
     expect(entries.find((e) => e.kind === "user_text")).toMatchObject({ text: "/el10 wire GitHub OAuth" });
     expect(entries.find((e) => e.kind === "notice")).toMatchObject({ code: "helper_added_instruction" });

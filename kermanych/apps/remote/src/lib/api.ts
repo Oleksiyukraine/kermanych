@@ -16,7 +16,7 @@ import type {
   RpcExtensionUIResponse,
   TranscriptEntry,
 } from "@kermanych/core";
-import { t, type TextKey } from "./i18n";
+import { isTextKey, t, type TextKey } from "./i18n";
 
 /** Where the device key lives (the installed iOS app has its own copy of this storage). */
 export const KEY_STORAGE = "kermanych.remote.key";
@@ -41,9 +41,10 @@ export function writeKey(key: string | null): void {
 export type ApiErrorCode = RemoteErrorCode | "network";
 
 /**
- * A refused or failed call. `message` is what the phone shows: the api's own text for codes the
- * phone has no wording of its own for (bad_request, native_unsupported, the '/' refusal…), the
- * phone's wording for the ones it explains itself.
+ * A refused or failed call. `message` is what the phone shows, always in the phone's own
+ * language: the wording of the refusal's `reason` when the phone has one, else of its `code`,
+ * else the generic «the action failed». The api's own `message` is Ukrainian prose for its log
+ * and never reaches the screen.
  */
 export class ApiError extends Error {
   constructor(
@@ -55,17 +56,6 @@ export class ApiError extends Error {
     this.name = "ApiError";
   }
 }
-
-/** Codes whose wording the phone owns (in its own language); the rest carry the api's message. */
-const OWN_WORDING: Partial<Record<ApiErrorCode, TextKey>> = {
-  unauthorized: "error.unauthorized",
-  signed_out: "error.signed_out",
-  foreign_login: "error.foreign_login",
-  pairing: "error.pairing",
-  not_found: "error.not_found",
-  native_busy: "error.native_busy",
-  network: "error.network",
-};
 
 const KNOWN_CODES: Record<RemoteErrorCode, true> = {
   unauthorized: true,
@@ -92,9 +82,13 @@ function codeForStatus(status: number): RemoteErrorCode {
   return "failed";
 }
 
-function errorFor(code: ApiErrorCode, apiMessage: string | undefined, status = 0): ApiError {
-  const own = OWN_WORDING[code];
-  return new ApiError(code, own ? t(own) : apiMessage || t("error.failed"), status);
+/** The phone's words for a refusal: `reason.<reason>`, else `error.<code>`, else `error.failed`. */
+export function errorFor(code: ApiErrorCode, reason?: unknown, params?: unknown, status = 0): ApiError {
+  const byReason = typeof reason === "string" ? `reason.${reason}` : "";
+  const byCode = `error.${code}`;
+  const key: TextKey = isTextKey(byReason) ? byReason : isTextKey(byCode) ? byCode : "error.failed";
+  const values = params && typeof params === "object" ? (params as Record<string, string | number>) : undefined;
+  return new ApiError(code, t(key, values), status);
 }
 
 /** The one place a thrown value becomes text for the operator. */
@@ -117,7 +111,7 @@ async function call<T>(method: Method, path: string, key: string | null, body?: 
       cache: "no-store",
     });
   } catch {
-    throw errorFor("network", undefined);
+    throw errorFor("network");
   }
   const text = await res.text().catch(() => "");
   let json: unknown;
@@ -127,12 +121,12 @@ async function call<T>(method: Method, path: string, key: string | null, body?: 
     json = undefined;
   }
   if (!res.ok) {
-    const err = (json ?? {}) as { code?: unknown; message?: unknown };
+    const err = (json ?? {}) as { code?: unknown; reason?: unknown; params?: unknown };
     const code = isRemoteErrorCode(err.code) ? err.code : codeForStatus(res.status);
     // A proxy in front of the remote server (tailscale serve with the api gone) answers 502/504
     // without our JSON: that is the computer being unreachable, not a refusal.
-    if (json === undefined && (res.status === 502 || res.status === 504)) throw errorFor("network", undefined, res.status);
-    throw errorFor(code, typeof err.message === "string" ? err.message : undefined, res.status);
+    if (json === undefined && (res.status === 502 || res.status === 504)) throw errorFor("network", undefined, undefined, res.status);
+    throw errorFor(code, err.reason, err.params, res.status);
   }
   return json as T;
 }

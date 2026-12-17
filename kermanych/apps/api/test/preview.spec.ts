@@ -12,6 +12,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Platform, PreviewState, Session } from "@kermanych/core";
+import { CodedError } from "../src/management/coded-error";
 import { PreviewService } from "../src/preview/preview.service";
 import { previewProject } from "../src/preview/preview-project";
 import type { RegistryService } from "../src/registry/registry.service";
@@ -612,8 +613,38 @@ test("no device to run on fails at `device` with what is missing", async () => {
     phase: "failed",
     step: "device",
     error: "no device to run the app on (ios: Xcode не знайдено: встановіть Xcode з App Store)",
+    errorCode: "device_none_available",
   });
   expect(fake.device.ensure).not.toHaveBeenCalled();
+});
+
+test("one platform's missing tooling fails with that tooling's code, for the UI to word", async () => {
+  const command = "sudo xcode-select -s /Applications/Xcode.app";
+  const { svc: s } = make({
+    platform: "mobile",
+    config: { device: { ios: { app: APP } } },
+    device: { tools: { ios: { ok: false, reason: "Xcode не знайдено", code: "device_xcode_missing", params: { command } }, android: { ok: true } } },
+  });
+  s.start("s1");
+  expect(await s.settled("s1", 5_000)).toEqual({
+    phase: "failed",
+    step: "device",
+    error: "Xcode не знайдено",
+    errorCode: "device_xcode_missing",
+    errorParams: { command },
+  });
+});
+
+test("a device the driver cannot copy fails with its code", async () => {
+  const { svc: s, fake } = make({ platform: "mobile", config: { device: { ios: { app: APP } } } });
+  fake.device.ensure.mockRejectedValueOnce(new CodedError("device_simulator_running", "Закрийте iPhone 16", { name: "iPhone 16" }));
+  s.start("s1");
+  expect(await s.settled("s1", 5_000)).toMatchObject({
+    phase: "failed",
+    step: "device",
+    errorCode: "device_simulator_running",
+    errorParams: { name: "iPhone 16" },
+  });
 });
 
 test("a platform switch stops only the previews whose kind no longer fits", async () => {

@@ -39,6 +39,8 @@ contextBridge.exposeInMainWorld('kermanych', {
   },
   // The applied theme's canvas colour, for the next launch's window background.
   reportTheme: (background: string) => ipcRenderer.send('kermanych:theme', background),
+  // The UI language, for main's own text (the tray, the OAuth return page).
+  setLocale: (locale: 'uk' | 'en') => ipcRenderer.send('kermanych:locale', locale),
   // Resolves { code } once the loopback listener in main catches the redirect.
   // Its presence is how stores/auth.ts detects the desktop build.
   startOAuth: (authorizeUrl: string): Promise<{ code: string }> =>
@@ -70,7 +72,7 @@ contextBridge.exposeInMainWorld('kermanych', {
     reload: (sessionId) => ipcRenderer.send('kermanych:browser:reload', sessionId),
     stop: (sessionId) => ipcRenderer.send('kermanych:browser:stop', sessionId),
     openDevTools: (sessionId) => ipcRenderer.send('kermanych:browser:devtools', sessionId),
-    pick: (sessionId) => ipcRenderer.invoke('kermanych:browser:pick', sessionId),
+    pick: (sessionId, hint) => ipcRenderer.invoke('kermanych:browser:pick', sessionId, hint),
     cancelPick: (sessionId) => ipcRenderer.send('kermanych:browser:cancel-pick', sessionId),
     signIn: (sessionId, account, loginUrl) => ipcRenderer.invoke('kermanych:browser:sign-in', sessionId, { login: account.login, password: account.password }, loginUrl),
     answerDialog: (sessionId, accept) => ipcRenderer.invoke('kermanych:browser:answer-dialog', sessionId, accept),

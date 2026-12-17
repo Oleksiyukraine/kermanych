@@ -6,8 +6,8 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { mkdirSync } from "node:fs";
 import { Subject } from "rxjs";
-import { isThinkingLevel, isNativeHarness, isAgentLanguage, isSkillImprovementLevel, DEFAULT_SKILL_IMPROVEMENT_LEVEL, isFindingKind, isGitProvider, isPlatform, parseFindingTarget, docsPolicy, combineReportWrites, readMinionResult, isMinionPauseCode, clampMinionCap, MINION_CAP_DEFAULT, isDevicePlatform, ACTIVE_STATUSES, validateScheduleSpec, isScheduleRunReaction, SCHEDULE_RUNS_KEEP, SCHEDULE_SLIPS_KEEP, ACTIVITY_SPAN_KINDS, analyticsSessionClass, normalizePrLoopSettings, PR_LOOP_DEFAULTS, isRestartHold } from "@kermanych/core";
-import type { AgentFinding, LeakHit, PortGuideReview, PortGuideVersion, FindingBaseCheck, FindingBaseCommit, FindingSighting, ProjectFinding, DeviceChoice, DocsPolicy, FindingReport, FindingTarget, GitProvider, LimitPause, LimitPauseSettings, MinionPause, MinionResult, NativeSettings, Platform, Project, QuestionnaireSettings, ResourceDecision, RestartHold, RestartResumeSettings, SelfInstall, Session, SessionDevice, SessionRepo, SessionStatus, ThinkingLevel, Usage, AgentLanguage, SkillImprovementLevel, TaskReportsWrite, TesterSettings, ScheduledTask, ScheduleRun, ScheduleRunReason, ScheduleRunStatus, ScheduleRunTrigger, ScheduleSlip, ActivitySpanKind, ActivitySpanRow, AnalyticsFindingRow, AnalyticsImportState, AnalyticsInput, AnalyticsSessionClass, AnalyticsSessionRow, UsageHourRow, PrLoopSettings, RemotePushSubscription, TestRunStatus, WorktreeSetupRun } from "@kermanych/core";
+import { isThinkingLevel, isNativeHarness, isAgentLanguage, isSkillImprovementLevel, DEFAULT_SKILL_IMPROVEMENT_LEVEL, isFindingKind, isGitProvider, isPlatform, parseFindingTarget, docsPolicy, combineReportWrites, readMinionResult, isMinionPauseCode, API_ERROR_CODES, clampMinionCap, MINION_CAP_DEFAULT, isDevicePlatform, ACTIVE_STATUSES, validateScheduleSpec, isScheduleRunReaction, SCHEDULE_RUNS_KEEP, SCHEDULE_SLIPS_KEEP, ACTIVITY_SPAN_KINDS, analyticsSessionClass, normalizePrLoopSettings, PR_LOOP_DEFAULTS, isRestartHold } from "@kermanych/core";
+import type { Locale, AgentFinding, LeakHit, PortGuideReview, PortGuideVersion, FindingBaseCheck, FindingBaseCommit, FindingSighting, ProjectFinding, DeviceChoice, DocsPolicy, FindingReport, FindingTarget, GitProvider, LimitPause, LimitPauseSettings, MinionPause, MinionResult, NativeSettings, Platform, Project, QuestionnaireSettings, ResourceDecision, RestartHold, RestartResumeSettings, SelfInstall, Session, SessionDevice, SessionRepo, SessionStatus, ThinkingLevel, Usage, AgentLanguage, SkillImprovementLevel, TaskReportsWrite, TesterSettings, ScheduledTask, ScheduleRun, ScheduleRunReason, ScheduleRunStatus, ScheduleRunTrigger, ScheduleSlip, ActivitySpanKind, ActivitySpanRow, AnalyticsFindingRow, AnalyticsImportState, AnalyticsInput, AnalyticsSessionClass, AnalyticsSessionRow, UsageHourRow, PrLoopSettings, RemotePushSubscription, TestRunStatus, WorktreeSetupRun } from "@kermanych/core";
 
 // A watched session's loop bookkeeping (docs/specs/2026-11-23-pr-feedback-loop.md).
 export type PrLoopRow = {
@@ -280,7 +280,16 @@ function readMinionPause(raw: string | null): MinionPause | undefined {
   try {
     const p = JSON.parse(raw) as Partial<MinionPause> | null;
     if (!p || !isMinionPauseCode(p.code) || typeof p.at !== "string") return undefined;
-    return { code: p.code, at: p.at, ...(typeof p.detail === "string" && p.detail ? { detail: p.detail } : {}) };
+    const result = readMinionResult(p.result);
+    const error = p.error && typeof p.error === "object" && (API_ERROR_CODES as readonly string[]).includes(p.error.code) ? p.error : undefined;
+    return {
+      code: p.code,
+      at: p.at,
+      ...(typeof p.detail === "string" && p.detail ? { detail: p.detail } : {}),
+      ...(typeof p.title === "string" && p.title ? { title: p.title } : {}),
+      ...(result ? { result } : {}),
+      ...(error ? { error: { code: error.code, ...(error.params && typeof error.params === "object" ? { params: error.params } : {}) } } : {}),
+    };
   } catch {
     return undefined;
   }
@@ -1092,6 +1101,11 @@ export class RegistryService {
     // docs/specs/2026-12-05-resume-agents-after-restart.md), single-row and machine-local like
     // limit_pause_settings; no row reads as on.
     this.db.exec(`CREATE TABLE IF NOT EXISTS restart_resume_settings (id INTEGER PRIMARY KEY CHECK (id = 1), auto_resume INTEGER NOT NULL DEFAULT 1)`);
+    // The operator's UI language on this machine (the header's UK/EN switch), single-row and
+    // machine-local like the settings above. The UI writes it on every socket connect and on
+    // every switch; the api names what it creates in it (session names, card titles, helper
+    // text). No row reads as `uk`, the UI's own default.
+    this.db.exec(`CREATE TABLE IF NOT EXISTS ui_locale_settings (id INTEGER PRIMARY KEY CHECK (id = 1), locale TEXT NOT NULL DEFAULT 'uk')`);
     // «Тестувальник» settings (docs/specs/2026-11-04-qa-tester-agent.md, decision 4): per project,
     // THIS machine only and never synced — the Jira/Linear custody rule, passwords in plaintext.
     this.db.exec(`CREATE TABLE IF NOT EXISTS tester_settings (project_id TEXT PRIMARY KEY, login_path TEXT NOT NULL DEFAULT '', notes TEXT NOT NULL DEFAULT '')`);
@@ -2389,6 +2403,16 @@ export class RegistryService {
 
   setLimitPauseSettings(s: LimitPauseSettings): void {
     this.db.prepare(`INSERT OR REPLACE INTO limit_pause_settings (id, auto_resume) VALUES (1,?)`).run(s.autoResume ? 1 : 0);
+  }
+
+  // The language the api words what it creates in; `uk` until the UI has said otherwise.
+  getUiLocale(): Locale {
+    const row = this.db.prepare(`SELECT locale FROM ui_locale_settings WHERE id = 1`).get() as { locale: string } | undefined;
+    return row?.locale === "en" ? "en" : "uk";
+  }
+
+  setUiLocale(locale: Locale): void {
+    this.db.prepare(`INSERT OR REPLACE INTO ui_locale_settings (id, locale) VALUES (1,?)`).run(locale);
   }
 
   // No row yet reads as on: a turn the app's restart cut is continued after the start.

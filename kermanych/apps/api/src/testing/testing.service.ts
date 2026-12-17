@@ -60,6 +60,7 @@ import {
   type TesterSettings,
   type TestRun,
   type TestRunMessage,
+  type TestRunNote,
   type TestRunPlan,
   type TestRunRefusal,
   type TestRunTarget,
@@ -132,11 +133,12 @@ const DRAFT_TIMEOUT_MS = 5 * 60_000;
 // The effort the agent answers a dispute on when the testing settings choose none: it weighs its
 // own evidence against a person's argument, which a draft of steps does not ask of it.
 const DISPUTE_DEFAULT_EFFORT: ThinkingLevel = "medium";
-// How an exploratory run is named while it waits or is waited for: its flow has no title yet.
+// How an exploratory run is named in the Ukrainian wait note: its flow has no title yet. The
+// structured note leaves the title out and the UI words it.
 const EXPLORATION_TITLE = "дослідження застосунку";
 // How many of the project's newest runs are searched for the flows earlier explorations built.
 const EXPLORED_LOOKBACK = 100;
-// The run's `error` for an exploration that built nothing; in the operator's words, like the wait notes.
+// The run's `error` for an exploration that built nothing — the fallback of its `no_flow` note.
 const NO_FLOW = "Агент завершив дослідження, не записавши жодного кроку";
 
 // What a run does: walks a saved scenario, or explores — then with the operator's hint and what
@@ -149,7 +151,7 @@ type Driven = {
   projectId: string;
   // Its target's chain (decision 16).
   key: string;
-  // What the chain's notes call it: the scenario's title, or EXPLORATION_TITLE.
+  // What the chain's notes call it: the scenario's title, or "" for an exploration.
   title: string;
   job: RunJob;
   phase: "queued" | "preparing" | "running";
@@ -163,9 +165,12 @@ function chainKey(projectId: string, target: TestRunTarget): string {
   return target.kind === "branch" ? `branch:${projectId}:${target.branch}` : `session:${target.sessionId}`;
 }
 
-// What a queued run waits for (decision 16), shown in its `error` until it starts.
-function waitNote(target: TestRunTarget, title: string): string {
-  return target.kind === "branch" ? `Чекає: на гілці ${target.branch} іде "${title}"` : `Чекає: у сесії «${target.sessionName}» іде "${title}"`;
+// What a queued run waits for (decision 16), until it starts: the structured note the UI words
+// (the run's own target names where), and the Ukrainian sentence older builds show.
+function waitNote(target: TestRunTarget, title: string): { error: string; note: TestRunNote } {
+  const named = title || EXPLORATION_TITLE;
+  const error = target.kind === "branch" ? `Чекає: на гілці ${target.branch} іде "${named}"` : `Чекає: у сесії «${target.sessionName}» іде "${named}"`;
+  return { error, note: { code: "waiting", ...(title ? { title } : {}) } };
 }
 
 function lastAssistantText(entries: readonly TranscriptEntry[]): string {
@@ -289,9 +294,10 @@ export class TestingService implements OnModuleInit, OnModuleDestroy {
       ? { kind: "session", sessionId: session.id, sessionName: session.name, branch: session.branch }
       : { kind: "branch", branch };
     const key = chainKey(project.id, target);
-    const title = "scenario" in job ? job.scenario.title : EXPLORATION_TITLE;
+    const title = "scenario" in job ? job.scenario.title : "";
     const ahead = this.queues.get(key)?.[0];
     const aheadTitle = ahead ? this.runs.get(ahead)?.title : undefined;
+    const wait = aheadTitle !== undefined ? waitNote(target, aheadTitle) : undefined;
     const run = await insertTestRun(client, {
       projectId: project.id,
       // An exploration's flow is titled by its agent, once built.
@@ -299,7 +305,7 @@ export class TestingService implements OnModuleInit, OnModuleDestroy {
       target,
       status: "queued",
       plan,
-      ...(aheadTitle ? { error: waitNote(target, aheadTitle) } : {}),
+      ...(wait ?? {}),
     });
     this.recorder.track(run);
     this.registry.putLocalTestRun({ runId: run.id, projectId: project.id, status: "queued" });
@@ -350,7 +356,7 @@ export class TestingService implements OnModuleInit, OnModuleDestroy {
     void this.turn(next.id);
     for (const w of q.slice(1)) {
       const target = this.recorder.get(w)?.target;
-      if (target) void this.recorder.update(w, { error: waitNote(target, next.title) }).catch((err: unknown) => console.warn(`[testing] run ${w}: ${errText(err)}`));
+      if (target) void this.recorder.update(w, waitNote(target, next.title)).catch((err: unknown) => console.warn(`[testing] run ${w}: ${errText(err)}`));
     }
   }
 
@@ -361,7 +367,7 @@ export class TestingService implements OnModuleInit, OnModuleDestroy {
     d.phase = "preparing";
     try {
       this.registry.putLocalTestRun({ runId: id, projectId: d.projectId, status: "preparing" });
-      await this.recorder.update(id, { status: "preparing", error: "" });
+      await this.recorder.update(id, { status: "preparing", error: "", note: undefined });
       const where = await this.prepare(d);
       if (d.stopAsked) return void (await this.end(d, "stopped"));
       const run = this.recorder.get(id)!;
@@ -467,6 +473,7 @@ export class TestingService implements OnModuleInit, OnModuleDestroy {
           summary,
           finishedAt: at,
           error: empty ? NO_FLOW : outcome === "error" ? (detail ?? "") : "",
+          note: empty ? { code: "no_flow" } : undefined,
         };
       });
       written = true;
@@ -493,7 +500,7 @@ export class TestingService implements OnModuleInit, OnModuleDestroy {
           const cur = await getTestRun(client, r.runId);
           if (cur && isTestRunActive(cur.status)) {
             const at = new Date().toISOString();
-            const run = await updateTestRun(client, r.runId, { status: "error", error: "Kermanych restarted during the run", plan: finalizePlan(cur.plan, at), finishedAt: at });
+            const run = await updateTestRun(client, r.runId, { status: "error", error: "Kermanych restarted during the run", note: undefined, plan: finalizePlan(cur.plan, at), finishedAt: at });
             this.supervisor.publish({ type: "test_run_update", run });
           }
         } catch (err) {

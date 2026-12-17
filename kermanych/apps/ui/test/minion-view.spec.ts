@@ -153,6 +153,24 @@ describe('minionPauseText', () => {
     );
     expect(minionPauseText(t, { code: 'failures', at: 'x' })).toBe('два невдалі запуски поспіль');
   });
+
+  it('words a stored failure in the active language, a coded launch error included', () => {
+    const tr = translator(en);
+    const pause = {
+      code: 'failures',
+      at: 'x',
+      title: 'Fix login',
+      result: { outcome: 'failed', code: 'launch_failed', reason: 'Розслідування працює лише в режимі «Керманич».' },
+      error: { code: 'investigation_native' },
+    } as const;
+    const text = minionPauseText(tr, pause);
+    expect(text).toMatch(/^two failed runs in a row — «Fix login»: the launch failed — /);
+    expect(text).not.toMatch(/[А-яІіЇїЄєҐґ]/);
+    // A run's own result keeps the agent's words after Kermanych's reason.
+    expect(minionPauseText(tr, { code: 'failures', at: 'x', title: 'Second', result: { outcome: 'needs_decision', code: 'no_pr' } })).toBe(
+      'two failed runs in a row — «Second»: no PR was opened',
+    );
+  });
 });
 
 describe('minionStripText', () => {

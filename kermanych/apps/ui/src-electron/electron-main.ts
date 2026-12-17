@@ -7,7 +7,7 @@ import { createServer } from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { bootstrap, knownProjectIds } from '@kermanych/api';
-import type { ScheduleTrayState } from '@kermanych/core';
+import type { Locale, ScheduleTrayState } from '@kermanych/core';
 import type { INestApplication } from '@nestjs/common';
 import { closeLoopback, startLoopbackOAuth } from './oauth-loopback';
 import { routeLinksToDefaultBrowser } from './external-links';
@@ -37,12 +37,20 @@ const uiKey = randomBytes(32).toString('hex');
 // Background mode (docs/specs/2026-11-06-scheduled-tasks.md, decision 4): while the api reports
 // an enabled scheduled task, closing the window hides it (the renderer stays alive, so its auth
 // refresh keeps the api's token current) and a menu-bar icon stays. `quitting` is set by
-// `before-quit` — ⌘Q, the app menu's Quit, the tray's «Завершити» — and lets the close through.
+// `before-quit` — ⌘Q, the app menu's Quit, the tray's Quit — and lets the close through.
 let quitting = false;
 // How long quitting may wait for the api to stop its children. An omp child that ignores the EOF
 // is SIGKILLed within 4 s and a preview group within 2 s; past this the quit goes ahead anyway.
 const QUIT_TIMEOUT_MS = 15_000;
+// The UI language for main's own text (the tray, the OAuth return page). The renderer reports it
+// at boot and on every switch (lib/locale.ts); until then the system's language stands in:
+// Ukrainian for `uk*`, English otherwise. Read lazily: app.getLocale() needs `ready` on Windows.
+let reportedLocale: Locale | undefined;
+function uiLocale(): Locale {
+  return reportedLocale ?? (/^uk\b/i.test(app.getLocale()) ? 'uk' : 'en');
+}
 const scheduleTray = new ScheduleTray({
+  locale: uiLocale,
   // Packaged: Quasar copies src-electron/icons next to the compiled main. Dev: the source tree.
   iconPaths: [
     path.resolve(currentDir, 'icons/trayTemplate.png'),
@@ -187,6 +195,12 @@ function readWindowBackground(): string {
   }
   return DEFAULT_BACKGROUND;
 }
+
+ipcMain.on('kermanych:locale', (_event, locale: unknown) => {
+  if ((locale !== 'uk' && locale !== 'en') || locale === reportedLocale) return;
+  reportedLocale = locale;
+  scheduleTray.relabel();
+});
 
 ipcMain.on('kermanych:theme', (_event, background: unknown) => {
   if (typeof background !== 'string' || !COLOR.test(background) || background === windowBackground) return;
@@ -358,7 +372,7 @@ ipcMain.handle('kermanych:notifications-blocked', () => (notificationsBlocked ??
 // storage) and we run the round trip: open the system browser, catch the
 // loopback redirect, hand back the code. First invoke/handle pair in the app.
 ipcMain.handle('kermanych:oauth', async (_event, authorizeUrl: string) => {
-  return await startLoopbackOAuth(authorizeUrl, (url) => shell.openExternal(url));
+  return await startLoopbackOAuth(authorizeUrl, (url) => shell.openExternal(url), uiLocale);
 });
 
 // A register export's PDF. The bytes go back to the renderer, which saves them through the

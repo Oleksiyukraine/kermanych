@@ -37,18 +37,19 @@ export function remoteHintFacts(state: RemoteState, diagnosis: (TailscaleDiagnos
   };
 }
 
-// The section's own words, so the steps name what the operator sees on screen.
-const UI_WORDS: Record<Locale, { language: string; recheck: string; enable: string; pair: string; grant: string }> = {
-  uk: { language: "Ukrainian", recheck: "Перевірити знову", enable: "Увімкнути пульт", pair: "Підключити телефон", grant: "Надати дозвіл" },
-  en: { language: "English", recheck: "Check again", enable: "Turn on the remote", pair: "Connect a phone", grant: "Grant permission" },
+// The section's own words, so the steps name what the operator sees on screen — the feature's
+// name too, or an English answer would echo the Ukrainian one.
+const UI_WORDS: Record<Locale, { language: string; name: string; recheck: string; enable: string; pair: string; grant: string }> = {
+  uk: { language: "Ukrainian", name: "«Пульт»", recheck: "Перевірити знову", enable: "Увімкнути пульт", pair: "Підключити телефон", grant: "Надати дозвіл" },
+  en: { language: "English", name: "the remote", recheck: "Check again", enable: "Turn on the remote", pair: "Connect a phone", grant: "Grant permission" },
 };
 
 export function remoteHintPrompt(facts: RemoteHintFacts, locale: Locale): string {
   const w = UI_WORDS[locale];
   return [
-    "You help the operator of Kermanych, a desktop app, get «Пульт» working: a phone remote that reaches this computer's agents through the operator's Tailscale network.",
+    `You help the operator of Kermanych, a desktop app, get ${w.name} working: a phone remote that reaches this computer's agents through the operator's Tailscale network.`,
     "",
-    "How «Пульт» works:",
+    `How ${w.name} works:`,
     "- Kermanych runs the `tailscale` CLI. On macOS it uses the Tailscale app's own binary, /Applications/Tailscale.app/Contents/MacOS/Tailscale, before a Homebrew one: a Homebrew `tailscale` talks only to Homebrew's own tailscaled, not to the app. Kermanych runs the app's binary with TAILSCALE_BE_CLI=1; without it, outside a terminal, that binary acts as the GUI («Cannot run Tailscale GUI», or it never answers).",
     "- Checks: Tailscale installed; running and signed in (`BackendState` is `Running`); MagicDNS and HTTPS Certificates both on in the Tailscale admin console, https://login.tailscale.com/admin/dns; on Linux, this user is Tailscale's operator (`sudo tailscale set --operator=$USER`, or the section's button).",
     `- When the switch «${w.enable}» is on and the checks pass, Kermanych runs \`tailscale serve --bg --https=<port>\` on one of the ports 8443–8453 to a local server. The first time, Tailscale may ask to approve Serve and HTTPS in the browser through a login.tailscale.com link.`,
@@ -63,8 +64,8 @@ export function remoteHintPrompt(facts: RemoteHintFacts, locale: Locale): string
     "Answer rules:",
     `- Write in ${w.language}, plainly, for someone who is not a network engineer.`,
     "- Be brief: first one or two sentences on what is wrong and why, then at most four short numbered steps to fix it, naming the exact place to click (the section's buttons, the Tailscale app, the admin console page).",
-    "- Use only the facts above and the rules of «Пульт». Do not invent device names, versions or causes. When the facts do not settle the cause, say what to check and how.",
-    `- If everything is ready, say so in one sentence and what to check on the phone; if «Пульт» is simply off, say to turn on «${w.enable}».`,
+    `- Use only the facts above and the rules of ${w.name}. Do not invent device names, versions or causes. When the facts do not settle the cause, say what to check and how.`,
+    `- If everything is ready, say so in one sentence and what to check on the phone; if ${w.name} is simply off, say to turn on «${w.enable}».`,
     "- Markdown is fine (bold, a numbered list, links). No greeting, no headings, no closing offer of more help.",
   ].join("\n");
 }

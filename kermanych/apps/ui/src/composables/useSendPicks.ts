@@ -8,6 +8,7 @@ import type { Session } from '@kermanych/core';
 import { useOrchestrator } from 'stores/orchestrator';
 import { useSessionBrowser } from 'stores/browser';
 import type { MessageMode } from '../lib/api';
+import { globalTr } from '../boot/i18n';
 import { composePicksMessage, picksImages } from '../lib/browser-picks';
 import { errorText } from './useAsyncAction';
 
@@ -36,7 +37,7 @@ export function useSendPicks(opts: SendPicksOptions): { send: (s: Session) => Pr
       else
         await store.sendMessage(
           s.id,
-          composePicksMessage(picks, { native, comment: browser.notes[s.id] }),
+          composePicksMessage(globalTr, picks, { native, comment: browser.notes[s.id] }),
           opts.mode(s),
           picksImages(picks, { native }),
         );

@@ -416,7 +416,7 @@ import { useDraft } from '../../lib/drafts';
 import { useJira } from 'stores/jira';
 import { useOrchestrator } from 'stores/orchestrator';
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
 const readOnlyHint = computed(() => t('jira.ticketDialog.readOnlyHint'));
 
 const props = defineProps<{ modelValue: boolean; issue: JiraIssue; integrationId: string }>();
@@ -894,7 +894,7 @@ function prettySize(bytes: number): string {
 
 function shortTime(iso: string): string {
   const d = new Date(iso);
-  return `${d.toLocaleDateString('uk-UA')} ${d.toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit' })}`;
+  return `${d.toLocaleDateString(locale.value === 'uk' ? 'uk-UA' : 'en-GB')} ${d.toLocaleTimeString(locale.value === 'uk' ? 'uk-UA' : 'en-GB', { hour: '2-digit', minute: '2-digit' })}`;
 }
 </script>
 
