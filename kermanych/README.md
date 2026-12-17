@@ -531,6 +531,12 @@ the browser's local storage; finished agents from before this feature shipped co
 The desktop app's Dock icon counts the same agents, except the running ones (see
 [Desktop app](#desktop-app-macos)).
 
+**The bot before a project's name is «Посіпака».** Every project row has it: muted where the
+minion is activated for the project on this machine, faint grey where it is not. Click it to
+open the project's «Посіпака» page («ШІ-команда» → «Агенти» → «Посіпака», project scope), where
+it is activated. The header's project switcher shows the bot only on active projects, and it
+is not clickable there. (Spec: `docs/specs/2026-12-17-sidebar-minion-link.md`.)
+
 **The plug before a project's name lists its MCP servers.** It sits right of the «Посіпака»
 icon, on every project bound on this machine. Hover it to see the servers the project's sessions
 get (the MCP files at the checkout's git root, see [MCP servers](#mcp-servers-ші-команда--mcp-сервери)),

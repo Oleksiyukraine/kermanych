@@ -214,6 +214,8 @@ text under the operator's name, and the minion would run it with the operator's 
   the project is not bound on this machine.
 - Deactivating stops taking new cards. A run in progress continues; stop it from its chat or the
   map.
+- The sidebar's project rows show the bot mark on every project, faint where the minion is not
+  activated; clicking it opens this page (docs/specs/2026-12-17-sidebar-minion-link.md).
 
 Rejected:
 
