@@ -4475,6 +4475,9 @@ export const uk = {
       orphan: ' · поза хмарою',
       menu: 'Дії з «{name}»',
       minion: ' · Посіпака активний на цій машині',
+      // The mark's own tooltip in the sidebar (docs/specs/2026-12-17-sidebar-minion-link.md).
+      minionOn: 'Посіпака активний для «{name}» на цій машині. Відкрити сторінку Посіпаки',
+      minionOff: 'Посіпака не підключений до «{name}». Відкрити сторінку Посіпаки, щоб підключити',
       // The MCP mark (docs/specs/2026-12-02-sidebar-mcp-mark.md): its tooltip, one item per line.
       mcpCount: 'MCP-сервери: {count}',
       mcpUnset: 'не задано: {vars}',

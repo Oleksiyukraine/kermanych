@@ -4446,6 +4446,9 @@ export const en: MessageSchema = {
       orphan: ' · outside the cloud',
       menu: 'Actions for “{name}”',
       minion: ' · Minion active on this machine',
+      // The mark's own tooltip in the sidebar (docs/specs/2026-12-17-sidebar-minion-link.md).
+      minionOn: 'Minion is active for “{name}” on this machine. Open the Minion page',
+      minionOff: 'Minion is not connected to “{name}”. Open the Minion page to connect it',
       // The MCP mark (docs/specs/2026-12-02-sidebar-mcp-mark.md): its tooltip, one item per line.
       mcpCount: 'MCP servers: {count}',
       mcpUnset: 'not set: {vars}',

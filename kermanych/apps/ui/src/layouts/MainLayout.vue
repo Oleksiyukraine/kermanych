@@ -84,11 +84,13 @@
                   :active="p.id === store.selectedProjectId"
                   :attention="rowAttention(p.id)"
                   :minion="minionProjects.has(p.id)"
+                  minion-link
                   :mcp="mcpSummary.summary[p.id]"
                   :draggable="hasCloudList && !moving.busyFor(p.id)"
                   menu
                   :menu-open="rowMenu?.kind === 'project' && rowMenu.id === p.id"
                   @click="selectProject(p.id)"
+                  @minion="openMinion(p.id)"
                   @menu="openRowMenu({ kind: 'project', id: p.id, label: p.name, state: p.state }, $event)"
                   @dragstart="draggingProjectId = $event"
                   @dragend="onDragEnd"
@@ -108,10 +110,12 @@
                   :active="p.id === store.selectedProjectId"
                   :attention="rowAttention(p.id)"
                   :minion="minionProjects.has(p.id)"
+                  minion-link
                   :mcp="mcpSummary.summary[p.id]"
                   menu
                   :menu-open="rowMenu?.kind === 'project' && rowMenu.id === p.id"
                   @click="selectProject(p.id)"
+                  @minion="openMinion(p.id)"
                   @menu="openRowMenu({ kind: 'project', id: p.id, label: p.name, state: p.state }, $event)"
                 />
               </li>
@@ -680,7 +684,7 @@ import { useAssistantOverlay } from 'stores/assistant-overlay';
 import { IS_PREVIEW } from '../lib/preview';
 import { api } from '../lib/api';
 import { pullSummary } from '../lib/git-pull';
-import { isPlatform, MANAGEMENT_DEFAULT_SECTION } from '@kermanych/core';
+import { isPlatform, MANAGEMENT_DEFAULT_SECTION, MINION_AGENT_ID } from '@kermanych/core';
 import { canDropProject, sessionScopedProjectIds } from '../lib/scope';
 import { PLATFORM_CHOICES } from '../lib/settings';
 import { attentionByProject, attentionOutside, describeAttention, levelOf, sumAttention, yourTurnCount, NO_ATTENTION, type Attention } from '../lib/attention';
@@ -992,6 +996,13 @@ function selectProject(id: string): void {
 }
 function selectWorkspace(id: string): void {
   store.selectWorkspace(id);
+}
+// The «Посіпака» mark on a project row (docs/specs/2026-12-17-sidebar-minion-link.md): the
+// project's «Посіпака» page, where it is activated on this machine. `scope=project` because the
+// page keeps its scope as local state and may have been left at the workspace or user scope.
+function openMinion(id: string): void {
+  selectProject(id);
+  void router.push({ name: 'ai-team', params: { section: 'agents', item: MINION_AGENT_ID }, query: { scope: 'project' } });
 }
 // At full width the row body only scopes and the chevron folds (KWorkspaceRow). In the rail
 // the mark is the one control left, so it does both: the click that picks a workspace is also
