@@ -7,13 +7,12 @@ import {
   canAssignTask,
   canRunTask,
   cardModesFromCard,
+  cardTypeOf,
   myBacklogTasks,
   estimateMinutesFromText,
   estimateTextFromMinutes,
-  withAutoRun,
+  withCardType,
   withDeepAnalysis,
-  withFeaturePort,
-  withInvestigation,
 } from '../src/lib/tasks-view';
 
 const ME = 'u-me';
@@ -58,37 +57,35 @@ describe('«Оцінка, год»', () => {
   });
 });
 
-// «Дозволити автовиконання» (docs/specs/2026-10-23-minion-auto-run.md, decision 3) and the other
-// card modes (docs/specs/2026-12-02-marketer-agent.md, decision 10;
-// docs/specs/2026-12-14-investigation-card.md, decision 12).
+// Auto-run (docs/specs/2026-10-23-minion-auto-run.md, decision 3) and the other card modes
+// (docs/specs/2026-12-02-marketer-agent.md, decision 10; docs/specs/2026-12-14-investigation-card.md,
+// decision 12; docs/specs/2026-12-15-feature-port-guide.md), picked as the form's «Тип задачі».
 describe('the card modes', () => {
-  it('checking one mode clears the others; unchecking leaves them alone', () => {
-    const none = { deepAnalysis: false, marketer: false, investigation: false, featurePort: false, autoRun: false };
-    expect(withAutoRun({ ...none, deepAnalysis: true }, true)).toEqual({ ...none, autoRun: true });
-    expect(withAutoRun({ ...none, marketer: true }, true)).toEqual({ ...none, autoRun: true });
-    expect(withDeepAnalysis({ ...none, autoRun: true }, true)).toEqual({ ...none, deepAnalysis: true });
-    expect(withDeepAnalysis({ ...none, marketer: true }, true)).toEqual({ ...none, deepAnalysis: true });
-    expect(withInvestigation({ ...none, autoRun: true }, true)).toEqual({ ...none, investigation: true });
-    expect(withDeepAnalysis({ ...none, investigation: true }, true)).toEqual({ ...none, deepAnalysis: true });
-    expect(withAutoRun({ ...none, autoRun: true }, false)).toEqual(none);
-    expect(withDeepAnalysis({ ...none, deepAnalysis: true }, false)).toEqual(none);
-    expect(withInvestigation({ ...none, investigation: true }, false)).toEqual(none);
+  const none = { deepAnalysis: false, marketer: false, investigation: false, featurePort: false, autoRun: false };
+
+  it('picking a type clears every other mode; a plain task clears them all', () => {
+    expect(withCardType('autoRun')).toEqual({ ...none, autoRun: true });
+    expect(withCardType('investigation')).toEqual({ ...none, investigation: true });
+    expect(withCardType('featurePort')).toEqual({ ...none, featurePort: true });
+    expect(withCardType('deepAnalysis')).toEqual({ ...none, deepAnalysis: true });
+    expect(withCardType('task')).toEqual(none);
   });
 
-  // docs/specs/2026-12-15-feature-port-guide.md: «Перенесення фічі» excludes every other mode, both ways.
-  it('a feature port clears every other mode, and every other mode clears it', () => {
-    const none = { deepAnalysis: false, marketer: false, investigation: false, featurePort: false, autoRun: false };
-    const all = { deepAnalysis: true, marketer: true, investigation: true, featurePort: false, autoRun: true };
-    expect(withFeaturePort(all, true)).toEqual({ ...none, featurePort: true });
-    const port = { ...none, featurePort: true };
-    expect(withDeepAnalysis(port, true)).toEqual({ ...none, deepAnalysis: true });
-    expect(withInvestigation(port, true)).toEqual({ ...none, investigation: true });
-    expect(withAutoRun(port, true)).toEqual({ ...none, autoRun: true });
-    expect(withFeaturePort(port, false)).toEqual(none);
+  it('reads the modes back as the one type the select shows', () => {
+    expect(cardTypeOf(none)).toBe('task');
+    for (const type of ['deepAnalysis', 'marketer', 'investigation', 'featurePort', 'autoRun'] as const) {
+      expect(cardTypeOf(withCardType(type))).toBe(type);
+    }
+  });
+
+  it('a request ticks deep analysis over another mode, and its «no» leaves the others alone', () => {
+    expect(withDeepAnalysis({ ...none, autoRun: true }, true)).toEqual({ ...none, deepAnalysis: true });
+    expect(withDeepAnalysis({ ...none, featurePort: true }, true)).toEqual({ ...none, deepAnalysis: true });
+    expect(withDeepAnalysis({ ...none, investigation: true }, false)).toEqual({ ...none, investigation: true });
+    expect(withDeepAnalysis({ ...none, deepAnalysis: true }, false)).toEqual(none);
   });
 
   it('reads the modes from a card, and seeds a new one from the menu', () => {
-    const none = { deepAnalysis: false, marketer: false, investigation: false, featurePort: false, autoRun: false };
     expect(cardModesFromCard(task({ id: 'a', autoRun: true }))).toEqual({ ...none, autoRun: true });
     expect(cardModesFromCard(task({ id: 'b', deepAnalysis: true, autoRun: true }))).toEqual({ ...none, deepAnalysis: true });
     expect(cardModesFromCard(task({ id: 'c', marketer: true, autoRun: true }))).toEqual({ ...none, marketer: true });

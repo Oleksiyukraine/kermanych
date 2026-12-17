@@ -158,6 +158,20 @@
             @input="nameEdited = true"
           />
         </div>
+        <!-- «Тип задачі» — the card modes (docs/specs/2026-12-02-marketer-agent.md, decision 10;
+             docs/specs/2026-12-14-investigation-card.md; docs/specs/2026-12-15-feature-port-guide.md):
+             a card has one at most, so it is one select, not a checkbox each. It sits under the name
+             and above «Модель»: the type decides which agent runs and what the right column asks
+             for, and it stays visible in a folded context flow. «Маркетолог» is listed only on its
+             own card, which keeps it (a card becomes one only from the «Нова задача» ▾ menu);
+             auto-run is left out where tasks_guard would refuse it (a colleague's card). -->
+        <div v-if="onBoard" class="task-editor__block">
+          <div class="task-editor__label-group">
+            <span class="task-editor__label">{{ t('taskEditor.cardType.label') }}</span>
+            <KInfoTip :text="cardTypeInfo" />
+          </div>
+          <KSelect :model-value="cardType" :options="cardTypeOptions" :disabled="marketer" @update:model-value="onCardType" />
+        </div>
 
         <!-- «Модель» and «Рівень роздумів» — how the agent runs, so they sit under the ask. A
              native harness takes its model in its own TUI (`/model`): the selects stay visible
@@ -184,75 +198,6 @@
               <div class="task-editor__label">{{ t('taskEditor.effort') }}</div>
               <KSelect v-model="effort" :options="effortPickOptions" :placeholder="t('taskEditor.defaultOption')" :disabled="native" />
             </div>
-          </div>
-        </div>
-
-        <!-- The card modes (docs/specs/2026-12-02-marketer-agent.md, decision 10): one at most, so
-             each is greyed out while another is on. Auto-run is switched on only by the card's
-             author. «Маркетолог» has no checkbox here: a card becomes one only from the «Нова
-             задача» ▾ menu. «Розслідування» (docs/specs/2026-12-14-investigation-card.md) reads
-             data without a branch. «Перенесення фічі» (docs/specs/2026-12-15-feature-port-guide.md)
-             writes an anonymised guide from the checkout, also without a branch. -->
-        <div v-if="onBoard" class="task-editor__block task-editor__block--stack">
-          <div class="task-editor__check-row">
-            <KCheckbox
-              :model-value="investigation"
-              :label="t('taskEditor.investigation.label')"
-              :disabled="deepAnalysis || autoRun || marketer || featurePort"
-              @update:model-value="flipModes(withInvestigation, $event)"
-            />
-            <KInfoTip :text="deepAnalysis || autoRun || marketer || featurePort ? t('taskEditor.investigation.oneMode') : t('taskEditor.investigation.desc')" />
-          </div>
-          <div class="task-editor__check-row">
-            <KCheckbox
-              :model-value="featurePort"
-              :label="t('taskEditor.featurePort.label')"
-              :disabled="deepAnalysis || autoRun || marketer || investigation"
-              @update:model-value="flipModes(withFeaturePort, $event)"
-            />
-            <KInfoTip :text="deepAnalysis || autoRun || marketer || investigation ? t('taskEditor.featurePort.oneMode') : t('taskEditor.featurePort.desc')" />
-          </div>
-          <div class="task-editor__check-row">
-            <KCheckbox
-              :model-value="deepAnalysis"
-              :label="t('taskEditor.deepLabel')"
-              :disabled="autoRun || marketer || investigation || featurePort"
-              @update:model-value="onDeepAnalysis($event)"
-            />
-            <KInfoTip
-              :text="
-                marketer
-                  ? t('taskEditor.notWithMarketer')
-                  : investigation
-                    ? t('taskEditor.investigation.notWith')
-                    : featurePort
-                      ? t('taskEditor.featurePort.notWith')
-                      : t('taskEditor.deepDesc')
-              "
-            />
-          </div>
-          <div class="task-editor__check-row">
-            <KCheckbox
-              :model-value="autoRun"
-              :label="t('minion.autoRun.label')"
-              :disabled="deepAnalysis || marketer || investigation || featurePort || autoRunLocked"
-              @update:model-value="flipModes(withAutoRun, $event)"
-            />
-            <KInfoTip
-              :text="
-                autoRunLocked
-                  ? t('minion.autoRun.authorOnly')
-                  : deepAnalysis
-                    ? t('minion.autoRun.notWithDeep')
-                    : marketer
-                      ? t('minion.autoRun.notWithMarketer')
-                      : investigation
-                        ? t('minion.autoRun.notWithInvestigation')
-                        : featurePort
-                          ? t('minion.autoRun.notWithFeaturePort')
-                          : t('minion.autoRun.caption')
-              "
-            />
           </div>
         </div>
 
@@ -566,11 +511,11 @@ import {
   canRunTask,
   estimateMinutesFromText,
   isStaleTask,
-  withAutoRun,
+  cardTypeOf,
+  withCardType,
   withDeepAnalysis,
-  withFeaturePort,
-  withInvestigation,
   type CardModes,
+  type CardType,
 } from '../../lib/tasks-view';
 import {
   fieldsFromCard,
@@ -893,19 +838,46 @@ const paramsSummary = computed(() =>
   ].join(' · '),
 );
 
-// «Глибокий аналіз» as the operator left it: a request's chip ticks it only while untouched
-// (decision 15).
+// «Глибокий аналіз» as the operator left it: a request's chip ticks it only while the operator
+// has not picked a type (decision 15).
 let deepTouched = false;
-function onDeepAnalysis(on: boolean): void {
+
+const modes = computed<CardModes>(() => ({
+  deepAnalysis: deepAnalysis.value,
+  marketer: marketer.value,
+  investigation: investigation.value,
+  featurePort: featurePort.value,
+  autoRun: autoRun.value,
+}));
+const cardType = computed(() => cardTypeOf(modes.value));
+// A colleague's card cannot be switched to auto-run by me (tasks_guard; the mirror leaves it out).
+const autoRunLocked = computed(() => autoRunSwitchLocked(autoRun.value, card.value, auth.user?.id ?? ''));
+const cardTypeOptions = computed<KSelectOption[]>(() => [
+  { value: 'task', label: t('taskEditor.cardType.task') },
+  { value: 'deepAnalysis', label: t('taskEditor.deepLabel') },
+  ...(marketer.value ? [{ value: 'marketer', label: t('taskEditor.marketerTitle') }] : []),
+  { value: 'investigation', label: t('taskEditor.investigation.label') },
+  { value: 'featurePort', label: t('taskEditor.featurePort.label') },
+  ...(autoRunLocked.value ? [] : [{ value: 'autoRun', label: t('minion.autoRun.label') }]),
+]);
+// «Тип задачі»'s ⓘ: what the picked type does, then why a type is not offered.
+const cardTypeInfo = computed(() => {
+  const what: Record<CardType, string> = {
+    task: t('taskEditor.cardType.taskDesc'),
+    deepAnalysis: t('taskEditor.deepDesc'),
+    marketer: t('taskEditor.cardType.marketerFixed'),
+    investigation: t('taskEditor.investigation.desc'),
+    featurePort: t('taskEditor.featurePort.desc'),
+    autoRun: t('minion.autoRun.caption'),
+  };
+  return [what[cardType.value], autoRunLocked.value ? t('minion.autoRun.authorOnly') : ''].filter(Boolean).join('\n');
+});
+function onCardType(type: string): void {
   deepTouched = true;
-  flipModes(withDeepAnalysis, on);
+  setModes(withCardType(type as CardType));
 }
 
-function flipModes(flip: (m: CardModes, on: boolean) => CardModes, on: boolean): void {
-  const next = flip(
-    { deepAnalysis: deepAnalysis.value, marketer: marketer.value, investigation: investigation.value, featurePort: featurePort.value, autoRun: autoRun.value },
-    on,
-  );
+function setModes(next: CardModes): void {
   deepAnalysis.value = next.deepAnalysis;
   marketer.value = next.marketer;
   autoRun.value = next.autoRun;
@@ -918,8 +890,6 @@ function flipModes(flip: (m: CardModes, on: boolean) => CardModes, on: boolean):
     repos.value = repos.value.slice(0, 1);
   }
 }
-// A colleague's card cannot be switched to auto-run by me (tasks_guard; the mirror greys it).
-const autoRunLocked = computed(() => autoRunSwitchLocked(autoRun.value, card.value, auth.user?.id ?? ''));
 
 // The fork-base picker: the first repository's local branches. A reopened editor or a replaced
 // repository starts a newer run; an older reply is dropped.
@@ -1169,7 +1139,7 @@ async function readText(gen: number, req: TaskEditorRequest): Promise<void> {
     if (gen !== generation) return;
     if (got.repos?.length) repos.value = [...got.repos];
     if (got.repoChoices) repoChoices.value = got.repoChoices;
-    if (got.deepAnalysis !== undefined) flipModes(withDeepAnalysis, got.deepAnalysis);
+    if (got.deepAnalysis !== undefined) setModes(withDeepAnalysis(modes.value, got.deepAnalysis));
     loadedInsert = { ...loadedInsert, ...got.insert };
     title.value = got.title ?? title.value;
     text.value = got.text ?? text.value;
@@ -1262,7 +1232,7 @@ function chipLabel(c: DocChip): string {
 // while the operator has not touched that box (decisions 5 and 15).
 function onChipRead(c: DocChip): void {
   if (!nameEdited.value && !text.value.trim() && c.content !== undefined && chips.value[0]?.key === c.key) title.value = docTaskTitle(c.doc.path, c.content);
-  if (!deepTouched && !deepAnalysis.value && docTaskFraming(c.doc.path) === 'apiRequest' && !investigation.value && !marketer.value && !featurePort.value) flipModes(withDeepAnalysis, true);
+  if (!deepTouched && !deepAnalysis.value && docTaskFraming(c.doc.path) === 'apiRequest' && !investigation.value && !marketer.value && !featurePort.value) setModes(withDeepAnalysis(modes.value, true));
 }
 function addDoc(doc: HandoverDoc): void {
   void docChips.add(doc, onChipRead);
@@ -1934,11 +1904,6 @@ function close(open: boolean): void {
 .task-editor__block {
   border-top: 1px solid var(--k-line);
   padding-top: 16px;
-}
-.task-editor__block--stack {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
 }
 // A checkbox and the ⓘ that explains it, on one line.
 .task-editor__check-row {

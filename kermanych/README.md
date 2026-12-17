@@ -587,8 +587,13 @@ finding or on a test run's problems, and a ЦТ slip's «Створити зад
 `docs/specs/2026-12-08-unified-task-form.md`.
 
 - **Left, what to do:** the task text (Хелпери, @Файл, images, dictation), the name (taken from
-  the text's first line until you edit it), model and effort, «Глибокий аналіз» and «Дозволити
-  автовиконання», and — on a card that has one — its QA checklist, whose ticks are saved at once.
+  the text's first line until you edit it), «Тип задачі», model and effort, and — on a card that
+  has one — its QA checklist, whose ticks are saved at once. «Тип задачі» is one select, because a
+  card has one mode at most: «Звичайна задача», «Глибокий аналіз», «Розслідування», «Перенесення
+  фічі» or «Автовиконання (Посіпака)». It sits under the name, above the model, and stays in view
+  when the launch parameters fold: the type decides which agent runs and what the right column
+  asks for. «Маркетолог» appears in it only on a marketer's card, which cannot change its type
+  there; on a colleague's card «Автовиконання (Посіпака)» is not offered, and the ⓘ says why.
   A click on an attached image opens it full size: ← / → step through the others, pinch or
   ⌘-scroll zooms, Esc or a click beside it closes. The same view opens from a chat composer's
   pending images, the images of a sent message, and the session's task brief on «Агенти».
@@ -644,7 +649,7 @@ of one step together in one «Анкета рішень» (below), each with the
 recommended answer, the questions that depend on them in the next wave — until every decision is settled, write the
 task document (`docs/specs/YYYY-MM-DD-<topic>.md`, or wherever the project's documentation
 policy says), commit it, and wait for your explicit go-ahead before it writes any code. The
-choice is the task form's «Глибокий аналіз» checkbox, and it is stored on the card
+choice is «Глибокий аналіз» in the task form's «Тип задачі», and it is stored on the card
 (`tasks.deep_analysis`), so it survives «Створити»: launching the card later from «Задачі»,
 from «Дошка» or by a teammate still starts with the interview. Such cards and agents carry
 an «аналіз» mark (a magnifier) on «Агенти», on «Дошка» and in the agent's header. «Лог» shows
@@ -753,7 +758,7 @@ default skills `product-analytics` and `analytics-setup`. With a tracking plan
 (`docs/analytics/tracking-plan.md`) and data, it analyses — aggregates only, no personal data —
 answers with a report and files each proposal as a «Знахідка»; without them it drafts the plan
 from the code, asks you about goals, audience and the tool, installs the SDK and opens a pull
-request. It does not combine with «Глибокий аналіз» or «Дозволити автовиконання» (it may ask you
+request. It does not combine with «Глибокий аналіз» or «Автовиконання (Посіпака)» (it may ask you
 something), so «Посіпака» never takes such a card. ЦУК files and starts one too («налаштуй
 аналітику в …»), and a regular report is a «Розклад» agent task with the skill
 `product-analytics`. Marketer cards and agents carry a chart mark where deep analysis has its
@@ -763,7 +768,7 @@ magnifier. The agent's page at project scope lists the project's analytics serve
 knows it. Spec: `docs/specs/2026-12-02-marketer-agent.md`.
 
 **«Розслідування» finds out what happened to a record or an incident on a running environment.**
-It is the fourth item of the «Нова задача» ▾ menu and a checkbox among the task form's modes, and
+It is the fourth item of the «Нова задача» ▾ menu and a type in the task form's «Тип задачі», and
 it is stored on the card as `tasks.kind = 'investigation'` (no migration), so any launch of the
 card runs it. The session reads the project's checkout as it is: no worktree, no branch, the tools
 `read`, `grep`, `glob` and `web_search` plus the repository's MCP servers, and the code of the
@@ -793,7 +798,7 @@ agents carry a scan mark. Routes: `POST /sessions/from-task` takes `servers`,
 `POST /sessions/:id/investigation/finding`. Spec: `docs/specs/2026-12-14-investigation-card.md`.
 
 **«Перенесення фічі» writes an anonymised guide for building a feature in another client's project.**
-It is the fifth item of the «Нова задача» ▾ menu and a checkbox among the task form's modes, and it
+It is the fifth item of the «Нова задача» ▾ menu and a type in the task form's «Тип задачі», and it
 is stored on the card as `tasks.kind = 'feature-port'` (no migration). The card lives in the project
 that already has the feature; its text says which feature to carry over. The session reads like
 «Розслідування»: the project's checkout as it is, no worktree, no branch, the tools `read`, `grep`,
@@ -836,8 +841,8 @@ anonymity: the operator's reading stays the last gate. Feature-port cards and ag
 mark. Routes: `GET /sessions/:id/port-guides`, `POST /sessions/:id/port-guides/:version/review`,
 `POST /sessions/:id/port-guides/:version/ask-fix`. Spec: `docs/specs/2026-12-15-feature-port-guide.md`.
 
-**«Дозволити автовиконання» lets «Посіпака» take a card by itself.** The switch is in the
-task form, and it is stored on the
+**«Автовиконання (Посіпака)» lets «Посіпака» take a card by itself.** It is a type in the task
+form's «Тип задачі», and it is stored on the
 card (`tasks.auto_run`). Only the card's author can switch it on; anyone can switch it off; and
 when anyone but the author changes what the card asks for (title, description, project, base
 branch, branch name, model, effort, prefix, worktree, images, «Глибокий аналіз», «Маркетолог»,
@@ -2982,7 +2987,7 @@ problems in its reply.
   and a description with Context, Acceptance criteria, Evidence, Suggested fix and the origin
   (project, branch, session). A board card also records that it came from a finding and of
   which kind (`tasks.finding_kind`, kept as created, for later counts), and the dialog offers
-  «Дозволити автовиконання», so «Посіпака» (below) can take the card.
+  «Автовиконання (Посіпака)» in «Тип задачі», so «Посіпака» (below) can take the card.
   - **Дошка** creates a card under your account in any project of the session's workspace
     (the session's own by default). The assignee is optional, model and effort come from the
     project's defaults, and the branch prefix is `fix` for bugs and vulnerabilities, otherwise
@@ -3026,8 +3031,8 @@ problems in its reply.
 it takes **your own** cards that allow automatic execution and brings each one to a pull
 request with nobody watching.
 
-- **What it takes.** A card of an activated project, in `backlog`, with «Дозволити
-  автовиконання», created by the account signed in on this machine, unassigned or assigned to
+- **What it takes.** A card of an activated project, in `backlog`, of type «Автовиконання
+  (Посіпака)», created by the account signed in on this machine, unassigned or assigned to
   it, neither a «Глибокий аналіз» nor a Jira/Linear ticket. The oldest one first, across all
   activated projects. Only your own cards, because the minion runs them with your account, your
   `.env` and your `GIT_TOKEN`: the database keeps a card's author as created, lets only the
