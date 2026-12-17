@@ -37,17 +37,21 @@ const { t } = useI18n();
   position: absolute;
   top: 0;
   bottom: 0;
+  left: 0;
   width: 35%;
   background: var(--k-accent);
   animation: k-progress-sweep 1.1s ease-in-out infinite;
 }
 
+// Composited: a translate is a share of the sweep's own width (35% of the bar), so -100% puts it
+// just off the left edge and 100/35 of itself just off the right — the path `left: -35%` →
+// `left: 100%` took, without a layout per frame.
 @keyframes k-progress-sweep {
   from {
-    left: -35%;
+    transform: translateX(-100%);
   }
   to {
-    left: 100%;
+    transform: translateX(calc(100% * 100 / 35));
   }
 }
 
@@ -65,6 +69,7 @@ const { t } = useI18n();
   .k-progress-bar__sweep {
     left: 0;
     width: 100%;
+    transform: none;
     animation: k-progress-pulse 1.6s ease-in-out infinite;
   }
 }

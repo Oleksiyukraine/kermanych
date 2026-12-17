@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { Session } from '@kermanych/core';
-import { attentionByProject, attentionOutside, flagsError, isUnseen, isYourTurnEvent, levelOf, sumAttention, yourTurnCount, NO_ATTENTION } from '../src/lib/attention';
+import { attentionViews, attentionOutside, flagsError, isUnseen, isYourTurnEvent, levelOf, sumAttention, yourTurnCount, NO_ATTENTION } from '../src/lib/attention';
 
 function session(over: Partial<Session> & { id: string }): Session {
   return {
@@ -43,9 +43,9 @@ describe('flagsError', () => {
   });
 });
 
-describe('attentionByProject', () => {
+describe('attentionViews', () => {
   it('tallies each state per project', () => {
-    const map = attentionByProject(
+    const map = attentionViews(
       [
         session({ id: 'a', status: 'waiting_input' }),
         session({ id: 'b', status: 'tool' }),
@@ -55,15 +55,15 @@ describe('attentionByProject', () => {
         session({ id: 'f', status: 'error', projectId: 'p2' }),
       ],
       allUnseen,
-    );
+    ).all;
     expect(map.get('p1')).toEqual({ input: 1, error: 1, running: 2, result: 1 });
     expect(map.get('p2')).toEqual({ input: 0, error: 1, running: 0, result: 0 });
   });
 
   it('marks a finished session only while it is unread', () => {
     const done = session({ id: 'a', status: 'done' });
-    expect(attentionByProject([done], allUnseen).get('p1')?.result).toBe(1);
-    expect(attentionByProject([done], noneUnseen).has('p1')).toBe(false);
+    expect(attentionViews([done], allUnseen).all.get('p1')?.result).toBe(1);
+    expect(attentionViews([done], noneUnseen).all.has('p1')).toBe(false);
   });
 
   // docs/specs/2026-12-05-multi-repo-tasks.md, decision 4 as amended on 2026-12-07: a multi-repo
@@ -73,16 +73,16 @@ describe('attentionByProject', () => {
     const both = session({ id: 'a', status: 'waiting_input', extraRepos: [{ projectId: 'p2', worktreePath: '/w/p2' }] });
     const fork = session({ id: 'b', status: 'error', parentSessionId: 'a' });
     const own = session({ id: 'c', status: 'done' });
-    const summed = attentionByProject([both, fork, own], allUnseen);
+    const summed = attentionViews([both, fork, own], allUnseen).all;
     expect(summed.get('p1')).toEqual({ input: 1, error: 1, running: 0, result: 1 });
     expect(summed.has('p2')).toBe(false);
-    const rows = attentionByProject([both, fork, own], allUnseen, true);
+    const rows = attentionViews([both, fork, own], allUnseen).rows;
     expect(rows.get('p1')).toEqual({ input: 0, error: 0, running: 0, result: 1 });
     expect(rows.has('p2')).toBe(false);
   });
 
   it('leaves stopped, chats, archived, merged and backlog rows unmarked', () => {
-    const map = attentionByProject(
+    const map = attentionViews(
       [
         session({ id: 'a', status: 'stopped' }),
         session({ id: 'b', status: 'waiting_input', kind: 'chat' }),
@@ -91,7 +91,7 @@ describe('attentionByProject', () => {
         session({ id: 'e', status: 'backlog', kind: 'task' }),
       ],
       allUnseen,
-    );
+    ).all;
     expect(map.has('p1')).toBe(false);
   });
 
@@ -100,11 +100,28 @@ describe('attentionByProject', () => {
   it('drops a fork of a completed parent but keeps a fork of a live one', () => {
     const merged = session({ id: 'p', status: 'merged' });
     const deadFork = session({ id: 'f', status: 'waiting_input', kind: 'discussion', parentSessionId: 'p' });
-    expect(attentionByProject([merged, deadFork], allUnseen).has('p1')).toBe(false);
+    expect(attentionViews([merged, deadFork], allUnseen).all.has('p1')).toBe(false);
 
     const live = session({ id: 'q', status: 'thinking' });
     const liveFork = session({ id: 'g', status: 'waiting_input', kind: 'discussion', parentSessionId: 'q' });
-    expect(attentionByProject([live, liveFork], allUnseen).get('p1')).toEqual({ input: 1, error: 0, running: 1, result: 0 });
+    expect(attentionViews([live, liveFork], allUnseen).all.get('p1')).toEqual({ input: 1, error: 0, running: 1, result: 0 });
+  });
+});
+
+describe('attentionViews reuse', () => {
+  it('keeps the previous result when a session event moved no mark', () => {
+    const before = attentionViews([session({ id: 'a', status: 'thinking' }), session({ id: 'b', status: 'error', projectId: 'p2' })], allUnseen);
+    const after = attentionViews([session({ id: 'a', status: 'tool' }), session({ id: 'b', status: 'error', projectId: 'p2' })], allUnseen, before);
+    expect(after).toBe(before);
+  });
+
+  it('keeps the unchanged project objects when another project changed', () => {
+    const before = attentionViews([session({ id: 'a', status: 'thinking' }), session({ id: 'b', status: 'error', projectId: 'p2' })], allUnseen);
+    const after = attentionViews([session({ id: 'a', status: 'waiting_input' }), session({ id: 'b', status: 'error', projectId: 'p2' })], allUnseen, before);
+    expect(after.all).not.toBe(before.all);
+    expect(after.all.get('p1')).toEqual({ input: 1, error: 0, running: 0, result: 0 });
+    expect(after.all.get('p2')).toBe(before.all.get('p2'));
+    expect(after.rows.get('p2')).toBe(before.rows.get('p2'));
   });
 });
 
@@ -122,7 +139,7 @@ describe('sumAttention', () => {
 // The Dock icon's number (docs/specs/2026-11-01-dock-attention.md).
 describe('yourTurnCount', () => {
   it('counts what waits for the operator across projects, not what is running or already read', () => {
-    const map = attentionByProject(
+    const map = attentionViews(
       [
         session({ id: 'a', status: 'waiting_input' }),
         session({ id: 'b', status: 'conflict' }),
@@ -134,7 +151,7 @@ describe('yourTurnCount', () => {
         session({ id: 'h', status: 'stopped', projectId: 'p2' }),
       ],
       (s) => s.id !== 'g',
-    );
+    ).all;
     expect(yourTurnCount(sumAttention(map.values()))).toBe(4);
   });
 });

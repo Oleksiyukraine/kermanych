@@ -1,18 +1,42 @@
 // @vitest-environment happy-dom
 // lib/drafts.ts keeps its drafts in one localStorage entry read at import, so every case imports
 // a fresh module over the storage it sets up — the same way the app reads it on a restart.
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ref } from 'vue';
 import type * as Drafts from '../src/lib/drafts';
 
+// Writes are debounced and flushed when the page goes away, as on a reload or quit.
+function leavePage(): void {
+  window.dispatchEvent(new Event('pagehide'));
+}
+
 async function freshDrafts(): Promise<typeof Drafts> {
+  leavePage();
   vi.resetModules();
   return import('../src/lib/drafts');
 }
 
+// A write a case left pending lands before the next case clears the storage.
+afterEach(leavePage);
 beforeEach(() => localStorage.clear());
 
 describe('useDraft', () => {
+  it('writes storage once typing pauses, not per keystroke', async () => {
+    vi.useFakeTimers();
+    try {
+      const { useDraft } = await freshDrafts();
+      const text = ref('');
+      useDraft({ text }).bind('session:a', { text: '' });
+      text.value = 'h';
+      text.value = 'hi';
+      expect(localStorage.getItem('kermanych.drafts')).toBeNull();
+      vi.advanceTimersByTime(300);
+      expect(JSON.parse(localStorage.getItem('kermanych.drafts') ?? '{}')['session:a'].fields).toEqual({ text: 'hi' });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('keeps each target its own text when the form switches between them', async () => {
     const { useDraft } = await freshDrafts();
     const text = ref('');
@@ -71,6 +95,7 @@ describe('useDraft', () => {
     d.discard();
     text.value = 'after save';
     expect(hasDraft('task-new:p')).toBe(false);
+    leavePage();
     expect(localStorage.getItem('kermanych.drafts')).toBe('{}');
   });
 

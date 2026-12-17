@@ -214,8 +214,7 @@ function submit(text: string, files: AttachedFile[]): void {
   void chat.send(text, props.section, files);
 }
 
-// Keep the newest entry in view as the transcript grows — deep, because a turn appends to
-// the same array rather than replacing it.
+// Keep the newest entry in view as the transcript grows.
 function scrollLog(): void {
   void nextTick(() => {
     const el = logEl.value;
@@ -223,7 +222,9 @@ function scrollLog(): void {
   });
 }
 
-watch(() => chat.entries, scrollLog, { deep: true });
+// Only the entry count and the newest entry are watched: a streamed answer grows the last entry
+// in place, and walking the whole conversation per delta cost more than the scroll.
+watch([() => chat.entries.length, () => chat.entries[chat.entries.length - 1]], scrollLog, { deep: true });
 
 // «Думає» — the heartbeat under the transcript while a turn is in flight. The seconds are
 // counted by an interval that exists ONLY during a turn: a permanent one-second ticker would
