@@ -119,7 +119,7 @@ function make(checks: Record<string, McpCheckResult>, servers = Object.keys(chec
   } as unknown as McpService;
   const none = undefined;
   // A native service only so a native launch gets as far as the investigation's own refusal.
-  const native = withNative ? ({ events$: { subscribe: () => {} } } as unknown as NativeSessionService) : none;
+  const native = withNative ? ({ events$: { subscribe: () => {} }, usePrLookup: () => {} } as unknown as NativeSessionService) : none;
   const sup = new SupervisorService(
     registry, worktree as unknown as WorktreeService, auth, skills, models,
     native, none, none, none, none, none, none, none, none, none, none, none, none, mcp,
