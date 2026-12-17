@@ -45,9 +45,9 @@ const error = ref('');
 const loading = ref(false);
 
 const { t } = useI18n();
-// The stat cell is either a plain string the reducer already made language-neutral, or an
-// i18n key + params naming Ukrainian prose. A key carrying `truncated` also appends the
-// `·обрізано` marker, exactly as the pre-i18n formatted string did. See core/tool-display.ts.
+// The stat cell is either a plain string the reducer already made language-neutral (numbers,
+// unit symbols, `exit`, `timeout`), or an i18n key + params for anything worded. A key carrying
+// `truncated` also appends the localized truncation marker. See core/tool-display.ts.
 const statText = computed(() => {
   const s = props.entry.stat;
   if (s === undefined) return '';

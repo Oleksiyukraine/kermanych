@@ -10,11 +10,18 @@
 // drifting port would produce a redirect URL they refuse. If 53170 is taken we fail
 // loudly with EADDRINUSE instead.
 import { createServer, type Server } from 'node:http';
+import type { Locale } from '@kermanych/core';
 
 export const OAUTH_PORT = 53170;
 export const OAUTH_REDIRECT = `http://127.0.0.1:${OAUTH_PORT}/callback`;
 
 const TIMEOUT_MS = 120_000;
+
+// The page the system browser shows after the redirect, in the UI language main last heard of.
+const RETURN_TEXT: Record<Locale, { ok: string; failed: string }> = {
+  uk: { ok: 'Готово. Повертайтесь до Kermanych.', failed: 'Не вдалося увійти. Повертайтесь до Kermanych.' },
+  en: { ok: 'Done. You can return to Kermanych.', failed: 'Sign-in failed. Return to Kermanych.' },
+};
 
 let active: Server | undefined;
 
@@ -28,6 +35,7 @@ export function closeLoopback(): void {
 export async function startLoopbackOAuth(
   authorizeUrl: string,
   open: (url: string) => Promise<unknown>,
+  locale: () => Locale,
 ): Promise<{ code: string }> {
   closeLoopback();
   const { promise, resolve, reject } = Promise.withResolvers<{ code: string }>();
@@ -37,10 +45,9 @@ export async function startLoopbackOAuth(
     const code = url.searchParams.get('code');
     const failure = url.searchParams.get('error_description') ?? url.searchParams.get('error');
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+    const lang = locale();
     res.end(
-      code
-        ? '<!doctype html><meta charset="utf-8"><body style="font:16px system-ui;padding:40px">Готово. Повертайтесь до Kermanych.</body>'
-        : '<!doctype html><meta charset="utf-8"><body style="font:16px system-ui;padding:40px">Не вдалося увійти. Повертайтесь до Kermanych.</body>',
+      `<!doctype html><html lang="${lang}"><meta charset="utf-8"><body style="font:16px system-ui;padding:40px">${code ? RETURN_TEXT[lang].ok : RETURN_TEXT[lang].failed}</body></html>`,
     );
     if (code) resolve({ code });
     else reject(new Error(failure ?? 'oauth callback carried no code'));

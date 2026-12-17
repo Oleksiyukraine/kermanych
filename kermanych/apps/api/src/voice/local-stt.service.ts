@@ -75,8 +75,8 @@ export class LocalSttService implements OnModuleDestroy {
   // The download running now. Its AbortController is the cancel; `done` settles once nothing
   // more is written, so a cancel or a delete never races a write.
   private run?: { abort: AbortController; done: Promise<void> };
-  // The last download's failure, until the next attempt.
-  private error?: string;
+  // The last download's failure, until the next attempt: a coded one keeps its code for the UI.
+  private error?: Error;
   private loaded?: { runner: SttRunner; ready: Promise<SttRunner> };
   // Phrases are recognised one at a time, in the order they arrived: the window keeps them in
   // speaking order anyway, and one engine on a machine shared with agents is not oversubscribed.
@@ -104,7 +104,12 @@ export class LocalSttService implements OnModuleDestroy {
   // matched; so «ready» needs no re-hash of a gigabyte on every poll.
   status(): SttModelStatus {
     const base = { engine: this.model.engine, totalBytes: sttModelBytes(this.model) };
-    const error = this.error ? { error: this.error } : {};
+    const failure = this.error;
+    const error = !failure
+      ? {}
+      : failure instanceof CodedError
+        ? { error: failure.message, errorCode: failure.code, ...(failure.params ? { errorParams: failure.params } : {}) }
+        : { error: failure.message };
     if (this.run) {
       const receivedBytes = this.model.files.reduce((sum, f) => sum + this.onDisk(f), 0);
       return { ...base, state: "downloading", receivedBytes, ...error };
@@ -121,7 +126,7 @@ export class LocalSttService implements OnModuleDestroy {
     const done = this.fetchAll(abort.signal)
       .catch((err: unknown) => {
         // A cancel is not a failure: its parts stay for the next download to continue.
-        if (!abort.signal.aborted) this.error = (err as Error).message;
+        if (!abort.signal.aborted) this.error = err instanceof Error ? err : new Error(String(err));
       })
       .finally(() => {
         if (this.run?.abort === abort) this.run = undefined;
@@ -249,7 +254,7 @@ export class LocalSttService implements OnModuleDestroy {
       const append = offset > 0 && res.status === 206;
       if (!(res.status === 200 || append) || !res.body) {
         await res.body?.cancel().catch(() => {});
-        throw new Error(`Сервер моделі відповів HTTP ${res.status} на ${file.name}.`);
+        throw new CodedError("stt_download_http", `Сервер моделі відповів HTTP ${res.status} на ${file.name}.`, { status: res.status, file: file.name });
       }
       if (!append) hash = createHash("sha256");
       const tap = new Transform({
@@ -269,7 +274,7 @@ export class LocalSttService implements OnModuleDestroy {
     if (size < file.bytes) throw interrupted(file);
     if (size !== file.bytes || hash.digest("hex") !== file.sha256) {
       rmSync(part, { force: true });
-      throw new Error(`Файл моделі ${file.name} пошкоджений (контрольна сума не збігається) — завантажте ще раз.`);
+      throw new CodedError("stt_download_corrupt", `Файл моделі ${file.name} пошкоджений (контрольна сума не збігається) — завантажте ще раз.`, { file: file.name });
     }
     renameSync(part, path);
   }
@@ -288,8 +293,12 @@ function sizeOf(path: string): number {
   return statSync(path, { throwIfNoEntry: false })?.size ?? 0;
 }
 
-function interrupted(file: SttModelFile): Error {
-  return new Error(`Завантаження ${file.name} перервалося (мережа) — натисніть «Завантажити», щоб продовжити з того ж місця.`);
+function interrupted(file: SttModelFile): CodedError {
+  return new CodedError(
+    "stt_download_interrupted",
+    `Завантаження ${file.name} перервалося (мережа) — натисніть «Завантажити», щоб продовжити з того ж місця.`,
+    { file: file.name },
+  );
 }
 
 function invalidAudio(): CodedError {

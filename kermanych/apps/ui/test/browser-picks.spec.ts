@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import { createI18n } from 'vue-i18n';
 import type { DevicePick } from '@kermanych/core';
+import { uk } from '../src/i18n/uk';
+import { en } from '../src/i18n/en';
+import type { Translator } from '../src/lib/i18n-coded';
 import {
   composePicksMessage,
   isDevicePick,
@@ -9,6 +13,15 @@ import {
   savePicksTray,
   type TrayPick,
 } from '../src/lib/browser-picks';
+
+// The real dictionaries, so the spec pins the message the agent gets in each UI language.
+function translator(locale: 'uk' | 'en'): Translator {
+  const { global } = createI18n({ legacy: false, locale, messages: { uk, en } });
+  const t = global.t as unknown as (key: string, named: Record<string, unknown>) => string;
+  return { t: (key, named) => t(key, named ?? {}), te: (key) => global.te(key) };
+}
+const tr = translator('uk');
+const trEn = translator('en');
 
 function devicePick(over: Partial<DevicePick> = {}, comment = ''): TrayPick {
   return {
@@ -58,8 +71,8 @@ const shot = { data: 'iVBORw0KGgo=', mimeType: 'image/png' as const, path: '/tmp
 describe('composePicksMessage', () => {
   it('gives a native session the screenshot path and a managed one a pointer to the attached image', () => {
     const picks = [pick({ screenshot: shot })];
-    const native = composePicksMessage(picks, { native: true });
-    const managed = composePicksMessage(picks, { native: false });
+    const native = composePicksMessage(tr, picks, { native: true });
+    const managed = composePicksMessage(tr, picks, { native: false });
     expect(native).toContain(`Скриншот: ${shot.path}`);
     expect(managed).not.toContain(shot.path);
     expect(managed).toContain('Скриншот: зображення 1 у вкладенні');
@@ -68,7 +81,7 @@ describe('composePicksMessage', () => {
   });
 
   it('numbers every pick and counts attached images only over picks that have a screenshot', () => {
-    const msg = composePicksMessage(
+    const msg = composePicksMessage(tr, 
       [pick({ screenshot: shot }, 'перший'), pick({}, 'другий'), pick({ screenshot: shot }, 'третій')],
       { native: false },
     );
@@ -82,7 +95,7 @@ describe('composePicksMessage', () => {
   });
 
   it('writes every field a pick carries', () => {
-    const msg = composePicksMessage(
+    const msg = composePicksMessage(tr, 
       [
         pick(
           {
@@ -106,7 +119,7 @@ describe('composePicksMessage', () => {
   });
 
   it('omits the lines of fields a pick does not have', () => {
-    const msg = composePicksMessage([pick()], { native: true });
+    const msg = composePicksMessage(tr, [pick()], { native: true });
     for (const label of ['Загальний коментар:', 'Коментар:', 'Фрейм:', 'Компонент:', 'Текст:', 'Стилі:', 'HTML:', 'Скриншот:']) {
       expect(msg).not.toContain(label);
     }
@@ -115,7 +128,7 @@ describe('composePicksMessage', () => {
   });
 
   it('states the window, scroll offset and element box the operator saw, and the frame when there is one', () => {
-    const msg = composePicksMessage(
+    const msg = composePicksMessage(tr, 
       [
         pick({
           frame: 'http://localhost:5173/embed',
@@ -132,15 +145,15 @@ describe('composePicksMessage', () => {
   });
 
   it('puts the general comment first, before the element list, and ignores a blank one', () => {
-    const msg = composePicksMessage([pick()], { native: false, comment: '  весь хедер з’їхав  ' });
+    const msg = composePicksMessage(tr, [pick()], { native: false, comment: '  весь хедер з’їхав  ' });
     expect(msg.split('\n\n')[0]).toBe('Загальний коментар: весь хедер з’їхав');
     expect(msg.split('\n\n')[1]).toMatch(/^Елементи, вказані/);
-    expect(composePicksMessage([pick()], { native: false, comment: '   ' })).not.toContain('Загальний коментар');
+    expect(composePicksMessage(tr, [pick()], { native: false, comment: '   ' })).not.toContain('Загальний коментар');
   });
 
   it('names a crop that lost its image bytes by its file path, even for a managed session', () => {
     const picks = [pick({ screenshot: { ...shot, data: '' } }), pick({ screenshot: shot })];
-    const msg = composePicksMessage(picks, { native: false });
+    const msg = composePicksMessage(tr, picks, { native: false });
     const sections = msg.split(/\n(?=## Елемент )/).slice(1);
     expect(sections[0]).toContain(`Скриншот: ${shot.path}`);
     expect(sections[1]).toContain('Скриншот: зображення 1 у вкладенні');
@@ -148,20 +161,20 @@ describe('composePicksMessage', () => {
   });
 
   it('names a component source without a line or component name by its file alone', () => {
-    const msg = composePicksMessage([pick({ source: { file: 'src/App.svelte' } })], { native: false });
+    const msg = composePicksMessage(tr, [pick({ source: { file: 'src/App.svelte' } })], { native: false });
     expect(msg).toMatch(/^Компонент: src\/App\.svelte$/m);
   });
 
   it('fences HTML that itself contains a backtick fence with a longer one', () => {
     const html = '<pre>```js\nlet a = 1;\n```</pre><code>````</code>';
-    const msg = composePicksMessage([pick({ html })], { native: false });
+    const msg = composePicksMessage(tr, [pick({ html })], { native: false });
     expect(msg).toContain(`HTML:\n\`\`\`\`\`html\n${html}\n\`\`\`\`\``);
   });
 });
 
 describe('composePicksMessage — device picks', () => {
   it('names the device, the screen and the element instead of a page and a selector', () => {
-    const msg = composePicksMessage([devicePick({}, 'не натискається')], { native: false });
+    const msg = composePicksMessage(tr, [devicePick({}, 'не натискається')], { native: false });
     expect(msg).toBe(
       [
         'Елементи, вказані на екрані пристрою (1):',
@@ -180,7 +193,7 @@ describe('composePicksMessage — device picks', () => {
   });
 
   it('says Android coordinates are pixels and writes a value and a disabled element', () => {
-    const msg = composePicksMessage(
+    const msg = composePicksMessage(tr, 
       [
         devicePick({
           platform: 'android',
@@ -197,7 +210,7 @@ describe('composePicksMessage — device picks', () => {
   });
 
   it('says so when nothing was under the point, and still gives the point', () => {
-    const msg = composePicksMessage([devicePick({ element: null })], { native: false });
+    const msg = composePicksMessage(tr, [devicePick({ element: null })], { native: false });
     expect(msg).toContain('Точка: 120,611');
     expect(msg).toContain('Елемент: під точкою немає елемента в дереві доступності');
     expect(msg).not.toContain('Розташування:');
@@ -205,12 +218,12 @@ describe('composePicksMessage — device picks', () => {
 
   it('gives a native session no screenshot line (a device crop has no file) and no images', () => {
     const picks = [devicePick()];
-    expect(composePicksMessage(picks, { native: true })).not.toContain('Скриншот:');
+    expect(composePicksMessage(tr, picks, { native: true })).not.toContain('Скриншот:');
     expect(picksImages(picks, { native: true })).toEqual([]);
   });
 
   it('numbers attached images across a tray that mixes browser and device picks, without throwing', () => {
-    const msg = composePicksMessage([pick({ screenshot: shot }), devicePick(), devicePick({ screenshot: { data: '', mimeType: 'image/png' } })], {
+    const msg = composePicksMessage(tr, [pick({ screenshot: shot }), devicePick(), devicePick({ screenshot: { data: '', mimeType: 'image/png' } })], {
       native: false,
     });
     expect(msg.split('\n')[0]).toBe('Елементи, вказані в браузері сесії та на екрані пристрою (3):');
@@ -219,6 +232,46 @@ describe('composePicksMessage — device picks', () => {
     expect(sections[0]).toContain('Селектор:');
     expect(sections[1]).toContain('Скриншот: зображення 2 у вкладенні');
     expect(sections[2]).not.toContain('Скриншот:');
+  });
+
+  it('follows the UI language: an English message has no Ukrainian in it', () => {
+    const device = composePicksMessage(trEn, [devicePick({}, 'does not respond')], { native: false, comment: 'login screen' });
+    expect(device).toBe(
+      [
+        'General comment: login screen',
+        '',
+        'Elements pointed at on the device screen (1):',
+        '',
+        '## Element 1',
+        'Comment: does not respond',
+        'Device: iPhone 16 (iOS)',
+        'Screen: 393×852 (points)',
+        'Point: 120,611',
+        'Element: Button «Увійти», id login',
+        'Position: 24,600 345×48',
+        'Screenshot: attached image 1',
+      ].join('\n'),
+    );
+    const mixed = composePicksMessage(
+      trEn,
+      [
+        pick({ frame: 'http://localhost:5173/embed', text: 'Save', styles: { display: 'flex' }, source: { file: 'src/App.vue' }, screenshot: { ...shot, data: '' } }),
+        devicePick({
+          platform: 'android',
+          element: { type: 'EditText', label: null, id: null, value: 'a@b.c', frame: { x: 0, y: 0, width: 1, height: 1 }, enabled: false },
+        }),
+        devicePick({ element: null }),
+      ],
+      { native: false },
+    );
+    expect(mixed.split('\n')[0]).toBe('Elements pointed at in the session browser and on the device screen (3):');
+    expect(mixed).toMatch(/^Window: 1280×800, scroll 0,0$/m);
+    expect(mixed).toContain('Selector: `main > .card:nth-child(2)` (<div>)');
+    expect(mixed).toContain(`Screenshot: ${shot.path}`);
+    expect(mixed).toContain('Screen: 393×852 (pixels)');
+    expect(mixed).toMatch(/^Element: EditText, value “a@b\.c”, disabled$/m);
+    expect(mixed).toContain('Element: no element of the accessibility tree under the point');
+    expect(mixed).not.toMatch(/[\u0400-\u04FF]/);
   });
 
   it('tells device picks from browser picks, including a browser pick saved before device picks existed', () => {

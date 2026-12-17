@@ -105,6 +105,14 @@ async function discussedChat(sup: SupervisorService, projectId: string, opening:
 }
 
 describe("createChat", () => {
+  it("names a new research in the UI language active at creation", async () => {
+    const { sup, registry } = make();
+    const g = registry.upsertProject({ id: "p1", name: "g", localRepoPath: "/tmp/proj" });
+    registry.setUiLocale("en");
+
+    expect((await sup.createChat(g.id)).name).toBe("research 1");
+  });
+
   it("creates a read-only research in the project dir with no git", async () => {
     const { sup, registry, worktree } = make();
     const g = registry.upsertProject({ id: "p1", name: "g", localRepoPath: "/tmp/proj" });

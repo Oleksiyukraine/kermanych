@@ -5,6 +5,7 @@
 // pass through.
 import { synergyMessage, type ImageInput } from '@kermanych/core';
 import { composePicksMessage, picksImages, type TrayPick } from './browser-picks';
+import type { Translator } from './i18n-coded';
 
 export type SynergyContext = {
   // The session browser's current URL; absent while no page is open.
@@ -16,17 +17,19 @@ export type SynergyContext = {
 
 // The operator's words stay the request (what the checkpoint names). «Надіслати агенту» sends no
 // words of its own: then the tray's general comment is the request, and it is not repeated in
-// the picks block. A Синергія session is always managed, so the crops go as images.
+// the picks block. A Синергія session is always managed, so the crops go as images. `tr` words
+// the picks block in the UI language (lib/browser-picks.ts).
 export function synergyOutgoing(
   text: string,
   images: readonly ImageInput[],
   ctx: SynergyContext,
+  tr: Translator,
 ): { text: string; images: ImageInput[] } {
   const typed = text.trim();
   const note = ctx.note?.trim() || undefined;
   const request = typed || note || '';
   const picks = ctx.picks.length
-    ? composePicksMessage(ctx.picks, { native: false, comment: typed ? note : undefined })
+    ? composePicksMessage(tr, ctx.picks, { native: false, comment: typed ? note : undefined })
     : undefined;
   return {
     text: synergyMessage(request, { page: ctx.page, picks }),

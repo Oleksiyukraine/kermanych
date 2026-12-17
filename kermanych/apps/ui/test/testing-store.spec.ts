@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { TestScenarioCycleError, type TestRun, type TestScenario } from '@kermanych/core';
 import { TestScenarioInUseError } from '@kermanych/cloud';
-import { scenarioErrorText, upsertRun, upsertScenario, withFilings } from '../src/lib/test-runs';
+import { runNoteText, scenarioErrorText, upsertRun, upsertScenario, withFilings } from '../src/lib/test-runs';
 
 // docs/specs/2026-12-02-testing-scenarios.md. What the operator would notice going wrong: a run
 // pushed by the socket landing out of order or twice in the history, a problem filed twice
@@ -95,5 +95,29 @@ describe('scenarioErrorText', () => {
 
   it('passes any other refusal through as it is', () => {
     expect(scenarioErrorText(new Error('permission denied'), t, () => undefined)).toBe('permission denied');
+  });
+});
+
+describe('runNoteText', () => {
+  const t = (key: string, named: Record<string, unknown> = {}) => `${key} ${JSON.stringify(named)}`;
+  const branch = { kind: 'branch' as const, branch: 'main' };
+
+  it('words what a queued run waits for from its note, not the stored sentence', () => {
+    const run = { target: branch, error: 'Чекає: на гілці main іде "Товар"', note: { code: 'waiting' as const, title: 'Товар' } };
+    expect(runNoteText(t, run)).toBe('testing.run.waitBranch {"branch":"main","title":"Товар"}');
+    const session = { kind: 'session' as const, sessionId: 's1', sessionName: 'Кошик', branch: 'feature/cart' };
+    expect(runNoteText(t, { target: session, note: { code: 'waiting' } })).toBe(
+      'testing.run.waitSession {"session":"Кошик","title":"testing.run.waitExploration {}"}',
+    );
+  });
+
+  it('words an exploration that built nothing, the note-less rows of before included', () => {
+    expect(runNoteText(t, { target: branch, note: { code: 'no_flow' } })).toBe('testing.run.noFlow {}');
+    expect(runNoteText(t, { target: branch, error: 'Агент завершив дослідження, не записавши жодного кроку' })).toBe('testing.run.noFlow {}');
+  });
+
+  it('shows any other error as it was stored', () => {
+    expect(runNoteText(t, { target: branch, error: 'Kermanych restarted during the run' })).toBe('Kermanych restarted during the run');
+    expect(runNoteText(t, { target: branch })).toBe('');
   });
 });

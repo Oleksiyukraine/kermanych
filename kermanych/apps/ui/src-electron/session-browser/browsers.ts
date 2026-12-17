@@ -47,7 +47,7 @@ import type {
 import { httpOrigin, isExternalScheme, navigationAllowed, normalizeUrl, previewDestination } from '../../src/lib/browser-url';
 import * as actions from './actions';
 import { cdp, run } from './cdp';
-import { PICKER_SCRIPT, type PickResult } from './scripts';
+import { pickerScript, type PickResult } from './scripts';
 import { assertNoDialog, CONSOLE_LIMIT, DEFAULT_SIZE, NETWORK_LIMIT, SETTLE_MS, type SessionView } from './view';
 
 // Live views at most: each is a renderer process. The least recently used one that is safe to
@@ -364,7 +364,7 @@ export class SessionBrowsers implements BrowserHost {
     return frame;
   }
 
-  private async pick(sessionId: string): Promise<KermanychBrowserPick | null> {
+  private async pick(sessionId: string, hint: string): Promise<KermanychBrowserPick | null> {
     const v = this.views.get(sessionId);
     if (!v || !v.wc.getURL()) return null;
     v.endPick?.();
@@ -381,7 +381,7 @@ export class SessionBrowsers implements BrowserHost {
     wc.focus();
     let result: PickResult | null;
     try {
-      const picking = wc.executeJavaScript(PICKER_SCRIPT, true) as Promise<PickResult | null>;
+      const picking = wc.executeJavaScript(pickerScript(hint), true) as Promise<PickResult | null>;
       picking.catch(() => {});
       result = await Promise.race([picking, ended.promise]);
     } catch {
@@ -524,7 +524,7 @@ export class SessionBrowsers implements BrowserHost {
     ipcMain.on('kermanych:browser:reload', (_e, sessionId: string) => withView(sessionId, (v) => v.wc.reload()));
     ipcMain.on('kermanych:browser:stop', (_e, sessionId: string) => withView(sessionId, (v) => v.wc.stop()));
     ipcMain.on('kermanych:browser:devtools', (_e, sessionId: string) => withView(sessionId, (v) => v.wc.openDevTools({ mode: 'detach' })));
-    ipcMain.handle('kermanych:browser:pick', (_e, sessionId: string) => this.pick(sessionId));
+    ipcMain.handle('kermanych:browser:pick', (_e, sessionId: string, hint: unknown) => this.pick(sessionId, typeof hint === 'string' ? hint : ''));
     ipcMain.handle('kermanych:browser:sign-in', (_e, sessionId: string, account: { login: string; password: string }, loginUrl: string | null) =>
       this.signIn(sessionId, account, loginUrl),
     );

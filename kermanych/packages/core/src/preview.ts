@@ -7,6 +7,7 @@
 // decision 5): Kermanych boots the session's device before `setup`, and the repository's commands
 // build and install the app on it.
 import type { DevicePlatform, DeviceRuntime } from "./device";
+import type { ApiErrorCode, ApiErrorParams } from "./i18n-codes";
 
 export const PREVIEW_CONFIG_PATH = ".kermanych/preview.json";
 
@@ -208,7 +209,9 @@ export type PreviewState =
   // A step exited after the preview was running; the others were stopped with it.
   | { phase: "crashed"; step: string; code: number | null; signal: string | null }
   // The start did not get to running: a step exited, timed out, or could not be spawned.
-  | { phase: "failed"; step: string; error: string };
+  // `errorCode`+`params`: a coded reason (a device that cannot be cloned or found), worded by the
+  // UI's `errors.*`; it is then `error`'s first line, and the step's log tail follows it.
+  | { phase: "failed"; step: string; error: string; errorCode?: ApiErrorCode; errorParams?: ApiErrorParams };
 
 // `platforms`: what the `device` block configures (empty for a web preview).
 export type PreviewConfigStatus =

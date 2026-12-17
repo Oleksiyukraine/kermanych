@@ -39,13 +39,13 @@
     <div v-else-if="active" class="trv__wait">
       <KSpinner v-if="run.status !== 'queued'" :size="14" />
       <p class="trv__wait-text">{{ waitText }}</p>
-      <p v-if="run.status === 'queued' && run.error" class="trv__wait-sub mono">{{ run.error }}</p>
+      <p v-if="run.status === 'queued' && noteText" class="trv__wait-sub mono">{{ noteText }}</p>
     </div>
     <!-- Finished: the browser went with the run; what came out of it stays. -->
     <div v-else class="trv__result">
       <template v-if="run.status === 'error'">
         <div class="trv__label mono">{{ t('testing.run.error') }}</div>
-        <pre class="trv__error">{{ run.error || '—' }}</pre>
+        <pre class="trv__error">{{ noteText || '—' }}</pre>
       </template>
       <div class="trv__label mono">{{ t('testing.run.summary') }}</div>
       <p class="trv__summary">{{ run.summary.trim() || t('testing.run.noSummary') }}</p>
@@ -238,6 +238,7 @@ import TaskEditor from 'components/tasks/TaskEditor.vue';
 import { findingPrefix, type TaskEditorRequest } from '../../lib/task-editor';
 import TestPlanList from './TestPlanList.vue';
 import TestRunDiscussion from './TestRunDiscussion.vue';
+import { runNoteText } from '../../lib/test-runs';
 
 const props = defineProps<{
   run: TestRun;
@@ -310,6 +311,8 @@ const statusLine = computed(() => {
   return parts.filter(Boolean).join(' · ');
 });
 
+// What the run waits for, or why it ended in error, in the operator's words.
+const noteText = computed(() => runNoteText(t, props.run));
 // Why the centre has no browser: the run waits, prepares, belongs to another machine, or its
 // surface (the device, the web build) is not shown here.
 const waitText = computed(() => {
@@ -450,15 +453,21 @@ function filedKey(f: FindingTarget): string {
   return f.kind === 'board' ? t('testing.filing.card') : f.key;
 }
 
-const prefill = computed(() =>
-  renderTestRunTask(props.run.scenarioTitle, chosen.value, {
+const prefill = computed(() => {
+  const scenario = props.run.scenarioTitle;
+  const task = renderTestRunTask(scenario, chosen.value, {
     project: props.projectName,
-    scenario: props.run.scenarioTitle,
+    scenario,
     target: testRunTargetLabel(props.run.target),
     startedAt: props.run.startedAt,
     ...(exploring.value ? { exploration: true } : {}),
-  }),
-);
+  });
+  // Several issues: core leaves the title to the UI, which counts them in the operator's language.
+  if (task.title !== null) return { title: task.title, description: task.description };
+  const n = chosen.value.length;
+  const key = !exploring.value ? 'manyTitle' : scenario ? 'manyTitleExploration' : 'manyTitleExplorationUnnamed';
+  return { title: t(`testing.filing.${key}`, { scenario, n }, n).slice(0, 120), description: task.description };
+});
 
 // The chosen issues' screenshots go with a board card (Jira and Plane get none).
 const filingImages = ref<File[]>([]);

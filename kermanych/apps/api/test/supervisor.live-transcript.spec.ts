@@ -187,13 +187,14 @@ describe("live transcript", () => {
     // says "warn". Both must land as `warn`, or a real warning renders as muted info text.
     emit({ type: "notice", message: "context is getting full" });
     emit({ type: "notice", level: "warning", message: "автостиснення не вдалося" });
-    emit({ type: "notice", level: "warn", message: "втрачено кадр від omp" });
+    emit({ type: "notice", level: "warn", message: "втрачено 1 кадр від omp", code: "frames_lost", params: { count: 1 } });
     emit({ type: "notice", level: "error", message: "collab ended" });
 
     expect(sup.getTranscript(chat.id)).toMatchObject([
       { kind: "notice", level: "info", text: "context is getting full" },
       { kind: "notice", level: "warn", text: "автостиснення не вдалося" },
-      { kind: "notice", level: "warn", text: "втрачено кадр від omp" },
+      // The api's own frame carries its code through, so the UI words it in its locale.
+      { kind: "notice", level: "warn", text: "втрачено 1 кадр від omp", code: "frames_lost", params: { count: 1 } },
       { kind: "notice", level: "error", text: "collab ended" },
     ]);
   });

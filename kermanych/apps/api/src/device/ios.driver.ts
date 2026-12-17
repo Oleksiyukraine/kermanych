@@ -10,6 +10,7 @@ import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { DeviceBase, DeviceButton, DeviceElement, DeviceOrientation, DeviceRuntime, DeviceToolStatus, SessionDevice } from "@kermanych/core";
+import { CodedError } from "../management/coded-error";
 import type { BootedDevice, DeviceDriver, DeviceLog, FrameSink } from "./device.driver";
 import {
   HID_GUI,
@@ -53,11 +54,13 @@ async function simctlList(): Promise<SimctlList> {
   return JSON.parse((await simctl(["list", "-j", "devices"])).stdout.toString("utf8")) as SimctlList;
 }
 
+const SERVE_SIM_ENV = "KERMANYCH_SERVE_SIM";
+
 // The serve-sim CLI: KERMANYCH_SERVE_SIM (an Xcode update broke the pinned one, decision 3), else
 // the bundled package. In the dmg the package sits in app.asar.unpacked (quasar.config.ts): its
 // native addon and helper binaries must be real files, so the CLI runs from there too.
 export function serveSimPath(): string | null {
-  const override = process.env.KERMANYCH_SERVE_SIM?.trim();
+  const override = process.env[SERVE_SIM_ENV]?.trim();
   if (override) return existsSync(override) ? override : null;
   try {
     const cli = join(dirname(require.resolve("serve-sim/middleware")), "serve-sim.js").replace(/([\\/])app\.asar([\\/])/, "$1app.asar.unpacked$2");
@@ -65,6 +68,15 @@ export function serveSimPath(): string | null {
   } catch {
     return null;
   }
+}
+
+// Neither the bundled serve-sim nor an override: tools() reports it, the helper's start throws it.
+function serveSimMissing(): CodedError {
+  return new CodedError(
+    "device_serve_sim_missing",
+    `serve-sim не знайдено: перевстановіть Kermanych або вкажіть шлях до serve-sim у ${SERVE_SIM_ENV}`,
+    { env: SERVE_SIM_ENV },
+  );
 }
 
 // A `.js` CLI runs on this process's Node (Electron's, as Node, in the desktop app); anything else
@@ -78,20 +90,40 @@ export class IosDriver implements DeviceDriver {
   readonly platform = "ios" as const;
 
   async tools(): Promise<DeviceToolStatus> {
-    if (process.platform !== "darwin") return { ok: false, reason: "iOS-симулятор працює лише на macOS" };
+    if (process.platform !== "darwin") return { ok: false, reason: "iOS-симулятор працює лише на macOS", code: "device_ios_not_macos" };
+    const command = "sudo xcode-select -s /Applications/Xcode.app";
     try {
       await run("xcode-select", ["-p"], { timeoutMs: 10_000 });
     } catch {
-      return { ok: false, reason: "Xcode не знайдено: встановіть Xcode з App Store і виберіть його: sudo xcode-select -s /Applications/Xcode.app" };
+      return { ok: false, reason: `Xcode не знайдено: встановіть Xcode з App Store і виберіть його: ${command}`, code: "device_xcode_missing", params: { command } };
     }
     try {
       await simctl(["list", "-j", "runtimes"], { timeoutMs: 30_000 });
     } catch {
-      return { ok: false, reason: "xcrun simctl не працює: встановіть повний Xcode (не лише Command Line Tools) і виберіть його: sudo xcode-select -s /Applications/Xcode.app" };
+      return {
+        ok: false,
+        reason: `xcrun simctl не працює: встановіть повний Xcode (не лише Command Line Tools) і виберіть його: ${command}`,
+        code: "device_simctl_broken",
+        params: { command },
+      };
     }
-    if (process.arch !== "arm64") return { ok: false, reason: "iOS-симулятор у Kermanych працює лише на Mac з Apple Silicon: serve-sim постачається тільки для arm64" };
+    if (process.arch !== "arm64")
+      return {
+        ok: false,
+        reason: "iOS-симулятор у Kermanych працює лише на Mac з Apple Silicon: serve-sim постачається тільки для arm64",
+        code: "device_ios_not_arm64",
+      };
     if (!serveSimPath()) {
-      return { ok: false, reason: process.env.KERMANYCH_SERVE_SIM ? `serve-sim не знайдено за KERMANYCH_SERVE_SIM=${process.env.KERMANYCH_SERVE_SIM}` : "serve-sim не знайдено: перевстановіть Kermanych або вкажіть шлях до serve-sim у KERMANYCH_SERVE_SIM" };
+      const path = process.env[SERVE_SIM_ENV];
+      if (path)
+        return {
+          ok: false,
+          reason: `serve-sim не знайдено за ${SERVE_SIM_ENV}=${path}`,
+          code: "device_serve_sim_env_missing",
+          params: { env: SERVE_SIM_ENV, path },
+        };
+      const err = serveSimMissing();
+      return { ok: false, reason: err.message, code: err.code, params: err.params };
     }
     return { ok: true };
   }
@@ -113,9 +145,11 @@ export class IosDriver implements DeviceDriver {
     const list = await simctlList();
     const all = Object.values(list.devices).flat();
     const src = all.find((d) => d.udid === base.id);
-    if (!src) throw new Error(`Симулятор ${base.name} (${base.id}) не знайдено: виберіть інший пристрій`);
+    if (!src)
+      throw new CodedError("device_simulator_missing", `Симулятор ${base.name} (${base.id}) не знайдено: виберіть інший пристрій`, { name: base.name, id: base.id });
     // CoreSimulator cannot clone a booted device (decision 4, edge cases).
-    if (src.state && src.state !== "Shutdown") throw new Error(`Закрийте ${base.name}: симулятор запущений, і Kermanych не може зробити його копію`);
+    if (src.state && src.state !== "Shutdown")
+      throw new CodedError("device_simulator_running", `Закрийте ${base.name}: симулятор запущений, і Kermanych не може зробити його копію`, { name: base.name });
     // A clone of this name not recorded anywhere is a start cut short: simctl allows duplicate
     // names, so it would linger beside the new one.
     for (const stray of all.filter((d) => d.name === name)) {
@@ -180,7 +214,7 @@ class Helper {
   static async start(udid: string, log: DeviceLog, signal: AbortSignal): Promise<Helper> {
     if (signal.aborted) throw abortError(signal);
     const cli = serveSimPath();
-    if (!cli) throw new Error("serve-sim не знайдено: перевстановіть Kermanych або вкажіть шлях до serve-sim у KERMANYCH_SERVE_SIM");
+    if (!cli) throw serveSimMissing();
     // A helper of an earlier api still holds the device: `--no-preview` would reuse it and exit at
     // once, leaving no process of ours to own the stream.
     if (existsSync(join(tmpdir(), "serve-sim", `server-${udid}.json`))) {

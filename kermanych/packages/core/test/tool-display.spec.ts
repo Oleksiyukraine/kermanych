@@ -143,7 +143,7 @@ test("grep lists per-file counts then the matches, marking hit lines", () => {
 
 test("grep with no matches degrades to an empty card, not a blank row", () => {
   const out = toolDisplay("grep", { pattern: "Транскрипт", path: "kermanych/apps/ui/src" }, {}, "No matches found");
-  expect(out.stat).toBe("0 збігів");
+  expect(out.stat).toEqual({ key: "chat.toolStat.noMatches" });
   expect(out.count).toBe(0);
   expect(out.lines).toEqual([]);
 });
@@ -164,7 +164,7 @@ test("bash reports wall time, and exit code when non-zero", () => {
   expect(fast.lines.at(-1)).toEqual({ t: "head", text: "wall 92 ms · timeout 300s" });
 
   const failed = toolDisplay("bash", { command: "false" }, { wallTimeMs: 1043, timeoutSeconds: 300, exitCode: 1 }, "boom");
-  expect(failed.stat).toBe("exit 1 · 1.0 с");
+  expect(failed.stat).toBe("exit 1 · 1.0 s");
 });
 
 test("bash collapses whitespace in a multi-line command for the row target", () => {
@@ -199,7 +199,7 @@ test("hub and eval expose their operation as the stat, and name the row separate
   expect(start.stat).toBe("start");
   expect(start.target).toBe("web");
   const waited = toolDisplay("hub", { op: "wait", to: "Main" }, { op: "wait", timedOut: true }, "");
-  expect(waited.stat).toBe("wait · таймаут");
+  expect(waited.stat).toBe("wait · timeout");
   expect(waited.target).toBe("Main");
   const ev = toolDisplay("eval", { language: "py", i: "scan deps" }, { language: "py", cells: 1 }, "");
   expect(ev.stat).toBe("py");
@@ -216,7 +216,7 @@ test("hub and eval omit the stat entirely when neither the result nor the call n
   expect(ev.stat).toBeUndefined();
   // A timeout is a fact of its own: it survives the missing op without a dangling separator.
   const waited = toolDisplay("hub", { to: "Main" }, { timedOut: true }, "");
-  expect(waited.stat).toBe("таймаут");
+  expect(waited.stat).toBe("timeout");
 });
 
 test("clampLines keeps the trailing footer head that bash appends", () => {

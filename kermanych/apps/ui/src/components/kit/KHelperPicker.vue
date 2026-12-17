@@ -72,17 +72,17 @@ const filterEl = ref<HTMLInputElement | null>(null);
 
 // One picklist: the host's commands first (badged actions), then the baked-in helpers. Each row
 // carries a `command` flag so the template can badge the actions and the composer can route the
-// pick to the right prepend. `name/label/hint` are shared by both shapes. A helper whose name a
-// command takes (`/deep` in a «Посіпака» session) is left out: the token runs the command there.
+// pick to the right prepend. `label/hint` are UI strings keyed by the name, worded in the UI
+// language — the filter matches what the operator reads. A helper whose name a command takes
+// (`/deep` in a «Посіпака» session) is left out: the token runs the command there.
 type Item = { name: string; label: string; hint: string; command: boolean };
+const item = (name: string, command: boolean): Item => {
+  const key = `kit.helperPicker.${command ? 'commands' : 'helpers'}.${name}`;
+  return { name, label: t(`${key}.label`), hint: t(`${key}.hint`), command };
+};
 const items = computed<Item[]>(() => [
-  ...props.commands.map((c) => ({ name: c.name, label: c.label, hint: c.hint, command: true })),
-  ...DEFAULT_HELPERS.filter((h) => !props.commands.some((c) => c.name === h.name)).map((h) => ({
-    name: h.name,
-    label: h.label,
-    hint: h.hint,
-    command: false,
-  })),
+  ...props.commands.map((c) => item(c.name, true)),
+  ...DEFAULT_HELPERS.filter((h) => !props.commands.some((c) => c.name === h.name)).map((h) => item(h.name, false)),
 ]);
 
 // A leading slash is how the operator thinks of a helper and how the picker opens, so it is

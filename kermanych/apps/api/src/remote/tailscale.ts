@@ -20,6 +20,7 @@ import { userInfo } from "node:os";
 import { delimiter, join } from "node:path";
 import { REMOTE_HTTPS_PORT_DEFAULT, type RemoteTailscale } from "@kermanych/core";
 import { lastLines, run, ToolError, type RunOptions, type RunResult } from "../device/device-proc";
+import { CodedError } from "../management/coded-error";
 
 /** One CLI call; `run` from device-proc in the api, a fake in the specs. */
 export type TailscaleRun = (cmd: string, args: string[], opts?: RunOptions) => Promise<RunResult>;
@@ -38,7 +39,7 @@ export type TailscaleStatus = Pick<RemoteTailscale, "running" | "https" | "dnsNa
 
 // The tailnet ports tried for our rule: the default and the next ten. A port the operator's own
 // serve config uses is skipped (decision 6: their config stays untouched).
-const PORT_SPAN = 11;
+export const PORT_SPAN = 11;
 
 // `status`, `serve status`, `debug prefs`: local IPC answers, quick. `serve` itself may wait for
 // the control plane (and, with HTTPS off in the tailnet, for the operator to approve it in a
@@ -274,16 +275,21 @@ export function parseOperator(prefsText: string, user: { username: string; uid: 
 }
 
 /**
- * The words of a failed `tailscale serve`. With HTTPS (or Serve) not enabled in the tailnet the CLI
- * prints a consent link and waits for it to be approved — the operator needs that link, so it
- * leads; anything else is the CLI's own last lines.
+ * The error of a failed `tailscale serve`. With HTTPS (or Serve) not enabled in the tailnet the CLI
+ * prints a consent link and waits for it to be approved — the operator needs that link, so it is a
+ * coded error the UI words around it; anything else is the CLI's own last lines, shown as they are.
  */
-export function serveFailure(err: unknown): string {
-  if (!(err instanceof ToolError)) return (err as Error)?.message ?? String(err);
+export function serveFailure(err: unknown): Error {
+  if (!(err instanceof ToolError)) return new Error((err as Error)?.message ?? String(err));
   const said = `${err.stdout}\n${err.stderr}`.trim();
   const consent = /https:\/\/login\.tailscale\.com\/\S+/.exec(said)?.[0];
-  if (consent) return `Tailscale просить увімкнути Serve і HTTPS-сертифікати у твоїй мережі. Відкрий ${consent}, підтверди і натисни «Перевірити ще раз».`;
-  return said && err.code === null ? `${err.message}: ${lastLines(said, 6)}` : err.message;
+  if (consent)
+    return new CodedError(
+      "remote_serve_consent",
+      `Tailscale просить увімкнути Serve і HTTPS-сертифікати у твоїй мережі. Відкрий ${consent}, підтверди і натисни «Перевірити ще раз».`,
+      { url: consent },
+    );
+  return new Error(said && err.code === null ? `${err.message}: ${lastLines(said, 6)}` : err.message);
 }
 
 // ── Process calls ───────────────────────────────────────────────────────────
@@ -350,12 +356,12 @@ export class Tailscale {
     return r.code === 0 ? parseServeStatus(r.stdout.toString("utf8")) : new Map();
   }
 
-  /** Our rule on: the tailnet's `https://<host>:<httpsPort>` → the remote server. Throws `serveFailure` words. */
+  /** Our rule on: the tailnet's `https://<host>:<httpsPort>` → the remote server. Throws `serveFailure`. */
   async serveOn(cli: string, httpsPort: number, localPort: number): Promise<void> {
     try {
       await this.exec(cli, ["serve", "--bg", `--https=${httpsPort}`, `http://127.0.0.1:${localPort}`], { timeoutMs: SERVE_TIMEOUT_MS });
     } catch (err) {
-      throw new Error(serveFailure(err));
+      throw serveFailure(err);
     }
   }
 
@@ -364,7 +370,7 @@ export class Tailscale {
     try {
       await this.exec(cli, ["serve", `--https=${httpsPort}`, "off"], { timeoutMs: SERVE_TIMEOUT_MS });
     } catch (err) {
-      throw new Error(serveFailure(err));
+      throw serveFailure(err);
     }
   }
 

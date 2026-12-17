@@ -41,10 +41,19 @@ test("a checkpoint commit parses back into a change step", () => {
   expect(step).toEqual({ sha: "a1", n: 1, at: "2026-11-06T10:00:00Z", kind: "change", request: `${long}\n\nі без іконки`, page: "/menu?tab=2" });
 });
 
-test("a turn with no words still makes a readable checkpoint", () => {
-  const [step] = synergySteps([{ sha: "a1", at: "t", message: synergyCheckpointMessage([{ request: "  " }]) }]);
-  expect(step!.request).toBe("зміни");
+// The UI names such a step in the operator's language; git strips the trailing space of a
+// bare `synergy: ` subject, so the parser must still recognise the commit as a step.
+test("a turn with no words still makes a step, with an empty request", () => {
+  const message = synergyCheckpointMessage([{ request: "  " }]);
+  expect(message).toBe("synergy:");
+  const [step] = synergySteps([{ sha: "a1", at: "t", message: message + TRAILER }]);
+  expect(step).toMatchObject({ kind: "change", request: "" });
   expect(step!.page).toBeUndefined();
+  const [onPage] = synergySteps([{ sha: "a2", at: "t", message: synergyCheckpointMessage([{ request: "", page: "/x" }]) }]);
+  expect(onPage).toMatchObject({ kind: "change", request: "", page: "/x" });
+  expect(synergyBrief({ requests: [{ request: "" }] })).toBe(
+    "Operator requests, in order (rolled-back steps excluded):\n1. (no text — see the diff)",
+  );
 });
 
 // Commits Kermanych did not write (the implementer's, a merge of the base) are not steps, and

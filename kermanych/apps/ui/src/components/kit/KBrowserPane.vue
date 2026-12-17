@@ -398,7 +398,7 @@ async function togglePick(): Promise<void> {
   picking.value = true;
   try {
     for (;;) {
-      const pick = await bridge.pick(props.session.id);
+      const pick = await bridge.pick(props.session.id, t('agents.browser.pickHint'));
       if (!pick || !alive) break;
       browser.addPick(props.session.id, pick);
       if (!pick.more) break;

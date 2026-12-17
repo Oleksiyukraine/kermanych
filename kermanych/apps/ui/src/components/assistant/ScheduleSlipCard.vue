@@ -71,7 +71,12 @@ const heading = computed(() =>
   props.slip.kind === 'reminder' ? t('cuk.schedule.kind.reminder') : props.slip.scheduleName,
 );
 // A reminder's text, a run's first line, or the reason a run did not happen.
-const line = computed(() => (failed.value ? reasonText(t, props.slip.reason, props.slip.text) : props.slip.text));
+// A run that finished without a summary carries no text: «done» is worded here.
+const line = computed(() =>
+  failed.value
+    ? reasonText(t, props.slip.reason, props.slip.text)
+    : props.slip.text || (props.slip.status === 'done' ? t('cuk.schedule.doneText') : ''),
+);
 
 // Decision 8: a reminder that fired late was missed (the Mac slept, the app was closed); a run
 // that did is a catch-up, «із запізненням» — or «після пробудження» when the computer slept

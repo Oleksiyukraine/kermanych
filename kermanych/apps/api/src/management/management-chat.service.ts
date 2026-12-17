@@ -208,7 +208,7 @@ export class ManagementChatService implements OnModuleDestroy {
     // Хелпери are expanded HERE rather than inside buildManagementTurn: that function wraps
     // the operator's text in the contract and the context markers, so by the time the child
     // reads it a leading `/el10` is no longer leading and would expand nowhere.
-    const helped = expandHelpers(input.text);
+    const helped = expandHelpers(input.text, input.locale ?? this.registry.getUiLocale());
     // The operator's files, split by how the model reaches them: images ride the message
     // through omp's own image slots, documents are opened by the read tool. Both are NAMED
     // in the turn (see attachmentsBlock) — the names are also what the tracker tools upload by.

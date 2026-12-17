@@ -2,6 +2,8 @@
 // which engine runs on which platform (decision 4), the model files it downloads on demand
 // (decision 5), and the shapes the api and the ui exchange about it.
 
+import type { ApiErrorCode, ApiErrorParams } from "./i18n-codes";
+
 export type SttEngine = "whisper" | "parakeet";
 
 export type SttModelFile = { name: string; url: string; bytes: number; sha256: string };
@@ -61,6 +63,9 @@ export type SttModelStatus = {
   receivedBytes?: number;
   /** The last download's failure, until the next attempt. */
   error?: string;
+  /** `error`'s stable code (an `errors.*` message in the UI); absent for an unforeseen failure. */
+  errorCode?: ApiErrorCode;
+  errorParams?: ApiErrorParams;
 };
 
 // Decision 9: the loaded model (~1 GB of RAM) is released after this long without a phrase.

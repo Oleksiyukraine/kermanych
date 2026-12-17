@@ -212,6 +212,16 @@ describe("launching a «Розслідування» card", () => {
     expect(cloudTasks.get("task-1")?.status).toBe("backlog");
   });
 
+  it("names a server waiting for an OAuth sign-in apart, for the UI to word", async () => {
+    const { sup } = make({ "dev-db": { ok: false, error: "401", auth: true, stderr: [], ms: 1 } as McpCheckResult, cloudwatch: bad("HTTP 500") });
+    card();
+
+    await expect(sup.createSessionFromTask("task-1", USER, undefined, undefined, ["dev-db", "cloudwatch"])).rejects.toMatchObject({
+      code: "investigation_access",
+      params: { servers: "cloudwatch: HTTP 500", oauth: "dev-db" },
+    });
+  });
+
   it("starts with an unticked broken server", async () => {
     const { sup } = make({ "dev-db": ok([]), cloudwatch: bad("HTTP 500") });
     card();

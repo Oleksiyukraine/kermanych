@@ -279,6 +279,29 @@ or commands. The codes (`en-ste`, `en-ste-80`, `en-ste-60`) need no migration; a
 shows its picker empty for them and keeps the language it had cached. Spec:
 `docs/specs/2026-10-08-agent-language-ste.md`.
 
+### Interface language
+
+The UK / EN button in the header (and the same control in Settings → «Загальне») switches the
+interface language of this machine; it is separate from the agent communication language
+above. With English on, no Ukrainian text should reach the screen:
+
+- **Everything the app draws** comes from `apps/ui/src/i18n/{uk,en}`. ЦУК is «KCC» and ЦТ is
+  «CT» in English. `apps/ui/test/i18n-completeness.spec.ts` fails when the two catalogues
+  differ, when a server code has no message, or when an English message contains Cyrillic.
+- **What the API words itself** — errors, notices, device and «Пульт» statuses — travels as a
+  code with parameters, and the window words it in the current language.
+- **What the API creates and stores** — names of research, branch, review, testing and
+  «Синергія» sessions, «Розклад» run cards, the worktree-setup card — is named in the language
+  the interface had at that moment. The window tells the local API its language on every
+  connect and on every switch (`PUT /api/account/ui-locale`, kept in the machine-local
+  `ui_locale_settings`). Names created earlier keep their language.
+- **Text the operator sends** in the app's words follows the interface language too: the
+  instruction a helper (`/el10`, `/plan-only`, …) adds to a message, and the message
+  «Надіслати агенту» builds from picked elements.
+- **The desktop shell** — the menu-bar tray, the page the browser shows after signing in, the
+  session browser's pick banner — is told the language over IPC.
+- **The phone page of «Пульт»** follows the phone's own language, not the desktop's.
+
 ## The shared board (cloud)
 
 Kermanych's task board is shared through Supabase (auth, workspaces, projects,

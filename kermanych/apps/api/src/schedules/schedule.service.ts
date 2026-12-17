@@ -52,6 +52,7 @@ import {
   type ScheduleSlip,
   type ScheduleSpec,
   type ScheduleTrayState,
+  scheduleRunTitle,
 } from "@kermanych/core";
 import { RegistryService, type ScheduleRow } from "../registry/registry.service";
 import { SupervisorService, type ScheduleRunEnd, type ScheduleRunPause } from "../supervisor/supervisor.service";
@@ -558,7 +559,7 @@ export class ScheduleService implements OnModuleInit, OnModuleDestroy {
       const card = await bounded(
         createTask(client, {
           projectId: project.id,
-          title: `Розклад · ${t.name} · ${formatZonedWall(new Date(run.scheduledFor ?? run.startedAt), t.timeZone).replace("T", " ")}`,
+          title: scheduleRunTitle(this.registry.getUiLocale(), t.name, formatZonedWall(new Date(run.scheduledFor ?? run.startedAt), t.timeZone).replace("T", " ")),
           description: t.prompt,
           assigneeId: user.userId,
           createdBy: user.userId,
@@ -624,7 +625,8 @@ export class ScheduleService implements OnModuleInit, OnModuleDestroy {
         const body = answer.trim();
         const summary = firstLine(body);
         if (this.finish(run, { status: "done", summary, sessionId: e.sessionId, ...(notes ? { notes } : {}) }))
-          this.slip(t, { ...run, status: "done" }, { text: summary || `«${t.name}» виконано`, late, ...(body ? { body } : {}), ...extra });
+          // No summary leaves the text empty: the UI words «done» in the operator's language.
+          this.slip(t, { ...run, status: "done" }, { text: summary, late, ...(body ? { body } : {}), ...extra });
       } else if (e.outcome === "failed" && !e.byOperator && this.wake.sleptSince(Date.parse(run.startedAt)) && this.registry.bumpScheduleRunRestarts(run.id) === 1) {
         // The child died across a sleep: one more session, through the wake gate.
         this.pending.set(run.id, { at: Date.now(), late });
@@ -693,7 +695,7 @@ export class ScheduleService implements OnModuleInit, OnModuleDestroy {
       const body = answer.trim();
       const summary = firstLine(body);
       if (this.finish(run, { status: "done", summary, ...(notes ? { notes } : {}) }))
-        this.slip(t, { ...run, status: "done" }, { text: summary || `«${t.name}» виконано`, late, ...(body ? { body } : {}) });
+        this.slip(t, { ...run, status: "done" }, { text: summary, late, ...(body ? { body } : {}) });
     } catch (err) {
       const timeout = err instanceof CodedError && err.code === "assistant_no_reply_timeout";
       // The child died across a sleep: run once more from the start, through the wake gate.

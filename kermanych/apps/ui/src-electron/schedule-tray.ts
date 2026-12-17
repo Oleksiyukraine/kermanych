@@ -4,15 +4,16 @@
 // `keepsRunning`), and a menu-bar icon offers «Відкрити Керманич», the next firing and
 // «Завершити». With none enabled the icon goes and closing quits as before.
 //
-// Main has no word of the renderer's language, so the labels follow the system one: Ukrainian for
-// `uk*`, English otherwise.
+// The labels and the date follow the UI language the renderer reports (main's `uiLocale`); read
+// at every render, and `relabel()` repaints after a switch.
 import { app, Menu, nativeImage, Tray, type NativeImage } from 'electron';
-import type { ScheduleTrayState } from '@kermanych/core';
+import type { Locale, ScheduleTrayState } from '@kermanych/core';
 
 type Labels = { open: string; none: string; quit: string; tooltip: string };
 
 const UK: Labels = { open: 'Відкрити Керманич', none: 'Немає найближчих', quit: 'Завершити', tooltip: 'Керманич' };
 const EN: Labels = { open: 'Open Kermanych', none: 'Nothing scheduled', quit: 'Quit', tooltip: 'Kermanych' };
+const LABELS: Record<Locale, Labels> = { uk: UK, en: EN };
 
 export type ScheduleTrayOptions = {
   /** The tray image's candidate paths, the first that loads wins (packaged, then dev source tree). */
@@ -23,20 +24,19 @@ export type ScheduleTrayOptions = {
   quit: () => void;
   /** Called after the tray stops being active, e.g. to surface a hidden window. */
   onInactive?: () => void;
+  /** The current UI language. */
+  locale: () => Locale;
 };
 
 export class ScheduleTray {
   private state: ScheduleTrayState = { active: false };
   private tray: Tray | undefined;
   private icon: NativeImage | undefined;
-  private readonly labels: Labels;
-  private readonly locale: string;
 
-  constructor(private readonly opts: ScheduleTrayOptions) {
-    const system = app.getLocale();
-    const uk = /^uk\b/i.test(system);
-    this.labels = uk ? UK : EN;
-    this.locale = uk ? 'uk' : 'en';
+  constructor(private readonly opts: ScheduleTrayOptions) {}
+
+  private get labels(): Labels {
+    return LABELS[this.opts.locale()];
   }
 
   /** True while any scheduled task is enabled: closing the window hides it instead of quitting. */
@@ -54,6 +54,13 @@ export class ScheduleTray {
     }
     this.render();
     if (wasActive && !next.active) this.opts.onInactive?.();
+  }
+
+  /** The UI language changed: repaint the tooltip and the attached menu (the popped-up one is built per click). */
+  relabel(): void {
+    if (!this.tray) return;
+    this.tray.setToolTip(this.labels.tooltip);
+    if (process.platform === 'linux') this.tray.setContextMenu(this.menu());
   }
 
   destroy(): void {
@@ -96,10 +103,11 @@ export class ScheduleTray {
     if (!next) return this.labels.none;
     const at = new Date(next.at);
     if (Number.isNaN(at.getTime())) return this.labels.none;
-    const time = new Intl.DateTimeFormat(this.locale, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(at);
+    const locale = this.opts.locale();
+    const time = new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(at);
     const now = new Date();
     const sameDay = at.getFullYear() === now.getFullYear() && at.getMonth() === now.getMonth() && at.getDate() === now.getDate();
-    const when = sameDay ? time : `${new Intl.DateTimeFormat(this.locale, { day: 'numeric', month: 'short' }).format(at)} ${time}`;
+    const when = sameDay ? time : `${new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short' }).format(at)} ${time}`;
     return `${next.name} · ${when}`;
   }
 

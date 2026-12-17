@@ -1,5 +1,5 @@
 <template>
-  <div class="k-lang-toggle" role="group" aria-label="Мова / Language">
+  <div class="k-lang-toggle" role="group" :aria-label="t('common.nav.langGroup')">
     <button
       type="button"
       class="k-lang-toggle__opt"
@@ -20,7 +20,10 @@
 <script setup lang="ts">
 // The two option labels are the ONE place a language name appears in its own
 // language, so they are literals, not i18n keys.
+import { useI18n } from 'vue-i18n';
 import { locale, toggleLocale, type Locale } from '../../lib/locale';
+
+const { t } = useI18n();
 
 // Mirrors SettingsPage's `pickTheme`: hand the pressed control's rect to the
 // switch so the language wipe (lib/reveal.ts) grows from under it. The rect —

@@ -6,7 +6,7 @@
 // (apps/remote). Pure: no clock, no storage, no Tailscale shapes.
 
 import type { RpcExtensionUIRequest, RpcExtensionUIResponse, Session, SessionStatus, ToolDetail, ToolStat, TranscriptEntry } from "./types";
-import type { Locale } from "./i18n-codes";
+import type { ApiErrorCode, ApiErrorParams, Locale } from "./i18n-codes";
 
 // ── Knobs ───────────────────────────────────────────────────────────────────
 
@@ -72,7 +72,11 @@ export type RemoteState = {
   url?: string;
   tailscale: RemoteTailscale;
   devices: RemoteDevice[];
+  /** Why serve failed or is blocked: the api's Ukrainian prose, the fallback for `errorCode`. */
   error?: string;
+  /** `error`'s stable code (an `errors.*` message in the UI); absent for the CLI's own output. */
+  errorCode?: ApiErrorCode;
+  errorParams?: ApiErrorParams;
   /** `process.platform` of the computer, so the section can word the Linux operator step. */
   platform: string;
   /** Linux: whether `pkexec` exists, so the section offers the dialog or the `sudo` command. */
@@ -136,9 +140,26 @@ export type RemotePushSubscription = { endpoint: string; expirationTime?: number
  * foreign_login — the request came from another tailnet login than the computer's.
  * pairing       — the pairing code is wrong, used or expired.
  * native_busy / native_unsupported — the computer's own refusals, passed through.
+ *
+ * `message` is the api's Ukrainian prose, for logs only: the phone words every refusal itself, in
+ * its own language, from `reason` (when it knows it) or else from `code`. `reason` is a
+ * `RemoteFailureReason` for the remote server's own `bad_request`s, or the `ApiErrorCode` of a
+ * supervisor refusal relayed as `failed`; `params` are its interpolation values.
  */
 export type RemoteErrorCode = "unauthorized" | "signed_out" | "foreign_login" | "pairing" | "not_found" | "bad_request" | "native_busy" | "native_unsupported" | "failed";
-export type RemoteError = { code: RemoteErrorCode; message: string };
+export type RemoteFailureReason =
+  | "pair_code_missing" // POST /pair without a code
+  | "message_not_text" // a message whose `text` is not a string
+  | "message_empty" // no text and no photos
+  | "message_command" // a leading `/`: commands are the computer's
+  | "images_too_many" // more photos than one message takes (params: { max })
+  | "image_invalid" // a photo that is not base64 data of an image/* type
+  | "answer_invalid" // an answer of no known shape
+  | "question_closed" // the answer names a question the agent no longer asks
+  | "push_invalid" // a push subscription of no known shape
+  | "body_too_large" // the body is over the server's limit
+  | "body_not_json"; // the body is not JSON
+export type RemoteError = { code: RemoteErrorCode; message: string; reason?: RemoteFailureReason | ApiErrorCode; params?: ApiErrorParams };
 
 /** What the phone's socket receives on its `event` channel. */
 export type RemoteEvent =

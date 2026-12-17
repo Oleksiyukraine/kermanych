@@ -524,8 +524,10 @@ export const SNAPSHOT_SCRIPT = String.raw`(() => {
 // go on their windows as well, the overlay and `rect` are in the top viewport, `selector` is
 // relative to the frame's document and `frame` names it. `more` is a Shift+click (the operator
 // keeps picking). `clip` is the top-page rectangle for the CDP screenshot, taken by main after
-// the overlay is gone (two animation frames later, so the crop does not show it).
-export const PICKER_SCRIPT = String.raw`(() => {
+// the overlay is gone (two animation frames later, so the crop does not show it). `hint` is the
+// banner's text in the UI language, from the renderer: set as textContent through a JSON
+// literal, so nothing in it is parsed as markup or script.
+export const pickerScript = (hint: string): string => String.raw`(() => {
   const { promise, resolve } = Promise.withResolvers();
   if (window.__kermanychPick) window.__kermanychPick.cancel();
   const k = ${PAGE_LIB};
@@ -536,7 +538,8 @@ export const PICKER_SCRIPT = String.raw`(() => {
     '.box { position: fixed; display: none; pointer-events: none; box-sizing: border-box; border: 2px solid #4f7cff; background: rgba(79, 124, 255, 0.15); }' +
     '.label { position: fixed; display: none; pointer-events: none; font: 11px/1.5 ui-monospace, Menlo, monospace; color: #fff; background: #1f2937; padding: 1px 6px; border-radius: 3px; white-space: nowrap; }' +
     '.hint { position: fixed; top: 8px; left: 50%; transform: translateX(-50%); pointer-events: none; font: 12px/1.5 system-ui, -apple-system, sans-serif; color: #fff; background: rgba(31, 41, 55, 0.92); padding: 4px 12px; border-radius: 6px; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25); white-space: nowrap; }' +
-    '</style><div class="box"></div><div class="label"></div><div class="hint">Клікніть елемент · Shift+клік — ще один · Esc — скасувати</div>';
+    '</style><div class="box"></div><div class="label"></div><div class="hint"></div>';
+  root.querySelector('.hint').textContent = ${JSON.stringify(hint)};
   const box = root.querySelector('.box');
   const label = root.querySelector('.label');
   document.documentElement.appendChild(host);

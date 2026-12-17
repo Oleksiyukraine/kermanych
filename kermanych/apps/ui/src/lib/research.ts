@@ -1,7 +1,7 @@
 // «Дослідження» — the read-only research sessions of the avatar's window
 // (docs/specs/2026-11-16-research-mode.md). A research is a `kind: 'chat'` session; these are the
 // rules the panel and its store share, kept pure so they are covered by test/research.spec.ts.
-import { taskNameFromText } from '@kermanych/core';
+import { isDefaultResearchName, taskNameFromText } from '@kermanych/core';
 import type { Project, Session } from '@kermanych/core';
 import { sessionScopedProjectIds } from './scope';
 
@@ -48,14 +48,12 @@ export function researchHomeProject(
   );
 }
 
-// The server names a new research `дослідження N` (older rows: `чат N`); such a name says
-// nothing, so the title falls back to the opening question.
-const DEFAULT_NAME = /^(дослідження|чат) \d+$/;
-
 /** A research's title: the operator's own name, else the first line of its opening question. */
 export function researchTitle(s: Pick<Session, 'name' | 'task'>): string {
   const name = s.name?.trim() ?? '';
-  if (name && !DEFAULT_NAME.test(name)) return name;
+  // The server names a new research `дослідження N` / `research N` (older rows: `чат N`); such a
+  // name says nothing, so the title falls back to the opening question.
+  if (name && !isDefaultResearchName(name)) return name;
   return taskNameFromText(s.task) || name;
 }
 

@@ -293,6 +293,7 @@ import TestScenarioEditor from 'components/testing/TestScenarioEditor.vue';
 import TestingSettings from 'components/testing/TestingSettings.vue';
 import TestRunView from 'components/testing/TestRunView.vue';
 import TestRunStartDialog from 'components/testing/TestRunStartDialog.vue';
+import { runNoteText } from '../lib/test-runs';
 
 const { t, locale } = useI18n();
 const store = useOrchestrator();
@@ -524,7 +525,7 @@ const filtered = computed(() => {
 const lastRuns = computed(() => lastRunByScenario(runs.value ?? []));
 const activeRuns = computed(() => activeRunsOf(runs.value ?? [], auth.user?.id));
 function activeMeta(r: TestRun): string {
-  if (r.status === 'queued') return r.error || t('testing.status.queued');
+  if (r.status === 'queued') return runNoteText(t, r) || t('testing.status.queued');
   if (r.status === 'preparing') return `${targetText(r.target)} · ${t('testing.status.preparing')}`;
   const c = runCounts(r.plan);
   if (r.exploration) return `${targetText(r.target)} · ${t('testing.explore.recorded', { n: c.total }, c.total)}`;

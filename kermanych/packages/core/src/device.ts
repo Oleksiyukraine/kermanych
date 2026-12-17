@@ -3,6 +3,8 @@
 // into the «Пристрій» tab and driven by the operator and the agent. Shared by the api, which owns
 // the devices, and the ui, which shows them.
 
+import type { ApiErrorCode, ApiErrorParams } from "./i18n-codes";
+
 export const DEVICE_PLATFORMS = ["ios", "android"] as const;
 export type DevicePlatform = (typeof DEVICE_PLATFORMS)[number];
 
@@ -19,8 +21,10 @@ export const DEVICE_CLONE_PREFIX = "kermanych-";
 export type DeviceBase = { platform: DevicePlatform; id: string; name: string; os: string };
 
 // Whether this machine can run a platform: the tooling of decision 3 was found. `reason` says what
-// is missing and what to install ("Xcode не знайдено: встановіть Xcode з App Store").
-export type DeviceToolStatus = { ok: true } | { ok: false; reason: string };
+// is missing and what to install ("Xcode не знайдено: встановіть Xcode з App Store") — the
+// Ukrainian fallback; `code`+`params` word it in the UI's locale (`errors.*`). A probe that
+// threw has only its own `reason`.
+export type DeviceToolStatus = { ok: true } | { ok: false; reason: string; code?: ApiErrorCode; params?: ApiErrorParams };
 
 // The project's choice on this machine (decision 6), stored in the local registry only. A missing
 // key falls back to the default: the first iPhone of the newest runtime, the first AVD by name.

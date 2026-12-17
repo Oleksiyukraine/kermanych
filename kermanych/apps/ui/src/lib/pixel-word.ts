@@ -1,8 +1,9 @@
-// The word КЕРМАНИЧ drawn as pixels that gather from a scatter — the sign-in loader
+// The word КЕРМАНИЧ (KERMANYCH in English) drawn as pixels that gather from a scatter — the sign-in loader
 // (components/auth/AuthLoader.vue). The glyphs and the seeded scatter are the landing page's coda
 // (kermanych-landing, assets/site.js `initHelm`), so the app and the site draw the same picture.
+import type { Locale } from './locale';
 
-/** 5×7 glyphs, one string per row; `1` is a lit pixel. Only the letters of КЕРМАНИЧ. */
+/** 5×7 glyphs, one string per row; `1` is a lit pixel. Only the letters of КЕРМАНИЧ and KERMANYCH. */
 const GLYPHS: Readonly<Record<string, readonly string[]>> = {
   К: ['1...1', '1..1.', '1.1..', '11...', '1.1..', '1..1.', '1...1'],
   Е: ['11111', '1....', '1....', '1111.', '1....', '1....', '11111'],
@@ -12,7 +13,22 @@ const GLYPHS: Readonly<Record<string, readonly string[]>> = {
   Н: ['1...1', '1...1', '1...1', '11111', '1...1', '1...1', '1...1'],
   И: ['1...1', '1...1', '1..11', '1.1.1', '11..1', '1...1', '1...1'],
   Ч: ['1...1', '1...1', '1...1', '.1111', '....1', '....1', '....1'],
+  // Latin letters for the English UI; K, E, M, A, H share their Cyrillic look-alikes' pixels.
+  K: ['1...1', '1..1.', '1.1..', '11...', '1.1..', '1..1.', '1...1'],
+  E: ['11111', '1....', '1....', '1111.', '1....', '1....', '11111'],
+  R: ['1111.', '1...1', '1...1', '1111.', '1.1..', '1..1.', '1...1'],
+  M: ['1...1', '11.11', '1.1.1', '1.1.1', '1...1', '1...1', '1...1'],
+  A: ['.111.', '1...1', '1...1', '11111', '1...1', '1...1', '1...1'],
+  N: ['1...1', '1...1', '11..1', '1.1.1', '1..11', '1...1', '1...1'],
+  Y: ['1...1', '1...1', '.1.1.', '..1..', '..1..', '..1..', '..1..'],
+  C: ['.111.', '1...1', '1....', '1....', '1....', '1...1', '.111.'],
+  H: ['1...1', '1...1', '1...1', '11111', '1...1', '1...1', '1...1'],
 };
+
+/** The loader's word in the UI language. */
+export function pixelLogo(locale: Locale): string {
+  return locale === 'en' ? 'KERMANYCH' : 'КЕРМАНИЧ';
+}
 
 export const PIXEL_CELL = 10;
 const GLYPH_ROWS = 7;
@@ -38,7 +54,7 @@ export interface PixelWord {
 }
 
 /**
- * Lays out `word` (uppercase Cyrillic from GLYPHS; other characters leave a blank cell) with a
+ * Lays out `word` (uppercase letters from GLYPHS; other characters leave a blank cell) with a
  * scatter seeded by `seed` (a Park–Miller generator), so every draw is the same picture.
  */
 export function pixelWord(word: string, seed = 20261115): PixelWord {

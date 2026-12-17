@@ -80,6 +80,14 @@ describe('previewStatusView', () => {
     expect(previewStatusView({ phase: 'stopped' }, ok)?.key).toBe('stopped');
     expect(previewStatusView(null, ok)?.key).toBe('idle');
   });
+
+  it('words a coded device failure in the locale and keeps the log tail after it as it is', () => {
+    const word = (code: string, params: Record<string, string | number> | undefined) => `${code}:${params?.name}`;
+    const coded = { phase: 'failed', step: 'device', error: 'Закрийте iPhone 16: симулятор запущений\nlog line', errorCode: 'device_simulator_running', errorParams: { name: 'iPhone 16' } } as const;
+    expect(previewStatusView(coded, mobile, word)?.params).toEqual({ step: 'device', error: 'device_simulator_running:iPhone 16\nlog line' });
+    // Uncoded output is process output: shown as it is.
+    expect(previewStatusView({ phase: 'failed', step: 'setup', error: 'exit 1\nnpm ERR!' }, ok, word)?.params.error).toBe('exit 1\nnpm ERR!');
+  });
 });
 
 describe('previewTabStatus', () => {

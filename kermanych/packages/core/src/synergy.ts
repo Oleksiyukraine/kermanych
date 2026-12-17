@@ -18,6 +18,9 @@ export const SYNERGY_MOCK_MARK = "synergy-mock";
 export const SYNERGY_CONTEXT_MARK = "[synergy-context]";
 
 const SUBJECT_PREFIX = "synergy: ";
+// A turn with no words: the subject is the bare tag (git strips the trailing space a prefix with
+// nothing after it would leave), and the step's request is empty — the UI names it.
+const SUBJECT_BARE = "synergy:";
 const SUBJECT_MAX = 72;
 const PAGE_TRAILER = "Synergy-Page: ";
 const RESTORE_TRAILER = "Synergy-Restore: ";
@@ -43,11 +46,12 @@ export function synergyRequestOf(message: string): { request: string; page?: str
 // The checkpoint commit of one turn: the requests it answered (a steer adds one), the last page.
 export function synergyCheckpointMessage(requests: readonly { request: string; page?: string }[]): string {
   const asked = requests.map((r) => r.request.trim()).filter(Boolean);
-  const request = asked.join("\n\n") || "зміни";
+  const request = asked.join("\n\n");
   const first = request.split("\n")[0]!.trim();
-  const subject = SUBJECT_PREFIX + (first.length > SUBJECT_MAX ? `${first.slice(0, SUBJECT_MAX - 1)}…` : first);
+  const subject = first ? SUBJECT_PREFIX + (first.length > SUBJECT_MAX ? `${first.slice(0, SUBJECT_MAX - 1)}…` : first) : SUBJECT_BARE;
   const page = [...requests].reverse().find((r) => r.page)?.page;
-  return `${subject}\n\n${request}${page ? `\n\n${PAGE_TRAILER}${page}` : ""}`;
+  const body = [request, page ? `${PAGE_TRAILER}${page}` : ""].filter(Boolean).join("\n\n");
+  return body ? `${subject}\n\n${body}` : subject;
 }
 
 // «Повернутися сюди»: the commit that brings back the tree of step `n` (0 = the start).
@@ -63,7 +67,7 @@ export type SynergyStep = {
   n: number;
   at: string;
   kind: "change" | "restore";
-  // A change: what the operator asked. A restore: its subject.
+  // A change: what the operator asked; empty for a turn with no words. A restore: its subject.
   request: string;
   page?: string;
   // A restore: the sha it brought back (the start's sha for step 0).
@@ -79,7 +83,7 @@ export function synergySteps(commits: readonly SynergyCommit[]): SynergyStep[] {
   const steps: SynergyStep[] = [];
   for (const c of commits) {
     const [subject = "", ...rest] = c.message.replace(/\r\n/g, "\n").split("\n");
-    if (!subject.startsWith(SUBJECT_PREFIX)) continue;
+    if (!subject.startsWith(SUBJECT_PREFIX) && subject.trimEnd() !== SUBJECT_BARE) continue;
     const body = rest.join("\n").trim();
     const restore = body.split("\n").find((l) => l.startsWith(RESTORE_TRAILER));
     const n = steps.length + 1;
@@ -91,7 +95,7 @@ export function synergySteps(commits: readonly SynergyCommit[]): SynergyStep[] {
     const lines = body.split("\n").filter((l) => !/^Co-Authored-By:/i.test(l));
     const pageLine = lines.findIndex((l) => l.startsWith(PAGE_TRAILER));
     const page = pageLine >= 0 ? lines[pageLine]!.slice(PAGE_TRAILER.length).trim() : undefined;
-    const request = (pageLine >= 0 ? lines.filter((_, i) => i !== pageLine) : lines).join("\n").trim() || subject.slice(SUBJECT_PREFIX.length);
+    const request = (pageLine >= 0 ? lines.filter((_, i) => i !== pageLine) : lines).join("\n").trim() || subject.slice(SUBJECT_PREFIX.length).trim();
     steps.push({ sha: c.sha, n, at: c.at, kind: "change", request, ...(page ? { page } : {}) });
   }
   return steps;
@@ -116,7 +120,9 @@ export function synergyBrief(input: { startPage?: string | undefined; requests: 
   const parts: string[] = [];
   if (input.startPage) parts.push(`Start page: ${input.startPage}`);
   const list = input.requests.map((r, i) => {
-    const body = r.request.split("\n").map((l, j) => (j === 0 ? `${i + 1}. ${l}` : `   ${l}`)).join("\n");
+    // A turn with no words still changed the prototype; the diff says what.
+    const text = r.request.trim() || "(no text — see the diff)";
+    const body = text.split("\n").map((l, j) => (j === 0 ? `${i + 1}. ${l}` : `   ${l}`)).join("\n");
     return r.page ? `${body}\n   Page: ${r.page}` : body;
   });
   parts.push(`Operator requests, in order (rolled-back steps excluded):\n${list.length ? list.join("\n") : "(none)"}`);

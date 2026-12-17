@@ -11,11 +11,13 @@ import {
   TestScenarioCycleError,
   TestScenarioMissingError,
   parseFindingTarget,
+  readTestRunNote,
   readTestSteps,
   type FindingTarget,
   type TestExploration,
   type TestRun,
   type TestRunMessage,
+  type TestRunNote,
   type TestRunPlan,
   type TestRunProblem,
   type TestRunStatus,
@@ -27,7 +29,7 @@ import {
 
 const SCENARIO_COLUMNS = "id, project_id, title, description, steps, cleanup, source_run_id, created_by, updated_by, created_at, updated_at";
 const RUN_COLUMNS =
-  "id, project_id, scenario_id, scenario_title, started_by, target, status, plan, problems, summary, error, session_id, exploration, started_at, finished_at, test_run_filings(ref, target)";
+  "id, project_id, scenario_id, scenario_title, started_by, target, status, plan, problems, summary, error, note, session_id, exploration, started_at, finished_at, test_run_filings(ref, target)";
 
 type ScenarioRow = {
   id: string;
@@ -57,6 +59,8 @@ type RunRow = {
   problems: unknown;
   summary: string;
   error: string | null;
+  // core TestRunNote; absent in a row read before the column existed in the select.
+  note?: unknown;
   session_id: string | null;
   exploration?: unknown;
   started_at: string;
@@ -140,6 +144,8 @@ export function toTestRun(row: RunRow): TestRun {
   const exploration = readExploration(row.exploration);
   if (exploration) run.exploration = exploration;
   if (row.error !== null) run.error = row.error;
+  const note = readTestRunNote(row.note);
+  if (note) run.note = note;
   if (row.session_id !== null) run.sessionId = row.session_id;
   if (row.finished_at !== null) run.finishedAt = row.finished_at;
   return run;
@@ -248,6 +254,7 @@ export async function insertTestRun(
     exploration?: TestExploration;
     sessionId?: string;
     error?: string;
+    note?: TestRunNote;
   },
 ): Promise<TestRun> {
   // `started_by` defaults to auth.uid(), which is what the insert policy requires.
@@ -263,6 +270,7 @@ export async function insertTestRun(
       exploration: run.exploration ?? null,
       session_id: run.sessionId ?? null,
       error: run.error ?? null,
+      note: run.note ?? null,
     })
     .select(RUN_COLUMNS)
     .single();
@@ -270,7 +278,7 @@ export async function insertTestRun(
   return toTestRun(data as unknown as RunRow);
 }
 
-export type TestRunPatch = Partial<Pick<TestRun, "status" | "plan" | "problems" | "summary" | "error" | "sessionId" | "finishedAt" | "target" | "scenarioTitle" | "exploration">>;
+export type TestRunPatch = Partial<Pick<TestRun, "status" | "plan" | "problems" | "summary" | "error" | "note" | "sessionId" | "finishedAt" | "target" | "scenarioTitle" | "exploration">>;
 
 // Only the keys present are sent. For the nullable columns a present key with `undefined` or ""
 // clears it: a queued run's «waiting for …» note goes away when it starts.
@@ -285,6 +293,7 @@ export function toTestRunRow(patch: TestRunPatch): Record<string, unknown> {
   if (patch.scenarioTitle !== undefined) row.scenario_title = patch.scenarioTitle;
   if (patch.exploration !== undefined) row.exploration = patch.exploration;
   if ("error" in patch) row.error = patch.error || null;
+  if ("note" in patch) row.note = patch.note ?? null;
   if ("sessionId" in patch) row.session_id = patch.sessionId || null;
   if ("finishedAt" in patch) row.finished_at = patch.finishedAt || null;
   return row;

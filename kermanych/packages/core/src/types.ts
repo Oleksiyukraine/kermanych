@@ -345,8 +345,8 @@ export type ProviderUsage = { provider: string; accounts: number; windows: Usage
 export type SubscriptionUsage = { fetchedAt: string; providers: ProviderUsage[] };
 
 // A tool row's stat cell. A plain string when the reducer's own text is already
-// language-neutral (line/byte/ms counts, a hub op, a skill badge); a key plus params
-// when it names Ukrainian prose the UI renders through vue-i18n. See tool-display.ts.
+// language-neutral (line/byte/ms counts, a hub op); a key plus params when it names prose
+// the UI renders through vue-i18n (a skill row's source badge too). See tool-display.ts.
 export type ToolStat = string | { key: string; params?: Record<string, string | number | boolean> };
 
 export type TranscriptEntry =
@@ -428,7 +428,9 @@ export type RpcEvent =
   // omp's `emitNotice` forwards its own level verbatim: it spells a warning `"warning"` and
   // never `"warn"`. Left as an open string because the vocabulary is omp's, not ours — the
   // transcript reducer normalises it into `TranscriptEntry`'s closed `info | warn | error`.
-  | { type: "notice"; message?: string; level?: string }
+  // `code`/`params`: only on a notice Kermanych itself raises on the stream (RpcSession's lost
+  // frame), so the UI can word it in its locale; omp's own notices carry prose alone.
+  | { type: "notice"; message?: string; level?: string; code?: NoticeCode; params?: NoticeParams }
   // omp subagent frames, gated by `set_subagent_subscription` (RpcSession sends "progress"
   // by default). omp documents only the frame `type`; the inner shape is undocumented, so
   // these stay open — the map reads identity via `subagentId` and pulls concrete rows from

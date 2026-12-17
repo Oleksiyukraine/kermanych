@@ -40,7 +40,7 @@ export class CukChatService implements OnModuleDestroy {
   private pool: RpcChatPool;
 
   constructor(
-    registry: RegistryService,
+    private readonly registry: RegistryService,
     // Optional for specs, like the Менеджмент chat's.
     @Optional() resources?: MachineResourcesService,
   ) {
@@ -84,7 +84,7 @@ export class CukChatService implements OnModuleDestroy {
       opts: { cwd: homedir(), noTools: true, model: FAST_MODEL, thinking: FAST_THINKING },
     }));
     // Expanded before buildCukTurn wraps the text, or a leading `/helper` stops being leading.
-    const helped = expandHelpers(input.text);
+    const helped = expandHelpers(input.text, input.locale ?? this.registry.getUiLocale());
     // Images only, and only through the image slots: there is no file tool to open anything
     // else with (the controller drops non-images before they get here).
     const images: ImageInput[] = (input.attachments ?? [])

@@ -11,12 +11,9 @@
 // no `kind`.
 
 export type CommandDef = {
-  // The token after the slash the operator types (`/compact`).
+  // The token after the slash the operator types (`/compact`). The picker's display name and its
+  // one-line hint are UI strings keyed by it (`kit.helperPicker.commands`).
   name: string;
-  // The picker's display name, in the product's language.
-  label: string;
-  // One line under the label in the picker: what the command does.
-  hint: string;
   // A command only in a «Посіпака» session (`Session.minion`). Anywhere else the token is not a
   // command and falls through to the helpers: `/deep` is also the helper «Думай глибше».
   minionOnly?: true;
@@ -31,32 +28,15 @@ export type CommandScope = { minion?: boolean | undefined };
  * one is a content change to this constant plus its dispatch in the supervisor.
  */
 export const DEFAULT_COMMANDS: readonly CommandDef[] = [
-  {
-    name: "compact",
-    label: "Ущільнити контекст",
-    hint: "стиснути історію діалогу й звільнити ліміт токенів без втрати сенсу",
-  },
-  {
-    // docs/specs/2026-11-09-minion-takeover.md: the session becomes a «Посіпака» run.
-    name: "minion",
-    label: "Передати Посіпаці",
-    hint: "агент сам ухвалить рішення, що лишились, і відкриє ПР — без питань до вас",
-  },
-  {
-    // docs/specs/2026-12-14-minion-needs-decision-handoff.md: the reverse of `/minion` — a
-    // «Посіпака» session becomes an ordinary one on the same conversation and branch.
-    name: "take",
-    label: "Продовжити зі мною",
-    hint: "забрати сесію в Посіпаки: агент продовжить від свого аналізу й питатиме вас",
-  },
-  {
-    // The same, as a «Глибокий аналіз»: the document and the questions before any code. Minion
-    // sessions only, so the helper `/deep` keeps working in every other session.
-    name: "deep",
-    label: "Продовжити як глибокий аналіз",
-    hint: "забрати сесію в Посіпаки: агент обговорить рішення з вами й запише документ до коду",
-    minionOnly: true,
-  },
+  { name: "compact" },
+  // docs/specs/2026-11-09-minion-takeover.md: the session becomes a «Посіпака» run.
+  { name: "minion" },
+  // docs/specs/2026-12-14-minion-needs-decision-handoff.md: the reverse of `/minion` — a
+  // «Посіпака» session becomes an ordinary one on the same conversation and branch.
+  { name: "take" },
+  // The same, as a «Глибокий аналіз»: the document and the questions before any code. Minion
+  // sessions only, so the helper `/deep` keeps working in every other session.
+  { name: "deep", minionOnly: true },
 ];
 
 /** The commands a composer offers in `scope`: the `minionOnly` ones only in a «Посіпака» session. */

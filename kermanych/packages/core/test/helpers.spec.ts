@@ -11,31 +11,37 @@ const def = (name: string): HelperDef => {
 
 test("a leading helper token becomes its instruction, with the request kept below it", () => {
   const el10 = def("el10");
-  const out = expandHelpers("/el10 що робить цей файл?");
+  const out = expandHelpers("/el10 що робить цей файл?", "uk");
   expect(out.used).toEqual([el10]);
-  expect(out.text).toBe(`${el10.body.trim()}\n\nщо робить цей файл?`);
+  expect(out.text).toBe(`${el10.body.uk.trim()}\n\nщо робить цей файл?`);
+});
+
+test("the instruction follows the operator's UI language", () => {
+  const out = expandHelpers("/el10 what does this file do?", "en");
+  expect(out.text).toBe(`${def("el10").body.en.trim()}\n\nwhat does this file do?`);
+  expect(out.text).not.toMatch(/[\u0400-\u04FF]/);
 });
 
 test("a keyword helper puts omp's magic word inline in front of the request", () => {
   const deep = def("deep");
   // Inline and space-separated on purpose: omp only recognises a magic keyword as
   // standalone prose, so a `key: value` or glued spelling would silently do nothing.
-  expect(expandHelpers("/deep полагодь баг").text).toBe(`${deep.body} полагодь баг`);
+  expect(expandHelpers("/deep полагодь баг", "uk").text).toBe(`${deep.body.uk} полагодь баг`);
 });
 
 test("a run of helpers expands in the order written, instructions above the keyword line", () => {
-  const out = expandHelpers("/prove /deep /small полагодь баг");
+  const out = expandHelpers("/prove /deep /small полагодь баг", "uk");
   expect(out.used.map((h) => h.name)).toEqual(["prove", "deep", "small"]);
   expect(out.text).toBe(
-    `${def("prove").body.trim()}\n\n${def("small").body.trim()}\n\n${def("deep").body} полагодь баг`,
+    `${def("prove").body.uk.trim()}\n\n${def("small").body.uk.trim()}\n\n${def("deep").body.uk} полагодь баг`,
   );
 });
 
 test("expansion stops at the first token that is not a helper", () => {
-  const out = expandHelpers("/el10 /nope /deep що це?");
+  const out = expandHelpers("/el10 /nope /deep що це?", "uk");
   expect(out.used.map((h) => h.name)).toEqual(["el10"]);
   // Everything from the unknown token on is the operator's text, verbatim.
-  expect(out.text).toBe(`${def("el10").body.trim()}\n\n/nope /deep що це?`);
+  expect(out.text).toBe(`${def("el10").body.uk.trim()}\n\n/nope /deep що це?`);
 });
 
 test("only a whole token bounded by whitespace expands, so paths and words are untouched", () => {
@@ -51,37 +57,42 @@ test("only a whole token bounded by whitespace expands, so paths and words are u
     "полагодь баг",
     "",
   ]) {
-    const out = expandHelpers(text);
+    const out = expandHelpers(text, "uk");
     expect(out.used).toEqual([]);
     expect(out.text).toBe(text);
   }
 });
 
 test("a helper invoked with no request of its own expands to just its instruction", () => {
-  const out = expandHelpers("/grill-me");
+  const out = expandHelpers("/grill-me", "uk");
   expect(out.used.map((h) => h.name)).toEqual(["grill-me"]);
-  expect(out.text).toBe(def("grill-me").body.trim());
+  expect(out.text).toBe(def("grill-me").body.uk.trim());
 });
 
 test("the same helper twice costs one copy", () => {
-  const out = expandHelpers("/el10 /el10 що це?");
+  const out = expandHelpers("/el10 /el10 що це?", "uk");
   expect(out.used.map((h) => h.name)).toEqual(["el10"]);
-  expect(out.text).toBe(`${def("el10").body.trim()}\n\nщо це?`);
+  expect(out.text).toBe(`${def("el10").body.uk.trim()}\n\nщо це?`);
 });
 
-test("every shipped helper is invocable and describable", () => {
+test("every shipped helper is invocable and has a body in every language", () => {
   expect(DEFAULT_HELPERS.length).toBeGreaterThan(0);
   const names = DEFAULT_HELPERS.map((h) => h.name);
   expect(new Set(names).size).toBe(names.length);
   for (const h of DEFAULT_HELPERS) {
     // The token grammar IS the skill-name grammar: one boundary, one source of truth.
     expect(isSkillName(h.name)).toBe(true);
-    expect(h.label.trim()).not.toBe("");
-    expect(h.hint.trim()).not.toBe("");
-    expect(h.body.trim()).not.toBe("");
+    expect(h.body.uk.trim()).not.toBe("");
+    expect(h.body.en.trim()).not.toBe("");
+    // The English body is a translation, not a leftover copy of the Ukrainian one.
+    expect(h.body.en).not.toMatch(/[\u0400-\u04FF]/);
     // A keyword helper's body is handed to omp's magic-keyword matcher, which only fires on
-    // an exact lowercase standalone word. Anything else is a helper that quietly does nothing.
-    if (h.kind === "keyword") expect(h.body).toMatch(/^[a-z]+$/);
+    // an exact lowercase standalone word, the same in every language. Anything else is a
+    // helper that quietly does nothing.
+    if (h.kind === "keyword") {
+      expect(h.body.uk).toMatch(/^[a-z]+$/);
+      expect(h.body.en).toBe(h.body.uk);
+    }
   }
 });
 

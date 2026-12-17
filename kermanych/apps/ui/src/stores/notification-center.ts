@@ -186,7 +186,8 @@ export const useNotificationCenter = defineStore('notification-center', () => {
   function announceSlip(slip: ScheduleSlip): void {
     const t = globalTr.t.bind(globalTr);
     const failed = slip.status === 'skipped' || slip.status === 'failed';
-    const body = failed ? reasonText(t, slip.reason, slip.text) : slip.text;
+    // A run that finished without a summary carries no text: «done» is worded here.
+    const body = failed ? reasonText(t, slip.reason, slip.text) : slip.text || (slip.status === 'done' ? t('cuk.schedule.doneText') : '');
     const message =
       slip.kind === 'reminder'
         ? t('cuk.notifications.slip.toastReminder', { text: body })

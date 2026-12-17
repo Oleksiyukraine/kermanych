@@ -75,6 +75,8 @@ describe('researchHomeProject', () => {
 describe('researchTitle', () => {
   it('uses the opening question while the name is the server default', () => {
     expect(researchTitle({ name: 'дослідження 3', task: 'Як працює кеш?\nдеталі' })).toBe('Як працює кеш?');
+    // Named while the UI was in English: as generic, so the question titles it too.
+    expect(researchTitle({ name: 'research 3', task: 'How does the cache work?' })).toBe('How does the cache work?');
     expect(researchTitle({ name: 'чат 2', task: 'Де живуть міграції' })).toBe('Де живуть міграції');
   });
 

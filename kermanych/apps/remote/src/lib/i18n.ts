@@ -45,6 +45,28 @@ const uk = {
   "error.native_busy": "Агент зараз зайнятий — надішліть, коли він закінчить.",
   "error.network": "Комп'ютер недоступний. Перевірте Tailscale на телефоні.",
   "error.failed": "Не вдалося виконати дію.",
+  "error.bad_request": "Комп'ютер не зрозумів запит.",
+  "error.native_unsupported": "Агентові в терміналі відповідають лише на комп'ютері.",
+  // Refusals by RemoteError reason: the remote server's own (RemoteFailureReason)…
+  "reason.pair_code_missing": "Введіть код із комп'ютера.",
+  "reason.message_not_text": "Повідомлення не впізнано.",
+  "reason.message_empty": "Порожнє повідомлення.",
+  "reason.message_command": "Команди з телефона недоступні — надішліть їх на комп'ютері.",
+  "reason.images_too_many": "Не більше {max} фото в одному повідомленні.",
+  "reason.image_invalid": "Фото не впізнано.",
+  "reason.answer_invalid": "Відповідь не впізнано.",
+  "reason.question_closed": "Це питання вже закрите.",
+  "reason.push_invalid": "Підписку на сповіщення не впізнано.",
+  "reason.body_too_large": "Повідомлення завелике.",
+  "reason.body_not_json": "Комп'ютер не зрозумів запит.",
+  // …and the computer's coded refusals relayed as `failed` (ApiErrorCode) that a phone can hit
+  "reason.questionnaire_closed": "Ця анкета вже закрита: агент більше на неї не чекає.",
+  "reason.questionnaire_invalid": "Анкета заповнена не до кінця: у кожному питанні оберіть варіант або напишіть свій.",
+  "reason.human_step_closed": "Цей крок уже закритий: агент більше на нього не чекає, або команда вже запущена.",
+  "reason.omp_launch_timeout": "omp не запустився за {seconds} с — перевірте його на комп'ютері.",
+  "reason.runtime_omp_not_authenticated": "omp на комп'ютері не авторизований — увійдіть в omp на комп'ютері.",
+  "reason.runtime_omp_binary_missing": "На комп'ютері не знайдено omp.",
+  "reason.runtime_project_dir_missing": "Папки проєкту на комп'ютері немає.",
   // List
   "list.title": "Агенти",
   "list.empty": "Немає агентів",
@@ -167,6 +189,26 @@ const en: Record<TextKey, string> = {
   "error.native_busy": "The agent is busy right now — send it when it finishes.",
   "error.network": "The computer is unreachable. Check Tailscale on the phone.",
   "error.failed": "The action failed.",
+  "error.bad_request": "The computer did not understand the request.",
+  "error.native_unsupported": "An agent in a terminal is answered only on the computer.",
+  "reason.pair_code_missing": "Enter the code from the computer.",
+  "reason.message_not_text": "The message was not recognized.",
+  "reason.message_empty": "The message is empty.",
+  "reason.message_command": "Commands are not available from the phone — send them on the computer.",
+  "reason.images_too_many": "At most {max} photos in one message.",
+  "reason.image_invalid": "The photo was not recognized.",
+  "reason.answer_invalid": "The answer was not recognized.",
+  "reason.question_closed": "This question is already closed.",
+  "reason.push_invalid": "The notification subscription was not recognized.",
+  "reason.body_too_large": "The message is too large.",
+  "reason.body_not_json": "The computer did not understand the request.",
+  "reason.questionnaire_closed": "This questionnaire is already closed: the agent no longer waits for it.",
+  "reason.questionnaire_invalid": "The questionnaire is not complete: pick an option or write your own answer in every question.",
+  "reason.human_step_closed": "This step is already closed: the agent no longer waits for it, or its command already runs.",
+  "reason.omp_launch_timeout": "omp did not start within {seconds} s — check it on the computer.",
+  "reason.runtime_omp_not_authenticated": "omp is signed out on the computer — sign in to omp there.",
+  "reason.runtime_omp_binary_missing": "omp was not found on the computer.",
+  "reason.runtime_project_dir_missing": "The project's folder is missing on the computer.",
   "list.title": "Agents",
   "list.empty": "No agents",
   "list.emptyHint": "Sessions running on the computer will show up here.",
@@ -254,6 +296,11 @@ export function langOf(language: string | undefined): Lang {
 }
 
 export const lang: Lang = langOf(typeof navigator === "undefined" ? undefined : navigator.language);
+
+/** Whether the dictionaries word `key`: the server's reasons are open-ended, the phone words some. */
+export function isTextKey(key: string): key is TextKey {
+  return Object.hasOwn(uk, key);
+}
 
 export function t(key: TextKey, params?: Record<string, string | number>, l: Lang = lang): string {
   const text = DICTIONARIES[l][key];

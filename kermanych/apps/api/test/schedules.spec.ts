@@ -980,6 +980,18 @@ describe("a run without a project", () => {
     expect(registry.listSessions()).toEqual([]);
   });
 
+  it("leaves the slip's text empty for a run that answered nothing: the UI words «done»", async () => {
+    const { svc, registry, slips } = make();
+    at("2026-11-06T08:00:00Z");
+    const task = await svc.create(draft({ kind: "agent", name: "Новини", prompt: "Збери новини про TypeScript", skills: [] }));
+    const run = await svc.runNow(task.id);
+    await vi.waitFor(() => expect(childIn(scheduleDir(task.id))?.prompts).toHaveLength(1));
+    answer(spawns[0]!.child, "");
+    await vi.waitFor(() => expect(registry.getScheduleRun(run.id)).toMatchObject({ status: "done" }));
+    expect(slips().at(-1)).toMatchObject({ kind: "run", status: "done", text: "" });
+    expect(slips().at(-1)!.body).toBeUndefined();
+  });
+
   it("is skipped as usage_limit, not done with half an answer, when the plan's limit cuts it", async () => {
     const { svc, registry, slips } = make();
     at("2026-11-06T08:00:00Z");

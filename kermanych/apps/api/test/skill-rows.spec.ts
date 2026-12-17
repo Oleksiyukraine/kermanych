@@ -5,7 +5,7 @@ import type { RpcEvent } from "@kermanych/core";
 
 const skillSource = (name: string) =>
   name === "kermanych-session"
-    ? { stat: "бібліотека", intent: "/Users/u/.kermanych/skills/p1/kermanych-session/SKILL.md" }
+    ? { stat: { key: "chat.toolStat.skill.library" }, intent: "/Users/u/.kermanych/skills/p1/kermanych-session/SKILL.md" }
     : undefined;
 
 const events = (path: string): RpcEvent[] =>
@@ -26,7 +26,7 @@ test("a skill read becomes a skill row carrying name and source", () => {
     kind: "tool",
     tool: "skill",
     target: "kermanych-session",
-    stat: "бібліотека",
+    stat: { key: "chat.toolStat.skill.library" },
     intent: "/Users/u/.kermanych/skills/p1/kermanych-session/SKILL.md",
     status: "ok",
   });
@@ -59,7 +59,7 @@ test("rehydrated history renders the same skill row", () => {
   expect(entries.find((e) => e.kind === "tool")).toMatchObject({
     tool: "skill",
     target: "kermanych-session",
-    stat: "бібліотека",
+    stat: { key: "chat.toolStat.skill.library" },
   });
 });
 
@@ -75,7 +75,7 @@ test("a sub-resource read resolves the skill's badge and keeps the sub-path as t
   expect(entries.find((e) => e.kind === "tool")).toMatchObject({
     tool: "skill",
     target: "kermanych-session/reference.md",
-    stat: "бібліотека",
+    stat: { key: "chat.toolStat.skill.library" },
   });
 });
 
@@ -100,7 +100,7 @@ test("a skill row stays a skill row when the two frames arrive in separate reduc
   expect(patch).toMatchObject({
     tool: "skill",
     target: "kermanych-session",
-    stat: "бібліотека",
+    stat: { key: "chat.toolStat.skill.library" },
     intent: "/Users/u/.kermanych/skills/p1/kermanych-session/SKILL.md",
     status: "ok",
   });
