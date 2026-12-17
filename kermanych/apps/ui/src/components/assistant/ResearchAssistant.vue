@@ -83,7 +83,7 @@
             class="rs__panel"
             :bare="true"
             :session="session"
-            :refreshing="refreshing || resumingId === session.id"
+            :refreshing="refreshing"
             :stopping="stopping"
             :restarting="restarting"
             :summarizing="summarizing"
@@ -197,7 +197,6 @@ import { EXPAND_ALL_NONE } from '../../lib/expand-all';
 import { relativeTime, renderTime } from '../../lib/time';
 import { nextMode as modeFor } from '../../lib/message-mode';
 import { researchHomeProject, researchTitle } from '../../lib/research';
-import { historyLoadFor } from '../../lib/open-session-history';
 import { useNow } from '../../composables/useNow';
 import { useAsyncAction, useKeyedAction } from '../../composables/useAsyncAction';
 import { useVoicePanel } from '../../composables/useVoicePanel';
@@ -260,11 +259,11 @@ const openingQuestion = computed(() => session.value?.task.trim() ?? '');
 const hasQuestion = computed(() => openingQuestion.value !== '');
 const sessionPending = computed(() => !!session.value && pending.isPending('session:' + session.value.id));
 
-// ── Load and resume ─────────────────────────────────────────────────────
-// Opening a research puts its log on screen the way opening an agent does (historyLoadFor): a
-// resume when the api may have reaped the child, a plain read while a turn runs. Only while
-// the panel is shown — a hidden panel spawns nothing.
-const resumingId = ref<string | undefined>(undefined);
+// ── Load ────────────────────────────────────────────────────────────────
+// Opening a research puts its log on screen the way opening an agent does: a plain read, from
+// omp's session file when no child runs, so opening wakes nothing — and a new research has no
+// child at all until its first message (docs/specs/2026-12-17-performance-16gb.md, decision 2).
+// Only while the panel is shown.
 const refreshing = ref(false);
 const logFailed = ref<Set<string>>(new Set());
 const logPhase = useLoadPhase(
@@ -280,19 +279,7 @@ async function loadLog(id: string): Promise<void> {
   }
 }
 
-let resumedId: string | undefined;
-async function resumeOpen(id: string): Promise<void> {
-  resumedId = id;
-  resumingId.value = id;
-  try {
-    await store.resumeSession(id);
-  } catch (e) {
-    store.notify(e instanceof Error ? e.message : String(e), 'error');
-    if (store.transcripts[id] === undefined) await loadLog(id);
-  } finally {
-    if (resumingId.value === id) resumingId.value = undefined;
-  }
-}
+let openedId: string | undefined;
 
 // The panel always shows a research of the current scope: the selected one while it is in
 // scope and not archived, else the most recent one, else a new one in the home project. A
@@ -340,11 +327,9 @@ watch(
 watch(
   () => [session.value?.id, props.active] as const,
   ([id, active]) => {
-    const s = session.value;
-    if (!id || !s || !active || resumedId === id) return;
-    resumedId = id;
-    if (historyLoadFor(s) === 'resume') void resumeOpen(id);
-    else void loadLog(id);
+    if (!id || !session.value || !active || openedId === id) return;
+    openedId = id;
+    void loadLog(id);
   },
   { immediate: true },
 );

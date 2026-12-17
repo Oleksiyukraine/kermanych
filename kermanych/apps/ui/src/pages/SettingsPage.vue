@@ -1091,6 +1091,38 @@
               <p class="set__note">{{ t('settings.resources.nextStart') }}</p>
             </div>
 
+            <div class="set__group">
+              <span class="set__label">{{ t('settings.resources.residentChildren') }}</span>
+              <KField
+                type="number"
+                :model-value="resDraft.residentChildren === null ? '' : String(resDraft.residentChildren)"
+                :placeholder="t('settings.resources.noCap')"
+                @update:model-value="(v: string) => setCap('residentChildren', v)"
+              />
+              <p class="set__note">{{ t('settings.resources.residentChildrenNote') }}</p>
+            </div>
+
+            <div class="set__group">
+              <span class="set__label">{{ t('settings.resources.browserViews') }}</span>
+              <KField
+                type="number"
+                :model-value="String(resDraft.browserViews)"
+                @update:model-value="(v: string) => setCount('browserViews', v)"
+              />
+              <p class="set__note">{{ t('settings.resources.browserViewsNote') }}</p>
+            </div>
+
+            <div class="set__group">
+              <span class="set__label">{{ t('settings.resources.previewIdleMin') }}</span>
+              <KField
+                type="number"
+                :model-value="resDraft.previewIdleMin === null ? '' : String(resDraft.previewIdleMin)"
+                :placeholder="t('settings.resources.noCap')"
+                @update:model-value="(v: string) => setCap('previewIdleMin', v)"
+              />
+              <p class="set__note">{{ t('settings.resources.previewIdleMinNote') }}</p>
+            </div>
+
             <div class="set__rule"></div>
 
             <div class="set__group">
@@ -1271,6 +1303,7 @@ import {
   envKeysChange,
   envRequiredKeys,
   parseLimitCount,
+  parseOptionalLimit,
   PLATFORM_CHOICES,
   resourcesDraft,
   resourcesUpdate,
@@ -2689,9 +2722,15 @@ const WATCHDOG_ACTION_OPTIONS = computed<KSelectOption[]>(() => [
   { value: 'notify', label: t('settings.resources.watchdogAction.notify') },
 ]);
 
-function setCount(key: 'agents' | 'subagents' | 'testWorkers', text: string): void {
+function setCount(key: 'agents' | 'subagents' | 'testWorkers' | 'browserViews', text: string): void {
   const n = parseLimitCount(text);
   if (n !== null && resDraft.value) resDraft.value[key] = n;
+}
+
+// The idle stop counts minutes, up to a day; the resident cap counts processes like the others.
+function setCap(key: 'residentChildren' | 'previewIdleMin', text: string): void {
+  const n = parseOptionalLimit(text, key === 'previewIdleMin' ? 24 * 60 : 64);
+  if (n !== undefined && resDraft.value) resDraft.value[key] = n;
 }
 
 async function redetectResources(): Promise<void> {

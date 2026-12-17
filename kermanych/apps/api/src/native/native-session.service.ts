@@ -118,10 +118,13 @@ export function claudeFileUsage(text: string): FileUsage {
 }
 
 // omp's session file: every assistant `message` line carries its own turn's usage and cost.
+// Every line counts, abandoned branches included: their calls were made and paid for.
 export function ompFileUsage(text: string): FileUsage {
   let usage: Usage | undefined;
   let model: string | undefined;
-  for (const m of ompFileMessages(text)) {
+  for (const line of jsonLines(text)) {
+    if (line.type !== "message" || !line.message || typeof line.message !== "object") continue;
+    const m = line.message as OmpMessage;
     if (m.role !== "assistant") continue;
     const raw = m as Record<string, unknown>;
     if (typeof raw.model === "string") model = raw.model;
@@ -138,11 +141,33 @@ export function ompFileUsage(text: string): FileUsage {
 }
 
 // omp's history: the `.message` of each `type: "message"` line is already the OmpMessage the
-// transcript reducer reads.
+// transcript reducer reads. The file is a tree — every entry names its `parentId`, and a rewind,
+// edit or retry starts a branch off an earlier entry — so the history is the path from omp's
+// current leaf to the root, as omp itself rebuilds it: the leaf is the last entry's
+// `activeLeafId` when it has one (`null`: back at the root), else that entry itself. A file with
+// no entry ids (older omp) is one line of history after another.
 export function ompFileMessages(text: string): OmpMessage[] {
+  const lines = [...jsonLines(text)];
+  const byId = new Map<string, Record<string, unknown>>();
+  let leaf: string | undefined;
+  for (const line of lines) {
+    if (typeof line.id !== "string") continue;
+    byId.set(line.id, line);
+    leaf = typeof line.activeLeafId === "string" ? line.activeLeafId : line.activeLeafId === null ? undefined : line.id;
+  }
+  const isMessage = (line: Record<string, unknown>) => line.type === "message" && !!line.message && typeof line.message === "object";
+  if (!byId.size) return lines.filter(isMessage).map((line) => line.message as OmpMessage);
   const out: OmpMessage[] = [];
-  for (const line of jsonLines(text)) if (line.type === "message" && line.message && typeof line.message === "object") out.push(line.message as OmpMessage);
-  return out;
+  // A cycle is not a file omp writes, but a hand-edited one must not hang the read.
+  const seen = new Set<string>();
+  for (let id = leaf; id !== undefined && !seen.has(id); ) {
+    seen.add(id);
+    const line = byId.get(id);
+    if (!line) break;
+    if (isMessage(line)) out.push(line.message as OmpMessage);
+    id = typeof line.parentId === "string" ? line.parentId : undefined;
+  }
+  return out.reverse();
 }
 
 // codex's rollout file (`~/.codex/sessions/…/rollout-*.jsonl`): `token_count` events carry the

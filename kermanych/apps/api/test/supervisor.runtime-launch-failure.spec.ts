@@ -61,31 +61,29 @@ beforeEach(() => {
   startBehaviour = "die";
 });
 
-describe("createChat over a backend that cannot launch", () => {
-  it("fails the call instead of returning a chat that can never answer", async () => {
+// A research starts its child with its first message (docs/specs/2026-12-17-performance-16gb.md,
+// decision 2), so that message is the launch that fails.
+describe("a research over a backend that cannot launch", () => {
+  it("fails the first message instead of leaving it unanswered", async () => {
     const { sup, project } = make();
-    await expect(sup.createChat(project.id)).rejects.toThrow(/omp login/);
+    const chat = await sup.createChat(project.id);
+    await expect(sup.sendMessage(chat.id, "q", "prompt")).rejects.toThrow(/omp login/);
   });
 
   it("carries the localizable cause through to the caller", async () => {
     const { sup, project } = make();
-    const err = await sup.createChat(project.id).catch((e: unknown) => e as Error & { code?: string });
+    const chat = await sup.createChat(project.id);
+    const err = await sup.sendMessage(chat.id, "q", "prompt").catch((e: unknown) => e as Error & { code?: string });
     expect(err.code).toBe("omp_not_authenticated");
   });
 
-  // A leftover row would show up on the board as a chat that opens to nothing.
-  it("leaves no session row behind", async () => {
+  it("answers once the machine is repaired", async () => {
     const { sup, registry, project } = make();
-    await sup.createChat(project.id).catch(() => {});
-    expect(registry.listSessions(project.id)).toEqual([]);
-  });
-
-  it("still creates the chat normally once the machine is repaired", async () => {
-    const { sup, project } = make();
-    await sup.createChat(project.id).catch(() => {});
-    startBehaviour = "live";
     const chat = await sup.createChat(project.id);
-    expect(chat.runtime).toBe("omp");
-    expect(chat.status).toBe("done");
+    await sup.sendMessage(chat.id, "q", "prompt").catch(() => {});
+    expect(registry.getSession(chat.id)?.status).toBe("error");
+    startBehaviour = "live";
+    await sup.sendMessage(chat.id, "q", "prompt");
+    expect(registry.getSession(chat.id)?.status).toBe("done");
   });
 });

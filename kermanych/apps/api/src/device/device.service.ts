@@ -385,6 +385,10 @@ export class DeviceService implements DeviceApi, OnModuleInit, OnModuleDestroy {
     };
   }
 
+  watched(sessionId: string): boolean {
+    return this.watchers.has(sessionId);
+  }
+
   // One upstream per device, at the largest size any watcher asked for; none without a watcher.
   private refreshStream(sessionId: string): void {
     const live = this.live.get(sessionId);

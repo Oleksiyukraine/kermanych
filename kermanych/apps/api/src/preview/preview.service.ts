@@ -125,6 +125,8 @@ type Run = {
   app?: string;
   runtime?: DeviceRuntime;
   stopAppLogs?: () => void;
+  // When the run was last seen in use — started, its session busy, or shown (stopIdle).
+  seenAt: number;
 };
 
 // A start that did not get to running, at `step`.
@@ -269,6 +271,7 @@ export class PreviewService implements OnModuleInit, OnModuleDestroy {
       aborted,
       mobile: !!config.device,
       ctrl: new AbortController(),
+      seenAt: Date.now(),
     };
     this.runs.set(id, run);
     this.publish(id, run.state);
@@ -285,6 +288,22 @@ export class PreviewService implements OnModuleInit, OnModuleDestroy {
     const done = this.halt(run);
     if (phase === "starting" || phase === "running") this.update(id, run, { phase: "stopped" });
     await done;
+  }
+
+  // «Ресурси машини» (docs/specs/2026-12-17-performance-16gb.md, decision 4): a running preview
+  // nobody has used for `idleMs` stops, as ◼ stops it. In use: its session is `busy` (a turn
+  // runs or waits for a slot), or someone looks at it — a session-browser view of the session
+  // exists (a web preview), or a device pane watches its screen (a device preview). Called on
+  // the supervisor's minute tick while the profile is applied; `idleMs` counts from the last
+  // tick that saw it in use, or from its start.
+  stopIdle(idleMs: number, busy: (id: string) => boolean, now = Date.now()): void {
+    for (const [id, run] of this.runs) {
+      if (run.halted || run.state.phase !== "running") continue;
+      const viewed = run.mobile ? this.device.watched(id) : browserHost()?.has(id) === true;
+      if (viewed || busy(id)) run.seenAt = now;
+      else if (now - run.seenAt >= idleMs)
+        void this.stop(id).catch((err: unknown) => console.warn(`[preview] idle stop of session ${id} failed: ${(err as Error).message}`));
+    }
   }
 
   // The session was finished: its worktree is about to go, and PREVIEW_DIR with it. Its

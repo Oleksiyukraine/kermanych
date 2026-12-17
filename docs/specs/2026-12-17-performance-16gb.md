@@ -145,8 +145,36 @@ Delegated to the implementer (no behaviour the operator sees changes):
 | Середня (≤ 32 GB) | 8 | 4 | 30 min |
 | Потужна / Максимальна | no cap | 6 (as today) | none (as today) |
 
-A child in a running turn, one holding an open form or step, and one whose session is on screen
-are never the one stopped.
+A child in a running turn, one holding an open form or step, and the most recently active one are
+never the one stopped by the cap. Opening a session no longer needs a child (decision 2), so a
+stopped child's log stays on screen and the next message respawns it. The three caps show in
+«Ресурси машини» beside the other limits and can be changed there like them (`ResourceLimits`
+`residentChildren`, `browserViews`, `previewIdleMin`; `null` = no cap). The resident cap counts
+managed children outside a turn and idle pool chats, and stops agents before chats (an agent's
+log comes back from its file; a chat would lose its conversation). A web preview counts as viewed
+while its session has a live session-browser view (parked or shown); a device preview while a
+device pane watches it.
+
+### Implementation notes (stage 4)
+
+- **The log is read from omp's file** (`sessionTranscript`): `ompFileMessages` follows the path
+  from omp's current leaf to the root (omp's own leaf rule; files without entry ids are read line
+  by line). Compared on five of the operator's files against a live `get_messages_page`: identical
+  without compaction; with compaction the file shows the whole conversation where the wake showed
+  only what followed the last compaction. `doResume` builds its log the same way (falling back to
+  `getAllMessages`, and always for a fork), so a compacted log does not shrink on the first send.
+  `lib/open-session-history.ts` is gone: every open is a plain load; ↻ still wakes by hand.
+- **Research** (`createChat`) starts no child; the first message does. Promoting a research with
+  no message yet answers the existing «send a message first» refusal.
+- **Idle stop of a form-holding agent** keeps the call first (`keepOnIdleStop`), so the form stays
+  `restored`, the row stays `waiting_input`, and the log gets an `idle_questionnaire_kept` /
+  `idle_human_step_kept` notice. omp's own dialogs cannot be kept: that turn ends `stopped`, as
+  after a restart.
+- **Session-browser views:** a parked view the agent has not used for 2 min (`AGENT_RECENT_MS`) is
+  hidden *and* throttled — measured on Electron 43: throttling alone leaves a 1 px parked view
+  `visible` at 120 frames/s, and hiding without throttling breaks CDP screenshots. It wakes before
+  every agent call and when shown. Finish calls `close` (view and its state); archive calls the new
+  `closeView` (view only), so a restored session still offers «Відкрити знову».
 
 ## Rejected alternatives
 

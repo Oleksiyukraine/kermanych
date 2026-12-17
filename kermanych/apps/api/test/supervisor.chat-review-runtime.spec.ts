@@ -68,13 +68,15 @@ beforeEach(() => {
 });
 
 describe("createChat", () => {
-  it("stamps omp and spawns it", async () => {
+  it("stamps omp and spawns it with the first message", async () => {
     const { sup, registry } = make();
     const g = registry.upsertProject({ id: "p1", name: "g", localRepoPath: "/tmp/proj" });
 
     const chat = await sup.createChat(g.id);
 
     expect(chat.runtime).toBe("omp");
+    expect(calls).toHaveLength(0);
+    await sup.sendMessage(chat.id, "q", "prompt");
     expect(calls).toHaveLength(1);
   });
 });

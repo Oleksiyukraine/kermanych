@@ -182,6 +182,7 @@ import { NO_ASK_OVERLAY } from "../src/minion/ask-overlay";
 import { setKeepAwake } from "../src/minion/keep-awake";
 import { stubSkills } from "./skills-stub";
 import { SkillsService } from "../src/skills/skills.service";
+import { liveChat } from "./live-chat";
 
 const NOW = "2026-10-23T10:00:00.000Z";
 const PR_URL = "https://github.com/o/r/pull/7";
@@ -966,7 +967,7 @@ describe("`/minion` hands a session over (docs/specs/2026-11-09-minion-takeover.
   it("refuses a chat, and a run that already works on its own", async () => {
     const { sup, bindProject, minion, minionSessions, registry } = make();
     bindProject("p1");
-    const chat = await sup.createChat("p1");
+    const chat = await liveChat(sup, "p1");
     await expect(sup.sendMessage(chat.id, "/minion", "prompt")).rejects.toMatchObject({ code: "minion_takeover_unsupported" });
     expect(registry.listSessions().find((x) => x.id === chat.id)?.minion).toBeUndefined();
 

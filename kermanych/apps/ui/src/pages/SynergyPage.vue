@@ -346,7 +346,6 @@ import { quickTaskInsert } from '../lib/task-editor';
 import { EXPAND_ALL_NONE, nextExpandAll, type ExpandAllCommand } from '../lib/expand-all';
 import { relativeTime, renderTime } from '../lib/time';
 import { sessionLaunchMode } from '../lib/native-session';
-import { historyLoadFor } from '../lib/open-session-history';
 import { confirmAction } from '../lib/confirm';
 import { EFFORT_OPTIONS } from '../lib/effort';
 import { effortOptions, modelOptions } from '../lib/models';
@@ -475,8 +474,8 @@ const retired = computed(
 const live = computed(() => !!session.value && !retired.value && !session.value.archived);
 
 // ── Log ─────────────────────────────────────────────────────────────────────
-// The Агенти rule (lib/open-session-history.ts): the first open brings the
-// transcript back, resuming the child when that is what it takes.
+// As in «Агенти»: the first open reads the log — from omp's session file when no child runs,
+// so opening wakes nothing (docs/specs/2026-12-17-performance-16gb.md, decision 2).
 const transcriptFailed = ref<string | null>(null);
 const refreshingId = ref<string | null>(null);
 const logPhase = useLoadPhase(
@@ -490,21 +489,7 @@ function loadTranscriptOf(id: string): void {
 }
 function openHistory(s: Session): void {
   transcriptFailed.value = null;
-  if (store.transcripts[s.id] !== undefined) return;
-  if (historyLoadFor(s) === 'load') {
-    loadTranscriptOf(s.id);
-    return;
-  }
-  refreshingId.value = s.id;
-  void store
-    .resumeSession(s.id)
-    .catch((e: unknown) => {
-      store.notify(errorText(e), 'error');
-      loadTranscriptOf(s.id);
-    })
-    .finally(() => {
-      if (refreshingId.value === s.id) refreshingId.value = null;
-    });
+  if (store.transcripts[s.id] === undefined) loadTranscriptOf(s.id);
 }
 
 const blocks = computed(() => (session.value ? buildChatBlocks(store.transcripts[session.value.id] ?? []) : []));

@@ -38,6 +38,7 @@ import { SupervisorService } from "../src/supervisor/supervisor.service";
 import { RegistryService } from "../src/registry/registry.service";
 import { offlineAuth } from "./offline-auth";
 import { stubSkills } from "./skills-stub";
+import { liveChat } from "./live-chat";
 
 function make() {
   const registry = new RegistryService(":memory:");
@@ -75,7 +76,7 @@ describe("session usage", () => {
   it("sums every live turn onto the session row and broadcasts the new total", async () => {
     const { sup, registry, seen } = make();
     const g = registry.upsertProject({ id: "p1", name: "g", localRepoPath: "/tmp/proj" });
-    const chat = await sup.createChat(g.id);
+    const chat = await liveChat(sup, g.id);
 
     emit(turn({ input: 5, output: 7, cacheRead: 1000, cost: 0.5 }));
     emit(turn({ input: 3, output: 4, cacheWrite: 200, cost: 0.25 }));
@@ -123,10 +124,14 @@ describe("session usage", () => {
     const g = registry.upsertProject({ id: "p1", name: "g", localRepoPath: "/tmp/proj" });
     reportedModel = { provider: "anthropic", id: "claude-opus-4-8" };
 
-    // A chat is launched with no model at all — omp picks one, and createChat's own
-    // refreshState is where that reading gets recorded, so the row can name what is running.
+    // A chat is launched with no model at all — omp picks one, and its first turn's state read
+    // is where that reading gets recorded, so the row can name what is running.
     const chat = await sup.createChat(g.id);
-    expect(registry.listSessions().find((s) => s.id === chat.id)?.model).toBe("claude-opus-4-8");
+    await sup.sendMessage(chat.id, "q", "prompt");
+    emit({ type: "agent_end" });
+    await vi.waitFor(() => {
+      expect(registry.listSessions().find((s) => s.id === chat.id)?.model).toBe("claude-opus-4-8");
+    });
   });
 
   it("never overwrites the model the operator chose at launch", async () => {

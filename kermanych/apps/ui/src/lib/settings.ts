@@ -428,6 +428,18 @@ export function resourcesUpdate(draft: ResourcesDraft, profile: ResourceLimits):
   };
 }
 
+/**
+ * A cap field that may be left empty (`ResourceLimits` `residentChildren`, `previewIdleMin`):
+ * empty is `null` — no cap —, a number is clamped to 1..`max`, anything else is `undefined`,
+ * not a value yet.
+ */
+export function parseOptionalLimit(text: string, max = 64): number | null | undefined {
+  if (!text.trim()) return null;
+  const n = Number.parseInt(text, 10);
+  if (!Number.isFinite(n)) return undefined;
+  return Math.min(max, Math.max(1, n));
+}
+
 /** A count field's text as a limit the api accepts (1..64), or null while it is not a number yet. */
 export function parseLimitCount(text: string): number | null {
   const n = Number.parseInt(text, 10);

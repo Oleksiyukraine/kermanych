@@ -80,6 +80,7 @@ vi.mock("../src/rpc/rpc-session", () => {
 import { SupervisorService } from "../src/supervisor/supervisor.service";
 import { RegistryService } from "../src/registry/registry.service";
 import { offlineAuth } from "./offline-auth";
+import { liveChat } from "./live-chat";
 
 const questions = [
   {
@@ -143,7 +144,7 @@ async function waiting(call: "form" | "step" = "form") {
   const registry = new RegistryService(":memory:");
   registry.upsertProject({ id: "p1", name: "g", localRepoPath: "/tmp/proj" });
   const first = make(registry);
-  const { id } = await first.createChat("p1");
+  const { id } = await liveChat(first, "p1");
   registry.updateSession(id, { ompSessionFile: "/tmp/chat.jsonl" });
   const child = children.at(-1)!;
   child.emit({ type: "agent_start" });
@@ -279,5 +280,37 @@ describe("«Крок для людини» kept through a restart", () => {
     const text = keptCallPrompt("hand_to_operator", humanStepResultText(kept, "aws sso login --profile dev", { exitCode: 0, tail: { text: "Successfully logged in", cut: false } }));
     await vi.waitFor(() => expect(children[1]!.prompts).toEqual(["поки чекаю", text]));
     expect(w.session(sup).pendingUiRequest).toBeUndefined();
+  });
+});
+
+// docs/specs/2026-12-17-performance-16gb.md, decision 3: an agent silent at `waiting_input` for 15
+// minutes is stopped, and the form it waited on takes the restart's path — still on screen, the
+// session still waiting, the answer going to the agent as a message on the next child.
+describe("«Анкета рішень» kept through the idle stop", () => {
+  type Reaper = { reapIdleChildren(now?: number): void };
+
+  it("keeps the form and the status when the child is stopped, and delivers the answer as a message", async () => {
+    const w = await waiting();
+    const draft: DecisionAnswer[] = [{ option: 1 }, { text: "пізніше" }];
+    expect(w.first.saveDecisionDraft(w.id, "h1", draft)).toBe(true);
+
+    (w.first as unknown as Reaper).reapIdleChildren(Date.now() + 16 * 60_000);
+
+    expect(w.child.alive).toBe(false);
+    expect(w.session(w.first)).toMatchObject({
+      status: "waiting_input",
+      pendingUiRequest: { id: "h1", method: "questionnaire", questions, draft, restored: true },
+    });
+    expect(w.registry.getSession(w.id)?.status).not.toBe("error");
+    expect(stored(w.registry, w.id)).toBeDefined();
+    expect(notices(w.first, w.id).map((n) => n.code)).toEqual(["idle_questionnaire_kept"]);
+
+    const decisions = [{ option: 1 }, { option: 0 }];
+    await w.first.answerUi(w.id, { type: "extension_ui_response", id: "h1", decisions });
+
+    expect(children).toHaveLength(2);
+    expect(children[1]!.prompts).toEqual([keptCallPrompt("ask_decisions", decisionResultText(questions, decisions))]);
+    expect(w.session(w.first).pendingUiRequest).toBeUndefined();
+    expect(stored(w.registry, w.id)).toBeUndefined();
   });
 });

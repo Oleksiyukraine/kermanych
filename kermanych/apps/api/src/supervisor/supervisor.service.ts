@@ -2,7 +2,7 @@
 import { GoneException, Injectable, Optional, type OnModuleDestroy, type OnModuleInit } from "@nestjs/common";
 import { HttpAdapterHost } from "@nestjs/core";
 import { spawn } from "node:child_process";
-import { readdir, rm, rmdir, unlink } from "node:fs/promises";
+import { readdir, readFile, rm, rmdir, unlink } from "node:fs/promises";
 import { realpathSync } from "node:fs";
 import { basename, dirname, join, posix } from "node:path";
 import { Observable, Subject } from "rxjs";
@@ -128,6 +128,7 @@ import {
   type RpcExtensionUIResponse,
   type ServerEvent,
   type Session,
+  type SessionStatus,
   type TreeEntry,
   type FileContent,
   type SessionDoc,
@@ -251,7 +252,8 @@ import {
 import { claimTaskForLaunch, createTask, deleteTask, findOpenTaskOfKind, getTask, listProjects, patchQaItems, patchTask, releaseLaunchClaim, setQaChecklistIfEmpty, type CloudProject, type AiTrigger, type Task, type TaskSource } from "@kermanych/cloud";
 import { AuthService } from "../auth/auth.service";
 import { ModelsService } from "../models/models.service";
-import { NativeSessionService, nativeUnsupported } from "../native/native-session.service";
+import { NativeSessionService, nativeUnsupported, ompFileMessages } from "../native/native-session.service";
+import { idleChats, onChatResident } from "../assistant/rpc-chat-pool";
 import { CodedError } from "../management/coded-error";
 import { limit } from "../runtime/limit";
 import { removeMcpConfig } from "../native/native-hooks";
@@ -396,6 +398,9 @@ type Live = {
   // row's `turnOpenAt` is written for the turn this child runs. Set by its first frame, cleared
   // by its terminal `agent_end`.
   turnOpen?: boolean;
+  // The child was stopped because it sat idle (reapIdleChildren, capResident): its exit is no
+  // failure, and an open form or step outlives it (keepOnIdleStop).
+  idleStop?: boolean;
 };
 
 // The longest message an operator trigger's pattern is run against. Operator patterns arrive
@@ -673,7 +678,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // (docs/specs/2026-12-16-persist-decision-questionnaire.md): the session waits on the operator
   // with no call open in any child, and the answer goes to the agent as a message (answerKept).
   // `terminalId` / `ran`: a kept step's command the operator started after the restart.
-  private kept = new Map<string, KeptCall & { terminalId?: string; ran?: string }>();
+  // `idle`: kept by the idle stop of the child (keepOnIdleStop), not by a restart.
+  private kept = new Map<string, KeptCall & { terminalId?: string; ran?: string; idle?: true }>();
   // «Петля після ПР» (docs/specs/2026-11-23-pr-feedback-loop.md, decisions 8 and 10). `loopTurns`:
   // the sessions whose running or last settled turn the loop started — `Session.loopTurn` on the
   // merged row, managed and native alike; live-only. `operatorPrompt$`: the id of every session the
@@ -690,13 +696,19 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // A finished session's omp child stays resident so a follow-up resumes instantly — but a
   // live `omp --mode rpc` process is by far the largest thing this service keeps alive (a big
   // run's child holds gigabytes), so a board of done agents nobody has touched is what runs a
-  // machine out of application memory. `reapIdleChildren` stops the child of any finished
-  // session (status "done") silent past this TTL; the Live — and
-  // with it the rendered transcript — stays, and the next send respawns through `liveOrResume`
-  // exactly as a dormant session does. The child is a pure latency cache over the session file
-  // omp already persisted, so nothing is lost. Same tradeoff as ManagementChatService.IDLE_TTL_MS.
+  // machine out of application memory. `reapIdleChildren` stops the child of any session that
+  // is not running a turn and has been silent past this TTL; the Live — and with it the
+  // rendered transcript — stays, and the next send respawns through `liveOrResume` exactly as a
+  // dormant session does. The child is a pure latency cache over the session file omp already
+  // persisted, so nothing is lost. Same TTL as the chat pools (RpcChatPool's IDLE_TTL_MS).
   private static readonly CHILD_IDLE_TTL_MS = 15 * 60_000;
+  // The statuses a child may be stopped at: every one a session rests at between turns, and
+  // `waiting_input`, whose open form or step is kept the way a restart keeps it (keepOnIdleStop;
+  // docs/specs/2026-12-17-performance-16gb.md, decision 3).
+  private static readonly IDLE_STOP_STATUSES: readonly SessionStatus[] = ["done", "in_review", "paused_limit", "stopped", "waiting_input", "conflict", "error"];
   private reaper?: NodeJS.Timeout;
+  // The chat pools' children count toward the resident cap too (capResident).
+  private unwatchChats?: () => void;
   // How long a managed child may take to greet (`ready`). omp loads its config, skill library,
   // triggers and provider client first — seconds on a laptop. Past a minute it is wedged or
   // missing, and without a bound it held its agent slot and its `resuming` entry forever. The
@@ -934,12 +946,15 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
 
   async onModuleInit(): Promise<void> {
     // A minute is far finer than the 15-minute TTL, so a child is reaped within a minute of
-    // crossing it. Unref'd: the janitor must never hold the app open — a clean quit runs
-    // onModuleDestroy, which stops the children anyway. ManagementChatService sweeps on-use
-    // instead of on a timer, but a finished agent nobody touches is exactly the case an
-    // on-use sweep never reaches, so this one rides a timer.
-    this.reaper = setInterval(() => this.reapIdleChildren(), 60_000);
+    // crossing it, and an idle preview within a minute of its limit. Unref'd: the janitor must
+    // never hold the app open — a clean quit runs onModuleDestroy, which stops the children
+    // anyway. The chat pools run their own timer (RpcChatPool.sweep).
+    this.reaper = setInterval(() => {
+      this.reapIdleChildren();
+      this.stopIdlePreviews();
+    }, 60_000);
     this.reaper.unref();
+    this.unwatchChats = onChatResident(() => this.capResident());
     // «Пауза на ліміті»: due paused sessions are continued within half a minute of their time.
     this.limitTimer = setInterval(() => this.limitTick(), 30_000);
     this.limitTimer.unref();
@@ -964,6 +979,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   async onModuleDestroy(): Promise<void> {
     this.destroyed = true;
     clearInterval(this.reaper);
+    this.unwatchChats?.();
     clearInterval(this.limitTimer);
     for (const run of this.minionRuns.values()) this.clearMinionClock(run);
     for (const run of this.scheduleRuns.values()) clearTimeout(run.capTimer);
@@ -975,27 +991,82 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     );
   }
 
-  // Stop the resident omp child of every SETTLED session ("done", "in_review", "paused_limit" or
-  // "stopped") that has been silent past CHILD_IDLE_TTL_MS. The Live stays, so getTranscript still
-  // serves the rendered history with no rehydrate; the next send respawns through liveOrResume,
-  // exactly as a dormant session does. Only these four: the isAlive guard already skips
-  // merged/most errored children and the ones ■ stopped (their child is gone), and stopping a
-  // still-live conflict/error child would make wireLive's onExit wrongly flip the row to "error" —
-  // which is also why these four are named in that guard. "done" is the state a big finished run
-  // rests at and "in_review" is where a pushed PR rests, so both are the memory target, and a
-  // session waiting on a human reviewer is by definition idle for as long as the review takes — as
-  // is one waiting hours for the plan's usage limit to reset. "stopped" with a live child is a
-  // session whose turn the app's restart cut, opened to read its log. Idempotent (a reaped child
-  // reads !isAlive) and never mid-resume.
+  // Stop the resident omp child of every session at one of IDLE_STOP_STATUSES that has been
+  // silent past CHILD_IDLE_TTL_MS. The Live stays, so getTranscript still serves the rendered
+  // history with no rehydrate; the next send respawns through liveOrResume, exactly as a dormant
+  // session does. "done" is the state a big finished run rests at and "in_review" is where a
+  // pushed PR rests; a session waiting on a human reviewer, on the operator's answer, on a
+  // conflict or after an error is idle for as long as the person takes — as is one waiting hours
+  // for the plan's usage limit to reset. Never a step whose command runs: its result is still to
+  // come. The stop is marked (idleStop), so wireLive's onExit keeps the row's status instead of
+  // reading the exit as a crash. Idempotent (a reaped child reads !isAlive) and never mid-resume.
   private reapIdleChildren(now = Date.now()): void {
     const cutoff = now - SupervisorService.CHILD_IDLE_TTL_MS;
     for (const [id, l] of this.map) {
       if (!l.rpc.isAlive()) continue;
-      if (l.live.status !== "done" && l.live.status !== "in_review" && l.live.status !== "paused_limit" && l.live.status !== "stopped") continue;
-      if (this.resuming.has(id)) continue;
+      if (!SupervisorService.IDLE_STOP_STATUSES.includes(l.live.status ?? "queued")) continue;
+      if (this.resuming.has(id) || l.humanStep?.terminalId) continue;
       if ((l.live.lastEventAt ?? now) > cutoff) continue;
-      this.stopPoll(l);
-      void l.rpc.stop().catch(() => {});
+      this.idleStop(id, l);
+    }
+  }
+
+  // «Ресурси машини» (docs/specs/2026-12-17-performance-16gb.md, decision 4): a settled session's
+  // preview nobody views stops after `previewIdleMin`. Busy: a turn runs (thinking, tool) or waits
+  // for a slot (queued) — `waiting_input` is settled, the agent waits on a person. Asked every
+  // tick, profile or not, so the idle time counts from the last use, not from when it was applied.
+  private stopIdlePreviews(now = Date.now()): void {
+    const min = this.resources?.active()?.previewIdleMin;
+    this.preview?.stopIdle(min == null ? Infinity : min * 60_000, (id) => {
+      // Not a session's (a «Тестування» copy's): TestingService runs it, and stops it.
+      const s = this.registry.getSession(id);
+      if (!s) return true;
+      const status = this.merge(s).status;
+      return status === "thinking" || status === "tool" || status === "queued";
+    }, now);
+  }
+
+  // Stop a child on purpose because it is idle — the reaper, the resident cap. Not a failure:
+  // onExit keeps the row's status. An open form or step is kept before the stop begins, so an
+  // answer given while the child is still exiting already goes the kept way (answerKept).
+  private idleStop(id: string, l: Live): void {
+    l.idleStop = true;
+    this.keepOnIdleStop(id, l);
+    this.stopPoll(l);
+    void l.rpc.stop().catch(() => {});
+  }
+
+  // «Ресурси машини» (docs/specs/2026-12-17-performance-16gb.md, decision 4): while the profile is
+  // applied, at most `residentChildren` omp children live outside a running turn — this service's
+  // and the chat pools' (RpcChatPool idleChats). Past it, the least recently active is stopped,
+  // an agent's before a chat's: an agent's child resumes from its session file with nothing
+  // lost, a chat's conversation does not survive its child. Never a child whose turn runs (which
+  // is also every one holding an open form or step: they wait at `waiting_input`), one waking,
+  // or the most recently active of all. Run when a child starts and when a turn settles.
+  private capResident(now = Date.now()): void {
+    const cap = this.resources?.active()?.residentChildren;
+    if (cap == null || this.destroyed) return;
+    const agents: { at: number; stop: () => void }[] = [];
+    // When the most recently active child of all was active: it stays, busy or not.
+    let newest = 0;
+    for (const [id, l] of this.map) {
+      if (!l.rpc.isAlive() || l.idleStop) continue;
+      const at = l.live.lastEventAt ?? now;
+      newest = Math.max(newest, at);
+      const s = this.registry.getSession(id);
+      if (!this.resuming.has(id) && !(s && this.turnRunning(s)) && !l.humanStep && !l.questionnaire) agents.push({ at, stop: () => this.idleStop(id, l) });
+    }
+    const chats = idleChats().map((c) => ({ at: c.lastAt, stop: c.stop }));
+    let over = agents.length + chats.length - cap;
+    if (over <= 0) return;
+    for (const c of chats) newest = Math.max(newest, c.at);
+    for (const pool of [agents, chats]) {
+      for (const c of pool.sort((a, b) => a.at - b.at)) {
+        if (over <= 0) return;
+        if (c.at >= newest) continue;
+        c.stop();
+        over--;
+      }
     }
   }
 
@@ -1299,7 +1370,12 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // A parked launch has no conversation yet: an empty log, not the dormant notice whose
     // «send a message» does not apply to an agent that is about to start.
     else if (!this.map.has(id) && s.status === "queued") this.events.next({ type: "transcript_reset", sessionId: id, entries: [] });
-    else this.events.next({ type: "transcript_reset", sessionId: id, entries: this.getTranscript(id) });
+    else if (this.map.has(id)) this.events.next({ type: "transcript_reset", sessionId: id, entries: this.getTranscript(id) });
+    // No child: the log is the session file's, as opening the session read it.
+    else
+      void this.sessionTranscript(id)
+        .then((entries) => this.events.next({ type: "transcript_reset", sessionId: id, entries }))
+        .catch(() => {});
     return w;
   }
 
@@ -1524,6 +1600,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     );
     const pid = this.map.get(id)?.pid;
     if (pid !== undefined) this.trackChild(id, pid);
+    // One more resident child: the resident cap may stop an idle one.
+    this.capResident();
   }
 
   private trackChild(id: string, pid: number): void {
@@ -2192,40 +2270,19 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
 
   // A research session («Дослідження», docs/specs/2026-11-16-research-mode.md): an instant,
   // git-free omp conversation in the project dir that reads the code of the workspace's projects
-  // and searches the web, never writes. No branch, no worktree, no opening prompt — it spawns
-  // ready and the operator sends the first message. It can later be promoted (forked) into a
-  // real agent, so a research becomes real work without losing context.
+  // and searches the web, never writes. No branch, no worktree, no opening prompt, and no child
+  // yet: the operator's first message starts it, the way a message wakes any dormant session
+  // (liveOrResume → doResume, which spawns a chat with its tools and finds no file to reload) —
+  // a research opened and left costs no omp process (docs/specs/2026-12-17-performance-16gb.md,
+  // decision 2). It can later be promoted (forked) into a real agent, so a research becomes real
+  // work without losing context.
   async createChat(projectId: string): Promise<Session> {
-    const project = this.boundProject(projectId);
+    this.boundProject(projectId);
     const n = this.registry.listSessions(projectId).filter((s) => s.kind === "chat").length + 1;
     const session = this.registry.createSession({
       projectId, name: `дослідження ${n}`, task: "", worktreePath: "", branch: "",
-      worktree: false, kind: "chat", status: "queued", runtime: "omp",
+      worktree: false, kind: "chat", status: "done", runtime: "omp",
     });
-    const configPath = await this.ompSkills(project.id, project.localRepoPath, session.id);
-    const extensionPath = await this.ompTriggers(project.id, project.localRepoPath, session.id);
-    const browserMcp = this.browser?.bindingFor(session.id);
-    const rpc = createRuntime({ cwd: project.localRepoPath, ...launchToolsFor({ kind: "chat" }), ...(await this.spawnOpts(session.id, project.localRepoPath, configPath)), ...(extensionPath ? { extensionPath } : {}), ...(browserMcp ? { mcp: browserMcp } : {}), ...this.systemAppendOpts(session.id, project.id, "chat") });
-    const live = this.wireLive(session.id, rpc, "queued");
-    try {
-      await this.startChild(session.id, rpc);
-      // Let the startup event burst (ready/setWidget/available_commands) flow through onRpcEvent
-      // first, then mark the chat idle-ready — otherwise those events reset live status to "queued".
-      await this.refreshState(session.id);
-      live.state = { status: "done" };
-      live.live.status = "done";
-      this.registry.updateSession(session.id, { status: "done" });
-    } catch (err) {
-      this.stopPoll(live);
-      await rpc.stop().catch(() => {});
-      this.map.delete(session.id);
-      this.toolDetails.dropSession(session.id);
-      this.skillLabels.delete(session.id);
-      this.browser?.revoke(session.id);
-      this.registry.removeSession(session.id);
-      this.events.next({ type: "session_removed", sessionId: session.id });
-      throw err;
-    }
     this.pushUpdate(session.id);
     return this.merge(session);
   }
@@ -3629,6 +3686,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     if ((l.state.status === "thinking" || l.state.status === "tool") && !l.poll)
       l.poll = setInterval(() => this.refreshState(id), 2000);
     if (before !== l.state.status || e.type === "tool_execution_start" || spent) this.pushUpdate(id);
+    // A settled turn adds a child outside a running turn: the resident cap may stop another.
+    if (ACTIVE_STATUSES.includes(before) && !ACTIVE_STATUSES.includes(l.state.status)) this.capResident();
     // The questionnaire and the step open once their tool row is in the log, and close with that tool.
     const q = l.questionnaire;
     if (q && (e.type === "tool_execution_start" || e.type === "tool_execution_end") && "toolCallId" in e && e.toolCallId === q.toolCallId) {
@@ -3828,10 +3887,11 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   }
 
   // Wake a session without prompting it: the omp child respawns, switch_session reloads its
-  // saved transcript and doResume broadcasts `transcript_reset`, which is the whole point —
-  // after an app restart getTranscript() has nothing but the "dormant" notice to serve, so the
-  // chat reads empty until something rehydrates it. Deliberately NOT restartSession: this must
-  // never kill a live child, so pressing it mid-turn cannot destroy the running turn.
+  // saved transcript and doResume broadcasts `transcript_reset`. Opening a session no longer
+  // needs it — its log is read from the session file (sessionTranscript) — so this is the
+  // explicit «Продовжити» of a native harness and a wake asked for by hand. Deliberately NOT
+  // restartSession: this must never kill a live child, so pressing it mid-turn cannot destroy
+  // the running turn.
   async resume(id: string): Promise<{ ok: true }> {
     this.refuseRetiring(id);
     const s = this.registry.getSession(id);
@@ -5233,14 +5293,53 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     this.pushUpdate(id);
   }
 
-  // What the log says of a kept call, where the log is built: after a wake's rehydrate, and as the
-  // dormant log's only row. Synthesised, so a fixed id is enough.
-  private keptNotice(kept: KeptCall): TranscriptEntry {
-    const notice: Notice =
-      kept.kind === "questionnaire"
+  // What the log says of a kept call, where the log is built: after a wake's rehydrate, under the
+  // dormant log, and under a Live's log when the idle stop kept it. Synthesised, so a fixed id is
+  // enough.
+  private keptNotice(kept: KeptCall & { idle?: true }): TranscriptEntry {
+    const notice: Notice = kept.idle
+      ? kept.kind === "questionnaire"
+        ? { text: "Агента зупинено після 15 хв тиші, поки анкета чекала відповіді · анкета та сама — відповідь піде агенту новим повідомленням", code: "idle_questionnaire_kept" }
+        : { text: "Агента зупинено після 15 хв тиші, поки крок для людини чекав на вас · крок той самий — результат піде агенту новим повідомленням", code: "idle_human_step_kept" }
+      : kept.kind === "questionnaire"
         ? { text: "Керманич перезапустився, поки анкета чекала відповіді · анкета та сама — відповідь піде агенту новим повідомленням", code: "restart_questionnaire_kept" }
         : { text: "Керманич перезапустився, поки крок для людини чекав на вас · крок той самий — результат піде агенту новим повідомленням", code: "restart_human_step_kept" };
     return { kind: "notice", id: "restart-kept", at: this.stamp(), level: "info", text: notice.text, code: notice.code };
+  }
+
+  // The idle stop of a child that waits on the operator (docs/specs/2026-12-17-performance-16gb.md,
+  // decision 3) takes a restart's path (restoreKeptCalls): an open form or a step whose command
+  // has not run is kept with no child — still on screen, `restored`, its answer going to the agent
+  // as a message (answerKept) — and the session keeps waiting on it, so `merge` still reads
+  // `waiting_input`. The Live rests the way a wake rests it, the turn closed, and its log says
+  // why. A dialog of omp's own cannot be kept: that turn ends `stopped`, as a restart leaves it.
+  // Runs before the stop, so onExit's drops find nothing to clear off the row.
+  private keepOnIdleStop(id: string, l: Live): void {
+    if (l.live.status !== "waiting_input") return;
+    const q = l.questionnaire;
+    const step = l.humanStep;
+    const call: KeptCall | undefined = q?.started
+      ? { kind: "questionnaire", callId: q.callId, toolCallId: q.toolCallId, questions: q.questions, ...(q.draft ? { draft: q.draft } : {}) }
+      : step?.started && !step.terminalId
+        ? { kind: "human_step", callId: step.callId, toolCallId: step.toolCallId, step: step.step }
+        : undefined;
+    l.questionnaire = undefined;
+    l.humanStep = undefined;
+    const rested: SessionStatus = call ? "done" : "stopped";
+    l.state = { status: rested };
+    l.live.status = rested;
+    l.live.pendingUiRequest = undefined;
+    // The row never holds `waiting_input` (the Live does); one still at a launch's or a turn's
+    // status would read as running once the Live is gone.
+    const row = this.registry.getSession(id);
+    if (!call || (row && ACTIVE_STATUSES.includes(row.status))) this.registry.updateSession(id, { status: rested });
+    if (call) {
+      const kept = { ...call, idle: true as const };
+      this.kept.set(id, kept);
+      this.registry.setPendingHostCall(id, JSON.stringify(call));
+      this.appendEntry(id, this.keptNotice(kept));
+    }
+    this.pushUpdate(id);
   }
 
   // The open form on the row, so a restart can show it again. Not while the app quits: its stop
@@ -5585,6 +5684,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // An archived session leaves the board, and its preview with it (decision 7): the device
     // shuts down and keeps its clone (mobile decision 11).
     if (archived) await this.preview?.stop(id);
+    // …and its session-browser view, keeping the last address so a restored session can open it
+    // again (docs/specs/2026-12-17-performance-16gb.md, decision 14).
+    if (archived) browserHost()?.closeView(id);
     this.registry.updateSession(id, { archived });
     this.pushUpdate(id);
   }
@@ -6442,6 +6544,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       // Before the worktree goes: the preview runs in it (decision 7). The device's clone goes
       // with it (mobile decision 4). So does a worktree setup still running there.
       await this.preview?.retire(id);
+      // Its session-browser view goes too (docs/specs/2026-12-17-performance-16gb.md, decision 14).
+      browserHost()?.close(id);
       await this.setup?.stop(id);
       if (s.native) await this.native?.stop(id);
       const l = this.map.get(id);
@@ -6479,6 +6583,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       this.dropKept(id);
       await this.queueTaskReport(id, this.map.get(id)?.transcript);
       this.unpark(id);
+      browserHost()?.close(id);
       const l = this.map.get(id);
       if (l) { l.live.status = "stopped"; this.stopPoll(l); await l.rpc.stop(); this.map.delete(id); this.toolDetails.dropSession(id); this.skillLabels.delete(id); }
       this.registry.updateSession(id, { status: "merged" });
@@ -6857,15 +6962,46 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     return { ok: true };
   }
   // GET /sessions/:id/transcript. A native session's history is read from its harness's own
-  // session file on demand; every other session serves getTranscript.
+  // session file on demand, and so is a managed session's with no child
+  // (docs/specs/2026-12-17-performance-16gb.md, decision 2): opening a settled session to read
+  // it starts no omp — the next message does (liveOrResume). Every other session serves
+  // getTranscript.
   async sessionTranscript(id: string): Promise<TranscriptEntry[]> {
     const s = this.registry.getSession(id);
-    if (!s?.native || !this.native) return this.getTranscript(id);
-    const { entries, full } = await this.native.transcript(s);
+    if (s?.native && this.native) {
+      const { entries, full } = await this.native.transcript(s);
+      for (const [callId, lines] of full) this.toolDetails.put(id, callId, lines);
+      // A turn the restart cut and nothing continued says so after the history, and a native
+      // agent waiting for a slot shows what it waits to send.
+      return [...entries, ...(s.restartHold ? [this.restartCutNotice(s.restartHold)] : []), ...(this.waiting.get(id)?.entries ?? [])];
+    }
+    // A finished session's worktree is gone and a backlog card never ran: their notices stay.
+    // A managed row of another harness has no omp file and cannot wake (refuseManagedClaude).
+    if (!s || this.map.has(id) || s.status === "merged" || s.status === "backlog" || this.managedClaude(s)) return this.getTranscript(id);
+    const messages = await this.fileMessages(s.ompSessionFile);
+    // A child started while the file was read: its log is the current one.
+    if (!messages || this.map.has(id)) return this.getTranscript(id);
+    const { entries, full } = messagesToTranscript(messages, { skillSource: this.skillSource(id) });
     for (const [callId, lines] of full) this.toolDetails.put(id, callId, lines);
-    // A turn the restart cut and nothing continued says so after the history, and a native agent
-    // waiting for a slot shows what it waits to send.
-    return [...entries, ...(s.restartHold ? [this.restartCutNotice(s.restartHold)] : []), ...(this.waiting.get(id)?.entries ?? [])];
+    // What a wake adds under the history (doResume), and the message a slot is awaited for.
+    const kept = this.kept.get(id);
+    return [
+      ...entries,
+      ...(s.restartHold ? [this.restartCutNotice(s.restartHold)] : []),
+      ...(kept ? [this.keptNotice(kept)] : []),
+      ...(this.waiting.get(id)?.entries ?? []),
+    ];
+  }
+
+  // The conversation omp saved for a managed session, along its current branch — what a wake's
+  // `switch_session` reloads. Undefined with no file, or one that cannot be read.
+  private async fileMessages(file: string | undefined): Promise<unknown[] | undefined> {
+    if (!file) return undefined;
+    try {
+      return ompFileMessages(await readFile(file, "utf8"));
+    } catch {
+      return undefined;
+    }
   }
 
   getTranscript(id: string): TranscriptEntry[] {
@@ -6881,6 +7017,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // A form kept through the restart: the log says why it is there, not «send a message».
     const kept = this.kept.get(id);
     if (s && kept) return [this.keptNotice(kept)];
+    // A research starts its child with its first message (createChat): before it, an empty log.
+    if (s?.kind === "chat" && !s.ompSessionFile && s.status !== "merged") return [];
     if (s) {
       // Synthesised on every read, never appended to a transcript, so a fixed id is enough.
       const dormant: Notice =
@@ -7822,6 +7960,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     this.map.set(sessionId, live);
     rpc.onExit((_code, reason, cause) => {
       this.stopPoll(live);
+      // Stopped for sitting idle (idleStop): the row keeps its status.
+      const idle = live.idleStop === true && !this.destroyed;
       // A step's command dies with the child that waits for it: nobody would read its result. A
       // form or step it waited on is over, and off the row — unless the app is quitting: those
       // are kept for the next start (forgetStoredCall).
@@ -7852,7 +7992,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       // child on purpose (a review takes as long as a human takes). Without it here, every
       // reaped review session would flip to `error` on its own child's exit. `paused_limit` too:
       // a session waiting hours for the plan's usage limit is reaped the same way.
-      const settled = live.live.status === "stopped" || live.live.status === "done" || live.live.status === "in_review" || live.live.status === "paused_limit";
+      // A child the idle stop ended (reapIdleChildren, capResident) — `conflict` and `error`
+      // included — keeps the status it rested at, like these four.
+      const settled = idle || live.live.status === "stopped" || live.live.status === "done" || live.live.status === "in_review" || live.live.status === "paused_limit";
       if (!launchFailure && live.live.status !== "stopped" && (signedOut || !settled)) {
         live.live.status = "error";
         live.live.error = reason;
@@ -7927,7 +8069,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       await this.startChild(id, rpc);
       if (resumeHandle) {
         if (!fork) await rpc.switchSession(resumeHandle);
-        this.rehydrate(live, id, await rpc.getAllMessages());
+        // The log a wake shows is the one opening the session showed (sessionTranscript): read
+        // from the file omp just reloaded, its compacted part included. A fork's is a new file.
+        this.rehydrate(live, id, (!fork && (await this.fileMessages(resumeHandle))) || (await rpc.getAllMessages()));
         // The fork is a new omp session: the row names its file at once, not on the next poll.
         if (fork) await this.refreshState(id);
       }

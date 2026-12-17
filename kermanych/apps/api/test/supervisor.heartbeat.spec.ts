@@ -36,6 +36,7 @@ import { SupervisorService } from "../src/supervisor/supervisor.service";
 import { RegistryService } from "../src/registry/registry.service";
 import { offlineAuth } from "./offline-auth";
 import { stubSkills } from "./skills-stub";
+import { liveChat } from "./live-chat";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -47,7 +48,7 @@ describe("the running turn's poll", () => {
     const worktree = { currentBranch: vi.fn().mockResolvedValue("main") };
     const sup = new SupervisorService(registry, worktree as unknown as WorktreeService, offlineAuth(), stubSkills());
     const g = registry.upsertProject({ id: "p1", name: "g", localRepoPath: "/tmp/proj" });
-    const chat = await sup.createChat(g.id);
+    const chat = await liveChat(sup, g.id);
     const seen: ServerEvent[] = [];
     sup.events$.subscribe((e) => seen.push(e));
 
@@ -59,7 +60,9 @@ describe("the running turn's poll", () => {
       return seen.filter((e) => e.type === "session_update" || e.type === "session_heartbeat");
     };
 
-    // The turn's start went out as a full update; the poll after it moved the clock alone.
+    // The first poll of a woken child names its context fill (a full update); the poll after it
+    // moved the clock alone.
+    expect((await poll()).map((e) => e.type)).toEqual(["session_update"]);
     const beat = await poll();
     expect(beat).toEqual([{ type: "session_heartbeat", sessionId: chat.id, lastEventAt: Date.now() }]);
     expect(registry.getSession(chat.id)?.ompSessionId).toBe("omp-1");

@@ -1367,7 +1367,6 @@ import { usePrLoop } from 'stores/pr-loop';
 import { useOmpCheck } from 'stores/omp-check';
 import { useSessionBrowser } from 'stores/browser';
 import { useSendPicks } from '../composables/useSendPicks';
-import { historyLoadFor } from '../lib/open-session-history';
 import { slotWaitLabel } from '../lib/slot-wait';
 import { markdownPreview } from '../lib/markdown-preview';
 import KSkeleton from 'components/kit/KSkeleton.vue';
@@ -3022,16 +3021,12 @@ watch(
   { immediate: true },
 );
 
-// Bring the transcript back the first time a session is opened — resuming it when that is
-// what it takes. A plain load cannot rehydrate: after an app restart the api has no child for
-// the session, and once the idle reaper has stopped one but kept its Live, GET /transcript
-// answers an EMPTY list that reads as «Журнал порожній» with nothing explaining why. Only a
-// resume replays the harness's own persisted history. `historyLoadFor` holds which sessions
-// must not be woken by a mere click (native, merged, backlog) and which are already live;
-// `resumeSession` reloads the transcript itself, so no separate load follows it.
-// Rehydration in flight for this session — the composer's ↻ spins (and stays down, so a second
-// click cannot spawn a second respawn) both for the wake below and for ↻ itself. Declared here
-// because the immediate watcher below reads it.
+// Bring the transcript back the first time a session is opened. A plain read is enough for
+// every session: one with no omp child is read from omp's own session file, so opening a
+// settled session wakes nothing (docs/specs/2026-12-17-performance-16gb.md, decision 2); the
+// next message starts its child. The pane shows its skeleton until the read answers.
+// A wake in flight for this session — the composer's ↻ spins (and stays down, so a second
+// click cannot spawn a second respawn).
 const refreshingId = ref<string | null>(null);
 function loadTranscriptOf(id: string): void {
   transcriptFailed.value = null;
@@ -3048,23 +3043,6 @@ watch(
     // is being loaded (or woken) again, so «Журнал порожній» waits for that answer.
     transcriptFailed.value = null;
     if (!id || store.transcripts[id] !== undefined) return;
-    const s = store.sessionById(id);
-    if (s && historyLoadFor(s) === 'resume') {
-      refreshingId.value = id;
-      void store
-        .resumeSession(id)
-        .catch((e: unknown) => {
-          // A wake that fails (a worktree that will not come up, a signed-out CLI) must still
-          // leave the operator with the pane they opened, so fall back to the dormant notice
-          // the plain load serves rather than an empty log and a silent failure.
-          store.notify(errorText(e), 'error');
-          loadTranscriptOf(id);
-        })
-        .finally(() => {
-          if (refreshingId.value === id) refreshingId.value = null;
-        });
-      return;
-    }
     loadTranscriptOf(id);
   },
   { immediate: true },
@@ -3275,10 +3253,9 @@ const { send: onSendPicks, sending: sendingPicks } = useSendPicks({
   },
 });
 
-// Composer ↻ — wake a dormant session so its history comes back. After an app restart the
-// api has no omp child for the session, so the transcript endpoint can only serve a "dormant"
-// notice and every chat reads empty; this respawns the child and reloads its transcript
-// WITHOUT sending anything, which used to be the only way to trigger the same rehydration.
+// Composer ↻ — wake a dormant session by hand: its omp child respawns and reloads the
+// transcript WITHOUT sending anything. Opening the session already shows its log (read from
+// the session file); this is for an operator who wants the child up before writing.
 async function onRefreshChat(): Promise<void> {
   const s = selectedSession.value;
   if (!s || refreshingId.value) return;

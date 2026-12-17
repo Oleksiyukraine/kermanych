@@ -62,6 +62,12 @@ export interface SessionView {
   agentBusy: number;
   // Epoch ms the view was last shown or used by the agent (idle eviction).
   usedAt: number;
+  // Parked and unused: hidden (`setVisible(false)`) with background throttling on, so Chromium
+  // treats the page as hidden (timers at 1/s, no frames). browsers.ts wakes it before every
+  // agent call and when the operator shows it.
+  throttled: boolean;
+  // Throttles the parked view once the agent's grace window after its last call ends.
+  throttleTimer?: NodeJS.Timeout | undefined;
   // The last separate popup window the page opened (window.open with features): an action
   // started at or before `at` reports it, since the agent cannot drive that window.
   popup?: { url: string; at: number } | undefined;

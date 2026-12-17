@@ -10,6 +10,15 @@
 // outside the window times out, and a one-pixel-inside view renders and captures reliably. So
 // the agent can drive a session the operator is not looking at and still take screenshots.
 //
+// A parked view the agent has not used for AGENT_RECENT_MS is also hidden (`setVisible(false)`)
+// with background throttling on (spec 2026-12-17-performance-16gb, decision 14), and woken
+// (visible, throttling off) before every agent call and when the operator shows it. Probed on
+// Electron 43: throttling alone does nothing for a one-pixel-inside view (the page stays
+// `visible`, timers and frames at full rate); hidden + throttled the page is `hidden`, timers run
+// at 1/s and no frames are drawn; woken, a CDP click and a capture work at once. Hidden with
+// throttling OFF the page still claims `visible` and a capture times out — so the two always
+// change together.
+//
 // Electron 43 facts the code below leans on (throwaway probes on this machine):
 // - `loadURL` (and reload/back/forward) gives the view keyboard focus, parked or not: an agent's
 //   navigation stole the operator's typing from a modal in the app. Hence the focus guard.
@@ -44,18 +53,16 @@ import type {
   BrowserTarget,
   BrowserViewport,
 } from '@kermanych/api';
+import { DEFAULT_BROWSER_VIEWS } from '@kermanych/core';
 import { httpOrigin, isExternalScheme, navigationAllowed, normalizeUrl, previewDestination } from '../../src/lib/browser-url';
 import * as actions from './actions';
 import { cdp, run } from './cdp';
 import { PICKER_SCRIPT, type PickResult } from './scripts';
 import { assertNoDialog, CONSOLE_LIMIT, DEFAULT_SIZE, NETWORK_LIMIT, SETTLE_MS, type SessionView } from './view';
 
-// Live views at most: each is a renderer process. The least recently used one that is safe to
-// drop (see evictable) is closed when another session needs a view.
-const MAX_LIVE_VIEWS = 6;
 // A view nobody looked at and the agent did not use for this long is closed.
 const IDLE_CLOSE_MS = 20 * 60_000;
-// Never closed while the agent may be mid-task in it.
+// Never closed, nor throttled when parked, while the agent may be mid-task in it.
 const AGENT_RECENT_MS = 2 * 60_000;
 const IDLE_CHECK_MS = 60_000;
 // Picks' crops in $TMPDIR/kermanych-browser/<session>/ are removed at startup after this.
@@ -160,12 +167,22 @@ export class SessionBrowsers implements BrowserHost {
   // create a view — the api's targets and the renderer's show/navigate/set-viewport/open-preview —
   // carries the flag, so the view is made in the right partition from the start.
   private readonly ephemeral = new Set<string>();
+  // Live views at most (each is a renderer process): the applied «Ресурси машини» profile's
+  // `browserViews`, null while none is applied (DEFAULT_BROWSER_VIEWS then). The least recently
+  // used view that is safe to drop (see evictable) is closed when another session needs one.
+  private liveViewLimit: () => number | null = () => null;
 
   constructor() {
     this.registerIpc();
     this.lastUrlsLoaded = this.loadLastUrls();
     void this.sweepTempFiles();
     setInterval(() => this.closeIdle(), IDLE_CHECK_MS).unref();
+  }
+
+  // Electron main hands in the api's applied «Ресурси машини» `browserViews` once the api runs;
+  // read at every eviction decision, so a changed profile applies to the next new view.
+  limitLiveViews(read: () => number | null): void {
+    this.liveViewLimit = read;
   }
 
   // Bind to the app window: views are its child views, and state events go to its renderer.
@@ -191,10 +208,12 @@ export class SessionBrowsers implements BrowserHost {
     const v = this.ensure(target.sessionId, target.projectId);
     this.touch(v);
     v.agentBusy++;
+    this.throttle(v);
     try {
       await this.load(v, href, true);
     } finally {
       v.agentBusy--;
+      this.throttle(v);
     }
     return { ...actions.pageInfo(v), ...(v.status ? { status: v.status } : {}) };
   }
@@ -317,6 +336,12 @@ export class SessionBrowsers implements BrowserHost {
     if (this.ephemeral.delete(sessionId)) void session.fromPartition(ephemeralPartition(sessionId)).clearStorageData().catch(() => {});
   }
 
+  // The session was archived: its view goes as on the operator's ✕; the last URL, preview origin
+  // and temp files stay, so the pane still offers «Відкрити знову».
+  closeView(sessionId: string): void {
+    this.teardown(sessionId);
+  }
+
   private learn(target: BrowserTarget): void {
     if (target.ephemeral) this.ephemeral.add(target.sessionId);
   }
@@ -340,8 +365,10 @@ export class SessionBrowsers implements BrowserHost {
     if (previous && previous !== v) {
       previous.usedAt = Date.now();
       this.layout(previous);
+      this.throttle(previous);
     }
     this.layout(v);
+    this.throttle(v);
   }
 
   private async hide(freeze: boolean): Promise<string | null> {
@@ -360,6 +387,7 @@ export class SessionBrowsers implements BrowserHost {
       this.shown = undefined;
       v.usedAt = Date.now();
       this.layout(v);
+      this.throttle(v);
     }
     return frame;
   }
@@ -530,7 +558,7 @@ export class SessionBrowsers implements BrowserHost {
     );
     ipcMain.on('kermanych:browser:cancel-pick', (_e, sessionId: string) => void this.cancelPick(sessionId));
     // The operator's ✕ on the Браузер tab: the page goes, its last URL stays for «Відкрити знову».
-    ipcMain.on('kermanych:browser:close', (_e, sessionId: string) => this.teardown(sessionId));
+    ipcMain.on('kermanych:browser:close', (_e, sessionId: string) => this.closeView(sessionId));
     ipcMain.handle('kermanych:browser:answer-dialog', async (_e, sessionId: string, accept: boolean) => {
       const v = this.views.get(sessionId);
       if (!v) throw new Error('This session has no browser open');
@@ -656,6 +684,7 @@ export class SessionBrowsers implements BrowserHost {
       agentAt: 0,
       agentBusy: 0,
       usedAt: Date.now(),
+      throttled: false,
       suppressFocusUntil: 0,
       ensureDebugger: () => this.attachDebugger(v),
     };
@@ -664,7 +693,32 @@ export class SessionBrowsers implements BrowserHost {
     this.layout(v);
     this.wire(v);
     this.attachDebugger(v);
+    this.throttle(v);
     return v;
+  }
+
+  // Full speed while shown or while the agent uses the view (a call in flight, or one within
+  // AGENT_RECENT_MS: between its calls the agent waits on a page that keeps loading); parked and
+  // unused, hidden and throttled (see the header). Called on every change of those.
+  private throttle(v: SessionView): void {
+    clearTimeout(v.throttleTimer);
+    v.throttleTimer = undefined;
+    if (v.wc.isDestroyed() || this.views.get(v.sessionId) !== v) return;
+    const now = Date.now();
+    const awake = v === this.shown || v.agentBusy > 0 || now - v.agentAt < AGENT_RECENT_MS;
+    if (awake && v.throttled) {
+      v.view.setVisible(true);
+      v.wc.setBackgroundThrottling(false);
+      v.throttled = false;
+    } else if (!awake && !v.throttled) {
+      v.wc.setBackgroundThrottling(true);
+      v.view.setVisible(false);
+      v.throttled = true;
+    }
+    if (awake && v !== this.shown && v.agentBusy === 0) {
+      v.throttleTimer = setTimeout(() => this.throttle(v), v.agentAt + AGENT_RECENT_MS - now);
+      v.throttleTimer.unref();
+    }
   }
 
   // Once per partition (a project's sessions share one; an ephemeral one is a session's own).
@@ -1042,10 +1096,12 @@ export class SessionBrowsers implements BrowserHost {
     // otherwise leave the page at the pane's width while the agent believes otherwise.
     if (v.scale < 1) this.emulate(v);
     v.agentBusy++;
+    this.throttle(v);
     try {
       return await act(v);
     } finally {
       v.agentBusy--;
+      this.throttle(v);
     }
   }
 
@@ -1055,6 +1111,7 @@ export class SessionBrowsers implements BrowserHost {
     const v = this.views.get(sessionId);
     if (!v) return;
     this.views.delete(sessionId);
+    clearTimeout(v.throttleTimer);
     if (this.shown === v) this.shown = undefined;
     v.endPick?.();
     if (v.auth) {
@@ -1074,10 +1131,11 @@ export class SessionBrowsers implements BrowserHost {
     return v !== this.shown && !v.dialog && !v.auth && !v.endPick && v.agentBusy === 0 && now - v.agentAt >= AGENT_RECENT_MS;
   }
 
-  // Room for one more view under MAX_LIVE_VIEWS, least recently used first. When every view is
-  // busy the new one is created anyway: refusing it would break the session asking.
+  // Room for one more view under the cap (the applied profile's, else DEFAULT_BROWSER_VIEWS),
+  // least recently used first. When every view is busy the new one is created anyway: refusing it
+  // would break the session asking.
   private evictForNewView(): void {
-    const excess = this.views.size - MAX_LIVE_VIEWS + 1;
+    const excess = this.views.size - (this.liveViewLimit() ?? DEFAULT_BROWSER_VIEWS) + 1;
     if (excess <= 0) return;
     const now = Date.now();
     const candidates = [...this.views.values()].filter((v) => this.evictable(v, now)).sort((a, b) => a.usedAt - b.usedAt);
