@@ -428,6 +428,7 @@ function fakeNative() {
     live: () => undefined,
     pid: (id: string) => pids.get(id),
     send: vi.fn(async () => {}),
+    usePrLookup: () => {},
   } as unknown as NativeSessionService;
   return { native, events$, pids };
 }

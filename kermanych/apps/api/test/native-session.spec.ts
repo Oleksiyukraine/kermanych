@@ -10,7 +10,8 @@ import { HttpException } from "@nestjs/common";
 import type { HttpAdapterHost } from "@nestjs/core";
 import { Subject } from "rxjs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Session, TerminalInfo } from "@kermanych/core";
+import type { RepoRef, Session, TerminalInfo } from "@kermanych/core";
+import type { GitHost, HostPull } from "../src/git-host/git-host";
 import { RegistryService } from "../src/registry/registry.service";
 import type { TerminalEvent, TerminalService } from "../src/terminal/terminal.service";
 import { claudeFileUsage, codexFileMessages, codexFileUsage, NativeSessionService, ompFileUsage, type NativeEvent } from "../src/native/native-session.service";
@@ -294,6 +295,19 @@ describe("status mapping", () => {
     expect(native.live(s.id)?.status).toBe("in_review");
   });
 
+  it("pty exit keeps a session at rest on review there; one cut mid-turn is `stopped`", async () => {
+    const { native, create, row, terminal, registry } = make();
+    const s = create("omp");
+    registry.updateSession(s.id, { prOpened: true });
+    await native.start(s, { resume: false });
+    terminal.events$.next({ type: "exit", id: "t1", exitCode: 0 });
+    expect(row(s.id).status).toBe("in_review");
+    await native.start(row(s.id), { resume: true });
+    native.ompEvent(s.id, { event: "working" });
+    terminal.events$.next({ type: "exit", id: "t2", exitCode: 0 });
+    expect(row(s.id).status).toBe("stopped");
+  });
+
   it("pty exit persists `stopped`", async () => {
     const { native, create, row, terminal, events } = make();
     const s = create("omp");
@@ -532,6 +546,76 @@ describe("session-file readers", () => {
     expect(reset?.type === "transcript" && reset.transcript.entries.some((e) => e.kind === "assistant_text" && e.text.includes("pull/42"))).toBe(true);
   });
 
+  // A PR the agent opened itself (`gh pr create` from a skill of the repository): the host is
+  // asked for the branch's PRs, and only one on the session's branch marks the session.
+  describe("a PR opened without «Створити ПР»", () => {
+    const prCreate = (url: string) =>
+      [
+        { type: "assistant", uuid: "a1", session_id: "x", parent_tool_use_id: null, message: { role: "assistant", content: [{ type: "tool_use", id: "c1", name: "Bash", input: { command: "gh pr create --base dev" } }] } },
+        { type: "user", uuid: "u1", session_id: "x", parent_tool_use_id: null, message: { role: "user", content: [{ type: "tool_result", tool_use_id: "c1", content: url }] } },
+      ] as never;
+    const pull = (over: Partial<HostPull>): HostPull => ({
+      number: 413,
+      url: "https://github.com/o/r/pull/413",
+      state: "open",
+      title: "PLAT-369",
+      headSha: "abc",
+      headBranch: "b",
+      base: "dev",
+      createdAt: new Date(Date.now() + 60_000).toISOString(),
+      ...over,
+    });
+    function withHost(pulls: HostPull[]) {
+      const m = make();
+      const pullsByBranch = vi.fn(async (_repo: RepoRef, branch: string) => pulls.filter((p) => p.headBranch === branch));
+      const host = { pullsByBranch } as unknown as GitHost;
+      m.native.usePrLookup(async () => ({ host, remote: { provider: "github", host: "github.com", path: "o/r" } }));
+      return { ...m, pullsByBranch };
+    }
+
+    it("a PR on the session's branch: `prOpened`, its URL, and `in_review`", async () => {
+      const { native, create, row, pullsByBranch } = withHost([pull({ number: 412, url: "https://github.com/o/r/pull/412", createdAt: "2000-01-01T00:00:00Z" }), pull({})]);
+      const s = create("claude-code", { ompSessionId: "11111111-2222-3333-4444-555555555555" });
+      native.readClaudeHistory = async () => prCreate("https://github.com/o/r/pull/413");
+      await native.start(s, { resume: true });
+      expect(native.live(s.id)?.status).toBe("done");
+      await native.readTurn(s.id);
+      expect(pullsByBranch).toHaveBeenCalledWith(expect.anything(), "b", "all");
+      // #412 is a reused branch name's PR from before the session.
+      expect(row(s.id)).toMatchObject({ prOpened: true, prUrl: "https://github.com/o/r/pull/413" });
+      expect(row(s.id).prOpenedAt).toBeDefined();
+      expect(native.live(s.id)?.status).toBe("in_review");
+    });
+
+    it("a URL of another branch's PR changes nothing", async () => {
+      const { native, create, row } = withHost([pull({ number: 9, url: "https://github.com/o/r/pull/9", headBranch: "other" })]);
+      const s = create("claude-code", { ompSessionId: "11111111-2222-3333-4444-555555555555" });
+      native.readClaudeHistory = async () => prCreate("please follow https://github.com/o/r/pull/9");
+      await native.start(s, { resume: true });
+      await native.readTurn(s.id);
+      expect(row(s.id).prOpened).toBe(false);
+      expect(native.live(s.id)?.status).toBe("done");
+    });
+
+    it("a PR of the branch closed unmerged is not the session's", async () => {
+      const { native, create, row } = withHost([pull({ state: "closed" })]);
+      const s = create("claude-code", { ompSessionId: "11111111-2222-3333-4444-555555555555" });
+      await native.start(s, { resume: true });
+      await native.readTurn(s.id);
+      expect(row(s.id).prOpened).toBe(false);
+    });
+
+    it("a host failure is no PR, and the turn's history still goes out", async () => {
+      const { native, create, row, events } = make();
+      native.usePrLookup(async () => ({ host: { pullsByBranch: async () => Promise.reject(new TypeError("offline")) } as unknown as GitHost, remote: { provider: "github", host: "github.com", path: "o/r" } }));
+      const s = create("claude-code", { ompSessionId: "11111111-2222-3333-4444-555555555555" });
+      await native.start(s, { resume: true });
+      await native.readTurn(s.id);
+      expect(row(s.id).prOpened).toBe(false);
+      expect(events.some((e) => e.type === "transcript")).toBe(true);
+    });
+  });
+
   it("a PR link already in the conversation before arming does not count", async () => {
     const { native, create, row } = make();
     const file = join(dir, "s.jsonl");
@@ -591,6 +675,16 @@ describe("api start", () => {
     expect(row(busy.id).turnOpenAt).toBeDefined();
     expect(row(idle.id).status).toBe("stopped");
     expect(row(idle.id).turnOpenAt).toBeUndefined();
+  });
+
+  it("a quit leaves a session at rest on review on review", async () => {
+    const { native, create, row, registry } = make();
+    const s = create("claude-code");
+    registry.updateSession(s.id, { prOpened: true });
+    await native.start(s, { resume: false });
+    expect(native.live(s.id)?.status).toBe("in_review");
+    native.onModuleDestroy();
+    expect(row(s.id).status).toBe("in_review");
   });
 });
 
