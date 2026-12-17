@@ -926,7 +926,7 @@ export class NativeSessionService implements OnModuleInit, OnModuleDestroy {
       const armed = run?.prRequested ? this.prUrlIn(messages.slice(run.prFrom ?? 0)) : undefined;
       const prUrl = armed ?? (await this.branchPrUrl(session, transcript));
       // The host lookup awaited: a concurrent read may have recorded the PR meanwhile.
-      if (prUrl && !this.registry.listSessions().find((s) => s.id === id)?.prOpened) {
+      if (prUrl && !this.registry.getSession(id)?.prOpened) {
         this.registry.updateSession(id, { prOpened: true, prUrl, prOpenedAt: new Date().toISOString() });
         const live = this.runs.get(id);
         if (live) {
