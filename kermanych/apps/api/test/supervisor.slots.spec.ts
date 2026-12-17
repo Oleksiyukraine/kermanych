@@ -425,6 +425,7 @@ function fakeNative() {
   const native = {
     events$,
     isRunning: (id: string) => pids.has(id),
+    runningIds: () => [...pids.keys()],
     live: () => undefined,
     pid: (id: string) => pids.get(id),
     send: vi.fn(async () => {}),

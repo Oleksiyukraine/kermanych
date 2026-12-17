@@ -482,9 +482,8 @@ export class NativeSessionService implements OnModuleInit, OnModuleDestroy {
   // status its hooks last reported.
   onModuleDestroy(): void {
     this.sub.unsubscribe();
-    const rows = new Map(this.registry.listSessions().map((s) => [s.id, s]));
     for (const [id, run] of this.runs) {
-      if (ACTIVE_STATUSES.includes(run.status)) this.registry.setTurnOpen(id, rows.get(id)?.lastActivityAt ?? new Date().toISOString());
+      if (ACTIVE_STATUSES.includes(run.status)) this.registry.setTurnOpen(id, this.registry.getSession(id)?.lastActivityAt ?? new Date().toISOString());
       this.persist(id, "stopped");
     }
     this.runs.clear();
@@ -492,6 +491,13 @@ export class NativeSessionService implements OnModuleInit, OnModuleDestroy {
 
   isRunning(id: string): boolean {
     return !!this.runs.get(id)?.terminalId;
+  }
+
+  /** The sessions whose harness runs now (isRunning). */
+  runningIds(): string[] {
+    const ids: string[] = [];
+    for (const [id, run] of this.runs) if (run.terminalId) ids.push(id);
+    return ids;
   }
 
   pid(id: string): number | undefined {
@@ -626,7 +632,7 @@ export class NativeSessionService implements OnModuleInit, OnModuleDestroy {
 
   async restart(session: Session): Promise<void> {
     await this.stop(session.id);
-    const fresh = this.registry.listSessions().find((s) => s.id === session.id) ?? session;
+    const fresh = this.registry.getSession(session.id) ?? session;
     await this.start(fresh, { resume: true });
   }
 
@@ -637,7 +643,7 @@ export class NativeSessionService implements OnModuleInit, OnModuleDestroy {
     const run = this.runs.get(id);
     if (!run?.terminalId) {
       if (this.starting.has(id)) throw nativeBusy();
-      const session = this.registry.listSessions().find((s) => s.id === id);
+      const session = this.registry.getSession(id);
       if (!session) throw new Error("session not found");
       await this.start(session, { prompt: text, resume: true });
       return;
@@ -670,7 +676,7 @@ export class NativeSessionService implements OnModuleInit, OnModuleDestroy {
       return;
     }
     run.prRequested = true;
-    const session = this.registry.listSessions().find((s) => s.id === id);
+    const session = this.registry.getSession(id);
     run.prFrom = session ? (await this.history(session).catch(() => [])).length : 0;
   }
 
@@ -707,7 +713,7 @@ export class NativeSessionService implements OnModuleInit, OnModuleDestroy {
         // `/clear` and resume can start a new session id: the next resume must continue it.
         const sid = body.session_id;
         if (typeof sid === "string" && sid) {
-          const s = this.registry.listSessions().find((x) => x.id === id);
+          const s = this.registry.getSession(id);
           if (s && s.ompSessionId !== sid) this.registry.updateSession(id, { ompSessionId: sid });
         }
         return;
@@ -743,7 +749,7 @@ export class NativeSessionService implements OnModuleInit, OnModuleDestroy {
       case "session": {
         const file = typeof body.sessionFile === "string" && body.sessionFile ? body.sessionFile : undefined;
         const sid = typeof body.sessionId === "string" && body.sessionId ? body.sessionId : undefined;
-        const s = this.registry.listSessions().find((x) => x.id === id);
+        const s = this.registry.getSession(id);
         if (s && ((file && s.ompSessionFile !== file) || (sid && s.ompSessionId !== sid)))
           this.registry.updateSession(id, { ...(file ? { ompSessionFile: file } : {}), ...(sid ? { ompSessionId: sid } : {}) });
         return;
@@ -783,7 +789,7 @@ export class NativeSessionService implements OnModuleInit, OnModuleDestroy {
     const sid = typeof body.session_id === "string" && body.session_id ? body.session_id : undefined;
     const file = typeof body.transcript_path === "string" && body.transcript_path ? body.transcript_path : undefined;
     if (sid || file) {
-      const s = this.registry.listSessions().find((x) => x.id === id);
+      const s = this.registry.getSession(id);
       if (s && ((sid && s.ompSessionId !== sid) || (file && s.ompSessionFile !== file)))
         this.registry.updateSession(id, { ...(sid ? { ompSessionId: sid } : {}), ...(file ? { ompSessionFile: file } : {}) });
     }
@@ -855,7 +861,7 @@ export class NativeSessionService implements OnModuleInit, OnModuleDestroy {
   }
 
   async readTurn(id: string): Promise<void> {
-    const session = this.registry.listSessions().find((s) => s.id === id);
+    const session = this.registry.getSession(id);
     if (!session) return;
     const run = this.runs.get(id);
     const path = this.sessionFilePath(session, run);
@@ -902,7 +908,7 @@ export class NativeSessionService implements OnModuleInit, OnModuleDestroy {
   }
 
   private settled(id: string): SessionStatus {
-    return this.registry.listSessions().find((s) => s.id === id)?.prOpened ? "in_review" : "done";
+    return this.registry.getSession(id)?.prOpened ? "in_review" : "done";
   }
 
   private setStatus(id: string, run: Run, status: SessionStatus, currentTool?: string): void {

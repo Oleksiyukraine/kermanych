@@ -98,8 +98,11 @@ Operator's decisions (2026-12-17 form):
 Delegated to the implementer (no behaviour the operator sees changes):
 
 6. **Lookup by id, not a cache.** `registry.getSession(id)` (`WHERE id = ?`) and
-   `listActiveSessions()` (not archived, not `merged`, plus the parents of the forks it returns,
-   so `bucketOf`/`isTracked` judge forks as today) with statements prepared once. Every
+   `listActiveSessions()` (every row not `merged`, closed forks of open parents, plus the parents
+   of the forks it returns, so `bucketOf`/`isTracked` judge forks as today; archived rows stay in,
+   because an archived `paused_limit` minion, an archived session with an open PR and an archived
+   tester still count) with statements prepared once, backed by a partial index on unmerged rows'
+   `created_at` and an index on `parent_session_id`. Every
    `listSessions().find/some(id)` moves to `getSession`; counters (`slotCounts`,
    `backgroundRunning`, `minionRunning`, `runsTask`, `limitTick`) and the «Пульт» feed read the
    active rows. *Rejected:* an in-memory row cache — 40+ writer methods would each have to keep it
@@ -108,13 +111,16 @@ Delegated to the implementer (no behaviour the operator sees changes):
    only from `assistant_text` entries.
 8. **The 2 s poll writes only what changed.** `updateSession({ompSessionId, ompSessionFile})`,
    model and effort only on change; a full `session_update` only when a field other than the
-   heartbeat moved. The heartbeat (`lastEventAt`, `contextPercent`) travels as a small
-   `session_heartbeat` event the UI patches in place, so the silence clock in `KStatusRow` and the
-   stall hint behave exactly as now.
+   heartbeat moved (`contextPercent` and `todoPhases` included). The heartbeat (`lastEventAt`) travels as a small
+   `session_heartbeat` event (`{ sessionId, lastEventAt }`, `packages/core` `ServerEvent`) the UI
+   patches in place, so the silence clock in `KStatusRow` and the stall hint behave exactly as
+   now. API subscribers that relied on the 2 s `session_update` as a pulse (cloud-sync keepalive)
+   take the heartbeat as that pulse.
 9. **`syncBranch`** reads the worktree's `HEAD` file instead of spawning `git symbolic-ref` on
    every tool call; `PRAGMA synchronous = NORMAL` (safe with WAL).
 10. **Global mouse hook** (`screen-capture/index.ts:151-172`) subscribes to `mousemove` only while
-    ⌥ is held; the gesture itself is unchanged.
+    ⌥ is held; the gesture itself is unchanged. uiohook-napi still hands every move to JS, so
+    this saves the recognizer's work only; replacing the hook is out of scope.
 11. **UI store:** sessions are kept in a `shallowRef` array plus an id index, an update replaces
     one item in place (no move to the end); `attentionByProject` runs once per change for both
     views and reuses unchanged results; `AgentsPage` groups children by parent once (no O(n²));

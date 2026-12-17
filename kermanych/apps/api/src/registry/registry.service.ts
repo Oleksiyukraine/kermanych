@@ -547,9 +547,44 @@ function toFinding(r: FindingRow): AgentFinding {
 // whether it ran unattended.
 type ProjectFindingRow = FindingRow & { projectId: string; sessionName: string; sessionBranch: string; minion: number; scheduleId: string | null };
 
+// The columns every session read selects (listSessions, getSession, listActiveSessions).
+const SESSION_SELECT = `SELECT id, project_id as projectId, task_id as taskId, name, task, worktree_path as worktreePath, branch, worktree, base_branch as baseBranch, omp_session_id as ompSessionId, omp_session_file as ompSessionFile, parent_session_id as parentSessionId, kind, model, prefix, runtime, native, deep_analysis, marketer, investigation, feature_port, worktree_config, synergy, synergy_page, minion, minion_result, finding_kind, tester, test_run, schedule_id, schedule_name, effort, status, pr_opened as prOpened, pr_url, pr_opened_at, extra_repos, archived, usage, pending_prompt, worktree_setup, self_install, limit_pause, limit_resumes, turn_open_at, restart_resumes, restart_hold, created_at as createdAt, last_activity_at as lastActivityAt, (SELECT COUNT(*) FROM session_findings f WHERE f.session_id = sessions.id AND f.status = 'open') as open_findings FROM sessions`;
+
+type SessionRow = Omit<Session, "archived" | "worktree" | "usage" | "effort" | "runtime" | "prOpened" | "prUrl" | "prOpenedAt" | "extraRepos" | "native" | "deepAnalysis" | "marketer" | "investigation" | "featurePort" | "worktreeConfig" | "synergy" | "minion" | "minionResult" | "findingKind" | "tester" | "testRun" | "schedule" | "openFindings" | "pendingPrompt" | "worktreeSetup" | "selfInstall" | "limitPause" | "limitResumes" | "turnOpenAt" | "restartResumes" | "restartHold"> & { archived: number; worktree: number; usage: string | null; effort: string | null; runtime: string | null; prOpened: number; pr_url: string | null; pr_opened_at: string | null; extra_repos: string | null; native: number; deep_analysis: number; marketer: number; investigation: number; feature_port: number; worktree_config: number; synergy: number; synergy_page: string | null; minion: number; minion_result: string | null; finding_kind: string | null; tester: number; test_run: string | null; schedule_id: string | null; schedule_name: string | null; open_findings: number; pending_prompt: string | null; worktree_setup: string | null; self_install: string | null; limit_pause: string | null; limit_resumes: number | null; turn_open_at: string | null; restart_resumes: number | null; restart_hold: string | null };
+
+// SQLite stores the flag as 0/1; hand callers a real boolean. `effort` is validated rather
+// than cast: a row written by an older build (or by hand) must degrade to "not known" —
+// typing an unknown word as a ThinkingLevel would send it straight back into omp's argv.
+// Same for `runtime`: guard with isNativeHarness (the superset — a native `codex` row is
+// valid) so invalid values degrade to undefined.
+// `native` and `deep_analysis` are 0/1 flags too, surfaced only when set so an ordinary row
+// stays as it was; `open_findings` likewise appears only when something waits.
+// `pending_prompt` likewise appears only while a message waits for a slot; `pr_url` only once
+// a PR URL was stored.
+// `minion` likewise; `minion_result` and `finding_kind` are validated like `effort`, so a
+// hand-edited row degrades.
+// `tester` likewise appears only on a tester run,
+// `synergy` (with its start path, when there is one) only on a «Синергія» session,
+// `schedule` only on a scheduled run's session (docs/specs/2026-11-06-scheduled-tasks.md), and
+// `extraRepos` only on a cross-repo session (docs/specs/2026-12-02-cross-repo-cards.md), and
+// `limitPause` / `limitResumes` only while there is one (docs/specs/2026-12-03-usage-limit-pause.md),
+// and `turnOpenAt` / `restartResumes` / `restartHold` only while set
+// (docs/specs/2026-12-05-resume-agents-after-restart.md).
+function sessionOfRow({ native, deep_analysis, marketer, investigation, feature_port, worktree_config, synergy, synergy_page, minion, minion_result, finding_kind, tester, test_run, schedule_id, schedule_name, open_findings, pending_prompt, worktree_setup, self_install, limit_pause, limit_resumes, turn_open_at, restart_resumes, restart_hold, pr_url, pr_opened_at, extra_repos, ...r }: SessionRow): Session {
+  const minionResult = readMinionColumn(minion_result);
+  const extraRepos = readExtraRepos(extra_repos);
+  const worktreeSetup = readWorktreeSetupColumn(worktree_setup);
+  const selfInstall = readSelfInstallColumn(self_install);
+  const limitPause = readLimitPauseColumn(limit_pause);
+  return { ...r, ...(native ? { native: true } : {}), ...(deep_analysis ? { deepAnalysis: true } : {}), ...(marketer ? { marketer: true } : {}), ...(investigation ? { investigation: true } : {}), ...(feature_port ? { featurePort: true } : {}), ...(worktree_config ? { worktreeConfig: true } : {}), ...(synergy ? { synergy: synergy_page ? { page: synergy_page } : {} } : {}), ...(minion ? { minion: true } : {}), ...(minionResult ? { minionResult } : {}), ...(isFindingKind(finding_kind) ? { findingKind: finding_kind } : {}), ...(tester ? { tester: true } : {}), ...(test_run ? { testRun: test_run } : {}), ...(schedule_id ? { schedule: { id: schedule_id, name: schedule_name ?? "" } } : {}), ...(open_findings ? { openFindings: open_findings } : {}), ...(pending_prompt !== null ? { pendingPrompt: pending_prompt } : {}), ...(worktreeSetup ? { worktreeSetup } : {}), ...(selfInstall ? { selfInstall } : {}), ...(limitPause ? { limitPause } : {}), ...(limit_resumes ? { limitResumes: limit_resumes } : {}), ...(turn_open_at ? { turnOpenAt: turn_open_at } : {}), ...(restart_resumes ? { restartResumes: restart_resumes } : {}), ...(isRestartHold(restart_hold) ? { restartHold: restart_hold } : {}), ...(pr_url ? { prUrl: pr_url } : {}), ...(pr_opened_at ? { prOpenedAt: pr_opened_at } : {}), ...(extraRepos ? { extraRepos } : {}), archived: r.archived !== 0, worktree: r.worktree !== 0, prOpened: r.prOpened !== 0, taskId: r.taskId ?? undefined, model: r.model ?? undefined, prefix: r.prefix ?? undefined, runtime: isNativeHarness(r.runtime) ? r.runtime : undefined, effort: isThinkingLevel(r.effort) ? r.effort : undefined, usage: readUsage(r.usage) };
+}
+
 @Injectable()
 export class RegistryService {
   private db: Database.Database;
+  // Statements of the hot reads and writes, prepared once (stmt): a session read by id runs per
+  // agent event, and preparing its statement costs more than running it.
+  private stmts = new Map<string, Database.Statement>();
   // Fires once per enqueued card report, so the cloud drain wakes without the supervisor
   // knowing it exists (CloudSyncService already depends on the supervisor — the reverse
   // would be circular) and without a new `events$` type, which would reach the UI socket.
@@ -563,6 +598,10 @@ export class RegistryService {
     // itself) can't crash the main api on concurrent access.
     this.db.pragma("journal_mode = WAL");
     this.db.pragma("busy_timeout = 5000");
+    // With WAL, NORMAL syncs at checkpoints rather than on every commit: a crash of the machine
+    // (not of the app) can lose the last commits, never corrupt the file. The per-event activity
+    // writes would otherwise each wait for an fsync.
+    this.db.pragma("synchronous = NORMAL");
     // Versioned migration FIRST: on a legacy DB, `CREATE TABLE IF NOT EXISTS projects`
     // below would create an empty table and make the RENAME impossible forever.
     this.migrateToV1();
@@ -970,6 +1009,11 @@ export class RegistryService {
     // The first index in this schema: listSessions(projectId) filters on project_id on
     // every board render and every supervisor lookup.
     this.db.exec(`CREATE INDEX IF NOT EXISTS sessions_project_idx ON sessions (project_id)`);
+    // listActiveSessions: the rows not `merged` in creation order, and the forks hanging off them,
+    // without walking the history (most rows are merged, and a row's long `task` text sits in
+    // overflow pages a scan has to read past to reach `status`).
+    this.db.exec(`CREATE INDEX IF NOT EXISTS sessions_unmerged_idx ON sessions (created_at) WHERE status != 'merged'`);
+    this.db.exec(`CREATE INDEX IF NOT EXISTS sessions_parent_idx ON sessions (parent_session_id)`);
     // Durable queue of cloud status pushes. `task_id` is the PRIMARY KEY, so an UPSERT
     // collapses a burst of changes into the newest one. No FK: the tasks live in Postgres.
     this.db.exec(
@@ -1549,38 +1593,56 @@ export class RegistryService {
   }
 
   listSessions(projectId?: string): Session[] {
-    const sql = `SELECT id, project_id as projectId, task_id as taskId, name, task, worktree_path as worktreePath, branch, worktree, base_branch as baseBranch, omp_session_id as ompSessionId, omp_session_file as ompSessionFile, parent_session_id as parentSessionId, kind, model, prefix, runtime, native, deep_analysis, marketer, investigation, feature_port, worktree_config, synergy, synergy_page, minion, minion_result, finding_kind, tester, test_run, schedule_id, schedule_name, effort, status, pr_opened as prOpened, pr_url, pr_opened_at, extra_repos, archived, usage, pending_prompt, worktree_setup, self_install, limit_pause, limit_resumes, turn_open_at, restart_resumes, restart_hold, created_at as createdAt, last_activity_at as lastActivityAt, (SELECT COUNT(*) FROM session_findings f WHERE f.session_id = sessions.id AND f.status = 'open') as open_findings FROM sessions`;
     const rows = (
       projectId
-        ? this.db.prepare(sql + ` WHERE project_id = ? ORDER BY created_at`).all(projectId)
-        : this.db.prepare(sql + ` ORDER BY created_at`).all()
-    ) as (Omit<Session, "archived" | "worktree" | "usage" | "effort" | "runtime" | "prOpened" | "prUrl" | "prOpenedAt" | "extraRepos" | "native" | "deepAnalysis" | "marketer" | "investigation" | "featurePort" | "worktreeConfig" | "synergy" | "minion" | "minionResult" | "findingKind" | "tester" | "testRun" | "schedule" | "openFindings" | "pendingPrompt" | "worktreeSetup" | "selfInstall" | "limitPause" | "limitResumes" | "turnOpenAt" | "restartResumes" | "restartHold"> & { archived: number; worktree: number; usage: string | null; effort: string | null; runtime: string | null; prOpened: number; pr_url: string | null; pr_opened_at: string | null; extra_repos: string | null; native: number; deep_analysis: number; marketer: number; investigation: number; feature_port: number; worktree_config: number; synergy: number; synergy_page: string | null; minion: number; minion_result: string | null; finding_kind: string | null; tester: number; test_run: string | null; schedule_id: string | null; schedule_name: string | null; open_findings: number; pending_prompt: string | null; worktree_setup: string | null; self_install: string | null; limit_pause: string | null; limit_resumes: number | null; turn_open_at: string | null; restart_resumes: number | null; restart_hold: string | null })[];
-    // SQLite stores the flag as 0/1; hand callers a real boolean. `effort` is validated rather
-    // than cast: a row written by an older build (or by hand) must degrade to "not known" —
-    // typing an unknown word as a ThinkingLevel would send it straight back into omp's argv.
-    // Same for `runtime`: guard with isNativeHarness (the superset — a native `codex` row is
-    // valid) so invalid values degrade to undefined.
-    // `native` and `deep_analysis` are 0/1 flags too, surfaced only when set so an ordinary row
-    // stays as it was; `open_findings` likewise appears only when something waits.
-    // `pending_prompt` likewise appears only while a message waits for a slot; `pr_url` only once
-    // a PR URL was stored.
-    // `minion` likewise; `minion_result` and `finding_kind` are validated like `effort`, so a
-    // hand-edited row degrades.
-    // `tester` likewise appears only on a tester run,
-    // `synergy` (with its start path, when there is one) only on a «Синергія» session,
-    // `schedule` only on a scheduled run's session (docs/specs/2026-11-06-scheduled-tasks.md), and
-    // `extraRepos` only on a cross-repo session (docs/specs/2026-12-02-cross-repo-cards.md), and
-    // `limitPause` / `limitResumes` only while there is one (docs/specs/2026-12-03-usage-limit-pause.md),
-    // and `turnOpenAt` / `restartResumes` / `restartHold` only while set
-    // (docs/specs/2026-12-05-resume-agents-after-restart.md).
-    return rows.map(({ native, deep_analysis, marketer, investigation, feature_port, worktree_config, synergy, synergy_page, minion, minion_result, finding_kind, tester, test_run, schedule_id, schedule_name, open_findings, pending_prompt, worktree_setup, self_install, limit_pause, limit_resumes, turn_open_at, restart_resumes, restart_hold, pr_url, pr_opened_at, extra_repos, ...r }) => {
-      const minionResult = readMinionColumn(minion_result);
-      const extraRepos = readExtraRepos(extra_repos);
-      const worktreeSetup = readWorktreeSetupColumn(worktree_setup);
-      const selfInstall = readSelfInstallColumn(self_install);
-      const limitPause = readLimitPauseColumn(limit_pause);
-      return { ...r, ...(native ? { native: true } : {}), ...(deep_analysis ? { deepAnalysis: true } : {}), ...(marketer ? { marketer: true } : {}), ...(investigation ? { investigation: true } : {}), ...(feature_port ? { featurePort: true } : {}), ...(worktree_config ? { worktreeConfig: true } : {}), ...(synergy ? { synergy: synergy_page ? { page: synergy_page } : {} } : {}), ...(minion ? { minion: true } : {}), ...(minionResult ? { minionResult } : {}), ...(isFindingKind(finding_kind) ? { findingKind: finding_kind } : {}), ...(tester ? { tester: true } : {}), ...(test_run ? { testRun: test_run } : {}), ...(schedule_id ? { schedule: { id: schedule_id, name: schedule_name ?? "" } } : {}), ...(open_findings ? { openFindings: open_findings } : {}), ...(pending_prompt !== null ? { pendingPrompt: pending_prompt } : {}), ...(worktreeSetup ? { worktreeSetup } : {}), ...(selfInstall ? { selfInstall } : {}), ...(limitPause ? { limitPause } : {}), ...(limit_resumes ? { limitResumes: limit_resumes } : {}), ...(turn_open_at ? { turnOpenAt: turn_open_at } : {}), ...(restart_resumes ? { restartResumes: restart_resumes } : {}), ...(isRestartHold(restart_hold) ? { restartHold: restart_hold } : {}), ...(pr_url ? { prUrl: pr_url } : {}), ...(pr_opened_at ? { prOpenedAt: pr_opened_at } : {}), ...(extraRepos ? { extraRepos } : {}), archived: r.archived !== 0, worktree: r.worktree !== 0, prOpened: r.prOpened !== 0, taskId: r.taskId ?? undefined, model: r.model ?? undefined, prefix: r.prefix ?? undefined, runtime: isNativeHarness(r.runtime) ? r.runtime : undefined, effort: isThinkingLevel(r.effort) ? r.effort : undefined, usage: readUsage(r.usage) };
-    });
+        ? this.stmt(`${SESSION_SELECT} WHERE project_id = ? ORDER BY created_at`).all(projectId)
+        : this.stmt(`${SESSION_SELECT} ORDER BY created_at`).all()
+    ) as SessionRow[];
+    return rows.map(sessionOfRow);
+  }
+
+  // The statement for `sql`, prepared on first use and kept for the life of the registry.
+  private stmt(sql: string): Database.Statement {
+    let s = this.stmts.get(sql);
+    if (!s) {
+      s = this.db.prepare(sql);
+      this.stmts.set(sql, s);
+    }
+    return s;
+  }
+
+  /** One session by id — the read every «which session is this» lookup takes (primary key). */
+  getSession(id: string): Session | undefined {
+    const row = this.stmt(`${SESSION_SELECT} WHERE id = ?`).get(id) as SessionRow | undefined;
+    return row && sessionOfRow(row);
+  }
+
+  // The sessions still in play, in creation order — what the counters, the PR loop and «Пульт»
+  // read instead of the whole history: every row not `merged`. Archived rows stay in: an archived
+  // session can rest on `paused_limit` or keep an open PR, and the readers that filter archived
+  // ones out (core `isTracked`) do so themselves. Core `bucketOf` files a fork by its parent, so a
+  // fork goes with its parent both ways: one hanging off a parent in play is here whatever its own
+  // row says, and the parent of a fork returned is here too, even a merged one, so
+  // `bucketOf`/`isTracked` judge every row returned as they would over listSessions().
+  listActiveSessions(): Session[] {
+    // Two indexed reads (sessions_unmerged_idx, sessions_parent_idx) rather than one OR, which
+    // SQLite can only answer by scanning every row.
+    const open = this.stmt(`${SESSION_SELECT} WHERE status != 'merged' ORDER BY created_at`).all() as SessionRow[];
+    const closedForks = this.stmt(
+      `${SESSION_SELECT} WHERE status = 'merged' AND parent_session_id IN (SELECT id FROM sessions WHERE status != 'merged')`,
+    ).all() as SessionRow[];
+    const rows = closedForks.length ? [...open, ...closedForks].sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0)) : open;
+    const out = rows.map(sessionOfRow);
+    const have = new Set(out.map((s) => s.id));
+    for (const s of out.slice()) {
+      const pid = s.parentSessionId;
+      if (!pid || have.has(pid)) continue;
+      const parent = this.getSession(pid);
+      if (!parent) continue;
+      have.add(pid);
+      out.push(parent);
+    }
+    return out;
   }
 
   createSession(
@@ -1652,11 +1714,11 @@ export class RegistryService {
   // `usage` is deliberately absent from the patch type: `addUsage` is its only writer, so a
   // whole-row UPDATE built from a stale read can never roll a session's spend backwards.
   updateSession(id: string, patch: Partial<Omit<Session, "usage">>): Session {
-    const cur = this.listSessions().find((s) => s.id === id);
+    const cur = this.getSession(id);
     if (!cur) throw new Error("session not found");
     const next = { ...cur, ...patch };
-    this.db
-      .prepare(
+    this
+      .stmt(
         `UPDATE sessions SET project_id=?, task_id=?, name=?, task=?, worktree_path=?, branch=?, worktree=?, base_branch=?, omp_session_id=?, omp_session_file=?, kind=?, model=?, prefix=?, runtime=?, effort=?, status=?, pr_opened=?, pr_url=?, pr_opened_at=?, extra_repos=?, archived=?, minion=?, minion_result=?, synergy=?, synergy_page=?, deep_analysis=?, investigation=? WHERE id=?`,
       )
       .run(
@@ -1723,7 +1785,7 @@ export class RegistryService {
   // Bump the session's activity clock. A targeted write (no read-modify-write)
   // because it runs on the high-frequency agent-event path.
   touchSession(id: string): void {
-    this.db.prepare(`UPDATE sessions SET last_activity_at = ? WHERE id = ?`).run(new Date().toISOString(), id);
+    this.stmt(`UPDATE sessions SET last_activity_at = ? WHERE id = ?`).run(new Date().toISOString(), id);
   }
 
   // The slot queue's durable half (docs/specs/2026-10-21-machine-resource-profile.md, decision 5).

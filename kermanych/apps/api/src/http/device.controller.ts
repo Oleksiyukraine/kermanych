@@ -20,7 +20,7 @@ export class DeviceController {
   ) {}
 
   private session(id: string) {
-    const s = this.registry.listSessions().find((x) => x.id === id);
+    const s = this.registry.getSession(id);
     if (!s) throw new NotFoundException("session not found");
     return s;
   }

@@ -77,7 +77,7 @@ export function messageMode(s: Session, history: readonly TranscriptEntry[]): "p
 
 export type RemotePhoneDeps = {
   registry: Pick<RegistryService, "addRemoteDevice" | "findRemoteDeviceByHash" | "touchRemoteDevice" | "removeRemoteDevice" | "setRemoteDevicePush">;
-  supervisor: Pick<SupervisorService, "mergedSessions" | "sessionTranscript" | "sendMessage" | "answerUi" | "stopSession">;
+  supervisor: Pick<SupervisorService, "activeSessions" | "sessionTranscript" | "sendMessage" | "answerUi" | "stopSession">;
   auth: Pick<AuthService, "current">;
   feed: RemoteFeed;
   pairings: Pairings;
@@ -163,7 +163,7 @@ export class RemotePhone {
 
   // Every action names a session the phone may see; any other id is a 404, whether it exists or not.
   private listed(id: string): Session {
-    const s = listedSessions(this.deps.supervisor.mergedSessions()).find((x) => x.id === id);
+    const s = listedSessions(this.deps.supervisor.activeSessions()).find((x) => x.id === id);
     if (!s) throw new RemoteFailure("not_found", "Такої сесії немає серед агентів.");
     return s;
   }

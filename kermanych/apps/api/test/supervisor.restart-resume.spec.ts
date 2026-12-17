@@ -390,7 +390,7 @@ describe("a start that finds cut turns", () => {
 
   it("starts a native harness on its saved conversation with the continue", async () => {
     const send = vi.fn(async () => {});
-    const native = { events$: new Subject<NativeEvent>(), isRunning: () => false, live: () => undefined, pid: () => undefined, send } as unknown as NativeSessionService;
+    const native = { events$: new Subject<NativeEvent>(), isRunning: () => false, runningIds: () => [], live: () => undefined, pid: () => undefined, send } as unknown as NativeSessionService;
     const { sup, registry, row } = make(undefined, native);
     // As NativeSessionService leaves a harness the app's quit caught mid-turn.
     const n = registry.createSession({ projectId: "p1", name: "n", task: "t", worktreePath: "/tmp/wt-n", branch: "feature/n", runtime: "claude-code", native: true, status: "stopped" });

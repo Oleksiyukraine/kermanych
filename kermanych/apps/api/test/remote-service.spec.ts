@@ -48,6 +48,8 @@ function make(opts: { answer?: (line: string) => Answer; cli?: boolean; platform
   const supervisor = {
     events$,
     mergedSessions: () => rows.current,
+    activeSessions: () => rows.current,
+    mergedSession: (id: string) => rows.current.find((s) => s.id === id),
     publish: (e: ServerEvent) => void (e.type === "remote_update" && published.push(e.state)),
     sessionTranscript: async () => [],
     sendMessage: async () => {},

@@ -58,7 +58,7 @@ describe("the remote server", () => {
     registry = new RegistryService(":memory:");
     registry.upsertProject({ id: "p1", name: "Shop", localRepoPath: "/tmp/kmq-remote-p1" });
     const supervisor = {
-      mergedSessions: () => sessions,
+      activeSessions: () => sessions,
       sessionTranscript: async () => history,
       sendMessage: async (id: string, text: string, mode: string, images?: unknown[]) => {
         calls.push(`message ${id} ${mode} ${text} ${images?.length ?? 0}`);
@@ -67,7 +67,7 @@ describe("the remote server", () => {
       answerUi: (id: string, res: unknown) => void calls.push(`answer ${id} ${JSON.stringify(res)}`),
       stopSession: async (id: string) => void calls.push(`stop ${id}`),
     };
-    const feed = new RemoteFeed({ sessions: () => sessions, projects: () => registry.listProjects() });
+    const feed = new RemoteFeed({ sessions: () => sessions, session: (id: string) => sessions.find((s) => s.id === id), projects: () => registry.listProjects() });
     const phone = new RemotePhone({
       registry,
       supervisor: supervisor as never,

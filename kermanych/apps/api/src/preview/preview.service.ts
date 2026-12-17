@@ -365,7 +365,7 @@ export class PreviewService implements OnModuleInit, OnModuleDestroy {
   // branch's app from its own worktree (docs/specs/2026-12-02-testing-scenarios.md, decision 7).
   // A multi-repo session runs it from one repository's worktree (previewProject).
   private resolve(id: string): { projectId: string; dir: string; platform: Platform | undefined } {
-    const s = this.registry.listSessions().find((x) => x.id === id);
+    const s = this.registry.getSession(id);
     const copy = s ? undefined : this.registry.getTestingCopy(id);
     if (!s && !copy) throw new Error("session not found");
     if (s && s.kind !== "agent") throw new Error(`only agent sessions have a live preview (this is a ${s.kind})`);
@@ -496,7 +496,7 @@ export class PreviewService implements OnModuleInit, OnModuleDestroy {
       // «Синергія» session started on «Змінити сторінку» opens on its start path instead
       // (docs/specs/2026-11-06-synergy.md, decision 5); every other session on the root.
       const host = browserHost();
-      const page = this.registry.listSessions().find((x) => x.id === id)?.synergy?.page;
+      const page = this.registry.getSession(id)?.synergy?.page;
       const open = page ? `${url.replace(/\/+$/, "")}${page}` : url;
       if (host)
         void Promise.resolve()

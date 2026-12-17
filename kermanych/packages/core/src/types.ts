@@ -452,6 +452,10 @@ export type ServerEvent =
   // knows what runs without asking per session.
   | { type: "snapshot"; projects: Project[]; sessions: Session[]; subagents: Record<string, SubagentNode[]>; previews: Record<string, PreviewState> }
   | { type: "session_update"; session: Session }
+  // A running turn's liveness tick (docs/specs/2026-12-17-performance-16gb.md, decision 8): only
+  // the silence clock moved, so the client patches `lastEventAt` in place instead of receiving
+  // the whole row every two seconds. Any other change still arrives as `session_update`.
+  | { type: "session_heartbeat"; sessionId: string; lastEventAt: number }
   | { type: "transcript_append"; sessionId: string; entry: TranscriptEntry }
   | { type: "transcript_reset"; sessionId: string; entries: TranscriptEntry[] }
   // A tool row completing in place: the pending entry keeps its id and gains the reduced
