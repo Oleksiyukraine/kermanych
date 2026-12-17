@@ -225,6 +225,32 @@ device pane watches it.
 - **Not reachable here:** an M3 / 16 GB machine. Before merging, someone runs the packaged build
   on one with the profile applied and a few agents working.
 
+### Results (2026-12-17)
+
+- **Event-path A/B** (throwaway vitest harness, the real `SupervisorService` + `RegistryService`
+  on a copy of the operator's registry, 1024 rows; two running agents fed 40 RPC frames/s each,
+  a tool call per second, the real 2 s poll; 15 s; two runs each, same numbers ±1%):
+
+  | | before (`91404f69`) | after |
+  |---|---|---|
+  | CPU of the API process | 75% | 1.4–2% |
+  | event-loop delay p50 / p99 / max | 17.9 / 106–109 / 116 ms | 5.7 / 8 / 12–13 ms (5 ms resolution) |
+  | frames handled (target 1200) | 1134–1136 (fell behind) | 1232–1234 |
+
+- **Decision 5:** with the event path at ~2% CPU and no delay over 13 ms — under the 5% / 50 ms
+  threshold — moving the API into a `utilityProcess` is not needed now.
+- **Registry** on the same copy: `listSessions()` 9.4 ms, `getSession` 11 µs,
+  `listActiveSessions` 252 µs (45 rows), `touchSession` 13 µs.
+- **Tests after the last change:** `apps/api` `tsc --noEmit` and `vue-tsc --noEmit` clean;
+  `vitest run --maxWorkers=4` — api 166 files / 1890 passed (4 skipped), ui 124 / 1317,
+  core 48 / 702.
+- **Live preview** (seeded registry): sidebar marks, «Агенти» list, the running card ring (now a
+  rotating `::before`, transform only) render; opening a `done` and an `in_review` session
+  started no omp child of the preview api.
+- **Not measured:** the renderer and RSS in the operator's Electron build (it runs the main
+  checkout, not this branch) and anything on an M3 / 16 GB machine — both remain for the check
+  before merging.
+
 ## Documentation impact
 
 `kermanych/README.md`: «Processes and disk housekeeping» (opening a session no longer wakes omp,
