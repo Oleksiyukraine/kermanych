@@ -36,7 +36,9 @@ import KIcon from './KIcon.vue';
 // every row, faint where the minion is not activated, and is a button to «Посіпака»'s page — a
 // sibling laid over a placeholder in the row, for the same reason as the «⋮» below. Right of it,
 // the project's MCP mark (docs/specs/2026-12-02-sidebar-mcp-mark.md): a plug whose tooltip lists
-// the servers its sessions get, grey with advice on adding one when there are none.
+// the servers its sessions get, grey with advice on adding one when there are none. With
+// `mcpLink` on (the sidebar, docs/specs/2026-12-18-sidebar-mcp-link.md) the plug is a button to
+// the project's «ШІ-команда» → «MCP-сервери», laid over a placeholder like the bot's.
 //
 // With `menu` on (the sidebar, not the header switcher) the row carries the «⋮» of its menu
 // (docs/specs/2026-12-12-sidebar-item-menu.md): on hover or focus it takes the attention mark's
@@ -66,15 +68,33 @@ const props = withDefaults(
     // The project's MCP servers (stores/mcp-summary.ts); absent while unknown or unbound, and
     // then there is no mark at all.
     mcp?: McpRailEntry | undefined;
+    // The plug opens the project's MCP servers (`openMcp` event). Off in the header switcher and
+    // the gallery's plain rail, where the plug only shows.
+    mcpLink?: boolean;
     // The row offers its menu («⋮» + right click). Off in the header switcher.
     menu?: boolean;
     // Its menu is open: the «⋮» stays on screen while the pointer is away.
     menuOpen?: boolean;
   }>(),
-  { indent: false, draggable: false, minion: false, minionLink: false, mcp: undefined, menu: false, menuOpen: false },
+  {
+    indent: false,
+    draggable: false,
+    minion: false,
+    minionLink: false,
+    mcp: undefined,
+    mcpLink: false,
+    menu: false,
+    menuOpen: false,
+  },
 );
 
-const emit = defineEmits<{ dragstart: [id: string]; dragend: []; menu: [request: RowMenuRequest]; minion: [] }>();
+const emit = defineEmits<{
+  dragstart: [id: string];
+  dragend: [];
+  menu: [request: RowMenuRequest];
+  minion: [];
+  openMcp: [];
+}>();
 
 const { t } = useI18n();
 
@@ -120,8 +140,10 @@ const mcpTip = computed(() => {
     : [t('kit.railItem.mcpNone'), t('kit.railItem.mcpHowTo'), t('kit.railItem.mcpCommit')];
   if (m.hidden.length) lines.push(t('kit.railItem.mcpHidden', { names: m.hidden.join(', ') }));
   if (m.errors.length) lines.push(t('kit.railItem.mcpErrors', { files: m.errors.join(', ') }));
+  if (props.mcpLink) lines.push(t('kit.railItem.mcpOpenHint'));
   return lines.join('\n');
 });
+const mcpLinkLabel = computed(() => t('kit.railItem.mcpOpen', { name: props.project.name }));
 
 // The mark is aria-hidden like the others, so the button's label carries its names.
 const label = computed(() => {
@@ -178,8 +200,10 @@ function onDragStart(e: DragEvent): void {
            so the minified rail can hide it with the name. -->
       <span v-if="minionLink" class="k-rail__minion k-rail__minion-slot" aria-hidden="true"></span>
       <KIcon v-else-if="minion" name="minion" class="k-rail__minion" />
+      <!-- With `mcpLink` only a placeholder: the plug is the button laid over it below. -->
+      <span v-if="mcp && mcpLink" class="k-rail__mcp k-rail__mcp-slot" aria-hidden="true"></span>
       <!-- Its own bubble, over the row's: hovering the plug swaps the row's tooltip for the list. -->
-      <span v-if="mcp" class="k-rail__mcp" :class="`k-rail__mcp--${mcpTone}`" v-tip.lines="mcpTip" aria-hidden="true">
+      <span v-else-if="mcp" class="k-rail__mcp" :class="`k-rail__mcp--${mcpTone}`" v-tip.lines="mcpTip" aria-hidden="true">
         <KIcon name="integrations" />
       </span>
       <span class="k-rail__name">{{ project.name }}</span>
@@ -198,6 +222,23 @@ function onDragStart(e: DragEvent): void {
       :aria-label="minionLabel"
       @click.stop="emit('minion')"
     ><KIcon name="minion" /></button>
+    <!-- Over the plug's placeholder, as the bot's button is over its own. `k-rail__mcp` lets the
+         minified rail hide it with the placeholder; the list rides in its tooltip. -->
+    <button
+      v-if="mcp && mcpLink"
+      class="k-rail__mcp k-rail__mcp-link"
+      :class="[
+        `k-rail__mcp--${mcpTone}`,
+        {
+          'k-rail__mcp-link--indent': indent,
+          'k-rail__mcp-link--after-minion': minionLink || minion,
+        },
+      ]"
+      type="button"
+      v-tip.lines="mcpTip"
+      :aria-label="mcpLinkLabel"
+      @click.stop="emit('openMcp')"
+    ><KIcon name="integrations" /></button>
     <!-- Over the mark's slot, not in the row: it takes turns with the mark (hover, focus, open
          menu) and the name never reflows when it appears. `k-rail__more` names it so the
          minified rail hides it; the right click is the way to the menu there. -->
@@ -409,6 +450,51 @@ function onDragStart(e: DragEvent): void {
 .k-rail__mcp--off {
   color: var(--k-faint);
   opacity: 0.6;
+}
+
+// Holds the plug's place in the row so the name never moves; the button lies over it.
+.k-rail__mcp-slot {
+  width: var(--k-icon-sm);
+  height: var(--k-icon-sm);
+}
+
+// The bot's 20px hit box, one column further: past the row's left padding, and past the bot's
+// slot and the row's gap when the bot stands before it.
+.k-rail__mcp-link {
+  --mcp-left: var(--k-sp-3);
+  position: absolute;
+  top: 50%;
+  left: calc(1px + var(--mcp-left) - 3px);
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: var(--k-r);
+  background: transparent;
+  cursor: pointer;
+  transform: translateY(-50%);
+  transition: color 0.12s, opacity 0.12s;
+
+  &:hover,
+  &:focus-visible {
+    opacity: 1;
+  }
+
+  &:focus-visible {
+    outline: 1px solid var(--k-accent);
+    outline-offset: 1px;
+  }
+}
+
+// Matches `.k-rail--indent`'s 48px padding.
+.k-rail__mcp-link--indent {
+  --mcp-left: 48px;
+}
+
+.k-rail__mcp-link--after-minion {
+  left: calc(1px + var(--mcp-left) + var(--k-icon-sm) + var(--k-sp-2) - 3px);
 }
 
 // Compact tile shown only in the minified rail; the parent toggles it on via .shell--min.

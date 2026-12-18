@@ -4506,6 +4506,9 @@ export const en: MessageSchema = {
       mcpErrors: 'Cannot be read: {files}',
       mcpLabel: ' · MCP: {names}',
       mcpLabelNone: ' · no MCP servers',
+      // The plug as a link in the sidebar (docs/specs/2026-12-18-sidebar-mcp-link.md).
+      mcpOpenHint: 'Click to open the project’s MCP server settings.',
+      mcpOpen: 'Open the MCP servers of “{name}”',
     },
     attention: {
       input: 'awaiting an answer: {count}',

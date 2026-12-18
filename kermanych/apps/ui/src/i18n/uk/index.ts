@@ -4535,6 +4535,9 @@ export const uk = {
       mcpErrors: 'Не читається: {files}',
       mcpLabel: ' · MCP: {names}',
       mcpLabelNone: ' · MCP не підключено',
+      // The plug as a link in the sidebar (docs/specs/2026-12-18-sidebar-mcp-link.md).
+      mcpOpenHint: 'Натисніть, щоб відкрити налаштування MCP-серверів проєкту.',
+      mcpOpen: 'Відкрити MCP-сервери «{name}»',
     },
     attention: {
       input: 'чекає відповіді: {count}',
