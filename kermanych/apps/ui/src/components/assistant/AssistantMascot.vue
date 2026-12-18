@@ -6,7 +6,7 @@
        clip ids come from useId(): the picker renders all ten beside the launcher's. -->
   <svg
     class="mascot"
-    :class="{ 'mascot--busy': busy }"
+    :class="{ 'mascot--busy': busy, 'mascot--paused': hidden }"
     viewBox="0 0 100 100"
     aria-hidden="true"
   >
@@ -278,12 +278,24 @@
 </template>
 
 <script setup lang="ts">
-import { useId } from 'vue';
+import { onMounted, onUnmounted, ref, useId } from 'vue';
 import type { AssistantMascotId } from 'stores/assistant-overlay';
 
 defineProps<{ busy: boolean; variant: AssistantMascotId }>();
 
 const uid = `k-mascot-${useId()}`;
+
+// The loops are decoration: while the window is hidden (minimised, covered, another Space) they
+// are paused where they stand, so nothing keeps producing frames, and resume from there.
+const hidden = ref(typeof document !== 'undefined' && document.hidden);
+const onVisibility = (): void => {
+  hidden.value = document.hidden;
+};
+onMounted(() => {
+  onVisibility();
+  document.addEventListener('visibilitychange', onVisibility);
+});
+onUnmounted(() => document.removeEventListener('visibilitychange', onVisibility));
 
 // The logo's chevron verbatim (MainLayout.vue, a 1024 box); each use places it with
 // translate(x y) scale(s) translate(-244 -214), so (x, y) is its top-left corner.
@@ -404,6 +416,18 @@ const SPARK = 'M20 10 C46 13 92 26 92 58 C92 79 76 92 56 92 C35 92 17 78 17 57 C
   }
   50% {
     transform: translateX(2.5px);
+  }
+}
+
+// Hidden window: every loop holds its current frame.
+.mascot--paused {
+  .mascot__eyes,
+  .mascot__body,
+  .mascot__pupils,
+  .mascot__mouth,
+  .mascot__signal,
+  .mascot__nudge {
+    animation-play-state: paused;
   }
 }
 

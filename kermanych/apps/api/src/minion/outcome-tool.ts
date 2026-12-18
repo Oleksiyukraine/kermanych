@@ -64,7 +64,7 @@ export function callOutcomeTool(
   args: Record<string, unknown>,
   recorded: (report: MinionVerdictReport) => void,
 ): ToolResult {
-  const session = registry.listSessions().find((s) => s.id === sessionId);
+  const session = registry.getSession(sessionId);
   if (!session?.minion)
     return { content: [{ type: "text", text: `Not recorded: ${MINION_OUTCOME_TOOL} is only for «Посіпака» runs, and this session is not one.` }], isError: true };
   const v = validateOutcomeReport(args);

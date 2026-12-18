@@ -168,7 +168,7 @@ export class RemoteService implements OnModuleInit, OnModuleDestroy {
     this.clientDir = deps?.clientDir === null ? undefined : (deps?.clientDir ?? defaultClientDir());
     this.now = deps?.now ?? Date.now;
     this.pairings = new Pairings(this.now);
-    this.feed = new RemoteFeed({ sessions: () => supervisor.mergedSessions(), projects: () => registry.listProjects() });
+    this.feed = new RemoteFeed({ sessions: () => supervisor.activeSessions(), session: (id) => supervisor.mergedSession(id), projects: () => registry.listProjects() });
     this.phone = new RemotePhone({
       registry,
       supervisor,

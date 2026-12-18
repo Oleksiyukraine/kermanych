@@ -128,6 +128,8 @@ type Run = {
   app?: string;
   runtime?: DeviceRuntime;
   stopAppLogs?: () => void;
+  // When the run was last seen in use — started, its session busy, or shown (stopIdle).
+  seenAt: number;
 };
 
 // A start that did not get to running, at `step`.
@@ -276,6 +278,7 @@ export class PreviewService implements OnModuleInit, OnModuleDestroy {
       aborted,
       mobile: !!config.device,
       ctrl: new AbortController(),
+      seenAt: Date.now(),
     };
     this.runs.set(id, run);
     this.publish(id, run.state);
@@ -292,6 +295,22 @@ export class PreviewService implements OnModuleInit, OnModuleDestroy {
     const done = this.halt(run);
     if (phase === "starting" || phase === "running") this.update(id, run, { phase: "stopped" });
     await done;
+  }
+
+  // «Ресурси машини» (docs/specs/2026-12-17-performance-16gb.md, decision 4): a running preview
+  // nobody has used for `idleMs` stops, as ◼ stops it. In use: its session is `busy` (a turn
+  // runs or waits for a slot), or someone looks at it — a session-browser view of the session
+  // exists (a web preview), or a device pane watches its screen (a device preview). Called on
+  // the supervisor's minute tick while the profile is applied; `idleMs` counts from the last
+  // tick that saw it in use, or from its start.
+  stopIdle(idleMs: number, busy: (id: string) => boolean, now = Date.now()): void {
+    for (const [id, run] of this.runs) {
+      if (run.halted || run.state.phase !== "running") continue;
+      const viewed = run.mobile ? this.device.watched(id) : browserHost()?.has(id) === true;
+      if (viewed || busy(id)) run.seenAt = now;
+      else if (now - run.seenAt >= idleMs)
+        void this.stop(id).catch((err: unknown) => console.warn(`[preview] idle stop of session ${id} failed: ${(err as Error).message}`));
+    }
   }
 
   // The session was finished: its worktree is about to go, and PREVIEW_DIR with it. Its
@@ -372,7 +391,7 @@ export class PreviewService implements OnModuleInit, OnModuleDestroy {
   // branch's app from its own worktree (docs/specs/2026-12-02-testing-scenarios.md, decision 7).
   // A multi-repo session runs it from one repository's worktree (previewProject).
   private resolve(id: string): { projectId: string; dir: string; platform: Platform | undefined } {
-    const s = this.registry.listSessions().find((x) => x.id === id);
+    const s = this.registry.getSession(id);
     const copy = s ? undefined : this.registry.getTestingCopy(id);
     if (!s && !copy) throw new Error("session not found");
     if (s && s.kind !== "agent") throw new Error(`only agent sessions have a live preview (this is a ${s.kind})`);
@@ -503,7 +522,7 @@ export class PreviewService implements OnModuleInit, OnModuleDestroy {
       // «Синергія» session started on «Змінити сторінку» opens on its start path instead
       // (docs/specs/2026-11-06-synergy.md, decision 5); every other session on the root.
       const host = browserHost();
-      const page = this.registry.listSessions().find((x) => x.id === id)?.synergy?.page;
+      const page = this.registry.getSession(id)?.synergy?.page;
       const open = page ? `${url.replace(/\/+$/, "")}${page}` : url;
       if (host)
         void Promise.resolve()

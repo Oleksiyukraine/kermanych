@@ -40,6 +40,7 @@ import { SupervisorService } from "../src/supervisor/supervisor.service";
 import { RegistryService } from "../src/registry/registry.service";
 import { offlineAuth } from "./offline-auth";
 import { stubSkills } from "./skills-stub";
+import { liveChat } from "./live-chat";
 import { shotOf, shotsDir } from "../src/shots/shot-store";
 
 // The sessions' screenshot folders live under a home of the spec's own.
@@ -82,7 +83,7 @@ describe("live transcript", () => {
   it("turns a streamed tool call into one completed row with stat, count and clamped detail", async () => {
     const { sup, registry, seen } = make();
     const g = registry.upsertProject({ id: "p1", name: "g", localRepoPath: "/tmp/proj" });
-    const chat = await sup.createChat(g.id);
+    const chat = await liveChat(sup, g.id);
 
     emit({ type: "tool_execution_start", toolName: "read", toolCallId: "c1", args: { path: "src/lib/tip.ts" }, intent: "Reading the tip helper" });
     emit({
@@ -106,7 +107,7 @@ describe("live transcript", () => {
   it("carries the call's arguments across frames so a bash card shows the command that ran", async () => {
     const { sup, registry } = make();
     const g = registry.upsertProject({ id: "p1", name: "g", localRepoPath: "/tmp/proj" });
-    const chat = await sup.createChat(g.id);
+    const chat = await liveChat(sup, g.id);
 
     // Two separate callbacks — the args are gone by the time the result lands unless the
     // service keeps them for the session.
@@ -125,7 +126,7 @@ describe("live transcript", () => {
   it("keeps an unlabelled call's row, cache slot and wall time in sync, and releases its maps", async () => {
     const { sup, registry } = make();
     const g = registry.upsertProject({ id: "p1", name: "g", localRepoPath: "/tmp/proj" });
-    const chat = await sup.createChat(g.id);
+    const chat = await liveChat(sup, g.id);
 
     // No toolCallId: the end frame's reducer mints an id that differs from the row's, so the
     // cache slot, the wall time and the map cleanup all have to key off the row instead.
@@ -145,7 +146,7 @@ describe("live transcript", () => {
   it("completes a labelled skill row through the skill reducer, not the read one", async () => {
     const { sup, registry } = make();
     const g = registry.upsertProject({ id: "p1", name: "g", localRepoPath: "/tmp/proj" });
-    const chat = await sup.createChat(g.id);
+    const chat = await liveChat(sup, g.id);
 
     // One event per callback is how the service drives the reducer, so the end frame has to
     // rebuild the row from the args retained for `c1` or it reduces the skill read as a file read.
@@ -165,7 +166,7 @@ describe("live transcript", () => {
   it("completes an unlabelled skill row instead of leaving it pending forever", async () => {
     const { sup, registry, seen } = make();
     const g = registry.upsertProject({ id: "p1", name: "g", localRepoPath: "/tmp/proj" });
-    const chat = await sup.createChat(g.id);
+    const chat = await liveChat(sup, g.id);
 
     // No toolCallId: the patch's id cannot match the row's and its tool name still reads
     // `read` off the wire, so only the shared row-matching rule can pair the two.
@@ -180,7 +181,7 @@ describe("live transcript", () => {
   it("records assistant text and the per-turn usage omp reports at message_end", async () => {
     const { sup, registry } = make();
     const g = registry.upsertProject({ id: "p1", name: "g", localRepoPath: "/tmp/proj" });
-    const chat = await sup.createChat(g.id);
+    const chat = await liveChat(sup, g.id);
 
     emit({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "all " } });
     emit({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "done" } });
@@ -198,7 +199,7 @@ describe("live transcript", () => {
   it("normalises omp's notice levels into the transcript's own vocabulary", async () => {
     const { sup, registry } = make();
     const g = registry.upsertProject({ id: "p1", name: "g", localRepoPath: "/tmp/proj" });
-    const chat = await sup.createChat(g.id);
+    const chat = await liveChat(sup, g.id);
 
     // omp 17.3.8 spells a warning "warning" and never "warn"; the api's own synthetic frame
     // says "warn". Both must land as `warn`, or a real warning renders as muted info text.
@@ -253,7 +254,7 @@ describe("screenshots", () => {
   it("a streamed screenshot is written to the session's folder and patched onto its row", async () => {
     const { sup, registry, seen } = make();
     const g = registry.upsertProject({ id: "p1", name: "g", localRepoPath: "/tmp/proj" });
-    const chat = await sup.createChat(g.id);
+    const chat = await liveChat(sup, g.id);
     emit({ type: "tool_execution_start", toolName: "browser_screenshot", toolCallId: "c1", args: {} });
     emit({
       type: "tool_execution_end", toolName: "browser_screenshot", toolCallId: "c1", isError: false,

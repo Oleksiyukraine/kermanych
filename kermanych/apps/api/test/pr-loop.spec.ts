@@ -155,6 +155,11 @@ function service(r = reg): PrLoopService {
     events$: events,
     operatorPrompt$: prompts,
     mergedSessions: () => r.listSessions().map((s) => ({ ...s, ...live[s.id] })),
+    activeSessions: () => r.listActiveSessions().map((s) => ({ ...s, ...live[s.id] })),
+    mergedSession: (id: string) => {
+      const s = r.getSession(id);
+      return s && { ...s, ...live[s.id] };
+    },
     // As SupervisorService.prSource: the bound repo `/be` is `o/r2`, any other `o/r`.
     prSource: async (x: { prUrl?: string; repoPath: string }) => {
       const provider = fake.provider;

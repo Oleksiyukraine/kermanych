@@ -127,6 +127,9 @@ export interface BrowserHost {
   // Destroy the session's browser and its temp files (the session was deleted). No-op when
   // there is none.
   close(sessionId: string): void;
+  // Close the session's view only, as the operator's ✕ does: the last URL and preview origin stay,
+  // so the pane still offers «Відкрити знову» (the session was archived). No-op when there is none.
+  closeView(sessionId: string): void;
 }
 
 let host: BrowserHost | undefined;

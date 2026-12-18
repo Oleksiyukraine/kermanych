@@ -33,11 +33,34 @@ import { reduceRpcEvents, sumTurnUsage } from "../supervisor/transcript-reducer"
 // served by a readable error than by a request that never returns.
 const START_TIMEOUT_MS = 30_000;
 
-// Every live conversation is a resident omp process. Half an hour is longer than any
-// pause inside one working session and shorter than a lunch break, so the operator who
-// comes back to the tab keeps their context, and the tab nobody closed stops costing a
-// process.
-const IDLE_TTL_MS = 30 * 60_000;
+// Every live conversation is a resident omp process of ~400 MB plus its MCP servers. After
+// a quarter of an hour of silence the child is stopped (docs/specs/2026-12-17-performance-16gb.md,
+// decision 3) — the same idle stop agents get — and the next ask starts a fresh one.
+const IDLE_TTL_MS = 15 * 60_000;
+// How often every pool looks for children past the TTL: a minute is far finer than the TTL.
+const SWEEP_EVERY_MS = 60_000;
+
+// Every pool alive in this process, for the machine profile's resident cap
+// (SupervisorService.capResident), which counts chat children beside agent children.
+const pools = new Set<{ idleChildren(): IdleChat[] }>();
+
+// A chat child the resident cap may stop: alive, between turns.
+export type IdleChat = { lastAt: number; stop: () => void };
+
+// The idle chat children of every pool.
+export function idleChats(): IdleChat[] {
+  return [...pools].flatMap((pool) => pool.idleChildren());
+}
+
+// Told when a chat child starts or its turn ends — the moments the resident cap is checked.
+const residentListeners = new Set<() => void>();
+export function onChatResident(cb: () => void): () => void {
+  residentListeners.add(cb);
+  return () => residentListeners.delete(cb);
+}
+function residentChanged(): void {
+  for (const cb of residentListeners) cb();
+}
 
 // The sink the live child's single event/exit callback feeds. `RpcSession.onEvent` only
 // ever pushes onto its callback list — there is no way to remove a callback — so exactly one
@@ -114,8 +137,14 @@ export class RpcChatPool<X = never> {
   private running = new Set<string>();
   private stopAsked = new Set<string>();
 
+  // The idle stop's timer. Unref'd: it must never hold the app open.
+  private sweeper: NodeJS.Timeout;
+
   constructor(private cfg: ChatPoolConfig<X>) {
     this.log = new Logger(cfg.label);
+    this.sweeper = setInterval(() => this.sweep(), SWEEP_EVERY_MS);
+    this.sweeper.unref();
+    pools.add(this);
   }
 
   // Run `run` after every turn already queued on `key`.
@@ -203,6 +232,7 @@ export class RpcChatPool<X = never> {
     }
     this.map.set(key, live);
     this.log.debug(`${key}: omp запущено в ${opts.cwd}`);
+    residentChanged();
     return live;
   }
 
@@ -309,6 +339,7 @@ export class RpcChatPool<X = never> {
       live.turn = undefined;
     }
     live.lastAt = Date.now();
+    residentChanged();
     const lost = live.rpc.droppedFrames - droppedBefore;
     // Silent loss is the one failure a chat must never present as a complete answer.
     if (lost > 0)
@@ -355,21 +386,34 @@ export class RpcChatPool<X = never> {
   // process, leaving a child that ignored the EOF running. stop() escalates to SIGKILL within
   // seconds, so the wait is bounded.
   async dropAll(): Promise<void> {
+    clearInterval(this.sweeper);
+    pools.delete(this);
     await Promise.allSettled([...this.map.keys()].map((key) => this.drop(key)));
   }
 
-  // Idle eviction on use, not on a timer: a conversation nobody has touched for the TTL is
-  // a tab somebody closed, and its omp child is a resident process. A `setInterval` janitor
-  // would wake this process — and keep the machine awake — every minute forever just to
-  // find nothing to do, so the sweep rides on the next ask/reset instead.
-  sweep(): void {
-    const cutoff = Date.now() - IDLE_TTL_MS;
+  // Idle eviction: a conversation nobody has touched for the TTL stops costing a process. Runs
+  // on the pool's timer, so a chat used once and left is stopped without a next ask.
+  sweep(now = Date.now()): void {
+    const cutoff = now - IDLE_TTL_MS;
     for (const [key, live] of [...this.map]) {
-      // Never evict a conversation mid-turn: `turn` is set exactly while one is in flight.
-      if (live.turn || live.lastAt >= cutoff) continue;
-      void this.drop(key);
-      this.tail.delete(key);
+      // Never evict a conversation mid-turn: `turn` is set exactly while one is in flight, and
+      // `running` from the ask's enqueue, before its child exists.
+      if (live.turn || this.running.has(key) || live.lastAt >= cutoff) continue;
+      this.evict(key);
     }
+  }
+
+  // The children the resident cap may stop: alive and between turns.
+  idleChildren(): IdleChat[] {
+    return [...this.map].flatMap(([key, live]) =>
+      live.turn || this.running.has(key) || !live.rpc.isAlive() ? [] : [{ lastAt: live.lastAt, stop: () => this.evict(key) }],
+    );
+  }
+
+  // The next ask on `key` starts a fresh child, with nothing queued behind the one stopped.
+  private evict(key: string): void {
+    void this.drop(key);
+    this.tail.delete(key);
   }
 
   private release(live: ChatChild<X>): void {

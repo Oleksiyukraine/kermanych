@@ -615,7 +615,7 @@ export class ScheduleService implements OnModuleInit, OnModuleDestroy {
     const t = this.registry.getSchedule(e.scheduleId);
     if (run && t) {
       const late = run.trigger === "catch-up";
-      const projectId = this.registry.listSessions().find((s) => s.id === e.sessionId)?.projectId ?? t.projectId;
+      const projectId = this.registry.getSession(e.sessionId)?.projectId ?? t.projectId;
       const extra = { sessionId: e.sessionId, ...(projectId ? { projectId } : {}) };
       if (e.outcome === "done") {
         // The whole answer but its notes is the slip's body, as a run without a project keeps
@@ -650,7 +650,7 @@ export class ScheduleService implements OnModuleInit, OnModuleDestroy {
     if (!t || !run) return;
     const next = nextOccurrences(t.schedule, t.timeZone, new Date(), 1)[0];
     if (e.auto && (!next || next.getTime() > Date.parse(e.resumeAt))) return;
-    const projectId = this.registry.listSessions().find((s) => s.id === e.sessionId)?.projectId ?? t.projectId;
+    const projectId = this.registry.getSession(e.sessionId)?.projectId ?? t.projectId;
     if (this.finish(run, { status: "skipped", reason: "usage_limit", sessionId: e.sessionId }))
       this.slip(t, { ...run, status: "skipped", reason: "usage_limit" }, { text: reasonText("usage_limit"), late: run.trigger === "catch-up", sessionId: e.sessionId, ...(projectId ? { projectId } : {}) });
     await this.supervisor.retireScheduledRun(e.sessionId).catch((err: unknown) => console.warn(`[schedules] retiring ${e.sessionId}: ${(err as Error).message}`));
@@ -795,7 +795,7 @@ export class ScheduleService implements OnModuleInit, OnModuleDestroy {
       if (t && (run.sessionId ? this.supervisor.scheduledRunGoesOn(run.sessionId) : oneShot && rerun)) {
         const last = this.registry.lastScheduledFor(t.id);
         if (dueOccurrence(t, last ? new Date(last) : undefined, now)?.fire === "run") {
-          const projectId = this.registry.listSessions().find((s) => s.id === run.sessionId)?.projectId ?? t.projectId;
+          const projectId = (run.sessionId ? this.registry.getSession(run.sessionId)?.projectId : undefined) ?? t.projectId;
           if (this.finish(run, { status: "skipped", reason: "app_restart" }))
             this.slip(t, { ...run, status: "skipped", reason: "app_restart" }, { text: reasonText("app_restart"), late, ...(run.sessionId ? { sessionId: run.sessionId } : {}), ...(projectId ? { projectId } : {}) });
         } else if (run.sessionId) continue;

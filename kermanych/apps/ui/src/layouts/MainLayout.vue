@@ -687,7 +687,7 @@ import { pullSummary } from '../lib/git-pull';
 import { isPlatform, MANAGEMENT_DEFAULT_SECTION, MINION_AGENT_ID } from '@kermanych/core';
 import { canDropProject, sessionScopedProjectIds } from '../lib/scope';
 import { PLATFORM_CHOICES } from '../lib/settings';
-import { attentionByProject, attentionOutside, describeAttention, levelOf, sumAttention, yourTurnCount, NO_ATTENTION, type Attention } from '../lib/attention';
+import { attentionViews, attentionOutside, describeAttention, levelOf, sumAttention, yourTurnCount, NO_ATTENTION, reuseAttention, type Attention, type AttentionViews } from '../lib/attention';
 import { dockBadgeOn } from '../lib/dock';
 import { theme, toggleTheme } from '../lib/theme';
 import type { KTheme } from '@kermanych/tokens';
@@ -1197,7 +1197,10 @@ watch(
 // there is O(projects × sessions) against a registry that already carries 69 sessions on one
 // project.
 const seen = useSeen();
-const attentionById = computed(() => attentionByProject(store.sessions, seen.isUnseen));
+// Both views (the summed figures and the project rows' own marks) come from one pass per
+// sessions change; a project whose counts did not move keeps its object (lib/attention.ts).
+const attention = computed<AttentionViews>((previous) => attentionViews(store.sessions, seen.isUnseen, previous));
+const attentionById = computed(() => attention.value.all);
 
 function attentionOf(projectId: string): Attention {
   return attentionById.value.get(projectId) ?? NO_ATTENTION;
@@ -1207,7 +1210,7 @@ function attentionOf(projectId: string): Attention {
 // multi-repo session out (docs/specs/2026-12-05-multi-repo-tasks.md, decision 4 as amended on
 // 2026-12-07): it is listed under its workspace only, so the workspace's sum of `attentionById`
 // is its one mark, as it is the Dock's.
-const attentionShown = computed(() => attentionByProject(store.sessions, seen.isUnseen, true));
+const attentionShown = computed(() => attention.value.rows);
 function rowAttention(projectId: string): Attention {
   return attentionShown.value.get(projectId) ?? NO_ATTENTION;
 }
@@ -1400,8 +1403,15 @@ const localOnlyLabel = computed(() =>
 // The group header's mark: the sum over everything inside it, so a folded workspace still
 // says whether it needs attention. Off the rail tiles rather than the cloud group, or the
 // mark would read nothing for every offline group whose tiles came from the cached map.
+// Summed once per change, an unchanged workspace keeping its object, so its row does not
+// re-render with every sidebar render.
+const workspaceAttentionById = computed<Map<string, Attention>>((previous) => {
+  const next = new Map<string, Attention>();
+  for (const [id, list] of sidebarProjects.value.byWorkspace) next.set(id, sumAttention(list.map((p) => attentionOf(p.id))));
+  return reuseAttention(next, previous);
+});
 function workspaceAttention(workspaceId: string): Attention {
-  return sumAttention((sidebarProjects.value.byWorkspace.get(workspaceId) ?? []).map((p) => attentionOf(p.id)));
+  return workspaceAttentionById.value.get(workspaceId) ?? NO_ATTENTION;
 }
 
 // THE HEADER SWITCHER reads the same tree, tiles and marks as the sidebar — one copy of

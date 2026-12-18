@@ -4,6 +4,7 @@
 import { describe, expect, it } from "vitest";
 import type { ServerEvent, Session } from "@kermanych/core";
 import { listedSessions, RemoteFeed } from "../src/remote/remote-feed";
+import { RegistryService } from "../src/registry/registry.service";
 
 function session(over: Partial<Session> & { id: string }): Session {
   return {
@@ -24,6 +25,7 @@ function session(over: Partial<Session> & { id: string }): Session {
 function feedOver(rows: { current: Session[] }) {
   return new RemoteFeed({
     sessions: () => rows.current,
+    session: (id) => rows.current.find((s) => s.id === id),
     projects: () => [
       { id: "p1", name: "Shop", color: "#f00" },
       { id: "p2", name: "Empty" },
@@ -52,7 +54,7 @@ describe("listedSessions", () => {
       session({ id: "yours", status: "done", lastActivityAt: "2026-11-24T08:00:00.000Z" }),
     ];
     expect(listedSessions(rows).map((s) => s.id)).toEqual(["yours", "working", "minion"]);
-    expect(new RemoteFeed({ sessions: () => rows, projects: () => [] }).list().sessions.map((s) => [s.id, s.awaitsOperator ?? false])).toEqual([
+    expect(new RemoteFeed({ sessions: () => rows, session: () => undefined, projects: () => [] }).list().sessions.map((s) => [s.id, s.awaitsOperator ?? false])).toEqual([
       ["yours", true],
       ["working", false],
       ["minion", false],
@@ -130,5 +132,44 @@ describe("RemoteFeed", () => {
     const out = feed.map({ type: "project_removed", projectId: "p2" });
     expect(out).toHaveLength(1);
     expect(out[0]).toMatchObject({ type: "list", sessions: [expect.objectContaining({ id: "a" })] });
+  });
+});
+
+// The feed reads the rows still in play (registry.listActiveSessions), not the whole history
+// (docs/specs/2026-12-17-performance-16gb.md, decision 6): it must list what it listed over all rows.
+describe("RemoteFeed over the registry's rows in play", () => {
+  function registryFeed() {
+    const r = new RegistryService(":memory:");
+    const g = r.upsertProject({ id: "p1", name: "Shop", localRepoPath: "/tmp/kmq-feed" });
+    const make = (name: string, over: { kind?: Session["kind"]; parentSessionId?: string } = {}) =>
+      r.createSession({ projectId: g.id, name, task: name, worktreePath: "/wt", branch: name, ...over });
+    const feed = new RemoteFeed({ sessions: () => r.listActiveSessions(), session: (id) => r.getSession(id), projects: () => r.listProjects() });
+    return { r, make, feed };
+  }
+
+  it("keeps a fork of a merged parent out, and a fork of a live one in whatever its own row says", () => {
+    const { r, make, feed } = registryFeed();
+    const done = make("done");
+    r.updateSession(done.id, { status: "merged" });
+    const orphanFork = make("orphan-fork", { kind: "discussion", parentSessionId: done.id });
+    r.updateSession(orphanFork.id, { status: "thinking" });
+    const live = make("live");
+    r.updateSession(live.id, { status: "thinking" });
+    const closedFork = make("closed-fork", { kind: "discussion", parentSessionId: live.id });
+    r.updateSession(closedFork.id, { status: "merged" });
+    const listed = feed.list().sessions.map((s) => s.id);
+    expect(listed.sort()).toEqual([live.id, closedFork.id].sort());
+    expect(listed).not.toContain(orphanFork.id);
+    expect(listedSessions(r.listActiveSessions()).map((s) => s.id)).toEqual(listedSessions(r.listSessions()).map((s) => s.id));
+  });
+
+  it("sends a listed session again on its heartbeat, and nothing for one it does not list", () => {
+    const { r, make, feed } = registryFeed();
+    const live = make("live");
+    r.updateSession(live.id, { status: "thinking" });
+    const chat = make("chat", { kind: "chat" });
+    feed.list();
+    expect(feed.map({ type: "session_heartbeat", sessionId: live.id, lastEventAt: 1 })).toEqual([{ type: "session", session: expect.objectContaining({ id: live.id }) }]);
+    expect(feed.map({ type: "session_heartbeat", sessionId: chat.id, lastEventAt: 1 })).toEqual([]);
   });
 });

@@ -95,7 +95,7 @@ export class SkillImprovementService {
     const v = validateImproveSkillArgs(rawArgs);
     if (!v.ok) return no(`Not applied: ${v.error}.`);
     const args = v.args;
-    const session = this.registry.listSessions().find((s) => s.id === sessionId);
+    const session = this.registry.getSession(sessionId);
     if (!session) return no("This session no longer exists.");
     if (session.native || (session.kind !== "agent" && session.kind !== "chat") || isTesterSession(session))
       return no("improve_skill is not available in this session.");

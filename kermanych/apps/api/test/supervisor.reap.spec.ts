@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { afterEach, describe, it, expect, vi, beforeEach } from "vitest";
 import type { WorktreeService } from "../src/worktree/worktree.service";
 import type { RpcEvent } from "@kermanych/core";
 
@@ -53,6 +53,8 @@ import { SupervisorService } from "../src/supervisor/supervisor.service";
 import { RegistryService } from "../src/registry/registry.service";
 import { offlineAuth } from "./offline-auth";
 import { stubSkills } from "./skills-stub";
+import { RpcChatPool } from "../src/assistant/rpc-chat-pool";
+import type { MachineResourcesService } from "../src/machine/machine-resources.service";
 
 const TTL_MS = 15 * 60_000;
 
@@ -160,5 +162,132 @@ describe("reapIdleChildren", () => {
     expect(instances[0].stopped).toBe(true);
     expect(registry.listSessions().find((x) => x.id === s.id)?.status).toBe("done");
     expect(sup.snapshot().sessions.find((x) => x.id === s.id)?.status).toBe("done");
+  });
+});
+
+// Seams into what the timers drive: the live children's clocks, and the cap's own check.
+type Seams = {
+  map: Map<string, { turnPending?: boolean; live: { lastEventAt?: number } }>;
+  capResident(now?: number): void;
+};
+const seams = (sup: SupervisorService) => sup as unknown as Seams;
+
+describe("reapIdleChildren of a session waiting at a conflict or after an error", () => {
+  it("stops the child and keeps the status", async () => {
+    const { sup, registry } = make();
+    const id = await liveDoneSession(sup, registry);
+    const s = seams(sup).map.get(id)! as unknown as { live: { status: string }; state: { status: string } };
+    s.live.status = "conflict";
+    s.state.status = "conflict";
+
+    reap(sup, Date.now() + TTL_MS + 1_000);
+
+    expect(instances[0].stopped).toBe(true);
+    expect(sup.snapshot().sessions.find((x) => x.id === id)?.status).toBe("conflict");
+  });
+});
+
+// «Ресурси машини», decision 4 of docs/specs/2026-12-17-performance-16gb.md: past the cap the
+// least recently active child outside a turn is stopped — never one in a running turn, one
+// holding an open form, or the most recently active of all.
+describe("the resident cap", () => {
+  const questions = [{ id: "q", header: "Q", question: "Що?", options: [{ label: "A", description: "a" }, { label: "B", description: "b" }], recommended: 0 }];
+
+  function capped() {
+    const registry = new RegistryService(":memory:");
+    const worktree = {
+      isGitRepo: vi.fn().mockResolvedValue(true),
+      currentBranch: vi.fn().mockResolvedValue("main"),
+    } as unknown as WorktreeService;
+    // Set once the children are up: a cap from the start would already stop them one by one.
+    let cap: number | null = null;
+    const resources = {
+      active: () => ({ agents: 64, residentChildren: cap }),
+      onChange() {},
+      ompOverlay: async () => undefined,
+      promptParagraph: () => undefined,
+      renice() {},
+    } as unknown as MachineResourcesService;
+    const sup = new SupervisorService(registry, worktree, offlineAuth(), stubSkills(), undefined as never, undefined, undefined, resources);
+    registry.upsertProject({ id: "p1", name: "g", localRepoPath: "/tmp/proj" });
+    // An agent whose child is up and whose last activity was at `at`.
+    const agent = async (name: string, at: number) => {
+      const s = registry.createSession({ projectId: "p1", name, task: "t", worktreePath: `/tmp/${name}`, branch: `feature/${name}` });
+      registry.updateSession(s.id, { ompSessionFile: `/tmp/${name}.jsonl`, status: "done" });
+      await sup.sendMessage(s.id, "go", "follow_up");
+      const l = seams(sup).map.get(s.id)!;
+      l.turnPending = false;
+      l.live.lastEventAt = at;
+      return { id: s.id, child: instances.at(-1)! };
+    };
+    return { sup, registry, agent, setCap: (n: number) => (cap = n) };
+  }
+
+  it("never stops a running child, one holding a form, or the most recent; stops the least recently active", async () => {
+    const now = Date.now();
+    const { sup, agent, setCap } = capped();
+    const running = await agent("run", now);
+    running.child.emit({ type: "tool_execution_start", toolName: "bash", toolCallId: "b1" } as unknown as RpcEvent);
+    const form = await agent("form", now - 60 * 60_000);
+    form.child.emit({ type: "host_tool_call", id: "h1", toolCallId: "t1", toolName: "ask_decisions", arguments: { questions } } as unknown as RpcEvent);
+    form.child.emit({ type: "tool_execution_start", toolName: "ask_decisions", toolCallId: "t1" } as unknown as RpcEvent);
+    seams(sup).map.get(form.id)!.live.lastEventAt = now - 60 * 60_000;
+    const oldest = await agent("old", now - 30 * 60_000);
+    const older = await agent("older", now - 20 * 60_000);
+    const recent = await agent("recent", now - 10 * 60_000);
+
+    setCap(1);
+    seams(sup).capResident(now);
+
+    expect(oldest.child.stopped).toBe(true);
+    expect(older.child.stopped).toBe(true);
+    expect(running.child.stopped).toBe(false);
+    expect(form.child.stopped).toBe(false);
+    expect(recent.child.stopped).toBe(false);
+    expect(sup.snapshot().sessions.find((x) => x.id === oldest.id)?.status).toBe("done");
+  });
+
+  it("keeps the most recently active child even when a chat must go to make room", async () => {
+    const now = Date.now();
+    const { sup, registry, agent, setCap } = capped();
+    const pool = new RpcChatPool({ label: "test chat", turnTimeoutMs: 1_000, registry });
+    const chat = await pool.child("k", () => ({ opts: { cwd: "/tmp" } }));
+    chat.lastAt = now - 60 * 60_000;
+    const chatChild = instances.at(-1)!;
+    const old = await agent("old", now - 30 * 60_000);
+    const newest = await agent("newest", now - 10 * 60_000);
+
+    setCap(1);
+    seams(sup).capResident(now);
+
+    expect(old.child.stopped).toBe(true);
+    expect(newest.child.stopped).toBe(false);
+    expect(chatChild.stopped).toBe(true);
+    await pool.dropAll();
+  });
+});
+
+// decision 3: a chat used once and left is stopped by the pool's own timer, with no next ask.
+describe("a chat pool child idle past 15 minutes", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("is stopped by the timer, and the next ask starts a fresh one", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+    const pool = new RpcChatPool({ label: "test chat", turnTimeoutMs: 1_000, registry: new RegistryService(":memory:") });
+    await pool.child("k", () => ({ opts: { cwd: "/tmp" } }));
+    const first = instances.at(-1)!;
+
+    await vi.advanceTimersByTimeAsync(14 * 60_000);
+    expect(first.stopped).toBe(false);
+    await vi.advanceTimersByTimeAsync(2 * 60_000);
+    expect(first.stopped).toBe(true);
+    expect(pool.idleChildren()).toEqual([]);
+
+    await pool.child("k", () => ({ opts: { cwd: "/tmp" } }));
+    expect(instances).toHaveLength(2);
+    expect(instances[1].stopped).toBe(false);
+    await pool.dropAll();
   });
 });

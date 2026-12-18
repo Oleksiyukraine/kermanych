@@ -132,7 +132,7 @@ export class SessionsController {
   // versions with their checks, «Ще раз» for a failed review, and «Попросити прибрати».
   @Get(":id/port-guides")
   portGuideVersions(@Param("id") id: string) {
-    if (!this.reg.listSessions().some((s) => s.id === id)) throw new NotFoundException("session not found");
+    if (!this.reg.getSession(id)) throw new NotFoundException("session not found");
     return this.portGuides?.list(id) ?? [];
   }
 

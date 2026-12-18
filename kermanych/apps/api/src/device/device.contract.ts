@@ -84,6 +84,9 @@ export interface DeviceApi {
   // ── The operator's screen ─────────────────────────────────────────────────
   // Streams frames no bigger than `size` (pixels) while subscribed. Returns the unsubscribe.
   watch(sessionId: string, size: { width: number; height: number }, onFrame: (f: DeviceFrame) => void): () => void;
+  // Whether a device pane watches the session's screen right now: the preview's idle stop
+  // (docs/specs/2026-12-17-performance-16gb.md, decision 4) leaves a watched device alone.
+  watched(sessionId: string): boolean;
   input(sessionId: string, input: DeviceInput): Promise<void>;
   // «◎ Вказати» at a fraction of the screen.
   pick(sessionId: string, point: { x: number; y: number }): Promise<DevicePick>;

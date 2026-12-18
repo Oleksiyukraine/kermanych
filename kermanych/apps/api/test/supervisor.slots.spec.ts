@@ -69,6 +69,7 @@ import { SupervisorService } from "../src/supervisor/supervisor.service";
 import { RegistryService } from "../src/registry/registry.service";
 import { offlineAuth } from "./offline-auth";
 import { stubSkills } from "./skills-stub";
+import { liveChat } from "./live-chat";
 
 // What the supervisor reads off the resource service; `agents: null` is decision `declined`.
 let agents: number | null = 1;
@@ -206,7 +207,7 @@ describe("agent slots", () => {
   it("chats are not counted and never wait", async () => {
     const { launch, sup } = make();
     await launch("a");
-    const chat = await sup.createChat("p1");
+    const chat = await liveChat(sup, "p1");
     expect(chat.status).toBe("done");
     expect(instances).toHaveLength(2);
     // The chat mid-turn still takes no agent slot.
@@ -425,6 +426,7 @@ function fakeNative() {
   const native = {
     events$,
     isRunning: (id: string) => pids.has(id),
+    runningIds: () => [...pids.keys()],
     live: () => undefined,
     pid: (id: string) => pids.get(id),
     send: vi.fn(async () => {}),

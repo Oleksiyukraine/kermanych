@@ -34,6 +34,7 @@ import { SupervisorService } from "../src/supervisor/supervisor.service";
 import { RegistryService } from "../src/registry/registry.service";
 import { offlineAuth } from "./offline-auth";
 import { stubSkills } from "./skills-stub";
+import { liveChat } from "./live-chat";
 
 function make() {
   const registry = new RegistryService(":memory:");
@@ -67,7 +68,7 @@ describe("subagent tree", () => {
   it("a lifecycle frame snapshots the registry and fans one subagents_update", async () => {
     const { sup, registry, seen } = make();
     const g = registry.upsertProject({ id: "p1", name: "g", localRepoPath: "/tmp/proj" });
-    const chat = await sup.createChat(g.id);
+    const chat = await liveChat(sup, g.id);
 
     registrySnapshot = [{ id: "Task", index: 0, status: "running", agent: "general-purpose" }];
     emit({ type: "subagent_lifecycle", subagentId: "Task" });
@@ -83,7 +84,7 @@ describe("subagent tree", () => {
   it("derives parentId from a dotted subagent id", async () => {
     const { sup, registry, seen } = make();
     const g = registry.upsertProject({ id: "p1", name: "g", localRepoPath: "/tmp/proj" });
-    await sup.createChat(g.id);
+    await liveChat(sup, g.id);
 
     registrySnapshot = [{ id: "Task.Child", index: 1, status: "running" }];
     emit({ type: "subagent_progress", subagentId: "Task.Child" });
@@ -95,10 +96,10 @@ describe("subagent tree", () => {
   it("the socket snapshot carries each live session's tree, and only non-empty ones", async () => {
     const { sup, registry, seen } = make();
     const g = registry.upsertProject({ id: "p1", name: "g", localRepoPath: "/tmp/proj" });
-    const busy = await sup.createChat(g.id);
+    const busy = await liveChat(sup, g.id);
     // A second live session whose emitter we never drive: it has no subagents.
     const busyEmit = emit;
-    await sup.createChat(g.id);
+    await liveChat(sup, g.id);
     expect(sup.snapshot().subagents).toEqual({});
 
     registrySnapshot = [{ id: "Task", index: 0, status: "running" }, { id: "Task.Child", index: 1, status: "running" }];
@@ -117,7 +118,7 @@ describe("subagent tree", () => {
   it("a finished task tool enriches the node with tokens, duration, model and label", async () => {
     const { sup, registry, seen } = make();
     const g = registry.upsertProject({ id: "p1", name: "g", localRepoPath: "/tmp/proj" });
-    await sup.createChat(g.id);
+    await liveChat(sup, g.id);
 
     emit({
       type: "tool_execution_end", toolName: "task", toolCallId: "t1", isError: false,
@@ -138,7 +139,7 @@ describe("subagent tree", () => {
   it("maps a non-zero task exitCode to an error status", async () => {
     const { sup, registry, seen } = make();
     const g = registry.upsertProject({ id: "p1", name: "g", localRepoPath: "/tmp/proj" });
-    await sup.createChat(g.id);
+    await liveChat(sup, g.id);
 
     emit({
       type: "tool_execution_end", toolName: "task", toolCallId: "t1", isError: true,
@@ -151,7 +152,7 @@ describe("subagent tree", () => {
   it("does not re-fan an identical tree when a progress burst moves no field", async () => {
     const { sup, registry, seen } = make();
     const g = registry.upsertProject({ id: "p1", name: "g", localRepoPath: "/tmp/proj" });
-    await sup.createChat(g.id);
+    await liveChat(sup, g.id);
 
     registrySnapshot = [{ id: "Task", index: 0, status: "running" }];
     emit({ type: "subagent_progress", subagentId: "Task" });
@@ -167,7 +168,7 @@ describe("subagent tree", () => {
   it("subagent telemetry bumps the heartbeat but does not write to the registry per frame", async () => {
     const { sup, registry } = make();
     const g = registry.upsertProject({ id: "p1", name: "g", localRepoPath: "/tmp/proj" });
-    const chat = await sup.createChat(g.id);
+    const chat = await liveChat(sup, g.id);
 
     const touch = vi.spyOn(registry, "touchSession");
     emit({ type: "subagent_progress", subagentId: "Task" });
@@ -185,7 +186,7 @@ describe("subagent endpoints", () => {
   it("getSubagentTranscript renders the subagent's messages and files its tool output under the parent id", async () => {
     const { sup, registry } = make();
     const g = registry.upsertProject({ id: "p1", name: "g", localRepoPath: "/tmp/proj" });
-    const chat = await sup.createChat(g.id);
+    const chat = await liveChat(sup, g.id);
 
     subMessages = { messages: [
       { role: "assistant", content: [{ type: "text", text: "hi from subagent" }] },

@@ -45,6 +45,7 @@ import { SupervisorService } from "../src/supervisor/supervisor.service";
 import { RegistryService } from "../src/registry/registry.service";
 import { offlineAuth } from "./offline-auth";
 import type { MachineResourcesService } from "../src/machine/machine-resources.service";
+import { liveChat } from "./live-chat";
 
 // Only `materialize` is on the path under test; the DI seam is cast once, as the other
 // supervisor specs do for WorktreeService. The two trigger members answer "this project has
@@ -90,7 +91,7 @@ describe("the overlay reaches the omp child", () => {
       }),
     );
 
-    await sup.createChat(project.id);
+    await liveChat(sup, project.id);
 
     expect(started.at(-1)).toMatchObject({ cwd: "/tmp/proj", configPaths: ["/tmp/p1.config.yml", SECRETS_ON] });
     // A chat runs in the bound repository, so that is the directory scanned for the
@@ -103,7 +104,7 @@ describe("the overlay reaches the omp child", () => {
     // that does not exist would break the session outright.
     const { sup, project } = make(skillsStub(async () => ({ view: [], stale: true })));
 
-    await sup.createChat(project.id);
+    await liveChat(sup, project.id);
 
     expect(started.at(-1)?.configPaths).toEqual([SECRETS_ON]);
   });
@@ -115,7 +116,7 @@ describe("the overlay reaches the omp child", () => {
       }),
     );
 
-    const chat = await sup.createChat(project.id);
+    const chat = await liveChat(sup, project.id);
 
     expect(chat.status).toBe("done");
     expect(started.at(-1)?.configPaths).toEqual([SECRETS_ON]);
@@ -138,7 +139,7 @@ describe("the overlay reaches the omp child", () => {
     } as unknown as MachineResourcesService;
     const { sup, project } = make(skillsStub(async () => ({ configPath: "/tmp/p1.config.yml", view: [] })), resources);
 
-    await sup.createChat(project.id);
+    await liveChat(sup, project.id);
 
     expect(started.at(-1)?.configPaths).toEqual(["/tmp/p1.config.yml", "/tmp/resources.yml", SECRETS_ON]);
     expect(asked).toEqual(["/tmp/proj"]);
@@ -165,7 +166,7 @@ describe("the materialised view labels the session's skill rows", () => {
         ],
       })),
     );
-    const chat = await sup.createChat(project.id);
+    const chat = await liveChat(sup, project.id);
 
     const reads = [
       ["c1", "kermanych-session"],
@@ -203,7 +204,7 @@ describe("the materialised view labels the session's skill rows", () => {
 
   it("leaves a skill the view does not carry unlabelled rather than guessing", async () => {
     const { sup, project } = make(skillsStub(async () => ({ configPath: "/tmp/p1.config.yml", view: [] })));
-    const chat = await sup.createChat(project.id);
+    const chat = await liveChat(sup, project.id);
 
     emit({ type: "tool_execution_start", toolName: "read", toolCallId: "c1", args: { path: "skill://unknown-skill" } });
     emit({
@@ -233,7 +234,7 @@ describe("the materialised view labels the session's skill rows", () => {
         ],
       })),
     );
-    const chat = await sup.createChat(project.id);
+    const chat = await liveChat(sup, project.id);
 
     for (const [id, name] of [["c1", "kermanych-session"], ["c2", "probe-beta"]]) {
       emit({ type: "tool_execution_start", toolName: "read", toolCallId: id, args: { path: `skill://${name}` } });

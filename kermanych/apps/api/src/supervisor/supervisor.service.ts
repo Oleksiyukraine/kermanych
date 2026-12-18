@@ -2,7 +2,7 @@
 import { GoneException, Injectable, Optional, type OnModuleDestroy, type OnModuleInit } from "@nestjs/common";
 import { HttpAdapterHost } from "@nestjs/core";
 import { spawn } from "node:child_process";
-import { readdir, rm, rmdir, unlink } from "node:fs/promises";
+import { readdir, readFile, rm, rmdir, unlink } from "node:fs/promises";
 import { realpathSync } from "node:fs";
 import { basename, dirname, join, posix } from "node:path";
 import { Observable, Subject } from "rxjs";
@@ -129,6 +129,7 @@ import {
   type RpcExtensionUIResponse,
   type ServerEvent,
   type Session,
+  type SessionStatus,
   type TreeEntry,
   type FileContent,
   type SessionDoc,
@@ -258,7 +259,8 @@ import {
 import { claimTaskForLaunch, createTask, deleteTask, findOpenTaskOfKind, getTask, listProjects, patchQaItems, patchTask, releaseLaunchClaim, setQaChecklistIfEmpty, type CloudProject, type AiTrigger, type Task, type TaskSource } from "@kermanych/cloud";
 import { AuthService } from "../auth/auth.service";
 import { ModelsService } from "../models/models.service";
-import { NativeSessionService, nativeUnsupported, type NativePrHost } from "../native/native-session.service";
+import { NativeSessionService, nativeUnsupported, ompFileMessages, type NativePrHost } from "../native/native-session.service";
+import { idleChats, onChatResident } from "../assistant/rpc-chat-pool";
 import { CodedError } from "../management/coded-error";
 import { sessionFailure } from "../http/session-failure";
 import { limit } from "../runtime/limit";
@@ -320,8 +322,20 @@ async function removeOmpSessionFiles(file: string): Promise<void> {
   await rmdir(dirname(file)).catch(() => {});
 }
 
+// A session as a `session_update` carries it, minus the clocks that tick on their own: the
+// silence clock (`lastEventAt`, which `session_heartbeat` carries) and the activity stamp the 2 s
+// poll writes beside it. Equal signatures: nothing the operator sees moved but those.
+function updateSignature(s: Session): string {
+  const { lastEventAt: _event, lastActivityAt: _activity, ...rest } = s;
+  return JSON.stringify(rest);
+}
+
 type Live = {
   rpc: AgentRuntime;
+  // The card the session was born from (the row's `taskId`), read when the Live is wired: the
+  // event path needs it for every frame and must not read the row for it. Only
+  // promoteChatToAgent changes a row's taskId, and it stops the old child first.
+  taskId?: string;
   state: StatusState;
   transcript: TranscriptEntry[];
   live: Partial<Session>;
@@ -392,6 +406,9 @@ type Live = {
   // row's `turnOpenAt` is written for the turn this child runs. Set by its first frame, cleared
   // by its terminal `agent_end`.
   turnOpen?: boolean;
+  // The child was stopped because it sat idle (reapIdleChildren, capResident): its exit is no
+  // failure, and an open form or step outlives it (keepOnIdleStop).
+  idleStop?: boolean;
 };
 
 // The longest message an operator trigger's pattern is run against. Operator patterns arrive
@@ -619,6 +636,10 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   private lastStamp = 0;
   private events = new Subject<ServerEvent>();
   events$: Observable<ServerEvent> = this.events.asObservable();
+  // The session each id's last `session_update` carried (emitUpdate): the 2 s poll sends a full
+  // update only when something besides the silence clock moved since (refreshState). Forgotten
+  // with the session.
+  private lastUpdate = new Map<string, Session>();
   // Agent slots (docs/specs/2026-10-21-machine-resource-profile.md, decisions 4-5). `waiting`:
   // the sessions parked for a slot. `slotHolds`: the sessions whose start is in flight — a
   // granted slot is held from the gate to the moment the child's own status says it runs, so
@@ -665,7 +686,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // (docs/specs/2026-12-16-persist-decision-questionnaire.md): the session waits on the operator
   // with no call open in any child, and the answer goes to the agent as a message (answerKept).
   // `terminalId` / `ran`: a kept step's command the operator started after the restart.
-  private kept = new Map<string, KeptCall & { terminalId?: string; ran?: string }>();
+  // `idle`: kept by the idle stop of the child (keepOnIdleStop), not by a restart.
+  private kept = new Map<string, KeptCall & { terminalId?: string; ran?: string; idle?: true }>();
   // «Петля після ПР» (docs/specs/2026-11-23-pr-feedback-loop.md, decisions 8 and 10). `loopTurns`:
   // the sessions whose running or last settled turn the loop started — `Session.loopTurn` on the
   // merged row, managed and native alike; live-only. `operatorPrompt$`: the id of every session the
@@ -682,13 +704,19 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // A finished session's omp child stays resident so a follow-up resumes instantly — but a
   // live `omp --mode rpc` process is by far the largest thing this service keeps alive (a big
   // run's child holds gigabytes), so a board of done agents nobody has touched is what runs a
-  // machine out of application memory. `reapIdleChildren` stops the child of any finished
-  // session (status "done") silent past this TTL; the Live — and
-  // with it the rendered transcript — stays, and the next send respawns through `liveOrResume`
-  // exactly as a dormant session does. The child is a pure latency cache over the session file
-  // omp already persisted, so nothing is lost. Same tradeoff as ManagementChatService.IDLE_TTL_MS.
+  // machine out of application memory. `reapIdleChildren` stops the child of any session that
+  // is not running a turn and has been silent past this TTL; the Live — and with it the
+  // rendered transcript — stays, and the next send respawns through `liveOrResume` exactly as a
+  // dormant session does. The child is a pure latency cache over the session file omp already
+  // persisted, so nothing is lost. Same TTL as the chat pools (RpcChatPool's IDLE_TTL_MS).
   private static readonly CHILD_IDLE_TTL_MS = 15 * 60_000;
+  // The statuses a child may be stopped at: every one a session rests at between turns, and
+  // `waiting_input`, whose open form or step is kept the way a restart keeps it (keepOnIdleStop;
+  // docs/specs/2026-12-17-performance-16gb.md, decision 3).
+  private static readonly IDLE_STOP_STATUSES: readonly SessionStatus[] = ["done", "in_review", "paused_limit", "stopped", "waiting_input", "conflict", "error"];
   private reaper?: NodeJS.Timeout;
+  // The chat pools' children count toward the resident cap too (capResident).
+  private unwatchChats?: () => void;
   // How long a managed child may take to greet (`ready`). omp loads its config, skill library,
   // triggers and provider client first — seconds on a laptop. Past a minute it is wedged or
   // missing, and without a bound it held its agent slot and its `resuming` entry forever. The
@@ -760,6 +788,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // specs construct the supervisor without it — then nothing is relayed and the ask is refused.
     @Optional() private portGuides?: PortGuideService,
   ) {
+    this.events$.subscribe((e) => {
+      if (e.type === "session_removed") this.lastUpdate.delete(e.sessionId);
+    });
     this.portGuides?.changes$.subscribe(({ sessionId, guide }) => this.events.next({ type: "port_guide_update", sessionId, guide }));
     this.native?.events$.subscribe((e) => {
       if (e.type === "changed") {
@@ -775,7 +806,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       if (e.type === "settled") {
         this.onNativeChange(e.sessionId);
         // A native turn that ended by itself: the continues after a restart count from zero again.
-        if (this.registry.listSessions().find((x) => x.id === e.sessionId)?.restartResumes) this.registry.setRestartResumes(e.sessionId, 0);
+        if (this.registry.getSession(e.sessionId)?.restartResumes) this.registry.setRestartResumes(e.sessionId, 0);
         void this.checkTurnEnd(e.sessionId, e.status, false).catch((err: unknown) =>
           console.warn(`[supervisor] turn-end check skipped for session ${e.sessionId}: ${(err as Error).message}`),
         );
@@ -926,12 +957,15 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
 
   async onModuleInit(): Promise<void> {
     // A minute is far finer than the 15-minute TTL, so a child is reaped within a minute of
-    // crossing it. Unref'd: the janitor must never hold the app open — a clean quit runs
-    // onModuleDestroy, which stops the children anyway. ManagementChatService sweeps on-use
-    // instead of on a timer, but a finished agent nobody touches is exactly the case an
-    // on-use sweep never reaches, so this one rides a timer.
-    this.reaper = setInterval(() => this.reapIdleChildren(), 60_000);
+    // crossing it, and an idle preview within a minute of its limit. Unref'd: the janitor must
+    // never hold the app open — a clean quit runs onModuleDestroy, which stops the children
+    // anyway. The chat pools run their own timer (RpcChatPool.sweep).
+    this.reaper = setInterval(() => {
+      this.reapIdleChildren();
+      this.stopIdlePreviews();
+    }, 60_000);
     this.reaper.unref();
+    this.unwatchChats = onChatResident(() => this.capResident());
     // «Пауза на ліміті»: due paused sessions are continued within half a minute of their time.
     this.limitTimer = setInterval(() => this.limitTick(), 30_000);
     this.limitTimer.unref();
@@ -956,6 +990,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   async onModuleDestroy(): Promise<void> {
     this.destroyed = true;
     clearInterval(this.reaper);
+    this.unwatchChats?.();
     clearInterval(this.limitTimer);
     for (const run of this.minionRuns.values()) this.clearMinionClock(run);
     for (const run of this.scheduleRuns.values()) clearTimeout(run.capTimer);
@@ -967,27 +1002,82 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     );
   }
 
-  // Stop the resident omp child of every SETTLED session ("done", "in_review", "paused_limit" or
-  // "stopped") that has been silent past CHILD_IDLE_TTL_MS. The Live stays, so getTranscript still
-  // serves the rendered history with no rehydrate; the next send respawns through liveOrResume,
-  // exactly as a dormant session does. Only these four: the isAlive guard already skips
-  // merged/most errored children and the ones ■ stopped (their child is gone), and stopping a
-  // still-live conflict/error child would make wireLive's onExit wrongly flip the row to "error" —
-  // which is also why these four are named in that guard. "done" is the state a big finished run
-  // rests at and "in_review" is where a pushed PR rests, so both are the memory target, and a
-  // session waiting on a human reviewer is by definition idle for as long as the review takes — as
-  // is one waiting hours for the plan's usage limit to reset. "stopped" with a live child is a
-  // session whose turn the app's restart cut, opened to read its log. Idempotent (a reaped child
-  // reads !isAlive) and never mid-resume.
+  // Stop the resident omp child of every session at one of IDLE_STOP_STATUSES that has been
+  // silent past CHILD_IDLE_TTL_MS. The Live stays, so getTranscript still serves the rendered
+  // history with no rehydrate; the next send respawns through liveOrResume, exactly as a dormant
+  // session does. "done" is the state a big finished run rests at and "in_review" is where a
+  // pushed PR rests; a session waiting on a human reviewer, on the operator's answer, on a
+  // conflict or after an error is idle for as long as the person takes — as is one waiting hours
+  // for the plan's usage limit to reset. Never a step whose command runs: its result is still to
+  // come. The stop is marked (idleStop), so wireLive's onExit keeps the row's status instead of
+  // reading the exit as a crash. Idempotent (a reaped child reads !isAlive) and never mid-resume.
   private reapIdleChildren(now = Date.now()): void {
     const cutoff = now - SupervisorService.CHILD_IDLE_TTL_MS;
     for (const [id, l] of this.map) {
       if (!l.rpc.isAlive()) continue;
-      if (l.live.status !== "done" && l.live.status !== "in_review" && l.live.status !== "paused_limit" && l.live.status !== "stopped") continue;
-      if (this.resuming.has(id)) continue;
+      if (!SupervisorService.IDLE_STOP_STATUSES.includes(l.live.status ?? "queued")) continue;
+      if (this.resuming.has(id) || l.humanStep?.terminalId) continue;
       if ((l.live.lastEventAt ?? now) > cutoff) continue;
-      this.stopPoll(l);
-      void l.rpc.stop().catch(() => {});
+      this.idleStop(id, l);
+    }
+  }
+
+  // «Ресурси машини» (docs/specs/2026-12-17-performance-16gb.md, decision 4): a settled session's
+  // preview nobody views stops after `previewIdleMin`. Busy: a turn runs (thinking, tool) or waits
+  // for a slot (queued) — `waiting_input` is settled, the agent waits on a person. Asked every
+  // tick, profile or not, so the idle time counts from the last use, not from when it was applied.
+  private stopIdlePreviews(now = Date.now()): void {
+    const min = this.resources?.active()?.previewIdleMin;
+    this.preview?.stopIdle(min == null ? Infinity : min * 60_000, (id) => {
+      // Not a session's (a «Тестування» copy's): TestingService runs it, and stops it.
+      const s = this.registry.getSession(id);
+      if (!s) return true;
+      const status = this.merge(s).status;
+      return status === "thinking" || status === "tool" || status === "queued";
+    }, now);
+  }
+
+  // Stop a child on purpose because it is idle — the reaper, the resident cap. Not a failure:
+  // onExit keeps the row's status. An open form or step is kept before the stop begins, so an
+  // answer given while the child is still exiting already goes the kept way (answerKept).
+  private idleStop(id: string, l: Live): void {
+    l.idleStop = true;
+    this.keepOnIdleStop(id, l);
+    this.stopPoll(l);
+    void l.rpc.stop().catch(() => {});
+  }
+
+  // «Ресурси машини» (docs/specs/2026-12-17-performance-16gb.md, decision 4): while the profile is
+  // applied, at most `residentChildren` omp children live outside a running turn — this service's
+  // and the chat pools' (RpcChatPool idleChats). Past it, the least recently active is stopped,
+  // an agent's before a chat's: an agent's child resumes from its session file with nothing
+  // lost, a chat's conversation does not survive its child. Never a child whose turn runs (which
+  // is also every one holding an open form or step: they wait at `waiting_input`), one waking,
+  // or the most recently active of all. Run when a child starts and when a turn settles.
+  private capResident(now = Date.now()): void {
+    const cap = this.resources?.active()?.residentChildren;
+    if (cap == null || this.destroyed) return;
+    const agents: { at: number; stop: () => void }[] = [];
+    // When the most recently active child of all was active: it stays, busy or not.
+    let newest = 0;
+    for (const [id, l] of this.map) {
+      if (!l.rpc.isAlive() || l.idleStop) continue;
+      const at = l.live.lastEventAt ?? now;
+      newest = Math.max(newest, at);
+      const s = this.registry.getSession(id);
+      if (!this.resuming.has(id) && !(s && this.turnRunning(s)) && !l.humanStep && !l.questionnaire) agents.push({ at, stop: () => this.idleStop(id, l) });
+    }
+    const chats = idleChats().map((c) => ({ at: c.lastAt, stop: c.stop }));
+    let over = agents.length + chats.length - cap;
+    if (over <= 0) return;
+    for (const c of chats) newest = Math.max(newest, c.at);
+    for (const pool of [agents, chats]) {
+      for (const c of pool.sort((a, b) => a.at - b.at)) {
+        if (over <= 0) return;
+        if (c.at >= newest) continue;
+        c.stop();
+        over--;
+      }
     }
   }
 
@@ -1027,8 +1117,46 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     return this.waiting.has(s.id) ? { ...merged, status: "queued", slotWait: this.slotWait(s.id) } : merged;
   }
   private pushUpdate(id: string) {
-    const s = this.registry.listSessions().find((x) => x.id === id);
-    if (s) this.events.next({ type: "session_update", session: this.merge(s) });
+    const s = this.registry.getSession(id);
+    if (s) this.emitUpdate(this.merge(s));
+  }
+
+  // A full `session_update`, remembered by its signature so the 2 s poll (refreshState) can tell
+  // whether anything but the silence clock moved since.
+  private emitUpdate(session: Session): void {
+    this.lastUpdate.set(session.id, session);
+    this.events.next({ type: "session_update", session });
+  }
+
+  // The rows that can hold an agent slot (holdsSlot): a slot held, a managed child, a native TUI.
+  // Read by id, so a counter never reads the session history.
+  private slotCandidates(): Session[] {
+    const ids = new Set<string>([...this.slotHolds.keys(), ...this.map.keys(), ...(this.native?.runningIds() ?? [])]);
+    const out: Session[] = [];
+    for (const id of ids) {
+      const s = this.registry.getSession(id);
+      if (s) out.push(s);
+    }
+    return out;
+  }
+
+  // The rows a reader of work in progress needs: every row still in play (registry
+  // listActiveSessions — not `merged`, archived or not), plus any other row this process still
+  // holds something for (a child, a TUI, a slot, a minion run), whatever its row says — with its
+  // parent, so a fork is judged by it (core bucketOf) as over the whole history.
+  private rowsInPlay(): Session[] {
+    const rows = this.registry.listActiveSessions();
+    const have = new Set(rows.map((s) => s.id));
+    const add = (id: string | undefined): Session | undefined => {
+      if (!id || have.has(id)) return undefined;
+      have.add(id);
+      const s = this.registry.getSession(id);
+      if (s) rows.push(s);
+      return s;
+    };
+    for (const id of [...this.map.keys(), ...this.slotHolds.keys(), ...this.waiting.keys(), ...this.minionRuns.keys(), ...(this.native?.runningIds() ?? [])])
+      add(add(id)?.parentSessionId);
+    return rows;
   }
 
   // ── Agent slots (docs/specs/2026-10-21-machine-resource-profile.md, decisions 4-5) ──────────
@@ -1040,7 +1168,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // stall a conversation for nothing — and a «Синергія» prototype (countsForSlot).
   slotCounts(): { running: number; waiting: number } {
     let running = 0;
-    for (const s of this.registry.listSessions()) if (this.countsForSlot(s) && !this.waiting.has(s.id) && this.holdsSlot(s)) running++;
+    for (const s of this.slotCandidates()) if (this.countsForSlot(s) && !this.waiting.has(s.id) && this.holdsSlot(s)) running++;
     return { running, waiting: this.waiting.size };
   }
 
@@ -1074,7 +1202,11 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // The slots background runs hold now.
   private backgroundRunning(): number {
     let n = 0;
-    for (const s of this.registry.listSessions()) if (this.background(s.id) && this.countsForSlot(s) && !this.waiting.has(s.id) && this.holdsSlot(s)) n++;
+    for (const id of this.scheduleRuns.keys()) {
+      if (!this.background(id) || this.waiting.has(id)) continue;
+      const s = this.registry.getSession(id);
+      if (s && this.countsForSlot(s) && this.holdsSlot(s)) n++;
+    }
     return n;
   }
 
@@ -1097,7 +1229,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // paused on the plan's usage limit: the count the minion's cap is measured against.
   minionRunning(): number {
     let n = 0;
-    for (const s of this.registry.listSessions())
+    for (const s of this.rowsInPlay())
       if (s.minion && (UNFINISHED_STATUSES.includes(this.merge(s).status) || this.holdsSlot(s) || this.minionRuns.get(s.id)?.advancing)) n++;
     return n;
   }
@@ -1105,7 +1237,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // Whether a session of THIS machine runs the card now — a paused one included. The cloud status
   // says the same for the other machines, but this machine's own push may not have landed yet.
   runsTask(taskId: string): boolean {
-    return this.registry.listSessions().some((s) => s.taskId === taskId && UNFINISHED_STATUSES.includes(this.merge(s).status));
+    return this.rowsInPlay().some((s) => s.taskId === taskId && UNFINISHED_STATUSES.includes(this.merge(s).status));
   }
 
   // An event of another service on the same stream the socket forwards (MinionService's state).
@@ -1239,7 +1371,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     const w = this.waiting.get(id);
     if (!w) return undefined;
     this.waiting.delete(id);
-    const s = this.registry.listSessions().find((x) => x.id === id);
+    const s = this.registry.getSession(id);
     if (!s) return w;
     this.registry.setPendingPrompt(id, undefined);
     if (s.native)
@@ -1249,7 +1381,12 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // A parked launch has no conversation yet: an empty log, not the dormant notice whose
     // «send a message» does not apply to an agent that is about to start.
     else if (!this.map.has(id) && s.status === "queued") this.events.next({ type: "transcript_reset", sessionId: id, entries: [] });
-    else this.events.next({ type: "transcript_reset", sessionId: id, entries: this.getTranscript(id) });
+    else if (this.map.has(id)) this.events.next({ type: "transcript_reset", sessionId: id, entries: this.getTranscript(id) });
+    // No child: the log is the session file's, as opening the session read it.
+    else
+      void this.sessionTranscript(id)
+        .then((entries) => this.events.next({ type: "transcript_reset", sessionId: id, entries }))
+        .catch(() => {});
     return w;
   }
 
@@ -1262,10 +1399,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     const limit = this.resources?.active()?.agents;
     let { running } = this.slotCounts();
     let background = this.backgroundRunning();
-    const rows = new Map(this.registry.listSessions().map((s) => [s.id, s]));
     for (const id of this.slotQueue()) {
       if (this.setup?.running(id)) continue;
-      const s = rows.get(id);
+      const s = this.registry.getSession(id);
       if (s && !this.countsForSlot(s)) {
         void this.runWaiter(id);
         continue;
@@ -1301,11 +1437,11 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
 
   // «Запустити зараз»: start a waiting session past the limit, this once.
   async runNow(id: string): Promise<Session> {
-    if (!this.registry.listSessions().some((x) => x.id === id)) throw new Error("session not found");
+    if (!this.registry.getSession(id)) throw new Error("session not found");
     if (!this.waiting.has(id)) throw new Error("session is not waiting for a slot");
     if (this.setup?.running(id)) throw new Error("the worktree setup is still running — the agent starts once it ends");
     await this.runWaiter(id);
-    const s = this.registry.listSessions().find((x) => x.id === id);
+    const s = this.registry.getSession(id);
     if (!s) throw new Error("session not found");
     return this.merge(s);
   }
@@ -1378,7 +1514,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // runs with `secrets.enabled: "on"` and reads them from the session folder's `.omp/secrets.yml`
   // (lockSecrets), and the child's environment lets git push as the project's account.
   private async spawnOpts(id: string, cwd: string, skillsConfig: string | undefined): Promise<Pick<RuntimeLaunchOpts, "configPaths" | "onSpawn" | "hostTools" | "env">> {
-    const row = this.registry.listSessions().find((x) => x.id === id);
+    const row = this.registry.getSession(id);
     const unattended = this.unattended(id);
     const [overlay, secretsOn, locked] = await Promise.all([this.resources?.ompOverlay(cwd), secretsOverlay(), this.lockSecrets(row, cwd)]);
     const noAsk = unattended ? await noAskOverlay() : undefined;
@@ -1446,7 +1582,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
 
   // A run no operator answers while it is in flight: «Посіпака», «Тестування», a scheduled run.
   private unattended(id: string): boolean {
-    const row = this.registry.listSessions().find((x) => x.id === id);
+    const row = this.registry.getSession(id);
     return row?.minion === true || !!row?.testRun || this.scheduleRuns.has(id);
   }
 
@@ -1475,12 +1611,14 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     );
     const pid = this.map.get(id)?.pid;
     if (pid !== undefined) this.trackChild(id, pid);
+    // One more resident child: the resident cap may stop an idle one.
+    this.capResident();
   }
 
   private trackChild(id: string, pid: number): void {
     if (!this.watchdog || this.tracked.get(id) === pid) return;
     this.tracked.set(id, pid);
-    this.watchdog.track(id, this.registry.listSessions().find((x) => x.id === id)?.name ?? id, pid);
+    this.watchdog.track(id, this.registry.getSession(id)?.name ?? id, pid);
   }
 
   // A native harness is tracked once it is up, not at its spawn: the first `changed` is the pty
@@ -1521,7 +1659,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // the next prompt otherwise (which takes a slot like any). Native: typed into the TUI, which
   // queues it behind a running turn.
   private async tellKilled(id: string, command: string, size: string): Promise<void> {
-    const s = this.registry.listSessions().find((x) => x.id === id);
+    const s = this.registry.getSession(id);
     if (!s) return;
     const text = `Команду \`${command}\` зупинено: на машині закінчилась пам'ять. Повтори її з меншою кількістю воркерів або частинами.`;
     if (s.native) {
@@ -1560,7 +1698,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // a discussion, review or tester the agent it forked from (`owner`). A repository whose project
   // is no longer bound here is left out: nothing on this machine can reach it.
   private linkedRepos(s: Session): { owner: Session; repos: { repo: SessionRepo; project: Project }[] } {
-    const owner = s.extraRepos || !s.parentSessionId ? s : (this.registry.listSessions().find((x) => x.id === s.parentSessionId) ?? s);
+    const owner = s.extraRepos || !s.parentSessionId ? s : (this.registry.getSession(s.parentSessionId) ?? s);
     const projects = this.registry.listProjects();
     const repos = (owner.extraRepos ?? []).flatMap((repo) => {
       const project = projects.find((p) => p.id === repo.projectId);
@@ -2015,7 +2153,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     const synergyBranch = unattended ? undefined : task.synergyBranch?.trim() || undefined;
     if (synergyBranch && (!synergyBranch.startsWith("synergy/") || !isGitBranchName(synergyBranch)))
       throw new Error(`the card names an invalid «Синергія» branch: ${synergyBranch}`);
-    if (synergyBranch && this.registry.listSessions().some((x) => x.projectId === project.id && x.branch === synergyBranch))
+    if (synergyBranch && this.registry.listSessions(project.id).some((x) => x.branch === synergyBranch))
       throw new Error(`branch ${synergyBranch} is already open in another session on this machine`);
     // A multi-repo card (docs/specs/2026-12-05-multi-repo-tasks.md, decisions 1–3): its other
     // repositories, checked now so a refused launch leaves no git behind. Never for a «Синергія»
@@ -2146,40 +2284,19 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
 
   // A research session («Дослідження», docs/specs/2026-11-16-research-mode.md): an instant,
   // git-free omp conversation in the project dir that reads the code of the workspace's projects
-  // and searches the web, never writes. No branch, no worktree, no opening prompt — it spawns
-  // ready and the operator sends the first message. It can later be promoted (forked) into a
-  // real agent, so a research becomes real work without losing context.
+  // and searches the web, never writes. No branch, no worktree, no opening prompt, and no child
+  // yet: the operator's first message starts it, the way a message wakes any dormant session
+  // (liveOrResume → doResume, which spawns a chat with its tools and finds no file to reload) —
+  // a research opened and left costs no omp process (docs/specs/2026-12-17-performance-16gb.md,
+  // decision 2). It can later be promoted (forked) into a real agent, so a research becomes real
+  // work without losing context.
   async createChat(projectId: string): Promise<Session> {
-    const project = this.boundProject(projectId);
+    this.boundProject(projectId);
     const n = this.registry.listSessions(projectId).filter((s) => s.kind === "chat").length + 1;
     const session = this.registry.createSession({
       projectId, name: researchSessionName(this.registry.getUiLocale(), n), task: "", worktreePath: "", branch: "",
-      worktree: false, kind: "chat", status: "queued", runtime: "omp",
+      worktree: false, kind: "chat", status: "done", runtime: "omp",
     });
-    const configPath = await this.ompSkills(project.id, project.localRepoPath, session.id);
-    const extensionPath = await this.ompTriggers(project.id, project.localRepoPath, session.id);
-    const browserMcp = this.browser?.bindingFor(session.id);
-    const rpc = createRuntime({ cwd: project.localRepoPath, ...launchToolsFor({ kind: "chat" }), ...(await this.spawnOpts(session.id, project.localRepoPath, configPath)), ...(extensionPath ? { extensionPath } : {}), ...(browserMcp ? { mcp: browserMcp } : {}), ...this.systemAppendOpts(session.id, project.id, "chat") });
-    const live = this.wireLive(session.id, rpc, "queued");
-    try {
-      await this.startChild(session.id, rpc);
-      // Let the startup event burst (ready/setWidget/available_commands) flow through onRpcEvent
-      // first, then mark the chat idle-ready — otherwise those events reset live status to "queued".
-      await this.refreshState(session.id);
-      live.state = { status: "done" };
-      live.live.status = "done";
-      this.registry.updateSession(session.id, { status: "done" });
-    } catch (err) {
-      this.stopPoll(live);
-      await rpc.stop().catch(() => {});
-      this.map.delete(session.id);
-      this.toolDetails.dropSession(session.id);
-      this.skillLabels.delete(session.id);
-      this.browser?.revoke(session.id);
-      this.registry.removeSession(session.id);
-      this.events.next({ type: "session_removed", sessionId: session.id });
-      throw err;
-    }
     this.pushUpdate(session.id);
     return this.merge(session);
   }
@@ -2193,7 +2310,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // a research may hand its work to another bound project of the workspace — and a «Глибокий
   // аналіз» card opens with the deep-analysis wrapper instead of the `promote` instruction.
   async promoteChatToAgent(chatId: string, taskId: string): Promise<Session> {
-    const chat = this.registry.listSessions().find((x) => x.id === chatId);
+    const chat = this.registry.getSession(chatId);
     if (!chat) throw new Error("session not found");
     if (chat.kind !== "chat") throw new Error("not a chat session");
     // Promotion forks the conversation into a new worktree; a native harness has no fork.
@@ -2204,7 +2321,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     let forkHandle = chat.ompSessionFile;
     if (!forkHandle) {
       await this.refreshState(chatId);
-      forkHandle = this.registry.listSessions().find((x) => x.id === chatId)?.ompSessionFile;
+      forkHandle = this.registry.getSession(chatId)?.ompSessionFile;
     }
     if (!forkHandle)
       throw new Error("chat has no omp session yet — send a message before starting implementation");
@@ -2261,6 +2378,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
         taskId: undefined, projectId: chat.projectId, name: chat.name, kind: "chat", worktree: false, branch: "", baseBranch: undefined,
         worktreePath: "", prefix: undefined, status: "done", deepAnalysis: undefined,
       });
+      // A child the failed launch left behind must not attach artifacts to the card any more.
+      const left = this.map.get(chatId);
+      if (left) left.taskId = undefined;
       this.pushUpdate(chatId);
       throw err;
     }
@@ -2364,7 +2484,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     const projects = this.registry.listProjects();
     const project = projects.find((p) => p.id === projectId);
     const docs = synergy || crossRepo ? undefined : project?.docsRequired ? docsPolicyAppend(docsPolicy(project.docsPolicy)) : undefined;
-    const session = kind === "agent" ? this.registry.listSessions().find((s) => s.id === id) : undefined;
+    const session = kind === "agent" ? this.registry.getSession(id) : undefined;
     const research = (kind === "chat" || (session && readsCheckoutOnly(session))) && project ? researchProjects(project, projects) : undefined;
     const oneQuestion =
       kind !== "discussion" && !this.registry.getQuestionnaireSettings().enabled && !this.unattended(id) ? ONE_QUESTION_APPEND : undefined;
@@ -2381,7 +2501,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // gets. A tester run carries the accounts in its own prompt. Read per spawn, like the rest.
   private accountsAppend(id: string, kind: Session["kind"]): string | undefined {
     if (kind !== "agent" && kind !== "chat") return undefined;
-    const session = this.registry.listSessions().find((s) => s.id === id);
+    const session = this.registry.getSession(id);
     if (!session || !this.browser?.bindingFor(id)) return undefined;
     const project = previewProject(this.registry, session);
     const surface = platformHasBrowser(project?.platform) ? (browserHost() ? "browser" : undefined) : kind === "agent" && platformHasDevice(project?.platform) ? "device" : undefined;
@@ -2479,7 +2599,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // takes no slot; the spawn waits for it parked, like a slot wait (drainSlots starts it once
     // the run ended and a slot is free), so the launch request does not wait minutes for it.
     if (worktree && (await this.setup?.start(id)))
-      this.park(id, () => this.deferredLaunch(id, () => this.spawnLaunched(this.registry.listSessions().find((x) => x.id === id) ?? saved, project, plan, false)), {
+      this.park(id, () => this.deferredLaunch(id, () => this.spawnLaunched(this.registry.getSession(id) ?? saved, project, plan, false)), {
         text: firstPrompt,
         images,
       });
@@ -2490,10 +2610,10 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
         () => this.spawnLaunched(saved, project, plan, true),
         // Replayed with everything this call had (fork handle, images, opening prompt) but not its
         // git: that is done. A row restored after a restart takes the relaunch path instead.
-        () => this.deferredLaunch(id, () => this.spawnLaunched(this.registry.listSessions().find((x) => x.id === id) ?? saved, project, plan, false)),
+        () => this.deferredLaunch(id, () => this.spawnLaunched(this.registry.getSession(id) ?? saved, project, plan, false)),
         { text: firstPrompt, images },
       );
-    return this.merge(this.registry.listSessions().find((x) => x.id === id) ?? saved);
+    return this.merge(this.registry.getSession(id) ?? saved);
   }
 
   // The spawn half of launch: start the child (or the native harness) in the prepared tree and
@@ -2526,7 +2646,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
         throw err;
       }
       this.pushUpdate(id);
-      return this.merge(this.registry.listSessions().find((x) => x.id === id) ?? saved);
+      return this.merge(this.registry.getSession(id) ?? saved);
     }
 
     // A «Синергія» child (docs/specs/2026-11-06-synergy.md, decision 7) gets no skills overlay
@@ -2623,7 +2743,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       throw err;
     }
     this.pushUpdate(id);
-    return this.merge(this.registry.listSessions().find((x) => x.id === id) ?? saved);
+    return this.merge(this.registry.getSession(id) ?? saved);
   }
 
   // A launch replayed after waiting for a slot has nobody awaiting it, so a failure lands on the
@@ -2636,7 +2756,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       console.warn(`[supervisor] launch of session ${id} failed after waiting for a slot: ${(err as Error).message}`);
       // A launch cut short by the app quitting is not a failure: the row still waits, and the
       // next start replays it.
-      if (this.destroyed || !this.registry.listSessions().some((x) => x.id === id)) return;
+      if (this.destroyed || !this.registry.getSession(id)) return;
       this.registry.updateSession(id, { status: "error" });
       this.pushUpdate(id);
       this.endScheduleRun(id, { outcome: "failed", detail: (err as Error).message });
@@ -2647,7 +2767,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // fork handle is the row's own — a promoted chat keeps its conversation there until the
   // agent's first child records one; images did not survive the restart.
   private async relaunch(id: string, firstPrompt: string): Promise<void> {
-    const s = this.registry.listSessions().find((x) => x.id === id);
+    const s = this.registry.getSession(id);
     if (!s) return;
     this.refuseManagedClaude(s);
     const project = this.boundProject(s.projectId);
@@ -2785,7 +2905,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // runs in the parent's directory with no git and no editing tools, so the parent's
   // context is never touched and both run in parallel.
   async branchSession(parentId: string): Promise<Session> {
-    const s = this.registry.listSessions().find((x) => x.id === parentId);
+    const s = this.registry.getSession(parentId);
     if (!s) throw new Error("session not found");
     const g = this.boundProject(s.projectId);
     if (s.kind !== "agent") throw new Error("can only branch an agent session");
@@ -2796,7 +2916,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     let forkHandle = s.ompSessionFile;
     if (!forkHandle) {
       await this.refreshState(parentId);
-      forkHandle = this.registry.listSessions().find((x) => x.id === parentId)?.ompSessionFile;
+      forkHandle = this.registry.getSession(parentId)?.ompSessionFile;
     }
     if (!forkHandle) throw new Error("agent has no omp session yet — send a first message before branching");
 
@@ -2856,7 +2976,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // worktree, seeded with the original task + the branch diff. It audits with fresh
   // eyes; its conclusion can be poured back into the doer via mergeDiscussion.
   async reviewSession(parentId: string): Promise<Session> {
-    const s = this.registry.listSessions().find((x) => x.id === parentId);
+    const s = this.registry.getSession(parentId);
     if (!s) throw new Error("session not found");
     const g = this.boundProject(s.projectId);
     if (s.kind !== "agent") throw new Error("only agent sessions can be reviewed");
@@ -2926,7 +3046,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // card are cleared first (they describe old code). It takes an agent slot and waits for one in
   // the queue like any agent launch.
   async runTester(parentId: string, scope: QaRunScope): Promise<Session> {
-    const s = this.registry.listSessions().find((x) => x.id === parentId);
+    const s = this.registry.getSession(parentId);
     if (!s) throw new Error("session not found");
     const g = this.boundProject(s.projectId);
     // The app under test is the repository the session's preview runs from (multi-repo decision 7):
@@ -2949,7 +3069,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       worktree: s.worktree,
       worktreePath: s.worktreePath,
       taskId: s.taskId,
-      runningTester: !!activeTesterOf(this.registry.listSessions(), parentId),
+      runningTester: !!activeTesterOf(this.registry.listActiveSessions(), parentId),
       browserHost: !!browserHost(),
       platform: app.platform,
       previewConfig: previewConfig?.kind,
@@ -3021,14 +3141,14 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // Where a tester run works: its parent's session folder or worktree, the project checkout of an
   // in-place parent, or — a «Тестування» run on a branch — its testing copy's worktree.
   private testerCwd(child: Session): string {
-    const parent = this.registry.listSessions().find((x) => x.id === child.parentSessionId);
+    const parent = child.parentSessionId ? this.registry.getSession(child.parentSessionId) : undefined;
     const copy = parent || !child.parentSessionId ? undefined : this.registry.getTestingCopy(child.parentSessionId);
     return (parent && sessionFolderOf(parent)) || parent?.worktreePath || copy?.worktreePath || this.boundProject(child.projectId).localRepoPath;
   }
 
   // Spawn a tester child with its opening prompt; a failed spawn removes the row like «Ревізор».
   private async startTester(child: Session, cwd: string, prompt: string): Promise<void> {
-    if (!this.registry.listSessions().some((x) => x.id === child.id)) return; // discarded while it waited
+    if (!this.registry.getSession(child.id)) return; // discarded while it waited
     const configPath = await this.ompSkills(child, cwd, child.id);
     const extensionPath = await this.ompTriggers(child, cwd, child.id);
     const browserMcp = this.browser?.bindingFor(child.id);
@@ -3177,13 +3297,13 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // A «Тестування» run ended (or an api restart left it behind): retired like a QA run, the row kept
   // for the run's log. A row already gone (its parent was deleted) has nothing left to retire.
   async retireTestRun(id: string): Promise<void> {
-    if (!this.registry.listSessions().some((x) => x.id === id)) return;
+    if (!this.registry.getSession(id)) return;
     await this.retireTester(id);
   }
 
   // One session as the UI sees it (the live status over the row's), for a guard outside this service.
   sessionView(id: string): Session | undefined {
-    const s = this.registry.listSessions().find((x) => x.id === id);
+    const s = this.registry.getSession(id);
     return s ? this.merge(s) : undefined;
   }
 
@@ -3192,7 +3312,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // A tester's message is built from its verdicts on the card, not its last words
   // (docs/specs/2026-11-04-qa-tester-agent.md, decision 13); when every item passed, nothing is sent.
   async mergeDiscussion(childId: string, summary?: string): Promise<{ merged: true }> {
-    const c = this.registry.listSessions().find((x) => x.id === childId);
+    const c = this.registry.getSession(childId);
     if (!c) throw new Error("session not found");
     if ((c.kind !== "discussion" && c.kind !== "review") || !c.parentSessionId)
       throw new Error("not a discussion or review branch");
@@ -3202,7 +3322,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     if (c.testRun) throw new Error("a «Тестування» run is not merged: stop it on the «Тестування» page");
 
     if (c.tester === true) {
-      const taskId = this.registry.listSessions().find((x) => x.id === parentId)?.taskId;
+      const taskId = this.registry.getSession(parentId)?.taskId;
       // A card that cannot be read throws here and leaves the child intact.
       const card = taskId ? await getTask(this.auth.cloudClient(), taskId) : undefined;
       const handoff = qaHandoffText(c.name, c.id, card?.qaChecklist?.items ?? []);
@@ -3451,7 +3571,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
         // decision 5), by the hour it ended in. Managed omp prices every turn.
         try {
           const hour = new Date(Math.floor(Date.now() / 3_600_000) * 3_600_000).toISOString();
-          const model = entry.model ?? l.live.model ?? this.registry.listSessions().find((x) => x.id === id)?.model ?? "unknown";
+          const model = entry.model ?? l.live.model ?? this.registry.getSession(id)?.model ?? "unknown";
           this.registry.addUsageHour(id, { hour, model, calls: 1, modelMs: entry.ms ?? 0, ...entry.usage }, true);
         } catch {
           /* same rule as above */
@@ -3484,7 +3604,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // Captured off the assistant text of any task-born session (not just a PR flow), the FIRST
     // valid block of each kind winning, and written by applyTaskArtifact. Same tolerance as the
     // PR-URL scan above: the block may land in a later turn than the one that asked for it.
-    const taskId = this.registry.listSessions().find((x) => x.id === id)?.taskId;
+    const taskId = l.taskId;
     if (taskId) {
       for (const entry of reduced.entries) {
         if (entry.kind !== "assistant_text") continue;
@@ -3506,7 +3626,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       // The turn's reads, skills and doc changes go to the card while the transcript that
       // proves them is still in memory (docs/specs/2026-10-12-docs-tab-survives-restart.md).
       void this.queueTaskReport(id, l.transcript);
-      const row = this.registry.listSessions().find((x) => x.id === id);
+      const row = this.registry.getSession(id);
       // «Пауза на ліміті» (docs/specs/2026-12-03-usage-limit-pause.md): a turn the plan's usage limit
       // cut is not over. It rests at `paused_limit` — no `done`, no minion verdict consumed, no
       // scheduled run's answer — and the PR flags stay armed for the turn that continues it.
@@ -3596,6 +3716,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     if ((l.state.status === "thinking" || l.state.status === "tool") && !l.poll)
       l.poll = setInterval(() => this.refreshState(id), 2000);
     if (before !== l.state.status || e.type === "tool_execution_start" || spent) this.pushUpdate(id);
+    // A settled turn adds a child outside a running turn: the resident cap may stop another.
+    if (ACTIVE_STATUSES.includes(before) && !ACTIVE_STATUSES.includes(l.state.status)) this.capResident();
     // The questionnaire and the step open once their tool row is in the log, and close with that tool.
     const q = l.questionnaire;
     if (q && (e.type === "tool_execution_start" || e.type === "tool_execution_end") && "toolCallId" in e && e.toolCallId === q.toolCallId) {
@@ -3625,7 +3747,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   private async checkTurnEnd(id: string, settled: Session["status"], review: boolean): Promise<void> {
     // Best effort: a branch it could not read must not cost the conflict check below.
     await this.syncBranch(id).catch(() => {});
-    const s = this.registry.listSessions().find((x) => x.id === id);
+    const s = this.registry.getSession(id);
     const g = s && this.registry.listProjects().find((p) => p.id === s.projectId);
     // A «Розслідування» has no branch of its own: a merge in the operator's checkout is not its.
     if (!s || !g || s.kind !== "agent" || readsCheckoutOnly(s)) return;
@@ -3697,11 +3819,11 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // turn does not leave the panels stale. Only a session's own worktree: an agent on the
   // project checkout has no worktreePath, and a branch there may be the operator's own switch.
   private async syncBranch(id: string): Promise<void> {
-    const path = this.registry.listSessions().find((x) => x.id === id)?.worktreePath;
+    const path = this.registry.getSession(id)?.worktreePath;
     if (!path) return;
     const head = await this.worktree.workingBranch(path);
     // Re-read: the row may have moved (finished, merged) while git ran.
-    const s = this.registry.listSessions().find((x) => x.id === id);
+    const s = this.registry.getSession(id);
     if (!head || !s || s.worktreePath !== path || head === s.branch) return;
     this.registry.updateSession(id, { branch: head });
     this.pushUpdate(id);
@@ -3733,8 +3855,12 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
           /* bookkeeping only */
         }
       }
-      if (st.sessionId || st.sessionFile)
-        this.registry.updateSession(id, { ompSessionId: st.sessionId, ompSessionFile: st.sessionFile });
+      let row = this.registry.getSession(id);
+      if (!row) return;
+      // One read of the row, and a write only of what moved: the poll runs every 2 s per child.
+      const patch: Partial<Session> = {};
+      if ((st.sessionId || st.sessionFile) && (row.ompSessionId ?? undefined) !== (st.sessionId ?? undefined)) patch.ompSessionId = st.sessionId;
+      if ((st.sessionId || st.sessionFile) && (row.ompSessionFile ?? undefined) !== (st.sessionFile ?? undefined)) patch.ompSessionFile = st.sessionFile;
       // omp picks the model itself when the launch left it unset — a discussion branch, a
       // review, a chat — and the board has to be able to name what is actually running.
       // Settled once per child: omp is spawned with a fixed `--model`, so there is nothing
@@ -3742,16 +3868,21 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       // value is the launch parameter a relaunch reuses, not a reading of the current run.
       if (!l.modelResolved && st.model?.id) {
         l.modelResolved = true;
-        if (!this.registry.listSessions().find((x) => x.id === id)?.model)
-          this.registry.updateSession(id, { model: st.model.id });
+        if (!row.model) patch.model = st.model.id;
       }
       // Reasoning effort, unlike the model, is LIVE state: omp accepts `set_thinking_level`
       // mid-session (from the composer here, or from omp's own UI in a shared session file),
-      // so every poll reconciles rather than settling once. A write only when the value moved
-      // keeps this off the hot path — the poll runs every couple of seconds per live child.
-      if (st.thinkingLevel && this.registry.listSessions().find((x) => x.id === id)?.effort !== st.thinkingLevel)
-        this.registry.updateSession(id, { effort: st.thinkingLevel });
-      this.pushUpdate(id);
+      // so every poll reconciles rather than settling once.
+      if (st.thinkingLevel && row.effort !== st.thinkingLevel) patch.effort = st.thinkingLevel;
+      if (Object.keys(patch).length) row = this.registry.updateSession(id, patch);
+      // A full update only when something besides the silence clock moved since the last one
+      // (context, todos, model, effort, status, …); otherwise the clock alone, which the UI
+      // patches in place (docs/specs/2026-12-17-performance-16gb.md, decision 8).
+      const next = this.merge(row);
+      const prev = this.lastUpdate.get(id);
+      if (prev && updateSignature(prev) === updateSignature(next))
+        this.events.next({ type: "session_heartbeat", sessionId: id, lastEventAt: next.lastEventAt ?? Date.now() });
+      else this.emitUpdate(next);
     } catch {}
   }
 
@@ -3786,13 +3917,14 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   }
 
   // Wake a session without prompting it: the omp child respawns, switch_session reloads its
-  // saved transcript and doResume broadcasts `transcript_reset`, which is the whole point —
-  // after an app restart getTranscript() has nothing but the "dormant" notice to serve, so the
-  // chat reads empty until something rehydrates it. Deliberately NOT restartSession: this must
-  // never kill a live child, so pressing it mid-turn cannot destroy the running turn.
+  // saved transcript and doResume broadcasts `transcript_reset`. Opening a session no longer
+  // needs it — its log is read from the session file (sessionTranscript) — so this is the
+  // explicit «Продовжити» of a native harness and a wake asked for by hand. Deliberately NOT
+  // restartSession: this must never kill a live child, so pressing it mid-turn cannot destroy
+  // the running turn.
   async resume(id: string): Promise<{ ok: true }> {
     this.refuseRetiring(id);
-    const s = this.registry.listSessions().find((x) => x.id === id);
+    const s = this.registry.getSession(id);
     if (s?.native) {
       // Starts the harness on its saved conversation; a running one is left alone. «Продовжити»
       // of a native agent starts its TUI, so it takes an agent slot. The operator goes on by hand:
@@ -3812,7 +3944,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // continue: RESTART_RESUME_PROMPT for a turn the restart cut (`restartHold`), else
   // STOPPED_RESUME_PROMPT. A human's action, so the automatic continues count from zero.
   async continueStopped(id: string): Promise<Session> {
-    const row = this.registry.listSessions().find((x) => x.id === id);
+    const row = this.registry.getSession(id);
     if (!row) throw new Error("session not found");
     if (row.status !== "stopped" || row.archived) throw new Error("session is not stopped");
     if (row.native) await this.resume(id);
@@ -3824,7 +3956,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       const notice: Notice = { text: "Продовжено на твою команду.", code: "session_continued" };
       await this.sendAsKermanych(id, row.restartHold ? RESTART_RESUME_PROMPT : STOPPED_RESUME_PROMPT, "prompt", undefined, notice);
     }
-    const s = this.registry.listSessions().find((x) => x.id === id);
+    const s = this.registry.getSession(id);
     if (!s) throw new Error("session not found");
     return this.merge(s);
   }
@@ -3836,7 +3968,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // A human wrote: the automatic continues after the plan's usage limit count from zero again
     // (docs/specs/2026-12-03-usage-limit-pause.md, decision 5), and so do the ones after a restart
     // (docs/specs/2026-12-05-resume-agents-after-restart.md, decision 6).
-    const written = this.registry.listSessions().find((x) => x.id === id);
+    const written = this.registry.getSession(id);
     if (written?.limitResumes) this.registry.setLimitResumes(id, 0);
     if (written?.restartResumes) this.registry.setRestartResumes(id, 0);
     // `/minion` hands the session to «Посіпака» instead of taking it back: it must not attend the
@@ -3860,7 +3992,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // `loopTurn` marks the turn as the loop's before it starts, so its settle at `in_review` rides
   // with the flag (no «your turn» notification); a manual pass by the operator is not one.
   async sendLoopFeedback(id: string, text: string, opts: { loopTurn: boolean }): Promise<void> {
-    if (!this.registry.listSessions().some((x) => x.id === id)) throw new Error("session not found");
+    if (!this.registry.getSession(id)) throw new Error("session not found");
     const had = this.loopTurns.has(id);
     if (opts.loopTurn) this.loopTurns.add(id);
     else this.loopTurns.delete(id);
@@ -3876,10 +4008,21 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     this.pushUpdate(id);
   }
 
-  // Every session as the UI sees it (live status, slot wait, loopTurn) — the read PrLoopService
-  // polls by.
+  // Every session as the UI sees it (live status, slot wait, loopTurn), the whole history.
   mergedSessions(): Session[] {
     return this.registry.listSessions().map((s) => this.merge(s));
+  }
+
+  // The sessions still in play as the UI sees them (rowsInPlay): what PrLoopService polls and
+  // «Пульт» lists by. A merged session is in it only while this process still holds it.
+  activeSessions(): Session[] {
+    return this.rowsInPlay().map((s) => this.merge(s));
+  }
+
+  // One session as the UI sees it.
+  mergedSession(id: string): Session | undefined {
+    const s = this.registry.getSession(id);
+    return s && this.merge(s);
   }
 
   // `/minion` (docs/specs/2026-11-09-minion-takeover.md): the operator hands a session to
@@ -3889,7 +4032,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // stopped — a turn in progress is cut, like ■ — and woken on the same conversation before the
   // hand-over prompt goes in. A refusal is thrown, so the composer gets the text back.
   private async handToMinion(id: string, text: string, note: string): Promise<void> {
-    const row = this.registry.listSessions().find((x) => x.id === id);
+    const row = this.registry.getSession(id);
     if (!row) throw new Error("session not found");
     if (row.native) throw nativeUnsupported();
     this.refuseManagedClaude(row);
@@ -3938,7 +4081,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // MinionService: the run counts toward neither the failures nor the pause. A refusal is
   // thrown, so the composer gets the text back.
   private async takeBackFromMinion(id: string, text: string, note: string, deep: boolean): Promise<void> {
-    const row = this.registry.listSessions().find((x) => x.id === id);
+    const row = this.registry.getSession(id);
     if (!row) throw new Error("session not found");
     this.refuseManagedClaude(row);
     if (!minionTakebackAllowed(row))
@@ -3962,7 +4105,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       // The card loses «потрібне рішення» now, not at the next settle: the facts carry no verdict.
       void this.queueTaskReport(id, this.map.get(id)?.transcript);
       const body = minionTakebackPrompt(note, { deep });
-      const s = this.registry.listSessions().find((x) => x.id === id)!;
+      const s = this.registry.getSession(id)!;
       const prompt = deep ? await this.deepAnalysisOpening(s, body, this.sessionDir(s, this.boundProject(s.projectId))) : body;
       await this.sendAsKermanych(id, prompt, "prompt");
     } catch (err) {
@@ -4022,7 +4165,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     replay?: () => Promise<unknown>,
     opts: DeliverOpts = {},
   ): Promise<boolean> {
-    const row = this.registry.listSessions().find((x) => x.id === id);
+    const row = this.registry.getSession(id);
     if (!row) throw new Error("session not found");
     this.refuseRetiring(id);
     // Refused now, not after a wait: a parked message the harness cannot take would vanish on
@@ -4063,7 +4206,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     } catch {
       /* never let a bookkeeping write break message delivery */
     }
-    const s = this.registry.listSessions().find((x) => x.id === id);
+    const s = this.registry.getSession(id);
     // A harness command (operator-only) drives an RPC action instead of the model. It is
     // intercepted BEFORE the task-name capture and the trigger/helper passes: `/compact` is not
     // the ask, so it must neither name a fresh chat nor match an operator trigger. The typed
@@ -4316,7 +4459,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // pushes status on them). Same fields the ChatPage promotion writes, and the same owner
   // — the machine's signed-in user, whose worktree is about to run it.
   private async promotionCard(id: string): Promise<string> {
-    const chat = this.registry.listSessions().find((x) => x.id === id);
+    const chat = this.registry.getSession(id);
     if (!chat) throw new Error("session not found");
     if (chat.taskId) return chat.taskId;
     const userId = this.auth.current()?.userId;
@@ -4340,7 +4483,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // dormant or backlog row is persisted without waking anything — `doResume`/`launch` re-assert
   // it on the next spawn, and the state poll reconciles from omp either way.
   async setEffort(id: string, level: ThinkingLevel): Promise<Session> {
-    const s = this.registry.listSessions().find((x) => x.id === id);
+    const s = this.registry.getSession(id);
     if (!s) throw new Error("session not found");
     if (s.native) throw nativeUnsupported();
     const l = this.map.get(id);
@@ -4369,7 +4512,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // so a refused command never leaves the UI naming a model the agent is not on. A dormant row
   // is just persisted — launch/doResume apply it on the next spawn, and the poll reconciles.
   async setSessionModel(id: string, patch: { model?: string; provider?: string; effort?: ThinkingLevel }): Promise<Session> {
-    const s = this.registry.listSessions().find((x) => x.id === id);
+    const s = this.registry.getSession(id);
     if (!s) throw new Error("session not found");
     if (s.native) throw nativeUnsupported();
     const l = this.map.get(id);
@@ -4393,7 +4536,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // task it with resolving the conflicts + committing the merge, so the branch becomes
   // mergeable. Progress streams on the session's normal event feed.
   async resolveConflict(id: string): Promise<{ ok: true }> {
-    const s = this.registry.listSessions().find((x) => x.id === id);
+    const s = this.registry.getSession(id);
     if (!s) throw new Error("session not found");
     const g = this.boundProject(s.projectId);
     const dir = s.worktreePath || g.localRepoPath;
@@ -4440,7 +4583,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // with no conflicts is committed and pushed here, with no agent. Refused before git is touched:
   // a running turn, uncommitted changes (decision 3), no base, a failed fetch.
   async fixPrConflict(id: string): Promise<{ outcome: "agent" | "pushed" | "push_failed" }> {
-    const s = this.registry.listSessions().find((x) => x.id === id);
+    const s = this.registry.getSession(id);
     if (!s) throw new Error("session not found");
     const g = this.boundProject(s.projectId);
     // checkTurnEnd's rule: a retired worktree session has no tree to merge in, and the project
@@ -4556,7 +4699,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // `in_review` instead of `done` (onRpcEvent). The flag survives across turns, so a PR flow
   // that stops to ask the operator for a token still lands on review when it finally opens.
   async createPullRequest(id: string): Promise<{ ok: true }> {
-    const s = this.registry.listSessions().find((x) => x.id === id);
+    const s = this.registry.getSession(id);
     if (!s) throw new Error("session not found");
     if (s.kind !== "agent") throw new Error(`only agent sessions can open a pull request (this is a ${s.kind})`);
     await this.assertDocsGate(id);
@@ -4660,7 +4803,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // the turn settles back at `in_review` (the PR is still the outcome), and there is no PR URL
   // to wait for.
   async commitChanges(id: string): Promise<{ ok: true }> {
-    const s = this.registry.listSessions().find((x) => x.id === id);
+    const s = this.registry.getSession(id);
     if (!s) throw new Error("session not found");
     if (s.kind !== "agent") throw new Error(`only agent sessions can commit and push (this is a ${s.kind})`);
     await this.assertDocsGate(id);
@@ -4762,7 +4905,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // "stored" when a repository's URL changed, "opened" when only the flag did, "" for nothing.
   private storePrUrls(id: string, l: Live | undefined, urls: { owner: string | undefined; url: string }[], replace: boolean): "stored" | "opened" | "" {
     if (!urls.length) return "";
-    const row = this.registry.listSessions().find((x) => x.id === id);
+    const row = this.registry.getSession(id);
     if (!row) return "";
     let prUrl = row.prUrl;
     const extraRepos = (row.extraRepos ?? []).map((r) => ({ ...r }));
@@ -4838,7 +4981,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
 
   // The row of a «Синергія» session and its worktree, or the refusal every Синергія action shares.
   private synergyRow(id: string): { s: Session & { synergy: NonNullable<Session["synergy"]> }; dir: string } {
-    const s = this.registry.listSessions().find((x) => x.id === id);
+    const s = this.registry.getSession(id);
     if (!s) throw new Error("session not found");
     if (!s.synergy) throw new Error("not a «Синергія» session");
     if (!s.worktreePath) throw new Error("the «Синергія» session has no worktree");
@@ -4863,7 +5006,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // nothing was committed — the row is gone or no longer a Синергія, or the tree is clean.
   // Throws git's failure; run it inside synergySerial.
   private async checkpointSynergy(id: string, asks: readonly { request: string; page?: string }[]): Promise<boolean> {
-    const s = this.registry.listSessions().find((x) => x.id === id);
+    const s = this.registry.getSession(id);
     if (!s?.synergy || !s.worktreePath) return false;
     if (!(await this.worktree.hasUncommitted(s.worktreePath))) return false;
     await this.worktree.checkpointAll(s.worktreePath, `${synergyCheckpointMessage(asks)}\n\nCo-Authored-By: ${KERMANYCH_COAUTHOR}`);
@@ -4876,7 +5019,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   private synergyCheckpointFailed(id: string, asks: readonly { request: string; page?: string }[], err: unknown): void {
     const reason = (err as Error)?.message ?? String(err);
     console.warn(`[supervisor] «Синергія» checkpoint of session ${id} failed: ${reason}`);
-    if (!this.registry.listSessions().some((x) => x.id === id)) return;
+    if (!this.registry.getSession(id)) return;
     this.synergyAsks.set(id, [...asks, ...(this.synergyAsks.get(id) ?? [])]);
     if (this.map.has(id))
       this.appendEntry(id, this.noticeEntry({ text: `Не вдалося зберегти крок «Синергії»: ${reason}`, code: "synergy_checkpoint_failed", params: { reason } }, "warn"));
@@ -4978,7 +5121,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       await this.withSlot(
         session,
         () => this.spawnLaunched(session, project, plan, false),
-        () => this.deferredLaunch(id, () => this.spawnLaunched(this.registry.listSessions().find((x) => x.id === id) ?? session, project, plan, false)),
+        () => this.deferredLaunch(id, () => this.spawnLaunched(this.registry.getSession(id) ?? session, project, plan, false)),
         { text: prompt },
       );
     } catch (err) {
@@ -4992,7 +5135,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // The prototyping conversation is never resumed again.
     if (s.ompSessionFile) await rm(s.ompSessionFile, { force: true }).catch(() => {});
     this.pushUpdate(id);
-    return this.merge(this.registry.listSessions().find((x) => x.id === id) ?? session);
+    return this.merge(this.registry.getSession(id) ?? session);
   }
 
   // «Задача →» (docs/specs/2026-11-09-merge-design-into-synergy.md, decision 2): the prototype's
@@ -5052,7 +5195,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // Sync for a call a child waits on, so its refusals throw at once; a promise for a form or step
   // kept through a restart, whose answer is delivered as a message.
   answerUi(id: string, res: RpcExtensionUIResponse): void | Promise<void> {
-    if (this.registry.listSessions().find((x) => x.id === id)?.native) throw nativeUnsupported();
+    if (this.registry.getSession(id)?.native) throw nativeUnsupported();
     const kept = this.kept.get(id);
     if (kept?.callId === res.id) return this.answerKept(id, kept, res);
     const l = this.map.get(id);
@@ -5160,7 +5303,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     this.kept.delete(id);
     this.registry.clearPendingHostCall(id, kept.callId);
     // The operator's answer: the automatic continues count from zero, as after their message.
-    const row = this.registry.listSessions().find((x) => x.id === id);
+    const row = this.registry.getSession(id);
     if (row?.restartResumes) this.registry.setRestartResumes(id, 0);
     if (row?.limitResumes) this.registry.setLimitResumes(id, 0);
     try {
@@ -5193,21 +5336,60 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     if (kept?.kind !== "human_step" || kept.callId !== callId) return;
     this.kept.delete(id);
     const text = keptCallPrompt(HAND_TO_OPERATOR_TOOL, this.stepResult(kept.step, kept.ran ?? kept.step.command, end).text);
-    const row = this.registry.listSessions().find((x) => x.id === id);
+    const row = this.registry.getSession(id);
     void this.deliver(id, text, row && this.turnRunning(row) ? "follow_up" : "prompt", undefined, false).catch((err: unknown) => {
       console.warn(`[supervisor] the kept step's result of session ${id} was not delivered: ${(err as Error).message}`);
     });
     this.pushUpdate(id);
   }
 
-  // What the log says of a kept call, where the log is built: after a wake's rehydrate, and as the
-  // dormant log's only row. Synthesised, so a fixed id is enough.
-  private keptNotice(kept: KeptCall): TranscriptEntry {
-    const notice: Notice =
-      kept.kind === "questionnaire"
+  // What the log says of a kept call, where the log is built: after a wake's rehydrate, under the
+  // dormant log, and under a Live's log when the idle stop kept it. Synthesised, so a fixed id is
+  // enough.
+  private keptNotice(kept: KeptCall & { idle?: true }): TranscriptEntry {
+    const notice: Notice = kept.idle
+      ? kept.kind === "questionnaire"
+        ? { text: "Агента зупинено після 15 хв тиші, поки анкета чекала відповіді · анкета та сама — відповідь піде агенту новим повідомленням", code: "idle_questionnaire_kept" }
+        : { text: "Агента зупинено після 15 хв тиші, поки крок для людини чекав на вас · крок той самий — результат піде агенту новим повідомленням", code: "idle_human_step_kept" }
+      : kept.kind === "questionnaire"
         ? { text: "Керманич перезапустився, поки анкета чекала відповіді · анкета та сама — відповідь піде агенту новим повідомленням", code: "restart_questionnaire_kept" }
         : { text: "Керманич перезапустився, поки крок для людини чекав на вас · крок той самий — результат піде агенту новим повідомленням", code: "restart_human_step_kept" };
     return { kind: "notice", id: "restart-kept", at: this.stamp(), level: "info", text: notice.text, code: notice.code };
+  }
+
+  // The idle stop of a child that waits on the operator (docs/specs/2026-12-17-performance-16gb.md,
+  // decision 3) takes a restart's path (restoreKeptCalls): an open form or a step whose command
+  // has not run is kept with no child — still on screen, `restored`, its answer going to the agent
+  // as a message (answerKept) — and the session keeps waiting on it, so `merge` still reads
+  // `waiting_input`. The Live rests the way a wake rests it, the turn closed, and its log says
+  // why. A dialog of omp's own cannot be kept: that turn ends `stopped`, as a restart leaves it.
+  // Runs before the stop, so onExit's drops find nothing to clear off the row.
+  private keepOnIdleStop(id: string, l: Live): void {
+    if (l.live.status !== "waiting_input") return;
+    const q = l.questionnaire;
+    const step = l.humanStep;
+    const call: KeptCall | undefined = q?.started
+      ? { kind: "questionnaire", callId: q.callId, toolCallId: q.toolCallId, questions: q.questions, ...(q.draft ? { draft: q.draft } : {}) }
+      : step?.started && !step.terminalId
+        ? { kind: "human_step", callId: step.callId, toolCallId: step.toolCallId, step: step.step }
+        : undefined;
+    l.questionnaire = undefined;
+    l.humanStep = undefined;
+    const rested: SessionStatus = call ? "done" : "stopped";
+    l.state = { status: rested };
+    l.live.status = rested;
+    l.live.pendingUiRequest = undefined;
+    // The row never holds `waiting_input` (the Live does); one still at a launch's or a turn's
+    // status would read as running once the Live is gone.
+    const row = this.registry.getSession(id);
+    if (!call || (row && ACTIVE_STATUSES.includes(row.status))) this.registry.updateSession(id, { status: rested });
+    if (call) {
+      const kept = { ...call, idle: true as const };
+      this.kept.set(id, kept);
+      this.registry.setPendingHostCall(id, JSON.stringify(call));
+      this.appendEntry(id, this.keptNotice(kept));
+    }
+    this.pushUpdate(id);
   }
 
   // The open form on the row, so a restart can show it again. Not while the app quits: its stop
@@ -5273,7 +5455,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     const refuse = (reason: string) =>
       l.rpc.hostToolResult(call.id, [{ type: "text", text: `The step was not shown to the operator: ${reason} Fix the call and hand the step over again.` }], { isError: true });
     if ("error" in read) return refuse(read.error);
-    const s = this.registry.listSessions().find((x) => x.id === id);
+    const s = this.registry.getSession(id);
     const roots = s ? this.humanStepRoots(s) : [];
     const place = humanStepPlace(realPath(read.step.cwd), roots.map((r) => ({ path: realPath(r.path), place: r.place })));
     if (!place) {
@@ -5336,7 +5518,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   ): { terminalId: string; ran: string } {
     const command = typeof run.command === "string" ? run.command.trim() : "";
     if (!command) throw new CodedError("human_step_empty", "Команда порожня: впишіть, що запустити.");
-    const s = this.registry.listSessions().find((x) => x.id === id);
+    const s = this.registry.getSession(id);
     if (!this.terminals || !s) throw new CodedError("human_step_failed", "no terminal on this machine", { reason: "no terminal on this machine" });
     try {
       const info = this.terminals.openStep({
@@ -5393,19 +5575,19 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // …and so does a pause on the plan's usage limit: nothing continues it any more.
     const paused = this.dropLimitPause(id);
     // …and a turn the app's restart cut, whose continue waits for a slot, is not continued either.
-    const cut = this.registry.listSessions().find((x) => x.id === id)?.turnOpenAt !== undefined;
+    const cut = this.registry.getSession(id)?.turnOpenAt !== undefined;
     // A session waiting for a slot has nothing running: stopping it takes it off the queue and
     // drops its pending message. A parked launch never got a child, so its row rests `stopped`,
     // like a paused session whose continue was waiting, and like a cut turn's.
     if (this.unpark(id)) {
       if (cut) this.closeTurn(id);
-      const row = this.registry.listSessions().find((x) => x.id === id);
+      const row = this.registry.getSession(id);
       if (paused || cut || (row?.status === "queued" && !this.map.has(id) && !this.native?.isRunning(id))) this.settleStopped(id);
       this.pushUpdate(id);
       this.drainSlots();
       return;
     }
-    if (this.registry.listSessions().find((x) => x.id === id)?.native) {
+    if (this.registry.getSession(id)?.native) {
       // Resolves once the harness exited; its exit already wrote `stopped`.
       await this.requireNative().stop(id);
       this.pushUpdate(id);
@@ -5443,7 +5625,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // Recover a wedged/stuck agent: kill the (possibly unresponsive) omp child and respawn it,
   // rehydrating the conversation from its saved session file. No prompt — a continuation.
   async restartSession(id: string): Promise<{ ok: true }> {
-    const s = this.registry.listSessions().find((x) => x.id === id);
+    const s = this.registry.getSession(id);
     if (s?.native) {
       // A TUI respawn: a running agent keeps its slot across it, a stopped one waits for one.
       const native = this.requireNative();
@@ -5476,7 +5658,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // Before the worktree goes: the preview runs in it. PREVIEW_DIR goes too (decision 3), and
     // the device's clone (mobile decision 4).
     await this.preview?.forget(id);
-    const s = this.registry.listSessions().find((x) => x.id === id);
+    const s = this.registry.getSession(id);
     if (s?.native) await this.native?.stop(id);
     const l = this.map.get(id);
     if (l) {
@@ -5533,7 +5715,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // at. Opening it again wakes it like any dormant session after a restart: the history is
   // re-read from omp's own file.
   async setArchived(id: string, archived: boolean): Promise<void> {
-    const s = this.registry.listSessions().find((x) => x.id === id);
+    const s = this.registry.getSession(id);
     if (!s) throw new Error("session not found");
     if (archived && ACTIVE_STATUSES.includes(this.merge(s).status)) {
       throw new Error("cannot archive an active agent");
@@ -5554,6 +5736,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // An archived session leaves the board, and its preview with it (decision 7): the device
     // shuts down and keeps its clone (mobile decision 11).
     if (archived) await this.preview?.stop(id);
+    // …and its session-browser view, keeping the last address so a restored session can open it
+    // again (docs/specs/2026-12-17-performance-16gb.md, decision 14).
+    if (archived) browserHost()?.closeView(id);
     this.registry.updateSession(id, { archived });
     this.pushUpdate(id);
   }
@@ -5562,7 +5747,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // registry row — it never touches the omp session, worktree or transcript — so it is
   // allowed in any state. An empty name is refused: a row must keep a handle in the list.
   renameSession(id: string, name: string): Session {
-    const s = this.registry.listSessions().find((x) => x.id === id);
+    const s = this.registry.getSession(id);
     if (!s) throw new Error("session not found");
     const trimmed = name.trim();
     if (!trimmed) throw new Error("name is empty");
@@ -5642,7 +5827,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // A multi-repo session's other repositories come in `repos`, each with the same figures
   // (docs/specs/2026-12-05-multi-repo-tasks.md, decision 7), and the gate covers every repository.
   async finishInfo(id: string): Promise<{ branch: string; target: string; ahead: number; behind: number; dirty: boolean; conflicts: string[]; files: ChangedFile[]; docsGate: DocsGate; repos?: RepoChanges[] }> {
-    const s = this.registry.listSessions().find((x) => x.id === id);
+    const s = this.registry.getSession(id);
     if (!s) throw new Error("session not found");
     const g = this.boundProject(s.projectId);
     if (s.worktree && !s.worktreePath) throw new Error("session has no worktree — reopen it to continue");
@@ -5687,7 +5872,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // the event path and inside «Завершити», neither of which a report may break.
   private async queueTaskReport(id: string, entries?: readonly TranscriptEntry[]): Promise<void> {
     try {
-      const row = this.registry.listSessions().find((x) => x.id === id);
+      const row = this.registry.getSession(id);
       if (!row?.taskId || row.kind !== "agent") return;
       const repo = this.registry.listProjects().find((p) => p.id === row.projectId)?.localRepoPath;
       let changedFiles: ChangedFile[] | undefined;
@@ -5715,7 +5900,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       // The facts are read again after the diff: two writes queued close together (a turn's end,
       // then the minion result it produced) can finish their diffs in either order, and the one
       // that enqueues last must carry the session as it is now — not as it was when it started.
-      const now = this.registry.listSessions().find((x) => x.id === id) ?? row;
+      const now = this.registry.getSession(id) ?? row;
       const write = taskReportsWrite({ session: this.merge(now), at: new Date().toISOString(), entries, changedFiles });
       this.registry.enqueueTaskReport(row.taskId, write);
     } catch (err) {
@@ -5729,7 +5914,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // With the project's documentation switch off nothing is read and the gate is `enabled: false`.
   // A multi-repo session is gated per repository, by that repository's own project (decision 7).
   async docsGate(id: string): Promise<DocsGate> {
-    const s = this.registry.listSessions().find((x) => x.id === id);
+    const s = this.registry.getSession(id);
     if (!s) throw new Error("session not found");
     const others = this.linkedRepos(s).repos;
     if (!this.project(s.projectId).docsRequired && !others.some((r) => r.project.docsRequired)) return { enabled: false, failures: [] };
@@ -5784,7 +5969,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // override wins. sendAsKermanych revives a dormant
   // session. `sent: false` means nothing was missing and no prompt went out.
   async completeDocs(id: string): Promise<{ sent: boolean; failures: DocsGateFailure[] }> {
-    const s = this.registry.listSessions().find((x) => x.id === id);
+    const s = this.registry.getSession(id);
     if (!s) throw new Error("session not found");
     if (s.kind !== "agent") throw new Error(`only agent sessions can complete documentation (this is a ${s.kind})`);
     const { failures, repos } = await this.docsGate(id);
@@ -5807,7 +5992,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // path as writeDoc, for `.kermanych/preview.json`, with the `preview-config` skill inlined and
   // the file's current validation error, if any, in the prompt.
   async configurePreview(id: string): Promise<{ sent: true }> {
-    const s = this.registry.listSessions().find((x) => x.id === id);
+    const s = this.registry.getSession(id);
     if (!s) throw new Error("session not found");
     if (s.kind !== "agent") throw new Error(`only agent sessions can configure the live preview (this is a ${s.kind})`);
     const config = this.preview?.info(id).config;
@@ -5830,7 +6015,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // from (core previewProjectId). The running preview stops first: a session has one at a time.
   // The first repository that has a preview is the default and carries no mark.
   async setPreviewRepo(id: string, projectId: string): Promise<Session> {
-    const s = this.registry.listSessions().find((x) => x.id === id);
+    const s = this.registry.getSession(id);
     if (!s) throw new Error("session not found");
     const repos = s.extraRepos ?? [];
     if (s.kind !== "agent" || !repos.length) throw new Error("only a session of several repositories picks the repository of its preview");
@@ -5856,12 +6041,12 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // one without a worktree of its own, a turn or a setup in flight, a project of another
   // workspace or not bound here, a repository that already has the branch.
   async addSessionRepo(id: string, projectId: string): Promise<Session> {
-    const row = this.registry.listSessions().find((x) => x.id === id);
+    const row = this.registry.getSession(id);
     if (!row) throw new Error("session not found");
     if (row.kind !== "agent" || row.synergy || row.worktreeConfig) throw new Error("only a task's agent session takes another repository");
     if (row.native) throw new CodedError("repo_add_native", "Нативна сесія працює в одному репозиторії: кілька репозиторіїв потребують режиму «Керманич».");
     if (!row.worktree || !row.worktreePath) throw new CodedError("repo_add_no_worktree", "Додати репозиторій можна лише до сесії, яка працює у власному worktree.");
-    if (this.turnRunning(row) || this.waiting.has(id) || this.resuming.has(id) || this.setup?.running(id) || activeTesterOf(this.registry.listSessions(), id))
+    if (this.turnRunning(row) || this.waiting.has(id) || this.resuming.has(id) || this.setup?.running(id) || activeTesterOf(this.registry.listActiveSessions(), id))
       throw new CodedError("repo_add_busy", "Агент зараз працює — додайте репозиторій, коли хід завершиться.");
     const g = this.boundProject(row.projectId);
     const added = this.project(projectId);
@@ -5920,7 +6105,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       this.pushUpdate(id);
       throw err;
     }
-    const saved = this.registry.listSessions().find((x) => x.id === id)!;
+    const saved = this.registry.getSession(id)!;
     if (old && saved.ompSessionFile !== old) await removeOmpSessionFiles(old);
     // The card names the new set, so a relaunch takes the same repositories.
     if (row.taskId)
@@ -5936,7 +6121,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
         : undefined;
     const { branch, folder, entries } = this.crossRepoEntries(saved);
     await this.sendAsKermanych(id, repoAddedNotice(branch, folder, entries, added.name, !!move), "prompt", undefined, stale);
-    return this.merge(this.registry.listSessions().find((x) => x.id === id) ?? saved);
+    return this.merge(this.registry.getSession(id) ?? saved);
   }
 
   // A resting session's child goes, so that its next start is a fresh spawn: another directory,
@@ -5962,7 +6147,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // GET /sessions/:id/worktree-setup/logs?since= (decision 4).
   async worktreeSetupLogs(id: string, since: number): Promise<WorktreeSetupLogs> {
     if (!this.setup) throw new Error("worktree setup is not available");
-    if (!this.registry.listSessions().some((x) => x.id === id)) throw new Error("session not found");
+    if (!this.registry.getSession(id)) throw new Error("session not found");
     return this.setup.logLines(id, since);
   }
 
@@ -5970,7 +6155,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // rewrites `node_modules` under the turn's commands. A message sent meanwhile waits for it.
   async rerunWorktreeSetup(id: string): Promise<{ ok: true }> {
     if (!this.setup) throw new Error("worktree setup is not available");
-    const s = this.registry.listSessions().find((x) => x.id === id);
+    const s = this.registry.getSession(id);
     if (!s) throw new Error("session not found");
     if (s.kind !== "agent" || !s.worktree || !s.worktreePath) throw new Error("only an agent session with a worktree has a worktree setup");
     const status = this.merge(s).status;
@@ -5984,7 +6169,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // «Налаштувати» (decision 12): like «Доручити агенту», for `.kermanych/worktree.json`, with the
   // `worktree-config` skill inlined and the file's current validation error, if any.
   async configureWorktreeSetup(id: string): Promise<{ sent: true }> {
-    const s = this.registry.listSessions().find((x) => x.id === id);
+    const s = this.registry.getSession(id);
     if (!s) throw new Error("session not found");
     if (s.kind !== "agent" || !s.worktreePath) throw new Error("only an agent session with a worktree has a worktree setup");
     const { status } = await readWorktreeConfig(s.worktreePath);
@@ -6004,11 +6189,11 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // harness's own and takes none — the stage says it there.
   private async showSetupFailure(id: string): Promise<void> {
     if (!this.setup || !this.map.has(id)) return;
-    const before = this.registry.listSessions().find((x) => x.id === id);
+    const before = this.registry.getSession(id);
     if (!before || before.native || before.worktreeSetup?.state !== "failed" || before.worktreeSetup.noticeShown) return;
     const tail = await this.setup.tail(id, SETUP_TAIL_FOR_NOTICE);
     // Read again after the await: a rerun may have started meanwhile.
-    const run = this.registry.listSessions().find((x) => x.id === id)?.worktreeSetup;
+    const run = this.registry.getSession(id)?.worktreeSetup;
     if (run?.state !== "failed" || run.noticeShown || !this.map.has(id)) return;
     this.registry.setWorktreeSetup(id, { ...run, noticeShown: true });
     const reason = setupFailureReason(run);
@@ -6020,12 +6205,12 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // there is nothing to tell. Shows the notice first when the log has not had it.
   private async setupFailureParagraph(id: string): Promise<string> {
     if (!this.setup) return "";
-    const before = this.registry.listSessions().find((x) => x.id === id)?.worktreeSetup;
+    const before = this.registry.getSession(id)?.worktreeSetup;
     if (before?.state !== "failed" || before.modelTold) return "";
     await this.showSetupFailure(id);
     const tail = await this.setup.tail(id, SETUP_TAIL_FOR_MODEL);
     // Read again after the awaits: the notice marked the row, and a rerun may have started.
-    const run = this.registry.listSessions().find((x) => x.id === id)?.worktreeSetup;
+    const run = this.registry.getSession(id)?.worktreeSetup;
     if (run?.state !== "failed" || run.modelTold) return "";
     this.registry.setWorktreeSetup(id, { ...run, modelTold: true });
     return setupFailurePrompt(run, tail);
@@ -6036,7 +6221,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // on the project's rules — the operator asked for it by name. A multi-repo session writes it in
   // the repository whose side of the contract it describes (core docsWriteRepo), named in the prompt.
   async writeDoc(id: string, kind: DocsWriteKind): Promise<{ sent: true }> {
-    const s = this.registry.listSessions().find((x) => x.id === id);
+    const s = this.registry.getSession(id);
     if (!s) throw new Error("session not found");
     if (s.kind !== "agent") throw new Error(`only agent sessions can write documentation (this is a ${s.kind})`);
     let block = "";
@@ -6054,12 +6239,12 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // operator's decision on one. The card or Jira issue itself is created by the UI under the
   // operator's own credentials; this only records where the finding went.
   listFindings(id: string): AgentFinding[] {
-    if (!this.registry.listSessions().some((s) => s.id === id)) throw new Error("session not found");
+    if (!this.registry.getSession(id)) throw new Error("session not found");
     return this.registry.listFindings(id);
   }
 
   resolveFinding(id: string, findingId: string, next: { status: "filed"; target: FindingTarget } | { status: "dismissed" }): AgentFinding {
-    if (!this.registry.listSessions().some((s) => s.id === id)) throw new Error("session not found");
+    if (!this.registry.getSession(id)) throw new Error("session not found");
     const f = this.registry.resolveFinding(id, findingId, next);
     this.pushUpdate(id);
     return f;
@@ -6109,7 +6294,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // `repo`: the repository's project id. Without it the path is a «Файли» one: relative to the
   // worktree, or for a multi-repo session to its session folder.
   async fileDiff(id: string, path: string, repo?: string): Promise<SplitDiff> {
-    const s = this.registry.listSessions().find((x) => x.id === id);
+    const s = this.registry.getSession(id);
     if (!s) throw new Error("session not found");
     const g = this.boundProject(s.projectId);
     if (s.worktree && !s.worktreePath) throw new Error("session has no worktree — reopen it to continue");
@@ -6121,14 +6306,14 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
 
   // The Файли tab's reads: the path guard lives in the worktree service.
   async sessionTree(id: string, path: string): Promise<TreeEntry[]> {
-    const s = this.registry.listSessions().find((x) => x.id === id);
+    const s = this.registry.getSession(id);
     if (!s) throw new Error("session not found");
     return this.worktree.listTree(this.sessionDir(s, this.boundProject(s.projectId)), path);
   }
 
   // `repo`: one repository's file by its path in that repository («Зміни», «Документація»).
   async sessionFile(id: string, path: string, repo?: string): Promise<FileContent> {
-    const s = this.registry.listSessions().find((x) => x.id === id);
+    const s = this.registry.getSession(id);
     if (!s) throw new Error("session not found");
     return this.worktree.readFileContent(this.sessionDir(s, this.boundProject(s.projectId), repo), path);
   }
@@ -6140,7 +6325,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // repository's project id, for a multi-repo session; without it such a session's path starts
   // with the repository's folder, as its card lists it.
   async sessionDoc(id: string, path: string, repo?: string): Promise<SessionDoc> {
-    const s = this.registry.listSessions().find((x) => x.id === id);
+    const s = this.registry.getSession(id);
     if (!s) throw new Error("session not found");
     const g = this.boundProject(s.projectId);
     const at = !repo && s.extraRepos?.length ? this.folderPath(s, path) : undefined;
@@ -6252,7 +6437,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
 
   // Same resolution as sessionFile; the bytes back the viewer's preview mode (PDF).
   async sessionRaw(id: string, path: string, repo?: string): Promise<{ bytes: Buffer; contentType: string } | null> {
-    const s = this.registry.listSessions().find((x) => x.id === id);
+    const s = this.registry.getSession(id);
     if (!s) throw new Error("session not found");
     return this.worktree.readFileBytes(this.sessionDir(s, this.boundProject(s.projectId), repo), path);
   }
@@ -6260,7 +6445,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // Decisions 7–8: the first install the agent made itself, or `node_modules` it borrowed, on
   // the row. `nth`: its place among the session's shell commands in the transcript.
   private noteSelfInstall(id: string, l: Live, command: string, at: number): void {
-    const s = this.registry.listSessions().find((x) => x.id === id);
+    const s = this.registry.getSession(id);
     if (!s || !selfInstallEligible(s)) return;
     const nth = l.transcript.filter((x) => x.kind === "tool" && x.tool === "bash").length;
     if (recordSelfInstall(this.registry, s, [{ command, at, nth }])) this.pushUpdate(id);
@@ -6361,7 +6546,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // commit, check or remove, so only the rest runs — and no gate, which guards commits this
   // branch can no longer get from Kermanych.
   async finishSession(id: string, opts: { skipDocsGate?: boolean } = {}): Promise<{ finished: true; branch: string }> {
-    const s = this.registry.listSessions().find((x) => x.id === id);
+    const s = this.registry.getSession(id);
     if (!s) throw new Error("session not found");
     const g = this.boundProject(s.projectId);
     if (s.kind !== "agent")
@@ -6406,7 +6591,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       this.dropKept(id);
       // A «Тестувальник» run of this session stops before the worktree it tests in goes
       // (docs/specs/2026-11-04-qa-tester-agent.md, decision 13). closeMerged finishes through here.
-      for (const t of this.registry.listSessions().filter((x) => x.parentSessionId === id && x.tester === true && x.status !== "merged"))
+      for (const t of this.registry.listActiveSessions().filter((x) => x.parentSessionId === id && x.tester === true && x.status !== "merged"))
         await this.retireTester(t.id);
       await this.queueTaskReport(id, this.map.get(id)?.transcript);
 
@@ -6415,6 +6600,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       // Before the worktree goes: the preview runs in it (decision 7). The device's clone goes
       // with it (mobile decision 4). So does a worktree setup still running there.
       await this.preview?.retire(id);
+      // Its session-browser view goes too (docs/specs/2026-12-17-performance-16gb.md, decision 14).
+      browserHost()?.close(id);
       await this.setup?.stop(id);
       if (s.native) await this.native?.stop(id);
       const l = this.map.get(id);
@@ -6452,6 +6639,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       this.dropKept(id);
       await this.queueTaskReport(id, this.map.get(id)?.transcript);
       this.unpark(id);
+      browserHost()?.close(id);
       const l = this.map.get(id);
       if (l) { l.live.status = "stopped"; this.stopPoll(l); await l.rpc.stop(); this.map.delete(id); this.toolDetails.dropSession(id); this.skillLabels.delete(id); }
       this.registry.updateSession(id, { status: "merged" });
@@ -6469,7 +6657,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // instruction to build what the investigation found — promoteChatToAgent's path for a row that
   // already carries its card. A failed launch puts the row and the card's mode back.
   async fixInvestigation(id: string): Promise<Session> {
-    const s = this.registry.listSessions().find((x) => x.id === id);
+    const s = this.registry.getSession(id);
     if (!s) throw new Error("session not found");
     if (s.kind !== "agent" || !s.investigation) throw new Error("not an investigation session");
     if (!s.taskId) throw new Error("the investigation has no card");
@@ -6479,7 +6667,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     let forkHandle = s.ompSessionFile;
     if (!forkHandle) {
       await this.refreshState(id);
-      forkHandle = this.registry.listSessions().find((x) => x.id === id)?.ompSessionFile;
+      forkHandle = this.registry.getSession(id)?.ompSessionFile;
     }
     if (!forkHandle) throw new Error("the investigation has no conversation yet");
 
@@ -6529,7 +6717,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // «Попросити прибрати» (docs/specs/2026-12-15-feature-port-guide.md, decision 7): the agent gets the
   // version's word hits and the reviewer's notes, and is asked for a whole new version.
   async askPortGuideFix(id: string, version: number): Promise<void> {
-    const s = this.registry.listSessions().find((x) => x.id === id);
+    const s = this.registry.getSession(id);
     if (!s) throw new Error("session not found");
     if (s.kind !== "agent" || !s.featurePort) throw new Error("not a feature-port session");
     if (s.status === "merged") throw new Error("the feature port is finished — reopen it first");
@@ -6542,7 +6730,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // «Знахідка» (decision 9): the agent files its conclusion through `report_finding`. Kermanych's
   // own prompt, like «Закоміти»: it only routes what the conversation already holds.
   async fileInvestigationFinding(id: string): Promise<void> {
-    const s = this.registry.listSessions().find((x) => x.id === id);
+    const s = this.registry.getSession(id);
     if (!s) throw new Error("session not found");
     if (s.kind !== "agent" || !s.investigation) throw new Error("not an investigation session");
     if (s.status === "merged") throw new Error("the investigation is finished — reopen it first");
@@ -6562,7 +6750,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // every repository that needs a PR — one with a stored URL, or whose branch carries work past
   // its base — and is `merged` only when all of them are; `pulls` says which are not yet.
   async prCheck(id: string): Promise<PrCheck> {
-    const row = this.registry.listSessions().find((x) => x.id === id);
+    const row = this.registry.getSession(id);
     if (!row) throw new Error("session not found");
     const s = this.merge(row);
     const g = this.registry.listProjects().find((p) => p.id === s.projectId);
@@ -6766,7 +6954,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // the base instead. The omp child resumes lazily on the next message, rehydrating its
   // saved conversation.
   async reopenSession(id: string): Promise<Session> {
-    const s = this.registry.listSessions().find((x) => x.id === id);
+    const s = this.registry.getSession(id);
     if (!s) throw new Error("session not found");
     const g = this.boundProject(s.projectId);
     if (s.kind !== "agent") throw new Error(`${s.kind} sessions can't be reopened`);
@@ -6776,7 +6964,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       if (s.status !== "merged") throw new Error("session is not finished");
       this.registry.updateSession(id, { status: "done" });
       this.pushUpdate(id);
-      return this.merge(this.registry.listSessions().find((x) => x.id === id)!);
+      return this.merge(this.registry.getSession(id)!);
     }
     if (!s.worktree) throw new Error("in-place sessions can't be reopened — create a new task");
     if (s.worktreePath) throw new Error("session already has a worktree");
@@ -6822,12 +7010,12 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // message waits for the run.
     await this.setup?.start(id);
     this.pushUpdate(id);
-    return this.merge(this.registry.listSessions().find((x) => x.id === id) ?? next);
+    return this.merge(this.registry.getSession(id) ?? next);
   }
 
   // Open the session's worktree in the user's editor ($KERMANYCH_EDITOR or `code`).
   openInEditor(id: string): { ok: true } {
-    const s = this.registry.listSessions().find((x) => x.id === id);
+    const s = this.registry.getSession(id);
     if (!s) throw new Error("session not found");
     const g = this.registry.listProjects().find((x) => x.id === s.projectId);
     const dir = sessionFolderOf(s) ?? (s.worktreePath || g?.localRepoPath);
@@ -6839,16 +7027,48 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     return { ok: true };
   }
   // GET /sessions/:id/transcript. A native session's history is read from its harness's own
-  // session file on demand; every other session serves getTranscript.
+  // session file on demand, and so is a managed session's with no child
+  // (docs/specs/2026-12-17-performance-16gb.md, decision 2): opening a settled session to read
+  // it starts no omp — the next message does (liveOrResume). Every other session serves
+  // getTranscript.
   async sessionTranscript(id: string): Promise<TranscriptEntry[]> {
-    const s = this.registry.listSessions().find((x) => x.id === id);
-    if (!s?.native || !this.native) return this.getTranscript(id);
-    const { entries, full, shots } = await this.native.transcript(s);
+    const s = this.registry.getSession(id);
+    if (s?.native && this.native) {
+      const { entries, full, shots } = await this.native.transcript(s);
+      this.keepShots(id, shots);
+      for (const [callId, lines] of full) this.toolDetails.put(id, callId, lines);
+      // A turn the restart cut and nothing continued says so after the history, and a native
+      // agent waiting for a slot shows what it waits to send.
+      return [...entries, ...(s.restartHold ? [this.restartCutNotice(s.restartHold)] : []), ...(this.waiting.get(id)?.entries ?? [])];
+    }
+    // A finished session's worktree is gone and a backlog card never ran: their notices stay.
+    // A managed row of another harness has no omp file and cannot wake (refuseManagedClaude).
+    if (!s || this.map.has(id) || s.status === "merged" || s.status === "backlog" || this.managedClaude(s)) return this.getTranscript(id);
+    const messages = await this.fileMessages(s.ompSessionFile);
+    // A child started while the file was read: its log is the current one.
+    if (!messages || this.map.has(id)) return this.getTranscript(id);
+    const { entries, full, shots } = messagesToTranscript(messages, { skillSource: this.skillSource(id) });
     this.keepShots(id, shots);
     for (const [callId, lines] of full) this.toolDetails.put(id, callId, lines);
-    // A turn the restart cut and nothing continued says so after the history, and a native agent
-    // waiting for a slot shows what it waits to send.
-    return [...entries, ...(s.restartHold ? [this.restartCutNotice(s.restartHold)] : []), ...(this.waiting.get(id)?.entries ?? [])];
+    // What a wake adds under the history (doResume), and the message a slot is awaited for.
+    const kept = this.kept.get(id);
+    return [
+      ...entries,
+      ...(s.restartHold ? [this.restartCutNotice(s.restartHold)] : []),
+      ...(kept ? [this.keptNotice(kept)] : []),
+      ...(this.waiting.get(id)?.entries ?? []),
+    ];
+  }
+
+  // The conversation omp saved for a managed session, along its current branch — what a wake's
+  // `switch_session` reloads. Undefined with no file, or one that cannot be read.
+  private async fileMessages(file: string | undefined): Promise<unknown[] | undefined> {
+    if (!file) return undefined;
+    try {
+      return ompFileMessages(await readFile(file, "utf8"));
+    } catch {
+      return undefined;
+    }
   }
 
   getTranscript(id: string): TranscriptEntry[] {
@@ -6860,10 +7080,12 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     if (w) return [...(l?.transcript ?? []), ...w.entries];
     if (l) return l.transcript;
     // Dormant: in the registry but no live process (e.g. after an api restart).
-    const s = this.registry.listSessions().find((x) => x.id === id);
+    const s = this.registry.getSession(id);
     // A form kept through the restart: the log says why it is there, not «send a message».
     const kept = this.kept.get(id);
     if (s && kept) return [this.keptNotice(kept)];
+    // A research starts its child with its first message (createChat): before it, an empty log.
+    if (s?.kind === "chat" && !s.ompSessionFile && s.status !== "merged") return [];
     if (s) {
       // Synthesised on every read, never appended to a transcript, so a fixed id is enough.
       const dormant: Notice =
@@ -7016,7 +7238,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     let pause = first;
     if (refine) {
       const at = await this.planResetAt();
-      const row = this.registry.listSessions().find((x) => x.id === id);
+      const row = this.registry.getSession(id);
       // A message or a stop meanwhile ended this pause.
       if (!row?.limitPause || row.limitPause.pausedAt !== first.pausedAt) return;
       pause = row.limitPause;
@@ -7069,7 +7291,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // prompt through deliver, not sendAsKermanych: a «Петля після ПР» turn the limit cut stays the
   // loop's, and a «Посіпака» run stays unattended.
   async continueAfterLimit(id: string, by: "auto" | "operator"): Promise<Session> {
-    const row = this.registry.listSessions().find((x) => x.id === id);
+    const row = this.registry.getSession(id);
     if (!row) throw new Error("session not found");
     if (row.status !== "paused_limit" || !row.limitPause || this.waiting.has(id) || this.limitResuming.has(id))
       throw new Error("session is not paused on the usage limit");
@@ -7085,7 +7307,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     } finally {
       this.limitResuming.delete(id);
     }
-    const s = this.registry.listSessions().find((x) => x.id === id);
+    const s = this.registry.getSession(id);
     if (!s) throw new Error("session not found");
     return this.merge(s);
   }
@@ -7093,13 +7315,13 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // «Скасувати автопродовження» (decision 6): the session stays paused and waits for the operator;
   // a continue already waiting for a slot is taken off the queue.
   cancelLimitResume(id: string): Session {
-    const row = this.registry.listSessions().find((x) => x.id === id);
+    const row = this.registry.getSession(id);
     if (!row) throw new Error("session not found");
     if (row.status !== "paused_limit" || !row.limitPause) throw new Error("session is not paused on the usage limit");
     this.unpark(id);
     if (!row.limitPause.hold) this.holdLimitPause(id, row.limitPause);
     this.drainSlots();
-    const s = this.registry.listSessions().find((x) => x.id === id);
+    const s = this.registry.getSession(id);
     if (!s) throw new Error("session not found");
     return this.merge(s);
   }
@@ -7118,7 +7340,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // Each continue claims its slot synchronously, so the queue keeps that order.
   private limitTick(now = Date.now()): void {
     if (this.destroyed) return;
-    const due = this.registry.listSessions().flatMap((s) =>
+    const due = this.registry.listActiveSessions().flatMap((s) =>
       s.status === "paused_limit" &&
       s.limitPause &&
       !s.limitPause.hold &&
@@ -7137,7 +7359,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // The session ends while paused (stop, finish, retirement): nothing continues it, and the clocks
   // it froze are gone with it. True when it was paused.
   private dropLimitPause(id: string): boolean {
-    const row = this.registry.listSessions().find((x) => x.id === id);
+    const row = this.registry.getSession(id);
     if (row?.limitPause) this.registry.setLimitPause(id, undefined);
     const minion = this.minionRuns.get(id);
     if (minion) {
@@ -7229,7 +7451,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // (restoreSlotQueue replays it), the plan's usage limit paused it and its continue is due
   // (limitTick), or the restart cut its turn and Kermanych continues that.
   scheduledRunGoesOn(id: string): boolean {
-    const s = this.registry.listSessions().find((x) => x.id === id);
+    const s = this.registry.getSession(id);
     if (!s?.schedule || this.retiring.has(id)) return false;
     if (s.status === "queued" && (s.pendingPrompt !== undefined || (!s.ompSessionFile && (!s.worktree || !!s.worktreePath)))) return true;
     if (s.status === "paused_limit" && s.limitPause && !s.limitPause.hold) return true;
@@ -7272,7 +7494,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // through deliverNow, not the operator's message: no trigger or helper runs, and a «Посіпака» or
   // scheduled run stays unattended. A native harness is started on its saved conversation with it.
   private async continueCutTurn(id: string): Promise<void> {
-    const row = this.registry.listSessions().find((x) => x.id === id);
+    const row = this.registry.getSession(id);
     // Stopped, finished or deleted while it waited.
     if (!row?.turnOpenAt) return;
     const n = (row.restartResumes ?? 0) + 1;
@@ -7435,7 +7657,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // line nothing starts the session again: its turn, if the app's restart cut one, is not
   // continued, and a launch of it still on the row is not replayed (`retiring`).
   async retireScheduledRun(id: string): Promise<void> {
-    const s = this.registry.listSessions().find((x) => x.id === id);
+    const s = this.registry.getSession(id);
     if (!s) return;
     this.retiring.add(id);
     try {
@@ -7461,7 +7683,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
         if (s.worktreePath) await this.worktree.removeWorktree(g.localRepoPath, s.worktreePath).catch(warn);
         if (s.branch) await this.worktree.removeBranch(g.localRepoPath, s.branch).catch(warn);
       }
-      if (this.registry.listSessions().some((x) => x.id === id)) this.registry.updateSession(id, { status: "merged", worktreePath: "" });
+      if (this.registry.getSession(id)) this.registry.updateSession(id, { status: "merged", worktreePath: "" });
     } finally {
       this.retiring.delete(id);
     }
@@ -7483,7 +7705,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // The others were rebuilt at start (restoreRuns).
   private minionRun(id: string): MinionRun | undefined {
     let run = this.minionRuns.get(id);
-    if (!run && this.registry.listSessions().find((x) => x.id === id)?.minion) {
+    if (!run && this.registry.getSession(id)?.minion) {
       run = { phase: "work", attended: true };
       this.minionRuns.set(id, run);
     }
@@ -7543,7 +7765,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     if (!run) return;
     run.capTimer = undefined;
     this.saveMinionRun(id);
-    const s = this.registry.listSessions().find((x) => x.id === id);
+    const s = this.registry.getSession(id);
     if (!s || run.attended || run.verdict || run.phase !== "work") return;
     run.capped = true;
     this.startMinionGrace(id, run);
@@ -7560,7 +7782,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     if (!run) return;
     run.graceTimer = undefined;
     this.saveMinionRun(id);
-    if (run.attended || run.verdict || !this.registry.listSessions().some((x) => x.id === id)) return;
+    if (run.attended || run.verdict || !this.registry.getSession(id)) return;
     run.phase = "idle";
     const l = this.map.get(id);
     if (l) {
@@ -7609,7 +7831,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       // the operator opened from here («Створити ПР» on the finish sheet) is still the card's
       // result; it was the operator's doing, so it counts neither way.
       case "idle":
-        if (hasPr && this.registry.listSessions().find((x) => x.id === id)?.minionResult?.outcome !== "pr")
+        if (hasPr && this.registry.getSession(id)?.minionResult?.outcome !== "pr")
           return { review: true, after: record({ outcome: "pr" }, "neutral") };
         return { review: true, after: () => {} };
       case "docs":
@@ -7634,7 +7856,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
         }
         // A PR this turn opened is the run's result even without a verdict — the operator may
         // have pressed «Створити ПР» themselves.
-        if (hasPr && this.registry.listSessions().find((x) => x.id === id)?.minionResult?.outcome !== "pr") {
+        if (hasPr && this.registry.getSession(id)?.minionResult?.outcome !== "pr") {
           run.phase = "idle";
           return { review: true, after: record({ outcome: "pr" }, "success") };
         }
@@ -7722,7 +7944,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // itself, and one the repository does not ignore would read as the agent's change. A carry
   // entry names a repository-relative file the way git lists it once normalised (`./.env`).
   private async minionChanges(id: string): Promise<ChangedFile[]> {
-    const s = this.registry.listSessions().find((x) => x.id === id);
+    const s = this.registry.getSession(id);
     if (!s) throw new Error("session not found");
     const g = this.boundProject(s.projectId);
     if (s.worktree && !s.worktreePath) throw new Error("session has no worktree — reopen it to continue");
@@ -7737,7 +7959,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // `queued` hold itself reads as a running turn. The hold held an agent slot, which is free now,
   // and the mark its last turn left on the row (onRpcEvent) goes: nothing is left to cut.
   private settleMinionRest(id: string, to: "in_review" | "done"): void {
-    const s = this.registry.listSessions().find((x) => x.id === id);
+    const s = this.registry.getSession(id);
     if (!s) return;
     const status = this.merge(s).status;
     if (status !== "queued" && status !== "done") return;
@@ -7756,7 +7978,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // Persist a run's result, show it, send it to the card, and tell MinionService how it counts —
   // a run the operator handed over with `/minion` counts neither way: the pause guards the poll.
   private async recordMinionResult(id: string, result: MinionResult, effect: MinionRunResult["effect"], signedOut = false): Promise<void> {
-    const row = this.registry.listSessions().find((x) => x.id === id);
+    const row = this.registry.getSession(id);
     if (!row?.minion) return;
     const run = this.minionRuns.get(id);
     if (run) {
@@ -7786,7 +8008,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // which counts for nothing, and what was on its way does not go ahead; a run that already ended
   // keeps its result.
   private async endMinionRun(id: string): Promise<void> {
-    const row = this.registry.listSessions().find((x) => x.id === id);
+    const row = this.registry.getSession(id);
     const run = row?.minion ? this.minionRun(id) : undefined;
     if (!row || !run) return;
     const inFlight = !row.minionResult || run.advancing === true || ACTIVE_STATUSES.includes(this.merge(row).status) || this.turnRunning(row);
@@ -7802,10 +8024,13 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // Shared live-session wiring (fresh create + resume): build the Live, register it,
   // and route exit + events. onExit marks error unless the session ended cleanly.
   private wireLive(sessionId: string, rpc: AgentRuntime, status: Session["status"]): Live {
-    const live: Live = { rpc, state: INITIAL_STATUS, transcript: [], live: { status, lastEventAt: Date.now() }, textBuf: "", thinkBuf: "", toolStarted: new Map(), toolArgs: new Map(), subagents: new Map() };
+    const taskId = this.registry.getSession(sessionId)?.taskId;
+    const live: Live = { rpc, ...(taskId ? { taskId } : {}), state: INITIAL_STATUS, transcript: [], live: { status, lastEventAt: Date.now() }, textBuf: "", thinkBuf: "", toolStarted: new Map(), toolArgs: new Map(), subagents: new Map() };
     this.map.set(sessionId, live);
     rpc.onExit((_code, reason, cause) => {
       this.stopPoll(live);
+      // Stopped for sitting idle (idleStop): the row keeps its status.
+      const idle = live.idleStop === true && !this.destroyed;
       // A step's command dies with the child that waits for it: nobody would read its result. A
       // form or step it waited on is over, and off the row — unless the app is quitting: those
       // are kept for the next start (forgetStoredCall).
@@ -7836,7 +8061,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       // child on purpose (a review takes as long as a human takes). Without it here, every
       // reaped review session would flip to `error` on its own child's exit. `paused_limit` too:
       // a session waiting hours for the plan's usage limit is reaped the same way.
-      const settled = live.live.status === "stopped" || live.live.status === "done" || live.live.status === "in_review" || live.live.status === "paused_limit";
+      // A child the idle stop ended (reapIdleChildren, capResident) — `conflict` and `error`
+      // included — keeps the status it rested at, like these four.
+      const settled = idle || live.live.status === "stopped" || live.live.status === "done" || live.live.status === "in_review" || live.live.status === "paused_limit";
       if (!launchFailure && live.live.status !== "stopped" && (signedOut || !settled)) {
         live.live.status = "error";
         live.live.error = reason;
@@ -7875,7 +8102,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async doResume(id: string, fork: boolean): Promise<Live> {
-    const s = this.registry.listSessions().find((x) => x.id === id);
+    const s = this.registry.getSession(id);
     if (!s) throw new Error("session not found");
     this.refuseRetiring(id);
     this.refuseManagedClaude(s);
@@ -7888,7 +8115,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // worktree (merged) falls back to the project root.
     const parent =
       (s.kind === "discussion" || s.kind === "review") && s.parentSessionId
-        ? this.registry.listSessions().find((x) => x.id === s.parentSessionId)
+        ? this.registry.getSession(s.parentSessionId)
         : undefined;
     const dir = this.sessionFolder(s) ?? (s.worktreePath || (s.tester === true ? this.testerCwd(s) : parent?.worktreePath || g.localRepoPath));
     if (s.kind === "agent" && !s.worktree && !readsCheckoutOnly(s) && (await this.worktree.currentBranch(g.localRepoPath)) !== s.branch)
@@ -7911,7 +8138,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       await this.startChild(id, rpc);
       if (resumeHandle) {
         if (!fork) await rpc.switchSession(resumeHandle);
-        this.rehydrate(live, id, await rpc.getAllMessages());
+        // The log a wake shows is the one opening the session showed (sessionTranscript): read
+        // from the file omp just reloaded, its compacted part included. A fork's is a new file.
+        this.rehydrate(live, id, (!fork && (await this.fileMessages(resumeHandle))) || (await rpc.getAllMessages()));
         // The fork is a new omp session: the row names its file at once, not on the next poll.
         if (fork) await this.refreshState(id);
       }

@@ -176,6 +176,34 @@ describe("CloudSyncService", () => {
     }
   });
 
+  it("keeps a running card fresh on heartbeats alone, and never a waiting one", async () => {
+    // The 2 s poll sends `session_heartbeat` when only the silence clock moved
+    // (docs/specs/2026-12-17-performance-16gb.md, decision 8): those are the turn's pulse now.
+    let clock = Date.parse(NOW);
+    const now = vi.spyOn(Date, "now").mockImplementation(() => clock);
+    try {
+      const { events } = make();
+      const beat = async (ms: number) => {
+        clock += ms;
+        events.next({ type: "session_heartbeat", sessionId: "s1", lastEventAt: clock });
+        await flush();
+      };
+      events.next({ type: "session_update", session: session({ status: "thinking" }) });
+      await flush();
+      await beat(2_000);
+      await beat(40_000); // 42 s after the push: still under the keepalive
+      await beat(3_000); // 45 s: the keepalive
+      await beat(2_000);
+      expect(pushed.map((p) => p.status)).toEqual(["thinking", "thinking"]);
+      events.next({ type: "session_update", session: session({ status: "waiting_input" }) });
+      await flush();
+      await beat(120_000);
+      expect(pushed.map((p) => p.status)).toEqual(["thinking", "thinking", "waiting_input"]);
+    } finally {
+      now.mockRestore();
+    }
+  });
+
   it("keeps the row with attempts = 1 when the push fails, then drains on reconnect", async () => {
     const { sync, registry, events } = make();
     failing = true;

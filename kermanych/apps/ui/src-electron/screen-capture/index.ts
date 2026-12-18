@@ -54,6 +54,17 @@ export class ScreenCapture {
   private hookError = false;
   private readonly flick = createFlickRecognizer();
   private buttons = 0;
+  // The ⌥ keys held now. The pointer is followed only while one is (docs/specs/2026-12-17-performance-16gb.md,
+  // decision 10): the gesture needs ⌥ down, and every other move of the pointer would run the
+  // recognizer in the main process for nothing.
+  private readonly altHeld = new Set<number>();
+  private readonly onMove = (e: UiohookMouseEvent): void => {
+    const altOnly = e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey && this.buttons === 0;
+    this.flick.move({ x: e.x, y: e.y, t: performance.now(), altOnly });
+    // A ⌥ release the hook never reported (another app's secure input took the keyboard): ⌥ is not
+    // down after all, so the pointer is let go here.
+    if (!e.altKey) this.followPointer(false);
+  };
 
   constructor(
     private readonly opts: {
@@ -106,6 +117,19 @@ export class ScreenCapture {
     globalShortcut.unregisterAll();
     if (this.hookRunning) this.hook?.stop();
     this.hookRunning = false;
+    this.followPointer(false);
+  }
+
+  // Follow the pointer (the hook's `mousemove`) or let it go. Taking it up starts a fresh stroke:
+  // moves before ⌥ went down would have reset the recognizer anyway.
+  private followPointer(on: boolean): void {
+    if (!on) this.altHeld.clear();
+    const hook = this.hook;
+    if (!hook || on === hook.listeners('mousemove').includes(this.onMove)) return;
+    if (on) {
+      this.flick.reset();
+      hook.on('mousemove', this.onMove);
+    } else hook.off('mousemove', this.onMove);
   }
 
   private register(): void {
@@ -136,6 +160,7 @@ export class ScreenCapture {
     if (!want) {
       this.hook?.stop();
       this.hookRunning = false;
+      this.followPointer(false);
       this.flick.reset();
       return;
     }
@@ -149,14 +174,6 @@ export class ScreenCapture {
         // and a binding that fails to load (a Linux without the X11 libraries) must cost the
         // gesture alone, not the app's start.
         const { uIOhook } = await import('uiohook-napi');
-        uIOhook.on('mousemove', (e: UiohookMouseEvent) => {
-          this.flick.move({
-            x: e.x,
-            y: e.y,
-            t: performance.now(),
-            altOnly: e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey && this.buttons === 0,
-          });
-        });
         uIOhook.on('mousedown', () => {
           this.buttons += 1;
           this.flick.reset();
@@ -165,10 +182,15 @@ export class ScreenCapture {
           this.buttons = Math.max(0, this.buttons - 1);
         });
         uIOhook.on('keydown', (e: UiohookKeyboardEvent) => {
-          if (!ALT_KEYS.has(e.keycode)) this.flick.reset();
+          if (!ALT_KEYS.has(e.keycode)) return this.flick.reset();
+          this.altHeld.add(e.keycode);
+          this.followPointer(true);
         });
         uIOhook.on('keyup', (e: UiohookKeyboardEvent) => {
-          if (ALT_KEYS.has(e.keycode) && this.flick.altUp(performance.now())) void this.capture();
+          if (!ALT_KEYS.has(e.keycode)) return;
+          this.altHeld.delete(e.keycode);
+          if (!this.altHeld.size) this.followPointer(false);
+          if (this.flick.altUp(performance.now())) void this.capture();
         });
         this.hook = uIOhook;
       }

@@ -636,10 +636,29 @@ const FoldToggle = defineComponent({
   padding: var(--k-sp-2) var(--k-sp-3);
 }
 
-// A working agent: an accent frame that breathes, like the status dot inside it.
+// A working agent: an accent frame that breathes, like the status dot inside it. The halo is a
+// pseudo-element whose opacity is animated — composited, where an animated `box-shadow`
+// repainted the card every frame. The card's own shadow stays off while it breathes, as the
+// animated shadow used to replace it (the focus ring included).
 .agent-map__card--live {
+  position: relative;
   border-color: var(--k-accent);
-  animation: agent-map-breathe 1.8s ease-in-out infinite;
+
+  &,
+  &:focus-visible {
+    box-shadow: none;
+  }
+
+  &::after {
+    content: '';
+    position: absolute;
+    inset: -1px;
+    border-radius: var(--k-r-lg);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--k-accent) 22%, transparent);
+    opacity: 0;
+    pointer-events: none;
+    animation: agent-map-breathe 1.8s ease-in-out infinite;
+  }
 }
 
 .agent-map__card--selected {
@@ -650,10 +669,10 @@ const FoldToggle = defineComponent({
 @keyframes agent-map-breathe {
   0%,
   100% {
-    box-shadow: 0 0 0 0 transparent;
+    opacity: 0;
   }
   50% {
-    box-shadow: 0 0 0 4px color-mix(in srgb, var(--k-accent) 22%, transparent);
+    opacity: 1;
   }
 }
 

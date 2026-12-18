@@ -66,7 +66,7 @@ export class PortGuideService {
    * background. Refused for any session but a feature port's, and for an empty or oversized text.
    */
   async submit(sessionId: string, markdown: string, max: number): Promise<PortGuideVersion> {
-    const session = this.registry.listSessions().find((s) => s.id === sessionId);
+    const session = this.registry.getSession(sessionId);
     if (!session) throw new PortGuideRefusal("This session no longer exists.");
     if (!session.featurePort) throw new PortGuideRefusal("submit_port_guide is only for «Перенесення фічі» sessions.");
     const text = markdown.trim();
@@ -81,7 +81,7 @@ export class PortGuideService {
 
   /** «Ще раз» (decision 6): the review of a version again. */
   async rereview(sessionId: string, version: number): Promise<PortGuideVersion> {
-    const session = this.registry.listSessions().find((s) => s.id === sessionId);
+    const session = this.registry.getSession(sessionId);
     if (!session?.featurePort) throw new Error("not a feature-port session");
     const guide = this.registry.setPortGuideReview(sessionId, version, { state: "running" });
     if (!guide) throw new Error("no such guide version");
