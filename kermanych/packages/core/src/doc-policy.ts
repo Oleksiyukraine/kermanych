@@ -216,7 +216,7 @@ function policyLine(key: DocsPolicyKey, rule: DocsRule, policy: DocsPolicy): str
     case "apiRequest":
       return `- \`${DOCS_LAYOUT.apiRequests}/${DATED}\` — an API request. When this work needs something the API does not provide yet (an endpoint, a field, a filter, an event), do not invent the backend side and do not fake it silently: write the request by the \`${API_REQUEST_SKILL}\` skill — what is needed and why, the proposed contract, and what the client does until it ships — and name it in the handoff or pull request.`;
     case "design":
-      return `- \`${DOCS_LAYOUT.design}/YYYY-MM-DD-<topic>/\` — screen designs: a \`${DESIGN_README}\` (screens, states, decisions, acceptance criteria, where the prototype lives) and \`screens/*.png\`. When a task names a design folder, implement it with the \`${IMPLEMENT_FROM_DESIGN_SKILL}\` skill.`;
+      return `- \`${DOCS_LAYOUT.design}/YYYY-MM-DD-<topic>/\` — screen designs: a \`${DESIGN_README}\` (screens, states, decisions, acceptance criteria, where the prototype lives). Its screenshots are not files in the repository: they are the design pull request's evidence (\`attach_evidence\`) and the images of a task filed from it. When a task names a design folder, implement it with the \`${IMPLEMENT_FROM_DESIGN_SKILL}\` skill.`;
   }
 }
 

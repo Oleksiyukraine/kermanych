@@ -43,6 +43,7 @@ import { PortGuideService } from "../port-guide/port-guide.service";
 import { resolveLanguage } from "../runtime/resolve-language";
 import { callOutcomeTool, outcomeTool } from "../minion/outcome-tool";
 import { PR_TOOLS, PR_TOOL_NAMES, callPrTool, ghAuthToken, type PrToolsPort } from "../git-host/pr-tools";
+import { putShots, shotOf } from "../shots/shot-store";
 import { AuthService } from "../auth/auth.service";
 import { IMPROVE_SKILL_TOOL_NAME, callImproveSkillTool, improveSkillTool } from "../skills/improve-skill-tool";
 import { SkillImprovementService } from "../skills/skill-improvement.service";
@@ -223,8 +224,9 @@ const TOOLS = [
     name: "browser_screenshot",
     description:
       `${SHARED} A PNG of the visible viewport, the whole page (\`full_page\`) or one element (\`ref\`). Use it to check layout and visuals; ` +
-      "to find elements or read text, browser_snapshot is cheaper and gives refs. With `path` the PNG is saved into this session's worktree " +
-      "instead of being shown to you — use it to keep a screenshot as a file, e.g. a design's screens as `docs/design/<date>-<topic>/screens/<screen>-<state>@<width>.png`.",
+      "to find elements or read text, browser_snapshot is cheaper and gives refs. The operator sees every screenshot in the conversation; " +
+      "its `Screenshot id:` is what attach_evidence takes to add it to the pull request. With `path` the PNG is saved into this session's worktree " +
+      "instead of being shown — only when a file in the repository is what was asked for; never to show a screenshot to people.",
     inputSchema: {
       type: "object",
       properties: {
@@ -233,7 +235,7 @@ const TOOLS = [
         path: {
           type: "string",
           description:
-            "Save the PNG to this worktree-relative path under `docs/` (e.g. `docs/design/2026-10-29-orders/screens/list-empty@390.png`) " +
+            "Save the PNG to this worktree-relative path under `docs/` (e.g. `docs/qa/2026-12-18-orders/q3.png`) " +
             "and answer with the saved path instead of the image. Only in a session with its own worktree.",
         },
       },
@@ -401,8 +403,9 @@ const DEVICE_TOOLS = [
   {
     name: "device_screenshot",
     description:
-      `${DEVICE_SHARED} A PNG of the device's screen. To find elements or read text, device_snapshot is cheaper and gives refs. With \`path\` the PNG is saved into this session's worktree ` +
-      "instead of being shown to you — use it to keep a screenshot as a file.",
+      `${DEVICE_SHARED} A PNG of the device's screen. To find elements or read text, device_snapshot is cheaper and gives refs. The operator sees every screenshot in the conversation; ` +
+      "its `Screenshot id:` is what attach_evidence takes to add it to the pull request. With `path` the PNG is saved into this session's worktree " +
+      "instead of being shown — only when a file in the repository is what was asked for; never to show a screenshot to people.",
     inputSchema: {
       type: "object",
       properties: {
@@ -544,6 +547,21 @@ const UNQUEUED = new Set(["browser_dialog", "browser_console", "browser_network"
 // browser_network's answer is capped so a chatty page cannot flood the agent's context; the
 // newest requests are the interesting ones, so the oldest are dropped.
 export const NETWORK_OUTPUT_LIMIT = 20_000;
+
+// A screenshot shown to the agent (docs/specs/2026-12-18-agent-screenshots.md, decision 3): kept in
+// the session's shot folder at once — a native session's transcript comes from its harness's file,
+// which may not hold the image — and named after it, so the agent can mark it with attach_evidence.
+function shotResult(sessionId: string, data: string, mimeType: string): ToolResult {
+  const image: ToolContent = { type: "image", data, mimeType };
+  const shot = shotOf(data, mimeType);
+  if (!shot) return { content: [image] };
+  try {
+    putShots(sessionId, [shot]);
+  } catch (err) {
+    console.warn(`[browser-mcp] could not keep a screenshot of session ${sessionId}: ${(err as Error).message}`);
+  }
+  return { content: [image, { type: "text", text: `Screenshot id: ${shot.name} (the operator sees it in the conversation)` }] };
+}
 
 function text(t: string): ToolResult {
   return { content: [{ type: "text", text: t }] };
@@ -1167,7 +1185,7 @@ export class BrowserMcpService {
           throw new Error("`path` needs a session with its own worktree; this one works in the operator's checkout.");
         const file = path === undefined ? undefined : this.shotFile(shotOwner!, path);
         const shot = await host.screenshot(target, ref ? { fullPage, ref } : { fullPage });
-        if (!file) return { content: [{ type: "image", data: shot.data, mimeType: shot.mimeType }] };
+        if (!file) return shotResult(sessionId, shot.data, shot.mimeType);
         const bytes = Buffer.from(shot.data, "base64");
         mkdirSync(dirname(file), { recursive: true });
         writeFileSync(file, bytes);
@@ -1317,7 +1335,8 @@ export class BrowserMcpService {
           throw new Error("`path` needs a session with its own worktree; this one works in the operator's checkout.");
         const file = path === undefined ? undefined : this.shotFile(owner, path);
         const png = await this.device.screenshot(sessionId);
-        if (!file) return { content: [{ type: "image", data: png.toString("base64"), mimeType: "image/png" }] };
+        // The caller's own folder: its transcript is the one that shows the shot.
+        if (!file) return shotResult(session.id, png.toString("base64"), "image/png");
         mkdirSync(dirname(file), { recursive: true });
         writeFileSync(file, png);
         return text(`saved ${path} (${png.length} bytes)`);

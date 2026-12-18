@@ -1,4 +1,5 @@
-import { clampLines, toolDisplay, type Notice, type RpcEvent, type ToolLine, type ToolStat, type TranscriptEntry, type Usage } from "@kermanych/core";
+import { PR_TOOL_EVIDENCE, SHOT_NAME_RE, clampLines, toolDisplay, type Notice, type RpcEvent, type ToolLine, type ToolStat, type TranscriptEntry, type Usage } from "@kermanych/core";
+import { resultShots, type ShotBytes } from "../shots/shot-store";
 
 export type ToolEntry = Extract<TranscriptEntry, { kind: "tool" }>;
 export type TurnEntry = Extract<TranscriptEntry, { kind: "turn" }>;
@@ -78,7 +79,9 @@ export type ReduceOpts = {
   skillSource?: SkillSource;
 };
 
-export type Reduced = { entries: TranscriptEntry[]; full: Map<string, ToolLine[]>; textBuf: string; thinkBuf: string };
+// `shots`: the images the reduced results carried (docs/specs/2026-12-18-agent-screenshots.md,
+// decision 2). The reducer stays pure: the caller writes the files its rows now name.
+export type Reduced = { entries: TranscriptEntry[]; full: Map<string, ToolLine[]>; textBuf: string; thinkBuf: string; shots: ShotBytes[] };
 
 // omp splits a tool result into content blocks; the text ones are consecutive chunks of the
 // same output. Both the filter and the join live here, so neither caller can pass a
@@ -141,18 +144,33 @@ export function pendingToolEntry(
   };
 }
 
+// The row of `attach_evidence` shows the screenshots it marked: their files are already in the
+// session's folder, so the call's arguments name them on both paths. A claude session sees the
+// tool as `mcp__kermanych__attach_evidence`.
+function evidenceImages(tool: string, args: Record<string, unknown> | undefined): string[] {
+  if (tool !== PR_TOOL_EVIDENCE && !tool.endsWith(`__${PR_TOOL_EVIDENCE}`)) return [];
+  const shots: unknown = args?.["shots"];
+  if (!Array.isArray(shots)) return [];
+  const names = shots.map((s: unknown) => (s && typeof s === "object" && "shot" in s ? s.shot : undefined));
+  return [...new Set(names.filter((n): n is string => typeof n === "string" && SHOT_NAME_RE.test(n)))];
+}
+
 // The result side. Both the live stream and rehydrated history call this on an entry built
 // by `pendingToolEntry`, with the same call args, which is what makes a reloaded session
 // render identically to the one that streamed. Returns the unclamped lines for the cache.
+// `images`: the shot names of the image blocks the result carried.
 export function applyToolResult(
   entry: ToolEntry,
   args: Record<string, unknown> | undefined,
   details: Record<string, unknown> | undefined,
   content: string,
   isError: boolean,
+  images: readonly string[] = [],
 ): ToolLine[] {
   const d = toolDisplay(entry.tool, args, details, content);
   entry.status = isError ? "error" : "ok";
+  const shown = images.length ? [...images] : isError ? [] : evidenceImages(entry.tool, args);
+  if (shown.length) entry.images = shown;
   // The stat is whatever the reducer named and nothing else. A reducer that carries no stat
   // — an unknown tool, a `hub` frame without an op — leaves the cell bare, which is the row
   // the spec sanctions. Standing the wall time in here would break parity: only
@@ -182,6 +200,7 @@ export function applyToolResult(
 export function reduceRpcEvents(events: RpcEvent[], opts?: ReduceOpts): Reduced {
   const entries: TranscriptEntry[] = [];
   const full = new Map<string, ToolLine[]>();
+  const shots: ShotBytes[] = [];
   const startedAt = opts?.startedAt ?? new Map<string, number>();
   const pendingArgs = opts?.pendingArgs ?? new Map<string, Record<string, unknown>>();
   let seq = 0;
@@ -258,7 +277,11 @@ export function reduceRpcEvents(events: RpcEvent[], opts?: ReduceOpts): Reduced 
       }
       const args = pendingArgs.get(entry.id);
       pendingArgs.delete(entry.id);
-      const lines = applyToolResult(entry, args, ev.result?.details, joinResultText(ev.result?.content), ev.isError === true);
+      const images = resultShots(ev.result?.content);
+      shots.push(...images);
+      const lines = applyToolResult(
+        entry, args, ev.result?.details, joinResultText(ev.result?.content), ev.isError === true, images.map((s) => s.name),
+      );
       if (lines.length) full.set(entry.id, lines);
       if (found?.kind !== "tool") entries.push(entry);
       continue;
@@ -278,7 +301,7 @@ export function reduceRpcEvents(events: RpcEvent[], opts?: ReduceOpts): Reduced 
       continue;
     }
   }
-  return { entries, full, textBuf, thinkBuf };
+  return { entries, full, textBuf, thinkBuf, shots };
 }
 
 // omp (19.1+) announces MCP/extension tools mounted or unmounted as bash commands with one

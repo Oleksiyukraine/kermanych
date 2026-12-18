@@ -336,6 +336,9 @@ export const PR_TOOL_OPEN = "open_pull_request";
 export const PR_TOOL_EDIT = "edit_pull_request";
 export const PR_TOOL_REPLY = "reply_to_review_comment";
 export const PR_TOOL_CI_LOG = "read_ci_log";
+// «Знімки агента» (docs/specs/2026-12-18-agent-screenshots.md): marks screenshots as evidence that
+// Kermanych adds to the pull request through the host (git-host/pr-tools.ts).
+export const PR_TOOL_EVIDENCE = "attach_evidence";
 
 // The provider's name for a prompt; "the Git host" when it is unknown.
 export function gitHostName(provider?: GitProvider): string {
@@ -430,7 +433,10 @@ export function openPrBlock(provider?: GitProvider): string {
     "`body` as the conventions above say, `base` the branch named above (leave it out for the repository's base), ",
     `\`draft\` only when you were asked for a draft. The tool opens it on ${gitHostName(provider)} with the project's `,
     "token. Never `gh`, `glab`, curl or the host's web API for it, whatever the instruction above says. When the ",
-    `pull request already exists, change its title or description with \`${PR_TOOL_EDIT}\` instead.\n`,
+    `pull request already exists, change its title or description with \`${PR_TOOL_EDIT}\` instead. `,
+    "When the change shows on a screen and you have not marked its screenshots yet, mark the ones that prove it ",
+    `(before and after, the variants) with \`${PR_TOOL_EVIDENCE}\` before you open it: the tool adds them to the `,
+    "pull request. Never commit screenshots to show them.\n",
     "3. Reply with the URL the tool returns.",
   ].join("");
 }

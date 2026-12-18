@@ -9,7 +9,7 @@ import type { HttpAdapterHost } from "@nestjs/core";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { RegistryService } from "../src/registry/registry.service";
 import type { PreviewService } from "../src/preview/preview.service";
 import { PR_LOOP_MARKER, type GitProvider, type Platform, type PreviewState, type PullRef, type RepoRef, type Session } from "@kermanych/core";
@@ -18,7 +18,8 @@ import { BrowserMcpService, NETWORK_OUTPUT_LIMIT, screenshotFile } from "../src/
 import { BrowserMcpController } from "../src/http/browser-mcp.controller";
 import { el, fakeDevice } from "./fake-device";
 import type { PrToolsPort } from "../src/git-host/pr-tools";
-import { GitHostHttpError, type GitHost, type HostCiLog, type HostPull } from "../src/git-host/git-host";
+import { GitHostHttpError, GitHostRefusal, type EvidenceShot, type GitHost, type HostCiLog, type HostPull } from "../src/git-host/git-host";
+import { putShots, shotOf, shotsDir } from "../src/shots/shot-store";
 
 const http = { httpAdapter: { getHttpServer: () => ({ address: () => ({ port: 4317 }) }) } } as unknown as HttpAdapterHost;
 const page = { url: "http://localhost:5173/", title: "App" };
@@ -106,6 +107,28 @@ function tmp(): string {
   tmpDirs.push(dir);
   return dir;
 }
+
+// The sessions' screenshot folders (shots/shot-store.ts) live under a home of the spec's own.
+const prevHome = process.env.KERMANYCH_SKILLS_HOME;
+let home: string;
+beforeAll(() => {
+  home = mkdtempSync(join(tmpdir(), "kermanych-shots-home-"));
+  process.env.KERMANYCH_SKILLS_HOME = home;
+});
+afterAll(() => {
+  if (prevHome === undefined) delete process.env.KERMANYCH_SKILLS_HOME;
+  else process.env.KERMANYCH_SKILLS_HOME = prevHome;
+  rmSync(home, { recursive: true, force: true });
+});
+
+// What a screenshot tool answers: the image, then the id attach_evidence takes.
+const SHOT = shotOf("iVBORw0K", "image/png")!;
+const shotAnswer = {
+  content: [
+    { type: "image", data: "iVBORw0K", mimeType: "image/png" },
+    { type: "text", text: `Screenshot id: ${SHOT.name} (the operator sees it in the conversation)` },
+  ],
+};
 
 afterEach(() => {
   setBrowserHost(undefined);
@@ -238,7 +261,9 @@ describe("tools/call", () => {
     expect((await call("browser_console")).content[0].text).toBe("[error] boom (app.js:3)\n[network] GET 404");
     expect(host.console).toHaveBeenCalledWith(target, { clear: false });
 
-    expect(await call("browser_screenshot")).toEqual({ content: [{ type: "image", data: "iVBORw0K", mimeType: "image/png" }] });
+    expect(await call("browser_screenshot")).toEqual(shotAnswer);
+    // Kept in the session's folder at once (docs/specs/2026-12-18-agent-screenshots.md, decision 3).
+    expect(readFileSync(join(shotsDir(s.id), SHOT.name))).toEqual(Buffer.from("iVBORw0K", "base64"));
   });
 
   it("navigate without a url opens the running preview, and errors without one", async () => {
@@ -636,8 +661,9 @@ describe("device tools (Mobile)", () => {
 
   it("device_screenshot answers the PNG or saves it under the worktree's docs/", async () => {
     const worktree = tmp();
-    const { call } = mobile(ios, { worktreePath: worktree });
-    expect(await call("device_screenshot")).toEqual({ content: [{ type: "image", data: "iVBORw0K", mimeType: "image/png" }] });
+    const { call, s } = mobile(ios, { worktreePath: worktree });
+    expect(await call("device_screenshot")).toEqual(shotAnswer);
+    expect(existsSync(join(shotsDir(s.id), SHOT.name))).toBe(true);
     expect((await call("device_screenshot", { path: "docs/screens/login.png" })).content[0].text).toBe("saved docs/screens/login.png (6 bytes)");
     expect(readFileSync(join(worktree, "docs/screens/login.png"))).toEqual(Buffer.from("iVBORw0K", "base64"));
     expect((await call("device_screenshot", { path: "src/x.png" })).isError).toBe(true);
@@ -823,8 +849,14 @@ describe("pull-request tools", () => {
       editPull: vi.fn(async (_r: PullRef, p: { title?: string }) => pull({ title: p.title ?? "t" })),
       reply: vi.fn(async () => ({ url: `${MR}#note_1` })),
       ciLog: vi.fn(async (): Promise<HostCiLog> => ({ text: "npm ERR! test failed" })),
+      publishEvidence: vi.fn(async (_r: PullRef, shots: EvidenceShot[]) => ({
+        url: `${MR}#note_9`,
+        urls: Object.fromEntries(shots.map((x) => [x.name, `/uploads/${x.name}`])),
+        comment: 9,
+      })),
     };
     const recorded: [string, string, string][] = [];
+    const notices: unknown[] = [];
     const port: PrToolsPort = {
       prRepos: (s) => (s.projectId === "p1" ? [{ projectId: "p1", name: "p", repoPath: "/tmp/p1", dir: "/tmp/wt", base: "main", linked: false, apart: false }] : []),
       prSource: async () =>
@@ -834,13 +866,71 @@ describe("pull-request tools", () => {
       sessionPulls: (_s, _base, pulls) => pulls,
       branchPushed: vi.fn(async () => opts.pushed ?? true),
       recordPullRequest: (sessionId, projectId, url) => void recorded.push([sessionId, projectId, url]),
+      evidenceNotice: (_sessionId, outcome) => void notices.push(outcome),
     };
     const ghToken = vi.fn(async () => opts.ghToken ?? "");
     m.mcp.usePrTools(port, ghToken);
-    return { ...m, host, port, recorded, ghToken };
+    return { ...m, host, port, recorded, notices, ghToken };
   }
 
-  const PR_TOOLS = ["open_pull_request", "edit_pull_request", "reply_to_review_comment", "read_ci_log"];
+  const PR_TOOLS = ["open_pull_request", "edit_pull_request", "reply_to_review_comment", "read_ci_log", "attach_evidence"];
+
+  // docs/specs/2026-12-18-agent-screenshots.md, decisions 4–6.
+  describe("attach_evidence", () => {
+    const OTHER = shotOf(Buffer.from("other").toString("base64"), "image/png")!;
+
+    it("marks before the PR exists; open_pull_request then publishes the marks on it", async () => {
+      const { call, host, s, notices } = prMake();
+      putShots(s.id, [SHOT]);
+      const marked = await call("attach_evidence", { shots: [{ shot: SHOT.name, caption: "До: порожній\nсписок" }] });
+      expect(marked.isError).toBeFalsy();
+      expect(marked.content[0]!.text).toBe("1 screenshot(s) marked as evidence. They go to the pull request when you open it with open_pull_request.");
+      expect(host.publishEvidence).not.toHaveBeenCalled();
+
+      const opened = await call("open_pull_request", { title: "feat: x", body: "" });
+      expect(opened.content[0]!.text).toBe(`${MR}\nAdded 1 marked screenshot(s) to the pull request: ${MR}#note_9`);
+      expect(host.publishEvidence).toHaveBeenCalledWith(
+        { provider: "gitlab", host: "gitlab.com", path: "g/r", number: 5 },
+        [{ name: SHOT.name, caption: "До: порожній список", bytes: Buffer.from("iVBORw0K", "base64"), mimeType: "image/png" }],
+        { urls: {} },
+      );
+      expect(notices).toEqual([{ ok: true, count: 1, url: `${MR}#note_9` }]);
+    });
+
+    it("publishes at once on an existing PR, handing back what it uploaded and the comment it wrote", async () => {
+      const { call, host, s } = prMake({ stored: { provider: "gitlab", host: "gitlab.com", path: "g/r", number: 5 } });
+      putShots(s.id, [SHOT, { ...OTHER }]);
+      await call("attach_evidence", { shots: [{ shot: SHOT.name, caption: "До" }] });
+      const r = await call("attach_evidence", { shots: [{ shot: OTHER.name, caption: "Після" }, { shot: SHOT.name, caption: "До: список" }] });
+      expect(r.content[0]!.text).toBe(`2 screenshot(s) marked as evidence. Added 2 marked screenshot(s) to the pull request: ${MR}#note_9`);
+      const [, shots, prior] = host.publishEvidence.mock.calls[1]!;
+      // Marking order stays; a mark again only changes its caption.
+      expect(shots.map((x) => [x.name, x.caption])).toEqual([[SHOT.name, "До: список"], [OTHER.name, "Після"]]);
+      expect(prior).toEqual({ urls: { [SHOT.name]: `/uploads/${SHOT.name}` }, comment: 9 });
+    });
+
+    it("says a host refusal to the agent and the operator, and keeps the marks", async () => {
+      const { call, host, s, notices } = prMake({ stored: { provider: "gitlab", host: "gitlab.com", path: "g/r", number: 5 } });
+      putShots(s.id, [SHOT]);
+      host.publishEvidence.mockRejectedValueOnce(new GitHostRefusal("GitHub refused the pull request artifact (404): its preview is off."));
+      const r = await call("attach_evidence", { shots: [{ shot: SHOT.name, caption: "До" }] });
+      expect(r.isError).toBeFalsy();
+      expect(r.content[0]!.text).toMatch(/NOT added to the pull request: GitHub refused the pull request artifact \(404\)/);
+      expect(notices).toEqual([{ ok: false, reason: "GitHub refused the pull request artifact (404): its preview is off." }]);
+      // The next call retries with the same marks.
+      const again = await call("attach_evidence", { shots: [{ shot: SHOT.name, caption: "До" }] });
+      expect(again.content[0]!.text).toMatch(/Added 1 marked screenshot/);
+    });
+
+    it("refuses an id that is not a screenshot's or not this session's, and an empty call", async () => {
+      const { call, s } = prMake();
+      putShots(s.id, [SHOT]);
+      expect((await call("attach_evidence", { shots: [{ shot: "../evidence.json", caption: "x" }] })).content[0]!.text).toMatch(/is not a screenshot id/);
+      expect((await call("attach_evidence", { shots: [{ shot: OTHER.name, caption: "x" }] })).content[0]!.text).toBe(`Screenshot ${OTHER.name} is not one this session took.`);
+      expect((await call("attach_evidence", { shots: [{ shot: SHOT.name, caption: " " }] })).isError).toBe(true);
+      expect((await call("attach_evidence", {})).isError).toBe(true);
+    });
+  });
 
   it("lists the tools only for an agent session whose project's provider is known", async () => {
     expect(await prMake().list()).toEqual(expect.arrayContaining(PR_TOOLS));

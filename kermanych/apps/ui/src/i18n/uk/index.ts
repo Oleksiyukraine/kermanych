@@ -4330,6 +4330,11 @@ export const uk = {
       statusError: 'помилка',
       truncatedUpstream: 'віддано обрізаним',
     },
+    toolShots: {
+      label: 'Знімки екрана: {n}',
+      alt: 'Знімок екрана {n}',
+      missing: 'знімок недоступний',
+    },
     statusRow: {
       silence: 'тиша {value}',
       tool: 'виконує',
@@ -5445,6 +5450,8 @@ export const uk = {
     conflict_fix_push_failed: 'Не вдалося запушити {branch}: {reason}. Натисни «Виправити» ще раз або «Закоміти» у вікні «Завершити сесію».',
     base_fetch_failed_repo: 'Репозиторій «{repo}»: не вдалося оновити origin/{base} — гілку створено від {ref} станом на останній вдалий fetch, тож база може бути не найсвіжішою.',
     pr_behind_base_repo: 'ПР у репозиторії «{repo}» бракує комітів з origin/{base}: {count}. Агент не підтягнув базу або не запушив злиття — натисни «Закоміти» у вікні «Завершити сесію».',
+    evidence_published: 'Знімки додано до ПР ({count}): {url}',
+    evidence_failed: 'Знімки не додано до ПР: {reason}',
     // Решта воркспейсу для читання (специфікація 2026-12-05-multi-repo-tasks, рішення 12).
     read_repos: 'Для читання агент має копії інших репозиторіїв воркспейсу: {repos}.',
     read_repos_stale: 'Не вдалося оновити з origin: {repos} — копії на стані останнього вдалого fetch.',

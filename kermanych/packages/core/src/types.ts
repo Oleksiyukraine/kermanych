@@ -355,9 +355,11 @@ export type TranscriptEntry =
   | { kind: "user_text"; id: string; at: number; text: string; images?: string[]; via?: "voice" }
   | { kind: "assistant_text"; id: string; at: number; text: string }
   | { kind: "assistant_thinking"; id: string; at: number; text: string; ms?: number; tokens?: number }
+  // `images`: the screenshots (and any other image block) the result carried, as shot names the
+  // api serves from GET /sessions/:id/shots/:name (docs/specs/2026-12-18-agent-screenshots.md).
   | {
       kind: "tool"; id: string; at: number; tool: string; status: ToolStatus;
-      intent?: string; target?: string; stat?: ToolStat; count?: number; ms?: number; detail?: ToolDetail;
+      intent?: string; target?: string; stat?: ToolStat; count?: number; ms?: number; detail?: ToolDetail; images?: string[];
     }
   | { kind: "notice"; id: string; at: number; level: "info" | "warn" | "error"; text: string; code?: NoticeCode; params?: NoticeParams }
   | { kind: "turn"; id: string; at: number; model?: string; ms?: number; usage?: Usage };
@@ -422,7 +424,7 @@ export type RpcEvent =
   | { type: "tool_execution_start"; toolName?: string; toolCallId?: string; args?: Record<string, unknown>; intent?: string }
   | {
       type: "tool_execution_end"; toolName?: string; toolCallId?: string; isError?: boolean;
-      result?: { content?: { type?: string; text?: string }[]; details?: Record<string, unknown> };
+      result?: { content?: { type?: string; text?: string; data?: string; mimeType?: string }[]; details?: Record<string, unknown> };
     }
   | { type: "agent_end"; isTerminal?: boolean }
   // omp's `emitNotice` forwards its own level verbatim: it spells a warning `"warning"` and
@@ -461,7 +463,7 @@ export type ServerEvent =
   // at call time (an `edit` reporting an authoritative repo-relative path), and without it
   // the client would keep the call-time value while the server's transcript shows the better
   // one. The full line list stays on the API behind GET /sessions/:id/tools/:callId.
-  | { type: "transcript_update"; sessionId: string; id: string; status: "ok" | "error"; target?: string; stat?: ToolStat; count?: number; ms?: number; detail?: ToolDetail }
+  | { type: "transcript_update"; sessionId: string; id: string; status: "ok" | "error"; target?: string; stat?: ToolStat; count?: number; ms?: number; detail?: ToolDetail; images?: string[] }
   // The session's subagent tree changed — a subagent started, progressed, or finished. Carries
   // the whole current list so the agent map re-renders from one frame, the same way
   // `transcript_reset` replaces a transcript wholesale.

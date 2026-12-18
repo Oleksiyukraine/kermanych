@@ -19,6 +19,8 @@
       <div v-if="entry.intent" class="k-tr__intent">{{ entry.intent }}</div>
       <div>{{ note || t('kit.toolRow.noDetails') }}</div>
     </div>
+    <!-- Screenshots show whether or not the row is open: seeing them is the point. -->
+    <KToolShots v-if="entry.images?.length" :session-id="sessionId" :names="entry.images" />
   </div>
 </template>
 
@@ -29,6 +31,7 @@ import type { ToolLine, TranscriptEntry } from '@kermanych/core';
 import { api } from '../../lib/api';
 import type { ExpandAllCommand } from '../../lib/expand-all';
 import KToolCard from './KToolCard.vue';
+import KToolShots from './KToolShots.vue';
 
 const props = defineProps<{
   entry: Extract<TranscriptEntry, { kind: 'tool' }>;

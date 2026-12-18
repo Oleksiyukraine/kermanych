@@ -4,9 +4,22 @@
 // a merge request by its `iid`, the number in its web URL. The token is a personal, project or
 // group access token with scope `api` (decision 11), sent as `PRIVATE-TOKEN`. No conditional
 // requests: GitLab.com allows 2,000 authenticated requests a minute (decision 13).
-import { commentKey, pullWebUrl, type GitRepo, type PrLoopCheck, type PrLoopComment, type PullRef, type RepoRef } from "@kermanych/core";
+import { commentKey, evidenceMarkdown, pullWebUrl, type GitRepo, type PrLoopCheck, type PrLoopComment, type PullRef, type RepoRef } from "@kermanych/core";
 import { CI_LOG_TAIL } from "./github";
-import { GIT_HOST_TIMEOUT_MS, GitHostHttpError, GitHostRefusal, type GitHost, type HostChecks, type HostCiLog, type HostComments, type HostPull, type HostReview } from "./git-host";
+import {
+  GIT_HOST_TIMEOUT_MS,
+  GIT_HOST_UPLOAD_TIMEOUT_MS,
+  GitHostHttpError,
+  GitHostRefusal,
+  type EvidencePublication,
+  type EvidenceShot,
+  type GitHost,
+  type HostChecks,
+  type HostCiLog,
+  type HostComments,
+  type HostPull,
+  type HostReview,
+} from "./git-host";
 
 type GitlabUser = { id: number; username: string; bot?: boolean };
 
@@ -249,6 +262,42 @@ export class GitlabHost implements GitHost {
     if (!m) throw new GitHostRefusal(`unknown check id ${checkId}`);
     const text = await this.text(`${project(repo)}/jobs/${m[1]}/trace`);
     return { text: text.slice(-CI_LOG_TAIL), url: `https://${repo.host}/${repo.path}/-/jobs/${m[1]}` };
+  }
+
+  // «Знімки агента» (docs/specs/2026-12-18-agent-screenshots.md, decision 5): each new shot is a
+  // project upload (`/uploads`, answered with a project-relative URL the notes render), then one
+  // MR comment holds them all and is edited in place on the next publish — a fresh one when the
+  // old was deleted.
+  async publishEvidence(ref: PullRef, shots: EvidenceShot[], prior: { urls: Record<string, string>; comment?: number }): Promise<EvidencePublication> {
+    const urls: Record<string, string> = {};
+    for (const s of shots) urls[s.name] = prior.urls[s.name] ?? (await this.upload(ref, s));
+    const body = evidenceMarkdown(shots.map((s) => ({ caption: s.caption, url: urls[s.name]! })), true);
+    const notes = `${project(ref)}/merge_requests/${ref.number}/notes`;
+    let id = prior.comment;
+    if (id !== undefined) {
+      const edited = await this.send<{ id: number }>("PUT", `${notes}/${id}`, { body }).catch((err: unknown) => {
+        if (err instanceof GitHostHttpError && err.status === 404) return null;
+        throw err;
+      });
+      if (!edited) id = undefined;
+    }
+    id ??= (await this.send<{ id: number }>("POST", notes, { body })).id;
+    return { url: `${pullWebUrl(ref)}#note_${id}`, urls, comment: id };
+  }
+
+  private async upload(ref: RepoRef, s: EvidenceShot): Promise<string> {
+    const form = new FormData();
+    form.append("file", new Blob([new Uint8Array(s.bytes)], { type: s.mimeType }), s.name);
+    const res = await fetch(`${this.api}${project(ref)}/uploads`, {
+      method: "POST",
+      headers: this.headers(),
+      body: form,
+      signal: AbortSignal.timeout(GIT_HOST_UPLOAD_TIMEOUT_MS),
+    });
+    if (!res.ok) throw this.fail(res);
+    const made = (await res.json()) as { url?: string };
+    if (!made.url) throw new GitHostRefusal(`GitLab returned no URL for the screenshot ${s.name}.`);
+    return made.url;
   }
 
   private discussions(repo: RepoRef, iid: number): Promise<GitlabDiscussion[]> {

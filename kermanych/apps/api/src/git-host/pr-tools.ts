@@ -9,13 +9,18 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import {
+  EVIDENCE_LIMIT,
   GIT_PROVIDER_NAMES,
   PR_LOOP_MARKER,
   PR_TOOL_CI_LOG,
   PR_TOOL_EDIT,
+  PR_TOOL_EVIDENCE,
   PR_TOOL_OPEN,
   PR_TOOL_REPLY,
+  SHOT_NAME_RE,
   minionPrTitle,
+  pullWebUrl,
+  shotMimeType,
   type GitProvider,
   type PrLoopComment,
   type PullRef,
@@ -24,8 +29,9 @@ import {
 } from "@kermanych/core";
 import type { RegistryService } from "../registry/registry.service";
 import type { PrSource, SessionPrRepo } from "../supervisor/supervisor.service";
+import { hasShot, readEvidence, readShot, withEvidence, writeEvidence } from "../shots/shot-store";
 import { createGitHost } from "./index";
-import { GitHostHttpError, GitHostRefusal, hostFailure, type GitHost, type HostPull } from "./git-host";
+import { GitHostHttpError, GitHostRefusal, hostFailure, type EvidenceShot, type GitHost, type HostPull } from "./git-host";
 
 type ToolResult = { content: { type: "text"; text: string }[]; isError?: boolean };
 
@@ -40,9 +46,11 @@ export interface PrToolsPort {
   sessionPulls(s: Session, base: string, pulls: HostPull[]): HostPull[];
   branchPushed(dir: string, branch: string): Promise<boolean>;
   recordPullRequest(sessionId: string, projectId: string, url: string): void;
+  /** What publishing the marked screenshots came to, for the session's conversation. */
+  evidenceNotice(sessionId: string, outcome: { ok: true; count: number; url: string } | { ok: false; reason: string }): void;
 }
 
-export const PR_TOOL_NAMES: ReadonlySet<string> = new Set([PR_TOOL_OPEN, PR_TOOL_EDIT, PR_TOOL_REPLY, PR_TOOL_CI_LOG]);
+export const PR_TOOL_NAMES: ReadonlySet<string> = new Set([PR_TOOL_OPEN, PR_TOOL_EDIT, PR_TOOL_REPLY, PR_TOOL_CI_LOG, PR_TOOL_EVIDENCE]);
 
 const REPOSITORY = {
   type: "string",
@@ -102,6 +110,35 @@ export const PR_TOOLS = [
         repository: REPOSITORY,
       },
       required: ["comment", "body"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: PR_TOOL_EVIDENCE,
+    description:
+      "Mark screenshots you took as evidence of this change — before and after, the variants you compared — so reviewers see them in the pull request. " +
+      "Every screenshot already shows in the operator's conversation as you take it; its id is the `Screenshot id:` line browser_screenshot and device_screenshot answer with. " +
+      "Kermanych adds the marked ones to the pull request of this session's own repository through the Git host (GitHub's «Artifacts» tab, one comment with the images on GitLab and Bitbucket): " +
+      `at once when the pull request exists, otherwise right after ${PR_TOOL_OPEN} opens it. Never commit screenshots to show them. ` +
+      `Marking a shot again changes its caption; \`remove\` unmarks. At most ${EVIDENCE_LIMIT} marked at a time.`,
+    inputSchema: {
+      type: "object",
+      properties: {
+        shots: {
+          type: "array",
+          description: "The screenshots to mark, in the order reviewers should see them.",
+          items: {
+            type: "object",
+            properties: {
+              shot: { type: "string", description: "The screenshot's id, e.g. `3f9a0c1d2b4e5f60.png`." },
+              caption: { type: "string", description: "What it shows, one line: «До: …», «Після: …», «Варіант A: …»." },
+            },
+            required: ["shot", "caption"],
+            additionalProperties: false,
+          },
+        },
+        remove: { type: "array", items: { type: "string" }, description: "Ids of screenshots to unmark." },
+      },
       additionalProperties: false,
     },
   },
@@ -228,7 +265,8 @@ async function open(deps: PrToolsDeps, t: Target, args: Record<string, unknown>)
   const existing = (await t.host.pullsByBranch(remote, branch, "open")).find((p) => p.base === base);
   if (existing) {
     deps.port.recordPullRequest(t.s.id, t.r.projectId, existing.url);
-    return text(`${existing.url}\nThis branch already has this open pull request; change it with ${PR_TOOL_EDIT} if needed.`);
+    const published = t.r.linked ? "" : await withEvidence(t.s.id, () => publishEvidence(deps.port, t, { ...remote, number: existing.number }));
+    return text(`${existing.url}\nThis branch already has this open pull request; change it with ${PR_TOOL_EDIT} if needed.${published ? `\n${published}` : ""}`);
   }
   const pull = await t.host.openPull(remote, {
     head: branch,
@@ -238,7 +276,91 @@ async function open(deps: PrToolsDeps, t: Target, args: Record<string, unknown>)
     ...(args.draft === true ? { draft: true } : {}),
   });
   deps.port.recordPullRequest(t.s.id, t.r.projectId, pull.url);
-  return text(pull.url);
+  // The screenshots marked before the pull request existed go to it now (decision 4).
+  const published = t.r.linked ? "" : await withEvidence(t.s.id, () => publishEvidence(deps.port, t, { ...remote, number: pull.number }));
+  return text(published ? `${pull.url}\n${published}` : pull.url);
+}
+
+// The marked screenshots of the session, published on `ref` (docs/specs/2026-12-18-agent-screenshots.md,
+// decisions 5 and 6). Answers the sentence for the agent, "" when nothing is marked; a failure is
+// said there and in the conversation, never thrown. Runs inside the session's evidence lock.
+async function publishEvidence(port: PrToolsPort, t: Target, ref: PullRef): Promise<string> {
+  const id = t.s.id;
+  const file = readEvidence(id);
+  const shots: EvidenceShot[] = [];
+  for (const i of file.items) {
+    const bytes = await readShot(id, i.shot);
+    if (bytes) shots.push({ name: i.shot, caption: i.caption, bytes, mimeType: shotMimeType(i.shot) });
+  }
+  if (!shots.length) return "";
+  const pr = pullWebUrl(ref);
+  // Another pull request (the first was closed, a new one opened) starts over.
+  const prior = file.published?.pr === pr ? file.published : undefined;
+  try {
+    const pub = await t.host.publishEvidence(ref, shots, { urls: prior?.urls ?? {}, ...(prior?.comment !== undefined ? { comment: prior.comment } : {}) });
+    writeEvidence(id, {
+      items: file.items,
+      published: { pr, urls: { ...prior?.urls, ...pub.urls }, ...(pub.comment !== undefined ? { comment: pub.comment } : {}) },
+    });
+    port.evidenceNotice(id, { ok: true, count: shots.length, url: pub.url });
+    return `Added ${shots.length} marked screenshot(s) to the pull request: ${pub.url}`;
+  } catch (err) {
+    const reason = failure(err, t.provider, t.remote);
+    port.evidenceNotice(id, { ok: false, reason });
+    return `The marked screenshots were NOT added to the pull request: ${reason} Tell the operator; calling ${PR_TOOL_EVIDENCE} again retries.`;
+  }
+}
+
+type EvidenceArgs = { add: { shot: string; caption: string }[]; remove: string[] };
+
+function evidenceArgs(sessionId: string, args: Record<string, unknown>): EvidenceArgs {
+  const add: { shot: string; caption: string }[] = [];
+  const shots: unknown[] = Array.isArray(args.shots) ? args.shots : [];
+  for (const raw of shots) {
+    const shot = raw && typeof raw === "object" && "shot" in raw ? str(raw.shot) : "";
+    const caption = raw && typeof raw === "object" && "caption" in raw ? str(raw.caption).replace(/\s+/g, " ") : "";
+    if (!SHOT_NAME_RE.test(shot)) throw new Refused(`\`${shot || "?"}\` is not a screenshot id: use the \`Screenshot id:\` line of browser_screenshot or device_screenshot.`);
+    if (!hasShot(sessionId, shot)) throw new Refused(`Screenshot ${shot} is not one this session took.`);
+    if (!caption) throw new Refused(`Give screenshot ${shot} a \`caption\`: what it shows.`);
+    add.push({ shot, caption: caption.slice(0, 200) });
+  }
+  const removed: unknown[] = Array.isArray(args.remove) ? args.remove : [];
+  const remove = removed.map(str).filter(Boolean);
+  if (!add.length && !remove.length) throw new Refused("Pass `shots` to mark, `remove` to unmark, or both.");
+  return { add, remove };
+}
+
+// attach_evidence: the marks change first, so a host that cannot be reached loses nothing; then,
+// when the session's pull request exists, everything marked is published on it.
+async function evidence(deps: PrToolsDeps, sessionId: string, args: Record<string, unknown>): Promise<ToolResult> {
+  const s = deps.registry.listSessions().find((x) => x.id === sessionId);
+  if (!s) throw new Refused("This session no longer exists.");
+  if (s.kind !== "agent") throw new Refused(`${PR_TOOL_EVIDENCE} is only for agent sessions (this is a ${s.kind}).`);
+  const { add, remove } = evidenceArgs(sessionId, args);
+  return withEvidence(sessionId, async () => {
+    const file = readEvidence(sessionId);
+    const items = file.items.filter((i) => !remove.includes(i.shot));
+    const at = new Date().toISOString();
+    for (const a of add) {
+      const known = items.find((i) => i.shot === a.shot);
+      if (known) known.caption = a.caption;
+      else items.push({ ...a, at });
+    }
+    if (items.length > EVIDENCE_LIMIT) throw new Refused(`At most ${EVIDENCE_LIMIT} screenshots can be marked; ${items.length} would be. Unmark some with \`remove\`.`);
+    writeEvidence(sessionId, { items, ...(file.published ? { published: file.published } : {}) });
+    const marked = `${items.length} screenshot(s) marked as evidence.`;
+    if (!items.length) return text(`${marked} The pull request keeps what was added to it before.`);
+    let t: Target;
+    let ref: PullRef;
+    try {
+      t = await targetOf(deps, sessionId, {});
+      ref = await sessionPull(deps.port, t);
+    } catch (err) {
+      if (err instanceof Refused && /no pull request/.test(err.message)) return text(`${marked} They go to the pull request when you open it with ${PR_TOOL_OPEN}.`);
+      return text(`${marked} Kermanych cannot reach the pull request yet: ${err instanceof Refused || err instanceof GitHostRefusal ? err.message : (err as Error)?.message ?? String(err)}`);
+    }
+    return text(`${marked} ${await publishEvidence(deps.port, t, ref)}`);
+  });
 }
 
 async function edit(port: PrToolsPort, t: Target, args: Record<string, unknown>): Promise<ToolResult> {
@@ -281,6 +403,7 @@ async function ciLog(t: Target, args: Record<string, unknown>): Promise<ToolResu
 export async function callPrTool(deps: PrToolsDeps, sessionId: string, name: string, args: Record<string, unknown>): Promise<ToolResult> {
   let t: Target | undefined;
   try {
+    if (name === PR_TOOL_EVIDENCE) return await evidence(deps, sessionId, args);
     t = await targetOf(deps, sessionId, args);
     if (name === PR_TOOL_OPEN) return await open(deps, t, args);
     if (name === PR_TOOL_EDIT) return await edit(deps.port, t, args);

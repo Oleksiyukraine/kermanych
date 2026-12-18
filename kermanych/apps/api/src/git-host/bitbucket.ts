@@ -4,9 +4,22 @@
 // `workspace/repo_slug`. Bitbucket allows 1,000 repository-data requests an hour (decision 13), so
 // one adapter instance reuses the pull request it read for the reviewers' verdicts. Bitbucket
 // reports no conflict on a pull request: `mergeable` stays unset and the loop checks locally.
-import { commentKey, pullWebUrl, type GitRepo, type PrLoopCheck, type PrLoopComment, type PullRef, type RepoRef } from "@kermanych/core";
+import { commentKey, evidenceMarkdown, pullWebUrl, type GitRepo, type PrLoopCheck, type PrLoopComment, type PullRef, type RepoRef } from "@kermanych/core";
 import { CI_LOG_TAIL } from "./github";
-import { GIT_HOST_TIMEOUT_MS, GitHostHttpError, GitHostRefusal, type GitHost, type HostChecks, type HostCiLog, type HostComments, type HostPull, type HostReview } from "./git-host";
+import {
+  GIT_HOST_TIMEOUT_MS,
+  GIT_HOST_UPLOAD_TIMEOUT_MS,
+  GitHostHttpError,
+  GitHostRefusal,
+  type EvidencePublication,
+  type EvidenceShot,
+  type GitHost,
+  type HostChecks,
+  type HostCiLog,
+  type HostComments,
+  type HostPull,
+  type HostReview,
+} from "./git-host";
 
 const API_URL = "https://api.bitbucket.org";
 const API = `${API_URL}/2.0`;
@@ -238,6 +251,39 @@ export class BitbucketHost implements GitHost {
     for (const s of failed.length ? failed : steps)
       logs.push(`── ${s.name ?? s.uuid} ──\n${await this.text(`${base}/${enc(pipeline.uuid)}/steps/${enc(s.uuid)}/log`)}`);
     return { text: logs.join("\n").slice(-CI_LOG_TAIL), url: `https://bitbucket.org/${repo.path}/pipelines/results/${m[1]}` };
+  }
+
+  // «Знімки агента» (docs/specs/2026-12-18-agent-screenshots.md, decision 5): Bitbucket Cloud has
+  // no pull request attachments, so each new shot is a repository download (`kermanych-<shot>`,
+  // served to the repository's readers), and one PR comment holds them all, edited in place on the
+  // next publish — a fresh one when the old was deleted.
+  async publishEvidence(ref: PullRef, shots: EvidenceShot[], prior: { urls: Record<string, string>; comment?: number }): Promise<EvidencePublication> {
+    const urls: Record<string, string> = {};
+    for (const s of shots) urls[s.name] = prior.urls[s.name] ?? (await this.upload(ref, s));
+    const raw = evidenceMarkdown(shots.map((s) => ({ caption: s.caption, url: urls[s.name]! })), true);
+    const comments = `${repoPath(ref)}/pullrequests/${ref.number}/comments`;
+    let made: BbComment | null = null;
+    if (prior.comment !== undefined)
+      made = await this.send<BbComment>("PUT", `${comments}/${prior.comment}`, { content: { raw } }).catch((err: unknown) => {
+        if (err instanceof GitHostHttpError && err.status === 404) return null;
+        throw err;
+      });
+    made ??= await this.send<BbComment>("POST", comments, { content: { raw } });
+    return { url: made.links.html?.href ?? `${pullWebUrl(ref)}#comment-${made.id}`, urls, comment: made.id };
+  }
+
+  private async upload(ref: RepoRef, s: EvidenceShot): Promise<string> {
+    const name = `kermanych-${s.name}`;
+    const form = new FormData();
+    form.append("files", new Blob([new Uint8Array(s.bytes)], { type: s.mimeType }), name);
+    const res = await fetch(`${API}${repoPath(ref)}/downloads`, {
+      method: "POST",
+      headers: this.headers(),
+      body: form,
+      signal: AbortSignal.timeout(GIT_HOST_UPLOAD_TIMEOUT_MS),
+    });
+    if (!res.ok) throw BitbucketHost.fail(res);
+    return `https://bitbucket.org/${ref.path}/downloads/${enc(name)}`;
   }
 
   // ── HTTP ─────────────────────────────────────────────────────────────────────────────────

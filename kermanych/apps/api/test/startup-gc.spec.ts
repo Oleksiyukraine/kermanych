@@ -42,6 +42,8 @@ beforeEach(() => {
   // Never the operator's own omp conversations: a home of its own, with no sessions folder.
   gc.opts.home = native;
   gc.opts.ompSessionsRoot = join(native, "no-omp-sessions");
+  // Never the operator's own screenshots either.
+  gc.opts.shotsRoot = join(native, "shots");
   delete process.env.KERMANYCH_DB;
 });
 afterEach(() => {
@@ -177,6 +179,19 @@ test("with KERMANYCH_DB set nothing is swept", async () => {
   expect(reg.listSessions().find((s) => s.id === crashId)!.worktreePath).toBe("");
   expect(existsSync(bare)).toBe(true);
   expect(existsSync(join(native, "mcp-gone-session.json"))).toBe(true);
+});
+
+// docs/specs/2026-12-18-agent-screenshots.md, decision 8.
+test("screenshot folders of sessions that are gone go; a living session's stay", async () => {
+  const living = session("feature/shots", "");
+  const gone = randomUUID();
+  for (const id of [living, gone]) {
+    mkdirSync(join(gc.opts.shotsRoot, id), { recursive: true });
+    writeFileSync(join(gc.opts.shotsRoot, id, "0123456789abcdef.png"), "png");
+  }
+  await gc.run();
+  expect(existsSync(join(gc.opts.shotsRoot, living, "0123456789abcdef.png"))).toBe(true);
+  expect(existsSync(join(gc.opts.shotsRoot, gone))).toBe(false);
 });
 
 test("conversations of legacy trees nothing names go; a row's and a living tree's stay", async () => {

@@ -45,6 +45,13 @@ describe('applyTranscriptUpdate', () => {
     expect(next[0]).toMatchObject({ target: 'src/lib/tip.ts', stat: '+7 \u22125' });
   });
 
+  it('adopts the screenshots the result carried', () => {
+    const next = applyTranscriptUpdate(pending, {
+      type: 'transcript_update', sessionId: 's1', id: 'c1', status: 'ok', images: ['0123456789abcdef.png'],
+    });
+    expect(next[0]).toMatchObject({ images: ['0123456789abcdef.png'] });
+  });
+
   it('keeps the call-time target when the patch omits one', () => {
     const next = applyTranscriptUpdate(pending, { type: 'transcript_update', sessionId: 's1', id: 'c1', status: 'ok' });
     expect(next[0]).toMatchObject({ target: 'lib/tip.ts' });

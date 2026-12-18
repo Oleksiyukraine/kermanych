@@ -1,4 +1,7 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, beforeAll, afterAll } from "vitest";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { WorktreeService } from "../src/worktree/worktree.service";
 import type { RpcEvent, ServerEvent, TranscriptEntry } from "@kermanych/core";
 import type { ToolDetailCache } from "../src/supervisor/tool-detail-cache";
@@ -37,6 +40,20 @@ import { SupervisorService } from "../src/supervisor/supervisor.service";
 import { RegistryService } from "../src/registry/registry.service";
 import { offlineAuth } from "./offline-auth";
 import { stubSkills } from "./skills-stub";
+import { shotOf, shotsDir } from "../src/shots/shot-store";
+
+// The sessions' screenshot folders live under a home of the spec's own.
+const prevHome = process.env.KERMANYCH_SKILLS_HOME;
+let home: string;
+beforeAll(() => {
+  home = mkdtempSync(join(tmpdir(), "kermanych-live-shots-"));
+  process.env.KERMANYCH_SKILLS_HOME = home;
+});
+afterAll(() => {
+  if (prevHome === undefined) delete process.env.KERMANYCH_SKILLS_HOME;
+  else process.env.KERMANYCH_SKILLS_HOME = prevHome;
+  rmSync(home, { recursive: true, force: true });
+});
 
 function make() {
   const registry = new RegistryService(":memory:");
@@ -226,5 +243,41 @@ describe("rehydrated transcript", () => {
     // assert the slot it will read, keyed by the row's own id.
     const cache = (sup as unknown as { toolDetails: ToolDetailCache }).toolDetails;
     expect(cache.get(s.id, row!.id)).toHaveLength(32);
+  });
+});
+
+// docs/specs/2026-12-18-agent-screenshots.md, decisions 1, 2 and 8.
+describe("screenshots", () => {
+  const SHOT = shotOf("iVBORw0K", "image/png")!;
+
+  it("a streamed screenshot is written to the session's folder and patched onto its row", async () => {
+    const { sup, registry, seen } = make();
+    const g = registry.upsertProject({ id: "p1", name: "g", localRepoPath: "/tmp/proj" });
+    const chat = await sup.createChat(g.id);
+    emit({ type: "tool_execution_start", toolName: "browser_screenshot", toolCallId: "c1", args: {} });
+    emit({
+      type: "tool_execution_end", toolName: "browser_screenshot", toolCallId: "c1", isError: false,
+      result: { content: [{ type: "image", data: "iVBORw0K", mimeType: "image/png" }, { type: "text", text: `Screenshot id: ${SHOT.name}` }] },
+    });
+    expect(readFileSync(join(shotsDir(chat.id), SHOT.name))).toEqual(Buffer.from("iVBORw0K", "base64"));
+    expect(sup.getTranscript(chat.id).find((e) => e.kind === "tool")).toMatchObject({ images: [SHOT.name] });
+    expect(seen.find((e) => e.type === "transcript_update")).toMatchObject({ id: "c1", images: [SHOT.name] });
+
+    await sup.deleteSession(chat.id);
+    expect(existsSync(shotsDir(chat.id))).toBe(false);
+  });
+
+  it("a resumed session's history brings its screenshots back, older than the folder or not", async () => {
+    const { sup, registry } = make();
+    const g = registry.upsertProject({ id: "p1", name: "g", localRepoPath: "/tmp/proj" });
+    const s = registry.createSession({ projectId: g.id, name: "AAA", task: "t", worktreePath: "/tmp/wt", branch: "feature/aaa" });
+    registry.updateSession(s.id, { ompSessionFile: "/tmp/s.jsonl", status: "done" });
+    history = [
+      { role: "assistant", content: [{ type: "toolCall", name: "browser_screenshot", arguments: {} }] },
+      { role: "toolResult", toolName: "browser_screenshot", isError: false, content: [{ type: "image", data: "iVBORw0K", mimeType: "image/png" }] },
+    ];
+    await sup.sendMessage(s.id, "again", "follow_up");
+    expect(sup.getTranscript(s.id).find((e) => e.kind === "tool")).toMatchObject({ images: [SHOT.name] });
+    expect(existsSync(join(shotsDir(s.id), SHOT.name))).toBe(true);
   });
 });

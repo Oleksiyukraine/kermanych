@@ -368,6 +368,7 @@ export {
   PR_TOOL_EDIT,
   PR_TOOL_REPLY,
   PR_TOOL_CI_LOG,
+  PR_TOOL_EVIDENCE,
   PR_SIZE_LIMIT_LINES,
   prSizeBlock,
   type AgentDef,
@@ -464,6 +465,15 @@ export {
   type ReviewNote,
 } from "./feature-port";
 export { DESIGN_SCREENS_DIR, designReadmePath, designDirOf, designScreenshots } from "./design";
+export {
+  EVIDENCE_LIMIT,
+  EVIDENCE_TITLE,
+  SHOT_EXTENSIONS,
+  SHOT_NAME_RE,
+  evidenceMarkdown,
+  shotMimeType,
+  type EvidenceItem,
+} from "./evidence";
 export {
   SYNERGY_DEFAULT_MODEL,
   SYNERGY_DEFAULT_EFFORT,

@@ -8,8 +8,8 @@
 //   agent starts from it while this session keeps working; «Глибокий аналіз» is ticked for a
 //   request (docs/specs/2026-11-07-cross-agent-request-handoff-framing.md, decision 4).
 // - A design README, and any other document, goes to its own project by default; a design's
-//   screenshots become the card's images — widest first, so the agent sees the desktop view
-//   before the phone one.
+//   screenshots become the card's images — the ones the design session marked as evidence, then an
+//   older folder's `screens/*.png`, widest first (lib/design-screens.ts).
 // Which documents, which projects and which framing are lib/doc-task.ts.
 import { useI18n } from 'vue-i18n';
 import { designDirOf, type Session } from '@kermanych/core';

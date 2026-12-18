@@ -1,5 +1,6 @@
 import { limitClock, limitStopOf, unwrapVoiceMessage, type LimitStopMessage, type ToolLine, type TranscriptEntry } from "@kermanych/core";
 import { applyToolResult, hasTurnMeta, joinResultText, pendingToolEntry, toolRowMatches, turnEntry, type SkillSource, type TurnMeta } from "./transcript-reducer";
+import { resultShots, type ShotBytes } from "../shots/shot-store";
 
 // Shape of omp's converted history messages (get_messages / get_messages_page) we map from.
 export type OmpPart = {
@@ -26,8 +27,9 @@ export type OmpMessage = TurnMeta &
   };
 
 // Entries plus the unclamped tool lines behind them, mirroring `reduceRpcEvents`: the caller
-// feeds `full` into the detail cache so a rehydrated row can still be expanded.
-export type Rehydrated = { entries: TranscriptEntry[]; full: Map<string, ToolLine[]> };
+// feeds `full` into the detail cache so a rehydrated row can still be expanded, and writes
+// `shots` — the images the history's tool results carried — into the session's shot folder.
+export type Rehydrated = { entries: TranscriptEntry[]; full: Map<string, ToolLine[]>; shots: ShotBytes[] };
 
 // Map omp's converted message history into transcript entries through the same reducers the
 // live stream uses (`pendingToolEntry` / `applyToolResult` / `turnEntry`), so a session that
@@ -40,6 +42,7 @@ export type Rehydrated = { entries: TranscriptEntry[]; full: Map<string, ToolLin
 export function messagesToTranscript(messages: unknown[], opts?: { skillSource?: SkillSource }): Rehydrated {
   const entries: TranscriptEntry[] = [];
   const full = new Map<string, ToolLine[]>();
+  const shots = new Map<string, ShotBytes>();
   let seq = 0;
   let clock = 0;
   // Call args per pending entry id, so the result reduction sees exactly what the live path
@@ -113,11 +116,13 @@ export function messagesToTranscript(messages: unknown[], opts?: { skillSource?:
       const entry = found?.kind === "tool" ? found : pendingToolEntry(`h${++seq}`, at, tool, undefined);
       const args = pendingArgs.get(entry.id);
       pendingArgs.delete(entry.id);
-      const lines = applyToolResult(entry, args, m.details, joinResultText(parts), m.isError === true);
+      const images = resultShots(parts);
+      for (const s of images) shots.set(s.name, s);
+      const lines = applyToolResult(entry, args, m.details, joinResultText(parts), m.isError === true, images.map((s) => s.name));
       // Keyed by the id that lands on the entry, which is what GET /sessions/:id/tools/:callId asks for.
       if (lines.length) full.set(entry.id, lines);
       if (found?.kind !== "tool") entries.push(entry);
     }
   }
-  return { entries, full };
+  return { entries, full, shots: [...shots.values()] };
 }
