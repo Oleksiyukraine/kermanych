@@ -28,8 +28,11 @@ function needsYou(s: Session): number {
 }
 
 export type RemoteFeedSource = {
-  /** Every session as the ui sees it (supervisor.mergedSessions). */
+  /** The sessions still in play as the ui sees them (supervisor.activeSessions): every row that
+   *  can be listed, with the parent of each fork, so core `isTracked` judges as over all of them. */
   sessions: () => Session[];
+  /** One session as the ui sees it (supervisor.mergedSession). */
+  session: (id: string) => Session | undefined;
   projects: () => { id: string; name: string; color?: string }[];
 };
 
@@ -65,6 +68,13 @@ export class RemoteFeed {
     switch (e.type) {
       case "session_update":
         return this.onSession(e.session);
+      // A running turn's liveness tick: the row's activity clock moved with it, and the phone
+      // shows and orders by that clock, so a listed session goes out again as it is now.
+      case "session_heartbeat": {
+        if (!this.listed.has(e.sessionId)) return [];
+        const s = this.source.session(e.sessionId);
+        return s ? this.onSession(s) : [];
+      }
       case "session_removed": {
         if (!this.listed.delete(e.sessionId)) return [];
         return [{ type: "session_removed", sessionId: e.sessionId }];
@@ -81,7 +91,7 @@ export class RemoteFeed {
     }
   }
 
-  // One session moved: the list is recomputed over every session, because a parent's move
+  // One session moved: the list is recomputed over the sessions in play, because a parent's move
   // carries its forks in or out of the list with it (core bucketOf). The updated session's own
   // row is the event's — the freshest there is.
   private onSession(updated: Session): RemoteEvent[] {

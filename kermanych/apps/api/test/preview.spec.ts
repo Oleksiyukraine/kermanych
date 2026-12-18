@@ -66,8 +66,10 @@ function make(f: Fixture = {}): { svc: PreviewService; dir: string; fake: Return
     mkdirSync(join(dir, ".kermanych"));
     writeFileSync(join(dir, ".kermanych", "preview.json"), f.raw ?? JSON.stringify(f.config));
   }
+  const row = { id: "s1", projectId: "p1", kind: f.kind ?? "agent", worktree: true, worktreePath: f.finished ? "" : dir };
   const stub = {
-    listSessions: () => [{ id: "s1", projectId: "p1", kind: f.kind ?? "agent", worktree: true, worktreePath: f.finished ? "" : dir }],
+    listSessions: () => [row],
+    getSession: (id: string) => (id === row.id ? row : undefined),
     listProjects: () => [{ id: "p1", localRepoPath: "/nowhere", ...(f.platform ? { platform: f.platform } : {}) }],
     listTestingCopies: () => [],
     getTestingCopy: () => undefined,
@@ -137,6 +139,7 @@ test("a multi-repo session previews the first repository that has a preview, or 
   const session = { id: "s1", projectId: "p1", kind: "agent", worktree: true, worktreePath: api, extraRepos: [{ projectId: "p2", worktreePath: web }, { projectId: "p3", worktreePath: admin }] } as Session;
   const stub = {
     listSessions: () => [session],
+    getSession: (id: string) => (id === session.id ? session : undefined),
     listProjects: () => [{ id: "p1", platform: "backend" }, { id: "p2", platform: "web" }, { id: "p3", platform: "web" }],
     getTestingCopy: () => undefined,
   } as unknown as RegistryService;

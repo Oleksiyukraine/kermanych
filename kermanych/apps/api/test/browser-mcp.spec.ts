@@ -49,6 +49,7 @@ function fakeHost() {
     isPaused: vi.fn(() => false),
     has: vi.fn(() => true),
     close: vi.fn(),
+    closeView: vi.fn(),
   } satisfies BrowserHost;
 }
 

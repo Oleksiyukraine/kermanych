@@ -46,6 +46,7 @@ vi.mock("../src/rpc/rpc-session", () => {
 import { SupervisorService } from "../src/supervisor/supervisor.service";
 import { RegistryService } from "../src/registry/registry.service";
 import { offlineAuth } from "./offline-auth";
+import { liveChat } from "./live-chat";
 
 async function chat() {
   sent.length = 0;
@@ -65,7 +66,7 @@ async function chat() {
   } as unknown as SkillsService;
   const sup = new SupervisorService(registry, worktree, offlineAuth(), skills);
   const project = registry.upsertProject({ id: "p1", name: "g", localRepoPath: "/tmp/proj" });
-  const session = await sup.createChat(project.id);
+  const session = await liveChat(sup, project.id);
   return { sup, id: session.id, registry };
 }
 

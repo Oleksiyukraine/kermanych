@@ -4,7 +4,7 @@
        muted «готую дію…» while an action block is being written under it, and the mark of an
        answer that was cut off or stopped. -->
   <KChatMessage role="assistant">
-    <div v-if="entry.text" class="k-log__markdown" v-html="renderMarkdown(entry.text)"></div>
+    <div v-if="entry.text" class="k-log__markdown" v-html="html"></div>
     <p v-if="entry.acting" class="aans__note mono" aria-live="polite">{{ t('management.assistant.preparingAction') }}</p>
     <p v-if="entry.cut" class="aans__note aans__note--cut mono">
       {{ entry.cut === 'stopped' ? t('management.assistant.cutStopped') : t('management.assistant.cutBroken') }}
@@ -13,12 +13,17 @@
 </template>
 
 <script setup lang="ts">
+import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import KChatMessage from 'components/kit/KChatMessage.vue';
 import { renderMarkdown } from '../../lib/markdown';
 import type { AssistantTurnEntry } from '../../lib/streamed-answer';
 
-defineProps<{ entry: AssistantTurnEntry }>();
+const props = defineProps<{ entry: AssistantTurnEntry }>();
+
+// Parsed only when the text changed (not on an `acting` / `cut` flip); a streaming answer's
+// text moves at most once per animation frame (lib/streamed-answer.ts).
+const html = computed(() => renderMarkdown(props.entry.text));
 
 const { t } = useI18n();
 </script>

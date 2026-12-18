@@ -54,10 +54,27 @@ worktrees, the RPC bridge — is shared.
   outlive the agent by design and are in no agent's process group, so nothing else would stop
   them. Services the operator's own omp started from another directory, and in-place sessions'
   ones (their directory is the project's own checkout), are left alone.
+- **Opening a session reads its log without waking omp.** A session with no running `omp` child —
+  finished, stopped, after a restart — shows its history from omp's own session file (the
+  current branch of the conversation, its compacted part included); no child starts for it. The
+  next message starts one (the first answer waits a second or two longer). A new «Дослідження»
+  starts its child with its first message too.
+- **Idle children stop after 15 minutes of silence.** An agent's `omp` child that runs no turn —
+  finished, on review, paused on the plan's limit, stopped, at a conflict, after an error, or
+  waiting for your answer — is stopped once it has been silent for 15 minutes; its log stays on
+  screen, its status stays, and the next message starts it again. A «Анкета рішень» or «Крок для
+  людини» it waited on stays on screen as after a restart
+  ([kept forms](#restart-продовжити-після-перезапуску)), and your answer reaches the agent as a
+  message; a step whose command is running keeps its agent. ЦУК, Менеджмент and the other chat
+  children stop the same way after 15 idle minutes, without waiting for the next question; the
+  next question starts a fresh one.
 - **Deleting a session** also deletes its omp conversation file (with its subagents' folder) and
   a native session's MCP config. A native agent's own harness transcript (claude's, codex's) stays,
-  so it can still be resumed outside Kermanych. **Archiving** stops its omp child and frees its
-  transcript from the api's memory; opening it again wakes it as after a restart.
+  so it can still be resumed outside Kermanych. **Archiving** stops its omp child, frees its
+  transcript from the api's memory and closes its session-browser page (the address is kept, so
+  «Відкрити знову» works once it is restored); opening it again reads its log from the session
+  file, and a message wakes it as after a restart. **Finishing** closes its session-browser page
+  for good.
 - **The window** keeps the transcripts of the sessions you opened — at most 12 besides the ones on
   screen — and ignores live output of sessions you have not opened; those load their full history
   when opened. Spec: `docs/specs/2026-11-09-process-memory-disk-cleanup.md`.
@@ -131,6 +148,15 @@ the performance cores and picks a profile:
 | ≤ 64 GB | Потужна | 5 | 6 | on | min(4, perf cores / 2) |
 | > 64 GB | Максимальна | 8 | 8 | on | min(6, perf cores / 2) |
 
+Resident memory (spec: `docs/specs/2026-12-17-performance-16gb.md`, decision 4):
+
+| Profile | omp processes outside a turn | Session-browser pages | Stop an unviewed preview after |
+|---|---|---|---|
+| Мінімальна | 2 | 2 | 15 min |
+| Базова | 4 | 3 | 15 min |
+| Середня | 8 | 4 | 30 min |
+| Потужна, Максимальна | no cap | 6 | never |
+
 Nothing is limited until you agree. A popup shows the detected machine and the profile on the
 first start, after the hardware changes, and after «Визначити заново»: «Застосувати» turns the
 limits on, «Налаштувати» opens the section with the profile as an unsaved draft, «Не зараз»
@@ -162,6 +188,16 @@ With the limits on:
   rerun it with fewer workers; the agent itself keeps running. MCP servers and other processes
   the agent had when it became ready are never killed. A process that detached from its agent
   (a daemon) is invisible to it.
+- **Resident processes.** When an agent's turn ends or a new `omp` child starts and more children
+  than the cap run no turn — agents' and the ЦУК / Менеджмент chats' — the one silent longest is
+  stopped, an agent's before a chat's (an agent's log and conversation come back with its next
+  message; a chat starts its next question afresh). Never one whose turn runs, one waiting on a
+  form or a step, or the most recently active. Empty in Settings = no cap.
+- **Session-browser pages.** At most this many stay alive; past it, the one used longest ago
+  closes and keeps its address for «Відкрити знову». Without the profile, 6.
+- **Preview idle stop.** A running preview stops, as ◼ stops it, once its session runs no turn
+  and nobody has looked at it for this many minutes — no session-browser page of the session is
+  open (a device preview: no device pane watches it). Empty in Settings = never.
 
 #### Signed out
 
@@ -2103,12 +2139,15 @@ instead. Switching a project away from Web stops its web previews and closes its
   location, …) are refused.
 - **The browser sits above the app's own UI**, so while a menu or dialog is open it is
   replaced by a still frame of the page, and toasts move beside it. A failed load or a crashed
-  page shows a panel with **Спробувати ще**. A hidden session browser keeps running — the
-  agent can work in it while you look elsewhere. **✕** beside «Браузер» on the tab (shown
-  while a page is open) closes it; the tab stays. Otherwise at most 6 stay alive (and none
-  idle for 20 minutes). A closed one remembers its last address, and the empty tab offers
-  **Відкрити знову**; the agent's `browser_navigate` opens a new page, its other browser tools
-  refuse until then and name the last address. It is deleted with its session.
+  page shows a panel with **Спробувати ще**. A hidden session browser keeps running while its
+  agent uses it — the agent can work in it while you look elsewhere; one the agent has not
+  touched for 2 minutes is paused (hidden and throttled) until you show it or the agent calls it
+  again. **✕** beside «Браузер» on the tab (shown while a page is open) closes it and the tab
+  stays; archiving the session closes it the same way. Otherwise at most 6 stay alive — the «Ресурси машини»
+  limit when it is applied (3 on «Базова») — and none idle for 20 minutes. A closed one
+  remembers its last address, and the empty tab offers **Відкрити знову**; the agent's
+  `browser_navigate` opens a new page, its other browser tools refuse until then and name the
+  last address. Finishing the session closes it for good; it is deleted with its session.
 
 ### Live preview
 

@@ -6,7 +6,7 @@ import { rm, readdir, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { bootstrap, knownProjectIds } from '@kermanych/api';
+import { bootstrap, browserViewsLimit, knownProjectIds } from '@kermanych/api';
 import type { Locale, ScheduleTrayState } from '@kermanych/core';
 import type { INestApplication } from '@nestjs/common';
 import { closeLoopback, startLoopbackOAuth } from './oauth-loopback';
@@ -145,6 +145,7 @@ async function startBackend(port: number): Promise<void> {
     };
     const res = await bootstrap({ port, browser: browsers, keepAwake, uiKey, schedules, presence, power });
     nest = res.app;
+    browsers.limitLiveViews(() => browserViewsLimit(res.app));
     backend.resolve();
     void sweepPartitions(knownProjectIds(res.app));
     setBootStatus('ready');

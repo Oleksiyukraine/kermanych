@@ -35,6 +35,13 @@ export type ResourceLimits = {
   lowerPriority: boolean;
   watchdog: boolean;
   watchdogAction: WatchdogAction;
+  // Resident memory (docs/specs/2026-12-17-performance-16gb.md, decision 4). Live omp children
+  // outside a running turn; past it the least recently active one is stopped. `null`: no cap.
+  residentChildren: number | null;
+  // Session-browser views kept live at once; past it the least recently used one closes.
+  browserViews: number;
+  // Minutes a settled session's preview may run with nobody viewing it. `null`: never stopped.
+  previewIdleMin: number | null;
 };
 
 export const RESOURCE_LIMIT_KEYS = [
@@ -45,7 +52,13 @@ export const RESOURCE_LIMIT_KEYS = [
   "lowerPriority",
   "watchdog",
   "watchdogAction",
+  "residentChildren",
+  "browserViews",
+  "previewIdleMin",
 ] as const satisfies readonly (keyof ResourceLimits)[];
+
+// Session-browser views kept live with no profile applied (and on «Потужна» / «Максимальна»).
+export const DEFAULT_BROWSER_VIEWS = 6;
 
 export type ResourceDecision = "applied" | "declined";
 
@@ -59,15 +72,25 @@ export const WATCHDOG_MIN_BYTES = 1024 ** 3;
 
 const GIB = 1024 ** 3;
 
-type TierRow = { tier: MachineTier; maxGib: number; agents: number; subagents: number; background: boolean; workers: number };
+type TierRow = {
+  tier: MachineTier;
+  maxGib: number;
+  agents: number;
+  subagents: number;
+  background: boolean;
+  workers: number;
+  resident: number | null;
+  views: number;
+  previewIdle: number | null;
+};
 
 // RAM picks the row. `workers` is the ceiling; half the performance cores can lower it.
 const TIERS: readonly TierRow[] = [
-  { tier: "minimal", maxGib: 8, agents: 1, subagents: 1, background: false, workers: 1 },
-  { tier: "basic", maxGib: 16, agents: 2, subagents: 2, background: false, workers: 2 },
-  { tier: "medium", maxGib: 32, agents: 3, subagents: 4, background: true, workers: 2 },
-  { tier: "strong", maxGib: 64, agents: 5, subagents: 6, background: true, workers: 4 },
-  { tier: "max", maxGib: Infinity, agents: 8, subagents: 8, background: true, workers: 6 },
+  { tier: "minimal", maxGib: 8, agents: 1, subagents: 1, background: false, workers: 1, resident: 2, views: 2, previewIdle: 15 },
+  { tier: "basic", maxGib: 16, agents: 2, subagents: 2, background: false, workers: 2, resident: 4, views: 3, previewIdle: 15 },
+  { tier: "medium", maxGib: 32, agents: 3, subagents: 4, background: true, workers: 2, resident: 8, views: 4, previewIdle: 30 },
+  { tier: "strong", maxGib: 64, agents: 5, subagents: 6, background: true, workers: 4, resident: null, views: DEFAULT_BROWSER_VIEWS, previewIdle: null },
+  { tier: "max", maxGib: Infinity, agents: 8, subagents: 8, background: true, workers: 6, resident: null, views: DEFAULT_BROWSER_VIEWS, previewIdle: null },
 ];
 
 // Installed RAM is a whole number of GiB (48 GiB = 51539607552 bytes); rounding absorbs a
@@ -92,6 +115,9 @@ export function profileFor(hw: Pick<MachineHardware, "ramBytes" | "perfCores">):
     lowerPriority: true,
     watchdog: true,
     watchdogAction: "kill",
+    residentChildren: row.resident,
+    browserViews: row.views,
+    previewIdleMin: row.previewIdle,
   };
 }
 
@@ -102,8 +128,11 @@ export function hardwareFingerprint(hw: Pick<MachineHardware, "ramBytes" | "core
 
 const MAX_COUNT = 64;
 
-function isCount(v: unknown): v is number {
-  return typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= MAX_COUNT;
+// A day: a longer idle stop is no stop worth having.
+const MAX_IDLE_MIN = 24 * 60;
+
+function isCount(v: unknown, max = MAX_COUNT): v is number {
+  return typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= max;
 }
 
 // Validates an operator patch. Returns the clean patch, or the name of the first bad key.
@@ -115,7 +144,16 @@ export function parseLimitsPatch(x: unknown): { ok: true; patch: Partial<Resourc
       case "agents":
       case "subagents":
       case "testWorkers":
+      case "browserViews":
         if (!isCount(value)) return { ok: false, key };
+        patch[key] = value;
+        break;
+      case "residentChildren":
+        if (value !== null && !isCount(value)) return { ok: false, key };
+        patch[key] = value;
+        break;
+      case "previewIdleMin":
+        if (value !== null && !isCount(value, MAX_IDLE_MIN)) return { ok: false, key };
         patch[key] = value;
         break;
       case "background":

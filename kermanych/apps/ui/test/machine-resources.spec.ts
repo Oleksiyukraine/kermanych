@@ -12,6 +12,9 @@ const profile: ResourceLimits = {
   lowerPriority: true,
   watchdog: true,
   watchdogAction: 'kill',
+  residentChildren: null,
+  browserViews: 6,
+  previewIdleMin: null,
 };
 
 function machine(over: Partial<MachineResources> = {}): MachineResources {

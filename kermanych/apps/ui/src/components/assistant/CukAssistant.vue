@@ -186,7 +186,9 @@ function scrollLog(): void {
     if (el) el.scrollTop = el.scrollHeight;
   });
 }
-watch(() => chat.entries, scrollLog, { deep: true });
+// Only the entry count and the newest entry are watched: a streamed answer grows the last entry
+// in place, and walking the whole conversation per delta cost more than the scroll.
+watch([() => chat.entries.length, () => chat.entries[chat.entries.length - 1]], scrollLog, { deep: true });
 
 // «Думає…» with a clock that exists only during a turn — the Менеджмент assistant's idiom.
 const thinkingSec = ref(0);

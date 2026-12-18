@@ -70,6 +70,7 @@ import { SupervisorService } from "../src/supervisor/supervisor.service";
 import { RegistryService } from "../src/registry/registry.service";
 import { TerminalService } from "../src/terminal/terminal.service";
 import { offlineAuth } from "./offline-auth";
+import { liveChat } from "./live-chat";
 
 let checkout: string;
 let terminals: TerminalService | undefined;
@@ -107,7 +108,7 @@ async function chat(opts: { questionnaire?: boolean } = {}) {
   // models … usage: the 13 optional services this spec does without, then the terminal.
   const sup = new SupervisorService(registry, worktree, offlineAuth(), skills, u, u, u, u, u, u, u, u, u, u, u, u, u, terminals);
   const project = registry.upsertProject({ id: "p1", name: "g", localRepoPath: checkout });
-  const session = await sup.createChat(project.id);
+  const session = await liveChat(sup, project.id);
   const child = children.at(-1)!;
   const session_ = () => sup.mergedSessions().find((s) => s.id === session.id)!;
   // The agent's turn is running when it calls the tool; omp sends the host call first.

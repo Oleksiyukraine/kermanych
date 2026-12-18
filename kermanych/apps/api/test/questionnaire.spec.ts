@@ -60,6 +60,7 @@ import { ONE_QUESTION_APPEND } from "@kermanych/core";
 import { SupervisorService } from "../src/supervisor/supervisor.service";
 import { RegistryService } from "../src/registry/registry.service";
 import { offlineAuth } from "./offline-auth";
+import { liveChat } from "./live-chat";
 
 const questions = [
   {
@@ -101,7 +102,7 @@ async function chat(questionnaire = true) {
   } as unknown as SkillsService;
   const sup = new SupervisorService(registry, worktree, offlineAuth(), skills);
   const project = registry.upsertProject({ id: "p1", name: "g", localRepoPath: "/tmp/proj" });
-  const session = await sup.createChat(project.id);
+  const session = await liveChat(sup, project.id);
   const child = children.at(-1)!;
   const session_ = () => sup.mergedSessions().find((s) => s.id === session.id)!;
   // The agent's turn is running when it calls the tool; omp sends the host call first.

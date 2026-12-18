@@ -24,6 +24,7 @@ describe("machine profile", () => {
     expect(profileFor({ ramBytes: 16 * GIB, perfCores: 8 })).toEqual({
       agents: 2, subagents: 2, background: false, testWorkers: 2,
       lowerPriority: true, watchdog: true, watchdogAction: "kill",
+      residentChildren: 4, browserViews: 3, previewIdleMin: 15,
     });
     expect(profileFor({ ramBytes: 32 * GIB, perfCores: 8 })).toMatchObject({ agents: 3, subagents: 4, background: true, testWorkers: 2 });
   });

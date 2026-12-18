@@ -87,6 +87,9 @@
           <KIcon name="coins" />
         </span>
       </div>
+      <!-- The running ring's travelling arc (styles below): its own layer, so it turns on the
+           compositor instead of repainting the ring every frame. -->
+      <span v-if="working" class="k-session-card__ring" aria-hidden="true" />
     </button>
 
     <!-- Remove — revealed on hover, and a SIBLING of the card rather than a child: the card
@@ -343,30 +346,61 @@ const spend = computed(() => {
   opacity: 0.5;
 }
 
-// Running: one bright arc travels the ring. `--k-ring-angle` is a registered <angle>, so
-// the conic gradient interpolates instead of jumping between keyframes. `--k-ring-delay`
-// (set by the script from the page clock) puts every card's arc in the same phase.
-@property --k-ring-angle {
-  syntax: '<angle>';
-  inherits: false;
-  initial-value: 0deg;
+// Running: one bright arc travels the ring. The arc is drawn once, as a conic gradient on a
+// square centred on the card and larger than its diagonal (150 × the longer side), and that square
+// turns with `transform` — composited, no repaint per frame. The ring itself is a static mask on
+// `__ring`, the same 1px content-box cut-out as `::after`, so the colour at every point of the
+// ring is what `conic-gradient(from <angle>)` gave it. `--k-ring-delay` (set by the script from
+// the page clock) puts every card's arc in the same phase.
+.k-session-card__ring {
+  display: none;
 }
 
 @media (prefers-reduced-motion: no-preference) {
   .k-session-card--running::after {
-    background: conic-gradient(
-      from var(--k-ring-angle),
-      color-mix(in srgb, var(--k-accent) 14%, transparent) 0turn,
-      var(--k-accent) 0.1turn,
-      color-mix(in srgb, var(--k-accent) 14%, transparent) 0.3turn,
-      color-mix(in srgb, var(--k-accent) 14%, transparent) 1turn
-    );
-    animation: k-session-card-ring 3s linear var(--k-ring-delay, 0ms) infinite;
+    display: none;
+  }
+
+  .k-session-card__ring {
+    display: block;
+    position: absolute;
+    inset: 0;
+    padding: 1px;
+    border-radius: inherit;
+    overflow: hidden;
+    container-type: size;
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    pointer-events: none;
+
+    &::before {
+      content: '';
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: 150cqmax;
+      height: 150cqmax;
+      margin: -75cqmax 0 0 -75cqmax;
+      background: conic-gradient(
+        color-mix(in srgb, var(--k-accent) 14%, transparent) 0turn,
+        var(--k-accent) 0.1turn,
+        color-mix(in srgb, var(--k-accent) 14%, transparent) 0.3turn,
+        color-mix(in srgb, var(--k-accent) 14%, transparent) 1turn
+      );
+      animation: k-session-card-ring 3s linear var(--k-ring-delay, 0ms) infinite;
+      will-change: transform;
+    }
+  }
+
+  // A working card that is not the open one: the same ring, quieter (as `::after` above).
+  .k-session-card--running:not(.k-session-card--selected) .k-session-card__ring {
+    opacity: 0.5;
   }
 }
 
 @keyframes k-session-card-ring {
-  to { --k-ring-angle: 360deg; }
+  to { transform: rotate(360deg); }
 }
 
 // ── Browsing (the agent drives the session browser) ───────────────────────────────────

@@ -181,7 +181,7 @@ function repoOf(port: PrToolsPort, s: Session, name: string): SessionPrRepo {
 }
 
 async function targetOf(deps: PrToolsDeps, sessionId: string, args: Record<string, unknown>): Promise<Target> {
-  const s = deps.registry.listSessions().find((x) => x.id === sessionId);
+  const s = deps.registry.getSession(sessionId);
   if (!s) throw new Refused("This session no longer exists.");
   if (s.kind !== "agent") throw new Refused(`The pull-request tools are only for agent sessions (this is a ${s.kind}).`);
   const r = repoOf(deps.port, s, str(args.repository));

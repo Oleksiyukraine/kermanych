@@ -99,7 +99,7 @@ export class DeviceService implements DeviceApi, OnModuleInit, OnModuleDestroy {
         const verdict = this.serialize(sessionId, async () => {
           if (this.live.has(sessionId)) return;
           // A «Тестування» testing copy owns a clone like a session (docs/specs/2026-12-02-testing-scenarios.md).
-          const known = this.registry.listSessions().some((s) => s.id === sessionId) || !!this.registry.getTestingCopy(sessionId);
+          const known = this.registry.getSession(sessionId) !== undefined || !!this.registry.getTestingCopy(sessionId);
           const sessions = new Map(known ? [[sessionId, this.registry.getSessionDevice(sessionId)]] : []);
           if (selectOrphans([c], sessions).length) {
             console.warn(`[device] deleting the orphan clone ${c.name} (${c.id})`);
@@ -383,6 +383,10 @@ export class DeviceService implements DeviceApi, OnModuleInit, OnModuleDestroy {
       if (!s.size) this.watchers.delete(sessionId);
       this.refreshStream(sessionId);
     };
+  }
+
+  watched(sessionId: string): boolean {
+    return this.watchers.has(sessionId);
   }
 
   // One upstream per device, at the largest size any watcher asked for; none without a watcher.

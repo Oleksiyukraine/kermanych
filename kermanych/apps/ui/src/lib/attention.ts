@@ -69,32 +69,61 @@ export function isUnseen(lastActivityAt: string, seenAt: string | undefined, bas
   return moved > seen;
 }
 
-// Per project, in one pass, over the tracked sessions. `stopped` gets no mark — the operator
-// stopped it, so there is nothing new to read. A «Тестування» run's agent (`testRun`) and a
-// «Синергія» prototype are not tracked (core `isTracked`): each lives on its own page only.
-// A session counts once, under its own project, so the per-project figures can be summed into a
-// workspace's or the Dock's. `projectRows`: the marks beside a project's own row, which leave a
-// multi-repo session (and whatever hangs off it) out — it is listed under its workspace only
-// (docs/specs/2026-12-05-multi-repo-tasks.md, decision 4 as amended on 2026-12-07), so the
-// workspace's sum is the one mark it raises.
-export function attentionByProject(
+// Per project, over the tracked sessions. `stopped` gets no mark — the operator stopped it, so
+// there is nothing new to read. A «Тестування» run's agent (`testRun`) and a «Синергія» prototype
+// are not tracked (core `isTracked`): each lives on its own page only.
+//   all  — a session counts once, under its own project, so the per-project figures can be summed
+//          into a workspace's or the Dock's.
+//   rows — the marks beside a project's own row, which leave a multi-repo session (and whatever
+//          hangs off it) out: it is listed under its workspace only
+//          (docs/specs/2026-12-05-multi-repo-tasks.md, decision 4 as amended on 2026-12-07), so the
+//          workspace's sum is the one mark it raises.
+export type AttentionViews = { all: Map<string, Attention>; rows: Map<string, Attention> };
+
+// Both views in ONE pass. `previous`: the last result — a project whose counts did not change
+// keeps its very `Attention` object, and a view where nothing changed is that same Map (and both
+// unchanged → the same `AttentionViews`), so the sidebar rows fed from it do not re-render on a
+// session event that moved no mark.
+export function attentionViews(
   sessions: readonly Session[],
   unseen: (s: Session) => boolean,
-  projectRows = false,
-): Map<string, Attention> {
-  const byId = new Map(sessions.map((s) => [s.id, s]));
+  previous?: AttentionViews,
+): AttentionViews {
+  const byId = new Map<string, Session>();
+  for (const s of sessions) byId.set(s.id, s);
   const parent = (id: string): Session | undefined => byId.get(id);
-  const out = new Map<string, Attention>();
+  const all = new Map<string, Attention>();
+  const rows = new Map<string, Attention>();
+  const bump = (map: Map<string, Attention>, projectId: string, key: keyof Attention): void => {
+    let a = map.get(projectId);
+    if (!a) map.set(projectId, (a = { ...NO_ATTENTION }));
+    a[key]++;
+  };
   for (const s of sessions) {
     if (!isTracked(s, parent)) continue;
-    if (projectRows && sessionRepoIds(sessionOwner(s, parent)).length > 1) continue;
     const key = stateOf(s, unseen);
     if (!key) continue;
-    let a = out.get(s.projectId);
-    if (!a) out.set(s.projectId, (a = { ...NO_ATTENTION }));
-    a[key]++;
+    bump(all, s.projectId, key);
+    if (sessionRepoIds(sessionOwner(s, parent)).length <= 1) bump(rows, s.projectId, key);
   }
-  return out;
+  const next = { all: reuseAttention(all, previous?.all), rows: reuseAttention(rows, previous?.rows) };
+  return previous && next.all === previous.all && next.rows === previous.rows ? previous : next;
+}
+
+const sameAttention = (a: Attention, b: Attention): boolean =>
+  a.input === b.input && a.error === b.error && a.running === b.running && a.result === b.result;
+
+// Swaps every entry equal to the previous one for that previous object; the previous Map itself
+// when nothing differs. Also for maps derived from these (MainLayout's workspace sums).
+export function reuseAttention(next: Map<string, Attention>, prev: Map<string, Attention> | undefined): Map<string, Attention> {
+  if (!prev) return next;
+  let same = next.size === prev.size;
+  for (const [id, a] of next) {
+    const old = prev.get(id);
+    if (old && sameAttention(old, a)) next.set(id, old);
+    else same = false;
+  }
+  return same ? prev : next;
 }
 
 // «Ваш хід»: how many sessions wait for the operator — a question, a failure, a result nobody

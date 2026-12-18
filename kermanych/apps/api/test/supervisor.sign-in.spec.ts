@@ -32,13 +32,14 @@ import { SupervisorService } from "../src/supervisor/supervisor.service";
 import { RegistryService } from "../src/registry/registry.service";
 import { offlineAuth } from "./offline-auth";
 import { stubSkills } from "./skills-stub";
+import { liveChat } from "./live-chat";
 
 async function chat() {
   exits.length = 0;
   const registry = new RegistryService(":memory:");
   const sup = new SupervisorService(registry, {} as WorktreeService, offlineAuth(), stubSkills());
   registry.upsertProject({ id: "p1", name: "g", localRepoPath: "/tmp/proj" });
-  const created = await sup.createChat("p1");
+  const created = await liveChat(sup, "p1");
   const session = () => sup.snapshot().sessions.find((s) => s.id === created.id)!;
   return { created, session };
 }

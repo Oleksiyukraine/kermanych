@@ -49,6 +49,7 @@ vi.mock("../src/rpc/rpc-session", () => {
 import { SupervisorService } from "../src/supervisor/supervisor.service";
 import { RegistryService } from "../src/registry/registry.service";
 import { offlineAuth } from "./offline-auth";
+import { liveChat } from "./live-chat";
 
 const t = (over: Partial<AiTrigger>): AiTrigger => ({
   owner: { scope: "project", id: "p1" }, id: "wants-pr", slug: "wants-pr", label: "Хоче ПР", enabled: true,
@@ -107,7 +108,7 @@ beforeEach(() => {
 describe("the trigger package reaches the omp child", () => {
   it("is passed as extensionPath, alongside the library's --config", async () => {
     const { sup, project } = make([]);
-    await sup.createChat(project.id);
+    await liveChat(sup, project.id);
     expect(started.at(-1)).toMatchObject({ extensionPath: "/tmp/kmq-triggers/s1" });
   });
 
@@ -127,7 +128,7 @@ describe("the trigger package reaches the omp child", () => {
     const sup = new SupervisorService(registry, worktree, offlineAuth(), skills);
     const project = registry.upsertProject({ id: "p1", name: "g", localRepoPath: "/tmp/proj" });
 
-    const chat = await sup.createChat(project.id);
+    const chat = await liveChat(sup, project.id);
 
     expect(chat.status).toBe("done");
     expect(started.at(-1)).not.toHaveProperty("extensionPath");
@@ -140,7 +141,7 @@ describe("an operator trigger fires before the message is forwarded", () => {
       [prompt({ id: "env", skills: ["how-we-add-env"], pattern: "env" })],
       { "how-we-add-env": "ADD ENV THE KERMANYCH WAY" },
     );
-    const chat = await sup.createChat(project.id);
+    const chat = await liveChat(sup, project.id);
     await sup.sendMessage(chat.id, "додай env для API", "prompt");
 
     expect(sent.at(-1)!.text).toBe("ADD ENV THE KERMANYCH WAY\n\nдодай env для API");
@@ -158,7 +159,7 @@ describe("an operator trigger fires before the message is forwarded", () => {
       [prompt({ id: "env", instruction: "Спитай, куди її класти.", skills: ["env-policy", "house-style"], pattern: "env" })],
       { "env-policy": "ENV POLICY", "house-style": "HOUSE STYLE" },
     );
-    const chat = await sup.createChat(project.id);
+    const chat = await liveChat(sup, project.id);
     await sup.sendMessage(chat.id, "додай env для API", "prompt");
 
     expect(sent.at(-1)!.text).toBe("Спитай, куди її класти.\n\nENV POLICY\nHOUSE STYLE\n\nдодай env для API");
@@ -171,7 +172,7 @@ describe("an operator trigger fires before the message is forwarded", () => {
   // notice would otherwise say «додав навички:» with nothing after it.
   it("delivers an instruction with no skills and names no skill for it", async () => {
     const { sup, project } = make([prompt({ instruction: "Спершу спитай.", pattern: "env" })]);
-    const chat = await sup.createChat(project.id);
+    const chat = await liveChat(sup, project.id);
     await sup.sendMessage(chat.id, "додай env", "prompt");
 
     expect(sent.at(-1)!.text).toBe("Спершу спитай.\n\nдодай env");
@@ -180,7 +181,7 @@ describe("an operator trigger fires before the message is forwarded", () => {
 
   it("runs the named agent INSTEAD of forwarding the message", async () => {
     const { sup, project } = make([t({ pattern: "конфлікт" })]);
-    const chat = await sup.createChat(project.id);
+    const chat = await liveChat(sup, project.id);
     await sup.sendMessage(chat.id, "розберись із цим, це конфлікт", "prompt");
 
     // Exactly one message reached the child, and it is the agent's instruction — not the
@@ -218,7 +219,7 @@ describe("an operator trigger fires before the message is forwarded", () => {
     // sendMessage. `source: "operator"` means the OPERATOR wrote the text; without that
     // exemption this is an infinite recursion.
     const { sup, project } = make([t({ pattern: "conflict|конфлікт" })]);
-    const chat = await sup.createChat(project.id);
+    const chat = await liveChat(sup, project.id);
     await sup.sendMessage(chat.id, "тут конфлікт", "prompt");
     expect(sent).toHaveLength(1);
   });
@@ -227,7 +228,7 @@ describe("an operator trigger fires before the message is forwarded", () => {
     // Pressing «Вирішити конфлікт» prompts the child with Kermanych's instruction, not the
     // operator's words. A trigger that replaced it would be rewriting Kermanych.
     const { sup, project } = make([prompt({ skills: ["s"], pattern: "conflict" })], { s: "NOPE" });
-    const chat = await sup.createChat(project.id);
+    const chat = await liveChat(sup, project.id);
     await sup.resolveConflict(chat.id);
 
     expect(sent).toHaveLength(1);
@@ -265,7 +266,7 @@ describe("an operator trigger fires before the message is forwarded", () => {
     } as unknown as SkillsService;
     const sup = new SupervisorService(registry, worktree, offlineAuth(), skills);
     const project = registry.upsertProject({ id: "p1", name: "g", localRepoPath: "/tmp/proj" });
-    const chat = await sup.createChat(project.id);
+    const chat = await liveChat(sup, project.id);
     launched = true;
     alive = false; // the next delivery resumes, and the resume is what parks on the gate
 
@@ -290,7 +291,7 @@ describe("an operator trigger fires before the message is forwarded", () => {
     // The replacement is only earned while the agent actually ran: swallowing the operator's
     // message AND running nothing is the one outcome worse than either.
     const { sup, project } = make([t({ agentId: "no-such-agent", pattern: "запусти" })]);
-    const chat = await sup.createChat(project.id);
+    const chat = await liveChat(sup, project.id);
     await sup.sendMessage(chat.id, "запусти щось", "prompt");
 
     expect(sent.at(-1)!.text).toBe("запусти щось");
@@ -299,7 +300,7 @@ describe("an operator trigger fires before the message is forwarded", () => {
 
   it("reports a dangling skill instead of dropping it", async () => {
     const { sup, project } = make([prompt({ skills: ["gone"], pattern: "env" })]);
-    const chat = await sup.createChat(project.id);
+    const chat = await liveChat(sup, project.id);
     await sup.sendMessage(chat.id, "додай env", "prompt");
 
     expect(sent.at(-1)!.text).toBe("додай env");
@@ -311,7 +312,7 @@ describe("an operator trigger fires before the message is forwarded", () => {
   // wrote is exactly what the dangling-reference reporting exists for.
   it("delivers what resolved and still reports the skill that did not", async () => {
     const { sup, project } = make([prompt({ skills: ["gone", "s"], pattern: "env" })], { s: "BODY" });
-    const chat = await sup.createChat(project.id);
+    const chat = await liveChat(sup, project.id);
     await sup.sendMessage(chat.id, "додай env", "prompt");
 
     expect(sent.at(-1)!.text).toBe("BODY\n\nдодай env");
@@ -323,7 +324,7 @@ describe("an operator trigger fires before the message is forwarded", () => {
 
   it("leaves a non-matching message and its transcript completely alone", async () => {
     const { sup, project } = make([t({ pattern: "^ніколи$" })], {});
-    const chat = await sup.createChat(project.id);
+    const chat = await liveChat(sup, project.id);
     await sup.sendMessage(chat.id, "звичайне повідомлення", "follow_up");
 
     expect(sent).toEqual([{ kind: "follow_up", text: "звичайне повідомлення" }]);
@@ -335,14 +336,14 @@ describe("an operator trigger fires before the message is forwarded", () => {
       [t({ id: "aa-broken", pattern: "([unclosed" }), prompt({ id: "bb-good", skills: ["s"], pattern: "env" })],
       { s: "BODY" },
     );
-    const chat = await sup.createChat(project.id);
+    const chat = await liveChat(sup, project.id);
     await sup.sendMessage(chat.id, "додай env", "prompt");
     expect(sent.at(-1)!.text).toBe("BODY\n\nдодай env");
   });
 
   it("matches case-insensitively, as prose from a human requires", async () => {
     const { sup, project } = make([prompt({ skills: ["s"], pattern: "хочу зробити пр" })], { s: "PR" });
-    const chat = await sup.createChat(project.id);
+    const chat = await liveChat(sup, project.id);
     await sup.sendMessage(chat.id, "Хочу зробити ПР", "prompt");
     expect(sent.at(-1)!.text).toBe("PR\n\nХочу зробити ПР");
   });
@@ -354,7 +355,7 @@ describe("an operator trigger fires before the message is forwarded", () => {
       [prompt({ id: "aaa", skills: ["first"], pattern: "env" }), prompt({ id: "bbb", skills: ["second"], pattern: "env" })],
       { first: "FIRST", second: "SECOND" },
     );
-    const chat = await sup.createChat(project.id);
+    const chat = await liveChat(sup, project.id);
     await sup.sendMessage(chat.id, "env", "prompt");
     expect(sent.at(-1)!.text).toBe("FIRST\n\nenv");
   });
@@ -364,7 +365,7 @@ describe("an operator trigger fires before the message is forwarded", () => {
     // owner's backtracking regex would cost a MEMBER's process. The subject is bounded; past
     // the bound the trigger simply does not fire, with no exception and no blocked message.
     const { sup, project } = make([prompt({ skills: ["s"], pattern: "env" })], { s: "BODY" });
-    const chat = await sup.createChat(project.id);
+    const chat = await liveChat(sup, project.id);
 
     await sup.sendMessage(chat.id, "додай env", "prompt");
     expect(sent.at(-1)!.text).toBe("BODY\n\nдодай env");

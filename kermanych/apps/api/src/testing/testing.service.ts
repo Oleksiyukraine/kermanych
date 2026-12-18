@@ -248,7 +248,7 @@ export class TestingService implements OnModuleInit, OnModuleDestroy {
       branch = input.target.branch;
       if (!isGitBranchName(branch)) throw new BadRequestException(`not a branch name: ${branch}`);
     }
-    const sessions = this.registry.listSessions();
+    const sessions = this.registry.listActiveSessions();
     const refusal = testRunRefusal({
       platform: project.platform,
       browserHost: !!browserHost(),
@@ -405,7 +405,7 @@ export class TestingService implements OnModuleInit, OnModuleDestroy {
       parentId = copy.id;
       cwd = copy.worktreePath;
     } else {
-      const s = this.registry.listSessions().find((x) => x.id === target.sessionId);
+      const s = this.registry.getSession(target.sessionId);
       if (!s || s.status === "merged" || (s.worktree && !s.worktreePath)) throw new Error("the session is finished or deleted: there is nothing to test");
       parentId = s.id;
       cwd = s.worktreePath || project.localRepoPath;

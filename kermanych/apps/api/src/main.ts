@@ -4,6 +4,7 @@ import type { INestApplication } from "@nestjs/common";
 import type { NestExpressApplication } from "@nestjs/platform-express";
 import { AppModule } from "./app.module";
 import { RegistryService } from "./registry/registry.service";
+import { MachineResourcesService } from "./machine/machine-resources.service";
 import { seedDemo } from "./preview/seed";
 import { setBrowserHost, type BrowserHost } from "./browser/browser-host";
 import { setKeepAwake, type KeepAwake } from "./minion/keep-awake";
@@ -87,6 +88,13 @@ export async function bootstrap(
 export function knownProjectIds(app: INestApplication): Set<string> | undefined {
   if (process.env.KERMANYCH_DB) return undefined;
   return new Set(app.get(RegistryService).listProjects().map((p) => p.id));
+}
+
+// The session browser's live-view cap (docs/specs/2026-12-17-performance-16gb.md, decision 4):
+// the applied «Ресурси машини» profile's `browserViews`, null while no profile is applied. The
+// desktop app reads it at every eviction decision of its session browser.
+export function browserViewsLimit(app: INestApplication): number | null {
+  return app.get(MachineResourcesService).active()?.browserViews ?? null;
 }
 
 if (require.main === module) void bootstrap();

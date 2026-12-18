@@ -125,10 +125,13 @@ export function claudeFileUsage(text: string): FileUsage {
 }
 
 // omp's session file: every assistant `message` line carries its own turn's usage and cost.
+// Every line counts, abandoned branches included: their calls were made and paid for.
 export function ompFileUsage(text: string): FileUsage {
   let usage: Usage | undefined;
   let model: string | undefined;
-  for (const m of ompFileMessages(text)) {
+  for (const line of jsonLines(text)) {
+    if (line.type !== "message" || !line.message || typeof line.message !== "object") continue;
+    const m = line.message as OmpMessage;
     if (m.role !== "assistant") continue;
     const raw = m as Record<string, unknown>;
     if (typeof raw.model === "string") model = raw.model;
@@ -145,11 +148,33 @@ export function ompFileUsage(text: string): FileUsage {
 }
 
 // omp's history: the `.message` of each `type: "message"` line is already the OmpMessage the
-// transcript reducer reads.
+// transcript reducer reads. The file is a tree — every entry names its `parentId`, and a rewind,
+// edit or retry starts a branch off an earlier entry — so the history is the path from omp's
+// current leaf to the root, as omp itself rebuilds it: the leaf is the last entry's
+// `activeLeafId` when it has one (`null`: back at the root), else that entry itself. A file with
+// no entry ids (older omp) is one line of history after another.
 export function ompFileMessages(text: string): OmpMessage[] {
+  const lines = [...jsonLines(text)];
+  const byId = new Map<string, Record<string, unknown>>();
+  let leaf: string | undefined;
+  for (const line of lines) {
+    if (typeof line.id !== "string") continue;
+    byId.set(line.id, line);
+    leaf = typeof line.activeLeafId === "string" ? line.activeLeafId : line.activeLeafId === null ? undefined : line.id;
+  }
+  const isMessage = (line: Record<string, unknown>) => line.type === "message" && !!line.message && typeof line.message === "object";
+  if (!byId.size) return lines.filter(isMessage).map((line) => line.message as OmpMessage);
   const out: OmpMessage[] = [];
-  for (const line of jsonLines(text)) if (line.type === "message" && line.message && typeof line.message === "object") out.push(line.message as OmpMessage);
-  return out;
+  // A cycle is not a file omp writes, but a hand-edited one must not hang the read.
+  const seen = new Set<string>();
+  for (let id = leaf; id !== undefined && !seen.has(id); ) {
+    seen.add(id);
+    const line = byId.get(id);
+    if (!line) break;
+    if (isMessage(line)) out.push(line.message as OmpMessage);
+    id = typeof line.parentId === "string" ? line.parentId : undefined;
+  }
+  return out.reverse();
 }
 
 // codex's rollout file (`~/.codex/sessions/…/rollout-*.jsonl`): `token_count` events carry the
@@ -491,9 +516,8 @@ export class NativeSessionService implements OnModuleInit, OnModuleDestroy {
   // status its hooks last reported.
   onModuleDestroy(): void {
     this.sub.unsubscribe();
-    const rows = new Map(this.registry.listSessions().map((s) => [s.id, s]));
     for (const [id, run] of this.runs) {
-      if (ACTIVE_STATUSES.includes(run.status)) this.registry.setTurnOpen(id, rows.get(id)?.lastActivityAt ?? new Date().toISOString());
+      if (ACTIVE_STATUSES.includes(run.status)) this.registry.setTurnOpen(id, this.registry.getSession(id)?.lastActivityAt ?? new Date().toISOString());
       // A session at rest on review (its PR) stays there, as at a pty exit (onExit).
       this.persist(id, run.status === "in_review" ? "in_review" : "stopped");
     }
@@ -506,6 +530,13 @@ export class NativeSessionService implements OnModuleInit, OnModuleDestroy {
 
   isRunning(id: string): boolean {
     return !!this.runs.get(id)?.terminalId;
+  }
+
+  /** The sessions whose harness runs now (isRunning). */
+  runningIds(): string[] {
+    const ids: string[] = [];
+    for (const [id, run] of this.runs) if (run.terminalId) ids.push(id);
+    return ids;
   }
 
   pid(id: string): number | undefined {
@@ -640,7 +671,7 @@ export class NativeSessionService implements OnModuleInit, OnModuleDestroy {
 
   async restart(session: Session): Promise<void> {
     await this.stop(session.id);
-    const fresh = this.registry.listSessions().find((s) => s.id === session.id) ?? session;
+    const fresh = this.registry.getSession(session.id) ?? session;
     await this.start(fresh, { resume: true });
   }
 
@@ -651,7 +682,7 @@ export class NativeSessionService implements OnModuleInit, OnModuleDestroy {
     const run = this.runs.get(id);
     if (!run?.terminalId) {
       if (this.starting.has(id)) throw nativeBusy();
-      const session = this.registry.listSessions().find((s) => s.id === id);
+      const session = this.registry.getSession(id);
       if (!session) throw new Error("session not found");
       await this.start(session, { prompt: text, resume: true });
       return;
@@ -684,7 +715,7 @@ export class NativeSessionService implements OnModuleInit, OnModuleDestroy {
       return;
     }
     run.prRequested = true;
-    const session = this.registry.listSessions().find((s) => s.id === id);
+    const session = this.registry.getSession(id);
     run.prFrom = session ? (await this.history(session).catch(() => [])).length : 0;
   }
 
@@ -721,7 +752,7 @@ export class NativeSessionService implements OnModuleInit, OnModuleDestroy {
         // `/clear` and resume can start a new session id: the next resume must continue it.
         const sid = body.session_id;
         if (typeof sid === "string" && sid) {
-          const s = this.registry.listSessions().find((x) => x.id === id);
+          const s = this.registry.getSession(id);
           if (s && s.ompSessionId !== sid) this.registry.updateSession(id, { ompSessionId: sid });
         }
         return;
@@ -757,7 +788,7 @@ export class NativeSessionService implements OnModuleInit, OnModuleDestroy {
       case "session": {
         const file = typeof body.sessionFile === "string" && body.sessionFile ? body.sessionFile : undefined;
         const sid = typeof body.sessionId === "string" && body.sessionId ? body.sessionId : undefined;
-        const s = this.registry.listSessions().find((x) => x.id === id);
+        const s = this.registry.getSession(id);
         if (s && ((file && s.ompSessionFile !== file) || (sid && s.ompSessionId !== sid)))
           this.registry.updateSession(id, { ...(file ? { ompSessionFile: file } : {}), ...(sid ? { ompSessionId: sid } : {}) });
         return;
@@ -797,7 +828,7 @@ export class NativeSessionService implements OnModuleInit, OnModuleDestroy {
     const sid = typeof body.session_id === "string" && body.session_id ? body.session_id : undefined;
     const file = typeof body.transcript_path === "string" && body.transcript_path ? body.transcript_path : undefined;
     if (sid || file) {
-      const s = this.registry.listSessions().find((x) => x.id === id);
+      const s = this.registry.getSession(id);
       if (s && ((sid && s.ompSessionId !== sid) || (file && s.ompSessionFile !== file)))
         this.registry.updateSession(id, { ...(sid ? { ompSessionId: sid } : {}), ...(file ? { ompSessionFile: file } : {}) });
     }
@@ -869,7 +900,7 @@ export class NativeSessionService implements OnModuleInit, OnModuleDestroy {
   }
 
   async readTurn(id: string): Promise<void> {
-    const session = this.registry.listSessions().find((s) => s.id === id);
+    const session = this.registry.getSession(id);
     if (!session) return;
     const run = this.runs.get(id);
     const path = this.sessionFilePath(session, run);
@@ -895,7 +926,7 @@ export class NativeSessionService implements OnModuleInit, OnModuleDestroy {
       const armed = run?.prRequested ? this.prUrlIn(messages.slice(run.prFrom ?? 0)) : undefined;
       const prUrl = armed ?? (await this.branchPrUrl(session, transcript));
       // The host lookup awaited: a concurrent read may have recorded the PR meanwhile.
-      if (prUrl && !this.registry.listSessions().find((s) => s.id === id)?.prOpened) {
+      if (prUrl && !this.registry.getSession(id)?.prOpened) {
         this.registry.updateSession(id, { prOpened: true, prUrl, prOpenedAt: new Date().toISOString() });
         const live = this.runs.get(id);
         if (live) {
@@ -941,7 +972,7 @@ export class NativeSessionService implements OnModuleInit, OnModuleDestroy {
   }
 
   private settled(id: string): SessionStatus {
-    return this.registry.listSessions().find((s) => s.id === id)?.prOpened ? "in_review" : "done";
+    return this.registry.getSession(id)?.prOpened ? "in_review" : "done";
   }
 
   private setStatus(id: string, run: Run, status: SessionStatus, currentTool?: string): void {

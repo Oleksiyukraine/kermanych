@@ -20,8 +20,28 @@ export function overlayOnScreen(root: ParentNode = document): boolean {
   return false;
 }
 
-// Re-evaluated on DOM changes (coalesced to one check per frame — the Лог pane streams
-// mutations while a turn runs) for as long as the calling component is mounted.
+// Whether a DOM change can have shown or hidden an overlay: one was added or removed, a `role`
+// changed, or an attribute moved on an overlay or on an element holding one (a v-show / class toggle of its
+// container). Anything else — the Лог pane streaming its rows — leaves every overlay as it was, so
+// it does not cost the layout `overlayOnScreen` forces.
+function touchesOverlay(node: Node): boolean {
+  return node instanceof Element && (node.matches(OVERLAY) || node.querySelector(OVERLAY) !== null);
+}
+export function mayMoveOverlay(records: readonly MutationRecord[]): boolean {
+  for (const r of records) {
+    if (r.type === 'attributes') {
+      // A `role` change can also turn an overlay into something else, which `matches` no longer sees.
+      if (r.attributeName === 'role' || touchesOverlay(r.target)) return true;
+      continue;
+    }
+    for (const n of r.addedNodes) if (touchesOverlay(n)) return true;
+    for (const n of r.removedNodes) if (touchesOverlay(n)) return true;
+  }
+  return false;
+}
+
+// Re-evaluated on the DOM changes that can move an overlay (coalesced to one check per frame) for
+// as long as the calling component is mounted.
 export function useOverlayOpen(): Ref<boolean> {
   const open = ref(false);
   let frame = 0;
@@ -29,10 +49,9 @@ export function useOverlayOpen(): Ref<boolean> {
     frame = 0;
     open.value = overlayOnScreen();
   };
-  const schedule = (): void => {
-    if (!frame) frame = requestAnimationFrame(check);
-  };
-  const observer = new MutationObserver(schedule);
+  const observer = new MutationObserver((records) => {
+    if (!frame && mayMoveOverlay(records)) frame = requestAnimationFrame(check);
+  });
   onMounted(() => {
     // `style`/`class` too: Quasar and v-show toggle visibility without adding nodes.
     observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'class', 'role'] });

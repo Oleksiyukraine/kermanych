@@ -38,6 +38,7 @@ import { SupervisorService } from "../src/supervisor/supervisor.service";
 import { SkillsService } from "../src/skills/skills.service";
 import { offlineAuth } from "./offline-auth";
 import { stubSkills } from "./skills-stub";
+import { liveChat } from "./live-chat";
 
 // A real uuid: the skill resolver refuses anything else as a project id.
 const P = "44444444-4444-4444-8444-444444444444";
@@ -229,7 +230,7 @@ describe("writeDoc", () => {
 
   it("refuses a session that is not an agent", async () => {
     reg.upsertProject({ id: P, name: "g", localRepoPath: repo, docsRequired: true });
-    const chat = await sup.createChat(P);
+    const chat = await liveChat(sup, P);
 
     await expect(sup.writeDoc(chat.id, "apiRequest")).rejects.toThrow(/only agent sessions/);
     expect(prompts).toHaveLength(0);
@@ -239,17 +240,17 @@ describe("writeDoc", () => {
 describe("the documentation policy", () => {
   it("reaches the system prompt of a new chat only for a project with the switch on, built from its rules", async () => {
     reg.upsertProject({ id: P, name: "g", localRepoPath: repo, docsRequired: true });
-    await sup.createChat(P);
+    await liveChat(sup, P);
     expect(started.at(-1)).toMatchObject({ appendSystemPrompt: expect.stringContaining(POLICY) });
 
     const apiFirst: DocsPolicy = { ...DEFAULT_DOCS_POLICY, handoff: "off", apiRequest: "optional" };
     await sup.updateProject(P, { docsPolicy: apiFirst });
-    await sup.createChat(P);
+    await liveChat(sup, P);
     expect(started.at(-1)).toMatchObject({ appendSystemPrompt: expect.stringContaining(docsPolicyAppend(apiFirst)) });
     expect(started.at(-1)).not.toMatchObject({ appendSystemPrompt: expect.stringContaining("docs/handoffs/") });
 
     await sup.updateProject(P, { docsRequired: false });
-    await sup.createChat(P);
+    await liveChat(sup, P);
     expect(started.at(-1)).not.toMatchObject({ appendSystemPrompt: expect.stringContaining("Documentation policy") });
   });
 });

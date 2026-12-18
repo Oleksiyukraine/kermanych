@@ -80,7 +80,7 @@ export class WorktreeSetupService implements OnModuleDestroy {
 
   // GET /sessions/:id/worktree-setup: the file as it is in the worktree now, and the latest run.
   async info(id: string): Promise<WorktreeSetupInfo> {
-    const s = this.registry.listSessions().find((x) => x.id === id);
+    const s = this.registry.getSession(id);
     if (!s) throw new Error("session not found");
     const config = s.worktreePath ? (await readWorktreeConfig(s.worktreePath)).status : ({ kind: "missing" } as const);
     return { config, run: s.worktreeSetup ?? null };
@@ -95,7 +95,7 @@ export class WorktreeSetupService implements OnModuleDestroy {
   // before it are left as they are, and so is their run when the newcomer has nothing to run.
   async start(id: string, only?: string): Promise<boolean> {
     if (this.active.has(id)) return true;
-    const s = this.registry.listSessions().find((x) => x.id === id);
+    const s = this.registry.getSession(id);
     const projects = this.registry.listProjects();
     const own = s && projects.find((p) => p.id === s.projectId);
     if (!s?.worktreePath || !own?.localRepoPath) return false;
@@ -239,7 +239,7 @@ export class WorktreeSetupService implements OnModuleDestroy {
   }
 
   private save(id: string, run: WorktreeSetupRun | undefined): void {
-    if (!this.registry.listSessions().some((x) => x.id === id)) return;
+    if (!this.registry.getSession(id)) return;
     this.registry.setWorktreeSetup(id, run);
   }
 

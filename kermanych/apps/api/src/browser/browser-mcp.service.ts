@@ -805,7 +805,7 @@ export class BrowserMcpService {
   // run's testing copy (docs/specs/2026-12-02-testing-scenarios.md), which owns a worktree.
   private ownerOf(session: Session): Pick<Session, "id" | "worktree" | "worktreePath" | "extraRepos"> | undefined {
     if (!isTesterSession(session)) return session;
-    const parent = this.registry.listSessions().find((s) => s.id === session.parentSessionId);
+    const parent = session.parentSessionId ? this.registry.getSession(session.parentSessionId) : undefined;
     if (parent) return parent;
     const copy = session.parentSessionId ? this.registry.getTestingCopy(session.parentSessionId) : undefined;
     return copy ? { id: copy.id, worktree: true, worktreePath: copy.worktreePath } : undefined;
@@ -826,7 +826,7 @@ export class BrowserMcpService {
   // The doer's device belongs to its tester until the run is retired
   // (docs/specs/2026-11-04-tester-mobile-device.md, decision 2).
   private refuseWhileTested(session: Session): void {
-    if (activeTesterOf(this.registry.listSessions(), session.id)) throw new Error(DEVICE_BUSY);
+    if (activeTesterOf(this.registry.listActiveSessions(), session.id)) throw new Error(DEVICE_BUSY);
   }
 
   // Whether a tester run has had its clean start: asked for by its first preview_start, and the
@@ -869,7 +869,7 @@ export class BrowserMcpService {
   skillReflection(sessionId: string): string {
     const level = this.registry.skillImprovementLevel();
     if (level === "off" || this.improveWithheld.has(sessionId)) return "";
-    if (!this.improvesSkills(this.registry.listSessions().find((s) => s.id === sessionId))) return "";
+    if (!this.improvesSkills(this.registry.getSession(sessionId))) return "";
     return `\n\n${skillReflectionBlock(level)}`;
   }
 
@@ -931,7 +931,7 @@ export class BrowserMcpService {
       case "ping":
         return result({});
       case "tools/list": {
-        const session = this.registry.listSessions().find((s) => s.id === sessionId);
+        const session = this.registry.getSession(sessionId);
         // The platform a session's tools follow is its previewed repository's (previewProject).
         const platform = session ? previewProject(this.registry, session)?.platform : undefined;
         const agent = session?.kind === "agent";
@@ -980,7 +980,7 @@ export class BrowserMcpService {
         const args = (params.arguments && typeof params.arguments === "object" ? params.arguments : {}) as Record<string, unknown>;
         let run: Promise<ToolResult>;
         // A «Тестування» run is listed neither the findings nor the QA tools: a call by name is refused.
-        const testRunCaller = (FINDING_TOOL_NAMES.has(name) || TESTER_QA_TOOL_NAMES.has(name)) && !!this.registry.listSessions().find((s) => s.id === sessionId)?.testRun;
+        const testRunCaller = (FINDING_TOOL_NAMES.has(name) || TESTER_QA_TOOL_NAMES.has(name)) && !!this.registry.getSession(sessionId)?.testRun;
         if (testRunCaller) run = Promise.reject(new Error(`${name} is not available in a «Тестування» run: record a problem with report_test_problem.`));
         else if (FINDING_TOOL_NAMES.has(name))
           run = Promise.resolve().then(() => this.callFinding(sessionId, name, args));
@@ -1027,7 +1027,7 @@ export class BrowserMcpService {
             : onDevice
               ? () => this.callDevice(sessionId, name, args)
               : () => this.call(sessionId, name, args);
-          const caller = onDevice || report ? this.registry.listSessions().find((s) => s.id === sessionId) : undefined;
+          const caller = onDevice || report ? this.registry.getSession(sessionId) : undefined;
           const deviceQueue = onDevice || (report && platformHasDevice(caller ? previewProject(this.registry, caller)?.platform : undefined));
           const key = caller && deviceQueue ? this.previewOwner(caller) : sessionId;
           run = (this.queues.get(key) ?? Promise.resolve()).then(exec);
@@ -1057,7 +1057,7 @@ export class BrowserMcpService {
   // A «Тестування» run's report (docs/specs/2026-12-02-testing-scenarios.md, decision 6), on the
   // queue of the screen it may photograph.
   private async callTestRun(sessionId: string, name: string, args: Record<string, unknown>): Promise<ToolResult> {
-    const session = this.registry.listSessions().find((s) => s.id === sessionId);
+    const session = this.registry.getSession(sessionId);
     if (!session) throw new Error("This session no longer exists.");
     if (!session.testRun || !this.testRuns) throw new Error(`${name} is only for «Тестування» runs.`);
     return this.testRuns.call(session, name, args, () => this.runScreen(session));
@@ -1081,7 +1081,7 @@ export class BrowserMcpService {
   private async call(sessionId: string, name: string, args: Record<string, unknown>): Promise<ToolResult> {
     const host = browserHost();
     if (!host) throw new Error("The session browser is not available: Kermanych is running without its desktop app.");
-    const session = this.registry.listSessions().find((s) => s.id === sessionId);
+    const session = this.registry.getSession(sessionId);
     if (!session) throw new Error("This session no longer exists.");
     // Tools listed before the project became back-end or mobile stay in the agent's list.
     const platform = previewProject(this.registry, session)?.platform;
@@ -1202,7 +1202,7 @@ export class BrowserMcpService {
   // No queue and no host: the preview runs in the api (decision 8 — agent sessions of a project
   // with a browser, or with a device: mobile decision 8). A tester run acts on its doer's.
   private async callPreview(sessionId: string, name: string, args: Record<string, unknown>): Promise<ToolResult> {
-    const session = this.registry.listSessions().find((s) => s.id === sessionId);
+    const session = this.registry.getSession(sessionId);
     if (!session) throw new Error("This session no longer exists.");
     const tester = isTesterSession(session);
     if (session.kind !== "agent" && !tester) throw new Error(`The live preview is only for agent sessions (this is a ${session.kind}).`);
@@ -1285,7 +1285,7 @@ export class BrowserMcpService {
   // tester run, on the doer's device — on the device's queue, under the operator's pause. The
   // gate is checked on every call: tools listed before the project left Mobile stay in the list.
   private async callDevice(sessionId: string, name: string, args: Record<string, unknown>): Promise<ToolResult> {
-    const session = this.registry.listSessions().find((s) => s.id === sessionId);
+    const session = this.registry.getSession(sessionId);
     if (!session) throw new Error("This session no longer exists.");
     const tester = isTesterSession(session);
     if (session.kind !== "agent" && !tester) throw new Error(`The device is only for agent sessions (this is a ${session.kind}).`);

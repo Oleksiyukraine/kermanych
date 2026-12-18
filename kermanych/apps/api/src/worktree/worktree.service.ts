@@ -149,6 +149,36 @@ async function addedLines(file: string): Promise<number> {
   }
 }
 
+// workingBranch from git's files, without a git process: `<dir>/.git` is a linked worktree's
+// pointer file (`gitdir: <path>`) or the repository's own directory, and its `HEAD` reads
+// `ref: refs/heads/<branch>`, or a commit id while detached — then a rebase in progress names its
+// branch in `rebase-merge/head-name` or `rebase-apply/head-name` beside it, and none means a plain
+// detached checkout (""). undefined when the layout is anything else (no `.git`, a reftable store
+// whose HEAD names `.invalid`, a symref outside refs/heads): the caller asks git.
+const HEAD_REF = "ref: refs/heads/";
+async function headFromFiles(dir: string): Promise<string | undefined> {
+  const dotGit = join(dir, ".git");
+  const st = await stat(dotGit).catch(() => undefined);
+  if (!st) return undefined;
+  let gitDir = dotGit;
+  if (st.isFile()) {
+    const m = /^gitdir:\s*(.+)$/m.exec(await readFile(dotGit, "utf8").catch(() => ""));
+    if (!m) return undefined;
+    gitDir = resolve(dir, m[1].trim());
+  }
+  const head = (await readFile(join(gitDir, "HEAD"), "utf8").catch(() => "")).trim();
+  if (head.startsWith(HEAD_REF)) {
+    const branch = head.slice(HEAD_REF.length);
+    return branch && branch !== ".invalid" ? branch : undefined;
+  }
+  if (!/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(head)) return undefined;
+  for (const state of ["rebase-merge", "rebase-apply"]) {
+    const ref = (await readFile(join(gitDir, state, "head-name"), "utf8").catch(() => "")).trim();
+    if (ref.startsWith("refs/heads/")) return ref.slice("refs/heads/".length);
+  }
+  return "";
+}
+
 @Injectable()
 export class WorktreeService {
   // In-flight `git fetch` per repo directory, shared by concurrent `incoming` calls.
@@ -409,7 +439,12 @@ export class WorktreeService {
   // The branch a worktree is working on: HEAD's, or — while a rebase holds HEAD detached —
   // the one the rebase is rewriting, which git keeps in `rebase-merge/head-name` (or
   // `rebase-apply/` for `git am`-style rebases). Empty for a plain detached checkout.
+  // Read from git's own files when the layout is the usual one — it runs after every tool call
+  // of an agent, and a git process per call is what it would cost otherwise; git is asked only
+  // when the files say something unexpected.
   async workingBranch(dir: string): Promise<string> {
+    const fromFiles = await headFromFiles(dir);
+    if (fromFiles !== undefined) return fromFiles;
     const head = await this.currentBranch(dir);
     if (head) return head;
     for (const state of ["rebase-merge", "rebase-apply"]) {

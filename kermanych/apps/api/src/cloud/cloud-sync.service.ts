@@ -48,6 +48,7 @@ export class CloudSyncService implements OnModuleInit, OnModuleDestroy {
     // outside instead of reaching into the supervisor's status paths (D3).
     this.supervisor.events$.subscribe((e) => {
       if (e.type === "session_update") this.onSession(e.session);
+      else if (e.type === "session_heartbeat") this.onHeartbeat(e.sessionId);
       else if (e.type === "session_removed") this.onRemoved(e.sessionId);
     });
     // The supervisor queues a card report after every turn and on «Завершити»; the registry
@@ -86,16 +87,31 @@ export class CloudSyncService implements OnModuleInit, OnModuleDestroy {
     // nothing (Requirement 6: only coarse status changes leave the machine). Except the
     // keepalive: a self-driving card is re-pushed once TASK_STATUS_KEEPALIVE_MS have passed,
     // because the board's stale hint reads `updated_at` and the coarse status no longer moves
-    // on every tool call. The supervisor polls a running child every 2 s and emits an update
-    // each time, so a live turn — a minutes-long tool call included — keeps its card fresh,
-    // and a machine that died stops pushing and goes stale.
+    // on every tool call. The supervisor polls a running child every 2 s and emits an update or,
+    // when only the silence clock moved, a heartbeat (onHeartbeat) each time, so a live turn — a
+    // minutes-long tool call included — keeps its card fresh, and a machine that died stops
+    // pushing and goes stale.
     if (
       last?.status === status &&
       !(SELF_DRIVING_TASK_STATUSES.includes(status) && now - last.at >= TASK_STATUS_KEEPALIVE_MS)
     )
       return;
-    this.lastPushed.set(s.taskId, { status, at: now });
-    this.registry.enqueueTaskStatus(s.taskId, status, new Date(now).toISOString());
+    this.pushStatus(s.taskId, status, now);
+  }
+
+  // A running turn's liveness tick: nothing but the silence clock moved since the session's last
+  // update, so its card's coarse status is the one last pushed, and only the keepalive can be due.
+  private onHeartbeat(sessionId: string): void {
+    const taskId = this.taskOf.get(sessionId);
+    const last = taskId ? this.lastPushed.get(taskId) : undefined;
+    const now = Date.now();
+    if (!taskId || !last || !SELF_DRIVING_TASK_STATUSES.includes(last.status) || now - last.at < TASK_STATUS_KEEPALIVE_MS) return;
+    this.pushStatus(taskId, last.status, now);
+  }
+
+  private pushStatus(taskId: string, status: TaskStatus, now: number): void {
+    this.lastPushed.set(taskId, { status, at: now });
+    this.registry.enqueueTaskStatus(taskId, status, new Date(now).toISOString());
     void this.drain();
   }
 

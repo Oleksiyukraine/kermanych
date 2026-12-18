@@ -307,7 +307,7 @@
                 @click="explainBlocked(t('agents.native.managedOnly'))"
               ><KIcon name="mic" /></KIconButton>
               <KIconButton
-                v-if="(store.subagents[selectedSession.id]?.length ?? 0) > 0"
+                v-if="hasSubagents"
                 :title="t('agents.actions.agentMap')"
                 @click="openAgentMapAt(selectedSession.id)"
               >◈</KIconButton>
@@ -1273,6 +1273,7 @@ import {
   type ThinkingLevel,
   type RpcExtensionUIResponse,
   type WorktreeSetupInfo,
+  type WorktreeSetupRun,
   type ProjectWorktreeSetup,
   type ProjectWorktreeSetupCard,
 } from '@kermanych/core';
@@ -1366,7 +1367,6 @@ import { usePrLoop } from 'stores/pr-loop';
 import { useOmpCheck } from 'stores/omp-check';
 import { useSessionBrowser } from 'stores/browser';
 import { useSendPicks } from '../composables/useSendPicks';
-import { historyLoadFor } from '../lib/open-session-history';
 import { slotWaitLabel } from '../lib/slot-wait';
 import { markdownPreview } from '../lib/markdown-preview';
 import KSkeleton from 'components/kit/KSkeleton.vue';
@@ -1537,8 +1537,7 @@ const inScope = computed(() => new Set(scopedIds.value));
 // shows up here as an ordinary agent. A «Тестування» run's agent (`testRun`) is neither here nor
 // on the map: that page is its only view (docs/specs/2026-12-02-testing-scenarios.md).
 const scopedBuckets = computed(() => {
-  const byId = new Map(store.sessions.map((s) => [s.id, s]));
-  const parent = (id: string): Session | undefined => byId.get(id);
+  const parent = store.sessionById;
   const projectId = store.selectedProjectId;
   const out: { session: Session; bucket: Bucket }[] = [];
   for (const s of store.sessions) {
@@ -1569,13 +1568,27 @@ const boardRows = computed<Session[]>(() => {
   const matched = filterSessions(scopedSessions.value, query.value);
   if (agentsTab.value) return agentsOrder(matched);
   const all = [...matched].sort(byNewestSession);
-  const parents = all.filter((s) => !s.parentSessionId);
-  const out: Session[] = [];
-  for (const p of parents) {
-    out.push(p);
-    for (const c of all.filter((s) => s.parentSessionId === p.id)) out.push(c);
+  // Children grouped by parent once, in `all`'s order: the archive grows without bound, so no
+  // per-parent scan.
+  const children = new Map<string, Session[]>();
+  for (const s of all) {
+    if (!s.parentSessionId) continue;
+    const list = children.get(s.parentSessionId);
+    if (list) list.push(s);
+    else children.set(s.parentSessionId, [s]);
   }
-  for (const s of all) if (!out.includes(s)) out.push(s);
+  const out: Session[] = [];
+  const placed = new Set<string>();
+  for (const p of all) {
+    if (p.parentSessionId) continue;
+    out.push(p);
+    placed.add(p.id);
+    for (const c of children.get(p.id) ?? []) {
+      out.push(c);
+      placed.add(c.id);
+    }
+  }
+  for (const s of all) if (!placed.has(s.id)) out.push(s);
   return out;
 });
 
@@ -1666,10 +1679,9 @@ const sharedCounts = computed(() => {
   const counts: Record<Bucket, number> = { agents: 0, completed: 0, tasks: 0 };
   if (!projectId) return counts;
   counts.tasks = nearbyCards.value.filter((c) => sharedWith(taskRepoIds(c), projectId)).length;
-  const parent = (id: string): Session | undefined => store.sessions.find((x) => x.id === id);
   for (const s of store.sessions) {
     if (s.kind === 'chat' || s.synergy || s.testRun || !sharedWith(sessionRepoIds(s), projectId)) continue;
-    counts[bucketOf(s, parent)]++;
+    counts[bucketOf(s, store.sessionById)]++;
   }
   return counts;
 });
@@ -1781,7 +1793,7 @@ const engineSessionIdHint = computed(() => {
   return s.runtime === 'codex' ? t('agents.native.engineIdHintCodex') : t('agents.native.engineIdHintOmp');
 });
 const selectedSession = computed(() =>
-  store.sessions.find((s) => s.id === store.selectedSessionId),
+  store.sessionById(store.selectedSessionId),
 );
 // «Сесія» → «Репозиторії» (docs/specs/2026-12-05-multi-repo-tasks.md, decisions 4 and 8): the
 // session's repositories, and the ones it can still take — the other projects of its workspace
@@ -1828,6 +1840,12 @@ const addRepoBlocked = computed(() => {
 const panelRef = ref<InstanceType<typeof KPanel> | null>(null);
 const voicePanel = useVoicePanel(() => selectedSession.value, { live: true, composer: () => panelRef.value?.dictationHost });
 const selectedDecision = computed(() => (selectedSession.value ? sessionDecisionReason(t, selectedSession.value) : undefined));
+// The ◈ button: read through a computed, so a `subagents_update` of another session leaves the
+// page's render alone.
+const hasSubagents = computed(() => {
+  const id = selectedSession.value?.id;
+  return !!id && (store.subagents[id]?.length ?? 0) > 0;
+});
 
 // Inline rename of the open agent: double-click its name in the header. Enter and blur
 // commit, Esc discards; `renaming` also gates the blur so an Enter commit does not save twice
@@ -1839,7 +1857,7 @@ const renameDraft = ref('');
 const renameInput = ref<HTMLInputElement | null>(null);
 const renameFor = ref<string | null>(null);
 const sessionName = useOptimisticValue<string>(
-  () => (renameFor.value ? store.sessions.find((s) => s.id === renameFor.value)?.name ?? '' : ''),
+  () => (renameFor.value ? store.sessionById(renameFor.value)?.name ?? '' : ''),
   async (name) => {
     if (renameFor.value) await store.renameSession(renameFor.value, name);
   },
@@ -1893,7 +1911,7 @@ const worktreeGone = computed(
 // way back up the tree has to work from there too — the board's elbow may be off screen.
 const parentOfSelected = computed<Session | undefined>(() =>
   selectedSession.value?.parentSessionId
-    ? store.sessions.find((s) => s.id === selectedSession.value?.parentSessionId)
+    ? store.sessionById(selectedSession.value?.parentSessionId)
     : undefined,
 );
 // The tester walking the selected doer's QA checklist right now (docs/specs/2026-11-04-qa-tester-agent.md).
@@ -2268,7 +2286,7 @@ watch(
   (id) => {
     const saved = id ? localStorage.getItem(`kermanych.agents.tab.${id}`) : null;
     detailTab.value =
-      (!readOnlySession(store.sessions.find((x) => x.id === id)) && (saved === 'changes' || saved === 'docs' || saved === 'qa')) || saved === 'session' || saved === 'findings' ||
+      (!readOnlySession(store.sessionById(id)) && (saved === 'changes' || saved === 'docs' || saved === 'qa')) || saved === 'session' || saved === 'findings' ||
       (saved === 'browser' && browserTab.value && !paneSplit.value) ||
       (saved === 'device' && deviceTab.value && !paneSplit.value)
         ? saved
@@ -2358,7 +2376,7 @@ const menuOpen = ref(false);
 // echo changes the row, and that gap is what made a click look ignored. While a session is
 // pending, every action on it is blocked (header, menu, shortcuts, KPanel `pending`).
 const sessionKey = (id: string): string => `session:${id}`;
-const findSession = (id: string): Session | undefined => store.sessions.find((x) => x.id === id);
+const findSession = (id: string): Session | undefined => store.sessionById(id);
 const goneFrom = (id: string) => (): boolean => !findSession(id);
 // A child of `id` the store did not hold before the fork/review — the result being waited on. A
 // «Тестування» run started on the session meanwhile is not it.
@@ -2791,6 +2809,16 @@ watch(
   { immediate: true },
 );
 
+// The listing is followed live only while a pane that shows it is open — «Зміни», and
+// «Документація», which lists the changed docs from it. Each read is several git processes in
+// the main process, so a session left on another tab is not polled; opening the pane reads it
+// once (unless the selection's own load is still in flight), then it follows the agent again.
+const changesLive = computed(() => detailTab.value === 'changes' || detailTab.value === 'docs');
+watch(changesLive, (on) => {
+  const id = store.selectedSessionId;
+  if (on && id && !worktreeGone.value && !changesLoading.value) void loadChanges(id, false);
+});
+
 // A working agent bumps lastActivityAt once per tool call; coalesce a burst of those
 // into one trailing git read so the open tab tracks the worktree without hammering
 // the api.
@@ -2799,11 +2827,11 @@ let changesTimer: ReturnType<typeof setTimeout> | undefined;
 watch(
   () => selectedSession.value?.lastActivityAt,
   () => {
-    if (changesTimer || worktreeGone.value || !selectedSession.value?.worktree) return;
+    if (changesTimer || !changesLive.value || worktreeGone.value || !selectedSession.value?.worktree) return;
     changesTimer = setTimeout(() => {
       changesTimer = undefined;
       const id = store.selectedSessionId;
-      if (id) void loadChanges(id, false);
+      if (id && changesLive.value) void loadChanges(id, false);
     }, CHANGES_REFRESH_MS);
   },
 );
@@ -2993,16 +3021,12 @@ watch(
   { immediate: true },
 );
 
-// Bring the transcript back the first time a session is opened — resuming it when that is
-// what it takes. A plain load cannot rehydrate: after an app restart the api has no child for
-// the session, and once the idle reaper has stopped one but kept its Live, GET /transcript
-// answers an EMPTY list that reads as «Журнал порожній» with nothing explaining why. Only a
-// resume replays the harness's own persisted history. `historyLoadFor` holds which sessions
-// must not be woken by a mere click (native, merged, backlog) and which are already live;
-// `resumeSession` reloads the transcript itself, so no separate load follows it.
-// Rehydration in flight for this session — the composer's ↻ spins (and stays down, so a second
-// click cannot spawn a second respawn) both for the wake below and for ↻ itself. Declared here
-// because the immediate watcher below reads it.
+// Bring the transcript back the first time a session is opened. A plain read is enough for
+// every session: one with no omp child is read from omp's own session file, so opening a
+// settled session wakes nothing (docs/specs/2026-12-17-performance-16gb.md, decision 2); the
+// next message starts its child. The pane shows its skeleton until the read answers.
+// A wake in flight for this session — the composer's ↻ spins (and stays down, so a second
+// click cannot spawn a second respawn).
 const refreshingId = ref<string | null>(null);
 function loadTranscriptOf(id: string): void {
   transcriptFailed.value = null;
@@ -3019,23 +3043,6 @@ watch(
     // is being loaded (or woken) again, so «Журнал порожній» waits for that answer.
     transcriptFailed.value = null;
     if (!id || store.transcripts[id] !== undefined) return;
-    const s = store.sessions.find((x) => x.id === id);
-    if (s && historyLoadFor(s) === 'resume') {
-      refreshingId.value = id;
-      void store
-        .resumeSession(id)
-        .catch((e: unknown) => {
-          // A wake that fails (a worktree that will not come up, a signed-out CLI) must still
-          // leave the operator with the pane they opened, so fall back to the dormant notice
-          // the plain load serves rather than an empty log and a silent failure.
-          store.notify(errorText(e), 'error');
-          loadTranscriptOf(id);
-        })
-        .finally(() => {
-          if (refreshingId.value === id) refreshingId.value = null;
-        });
-      return;
-    }
     loadTranscriptOf(id);
   },
   { immediate: true },
@@ -3246,10 +3253,9 @@ const { send: onSendPicks, sending: sendingPicks } = useSendPicks({
   },
 });
 
-// Composer ↻ — wake a dormant session so its history comes back. After an app restart the
-// api has no omp child for the session, so the transcript endpoint can only serve a "dormant"
-// notice and every chat reads empty; this respawns the child and reloads its transcript
-// WITHOUT sending anything, which used to be the only way to trigger the same rehydration.
+// Composer ↻ — wake a dormant session by hand: its omp child respawns and reloads the
+// transcript WITHOUT sending anything. Opening the session already shows its log (read from
+// the session file); this is for an operator who wants the child up before writing.
 async function onRefreshChat(): Promise<void> {
   const s = selectedSession.value;
   if (!s || refreshingId.value) return;
@@ -3522,13 +3528,37 @@ async function onConfigureSetup(): Promise<void> {
 
 // The `WORKTREE` row reads the file fresh (GET …/worktree-setup) while the «Сесія» tab shows an
 // agent with a worktree, and again whenever its run moves. A late answer for another session is
-// dropped. The row's elapsed time ticks by the second only while it is on screen.
+// dropped. The row's elapsed time ticks by the second only while it is on screen and its run is
+// still going: a finished run states a fixed duration, and the page is not re-rendered for it.
 const setupInfo = ref<{ id: string; info: WorktreeSetupInfo } | { id: string; error: string } | null>(null);
-const setupNow = useNow(1000);
 const setupRowId = computed(() => {
   const s = selectedSession.value;
   return detailTab.value === 'session' && s?.kind === 'agent' && s.worktree && s.worktreePath ? s.id : null;
 });
+// The run the row states: the socket's is the freshest; the file's answer covers a session row
+// without one.
+const setupRun = computed(() => {
+  const id = setupRowId.value;
+  if (!id) return null;
+  const got = setupInfo.value?.id === id ? setupInfo.value : null;
+  return selectedSession.value?.worktreeSetup ?? (got && 'info' in got ? got.info.run : null);
+});
+// setupStage reads `now` only for a run without `finishedAt` that has not failed.
+const setupClockRuns = (run: WorktreeSetupRun | null | undefined): boolean => !!run && !run.finishedAt && run.state !== 'failed';
+const setupNow = ref(Date.now());
+let setupTimer: ReturnType<typeof setInterval> | undefined;
+watch(
+  () => setupClockRuns(setupRun.value),
+  (ticking) => {
+    clearInterval(setupTimer);
+    setupTimer = undefined;
+    if (!ticking) return;
+    setupNow.value = Date.now();
+    setupTimer = setInterval(() => (setupNow.value = Date.now()), 1000);
+  },
+  { immediate: true },
+);
+onBeforeUnmount(() => clearInterval(setupTimer));
 async function loadSetupInfo(id: string): Promise<void> {
   try {
     const info = await store.worktreeSetup(id);
@@ -3561,10 +3591,10 @@ const setupRow = computed<SetupRow | null>(() => {
   const s = selectedSession.value;
   if (!id || !s) return null;
   const got = setupInfo.value?.id === id ? setupInfo.value : null;
-  // The run the socket carries is the freshest; the file's answer covers a session row without one.
-  const run = s.worktreeSetup ?? (got && 'info' in got ? got.info.run : null);
+  const run = setupRun.value;
   if (run) {
-    const stage = setupStage(run, setupNow.value);
+    // Only a run still going reads the clock, so a settled row does not re-render on a tick.
+    const stage = setupStage(run, setupClockRuns(run) ? setupNow.value : 0);
     const note = renderNote(t, stage.note);
     const key = stage.state === 'running' ? 'worktreeSetupRunning' : stage.state === 'done' ? 'worktreeSetupDone' : 'worktreeSetupFailed';
     const text = t(`agents.session.${key}`, { time: note, note });

@@ -477,6 +477,7 @@ const logEl = ref<HTMLElement | null>(null);
 let stick = true;
 let lastTop = 0;
 let logObserver: MutationObserver | undefined;
+let logFrame = 0;
 // The operator is scrolling: a wheel / touch / scroll key within the last USER_SCROLL_MS
 // (covers a smooth-scroll animation and trackpad momentum), or a pointer held on the log
 // (scrollbar drag, drag-selecting past the edge).
@@ -652,12 +653,16 @@ onMounted(() => {
   if (!el) return;
   scrollToEnd();
   refreshUserCount();
+  // One pass per frame however many mutation batches a streaming turn produces: the header count
+  // and, while following, the scroll to the bottom.
   logObserver = new MutationObserver(() => {
-    refreshUserCount();
-    // Re-checked in the frame: the operator may have scrolled up since this was queued. Not
-    // while a form waits: nothing arrives under it, and what changes is the form itself, which
-    // the operator is reading.
-    if (stick) requestAnimationFrame(() => {
+    if (logFrame) return;
+    logFrame = requestAnimationFrame(() => {
+      logFrame = 0;
+      refreshUserCount();
+      // Re-checked in the frame: the operator may have scrolled up since this was queued. Not
+      // while a form waits: nothing arrives under it, and what changes is the form itself, which
+      // the operator is reading.
       if (stick && !questionnaire.value) scrollToBottom();
     });
   });
@@ -671,6 +676,7 @@ onMounted(() => {
 });
 onBeforeUnmount(() => {
   logObserver?.disconnect();
+  if (logFrame) cancelAnimationFrame(logFrame);
   window.removeEventListener('keydown', onNavKeydown);
   window.removeEventListener('keydown', onKeyScroll);
   window.removeEventListener('pointerup', releasePointer);

@@ -183,7 +183,7 @@ export class PrLoopService implements OnModuleInit, OnModuleDestroy {
   setSettings(projectId: string, s: PrLoopSettings): PrLoopSettings {
     this.project(projectId);
     this.registry.setPrLoopSettings(projectId, s);
-    for (const x of this.supervisor.mergedSessions()) if (x.projectId === projectId && this.watching(x.id)) this.kick(x.id);
+    for (const x of this.supervisor.activeSessions()) if (x.projectId === projectId && this.watching(x.id)) this.kick(x.id);
     return s;
   }
 
@@ -262,7 +262,7 @@ export class PrLoopService implements OnModuleInit, OnModuleDestroy {
 
   private async tickOnce(only?: Set<string>): Promise<void> {
     const projects = this.registry.listProjects();
-    const sessions = this.supervisor.mergedSessions();
+    const sessions = this.supervisor.activeSessions();
     const watched = new Map<string, Unit>();
     for (const s of sessions) {
       const g = watchedProject(s, projects);
@@ -532,7 +532,7 @@ export class PrLoopService implements OnModuleInit, OnModuleDestroy {
 
   // Every registry key a session's loop may use: its own, and one per linked repository.
   private unitKeysOf(id: string): string[] {
-    const s = this.supervisor.mergedSessions().find((x) => x.id === id);
+    const s = this.supervisor.mergedSession(id);
     return [id, ...(s?.extraRepos ?? []).map((r) => unitKey(id, r.projectId))];
   }
 
@@ -554,7 +554,7 @@ export class PrLoopService implements OnModuleInit, OnModuleDestroy {
 
   // A session the loop watches now, or a refusal.
   private watched(id: string): Session {
-    const s = this.supervisor.mergedSessions().find((x) => x.id === id);
+    const s = this.supervisor.mergedSession(id);
     if (!s) throw new Error("session not found");
     if (!watchedProject(s, this.registry.listProjects())) throw new PrLoopRefusal("the loop does not watch this session");
     return s;

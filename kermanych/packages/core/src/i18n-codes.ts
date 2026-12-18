@@ -79,6 +79,10 @@ export type NoticeCode =
   // supervisor.service.ts — an open form or step kept through a restart (docs/specs/2026-12-16-persist-decision-questionnaire.md):
   | "restart_questionnaire_kept" // supervisor.service.ts — the restart cut the turn while «Анкета рішень» waited; the form is shown again (params: none)
   | "restart_human_step_kept" // supervisor.service.ts — the same for «Крок для людини» (params: none)
+  // supervisor.service.ts — the same form or step, its agent stopped after 15 min of silence
+  // (docs/specs/2026-12-17-performance-16gb.md, decision 3):
+  | "idle_questionnaire_kept" // supervisor.service.ts — the idle stop ended the child while «Анкета рішень» waited (params: none)
+  | "idle_human_step_kept" // supervisor.service.ts — the same for «Крок для людини» (params: none)
   // transcript-reducer.ts — omp's «Tool commands: added …; removed …» notice, one entry per
   // direction: MCP/extension tools mounted or unmounted as bash commands mid-session:
   | "tool_commands_added" // transcript-reducer.ts — tools mounted as commands (params: { names, count } — comma-joined names)
@@ -322,6 +326,8 @@ export const NOTICE_CODES = [
   "session_continued",
   "restart_questionnaire_kept",
   "restart_human_step_kept",
+  "idle_questionnaire_kept",
+  "idle_human_step_kept",
   "tool_commands_added",
   "tool_commands_removed",
   "jira_issue_created",

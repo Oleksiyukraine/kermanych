@@ -137,10 +137,10 @@ function ok(text: string): ToolResult {
 
 /** One `report_qa_result` or `set_qa_checklist` call from `sessionId`. A refusal is a tool error. */
 export async function callTesterQaTool(deps: TesterToolDeps, sessionId: string, name: string, args: Record<string, unknown>): Promise<ToolResult> {
-  const session = deps.registry.listSessions().find((s) => s.id === sessionId);
+  const session = deps.registry.getSession(sessionId);
   if (!isTesterSession(session)) return fail(`Not recorded: ${name} is only for «Тестувальник» runs, and this session is not one.`);
   // The doer session whose card and worktree the tester works on.
-  const parent = deps.registry.listSessions().find((s) => s.id === session.parentSessionId);
+  const parent = session.parentSessionId ? deps.registry.getSession(session.parentSessionId) : undefined;
   if (!parent?.taskId) return fail("Not recorded: the tested session has no task card to store the checklist on.");
   return name === QA_RESULT_TOOL ? reportResult(deps, session, parent, parent.taskId, args) : setChecklist(deps, session, parent.taskId, args);
 }

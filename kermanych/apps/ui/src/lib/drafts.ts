@@ -52,12 +52,31 @@ function isFields(v: unknown): v is DraftFields {
 
 const drafts = reactive<Record<string, StoredDraft>>(load());
 
+// Writes are debounced: every keystroke would otherwise stringify every draft of the last month
+// and write localStorage synchronously on the input's own task. The pending write is flushed
+// when the page goes away (reload, quit), so a restart still finds the last keystroke.
+const SAVE_DELAY_MS = 300;
+let saveTimer: ReturnType<typeof setTimeout> | undefined;
+
 function save(): void {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(flush, SAVE_DELAY_MS);
+}
+
+function flush(): void {
+  if (saveTimer === undefined) return;
+  clearTimeout(saveTimer);
+  saveTimer = undefined;
   try {
     if (typeof localStorage !== 'undefined') localStorage.setItem(STORAGE_KEY, JSON.stringify(drafts));
   } catch {
     // storage refused (quota, private mode): the draft still holds in memory
   }
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('pagehide', flush);
+  window.addEventListener('beforeunload', flush);
 }
 
 function sameFields(a: DraftFields, b: DraftFields): boolean {

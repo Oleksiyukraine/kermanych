@@ -117,6 +117,7 @@ export function fakeDevice(opts: FakeDeviceOptions = {}) {
     openUrl: vi.fn(async () => {}),
     rotate: vi.fn(async () => {}),
     watch: vi.fn(() => () => {}),
+    watched: vi.fn(() => false),
     input: vi.fn(async () => {}),
     pick: vi.fn(async () => {
       throw new Error("not in this fake");

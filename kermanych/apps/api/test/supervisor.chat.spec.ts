@@ -58,6 +58,7 @@ import { HandedSkills, type AiScopeSet, type SkillsService } from "../src/skills
 import type { AuthService } from "../src/auth/auth.service";
 import type { AiTrigger } from "@kermanych/cloud";
 import { stubSkills } from "./skills-stub";
+import { liveChat } from "./live-chat";
 
 // Signed out, but with a cloud client: the only cloud calls on these paths are the mocked ones.
 const auth = { current: () => undefined, cloudClient: () => ({}) } as unknown as AuthService;
@@ -113,7 +114,7 @@ describe("createChat", () => {
     expect((await sup.createChat(g.id)).name).toBe("research 1");
   });
 
-  it("creates a read-only research in the project dir with no git", async () => {
+  it("creates a read-only research in the project dir with no git, its child started by the first message", async () => {
     const { sup, registry, worktree } = make();
     const g = registry.upsertProject({ id: "p1", name: "g", localRepoPath: "/tmp/proj" });
 
@@ -123,8 +124,17 @@ describe("createChat", () => {
     expect(chat.name).toBe("дослідження 1");
     expect(chat.worktree).toBe(false);
     expect(chat.branch).toBe("");
+    expect(chat.status).toBe("done");
+    // No omp until the operator writes (docs/specs/2026-12-17-performance-16gb.md, decision 2),
+    // and its log is empty, not the dormant notice.
+    expect(started).toHaveLength(0);
+    expect(await sup.sessionTranscript(chat.id)).toEqual([]);
+
+    await sup.sendMessage(chat.id, "Що робить експорт?", "prompt");
     // Spawned in the project dir with the research toolset — no worktree/branch touched.
+    expect(started).toHaveLength(1);
     expect(started.at(-1)).toMatchObject({ cwd: "/tmp/proj", tools: ["read", "grep", "glob", "web_search"] });
+    expect(prompts.at(-1)).toBe("Що робить експорт?");
     expect(worktree.addWorktree).not.toHaveBeenCalled();
     expect(worktree.createBranchHere).not.toHaveBeenCalled();
   });
@@ -153,7 +163,7 @@ describe("createChat", () => {
     registry.upsertProject({ id: "p4", name: "foreign", workspaceId: "w2", localRepoPath: "/tmp/foreign" });
     registry.upsertProject({ id: "p5", name: "loose", localRepoPath: "/tmp/loose" });
 
-    await sup.createChat(g.id);
+    await liveChat(sup, g.id);
     const append = started.at(-1)!.appendSystemPrompt ?? "";
     expect(append).toContain("«api», whose repository is at `/tmp/proj`");
     expect(append).toContain("- «ui»: `/tmp/ui`");
@@ -162,7 +172,7 @@ describe("createChat", () => {
     expect(append).not.toContain("/tmp/loose");
 
     // A project with no workspace gets itself only.
-    await sup.createChat("p5");
+    await liveChat(sup, "p5");
     const loose = started.at(-1)!.appendSystemPrompt ?? "";
     expect(loose).toContain("`/tmp/loose`");
     expect(loose).not.toContain("/tmp/proj");
@@ -214,7 +224,7 @@ describe("promoteChatToAgent", () => {
   it("falls back to the chat's own name when nothing was asked yet", async () => {
     const { sup, registry } = make();
     const g = registry.upsertProject({ id: "p1", name: "g", localRepoPath: "/tmp/proj" });
-    const chat = await sup.createChat(g.id);
+    const chat = await liveChat(sup, g.id);
 
     const agent = await sup.promoteChatToAgent(chat.id, "card-1");
 

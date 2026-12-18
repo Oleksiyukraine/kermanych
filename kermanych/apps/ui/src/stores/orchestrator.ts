@@ -1,6 +1,6 @@
 // apps/ui/src/stores/orchestrator.ts
 import { defineStore } from 'pinia';
-import { ref, watch } from 'vue';
+import { ref, shallowRef, watch } from 'vue';
 import type { Socket } from 'socket.io-client';
 import type {
   NativeHarness,
@@ -105,7 +105,41 @@ export const useOrchestrator = defineStore('orchestrator', () => {
   // project's offline config cache plus this machine's binding (localRepoPath, "" when
   // unbound). Cloud-side project metadata and membership live in stores/projects.ts.
   const projects = ref<Project[]>([]);
-  const sessions = ref<Session[]>([]);
+  // Every session row, as the api streamed it. Shallow: a session object is never mutated, an
+  // update replaces that one item (`putSession`), so the ~1000 rows of a long-used registry are not
+  // made deeply reactive and a change re-runs each reader once. An item keeps its position on
+  // update; a new id appends. Views order rows themselves (lib/agents-board.ts and friends).
+  const sessions = shallowRef<Session[]>([]);
+  // id → position in `sessions`, valid for the array it was built from. Rebuilt lazily whenever
+  // `sessions` holds a different array, so a wholesale replacement needs no bookkeeping.
+  let indexed: readonly Session[] | undefined;
+  const sessionIndex = new Map<string, number>();
+  function indexOfSession(id: string): number | undefined {
+    const list = sessions.value;
+    if (indexed !== list) {
+      sessionIndex.clear();
+      list.forEach((s, i) => sessionIndex.set(s.id, i));
+      indexed = list;
+    }
+    return sessionIndex.get(id);
+  }
+  // A session by id, through the index (reactive: it reads `sessions`).
+  function sessionById(id: string | undefined): Session | undefined {
+    if (!id) return undefined;
+    const i = indexOfSession(id);
+    return i === undefined ? undefined : sessions.value[i];
+  }
+  // The one writer of a single row: replaces it where it stands, or appends a new one.
+  function putSession(s: Session): void {
+    const i = indexOfSession(s.id);
+    const next = sessions.value.slice();
+    if (i === undefined) next.push(s);
+    else next[i] = s;
+    sessions.value = next;
+    // The positions did not move: carry the index over to the new array.
+    if (i === undefined) sessionIndex.set(s.id, next.length - 1);
+    indexed = next;
+  }
   // The transcripts of the sessions the operator OPENED, keyed by session id; `undefined` means
   // «not loaded» and the page loads the full history (`loadTranscript`). Live output is applied
   // only to loaded ones, and at most TRANSCRIPT_CAP stay resident (see `evictTranscripts`).
@@ -206,7 +240,7 @@ export const useOrchestrator = defineStore('orchestrator', () => {
   // screens and are never the target.
   const captureSessionId = persisted<string | undefined>('kermanych.capture.session', undefined, (raw) => raw || null, (id) => id ?? '');
   watch(selectedSessionId, (id) => {
-    const s = id ? sessions.value.find((x) => x.id === id) : undefined;
+    const s = sessionById(id);
     if (s && s.kind !== 'chat' && !s.synergy) captureSessionId.value = s.id;
   });
   // A finished capture waiting for AgentsPage: the image goes to that session's composer, or its
@@ -268,11 +302,8 @@ export const useOrchestrator = defineStore('orchestrator', () => {
         selectedSessionId.value = undefined;
       }
     } else if (e.type === 'session_update') {
-      const prev = sessions.value.find((x) => x.id === e.session.id)?.status;
-      sessions.value = [
-        ...sessions.value.filter((x) => x.id !== e.session.id),
-        e.session,
-      ];
+      const prev = sessionById(e.session.id)?.status;
+      putSession(e.session);
       // A completed session («Завершити», a merged discussion/review) closes its chat pane:
       // there is nothing left to do in it. Only on the transition, so opening an already
       // merged card from «Завершені» (to read it or ↻ restore it) still shows the chat.
@@ -285,8 +316,7 @@ export const useOrchestrator = defineStore('orchestrator', () => {
       // bounce, and a native notification while the window is unfocused — same trigger for both,
       // over the sessions the sidebar tracks. Guarded so the browser build (no Notification) never
       // throws. A snapshot (every socket (re)connect) never gets here: it only sets the number.
-      const parent = (id: string): Session | undefined => sessions.value.find((x) => x.id === id);
-      if (isYourTurnEvent(prev, e.session, parent)) {
+      if (isYourTurnEvent(prev, e.session, sessionById)) {
         bounceDock();
         if (typeof document !== 'undefined' && !document.hasFocus() && typeof Notification !== 'undefined') {
           const key = STATUS_LABEL_KEY[e.session.status];
@@ -300,6 +330,11 @@ export const useOrchestrator = defineStore('orchestrator', () => {
           };
         }
       }
+    } else if (e.type === 'session_heartbeat') {
+      // A running turn's liveness tick: only the silence clock moved (the api sends a full
+      // `session_update` for anything else), so only `lastEventAt` is patched.
+      const s = sessionById(e.sessionId);
+      if (s && s.lastEventAt !== e.lastEventAt) putSession({ ...s, lastEventAt: e.lastEventAt });
     } else if (e.type === 'session_removed') {
       sessions.value = sessions.value.filter((x) => x.id !== e.sessionId);
       if (previews.value[e.sessionId]) previews.value = withoutKey(previews.value, e.sessionId);
@@ -440,7 +475,7 @@ export const useOrchestrator = defineStore('orchestrator', () => {
       const n = new Notification(globalTr.t('machineAlert.title'), { body: view.message });
       n.onclick = () => {
         window.kermanych?.focus();
-        const s = sessionId ? sessions.value.find((x) => x.id === sessionId) : undefined;
+        const s = sessionById(sessionId);
         if (s) {
           selectProject(s.projectId);
           selectSession(s.id);
@@ -528,7 +563,7 @@ export const useOrchestrator = defineStore('orchestrator', () => {
   // holds the project keeps showing it. With none picked «Агенти» shows no agents at all.
   function scopeTo(s: Session): void {
     const workspaceId = projectWorkspace.value[s.projectId];
-    if (workspaceId && sessionRepoIds(sessionOwner(s, (id) => sessions.value.find((x) => x.id === id))).length > 1) {
+    if (workspaceId && sessionRepoIds(sessionOwner(s, sessionById)).length > 1) {
       if (selectedProjectId.value || selectedWorkspaceId.value !== workspaceId) selectWorkspace(workspaceId);
       return;
     }
@@ -544,7 +579,7 @@ export const useOrchestrator = defineStore('orchestrator', () => {
   function revealSession(s: Session): void {
     scopeTo(s);
     if (s.synergy) return;
-    setBucket(bucketOf(s, (pid) => sessions.value.find((x) => x.id === pid)));
+    setBucket(bucketOf(s, sessionById));
     selectSession(s.id);
   }
 
@@ -594,7 +629,7 @@ export const useOrchestrator = defineStore('orchestrator', () => {
   // records nothing) is dropped after PENDING_TIMEOUT_MS. A Синергія session's message gets the
   // current page and the picks tray (lib/synergy-outgoing.ts); the tray empties once it went.
   async function sendMessage(id: string, text: string, mode: MessageMode, images?: ImageInput[], opts: { voice?: boolean } = {}) {
-    const ctx = sessions.value.find((x) => x.id === id)?.synergy ? synergyContextOf?.(id) : undefined;
+    const ctx = sessionById(id)?.synergy ? synergyContextOf?.(id) : undefined;
     if (ctx) ({ text, images } = synergyOutgoing(text, images ?? [], ctx, globalTr));
     const msg: OutgoingMessage = {
       id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
@@ -729,14 +764,14 @@ export const useOrchestrator = defineStore('orchestrator', () => {
   // «Продовжити» of a `stopped` session: the agent goes on, not only its log comes back.
   async function continueSession(id: string) {
     const s = await api.continueSession(id);
-    sessions.value = [...sessions.value.filter((x) => x.id !== s.id), s];
+    putSession(s);
   }
 
   // «Запустити зараз» on a session waiting for an agent slot: the api starts it past the
   // limit and returns the row, which also arrives as `session_update`.
   async function runSessionNow(id: string) {
     const s = await api.runSessionNow(id);
-    sessions.value = [...sessions.value.filter((x) => x.id !== s.id), s];
+    putSession(s);
   }
 
   // A session paused on the plan's usage limit (docs/specs/2026-12-03-usage-limit-pause.md,
@@ -744,12 +779,12 @@ export const useOrchestrator = defineStore('orchestrator', () => {
   // also arrives as `session_update`.
   async function resumeAfterLimit(id: string) {
     const s = await api.resumeAfterLimit(id);
-    sessions.value = [...sessions.value.filter((x) => x.id !== s.id), s];
+    putSession(s);
   }
 
   async function cancelLimitResume(id: string) {
     const s = await api.cancelLimitResume(id);
-    sessions.value = [...sessions.value.filter((x) => x.id !== s.id), s];
+    putSession(s);
   }
 
   // The answer of a start/stop comes first; the state change it causes arrives as
@@ -991,6 +1026,7 @@ export const useOrchestrator = defineStore('orchestrator', () => {
   return {
     projects,
     sessions,
+    sessionById,
     transcripts,
     portGuides,
     loadPortGuides,

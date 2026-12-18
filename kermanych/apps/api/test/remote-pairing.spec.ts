@@ -92,9 +92,9 @@ describe("the 30-day lapse", () => {
     const changed: string[][] = [];
     const phone = new RemotePhone({
       registry,
-      supervisor: { mergedSessions: () => [] } as never,
+      supervisor: { activeSessions: () => [] } as never,
       auth: { current: () => ({ userId: "u", accessToken: "t" }) } as never,
-      feed: new RemoteFeed({ sessions: () => [], projects: () => [] }),
+      feed: new RemoteFeed({ sessions: () => [], session: () => undefined, projects: () => [] }),
       pairings: new Pairings(now),
       login: () => undefined,
       host: () => "h",
