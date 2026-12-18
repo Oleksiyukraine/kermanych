@@ -86,11 +86,13 @@
                   :minion="minionProjects.has(p.id)"
                   minion-link
                   :mcp="mcpSummary.summary[p.id]"
+                  mcp-link
                   :draggable="hasCloudList && !moving.busyFor(p.id)"
                   menu
                   :menu-open="rowMenu?.kind === 'project' && rowMenu.id === p.id"
                   @click="selectProject(p.id)"
                   @minion="openMinion(p.id)"
+                  @open-mcp="openMcp(p.id)"
                   @menu="openRowMenu({ kind: 'project', id: p.id, label: p.name, state: p.state }, $event)"
                   @dragstart="draggingProjectId = $event"
                   @dragend="onDragEnd"
@@ -112,10 +114,12 @@
                   :minion="minionProjects.has(p.id)"
                   minion-link
                   :mcp="mcpSummary.summary[p.id]"
+                  mcp-link
                   menu
                   :menu-open="rowMenu?.kind === 'project' && rowMenu.id === p.id"
                   @click="selectProject(p.id)"
                   @minion="openMinion(p.id)"
+                  @open-mcp="openMcp(p.id)"
                   @menu="openRowMenu({ kind: 'project', id: p.id, label: p.name, state: p.state }, $event)"
                 />
               </li>
@@ -1003,6 +1007,12 @@ function selectWorkspace(id: string): void {
 function openMinion(id: string): void {
   selectProject(id);
   void router.push({ name: 'ai-team', params: { section: 'agents', item: MINION_AGENT_ID }, query: { scope: 'project' } });
+}
+// The MCP plug on a project row (docs/specs/2026-12-18-sidebar-mcp-link.md): the project's
+// «ШІ-команда» → «MCP-сервери», at the project scope for the same reason as above.
+function openMcp(id: string): void {
+  selectProject(id);
+  void router.push({ name: 'ai-team', params: { section: 'mcp' }, query: { scope: 'project' } });
 }
 // At full width the row body only scopes and the chevron folds (KWorkspaceRow). In the rail
 // the mark is the one control left, so it does both: the click that picks a workspace is also

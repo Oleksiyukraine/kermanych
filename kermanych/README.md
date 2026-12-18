@@ -603,8 +603,10 @@ with the agents that see each and any variable set nowhere. It is bright when se
 connected, yellow when a server lacks a variable or an MCP file does not parse, and grey when
 there is none; the grey plug's tooltip says how to add one («ШІ-команда» → «MCP-сервери» →
 «Додати сервер»). Servers found only in a bound subfolder are named but not counted, because
-no session starts there. The list is re-read every minute while the window is visible and at
-once after a change in «MCP-сервери». (Spec: `docs/specs/2026-12-02-sidebar-mcp-mark.md`.)
+no session starts there. Click the plug to open the project's «ШІ-команда» → «MCP-сервери»
+(project scope). The list is re-read every minute while the window is visible and at
+once after a change in «MCP-сервери». (Specs: `docs/specs/2026-12-02-sidebar-mcp-mark.md`,
+`docs/specs/2026-12-18-sidebar-mcp-link.md`.)
 
 **The collapsed sidebar shows workspaces only.** Collapse it with « at the bottom and
 the tree shrinks to one mark per workspace; its projects stay hidden until you click that

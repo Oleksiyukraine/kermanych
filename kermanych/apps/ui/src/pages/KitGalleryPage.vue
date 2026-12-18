@@ -291,11 +291,13 @@
             :minion="!!r.minion"
             minion-link
             :mcp="r.mcp"
+            mcp-link
             indent
             draggable
             menu
             :menu-open="galleryMenu?.rowId === r.project.id"
             @minion="lastAction = `minion: ${r.project.id}`"
+            @open-mcp="lastAction = `mcp: ${r.project.id}`"
             @menu="openGalleryMenu(r.project.id, r.project.name, $event, galleryProjectMenu(r.project))"
             @dragstart="wsDragged = $event"
             @dragend="wsDragged = ''"
