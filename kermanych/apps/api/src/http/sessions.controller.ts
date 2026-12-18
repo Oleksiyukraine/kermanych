@@ -1,7 +1,8 @@
 // apps/api/src/http/sessions.controller.ts
 import { BadRequestException, Body, Controller, Delete, Get, NotFoundException, Optional, Param, Patch, Post, Put, Query, Req, StreamableFile } from "@nestjs/common";
-import { isDevicePlatform, isNativeHarness, isQaRunScope, isThinkingLevel, parseFindingTarget } from "@kermanych/core";
-import type { BranchPrefix, DocsWriteKind, ImageInput, RpcExtensionUIResponse, ThinkingLevel } from "@kermanych/core";
+import { isDevicePlatform, isNativeHarness, isQaRunScope, isThinkingLevel, parseFindingTarget, shotMimeType } from "@kermanych/core";
+import type { BranchPrefix, DocsWriteKind, EvidenceItem, ImageInput, RpcExtensionUIResponse, ThinkingLevel } from "@kermanych/core";
+import { readEvidence, readShot } from "../shots/shot-store";
 import { SupervisorService } from "../supervisor/supervisor.service";
 import { sessionFailure } from "./session-failure";
 import { RegistryService } from "../registry/registry.service";
@@ -345,6 +346,27 @@ export class SessionsController {
   @Get(":id/tools/:callId")
   toolDetail(@Param("id") id: string, @Param("callId") callId: string) {
     return this.sup.getToolDetail(id, callId);
+  }
+
+  // A screenshot a tool row names (docs/specs/2026-12-18-agent-screenshots.md, decision 9):
+  // StreamableFile for the same reason as /raw. A name that is not a shot's, a session id that
+  // names no folder, a file that is gone — all 404.
+  @Get(":id/shots/:name")
+  async shot(@Param("id") id: string, @Param("name") name: string) {
+    const bytes = await readShot(id, name).catch(() => null);
+    if (!bytes) throw new NotFoundException("screenshot not found");
+    return new StreamableFile(bytes, { type: shotMimeType(name), length: bytes.length });
+  }
+
+  // The screenshots the session's agent marked as evidence, in marking order: «Задача →» on a
+  // design README takes them as the card's images (decision 7).
+  @Get(":id/evidence")
+  evidence(@Param("id") id: string): { items: EvidenceItem[] } {
+    try {
+      return { items: readEvidence(id).items };
+    } catch {
+      throw new NotFoundException("session not found");
+    }
   }
 
   // Unwrapped like toolDetail: getSubagentTranscript throws GoneException for a dormant

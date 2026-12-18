@@ -106,6 +106,7 @@ test("the startup sweep stops the services of a removed Kermanych worktree; a li
   gc.opts.nativeRoot = native;
   gc.opts.home = native;
   gc.opts.ompSessionsRoot = join(native, "no-omp-sessions");
+  gc.opts.shotsRoot = join(native, "shots");
 
   // A finished session whose tree was removed while its dev server kept running.
   const done = reg.createSession({ projectId: "p1", name: "done", task: "t", worktreePath: "", branch: "feature/done", baseBranch: "dev" });

@@ -2094,9 +2094,10 @@ instead. Switching a project away from Web stops its web previews and closes its
   `browser_click` (refuses, naming the cover, when another element covers the target),
   `browser_type`, `browser_press`, `browser_hover`, `browser_select` (native `<select>`),
   `browser_history` (back / forward / reload), `browser_wait_for`, `browser_resize`,
-  `browser_screenshot` (viewport, full page or one element; with `path` — a worktree-relative
-  `.png` under `docs/` — it writes the image into the worktree and answers with the path
-  instead of the image), `browser_upload`,
+  `browser_screenshot` (viewport, full page or one element; the image also shows in your
+  conversation, see «Screenshots in the conversation» below; with `path` — a worktree-relative
+  `.png` under `docs/`, for the tester flow or a file you asked for — it writes the image into
+  the worktree and answers with the path instead of the image), `browser_upload`,
   `browser_dialog`, `browser_console` (console, failed / 4xx / 5xx requests, downloads,
   popups, blocked links), `browser_network` (the request log) and `browser_evaluate`. Agent
   sessions also get the preview tools (see [Live preview](#live-preview)). A «Тестувальник» run,
@@ -2112,8 +2113,16 @@ instead. Switching a project away from Web stops its web previews and closes its
   sessions get only those, a Mobile project's get the preview and device tools instead of the
   browser ones. An API started without the desktop app still hands the server out, but it lists
   no browser tools. Agent sessions of a project with a known git provider also get the pull
-  request tools `open_pull_request`, `edit_pull_request`, `reply_to_review_comment` and
-  `read_ci_log` (see «Git providers» under «Base sync» below).
+  request tools `open_pull_request`, `edit_pull_request`, `reply_to_review_comment`,
+  `read_ci_log` and `attach_evidence` (see «Git providers» under «Base sync» below).
+- **Screenshots in the conversation.** Every image a tool result carries — `browser_screenshot`,
+  `device_screenshot`, a `read` of a PNG, a native claude session's screenshot — shows as a
+  thumbnail under its tool row, open or closed; a click opens it full size, and ← / → walk the
+  row's other shots. Live and after a restart alike: the images come from omp's own conversation
+  file. Each is a file in `~/.kermanych/shots/<session id>/`, named by its content (never git,
+  never the cloud), served by `GET /api/sessions/:id/shots/:name`, and deleted with the session; the
+  startup sweep removes folders whose session is gone. The screenshot tools answer with
+  `Screenshot id: <name>`, which `attach_evidence` takes (spec: `docs/specs/2026-12-18-agent-screenshots.md`).
 - **The agent signs in itself.** When the project has test accounts («Тестування» → «⚙ Налаштування
   тестування»), agent and research sessions — and «Посіпака» runs — get `browser_type_credential`
   too (a Mobile project's agent: `device_type_credential`), and a «Test accounts» section of their
@@ -2432,19 +2441,23 @@ that people and implementing agents read (spec: `docs/specs/2026-10-29-design-ta
 session asked to design a screen follows the default skill `design-spec`: kit components only (a
 missing one is a kit gap in the README), one dev-only route per screen
 (`/__design/<design>/<screen>`), every state (data, empty, loading, error, long content, narrow),
-and `browser_screenshot` with `path` for the screenshots. The «Дизайн» tab that ran such sessions
+and screenshots that are never files in the repository: you see each one in the conversation, and
+the agent marks the accepted ones with `attach_evidence`, so the design's pull request carries them
+(spec: `docs/specs/2026-12-18-agent-screenshots.md`). The «Дизайн» tab that ran such sessions
 is gone: prototyping on the live app is «Синергія» below (spec:
 `docs/specs/2026-11-09-merge-design-into-synergy.md`).
 
 - **The folder.** `docs/design/YYYY-MM-DD-<topic>/README.md` (purpose, references, screens,
-  states, decisions, open questions, acceptance criteria, prototype files and routes, kit gaps)
-  and `screens/<screen>-<state>@<width>.png`. The prototype code stays in the app's source; the
-  task that implements the screen turns it into the real one and deletes it.
+  states with their screenshots' captions, decisions, open questions, acceptance criteria,
+  prototype files and routes, kit gaps). A folder made before 2026-12-18 may also keep
+  `screens/<screen>-<state>@<width>.png`. The prototype code stays in the app's source; the task
+  that implements the screen turns it into the real one and deletes it.
 - **From design to implementation.** «Задача →» on a design's README in the session's
   «Документація» tab creates a card in the same project by default, with the README as the
-  description and the screenshots attached as card images. An agent working from such a card
-  follows the default skill `implement-from-design`: read the README and screenshots, reuse the
-  prototype, build every state, compare its own screenshots, delete the prototype.
+  description and the design session's marked screenshots (then an older folder's `screens/`)
+  attached as card images. An agent working from such a card follows the default skill
+  `implement-from-design`: read the README and the card's images, reuse the prototype, build
+  every state, compare and mark its own screenshots, delete the prototype.
 
 ## Prototyping («Синергія»)
 
@@ -2872,6 +2885,19 @@ developer's machine. The direction is always task → session.
    instruction even when a project overrides it. Without a `GIT_TOKEN`, a GitHub project falls
    back to this machine's `gh` login (`gh auth token`), as before; GitLab and Bitbucket need the
    token. (Spec: `docs/specs/2026-12-07-git-providers.md`.)
+
+   **Screenshots in the pull request.** The agent marks the screenshots that prove a UI change
+   (before and after, the variants) with `attach_evidence` (`shots: [{ shot, caption }]`,
+   `remove`, at most 20); «Створити ПР» reminds it to. With a PR open they go to it at once,
+   otherwise right after `open_pull_request`: on GitHub as the PR's «Artifacts» tab document
+   `Screenshots` (tied to the head commit), on GitLab as one MR comment with project uploads, on
+   Bitbucket as one PR comment linking repository downloads named `kermanych-<shot>`. Each change
+   rewrites that one document and uploads only new shots. Nothing is committed. GitHub's
+   artifacts are a public preview the token's owner turns on in GitHub → profile picture →
+   Feature preview → «Pull Request Artifacts»; until then, and on any other refusal, the agent
+   is told why and the conversation shows «Знімки не додано до ПР: …» — the next
+   `attach_evidence` tries again. Only the session's own repository's PR gets them (spec:
+   `docs/specs/2026-12-18-agent-screenshots.md`).
 
 Nothing else leaves your machine. Transcripts, the current tool, context usage, todo
 phases, interactive prompts and the provider-plan spend under the account name (read from

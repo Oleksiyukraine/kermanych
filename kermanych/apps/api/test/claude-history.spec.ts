@@ -69,6 +69,35 @@ describe("claudeHistoryToOmp", () => {
     expect(errResult.content).toEqual([{ type: "text", text: "boom" }]);
   });
 
+  // docs/specs/2026-12-18-agent-screenshots.md, decision 2: a native claude session's MCP screenshot.
+  it("keeps a tool_result's image, so the row gets its screenshot", () => {
+    const shot = [
+      sm("assistant", { role: "assistant", content: [{ type: "tool_use", id: "call-s", name: "mcp__kermanych__browser_screenshot", input: {} }] }, 1),
+      sm(
+        "user",
+        {
+          role: "user",
+          content: [
+            {
+              type: "tool_result",
+              tool_use_id: "call-s",
+              content: [{ type: "image", source: { type: "base64", media_type: "image/png", data: "iVBORw0K" } }, { type: "text", text: "Screenshot id: x" }],
+            },
+          ],
+        },
+        2,
+      ),
+    ];
+    const out = claudeHistoryToOmp(shot);
+    expect(out[1]!.content).toEqual([
+      { type: "text", text: "Screenshot id: x" },
+      { type: "image", data: "iVBORw0K", mimeType: "image/png" },
+    ]);
+    const { entries, shots } = messagesToTranscript(out);
+    expect(shots).toHaveLength(1);
+    expect(entries.find((e) => e.kind === "tool")).toMatchObject({ images: [shots[0]!.name] });
+  });
+
   it("round-trips through messagesToTranscript: entries non-empty, tool call paired with its result", () => {
     const { entries } = messagesToTranscript(claudeHistoryToOmp(script));
     expect(entries.length).toBeGreaterThan(0);

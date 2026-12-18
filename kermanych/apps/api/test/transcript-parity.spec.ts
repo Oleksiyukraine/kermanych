@@ -80,6 +80,56 @@ test("a non-text result block costs neither path a phantom line", () => {
   expect(live.detail).toEqual({ lines: [{ t: "ctx", text: "a" }, { t: "ctx", text: "b" }], totalLines: 2 });
 });
 
+// docs/specs/2026-12-18-agent-screenshots.md, decisions 1 and 2: the image becomes the same shot
+// on both paths — named by its bytes, handed back for the caller to write.
+test("a screenshot becomes the same named shot on both paths", () => {
+  const content = [
+    { type: "image", data: "iVBORw0K", mimeType: "image/png" },
+    { type: "text", text: "Screenshot id: x" },
+    { type: "image", data: "iVBORw0K", mimeType: "image/png" },
+    { type: "image", data: "AAAA", mimeType: "application/pdf" },
+  ];
+  const live = reduceRpcEvents(
+    [
+      { type: "tool_execution_start", toolName: "browser_screenshot", toolCallId: "c4", args: {} },
+      { type: "tool_execution_end", toolName: "browser_screenshot", toolCallId: "c4", isError: false, result: { content } },
+    ] as RpcEvent[],
+    { now: (n) => n },
+  );
+  const history = messagesToTranscript([
+    { role: "assistant", content: [{ type: "toolCall", name: "browser_screenshot", arguments: {} }] },
+    { role: "toolResult", toolName: "browser_screenshot", isError: false, content },
+  ]);
+  const name = live.shots[0]!.name;
+  expect(name).toMatch(/^[0-9a-f]{16}\.png$/);
+  // The same bytes twice are one shot; a type the UI cannot show is none.
+  expect(live.shots).toEqual([{ name, data: "iVBORw0K", mimeType: "image/png" }]);
+  expect(history.shots).toEqual(live.shots);
+  expect(firstTool(live.entries).images).toEqual([name]);
+  expect(firstTool(history.entries).images).toEqual([name]);
+});
+
+test("attach_evidence's row shows the screenshots it marked, on both paths", () => {
+  const args = { shots: [{ shot: "0123456789abcdef.png", caption: "До" }, { shot: "../x", caption: "bad" }] };
+  const live = firstTool(
+    reduceRpcEvents(
+      [
+        { type: "tool_execution_start", toolName: "attach_evidence", toolCallId: "c5", args },
+        { type: "tool_execution_end", toolName: "attach_evidence", toolCallId: "c5", isError: false, result: { content: [{ type: "text", text: "1 marked" }] } },
+      ] as RpcEvent[],
+      { now: (n) => n },
+    ).entries,
+  );
+  const history = firstTool(
+    messagesToTranscript([
+      { role: "assistant", content: [{ type: "toolCall", name: "mcp__kermanych__attach_evidence", arguments: args }] },
+      { role: "toolResult", toolName: "mcp__kermanych__attach_evidence", isError: false, content: [{ type: "text", text: "1 marked" }] },
+    ]).entries,
+  );
+  expect(live.images).toEqual(["0123456789abcdef.png"]);
+  expect(history.images).toEqual(["0123456789abcdef.png"]);
+});
+
 test("a bash failure agrees on the command header, status, stat and clamped detail across both paths", () => {
   const bashDetails = { wallTimeMs: 1_200, exitCode: 2 };
   const text = Array.from({ length: 30 }, (_, i) => `row ${i}`).join("\n");

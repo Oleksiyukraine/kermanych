@@ -21,6 +21,8 @@ export function applyTranscriptUpdate(list: TranscriptEntry[], e: Update): Trans
       ...(e.count === undefined ? {} : { count: e.count }),
       ...(e.ms === undefined ? {} : { ms: e.ms }),
       ...(e.detail === undefined ? {} : { detail: e.detail }),
+      // The screenshots the result carried (docs/specs/2026-12-18-agent-screenshots.md).
+      ...(e.images === undefined ? {} : { images: e.images }),
     };
   });
   return hit ? next : list;

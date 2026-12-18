@@ -18,6 +18,7 @@ import { TerminalRefusal, TerminalService, type StepEnd } from "../terminal/term
 import { messagesToTranscript } from "./messages-to-transcript";
 import { reduceRpcEvents, toolRowMatches, type SkillLabel, type SkillSource } from "./transcript-reducer";
 import { ToolDetailCache } from "./tool-detail-cache";
+import { putShots, removeShots, type ShotBytes } from "../shots/shot-store";
 import { clockLeft, readRunState, type FrozenClocks, type MinionPhase, type MinionRunState, type ScheduledRunState } from "./run-state";
 import { keptRequest, readKeptCall, type KeptCall } from "./kept-call";
 import { openFolder, type OpenFolderTarget } from "./open-folder";
@@ -811,6 +812,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
         );
         return;
       }
+      this.keepShots(e.sessionId, e.transcript.shots);
       for (const [callId, lines] of e.transcript.full) this.toolDetails.put(e.sessionId, callId, lines);
       this.events.next({ type: "transcript_reset", sessionId: e.sessionId, entries: e.transcript.entries });
       // A native turn's end is this re-read of the harness's own history — the native
@@ -3374,9 +3376,21 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // came with it, so a row opened after a reload can still expand through
   // GET /sessions/:id/tools/:callId instead of 410-ing.
   private rehydrate(l: Live, id: string, messages: unknown[]) {
-    const { entries, full } = messagesToTranscript(messages, { skillSource: this.skillSource(id) });
+    const { entries, full, shots } = messagesToTranscript(messages, { skillSource: this.skillSource(id) });
+    this.keepShots(id, shots);
     l.transcript = entries;
     for (const [callId, lines] of full) this.toolDetails.put(id, callId, lines);
+  }
+
+  // The images the session's tool rows name, written into its shot folder before the rows reach
+  // the UI (docs/specs/2026-12-18-agent-screenshots.md, decision 2). A failed write costs the
+  // thumbnail, never the transcript.
+  private keepShots(id: string, shots: readonly ShotBytes[]): void {
+    try {
+      putShots(id, shots);
+    } catch (err) {
+      console.warn(`[supervisor] could not keep the screenshots of session ${id}: ${(err as Error).message}`);
+    }
   }
 
   // Complete a pending tool row in place from the reduced patch and notify clients.
@@ -3409,6 +3423,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     entry.count = patch.count;
     entry.ms = patch.ms ?? (started === undefined ? undefined : patch.at - started);
     entry.detail = patch.detail;
+    if (patch.images) entry.images = patch.images;
     // The patch only carries a target when the result improved on the one derived at call time.
     if (patch.target) entry.target = patch.target;
     // `target` rides along too: it is the one display field the result can improve on, so
@@ -3416,6 +3431,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     this.events.next({
       type: "transcript_update", sessionId: id, id: entry.id, status: entry.status as "ok" | "error",
       target: entry.target, stat: entry.stat, count: entry.count, ms: entry.ms, detail: entry.detail,
+      ...(entry.images ? { images: entry.images } : {}),
     });
   }
 
@@ -3528,6 +3544,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     });
     l.textBuf = reduced.textBuf;
     l.thinkBuf = reduced.thinkBuf;
+    this.keepShots(id, reduced.shots);
     let spent = false;
     for (const entry of reduced.entries) {
       // A completion carries no new entry — it patches the pending one in place, and files its
@@ -4870,6 +4887,18 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     if (written) this.pushUpdate(sessionId);
   }
 
+  // «Знімки агента» (docs/specs/2026-12-18-agent-screenshots.md, decision 6): what publishing the
+  // marked screenshots came to, said in the session's conversation — the operator reads the
+  // transcript, not the tool's answer. A native session has no live transcript to append to; its
+  // tool row says the same.
+  evidenceNotice(sessionId: string, outcome: { ok: true; count: number; url: string } | { ok: false; reason: string }): void {
+    if (!this.map.has(sessionId)) return;
+    const notice: Notice = outcome.ok
+      ? { text: `Знімки додано до ПР (${outcome.count}): ${outcome.url}`, code: "evidence_published", params: { count: outcome.count, url: outcome.url } }
+      : { text: `Знімки не додано до ПР: ${outcome.reason}`, code: "evidence_failed", params: { reason: outcome.reason } };
+    this.appendEntry(sessionId, this.noticeEntry(notice, outcome.ok ? "info" : "warn"));
+  }
+
   // Store PR URLs on the session row and its live state: each on its owner repository, the
   // session's own (`prUrl`) or a linked one (its `extraRepos` row); `replace` overwrites a
   // repository's URL instead of keeping its first. Marks the session `prOpened`. Answers
@@ -5640,6 +5669,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       this.toolDetails.dropSession(id);
       this.skillLabels.delete(id);
     }
+    // Its screenshots and evidence marks go with it (docs/specs/2026-12-18-agent-screenshots.md, decision 8).
+    await removeShots(id).catch((err: unknown) => console.warn(`[supervisor] could not remove the screenshots of session ${id}: ${(err as Error).message}`));
     // The conversation file goes with the row: nothing reads it once the row is gone, and a big
     // run's file (with its subagents' beside it) is tens of megabytes. Not a native agent's: its
     // file is the harness's own transcript (claude's, codex's), which the operator can still
@@ -7003,7 +7034,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   async sessionTranscript(id: string): Promise<TranscriptEntry[]> {
     const s = this.registry.getSession(id);
     if (s?.native && this.native) {
-      const { entries, full } = await this.native.transcript(s);
+      const { entries, full, shots } = await this.native.transcript(s);
+      this.keepShots(id, shots);
       for (const [callId, lines] of full) this.toolDetails.put(id, callId, lines);
       // A turn the restart cut and nothing continued says so after the history, and a native
       // agent waiting for a slot shows what it waits to send.
@@ -7015,7 +7047,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     const messages = await this.fileMessages(s.ompSessionFile);
     // A child started while the file was read: its log is the current one.
     if (!messages || this.map.has(id)) return this.getTranscript(id);
-    const { entries, full } = messagesToTranscript(messages, { skillSource: this.skillSource(id) });
+    const { entries, full, shots } = messagesToTranscript(messages, { skillSource: this.skillSource(id) });
+    this.keepShots(id, shots);
     for (const [callId, lines] of full) this.toolDetails.put(id, callId, lines);
     // What a wake adds under the history (doResume), and the message a slot is awaited for.
     const kept = this.kept.get(id);
@@ -7086,7 +7119,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     const l = this.map.get(sessionId);
     if (!l) throw new GoneException("сесія неактивна — підагентів не видно");
     const page = await l.rpc.getSubagentMessages({ subagentId });
-    const { entries, full } = messagesToTranscript(page.messages ?? []);
+    const { entries, full, shots } = messagesToTranscript(page.messages ?? []);
+    // Filed under the parent too, for the same reason as the tool output.
+    this.keepShots(sessionId, shots);
     for (const [callId, lines] of full) this.toolDetails.put(sessionId, callId, lines);
     return entries;
   }

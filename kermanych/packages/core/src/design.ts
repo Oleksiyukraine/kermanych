@@ -1,6 +1,8 @@
 // Design folders under `docs/design/` (docs/specs/2026-10-29-design-tab.md): one folder per
-// screen, written by a session that follows the `design-spec` skill, with the README and the
-// screenshots that people and implementing agents read. The «Дизайн» tab that once wrote them is
+// screen, written by a session that follows the `design-spec` skill, with the README that people
+// and implementing agents read. Its screenshots are the design session's evidence now, not files
+// (docs/specs/2026-12-18-agent-screenshots.md, decision 7); an older folder still keeps them in
+// `screens/`, which «Задача →» reads too. The «Дизайн» tab that once wrote them is
 // gone (docs/specs/2026-11-09-merge-design-into-synergy.md); the folders, the docs policy kind and
 // «Задача з документа» on a design README stay.
 

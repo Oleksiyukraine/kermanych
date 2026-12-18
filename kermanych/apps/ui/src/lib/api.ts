@@ -8,6 +8,7 @@ import type {
   CukChatReply,
   DecisionAnswer,
   DirListing,
+  EvidenceItem,
   ImageInput,
   ManagementChatAsk,
   ManagementChatReply,
@@ -1126,6 +1127,14 @@ export const api = {
 
   getToolDetail: (sessionId: string, callId: string): Promise<{ lines: ToolLine[]; totalLines: number }> =>
     get<{ lines: ToolLine[]; totalLines: number }>(`/sessions/${sessionId}/tools/${encodeURIComponent(callId)}`),
+
+  // «Знімки агента» (docs/specs/2026-12-18-agent-screenshots.md): a screenshot a tool row names,
+  // as a Blob — the route is behind the bearer guard, so an <img> cannot load it directly.
+  sessionShot: (sessionId: string, name: string): Promise<Blob> =>
+    getBlob(`/sessions/${sessionId}/shots/${encodeURIComponent(name)}`),
+  // The screenshots the session's agent marked as the pull request's evidence, in marking order.
+  sessionEvidence: (sessionId: string): Promise<{ items: EvidenceItem[] }> =>
+    get<{ items: EvidenceItem[] }>(`/sessions/${sessionId}/evidence`),
 
   // «Знахідки»: what the session's agent reported outside its task, in creation order. The
   // two writes only move the finding's local state — the card or issue itself is created

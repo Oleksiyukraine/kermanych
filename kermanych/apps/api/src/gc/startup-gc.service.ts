@@ -8,6 +8,7 @@ import { RegistryService } from "../registry/registry.service";
 import { WorktreeService } from "../worktree/worktree.service";
 import { sessionLayout } from "../worktree/session-folder";
 import { ompServices } from "../runtime/omp-services";
+import { shotsRoot } from "../shots/shot-store";
 
 export type StartupGcOptions = {
   // Where Kermanych once kept every worktree, one `<uuid>/` folder each, before they moved into
@@ -18,6 +19,8 @@ export type StartupGcOptions = {
   // omp's conversations, one folder per working directory, named after the directory's path
   // relative to `home` with every separator turned into `-`.
   ompSessionsRoot: string;
+  // The sessions' screenshot folders, one `<sessionId>/` each (shots/shot-store.ts).
+  shotsRoot: string;
   home: string;
 };
 
@@ -47,6 +50,7 @@ export class StartupGcService implements OnModuleInit {
     legacyRoot: join(process.env.KERMANYCH_SKILLS_HOME ?? join(homedir(), ".kermanych"), "worktrees"),
     nativeRoot: join(tmpdir(), "kermanych-native"),
     ompSessionsRoot: join(homedir(), ".omp", "agent", "sessions"),
+    shotsRoot: shotsRoot(),
     home: homedir(),
   };
   private sweep?: Promise<void>;
@@ -80,6 +84,7 @@ export class StartupGcService implements OnModuleInit {
     await this.step("stopping omp services of removed worktrees", () => this.stopServicesOfRemovedTrees());
     await this.step(`sweeping legacy conversations in ${this.opts.ompSessionsRoot}`, () => this.sweepLegacyConversations());
     await this.step(`sweeping ${this.opts.nativeRoot}`, () => this.sweepNativeConfigs());
+    await this.step(`sweeping ${this.opts.shotsRoot}`, () => this.sweepShots());
   }
 
   private async step(what: string, run: () => Promise<void>): Promise<void> {
@@ -370,6 +375,24 @@ export class StartupGcService implements OnModuleInit {
       return;
     }
     await this.worktrees.removeWorktree(repo, dir);
+  }
+
+  // The screenshot folders whose session row is gone (docs/specs/2026-12-18-agent-screenshots.md,
+  // decision 8): a delete that failed half-way, or a row removed by an older build.
+  private async sweepShots(): Promise<void> {
+    let names: string[];
+    try {
+      names = await readdir(this.opts.shotsRoot);
+    } catch {
+      return;
+    }
+    const ids = new Set(this.registry.listSessions().map((s) => s.id));
+    for (const name of names) {
+      if (ids.has(name)) continue;
+      await rm(join(this.opts.shotsRoot, name), { recursive: true, force: true }).catch((err: unknown) =>
+        console.warn(`[gc] removing the screenshots of ${name} failed: ${errText(err)}`),
+      );
+    }
   }
 
   // `mcp-<session id>.json` holds that session's browser bearer and is rewritten on every native

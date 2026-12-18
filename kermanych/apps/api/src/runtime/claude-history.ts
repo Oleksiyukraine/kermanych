@@ -15,6 +15,21 @@ function resultText(raw: unknown): string {
   return "";
 }
 
+// A tool_result block's images (Anthropic `{type:"image", source:{type:"base64", media_type, data}}`)
+// as omp image parts, so a native claude session's screenshots become thumbnails too
+// (docs/specs/2026-12-18-agent-screenshots.md, decision 2).
+function resultImages(raw: unknown): OmpPart[] {
+  if (!Array.isArray(raw)) return [];
+  const out: OmpPart[] = [];
+  for (const c of raw as Block[]) {
+    const source = c.type === "image" ? c.source : undefined;
+    if (!source || typeof source !== "object" || !("data" in source) || typeof source.data !== "string") continue;
+    const mimeType = "media_type" in source && typeof source.media_type === "string" ? source.media_type : "image/png";
+    out.push({ type: "image", data: source.data, mimeType });
+  }
+  return out;
+}
+
 // Map the assistant `BetaMessage.usage` (Anthropic snake_case token counts) into the omp
 // TurnMeta accounting shape. History carries no per-turn cost, so `cost` is omitted.
 function usageOf(message: Record<string, unknown>): OmpMessage["usage"] | undefined {
@@ -86,7 +101,7 @@ export function claudeHistoryToOmp(msgs: SessionMessage[]): OmpMessage[] {
         toolCallId,
         ...(toolNames.get(toolCallId) ? { toolName: toolNames.get(toolCallId) } : {}),
         isError: b.is_error === true,
-        content: [{ type: "text", text: resultText(b.content) }],
+        content: [{ type: "text", text: resultText(b.content) }, ...resultImages(b.content)],
       });
     }
   }

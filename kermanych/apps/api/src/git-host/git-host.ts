@@ -9,6 +9,8 @@ import type { GitProvider, GitRepo, PrLoopCheck, PrLoopComment, PullRef, RepoRef
 
 /** Requests time out after this long. */
 export const GIT_HOST_TIMEOUT_MS = 10_000;
+/** A file upload (a full-page screenshot runs to megabytes) gets longer. */
+export const GIT_HOST_UPLOAD_TIMEOUT_MS = 60_000;
 
 // A non-2xx answer. `rateLimited` marks a 429, or a provider's own way of saying the budget is
 // spent (GitHub's 403 with `x-ratelimit-remaining: 0`), which must not read as "no access".
@@ -80,6 +82,15 @@ export type HostComments = { comments: PrLoopComment[]; trustUnknown?: true };
 /** A log of a CI job: its tail, or only where to read it when the host keeps none. */
 export type HostCiLog = { text?: string; url?: string };
 
+/** A marked screenshot to publish (docs/specs/2026-12-18-agent-screenshots.md): its shot name, caption and bytes. */
+export type EvidenceShot = { name: string; caption: string; bytes: Buffer; mimeType: string };
+
+/**
+ * What a publish left on the pull request: the page to open, each shot's uploaded URL, and the
+ * comment that carries them where the host has no artifacts (GitLab, Bitbucket).
+ */
+export type EvidencePublication = { url: string; urls: Record<string, string>; comment?: number };
+
 export interface GitHost {
   readonly provider: GitProvider;
   /** The web host the adapter talks to (`github.com`, `gitlab.example.com`, `bitbucket.org`). */
@@ -107,4 +118,10 @@ export interface GitHost {
   reply(ref: PullRef, to: { kind: PrLoopComment["kind"]; id: number }, body: string): Promise<{ url: string }>;
   /** The log of a check by its PrLoopCheck `id`. */
   ciLog(repo: RepoRef, checkId: string): Promise<HostCiLog>;
+  /**
+   * Put the marked screenshots on the pull request as one document (decision 5), replacing what
+   * `prior` published there: GitHub's artifact, else one comment edited in place. Uploads only the
+   * shots `prior.urls` has no URL for.
+   */
+  publishEvidence(ref: PullRef, shots: EvidenceShot[], prior: { urls: Record<string, string>; comment?: number }): Promise<EvidencePublication>;
 }

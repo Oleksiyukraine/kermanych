@@ -6,10 +6,31 @@
 // fine-grained token no «Checks» permission, so refused check runs fall back to the head's GitHub
 // Actions jobs read through the Actions API («Actions: read»).
 import { createHash } from "node:crypto";
-import { isTrustedAuthor, mergeableOf, type GitRepo, type PrLoopCheck, type PrLoopComment, type PullRef, type RepoRef, checkRunState, commentKey, commitStatusState } from "@kermanych/core";
-import { GIT_HOST_TIMEOUT_MS, GitHostHttpError, GitHostRefusal, type GitHost, type HostChecks, type HostCiLog, type HostComments, type HostPull, type HostReview } from "./git-host";
+import { EVIDENCE_TITLE, evidenceMarkdown, isTrustedAuthor, mergeableOf, type GitRepo, type PrLoopCheck, type PrLoopComment, type PullRef, type RepoRef, checkRunState, commentKey, commitStatusState } from "@kermanych/core";
+import {
+  GIT_HOST_TIMEOUT_MS,
+  GIT_HOST_UPLOAD_TIMEOUT_MS,
+  GitHostHttpError,
+  GitHostRefusal,
+  type EvidencePublication,
+  type EvidenceShot,
+  type GitHost,
+  type HostChecks,
+  type HostCiLog,
+  type HostComments,
+  type HostPull,
+  type HostReview,
+} from "./git-host";
 
 const API_URL = "https://api.github.com";
+// Where an attachment's bytes go: the web uploader's host, not the REST API's.
+const UPLOADS_URL = "https://uploads.github.com";
+
+// A refused artifact write (404 on the reservation or the artifact): the preview is per user, so
+// the likeliest cause is that the token's owner has not turned it on.
+const ARTIFACTS_OFF =
+  "GitHub refused the pull request artifact (404): its preview is off for the account of the project's Git token, or the token cannot write to this repository. " +
+  "The token's owner turns it on in GitHub → profile picture → Feature preview → «Pull Request Artifacts».";
 
 type GithubUser = { login: string; type?: string };
 
@@ -280,6 +301,64 @@ export class GithubHost implements GitHost {
     return { text: text.slice(-CI_LOG_TAIL), ...(url ? { url } : {}) };
   }
 
+  // «Знімки агента» (docs/specs/2026-12-18-agent-screenshots.md, decision 5): the artifact
+  // `Screenshots` on the PR's «Artifacts» tab, tied to its head commit. Each new shot is uploaded
+  // as the gh-pr-artifact extension does it: a per-file upload token reserved on the PR, then the
+  // bytes to uploads.github.com, whose answer is the URL the Markdown links. PUT by name creates
+  // the artifact or saves a new version of it.
+  async publishEvidence(ref: PullRef, shots: EvidenceShot[], prior: { urls: Record<string, string> }): Promise<EvidencePublication> {
+    const base = repoPath(ref);
+    const pull = await this.get<{ head: { sha: string }; base: { repo: { id: number } } }>(`${base}/pulls/${ref.number}`);
+    const repoId = pull.base.repo.id;
+    const urls: Record<string, string> = {};
+    try {
+      for (const s of shots) {
+        const known = prior.urls[s.name];
+        if (known) {
+          urls[s.name] = known;
+          continue;
+        }
+        const grant = await this.send<{ upload_token?: string }>("POST", `/repositories/${repoId}/pulls/${ref.number}/artifacts/attachment-uploads`, {
+          name: s.name,
+          size: s.bytes.length,
+          content_type: s.mimeType,
+        });
+        if (!grant.upload_token) throw new GitHostRefusal("GitHub returned no upload token for the screenshot.");
+        urls[s.name] = await this.upload(s, repoId, grant.upload_token);
+      }
+      const body = evidenceMarkdown(shots.map((s) => ({ caption: s.caption, url: urls[s.name]! })), false);
+      const artifact = await this.send<{ number: number; html_url?: string }>("PUT", `${base}/pulls/${ref.number}/artifacts/${enc(EVIDENCE_TITLE)}`, {
+        type: "generic",
+        body,
+        commit_oid: pull.head.sha,
+      });
+      const url = artifact.html_url || `https://github.com/${ref.path}/pull/${ref.number}/artifacts/${artifact.number}`;
+      return { url, urls };
+    } catch (err) {
+      if (err instanceof GitHostHttpError && err.status === 404) throw new GitHostRefusal(ARTIFACTS_OFF);
+      throw err;
+    }
+  }
+
+  // One attachment's bytes; answers the asset URL. The token rides only to GitHub's own host.
+  private async upload(s: EvidenceShot, repoId: number, uploadToken: string): Promise<string> {
+    const q = new URLSearchParams({ name: s.name, content_type: s.mimeType, repository_id: String(repoId), upload_token: uploadToken });
+    const res = await fetch(`${UPLOADS_URL}/user-attachments/assets?${q}`, {
+      method: "POST",
+      headers: { ...this.headers(), "Content-Type": "application/octet-stream" },
+      body: new Uint8Array(s.bytes),
+      signal: AbortSignal.timeout(GIT_HOST_UPLOAD_TIMEOUT_MS),
+    });
+    if (res.status === 422) {
+      const err = (await res.json().catch(() => ({}))) as { message?: string };
+      throw new GitHostRefusal(`GitHub refused the screenshot ${s.name}: ${err.message || "422 Unprocessable Entity"}`);
+    }
+    if (!res.ok) throw GithubHost.fail(res);
+    const asset = (await res.json()) as { url?: string };
+    if (!asset.url) throw new GitHostRefusal(`GitHub returned no URL for the screenshot ${s.name}.`);
+    return asset.url;
+  }
+
   // ── HTTP ─────────────────────────────────────────────────────────────────────────────────
 
   // Every page of a listing, following `Link: rel="next"` up to MAX_LIST_PAGES. Only a next link
@@ -327,7 +406,7 @@ export class GithubHost implements GitHost {
 
   // A write. GitHub's 422 says why in `message` / `errors[].message` (no commits between the
   // branches, a PR that already exists, a branch not pushed): that sentence is the refusal.
-  private async send<T>(method: "POST" | "PATCH", path: string, body: unknown): Promise<T> {
+  private async send<T>(method: "POST" | "PATCH" | "PUT", path: string, body: unknown): Promise<T> {
     const res = await fetch(`${API_URL}${path}`, {
       method,
       headers: { ...this.headers(), "Content-Type": "application/json" },
