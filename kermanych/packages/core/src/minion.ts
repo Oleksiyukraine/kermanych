@@ -10,6 +10,7 @@
 
 import type { FindingBaseCheck, FindingKind } from "./findings";
 import type { Session } from "./types";
+import type { ApiErrorCode, ApiErrorParams } from "./i18n-codes";
 
 /** How often the api asks the cloud for the next card while the minion is on. */
 export const MINION_POLL_MS = 60_000;
@@ -70,7 +71,18 @@ export const MINION_FINDINGS_SKILL = "minion-findings";
 /** Why the minion is paused on this machine. */
 export const MINION_PAUSE_CODES = ["operator", "failures", "signed_out"] as const;
 export type MinionPauseCode = (typeof MINION_PAUSE_CODES)[number];
-export type MinionPause = { code: MinionPauseCode; at: string; detail?: string };
+// `detail`: a plain sentence — the provider's sign-in code, or the last failure as older builds
+// stored it. A failure is now stored structured so the UI words it in its locale: the card's
+// `title`, the run's `result` (a launch that failed reads `launch_failed` with the message), and
+// the launch's coded `error` when it had one.
+export type MinionPause = {
+  code: MinionPauseCode;
+  at: string;
+  detail?: string;
+  title?: string;
+  result?: MinionResult;
+  error?: { code: ApiErrorCode; params?: ApiErrorParams };
+};
 
 /** The minion on this machine, as `GET /api/minion` and the `minion_update` event carry it. */
 export type MinionState = {

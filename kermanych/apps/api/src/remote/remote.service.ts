@@ -28,7 +28,10 @@ import { generateVAPIDKeys, sendNotification, type RequestOptions } from "web-pu
 import {
   ACTIVE_STATUSES,
   REMOTE_DEVICE_IDLE_MS,
+  REMOTE_HTTPS_PORT_DEFAULT,
   remotePushKind,
+  type ApiErrorCode,
+  type ApiErrorParams,
   type Locale,
   type RemoteDevice,
   type RemoteHint,
@@ -44,6 +47,7 @@ import {
 } from "@kermanych/core";
 import { FAST_MODEL, FAST_THINKING } from "../assistant/models";
 import { AuthService } from "../auth/auth.service";
+import { CodedError } from "../management/coded-error";
 import { holdAwake } from "../minion/keep-awake";
 import { runOneShot } from "../runtime/one-shot";
 import { RegistryService, type RemoteDeviceRow } from "../registry/registry.service";
@@ -54,7 +58,7 @@ import { RemoteFeed } from "./remote-feed";
 import { RemotePhone } from "./remote-phone";
 import { remoteHintFacts, remoteHintPrompt } from "./remote-hint";
 import { RemoteServer } from "./remote-server";
-import { chooseHttpsPort, isOurServeTarget, Tailscale } from "./tailscale";
+import { chooseHttpsPort, isOurServeTarget, PORT_SPAN, Tailscale } from "./tailscale";
 
 /** One Web Push delivery; web-push's sendNotification in the api, a fake in the specs. */
 export type SendPush = (sub: RemotePushSubscription, payload: string, opts: RequestOptions) => Promise<unknown>;
@@ -98,8 +102,17 @@ const VAPID_SUBJECT = "https://github.com/Oleksiyukraine/kermanych";
 const PUSH_TTL_S = 3600;
 const PUSH_TIMEOUT_MS = 15_000;
 
-const PREVIEW_BLOCKED =
-  "Це попередній перегляд Керманича: він не змінює налаштування Tailscale цього комп'ютера, тому «Пульт» тут не вмикається.";
+const previewBlocked = () =>
+  new CodedError(
+    "remote_preview_blocked",
+    "Це попередній перегляд Керманича: він не змінює налаштування Tailscale цього комп'ютера, тому «Пульт» тут не вмикається.",
+  );
+
+// Why serve failed or is blocked, for the status line: a coded error keeps its code so the UI
+// words it in its locale; the CLI's own output has none and is shown as it is.
+type RemoteFault = { message: string; code?: ApiErrorCode; params?: ApiErrorParams };
+const faultOf = (err: unknown): RemoteFault =>
+  err instanceof CodedError ? { message: err.message, code: err.code, params: err.params } : { message: (err as Error).message };
 
 const isPreview = (): boolean => process.env.KERMANYCH_PREVIEW === "1";
 
@@ -120,7 +133,7 @@ function toDevice(d: RemoteDeviceRow): RemoteDevice {
 @Injectable()
 export class RemoteService implements OnModuleInit, OnModuleDestroy {
   private phase: RemotePhase = "off";
-  private error?: string;
+  private error?: RemoteFault;
   private url?: string;
   private checks: RemoteTailscale = { installed: false, running: false, https: false, operator: true };
   private cli?: string;
@@ -201,7 +214,13 @@ export class RemoteService implements OnModuleInit, OnModuleDestroy {
       ...(this.phase === "on" && this.url ? { url: this.url } : {}),
       tailscale: { ...this.checks },
       devices: this.registry.listRemoteDevices().map(toDevice),
-      ...(this.error ? { error: this.error } : {}),
+      ...(this.error
+        ? {
+            error: this.error.message,
+            ...(this.error.code ? { errorCode: this.error.code } : {}),
+            ...(this.error.params ? { errorParams: this.error.params } : {}),
+          }
+        : {}),
       platform: this.tailscale.platform,
       pkexec: this.pkexec !== undefined,
     };
@@ -243,13 +262,14 @@ export class RemoteService implements OnModuleInit, OnModuleDestroy {
 
   /** POST /remote/operator (decision 10): `pkexec tailscale set --operator=$USER`, then the checks again. */
   async setOperator(): Promise<RemoteState> {
-    if (isPreview()) throw new Error(PREVIEW_BLOCKED);
-    if (this.tailscale.platform !== "linux") throw new Error("Крок оператора Tailscale потрібен лише на Linux.");
+    if (isPreview()) throw previewBlocked();
+    if (this.tailscale.platform !== "linux") throw new CodedError("remote_operator_linux_only", "Крок оператора Tailscale потрібен лише на Linux.");
     await this.queue(async () => {
       const cli = this.tailscale.findCli();
-      if (!cli) throw new Error("Tailscale не встановлено.");
+      if (!cli) throw new CodedError("remote_tailscale_missing", "Tailscale не встановлено.");
       const pkexec = this.tailscale.findPkexec();
-      if (!pkexec) throw new Error("pkexec не знайдено — виконай у терміналі: sudo tailscale set --operator=$USER");
+      const command = "sudo tailscale set --operator=$USER";
+      if (!pkexec) throw new CodedError("remote_pkexec_missing", `pkexec не знайдено — виконай у терміналі: ${command}`, { command });
       await this.tailscale.setOperator(cli, pkexec);
     });
     return this.recheck();
@@ -257,7 +277,8 @@ export class RemoteService implements OnModuleInit, OnModuleDestroy {
 
   /** POST /remote/pairing: a fresh one-time code and its QR, replacing any unused one. Only while on. */
   async createPairing(): Promise<RemotePairing> {
-    if (this.phase !== "on" || !this.url) throw new Error("«Пульт» ще не працює — увімкни його і дочекайся, поки всі перевірки пройдуть.");
+    if (this.phase !== "on" || !this.url)
+      throw new CodedError("remote_not_running", "«Пульт» ще не працює — увімкни його і дочекайся, поки всі перевірки пройдуть.");
     const p = this.pairings.create();
     const link = `${this.url}/#pair=${p.code}`;
     const qrSvg = await qrToString(link, { type: "svg", margin: 1 });
@@ -316,11 +337,11 @@ export class RemoteService implements OnModuleInit, OnModuleDestroy {
       ready = await this.detect();
     } catch (err) {
       await this.teardown();
-      return this.set("error", (err as Error).message);
+      return this.set("error", faultOf(err));
     }
     if (isPreview()) {
       await this.teardown();
-      return this.set("blocked", PREVIEW_BLOCKED);
+      return this.set("blocked", faultOf(previewBlocked()));
     }
     if (!ready) {
       // A prerequisite went missing under a running «Пульт» (tailscaled stopped, signed out):
@@ -335,7 +356,14 @@ export class RemoteService implements OnModuleInit, OnModuleDestroy {
       const localPort = await this.server.start();
       const settings = this.registry.getRemoteSettings();
       const port = chooseHttpsPort(await this.tailscale.serveStatus(cli), settings.httpsPort);
-      if (port === undefined) throw new Error("Порти 8443–8453 у tailscale serve зайняті іншими правилами — звільни один і натисни «Перевірити ще раз».");
+      if (port === undefined) {
+        const [from, to] = [REMOTE_HTTPS_PORT_DEFAULT, REMOTE_HTTPS_PORT_DEFAULT + PORT_SPAN - 1];
+        throw new CodedError(
+          "remote_ports_taken",
+          `Порти ${from}–${to} у tailscale serve зайняті іншими правилами — звільни один і натисни «Перевірити ще раз».`,
+          { from: String(from), to: String(to) },
+        );
+      }
       if (this.served && (this.served.port !== port || this.served.cli !== cli)) await this.serveOff();
       await this.tailscale.serveOn(cli, port, localPort);
       this.served = { cli, port };
@@ -345,7 +373,7 @@ export class RemoteService implements OnModuleInit, OnModuleDestroy {
       this.set("on");
     } catch (err) {
       await this.teardown();
-      this.set("error", (err as Error).message);
+      this.set("error", faultOf(err));
     }
   }
 
@@ -380,7 +408,7 @@ export class RemoteService implements OnModuleInit, OnModuleDestroy {
     if (targets?.length && targets.every(isOurServeTarget)) await this.tailscale.serveOff(this.cli, port);
   }
 
-  private set(phase: RemotePhase, error?: string): void {
+  private set(phase: RemotePhase, error?: RemoteFault): void {
     this.phase = phase;
     this.error = error;
     this.awake();

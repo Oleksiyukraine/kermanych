@@ -27,8 +27,11 @@
         </div>
         <p v-if="remote.state.phase === 'on' && remote.state.url" class="rm__url mono">{{ remote.state.url }}</p>
         <!-- `error` names why serve failed; `blocked` may carry the api's own words as well
-             (the live preview's api, for one, has no Tailscale at all). -->
-        <p v-if="remote.state.error && remote.state.phase !== 'on'" class="rm__error mono" role="alert">{{ remote.state.error }}</p>
+             (the live preview's api, for one, has no Tailscale at all). A coded one is worded
+             here; the CLI's own output is shown as it is. -->
+        <p v-if="remote.state.error && remote.state.phase !== 'on'" class="rm__error mono" role="alert">
+          {{ localizeError({ t, te }, remote.state.errorCode, remote.state.errorParams, remote.state.error) }}
+        </p>
         <!-- The AI hint (docs/specs/2026-12-14-remote-ai-hint.md, decision 7): markdown with raw
              HTML off, until closed or replaced by the next one. -->
         <div v-if="hintText" class="rm__hint" role="status">
@@ -190,6 +193,7 @@ import { useRemote } from 'stores/remote';
 import { useOrchestrator } from 'stores/orchestrator';
 import { api } from '../../lib/api';
 import { confirmAction } from '../../lib/confirm';
+import { localizeError } from '../../lib/i18n-coded';
 import { locale } from '../../lib/locale';
 import { renderMarkdown } from '../../lib/markdown';
 import { remotePairingLeft } from '../../lib/settings';
@@ -212,7 +216,7 @@ const TAILSCALE_DNS_ADMIN = 'https://login.tailscale.com/admin/dns';
 // Decision 10, without pkexec: the command the operator runs once in a terminal.
 const OPERATOR_COMMAND = 'sudo tailscale set --operator=$USER';
 
-const { t } = useI18n();
+const { t, te } = useI18n();
 const remote = useRemote();
 const store = useOrchestrator();
 // One second: the pairing countdown reads `m:ss`; «last active» only needs minutes but shares it.

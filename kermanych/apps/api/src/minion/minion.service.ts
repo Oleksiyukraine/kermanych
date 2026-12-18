@@ -11,13 +11,14 @@
 // through the supervisor's `events$` like every other event.
 import { Injectable, type OnModuleDestroy, type OnModuleInit } from "@nestjs/common";
 import { claimMinionTask, listMinionCandidates, releaseLaunchClaim, type Task } from "@kermanych/cloud";
-import { clampMinionCap, MINION_FAILURE_LIMIT, MINION_POLL_MS, MINION_PREFLIGHT_TTL_MS, type MinionPause, type MinionState } from "@kermanych/core";
+import { clampMinionCap, MINION_FAILURE_LIMIT, MINION_POLL_MS, MINION_PREFLIGHT_TTL_MS, type ApiErrorBody, type MinionPause, type MinionState } from "@kermanych/core";
 import { RegistryService, type MinionSettingsRow } from "../registry/registry.service";
 import { SupervisorService, type MinionRunResult } from "../supervisor/supervisor.service";
 import { AuthService } from "../auth/auth.service";
 import { RuntimeCheckService, type RuntimeCheck } from "../runtime/runtime-check.service";
 import { holdAwake } from "./keep-awake";
 import { AuthFailure } from "../runtime/auth-failure";
+import { sessionFailure } from "../http/session-failure";
 
 @Injectable()
 export class MinionService implements OnModuleInit, OnModuleDestroy {
@@ -193,7 +194,13 @@ export class MinionService implements OnModuleInit, OnModuleDestroy {
         // A child that refused to start signed out pauses at once, as a run that dies signed out
         // does.
         const signedOut = err instanceof AuthFailure && err.code === "omp_not_authenticated";
-        this.countFailure(`«${card.title}»: ${message}`, signedOut);
+        // The coded error the endpoints would answer with, so the UI words it in its locale.
+        const body = sessionFailure(err).getResponse();
+        const error = typeof body === "object" && body && "code" in body ? (body as ApiErrorBody) : undefined;
+        this.countFailure(
+          { title: card.title, result: { outcome: "failed", code: "launch_failed", reason: message }, ...(error ? { error: { code: error.code, ...(error.params ? { params: error.params } : {}) } } : {}) },
+          signedOut,
+        );
       }
       break;
     }
@@ -223,7 +230,7 @@ export class MinionService implements OnModuleInit, OnModuleDestroy {
   // How a run ended, counted (decision 9): a PR or the agent's own needs_decision resets the
   // failures, a failure adds one, an operator's stop does neither.
   private onResult(r: MinionRunResult): void {
-    if (r.effect === "failure") this.countFailure(`«${r.title}»: ${r.result.reason ?? r.result.code ?? r.result.outcome}`, r.signedOut);
+    if (r.effect === "failure") this.countFailure({ title: r.title, result: r.result }, r.signedOut);
     else if (r.effect === "success") {
       const s = this.registry.getMinionSettings();
       if (s.failures) this.save({ ...s, failures: 0 });
@@ -232,13 +239,15 @@ export class MinionService implements OnModuleInit, OnModuleDestroy {
 
   // MINION_FAILURE_LIMIT in a row pause the minion until the operator resumes it. A run that
   // died signed out pauses it at once, with that reason — unless the operator paused it.
-  private countFailure(detail: string, signedOut = false): void {
+  // `failure` is stored structured (the card's title, the run's result, the launch's coded error):
+  // the UI words it in the operator's language.
+  private countFailure(failure: Pick<MinionPause, "title" | "result" | "error">, signedOut = false): void {
     const s = this.registry.getMinionSettings();
     const failures = s.failures + 1;
     const at = new Date().toISOString();
     let pause = s.pause;
-    if (signedOut && pause?.code !== "operator") pause = { code: "signed_out", at, detail };
-    else if (!pause && failures >= MINION_FAILURE_LIMIT) pause = { code: "failures", at, detail };
+    if (signedOut && pause?.code !== "operator") pause = { code: "signed_out", at, ...failure };
+    else if (!pause && failures >= MINION_FAILURE_LIMIT) pause = { code: "failures", at, ...failure };
     this.save({ cap: s.cap, failures, ...(pause ? { pause } : {}) });
   }
 

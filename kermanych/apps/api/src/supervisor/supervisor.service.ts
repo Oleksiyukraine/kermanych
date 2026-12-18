@@ -248,6 +248,12 @@ import {
   type GitProvider,
   type PullRef,
   type RepoRef,
+  type ToolStat,
+  type ApiErrorBody,
+  researchSessionName,
+  prefixedSessionName,
+  explorationTaskName,
+  synergySessionName,
 } from "@kermanych/core";
 import { claimTaskForLaunch, createTask, deleteTask, findOpenTaskOfKind, getTask, listProjects, patchQaItems, patchTask, releaseLaunchClaim, setQaChecklistIfEmpty, type CloudProject, type AiTrigger, type Task, type TaskSource } from "@kermanych/cloud";
 import { AuthService } from "../auth/auth.service";
@@ -255,6 +261,7 @@ import { ModelsService } from "../models/models.service";
 import { NativeSessionService, nativeUnsupported, ompFileMessages, type NativePrHost } from "../native/native-session.service";
 import { idleChats, onChatResident } from "../assistant/rpc-chat-pool";
 import { CodedError } from "../management/coded-error";
+import { sessionFailure } from "../http/session-failure";
 import { limit } from "../runtime/limit";
 import { removeMcpConfig } from "../native/native-hooks";
 import { analyticsServersIn, mcpLaunchEnv } from "../mcp/mcp-files";
@@ -565,18 +572,18 @@ type RepoEntry = CrossRepoEntry & { project: Project };
 // The transcript badge for a library skill: where the text the agent read comes from. A
 // library row names its owner scope, and one that replaces a Kermanych default says so too —
 // that is the row to delete to get the default back, and without the scope the operator has
-// to go looking for it in the cloud tables.
+// to go looking for it in the cloud tables. An i18n key (`chat.toolStat.skill.*`) the UI words.
 const SKILL_SOURCE_STAT: Record<SkillView["source"], string> = {
-  default: "бібліотека",
-  user: "користувач",
-  project: "проєкт",
-  workspace: "воркспейс",
+  default: "library",
+  user: "user",
+  project: "project",
+  workspace: "workspace",
 };
 
-function skillStat(v: Pick<SkillView, "name" | "source">): string {
+function skillStat(v: Pick<SkillView, "name" | "source">): ToolStat {
   const stat = SKILL_SOURCE_STAT[v.source];
-  if (v.source === "default" || !DEFAULT_SKILLS.some((d) => d.name === v.name)) return stat;
-  return `${stat} · замість дефолту`;
+  if (v.source === "default" || !DEFAULT_SKILLS.some((d) => d.name === v.name)) return { key: `chat.toolStat.skill.${stat}` };
+  return { key: `chat.toolStat.skill.${stat}Override` };
 }
 
 // A path with its symlinks resolved, so a step's directory and the session's roots compare alike
@@ -862,7 +869,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       for (const v of view) {
         // A shadowed name means the agent will read the REPOSITORY's file, so the badge
         // says so and points at it.
-        if (v.shadowedByRepo) labels.set(v.name, { stat: "репо", intent: v.shadowedByRepo });
+        if (v.shadowedByRepo) labels.set(v.name, { stat: { key: "chat.toolStat.skill.repo" }, intent: v.shadowedByRepo });
         else {
           const stat = skillStat(v);
           // A degraded materialise may not have written this name's SKILL.md, and a link to a
@@ -2061,8 +2068,11 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     const results = await this.mcp!.gate(project.id, names);
     const refused = gateRefusals(names, results);
     if (refused.length) {
-      const servers = refused.map((r) => `${r.name}: ${r.auth ? "потрібен вхід (OAuth)" : r.error}`).join("; ");
-      throw new CodedError("investigation_access", `Не всі відмічені MCP-сервери відповідають: ${servers}.`, { servers });
+      const all = refused.map((r) => `${r.name}: ${r.auth ? "потрібен вхід (OAuth)" : r.error}`).join("; ");
+      // The ones waiting for a sign-in go by name alone: the UI words «sign-in needed» in its locale.
+      const servers = refused.filter((r) => !r.auth).map((r) => `${r.name}: ${r.error}`).join("; ");
+      const oauth = refused.filter((r) => r.auth).map((r) => r.name).join(", ");
+      throw new CodedError("investigation_access", `Не всі відмічені MCP-сервери відповідають: ${all}.`, { servers, ...(oauth ? { oauth } : {}) });
     }
     return {
       servers: names.map((name) => {
@@ -2282,7 +2292,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     this.boundProject(projectId);
     const n = this.registry.listSessions(projectId).filter((s) => s.kind === "chat").length + 1;
     const session = this.registry.createSession({
-      projectId, name: `дослідження ${n}`, task: "", worktreePath: "", branch: "",
+      projectId, name: researchSessionName(this.registry.getUiLocale(), n), task: "", worktreePath: "", branch: "",
       worktree: false, kind: "chat", status: "done", runtime: "omp",
     });
     this.pushUpdate(session.id);
@@ -2699,7 +2709,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
         // A task's text is the operator's ask, so a leading Хелпер (`/el10`, picked in the
         // launcher or the board editor) expands here exactly as in a chat message: the row
         // keeps the slash, a notice says what was added, the model reads the instruction.
-        const helped = expandHelpers(firstPrompt);
+        const helped = expandHelpers(firstPrompt, this.registry.getUiLocale());
         if (helped.used.length) this.appendEntry(id, this.noticeEntry(helperNotice(helped.used)));
         // A scheduled run commits nothing (docs/specs/2026-11-06-scheduled-tasks.md, decision 2),
         // so neither the co-author trailer nor the doc-maintain line applies to it.
@@ -2913,7 +2923,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     const cwd = this.sessionFolder(s) ?? (s.worktreePath || g.localRepoPath);
     const child = this.registry.createSession({
       projectId: s.projectId,
-      name: `гілка: ${s.name}`,
+      name: prefixedSessionName(this.registry.getUiLocale(), "fork", s.name),
       task: "",
       worktreePath: "",
       branch: "",
@@ -2991,7 +3001,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
 
     const child = this.registry.createSession({
       projectId: s.projectId,
-      name: `ревізія: ${s.name}`,
+      name: prefixedSessionName(this.registry.getUiLocale(), "review", s.name),
       task: s.task,
       worktreePath: "",
       branch: "",
@@ -3106,7 +3116,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     const model = (await this.models.validModel(settings.model || TESTER_DEFAULT_MODEL)) ?? (await this.models.validModel(g.defaultModel));
     const child = this.registry.createSession({
       projectId: s.projectId,
-      name: `тестування: ${s.name}`,
+      name: prefixedSessionName(this.registry.getUiLocale(), "tester", s.name),
       task: s.task,
       worktreePath: "",
       branch: "",
@@ -3211,7 +3221,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       ) +
       `\n\n${scenarioTesterContract(g.platform, testDataMark(new Date()))}` +
       block;
-    return this.launchTestRun(g, input, { name: `тест: ${input.scenario.title}`, task: input.scenario.title, prompt, model: settings.model, effort: settings.effort || TESTER_DEFAULT_EFFORT });
+    return this.launchTestRun(g, input, { name: prefixedSessionName(this.registry.getUiLocale(), "scenario", input.scenario.title), task: input.scenario.title, prompt, model: settings.model, effort: settings.effort || TESTER_DEFAULT_EFFORT });
   }
 
   // «Дослідницьке тестування» (docs/specs/2026-12-06-exploratory-testing.md): the agent of a run
@@ -3247,7 +3257,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       ) +
       `\n\n${exploratoryTesterContract(g.platform, testDataMark(new Date()))}` +
       block;
-    return this.launchTestRun(g, input, { name: `дослідження: ${input.target.branch}`, task: "Дослідницьке тестування", prompt, model: settings.model, effort: settings.effort || EXPLORATION_DEFAULT_EFFORT });
+    const locale = this.registry.getUiLocale();
+    return this.launchTestRun(g, input, { name: prefixedSessionName(locale, "exploration", input.target.branch), task: explorationTaskName(locale), prompt, model: settings.model, effort: settings.effort || EXPLORATION_DEFAULT_EFFORT });
   }
 
   // The agent of a «Тестування» run, of a scenario or exploratory: a FRESH `review` child stamped
@@ -4215,7 +4226,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // Хелпери are expanded AFTER the trigger match, and the match runs on the operator's raw
     // text on purpose: a pattern that happens to appear inside a helper's instruction must not
     // fire a trigger the operator never wrote for.
-    const helped = fromOperator ? expandHelpers(text) : { text, used: [] };
+    const helped = fromOperator ? expandHelpers(text, this.registry.getUiLocale()) : { text, used: [] };
     if (helped.used.length) this.appendEntry(id, this.noticeEntry(helperNotice(helped.used)));
     // `prompt`: the trigger's body — its instruction, then its skills — goes in FRONT of what
     // the operator wrote, so the guidance is read before the request it applies to. The
@@ -4401,16 +4412,23 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       else if (trigger.agentId === "resolve-conflict") await this.resolveConflict(id);
       // «Посіпака» (MINION_AGENT_ID) is not runnable from here: it needs a card, not a message,
       // so a trigger naming it is refused like an unknown agent.
-      else throw new Error(`агента «${trigger.agentId}» не існує`);
+      else throw new CodedError("trigger_agent_unknown", `агента «${trigger.agentId}» не існує`, { agent: trigger.agentId });
       return true;
     } catch (err) {
+      // The failure's own code rides along, so the UI words the reason too, not only the frame.
+      const body = sessionFailure(err).getResponse();
+      const inner = typeof body === "object" && body && "code" in body ? (body as ApiErrorBody) : undefined;
       this.appendEntry(
         id,
         this.noticeEntry(
           {
             text: `тригер «${trigger.label}» не запустив агента: ${(err as Error).message}`,
             code: "trigger_agent_launch_failed",
-            params: { trigger: trigger.label, reason: (err as Error).message },
+            params: {
+              trigger: trigger.label,
+              reason: (err as Error).message,
+              ...(inner ? { reasonCode: inner.code, ...(inner.params ? { reasonParams: JSON.stringify(inner.params) } : {}) } : {}),
+            },
           },
           "error",
         ),
@@ -4902,7 +4920,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     const pad = (n: number) => String(n).padStart(2, "0");
     const day = `${pad(now.getDate())}.${pad(now.getMonth() + 1)} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
     const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}`;
-    const name = topic || (page ? `Синергія: ${page}` : `Синергія ${day}`);
+    const name = topic || synergySessionName(this.registry.getUiLocale(), page ? { page } : { day });
     const slug = topic || (page && page !== "/" ? page : "") || `synergy-${stamp}`;
     const { branch, baseBranch } = await this.resolveLaunchParams(project, { title: name, branchSlug: slug }, "synergy", true, undefined, input.base?.trim() || undefined);
     // Decision 3: the chosen model, else the fast default; one the catalogue lacks falls back to
@@ -4974,7 +4992,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     console.warn(`[supervisor] «Синергія» checkpoint of session ${id} failed: ${reason}`);
     if (!this.registry.getSession(id)) return;
     this.synergyAsks.set(id, [...asks, ...(this.synergyAsks.get(id) ?? [])]);
-    if (this.map.has(id)) this.appendEntry(id, this.noticeEntry(`Не вдалося зберегти крок «Синергії»: ${reason}`, "warn"));
+    if (this.map.has(id))
+      this.appendEntry(id, this.noticeEntry({ text: `Не вдалося зберегти крок «Синергії»: ${reason}`, code: "synergy_checkpoint_failed", params: { reason } }, "warn"));
   }
 
   // Before a restore or the handoff: whatever is still uncommitted becomes a normal checkpoint,
@@ -6439,11 +6458,15 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     const client = this.auth.cloudClient();
     if (await findOpenTaskOfKind(client, projectId, WORKTREE_SETUP_CARD_KIND))
       throw new CodedError("worktree_setup_card_open", "Налаштування підготовки worktree для цього проєкту вже йде — відкрийте його картку.");
+    // The card is the operator's to read on the board, so it is worded in the UI language; the
+    // agent reads the same description, which either language states fully.
+    const en = this.registry.getUiLocale() === "en";
     const card = await createTask(client, {
       projectId,
-      title: "Налаштувати підготовку worktree",
-      description:
-        "Записати `.kermanych/worktree.json`: команду, яка готує кожен новий worktree проєкту (залежності, генерація) до першого промпту агента. PR — лише з цим файлом і документацією, якої вимагає політика документації проєкту. Запущено з Налаштування → Проєкт → «Файли сесії».",
+      title: en ? "Set up worktree preparation" : "Налаштувати підготовку worktree",
+      description: en
+        ? "Write `.kermanych/worktree.json`: the command that prepares every new worktree of the project (dependencies, code generation) before the agent's first prompt. The PR holds only this file and the documentation the project's documentation policy requires. Started from Settings → Project → Session files."
+        : "Записати `.kermanych/worktree.json`: команду, яка готує кожен новий worktree проєкту (залежності, генерація) до першого промпту агента. PR — лише з цим файлом і документацією, якої вимагає політика документації проєкту. Запущено з Налаштування → Проєкт → «Файли сесії».",
       kind: WORKTREE_SETUP_CARD_KIND,
       prefix: "chore",
       branchSlug: WORKTREE_SETUP_BRANCH_SLUG,
@@ -7051,7 +7074,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // restarted) — the UI says so rather than pretending the output was empty.
   getToolDetail(id: string, callId: string): { lines: ToolLine[]; totalLines: number } {
     const lines = this.toolDetails.get(id, callId);
-    if (!lines) throw new GoneException("вивід більше недоступний");
+    if (!lines) throw new GoneException({ code: "tool_output_gone", message: "вивід більше недоступний" } satisfies ApiErrorBody);
     return { lines, totalLines: lines.length };
   }
 

@@ -1,5 +1,5 @@
 import { BadRequestException, Body, Controller, Get, Post, Put } from "@nestjs/common";
-import { isAgentLanguage, isSkillImprovementLevel, SKILL_IMPROVEMENT_LEVELS, type AgentLanguage, type LimitPauseSettings, type QuestionnaireSettings, type RestartResumeSettings, type SkillImprovementLevel } from "@kermanych/core";
+import { isAgentLanguage, isSkillImprovementLevel, SKILL_IMPROVEMENT_LEVELS, type AgentLanguage, type Locale, type LimitPauseSettings, type QuestionnaireSettings, type RestartResumeSettings, type SkillImprovementLevel } from "@kermanych/core";
 import { RegistryService } from "../registry/registry.service";
 import { RuntimeCheckService, type RuntimeCheck } from "../runtime/runtime-check.service";
 
@@ -95,5 +95,14 @@ export class AccountController {
     if (typeof b?.autoResume !== "boolean") throw new BadRequestException("autoResume must be a boolean");
     this.registry.setRestartResumeSettings({ autoResume: b.autoResume });
     return this.registry.getRestartResumeSettings();
+  }
+
+  // The UI's language on this machine: what the api names the sessions and cards it creates in
+  // (RegistryService.getUiLocale). The UI puts it on every socket connect and every switch.
+  @Put("ui-locale")
+  setUiLocale(@Body() b: { locale?: unknown }): { locale: Locale } {
+    if (b?.locale !== "uk" && b?.locale !== "en") throw new BadRequestException("locale must be uk or en");
+    this.registry.setUiLocale(b.locale);
+    return { locale: b.locale };
   }
 }

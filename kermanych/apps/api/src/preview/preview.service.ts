@@ -33,6 +33,8 @@ import {
   platformHasPreview,
   previewPlatforms,
   previewPortVar,
+  type ApiErrorCode,
+  type ApiErrorParams,
   type DeviceBase,
   type DevicePlatform,
   type DeviceRuntime,
@@ -48,6 +50,7 @@ import {
 import { RegistryService } from "../registry/registry.service";
 import { browserHost } from "../browser/browser-host";
 import { DEVICE_API, type DeviceApi } from "../device/device.contract";
+import { CodedError } from "../management/coded-error";
 import { minutes, spawnShellStep, stopShellStep, stripAnsi, type ShellStep } from "../runtime/shell-step";
 import { previewDotenv } from "./preview-dotenv";
 import { previewProject } from "./preview-project";
@@ -130,10 +133,14 @@ type Run = {
 };
 
 // A start that did not get to running, at `step`.
+// `code`+`params`: a reason the UI words in its locale (`failed`.errorCode); `message` is then
+// one line, its Ukrainian fallback.
 class StepFailure extends Error {
   constructor(
     readonly step: string,
     message: string,
+    readonly code?: ApiErrorCode,
+    readonly params?: ApiErrorParams,
   ) {
     super(message);
   }
@@ -526,8 +533,16 @@ export class PreviewService implements OnModuleInit, OnModuleDestroy {
       const failed = err instanceof StepFailure ? err.step : step;
       const reason = (err as Error)?.message ?? String(err);
       const tail = (run.logs.get(failed) ?? []).slice(-ERROR_TAIL_LINES).map((l) => l.text);
+      // A device the driver cannot find or copy is coded: the UI words its first line.
+      const coded = err instanceof CodedError || err instanceof StepFailure ? err : undefined;
       void this.halt(run);
-      this.update(id, run, { phase: "failed", step: failed, error: tail.length ? `${reason}\n${tail.join("\n")}` : reason });
+      this.update(id, run, {
+        phase: "failed",
+        step: failed,
+        error: tail.length ? `${reason}\n${tail.join("\n")}` : reason,
+        ...(coded?.code ? { errorCode: coded.code } : {}),
+        ...(coded?.code && coded.params ? { errorParams: coded.params } : {}),
+      });
     }
   }
 
@@ -555,12 +570,18 @@ export class PreviewService implements OnModuleInit, OnModuleDestroy {
       const asked = opts.platform ? [opts.platform] : platforms;
       const info = await this.device.info(id, run.projectId, asked);
       if (!info.next) {
+        // The tooling's reasons are Ukrainian prose with a code. One platform asked: its own coded
+        // reason. Several, some missing their tooling: the «Пристрій» tab lists each platform's
+        // reason in the UI's locale, so the coded line only points there.
+        const tool = asked.length === 1 ? info.tools[asked[0]!] : undefined;
+        if (tool && !tool.ok && tool.code) throw new StepFailure(PREVIEW_DEVICE_STEP, tool.reason, tool.code, tool.params);
         const why = asked.map((p) => {
           const tool = info.tools[p];
           if (tool && !tool.ok) return `${p}: ${tool.reason}`;
           return `${p}: no ${p === "ios" ? "iOS simulator" : "Android virtual device"} on this machine`;
         });
-        throw new StepFailure(PREVIEW_DEVICE_STEP, `no device to run the app on (${why.join("; ")})`);
+        const toolless = asked.some((p) => info.tools[p] && !info.tools[p].ok);
+        throw new StepFailure(PREVIEW_DEVICE_STEP, `no device to run the app on (${why.join("; ")})`, toolless ? "device_none_available" : undefined);
       }
       base = info.next.base;
     }

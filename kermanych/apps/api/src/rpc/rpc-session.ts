@@ -181,7 +181,7 @@ export class RpcSession implements AgentRuntime {
     // would throw too — including every streaming token delta. Without this reset one loss
     // becomes one notice row and one all-sockets broadcast per frame for the rest of the session.
     this.reassembler.reset();
-    this.eventCbs.forEach((cb) => cb({ type: "notice", level: "warn", message: "втрачено кадр від omp" }));
+    this.eventCbs.forEach((cb) => cb({ type: "notice", level: "warn", message: "втрачено 1 кадр від omp", code: "frames_lost", params: { count: 1 } }));
   }
 
   private command(type: string, extra: Record<string, unknown> = {}, timeoutMs?: number): Promise<RpcResponseFrame> {

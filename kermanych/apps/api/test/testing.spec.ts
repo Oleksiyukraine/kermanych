@@ -103,7 +103,7 @@ vi.mock("@kermanych/cloud", () => ({
       .filter((r) => r.projectId === projectId)
       .reverse()
       .slice(0, opts.limit),
-  insertTestRun: async (_c: unknown, r: Pick<TestRun, "projectId" | "scenarioId" | "scenarioTitle" | "target" | "status" | "plan" | "error" | "exploration">) => {
+  insertTestRun: async (_c: unknown, r: Pick<TestRun, "projectId" | "scenarioId" | "scenarioTitle" | "target" | "status" | "plan" | "error" | "note" | "exploration">) => {
     const run: TestRun = {
       id: `run-${++store.seq}`,
       projectId: r.projectId,
@@ -119,6 +119,7 @@ vi.mock("@kermanych/cloud", () => ({
       filings: {},
       startedAt: new Date().toISOString(),
       ...(r.error ? { error: r.error } : {}),
+      ...(r.note ? { note: r.note } : {}),
     };
     store.runs.set(run.id, run);
     return structuredClone(run);
@@ -129,7 +130,7 @@ vi.mock("@kermanych/cloud", () => ({
     const next: Record<string, unknown> = { ...cur };
     for (const [k, v] of Object.entries(patch)) {
       // The nullable columns: "" or undefined clears them (toTestRunRow).
-      if ((k === "error" || k === "sessionId" || k === "finishedAt") && !v) delete next[k];
+      if ((k === "error" || k === "note" || k === "sessionId" || k === "finishedAt") && !v) delete next[k];
       else next[k] = v;
     }
     store.runs.set(id, next as TestRun);
@@ -503,14 +504,21 @@ describe("an exploratory run", () => {
     const run = await explore(testing);
     await running(run.id);
     endTurn(childOf(browser, registry, run.id).rpc, "Не вдалося відкрити застосунок.");
-    expect(await finished(run.id)).toMatchObject({ status: "error", error: "Агент завершив дослідження, не записавши жодного кроку", summary: "Не вдалося відкрити застосунок." });
+    expect(await finished(run.id)).toMatchObject({
+      status: "error",
+      error: "Агент завершив дослідження, не записавши жодного кроку",
+      note: { code: "no_flow" },
+      summary: "Не вдалося відкрити застосунок.",
+    });
   });
 
   it("holds its target's chain like any run", async () => {
     const { testing } = make();
     const first = await explore(testing);
     const second = await branchRun(testing);
-    expect(second).toMatchObject({ status: "queued", error: 'Чекає: на гілці main іде "дослідження застосунку"' });
+    // The note names no title for an exploration: the UI words it in its locale.
+    expect(second).toMatchObject({ status: "queued", error: 'Чекає: на гілці main іде "дослідження застосунку"', note: { code: "waiting" } });
+    expect(second.note).toEqual({ code: "waiting" });
     await running(first.id);
     await testing.stop(first.id);
     await running(second.id);
@@ -587,7 +595,7 @@ describe("the runs of one target", () => {
     const { registry, browser, testing, host } = make();
     const first = await branchRun(testing);
     const second = await branchRun(testing);
-    expect(second).toMatchObject({ status: "queued", error: 'Чекає: на гілці main іде "Товар"' });
+    expect(second).toMatchObject({ status: "queued", error: 'Чекає: на гілці main іде "Товар"', note: { code: "waiting", title: "Товар" } });
     await running(first.id);
     await sleep(50);
     expect(runOf(second.id).status).toBe("queued");
@@ -672,7 +680,7 @@ describe("a run on an open session", () => {
     const run = await testing.start({ projectId: "p1", scenarioId: "s-product", target });
     expect(run.target).toEqual({ kind: "session", sessionId: doer.id, sessionName: "Кошик", branch: "feature/cart" });
     const queued = await testing.start({ projectId: "p1", scenarioId: "s-product", target });
-    expect(queued).toMatchObject({ status: "queued", error: 'Чекає: у сесії «Кошик» іде "Товар"' });
+    expect(queued).toMatchObject({ status: "queued", error: 'Чекає: у сесії «Кошик» іде "Товар"', note: { code: "waiting", title: "Товар" } });
     await running(run.id);
     expect(preview.start).toHaveBeenCalledWith(doer.id, { restart: false });
     const { session, rpc } = childOf(browser, registry, run.id);

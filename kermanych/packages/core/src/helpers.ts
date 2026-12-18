@@ -16,21 +16,23 @@
  *   request, because omp only fires such a word when it stands alone in prose. These are the
  *   only helpers with a mechanical effect: `ultrathink` raises the turn's reasoning effort.
  */
-import type { Notice } from "./i18n-codes";
+import type { Locale, Notice } from "./i18n-codes";
 
 export type HelperKind = "instruction" | "keyword";
 
 export type HelperDef = {
   // The token the operator types, without the slash. Same grammar as a skill name — one
-  // boundary, one source of truth — and asserted against it by the spec.
+  // boundary, one source of truth — and asserted against it by the spec. The picker's title
+  // and one-line explanation are UI strings keyed by this name (`kit.helperPicker.helpers`).
   name: string;
-  // Picker title and its one-line explanation. Operator-facing, so Ukrainian, like every
-  // other string in this product's UI.
-  label: string;
-  hint: string;
   kind: HelperKind;
-  body: string;
+  // What the model is given, in the operator's UI language: the instruction joins a message
+  // the operator wrote in that language, so the turn reads as one voice.
+  body: Record<Locale, string>;
 };
+
+// A keyword is omp's own word, not prose: the same in every language.
+const keyword = (word: string): Record<Locale, string> => ({ uk: word, en: word });
 
 /**
  * The shipped set. Baked into the app on purpose: a helper is a way of talking to the model,
@@ -42,150 +44,207 @@ export type HelperDef = {
 export const DEFAULT_HELPERS: readonly HelperDef[] = [
   {
     name: "el10",
-    label: "Поясни просто",
-    hint: "як для десятирічного, без жаргону",
     kind: "instruction",
-    body: [
-      "Поясни так, ніби мені 10 років: короткими реченнями, побутовими аналогіями, без жаргону.",
-      "Якщо терміна не обійти — назви його один раз і відразу розшифруй.",
-      "Не спрощуй до неправди: якщо аналогія десь ламається, скажи де саме.",
-    ].join("\n"),
+    body: {
+      uk: [
+        "Поясни так, ніби мені 10 років: короткими реченнями, побутовими аналогіями, без жаргону.",
+        "Якщо терміна не обійти — назви його один раз і відразу розшифруй.",
+        "Не спрощуй до неправди: якщо аналогія десь ламається, скажи де саме.",
+      ].join("\n"),
+      en: [
+        "Explain it as if I were 10 years old: short sentences, everyday analogies, no jargon.",
+        "If a term cannot be avoided, name it once and spell it out right away.",
+        "Do not simplify into something untrue: if an analogy breaks down somewhere, say exactly where.",
+      ].join("\n"),
+    },
   },
   {
     name: "tldr",
-    label: "Коротко",
-    hint: "одне речення суті плюс три пункти",
     kind: "instruction",
-    body: [
-      "Дай спершу одне речення суті, потім рівно три пункти головного.",
-      "Без преамбули, без вступів і без повторення мого питання.",
-    ].join("\n"),
+    body: {
+      uk: [
+        "Дай спершу одне речення суті, потім рівно три пункти головного.",
+        "Без преамбули, без вступів і без повторення мого питання.",
+      ].join("\n"),
+      en: [
+        "First give one sentence with the gist, then exactly three points that matter most.",
+        "No preamble, no introductions and no restating my question.",
+      ].join("\n"),
+    },
   },
   {
     name: "why",
-    label: "Чому саме так",
-    hint: "обґрунтуй останнє рішення й відкинуті варіанти",
     kind: "instruction",
-    body: [
-      "Обґрунтуй своє останнє рішення: які альтернативи ти розглядав, чому відкинув кожну,",
-      "і що конкретно змінилося б, якби ми обрали найсильнішу з відкинутих.",
-      "Якщо альтернатив не розглядав — скажи це прямо, а не вигадуй їх заднім числом.",
-    ].join("\n"),
+    body: {
+      uk: [
+        "Обґрунтуй своє останнє рішення: які альтернативи ти розглядав, чому відкинув кожну,",
+        "і що конкретно змінилося б, якби ми обрали найсильнішу з відкинутих.",
+        "Якщо альтернатив не розглядав — скажи це прямо, а не вигадуй їх заднім числом.",
+      ].join("\n"),
+      en: [
+        "Justify your last decision: which alternatives you considered, why you rejected each one,",
+        "and what exactly would change if we chose the strongest of the rejected ones.",
+        "If you considered no alternatives, say so plainly instead of inventing them after the fact.",
+      ].join("\n"),
+    },
   },
   {
     name: "meta",
-    label: "Про сам діалог",
-    hint: "твої припущення й неоднозначності, а не задача",
     kind: "instruction",
-    body: [
-      "Говори про сам діалог, не про предметну задачу: що ти зрозумів із мого запиту,",
-      "на яких припущеннях працюєш, де бачиш неоднозначність і чого тобі бракує, щоб не вгадувати.",
-      "Задачу зараз не розв'язуй.",
-    ].join("\n"),
+    body: {
+      uk: [
+        "Говори про сам діалог, не про предметну задачу: що ти зрозумів із мого запиту,",
+        "на яких припущеннях працюєш, де бачиш неоднозначність і чого тобі бракує, щоб не вгадувати.",
+        "Задачу зараз не розв'язуй.",
+      ].join("\n"),
+      en: [
+        "Talk about the conversation itself, not the task at hand: what you understood from my request,",
+        "which assumptions you are working on, where you see ambiguity and what you lack to stop guessing.",
+        "Do not solve the task now.",
+      ].join("\n"),
+    },
   },
   {
     name: "deep",
-    label: "Думай глибше",
-    hint: "піднімає ліміт міркування omp для цього ходу",
     kind: "keyword",
-    body: "ultrathink",
+    body: keyword("ultrathink"),
   },
   {
     name: "orchestrate",
-    label: "Розпаралель",
-    hint: "делегувати незалежні частини підагентам",
     kind: "keyword",
-    body: "orchestrate",
+    body: keyword("orchestrate"),
   },
   {
     name: "redteam",
-    label: "Змагальний розбір",
-    hint: "шукай, чим зламати наш код і дизайн",
     kind: "instruction",
-    body: [
-      "Стань на бік атакувальника ПРОТИ цього коду й дизайну: де він ламається, які вхідні дані",
-      "його ламають, які припущення про довіру він робить і хто може їх порушити.",
-      "Шукай вразливості в тому, що ми написали — не грай роль зловмисника і не обходь власні",
-      "обмеження. Кожну знахідку підкріпи конкретним місцем у коді.",
-    ].join("\n"),
+    body: {
+      uk: [
+        "Стань на бік атакувальника ПРОТИ цього коду й дизайну: де він ламається, які вхідні дані",
+        "його ламають, які припущення про довіру він робить і хто може їх порушити.",
+        "Шукай вразливості в тому, що ми написали — не грай роль зловмисника і не обходь власні",
+        "обмеження. Кожну знахідку підкріпи конкретним місцем у коді.",
+      ].join("\n"),
+      en: [
+        "Take the attacker's side AGAINST this code and design: where it breaks, which inputs",
+        "break it, which trust assumptions it makes and who can violate them.",
+        "Look for vulnerabilities in what we wrote — do not play a malicious actor and do not bypass your own",
+        "constraints. Back every finding with a specific place in the code.",
+      ].join("\n"),
+    },
   },
   {
     name: "grill-me",
-    label: "Допитай мене",
-    hint: "жорсткі питання по моєму плану, по одному",
     kind: "instruction",
-    body: [
-      "Тепер питання задаєш ти. Знайди найслабше місце в МОЄМУ плані й допитай мене про нього:",
-      "по одному питанню за раз, наступне — після моєї відповіді.",
-      "Не пропонуй рішень, поки не переконаєшся, що я розумію, що саме роблю.",
-    ].join("\n"),
+    body: {
+      uk: [
+        "Тепер питання задаєш ти. Знайди найслабше місце в МОЄМУ плані й допитай мене про нього:",
+        "по одному питанню за раз, наступне — після моєї відповіді.",
+        "Не пропонуй рішень, поки не переконаєшся, що я розумію, що саме роблю.",
+      ].join("\n"),
+      en: [
+        "Now you ask the questions. Find the weakest spot in MY plan and grill me about it:",
+        "one question at a time, the next one after my answer.",
+        "Do not propose solutions until you are sure I understand exactly what I am doing.",
+      ].join("\n"),
+    },
   },
   {
     name: "steelman",
-    label: "Найсильніший контраргумент",
-    hint: "найкраща версія відкинутого варіанта",
     kind: "instruction",
-    body: [
-      "Побудуй найсильнішу можливу версію варіанта, який ми відкинули (або протилежного до мого).",
-      "Не солом'яне опудало: аргументуй так, ніби ти його автор і хочеш перемогти.",
-      "Наприкінці скажи, чи він таки сильніший — і якщо так, чому.",
-    ].join("\n"),
+    body: {
+      uk: [
+        "Побудуй найсильнішу можливу версію варіанта, який ми відкинули (або протилежного до мого).",
+        "Не солом'яне опудало: аргументуй так, ніби ти його автор і хочеш перемогти.",
+        "Наприкінці скажи, чи він таки сильніший — і якщо так, чому.",
+      ].join("\n"),
+      en: [
+        "Build the strongest possible version of the option we rejected (or the opposite of mine).",
+        "Not a straw man: argue as if you were its author and wanted to win.",
+        "At the end, say whether it is in fact stronger — and if so, why.",
+      ].join("\n"),
+    },
   },
   {
     name: "premortem",
-    label: "Post-mortem наперед",
-    hint: "це вже зламалося в продакшені — як саме",
     kind: "instruction",
-    body: [
-      "Вважай, що це вже в продакшені й зламалося. Опиши, ЯК саме: причини відмови за спаданням",
-      "імовірності, для кожної — сигнал, за яким ми дізнаємось першими, і найдешевша річ, яка б",
-      "її зняла зараз.",
-    ].join("\n"),
+    body: {
+      uk: [
+        "Вважай, що це вже в продакшені й зламалося. Опиши, ЯК саме: причини відмови за спаданням",
+        "імовірності, для кожної — сигнал, за яким ми дізнаємось першими, і найдешевша річ, яка б",
+        "її зняла зараз.",
+      ].join("\n"),
+      en: [
+        "Assume this is already in production and has broken. Describe HOW exactly: the causes of failure",
+        "from most to least likely, and for each one the signal by which we would find out first and the",
+        "cheapest thing that would remove it now.",
+      ].join("\n"),
+    },
   },
   {
     name: "prove",
-    label: "Доведи",
-    hint: "запусти й покажи справжній вивід",
     kind: "instruction",
-    body: [
-      "Не описуй, а доведи: назви команду, тест або сценарій, вивід якого підтверджує, що це",
-      "працює. Запусти й покажи справжній вивід.",
-      "Якщо доказу немає — скажи «не перевірено» замість «готово».",
-    ].join("\n"),
+    body: {
+      uk: [
+        "Не описуй, а доведи: назви команду, тест або сценарій, вивід якого підтверджує, що це",
+        "працює. Запусти й покажи справжній вивід.",
+        "Якщо доказу немає — скажи «не перевірено» замість «готово».",
+      ].join("\n"),
+      en: [
+        "Do not describe it, prove it: name the command, test or scenario whose output confirms that it",
+        "works. Run it and show the real output.",
+        "If there is no proof, say \"not verified\" instead of \"done\".",
+      ].join("\n"),
+    },
   },
   {
     name: "plan-only",
-    label: "Тільки план",
-    hint: "файлів не торкатися, чекати на «так»",
     kind: "instruction",
-    body: [
-      "Файлів не торкайся: ні правок, ні створення, ні команд, які щось змінюють.",
-      "Дай план — що і в якому порядку, які файли зачепить, як перевіримо результат.",
-      "Чекай на моє «так» перед будь-якою зміною.",
-    ].join("\n"),
+    body: {
+      uk: [
+        "Файлів не торкайся: ні правок, ні створення, ні команд, які щось змінюють.",
+        "Дай план — що і в якому порядку, які файли зачепить, як перевіримо результат.",
+        "Чекай на моє «так» перед будь-якою зміною.",
+      ].join("\n"),
+      en: [
+        "Do not touch files: no edits, no new files, no commands that change anything.",
+        "Give a plan — what and in what order, which files it will touch, how we will check the result.",
+        "Wait for my \"yes\" before any change.",
+      ].join("\n"),
+    },
   },
   {
     name: "small",
-    label: "Мінімальний дiфф",
-    hint: "без рефакторингу поза задачею",
     kind: "instruction",
-    body: [
-      "Найменша зміна, яка розв'язує саме поставлену задачу. Ніякого рефакторингу поза нею,",
-      "ніяких покращень «за компанію», нових абстракцій і перейменувань.",
-      "Якщо бачиш поруч щось, що варто виправити — скажи, але не роби.",
-    ].join("\n"),
+    body: {
+      uk: [
+        "Найменша зміна, яка розв'язує саме поставлену задачу. Ніякого рефакторингу поза нею,",
+        "ніяких покращень «за компанію», нових абстракцій і перейменувань.",
+        "Якщо бачиш поруч щось, що варто виправити — скажи, але не роби.",
+      ].join("\n"),
+      en: [
+        "The smallest change that solves exactly the task given. No refactoring beyond it,",
+        "no improvements \"while we are at it\", no new abstractions and no renames.",
+        "If you see something nearby worth fixing, say so, but do not do it.",
+      ].join("\n"),
+    },
   },
   {
     name: "ask",
-    label: "Питай, не вгадуй",
-    hint: "зупинись на неоднозначності",
     kind: "instruction",
-    body: [
-      "Якщо в задачі є неоднозначність, зупинись і спитай, а не обирай варіант сам.",
-      "Незалежні питання став разом однією анкетою (`ask_decisions`, якщо він є), кожне з твоїм рекомендованим варіантом;",
-      "залежні — наступною хвилею. По одному питанню — лише коли я про це попрошу.",
-      "Це стосується й неочевидних припущень: озвуч їх до того, як на них покладешся.",
-    ].join("\n"),
+    body: {
+      uk: [
+        "Якщо в задачі є неоднозначність, зупинись і спитай, а не обирай варіант сам.",
+        "Незалежні питання став разом однією анкетою (`ask_decisions`, якщо він є), кожне з твоїм рекомендованим варіантом;",
+        "залежні — наступною хвилею. По одному питанню — лише коли я про це попрошу.",
+        "Це стосується й неочевидних припущень: озвуч їх до того, як на них покладешся.",
+      ].join("\n"),
+      en: [
+        "If the task has an ambiguity, stop and ask instead of picking an option yourself.",
+        "Put independent questions together in one form (`ask_decisions`, if you have it), each with your recommended option;",
+        "dependent ones go in the next wave. One question at a time only when I ask for it.",
+        "This applies to non-obvious assumptions too: state them before you rely on them.",
+      ].join("\n"),
+    },
   },
 ];
 
@@ -226,15 +285,16 @@ function leadingHelpers(text: string): { used: HelperDef[]; rest: string } {
  *
  * The returned `text` is what the child is given; `used` is what the transcript reports, so a
  * helper is never invisible. `used` is empty ⇒ `text` is the original string, untouched.
+ * `locale` is the operator's UI language: the instructions are given in it.
  */
-export function expandHelpers(text: string): { text: string; used: HelperDef[] } {
+export function expandHelpers(text: string, locale: Locale): { text: string; used: HelperDef[] } {
   const { used, rest } = leadingHelpers(text);
   if (used.length === 0) return { text, used };
 
   // Instructions go above the request so they are read before what they apply to — the shape
   // an operator trigger's skill body already has. Keywords stay on the request's own line.
-  const instructions = used.filter((h) => h.kind === "instruction").map((h) => h.body.trim());
-  const keywords = used.filter((h) => h.kind === "keyword").map((h) => h.body);
+  const instructions = used.filter((h) => h.kind === "instruction").map((h) => h.body[locale].trim());
+  const keywords = used.filter((h) => h.kind === "keyword").map((h) => h.body[locale]);
   const inline = [...keywords, rest.trimStart()].filter((s) => s !== "").join(" ");
   return { text: [...instructions, inline].filter((s) => s !== "").join("\n\n"), used };
 }
@@ -267,6 +327,6 @@ export function helperNotice(used: readonly HelperDef[]): Notice {
  * draft already leads with is a no-op, so a double-click costs nothing.
  */
 export function prependHelper(value: string, name: string): string {
-  if (expandHelpers(value).used.some((h) => h.name === name)) return value;
+  if (leadingHelpers(value).used.some((h) => h.name === name)) return value;
   return `/${name} ${value}`;
 }

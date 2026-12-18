@@ -2,12 +2,13 @@
 // at in the session browser (docs/specs/2026-10-05-embedded-browser.md, «Picking») or on the
 // session's device screen (docs/specs/2026-11-03-mobile-device-preview.md, decision 9), with the
 // operator's comments, as ONE text message — plus how the tray survives a renderer reload.
-// Pure (the storage is passed in), so the template and the persistence fallbacks are pinned
-// by a spec rather than by clicking through the app.
+// Pure (the storage and the translator are passed in), so the template and the persistence
+// fallbacks are pinned by a spec rather than by clicking through the app.
 //
-// The template is Ukrainian whatever the UI locale: it is a prompt for the agent, like the
-// other machine-composed prompts Kermanych sends, not a UI string.
+// The template follows the UI language (`browserPicks.*`): the message lands in the operator's
+// own chat as their turn, next to the words they typed in that language.
 import type { DevicePick, ImageInput } from '@kermanych/core';
+import type { Translator } from './i18n-coded';
 
 // One tray entry: what the picker returned plus what the operator typed next to it. A project's
 // platform gives its sessions either the browser or the device, so one tray holds one kind; a
@@ -24,8 +25,6 @@ export function isDevicePick(pick: TrayPick['pick']): pick is DevicePick {
 }
 
 const PLATFORM_NAMES: Record<DevicePick['platform'], string> = { ios: 'iOS', android: 'Android' };
-// The coordinate space of the screen, the tree and every device tool (core `DeviceRuntime`).
-const PLATFORM_UNITS: Record<DevicePick['platform'], string> = { ios: 'точки', android: 'пікселі' };
 
 // Text past this is noise for the agent; the picker already trims, this only caps.
 const TEXT_MAX = 300;
@@ -55,45 +54,41 @@ function sourceLine(src: NonNullable<KermanychBrowserPick['source']>): string {
 // A device crop has no file (the api returns the bytes only): a native session, or one whose
 // bytes were dropped, gets no screenshot line — the agent can take one with device_screenshot.
 // `comment`: the operator's general comment over the whole tray, written first because it
-// frames every element below it.
-export function composePicksMessage(picks: TrayPick[], opts: { native: boolean; comment?: string | undefined }): string {
+// frames every element below it. Every worded line comes from `tr`; values ride as named
+// params, so a URL, selector or comment is never parsed as message syntax.
+export function composePicksMessage(tr: Translator, picks: TrayPick[], opts: { native: boolean; comment?: string | undefined }): string {
+  const { t } = tr;
   const device = picks.filter((p) => isDevicePick(p.pick)).length;
-  const where =
-    device === 0
-      ? 'на сторінці в браузері сесії'
-      : device === picks.length
-        ? 'на екрані пристрою'
-        : 'в браузері сесії та на екрані пристрою';
-  const parts: string[] = [`Елементи, вказані ${where} (${picks.length}):`];
+  const where = t(`browserPicks.where.${device === 0 ? 'browser' : device === picks.length ? 'device' : 'both'}`);
+  const parts: string[] = [t('browserPicks.heading', { where, n: picks.length })];
   const general = opts.comment?.trim();
-  if (general) parts.unshift(`Загальний коментар: ${general}`);
+  if (general) parts.unshift(t('browserPicks.general', { text: general }));
   let image = 0;
   picks.forEach(({ pick, comment }, i) => {
-    const lines: string[] = [`## Елемент ${i + 1}`];
+    const lines: string[] = [t('browserPicks.element', { n: i + 1 })];
     const note = comment.trim();
-    if (note) lines.push(`Коментар: ${note}`);
+    if (note) lines.push(t('browserPicks.comment', { text: note }));
     if (isDevicePick(pick)) {
-      devicePickLines(pick, lines);
+      devicePickLines(tr, pick, lines);
       if (!opts.native && pick.screenshot.data) {
         image += 1;
-        lines.push(`Скриншот: зображення ${image} у вкладенні`);
+        lines.push(t('browserPicks.screenshotAttached', { n: image }));
       }
       parts.push(lines.join('\n'));
       return;
     }
-    lines.push(`Сторінка: ${pick.url}`);
-    if (pick.frame) lines.push(`Фрейм: ${pick.frame}`);
-    lines.push(`Селектор: \`${pick.selector}\` (<${pick.tag.toLowerCase()}>)`);
-    if (pick.source) lines.push(`Компонент: ${sourceLine(pick.source)}`);
+    lines.push(t('browserPicks.page', { url: pick.url }));
+    if (pick.frame) lines.push(t('browserPicks.frame', { url: pick.frame }));
+    lines.push(t('browserPicks.selector', { selector: `\`${pick.selector}\` (<${pick.tag.toLowerCase()}>)` }));
+    if (pick.source) lines.push(t('browserPicks.component', { source: sourceLine(pick.source) }));
     // Breakpoints and scroll position decide most layout bugs, so the agent gets the window
     // the operator saw and where in it the element sat (CSS pixels, viewport-relative).
-    lines.push(`Вікно: ${pick.viewport.width}×${pick.viewport.height}, прокрутка ${pick.scroll.x},${pick.scroll.y}`);
-    const r = pick.rect;
-    lines.push(`Розташування: ${Math.round(r.x)},${Math.round(r.y)} ${Math.round(r.width)}×${Math.round(r.height)}`);
+    lines.push(t('browserPicks.window', { width: pick.viewport.width, height: pick.viewport.height, x: pick.scroll.x, y: pick.scroll.y }));
+    lines.push(positionLine(tr, pick.rect));
     const text = clip(pick.text);
-    if (text) lines.push(`Текст: «${text}»`);
+    if (text) lines.push(t('browserPicks.text', { text }));
     const styles = Object.entries(pick.styles).map(([prop, value]) => `${prop}: ${value}`);
-    if (styles.length) lines.push(`Стилі: ${styles.join('; ')}`);
+    if (styles.length) lines.push(t('browserPicks.styles', { styles: styles.join('; ') }));
     const html = pick.html.trim();
     if (html) {
       const fence = fenceFor(html);
@@ -102,34 +97,39 @@ export function composePicksMessage(picks: TrayPick[], opts: { native: boolean; 
     if (pick.screenshot) {
       if (!opts.native && pick.screenshot.data) {
         image += 1;
-        lines.push(`Скриншот: зображення ${image} у вкладенні`);
-      } else lines.push(`Скриншот: ${pick.screenshot.path}`);
+        lines.push(t('browserPicks.screenshotAttached', { n: image }));
+      } else lines.push(t('browserPicks.screenshotPath', { path: pick.screenshot.path }));
     }
     parts.push(lines.join('\n'));
   });
   return parts.join('\n\n');
 }
 
+function positionLine({ t }: Translator, r: { x: number; y: number; width: number; height: number }): string {
+  return t('browserPicks.position', { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) });
+}
+
 // The device, the screen it was picked on and the element in the space the device tools take
-// (points on iOS, pixels on Android), so the agent can go straight to device_tap / a snapshot.
-function devicePickLines(pick: DevicePick, lines: string[]): void {
-  lines.push(`Пристрій: ${pick.deviceName} (${PLATFORM_NAMES[pick.platform]})`);
-  lines.push(`Екран: ${pick.screen.width}×${pick.screen.height} (${PLATFORM_UNITS[pick.platform]})`);
-  lines.push(`Точка: ${Math.round(pick.point.x)},${Math.round(pick.point.y)}`);
+// (points on iOS, pixels on Android — the space of the screen, the tree and every device tool,
+// core `DeviceRuntime`), so the agent can go straight to device_tap / a snapshot.
+function devicePickLines(tr: Translator, pick: DevicePick, lines: string[]): void {
+  const { t } = tr;
+  lines.push(t('browserPicks.device', { name: pick.deviceName, platform: PLATFORM_NAMES[pick.platform] }));
+  lines.push(t('browserPicks.screen', { width: pick.screen.width, height: pick.screen.height, units: t(`browserPicks.units.${pick.platform}`) }));
+  lines.push(t('browserPicks.point', { x: Math.round(pick.point.x), y: Math.round(pick.point.y) }));
   const el = pick.element;
   if (!el) {
-    lines.push('Елемент: під точкою немає елемента в дереві доступності');
+    lines.push(t('browserPicks.noElement'));
     return;
   }
   const label = el.label ? clip(el.label) : '';
   const desc = [label ? `${el.type} «${label}»` : el.type];
   if (el.id) desc.push(`id ${el.id}`);
   const value = el.value ? clip(el.value) : '';
-  if (value) desc.push(`значення «${value}»`);
-  if (!el.enabled) desc.push('вимкнений');
-  lines.push(`Елемент: ${desc.join(', ')}`);
-  const r = el.frame;
-  lines.push(`Розташування: ${Math.round(r.x)},${Math.round(r.y)} ${Math.round(r.width)}×${Math.round(r.height)}`);
+  if (value) desc.push(t('browserPicks.value', { value }));
+  if (!el.enabled) desc.push(t('browserPicks.disabled'));
+  lines.push(t('browserPicks.elementDesc', { desc: desc.join(', ') }));
+  lines.push(positionLine(tr, el.frame));
 }
 
 // The images that ride along with the message: the crops, in pick order, for a managed

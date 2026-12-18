@@ -119,7 +119,7 @@ describe("runIssues and the task text", () => {
     ]);
     expect(issues[1]!.filed).toEqual({ kind: "board", taskId: "t1" });
     const task = renderTestRunTask("Товар", issues, { project: "Acme", scenario: "Товар", target: "branch `dev`", startedAt: AT });
-    expect(task.title).toBe("Тестування «Товар»: 2 проблем");
+    expect(task.title).toBeNull();
     expect(task.description).toContain("**Expected:** Видно дашборд");
     expect(task.description).toContain("**Result:** failed — Невірний пароль");
     expect(renderTestRunTask("Товар", [issues[1]!], { project: "Acme", scenario: "Товар", target: "", startedAt: AT }).title).toBe("Товар: Помилка в консолі");
@@ -313,7 +313,7 @@ describe("an exploratory run", () => {
     expect(unnamed.title).toBe("Кнопку «Зберегти» не видно");
     expect(unnamed.description).toContain("Found by a Kermanych exploratory test run: project «Acme», branch `dev`");
     const named = renderTestRunTask("Товар: створити", [issue, issue], { ...origin, scenario: "Товар: створити" });
-    expect(named.title).toBe("Дослідницьке тестування «Товар: створити»: 2 проблем");
+    expect(named.title).toBeNull();
     expect(named.description).toContain("flow «Товар: створити»");
   });
 });

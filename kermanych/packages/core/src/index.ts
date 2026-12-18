@@ -69,6 +69,15 @@ export {
   BRANCH_PREFIXES,
   type BranchPrefix,
 } from "./worktree-names";
+export {
+  researchSessionName,
+  prefixedSessionName,
+  explorationTaskName,
+  synergySessionName,
+  scheduleRunTitle,
+  isDefaultResearchName,
+  type PrefixedSessionKind,
+} from "./session-names";
 export { PLATFORMS, isPlatform, platformHasBrowser, platformHasDevice, platformHasPreview, type Platform } from "./platform";
 export {
   GIT_PROVIDERS,
@@ -849,6 +858,8 @@ export {
   type TestRunPlan,
   type TestRunProblem,
   type TestExploration,
+  type TestRunNote,
+  readTestRunNote,
   type ExploredStep,
   type TestRun,
   type TestRunCounts,
@@ -1086,6 +1097,7 @@ export {
   type RemoteAnswerRequest,
   type RemotePushSubscription,
   type RemoteErrorCode,
+  type RemoteFailureReason,
   type RemoteError,
   type RemoteEvent,
   type RemotePush,

@@ -15,7 +15,11 @@
 // RemoteFailure that it answers as JSON `RemoteError`.
 import {
   REMOTE_DEVICE_IDLE_MS,
+  type ApiErrorCode,
+  type ApiErrorParams,
+  type RemoteError,
   type RemoteErrorCode,
+  type RemoteFailureReason,
   type RemoteList,
   type RemoteMe,
   type RemotePairResponse,
@@ -44,16 +48,27 @@ const HTTP_STATUS: Record<RemoteErrorCode, number> = {
   failed: 500,
 };
 
-/** A refusal the remote server answers as `{ code, message }` with the code's HTTP status. */
+/**
+ * A refusal the remote server answers as `RemoteError` with the code's HTTP status. `message` is
+ * the api's prose for its log; the phone words the refusal from `reason` (then `code`) in its
+ * own language, so every refusal it can word specifically names its reason.
+ */
 export class RemoteFailure extends Error {
   readonly status: number;
   constructor(
     readonly code: RemoteErrorCode,
     message: string,
+    readonly reason?: RemoteFailureReason | ApiErrorCode,
+    readonly params?: ApiErrorParams,
   ) {
     super(message);
     this.name = "RemoteFailure";
     this.status = HTTP_STATUS[code];
+  }
+
+  /** The JSON body (and the socket handshake's `data`). */
+  body(): RemoteError {
+    return { code: this.code, message: this.message, ...(this.reason ? { reason: this.reason } : {}), ...(this.params ? { params: this.params } : {}) };
   }
 }
 
@@ -142,7 +157,7 @@ export class RemotePhone {
     this.checkIdentity(login);
     this.checkSignedIn();
     const b = body as { code?: unknown; name?: unknown } | null;
-    if (typeof b?.code !== "string" || !b.code.trim()) throw new RemoteFailure("bad_request", "Немає коду підключення.");
+    if (typeof b?.code !== "string" || !b.code.trim()) throw new RemoteFailure("bad_request", "Немає коду підключення.", "pair_code_missing");
     if (!this.deps.pairings.redeem(b.code))
       throw new RemoteFailure("pairing", "Код недійсний, уже використаний або прострочений — створи новий на комп'ютері.");
     const key = randomToken();
@@ -186,10 +201,11 @@ export class RemotePhone {
     const s = this.listed(id);
     const b = body as { text?: unknown; images?: unknown } | null;
     const text = typeof b?.text === "string" ? b.text : b?.text === undefined ? "" : undefined;
-    if (text === undefined) throw new RemoteFailure("bad_request", "Текст повідомлення має бути рядком.");
+    if (text === undefined) throw new RemoteFailure("bad_request", "Текст повідомлення має бути рядком.", "message_not_text");
     const images = readImages(b?.images);
-    if (!text.trim() && !images.length) throw new RemoteFailure("bad_request", "Порожнє повідомлення.");
-    if (text.trimStart().startsWith("/")) throw new RemoteFailure("bad_request", "Команди з телефона недоступні — надішли їх на комп'ютері.");
+    if (!text.trim() && !images.length) throw new RemoteFailure("bad_request", "Порожнє повідомлення.", "message_empty");
+    if (text.trimStart().startsWith("/"))
+      throw new RemoteFailure("bad_request", "Команди з телефона недоступні — надішли їх на комп'ютері.", "message_command");
     try {
       const mode = messageMode(s, await this.deps.supervisor.sessionTranscript(id));
       await this.deps.supervisor.sendMessage(id, text, mode, images.length ? images : undefined);
@@ -204,8 +220,8 @@ export class RemotePhone {
     const s = this.listed(id);
     if (s.native) throw new RemoteFailure("native_unsupported", "Нативному агентові відповідають на комп'ютері, у його терміналі.");
     const res = readAnswer((body as { res?: unknown } | null)?.res);
-    if (!res) throw new RemoteFailure("bad_request", "Відповідь не впізнано.");
-    if (s.pendingUiRequest?.id !== res.id) throw new RemoteFailure("bad_request", "Це питання вже закрите.");
+    if (!res) throw new RemoteFailure("bad_request", "Відповідь не впізнано.", "answer_invalid");
+    if (s.pendingUiRequest?.id !== res.id) throw new RemoteFailure("bad_request", "Це питання вже закрите.", "question_closed");
     try {
       await this.deps.supervisor.answerUi(id, res);
     } catch (err) {
@@ -226,7 +242,7 @@ export class RemotePhone {
 
   setPush(device: RemoteDeviceRow, body: unknown): { ok: true } {
     const sub = readSubscription(body);
-    if (!sub) throw new RemoteFailure("bad_request", "Підписку на сповіщення не впізнано.");
+    if (!sub) throw new RemoteFailure("bad_request", "Підписку на сповіщення не впізнано.", "push_invalid");
     this.deps.registry.setRemoteDevicePush(device.id, sub);
     this.deps.changed([]);
     return { ok: true };
@@ -240,15 +256,20 @@ export class RemotePhone {
 }
 
 // The computer's own refusals reach the phone with their codes; an unknown session is a 404;
-// anything else failed, with the supervisor's words.
+// anything else failed — a coded one with its code and params as the reason, so the phone can
+// word it (a form already closed, omp signed out); an uncoded one with the supervisor's words for
+// the log only.
 function relay(err: unknown): RemoteFailure {
   if (err instanceof RemoteFailure) return err;
   if (err instanceof CodedError && (err.code === "native_busy" || err.code === "native_unsupported")) return new RemoteFailure(err.code, err.message);
+  if (err instanceof CodedError) return new RemoteFailure("failed", err.message, err.code, err.params);
   const message = (err as Error)?.message ?? String(err);
   return message === "session not found" ? new RemoteFailure("not_found", message) : new RemoteFailure("failed", message);
 }
 
-// «iPhone · Safari» as the phone named itself; control characters out, bounded, never empty.
+// «iPhone · Safari» as the phone named itself; control characters out, bounded, never empty. The
+// fallback name is not localized: the phone always sends its own name (device.ts), so it shows
+// only for a hand-made request.
 function deviceName(raw: unknown): string {
   const name = typeof raw === "string" ? raw.replace(/[\p{Cc}\p{Cf}]/gu, " ").replace(/\s+/g, " ").trim().slice(0, MAX_NAME) : "";
   return name || "Телефон";
@@ -256,10 +277,11 @@ function deviceName(raw: unknown): string {
 
 function readImages(raw: unknown): { data: string; mimeType: string }[] {
   if (raw === undefined || raw === null) return [];
-  if (!Array.isArray(raw) || raw.length > MAX_IMAGES) throw new RemoteFailure("bad_request", `До ${MAX_IMAGES} фото в одному повідомленні.`);
+  if (!Array.isArray(raw) || raw.length > MAX_IMAGES)
+    throw new RemoteFailure("bad_request", `До ${MAX_IMAGES} фото в одному повідомленні.`, "images_too_many", { max: MAX_IMAGES });
   return raw.map((i: { data?: unknown; mimeType?: unknown } | null) => {
     if (typeof i?.data !== "string" || !i.data || typeof i.mimeType !== "string" || !/^image\/[\w.+-]+$/.test(i.mimeType))
-      throw new RemoteFailure("bad_request", "Фото не впізнано.");
+      throw new RemoteFailure("bad_request", "Фото не впізнано.", "image_invalid");
     return { data: i.data, mimeType: i.mimeType };
   });
 }

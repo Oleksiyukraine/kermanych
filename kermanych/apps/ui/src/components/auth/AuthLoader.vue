@@ -28,21 +28,23 @@
 </template>
 
 <script setup lang="ts">
-// The sign-in wait: the start-up splash (boot/splash.ts), the «Увійти через …» press until
+// The sign-in wait: the start-up splash (boot/splash.ts), the "Sign in with …" press until
 // the session exists (LoginPage), and the OAuth redirect landing on /auth/callback
-// (AuthCallbackPage). The word is the landing page's coda, КЕРМАНИЧ gathered from pixels
-// (lib/pixel-word.ts). It stays at least SIGN_IN_LOADER_MIN_MS (lib/sign-in-loader.ts): the
-// router holds the sign-in redirect, and the splash its fade, until then.
-import { onMounted, onUnmounted } from 'vue';
+// (AuthCallbackPage). The word is the landing page's coda, КЕРМАНИЧ (KERMANYCH in English)
+// gathered from pixels (lib/pixel-word.ts). It stays at least SIGN_IN_LOADER_MIN_MS
+// (lib/sign-in-loader.ts): the router holds the sign-in redirect, and the splash its fade, until then.
+import { computed, onMounted, onUnmounted } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { PIXEL_CELL, pixelWord } from '../../lib/pixel-word';
+import { locale } from '../../lib/locale';
+import { PIXEL_CELL, pixelLogo, pixelWord } from '../../lib/pixel-word';
 import { markSignInLoader, signInQuote } from '../../lib/sign-in-loader';
 
 // `status`: the screen-reader line; the splash passes its start-up step, the rest sign in.
 defineProps<{ status?: string }>();
 
 const { t } = useI18n();
-const word = pixelWord('КЕРМАНИЧ');
+// lib/locale.ts, not this component's vue-i18n: the splash mounts it with an i18n of its own.
+const word = computed(() => pixelWord(pixelLogo(locale.value)));
 // One quote per launch (lib/sign-in-loader.ts): the splash and any sign-in wait after it show
 // the same one, so it does not change before it can be read.
 const quote = signInQuote();

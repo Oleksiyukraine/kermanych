@@ -23,6 +23,7 @@ import type {
   PortGuideVersion,
 } from '@kermanych/core';
 import { connectSocket } from '../lib/socket';
+import { locale } from '../lib/locale';
 import { api, type MessageMode } from '../lib/api';
 import { applyTranscriptUpdate } from './transcript-update';
 import { machineAlertView } from '../lib/machine-alert';
@@ -506,7 +507,13 @@ export const useOrchestrator = defineStore('orchestrator', () => {
 
   function connect(): void {
     if (socket) return;
-    socket = connectSocket(dispatch);
+    // The api names what it creates (session names, card titles) in the UI's language: it is
+    // told on every (re)connect — a restarted api has it from its registry, but a switch made
+    // while it was down has not reached it — and on every switch. A failed put is retried by
+    // the next connect or switch; nothing on screen depends on it.
+    const putLocale = (): void => void api.setUiLocale(locale.value).catch(() => undefined);
+    socket = connectSocket(dispatch, putLocale);
+    watch(locale, putLocale);
     // The catalog describes this machine's omp install, not registry state, so the connect
     // that warms the store pulls it too.
     void loadModels();
@@ -623,7 +630,7 @@ export const useOrchestrator = defineStore('orchestrator', () => {
   // current page and the picks tray (lib/synergy-outgoing.ts); the tray empties once it went.
   async function sendMessage(id: string, text: string, mode: MessageMode, images?: ImageInput[], opts: { voice?: boolean } = {}) {
     const ctx = sessionById(id)?.synergy ? synergyContextOf?.(id) : undefined;
-    if (ctx) ({ text, images } = synergyOutgoing(text, images ?? [], ctx));
+    if (ctx) ({ text, images } = synergyOutgoing(text, images ?? [], ctx, globalTr));
     const msg: OutgoingMessage = {
       id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
       text,

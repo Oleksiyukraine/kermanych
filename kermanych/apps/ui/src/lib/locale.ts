@@ -54,6 +54,12 @@ export function initLocale(i18n: LocaleAwareI18n): void {
     (l) => {
       writeLocale(l);
       i18n.global.locale.value = l;
+      // index.html sets `lang` once at load; screen readers, hyphenation and the spell checker
+      // follow it, so keep it on the language actually shown.
+      document.documentElement.lang = l;
+      // Desktop: main words its own text (the tray, the OAuth return page) in it. Absent in the
+      // web build and in a stale preload.
+      window.kermanych?.setLocale?.(l);
     },
     { immediate: true },
   );

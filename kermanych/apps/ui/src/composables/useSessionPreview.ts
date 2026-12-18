@@ -14,6 +14,7 @@ import { useOrchestrator } from '../stores/orchestrator';
 import { errorText, useAsyncAction } from './useAsyncAction';
 import { useLoadPhase } from './useLoadPhase';
 import { useOptimisticValue } from './useOptimisticValue';
+import { localizeError } from '../lib/i18n-coded';
 import { previewStatusView } from '../lib/preview-view';
 import { previewProjectOf, sessionRepoIds } from '../lib/task-repos';
 
@@ -27,7 +28,7 @@ const BUSY_STATUSES: Session['status'][] = ['thinking', 'tool'];
 export type SessionPreviewOptions = { device?: boolean };
 
 export function useSessionPreview(session: () => Session, opts: SessionPreviewOptions = {}) {
-  const { t } = useI18n();
+  const { t, te } = useI18n();
   const store = useOrchestrator();
   const sessionId = () => session().id;
 
@@ -56,7 +57,9 @@ export function useSessionPreview(session: () => Session, opts: SessionPreviewOp
     }
   }
   const configPhase = useLoadPhase(() => config.value === undefined && configError.value === null);
-  const status = computed(() => previewStatusView(state.value, config.value));
+  const status = computed(() =>
+    previewStatusView(state.value, config.value, (code, params, fallback) => localizeError({ t, te }, code, params, fallback)),
+  );
   const configOk = computed(() => config.value?.kind === 'ok');
 
   watch(sessionId, () => {

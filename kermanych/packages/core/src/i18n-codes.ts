@@ -23,7 +23,7 @@ export type NoticeCode =
   | "skill_added_by_trigger" // supervisor.service.ts:1074 — a trigger injected skills (params: { trigger, skills } — comma-joined names)
   | "trigger_launches_agent" // supervisor.service.ts:1060 — a trigger launches an agent (params: { trigger, agent })
   | "trigger_skill_missing" // supervisor.service.ts:1070 — a trigger's skills were not found (params: { trigger, skills } — comma-joined names)
-  | "trigger_agent_launch_failed" // supervisor.service.ts:1101 — a trigger failed to launch its agent (params: { trigger, reason })
+  | "trigger_agent_launch_failed" // supervisor.service.ts:1101 — a trigger failed to launch its agent (params: { trigger, reason, reasonCode?, reasonParams? } — the failure's own ApiErrorCode and its params as JSON, so the UI words `reason` too)
   | "session_dormant_merged" // supervisor.service.ts:1496 — merged session, reopen to continue (params: none)
   | "session_dormant_inactive" // supervisor.service.ts:1497 — inactive session, message to resume (params: none)
   // supervisor.service.ts — the transcript notices the /compact command appends:
@@ -126,12 +126,44 @@ export type NoticeCode =
   | "plane_issue_removed_from_cycle" // plane-tools.service.ts — a work item was taken out of a cycle (params: { key, cycle })
   | "plane_module_created" // plane-tools.service.ts — a module was created (params: { name, project })
   | "plane_issues_added_to_module" // plane-tools.service.ts — work items were added to a module (params: { keys, module } — keys comma-joined)
-  | "plane_issue_removed_from_module"; // plane-tools.service.ts — a work item was removed from a module (params: { key, module })
+  | "plane_issue_removed_from_module" // plane-tools.service.ts — a work item was removed from a module (params: { key, module })
+  // supervisor.service.ts synergyCheckpointFailed — a «Синергія» turn's step could not be committed (params: { reason })
+  | "synergy_checkpoint_failed";
 
 // HTTP errors — Ukrainian prose thrown as an exception and shown to the operator in place
 // of a 500. The controller carries `{ code, message, params }` in the response body (see
 // `ApiErrorBody`). `params` documents the values the localized message interpolates.
 export type ApiErrorCode =
+  // remote.service.ts — «Пульт» on this computer: the POST /remote/operator and /remote/pairing
+  // refusals, and the reason RemoteState.errorCode names on the status line:
+  | "remote_preview_blocked" // remote.service.ts — a preview api never touches Tailscale (params: none)
+  | "remote_operator_linux_only" // remote.service.ts setOperator — the operator step exists only on Linux (params: none)
+  | "remote_tailscale_missing" // remote.service.ts setOperator — no tailscale CLI (params: none)
+  | "remote_pkexec_missing" // remote.service.ts setOperator — no pkexec; the sudo command instead (params: { command })
+  | "remote_not_running" // remote.service.ts createPairing — «Пульт» is not on yet (params: none)
+  | "remote_ports_taken" // remote.service.ts apply — every port of the range is the operator's (params: { from, to })
+  | "remote_serve_consent" // tailscale.ts serveFailure — the tailnet asks to enable Serve and HTTPS (params: { url })
+  // device/*.driver.ts — DeviceToolStatus.code (what this machine lacks for a platform) and the
+  // clone/boot failures of the preview's device step (PreviewState `failed`.errorCode):
+  | "device_ios_not_macos" // ios.driver.ts tools — not a Mac (params: none)
+  | "device_xcode_missing" // ios.driver.ts tools — no Xcode (params: { command })
+  | "device_simctl_broken" // ios.driver.ts tools — xcrun simctl fails (params: { command })
+  | "device_ios_not_arm64" // ios.driver.ts tools — not Apple Silicon (params: none)
+  | "device_serve_sim_missing" // ios.driver.ts tools, Helper.start — serve-sim not found (params: { env })
+  | "device_serve_sim_env_missing" // ios.driver.ts tools — nothing at the KERMANYCH_SERVE_SIM path (params: { env, path })
+  | "device_android_sdk_missing" // android.driver.ts tools, sdk() — no Android SDK (params: { dir })
+  | "device_android_emulator_missing" // android.driver.ts tools — the SDK has no emulator (params: { dir })
+  | "device_android_adb_missing" // android.driver.ts tools — the SDK has no adb (params: { dir })
+  | "device_android_emulator_old" // android.driver.ts tools — the emulator lacks its gRPC proto (params: { dir })
+  | "device_avd_missing" // android.driver.ts clone — the base AVD is gone (params: { name })
+  | "device_avd_running" // android.driver.ts clone — the base AVD runs, it cannot be copied (params: { name })
+  | "device_simulator_missing" // ios.driver.ts clone — the base simulator is gone (params: { name, id })
+  | "device_simulator_running" // ios.driver.ts clone — the base simulator is booted (params: { name })
+  | "device_none_available" // preview.service.ts pickBase — no platform has a device to run on (params: none)
+  // voice/local-stt.service.ts — SttModelStatus.errorCode, the last model download's failure:
+  | "stt_download_http" // the model server answered an error status (params: { status, file })
+  | "stt_download_corrupt" // the checksum did not match (params: { file })
+  | "stt_download_interrupted" // the network dropped mid-download (params: { file })
   // management.controller.ts — request-validation refusals:
   | "conversation_id_missing" // management.controller.ts:61,104 — conversationId absent (params: none)
   | "message_empty" // management.controller.ts:65 — blank message (params: none)
@@ -191,7 +223,7 @@ export type ApiErrorCode =
   | "inplace_already_active" // another in-place agent already owns the project checkout (params: none)
   | "inplace_detached_head" // the project checkout is on no branch (params: none)
   // supervisor.service.ts launchTask — a «Розслідування» card refused (docs/specs/2026-12-14-investigation-card.md, decisions 5–7):
-  | "investigation_access" // a ticked MCP server did not answer its check (params: { servers } — `name: reason`, `; `-joined)
+  | "investigation_access" // a ticked MCP server did not answer its check (params: { servers, oauth? } — servers: `name: error`, `; `-joined; oauth: the names waiting for a sign-in, `, `-joined, worded by the UI)
   | "investigation_no_servers" // the card's repository has no MCP server, or none was ticked (params: { project })
   | "investigation_native" // an investigation runs in «Керманич» only (params: none)
   // supervisor.service.ts createSessionFromTask — a «Перенесення фічі» card refused (docs/specs/2026-12-15-feature-port-guide.md):
@@ -239,7 +271,12 @@ export type ApiErrorCode =
   | "pr_conflict_no_base" // no base branch to merge, or origin has none of that name (params: { base })
   | "pr_conflict_fetch_failed" // origin/<base> could not be fetched (params: { base })
   | "pr_conflict_merge_failed" // git merge failed without leaving conflicts (params: { base, reason })
-  | "pr_conflict_not_agent"; // not an open agent session with a branch and its tree (params: none)
+  | "pr_conflict_not_agent" // not an open agent session with a branch and its tree (params: none)
+  // supervisor.service.ts runTriggerAgent — a trigger names an agent no trigger can run; carried
+  // nested in a `trigger_agent_launch_failed` notice (params: { agent })
+  | "trigger_agent_unknown"
+  // supervisor.service.ts getToolDetail — a 410: the full output of a tool call left the cache (params: none)
+  | "tool_output_gone";
 
 // Runtime mirrors of the unions above. MUST list every member of their type exactly once;
 // the exhaustiveness test in test/i18n-codes.spec.ts fails on a drift or a duplicate.
@@ -329,9 +366,35 @@ export const NOTICE_CODES = [
   "plane_module_created",
   "plane_issues_added_to_module",
   "plane_issue_removed_from_module",
+  "synergy_checkpoint_failed",
 ] as const satisfies readonly NoticeCode[];
 
 export const API_ERROR_CODES = [
+  "remote_preview_blocked",
+  "remote_operator_linux_only",
+  "remote_tailscale_missing",
+  "remote_pkexec_missing",
+  "remote_not_running",
+  "remote_ports_taken",
+  "remote_serve_consent",
+  "device_ios_not_macos",
+  "device_xcode_missing",
+  "device_simctl_broken",
+  "device_ios_not_arm64",
+  "device_serve_sim_missing",
+  "device_serve_sim_env_missing",
+  "device_android_sdk_missing",
+  "device_android_emulator_missing",
+  "device_android_adb_missing",
+  "device_android_emulator_old",
+  "device_avd_missing",
+  "device_avd_running",
+  "device_simulator_missing",
+  "device_simulator_running",
+  "device_none_available",
+  "stt_download_http",
+  "stt_download_corrupt",
+  "stt_download_interrupted",
   "conversation_id_missing",
   "message_empty",
   "workspace_missing",
@@ -412,6 +475,8 @@ export const API_ERROR_CODES = [
   "pr_conflict_fetch_failed",
   "pr_conflict_merge_failed",
   "pr_conflict_not_agent",
+  "trigger_agent_unknown",
+  "tool_output_gone",
 ] as const satisfies readonly ApiErrorCode[];
 
 // Compile-time exhaustiveness (checked by `tsc` at build; test/ is not compiled). The

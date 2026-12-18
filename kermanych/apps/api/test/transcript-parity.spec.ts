@@ -115,7 +115,7 @@ test("a bash failure agrees on the command header, status, stat and clamped deta
   );
 
   expect(visible(history)).toEqual(visible(composed));
-  expect(visible(composed)).toMatchObject({ status: "error", target: "make test", stat: "exit 2 · 1.2 с", count: 1_200 });
+  expect(visible(composed)).toMatchObject({ status: "error", target: "make test", stat: "exit 2 · 1.2 s", count: 1_200 });
   // The command is the point of opening a bash card: it must survive into the detail on both paths.
   expect(composed.detail!.lines[0]).toEqual({ t: "head", text: "$ make test" });
   expect(history.detail!.lines[0]).toEqual({ t: "head", text: "$ make test" });

@@ -3,6 +3,7 @@
 // Tailscale, no network.
 import { describe, expect, it, vi } from "vitest";
 import { ToolError, type RunOptions, type RunResult } from "../src/device/device-proc";
+import { CodedError } from "../src/management/coded-error";
 import {
   chooseHttpsPort,
   diagnoseStatus,
@@ -108,10 +109,15 @@ describe("parseOperator (Linux, decision 10)", () => {
 describe("serveFailure", () => {
   it("leads with the consent link when serve waits for HTTPS to be enabled", () => {
     const err = new ToolError("tailscale serve --bg --https=8443 did not finish in 20 s", null, "", "Serve is not enabled on your tailnet.\nTo enable, visit:\n\n         https://login.tailscale.com/f/serve?node=abc\n");
-    expect(serveFailure(err)).toContain("https://login.tailscale.com/f/serve?node=abc");
+    const failure = serveFailure(err);
+    expect(failure).toBeInstanceOf(CodedError);
+    expect(failure).toMatchObject({ code: "remote_serve_consent", params: { url: "https://login.tailscale.com/f/serve?node=abc" } });
+    expect(failure.message).toContain("https://login.tailscale.com/f/serve?node=abc");
   });
   it("keeps the CLI's own words otherwise", () => {
-    expect(serveFailure(new ToolError("tailscale serve failed (exit 1): Access denied", 1, "Access denied"))).toBe("tailscale serve failed (exit 1): Access denied");
+    const failure = serveFailure(new ToolError("tailscale serve failed (exit 1): Access denied", 1, "Access denied"));
+    expect(failure).not.toBeInstanceOf(CodedError);
+    expect(failure.message).toBe("tailscale serve failed (exit 1): Access denied");
   });
 });
 

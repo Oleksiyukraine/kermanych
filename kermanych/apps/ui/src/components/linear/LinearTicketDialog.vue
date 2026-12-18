@@ -237,7 +237,7 @@ import { useDraft } from '../../lib/drafts';
 import { useLinear } from 'stores/linear';
 import { useOrchestrator } from 'stores/orchestrator';
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
 const readOnlyHint = computed(() => t('linear.ticketDialog.readOnlyHint'));
 
 const props = defineProps<{ modelValue: boolean; issue: LinearIssue; workspaceId: string }>();
@@ -462,7 +462,7 @@ const { run: doDelete, busy: deleting } = useAsyncAction(async () => {
 
 function shortTime(iso: string): string {
   const d = new Date(iso);
-  return `${d.toLocaleDateString('uk-UA')} ${d.toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit' })}`;
+  return `${d.toLocaleDateString(locale.value === 'uk' ? 'uk-UA' : 'en-GB')} ${d.toLocaleTimeString(locale.value === 'uk' ? 'uk-UA' : 'en-GB', { hour: '2-digit', minute: '2-digit' })}`;
 }
 </script>
 

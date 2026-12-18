@@ -106,6 +106,7 @@ export const uk = {
       themeHermes: 'Тема Hermes',
       langUk: 'Українська',
       langEn: 'Англійська',
+      langGroup: 'Мова інтерфейсу',
       pullTip: 'git pull (--ff-only) поточної гілки репозиторію проєкту',
       pullIncoming: 'Комітів для pull: {count}',
       branchTip: 'Поточна гілка репозиторію проєкту',
@@ -616,6 +617,7 @@ export const uk = {
       scaleTip: 'Сторінка ширша за панель і показана в масштабі {pct}%',
       pick: 'Вказати',
       pickTitle: 'Вказати елемент на сторінці — агент отримає його DOM, стилі й знімок. Shift+клік — вказати ще один',
+      pickHint: 'Клікніть елемент · Shift+клік — ще один · Esc — скасувати',
       agentLive: 'Агент керує',
       agentLiveTip: 'Агент зараз працює в цьому браузері. Натисніть, щоб поставити його на паузу й керувати самому',
       agentIdle: 'Агент',
@@ -1451,6 +1453,11 @@ export const uk = {
       deleteMessage: 'Запуск від {when} з вердиктами й скріншотами буде видалено для всієї команди.',
       deleteConfirm: 'Видалити',
       queued: 'Запуск чекає в черзі: на цій цілі вже йде інший.',
+      // A run's structured note (core TestRunNote): what a queued run waits for, why a run failed.
+      waitBranch: 'Чекає: на гілці {branch} іде "{title}"',
+      waitSession: 'Чекає: у сесії «{session}» іде "{title}"',
+      waitExploration: 'дослідження застосунку',
+      noFlow: 'Агент завершив дослідження, не записавши жодного кроку',
       preparing: 'Готую ціль: оновлюю копію гілки й запускаю превʼю…',
       starting: 'Агент запускається…',
       elsewhere: 'Запуск іде на компʼютері {who}: браузер і лог агента видно там. Вердикти кроків оновлюються тут.',
@@ -1498,6 +1505,10 @@ export const uk = {
       already: 'вже {key}',
       card: 'картка',
       images: 'Скріншоти ({n}) буде додано до картки на дошці.',
+      // Назва картки з кількох проблем прогону (одна проблема — це її власна назва).
+      manyTitle: 'Тестування «{scenario}»: {n} проблема | Тестування «{scenario}»: {n} проблеми | Тестування «{scenario}»: {n} проблем',
+      manyTitleExploration: 'Дослідницьке тестування «{scenario}»: {n} проблема | Дослідницьке тестування «{scenario}»: {n} проблеми | Дослідницьке тестування «{scenario}»: {n} проблем',
+      manyTitleExplorationUnnamed: 'Дослідницьке тестування: {n} проблема | Дослідницьке тестування: {n} проблеми | Дослідницьке тестування: {n} проблем',
     },
   },
   onboarding: {
@@ -4407,6 +4418,30 @@ export const uk = {
       filterLabel: 'Фільтр хелперів',
       empty: 'нічого не знайшлось',
       command: 'команда',
+      // Назва й підказка кожного хелпера (core DEFAULT_HELPERS) і команди (DEFAULT_COMMANDS)
+      // за їхнім іменем. Їх показують і панель у композері, і довідник «ШІ-команда → Хелпери».
+      helpers: {
+        el10: { label: 'Поясни просто', hint: 'як для десятирічного, без жаргону' },
+        tldr: { label: 'Коротко', hint: 'одне речення суті плюс три пункти' },
+        why: { label: 'Чому саме так', hint: 'обґрунтуй останнє рішення й відкинуті варіанти' },
+        meta: { label: 'Про сам діалог', hint: 'твої припущення й неоднозначності, а не задача' },
+        deep: { label: 'Думай глибше', hint: 'піднімає ліміт міркування omp для цього ходу' },
+        orchestrate: { label: 'Розпаралель', hint: 'делегувати незалежні частини підагентам' },
+        redteam: { label: 'Змагальний розбір', hint: 'шукай, чим зламати наш код і дизайн' },
+        'grill-me': { label: 'Допитай мене', hint: 'жорсткі питання по моєму плану, по одному' },
+        steelman: { label: 'Найсильніший контраргумент', hint: 'найкраща версія відкинутого варіанта' },
+        premortem: { label: 'Post-mortem наперед', hint: 'це вже зламалося в продакшені — як саме' },
+        prove: { label: 'Доведи', hint: 'запусти й покажи справжній вивід' },
+        'plan-only': { label: 'Тільки план', hint: 'файлів не торкатися, чекати на «так»' },
+        small: { label: 'Мінімальний дифф', hint: 'без рефакторингу поза задачею' },
+        ask: { label: 'Питай, не вгадуй', hint: 'зупинись на неоднозначності' },
+      },
+      commands: {
+        compact: { label: 'Ущільнити контекст', hint: 'стиснути історію діалогу й звільнити ліміт токенів без втрати сенсу' },
+        minion: { label: 'Передати Посіпаці', hint: 'агент сам ухвалить рішення, що лишились, і відкриє ПР — без питань до вас' },
+        take: { label: 'Продовжити зі мною', hint: 'забрати сесію в Посіпаки: агент продовжить від свого аналізу й питатиме вас' },
+        deep: { label: 'Продовжити як глибокий аналіз', hint: 'забрати сесію в Посіпаки: агент обговорить рішення з вами й запише документ до коду' },
+      },
     },
     // Ctrl+R у композері (специфікація 2026-12-14-composer-history-and-word-completion).
     historyPicker: {
@@ -4840,7 +4875,19 @@ export const uk = {
       dir: 'каталог',
       files: '{count} файлів',
       matches: '{matches} збігів / {files} ф',
+      noMatches: '0 збігів',
       truncated: ' ·обрізано',
+      // The badge of a skill row: where the text the agent read comes from.
+      skill: {
+        library: 'бібліотека',
+        user: 'користувач',
+        project: 'проєкт',
+        workspace: 'воркспейс',
+        userOverride: 'користувач · замість дефолту',
+        projectOverride: 'проєкт · замість дефолту',
+        workspaceOverride: 'воркспейс · замість дефолту',
+        repo: 'репо',
+      },
     },
     unit: {
       lines: 'ln',
@@ -4921,6 +4968,8 @@ export const uk = {
       aria: 'Кроки Синергії',
       start: 'Початок',
       restored: 'Повернуто до кроку {n}',
+      // Крок ходу, у якому оператор нічого не написав.
+      untitled: 'зміни',
       current: 'зараз',
       restore: 'Повернутися сюди',
       restoreTip: 'Повернути код до цього кроку новим комітом; пізніші кроки лишаються в історії',
@@ -4949,6 +4998,39 @@ export const uk = {
       discardTitle: 'Відкинути «{name}»?',
       discardMessage: 'Сесію, її превʼю, робочу копію й локальну гілку {branch} буде видалено разом з усіма кроками.',
     },
+  },
+  // «Надіслати агенту» (lib/browser-picks.ts): повідомлення агентові з елементами, які оператор
+  // вказав у браузері сесії чи на екрані пристрою. Значення — параметри, тож URL, селектор чи
+  // коментар ніколи не розбираються як синтаксис повідомлення.
+  browserPicks: {
+    general: 'Загальний коментар: {text}',
+    heading: 'Елементи, вказані {where} ({n}):',
+    where: {
+      browser: 'на сторінці в браузері сесії',
+      device: 'на екрані пристрою',
+      both: 'в браузері сесії та на екрані пристрою',
+    },
+    element: '## Елемент {n}',
+    comment: 'Коментар: {text}',
+    page: 'Сторінка: {url}',
+    frame: 'Фрейм: {url}',
+    selector: 'Селектор: {selector}',
+    component: 'Компонент: {source}',
+    window: 'Вікно: {width}×{height}, прокрутка {x},{y}',
+    position: 'Розташування: {x},{y} {width}×{height}',
+    text: 'Текст: «{text}»',
+    styles: 'Стилі: {styles}',
+    screenshotAttached: 'Скриншот: зображення {n} у вкладенні',
+    screenshotPath: 'Скриншот: {path}',
+    device: 'Пристрій: {name} ({platform})',
+    screen: 'Екран: {width}×{height} ({units})',
+    // Простір координат екрана, дерева й усіх інструментів пристрою (core DeviceRuntime).
+    units: { ios: 'точки', android: 'пікселі' },
+    point: 'Точка: {x},{y}',
+    noElement: 'Елемент: під точкою немає елемента в дереві доступності',
+    elementDesc: 'Елемент: {desc}',
+    value: 'значення «{value}»',
+    disabled: 'вимкнений',
   },
   // «Аналітика» (docs/specs/2026-11-07-developer-analytics.md): the developer's own figures, this machine only.
   analytics: {
@@ -5134,6 +5216,31 @@ export const uk = {
     },
   },
   errors: {
+    remote_preview_blocked: 'Це попередній перегляд Керманича: він не змінює налаштування Tailscale цього комп’ютера, тому «Пульт» тут не вмикається.',
+    remote_operator_linux_only: 'Крок оператора Tailscale потрібен лише на Linux.',
+    remote_tailscale_missing: 'Tailscale не встановлено.',
+    remote_pkexec_missing: 'pkexec не знайдено — виконай у терміналі: {command}',
+    remote_not_running: '«Пульт» ще не працює — увімкни його і дочекайся, поки всі перевірки пройдуть.',
+    remote_ports_taken: 'Порти {from}–{to} у tailscale serve зайняті іншими правилами — звільни один і натисни «Перевірити знову».',
+    remote_serve_consent: 'Tailscale просить увімкнути Serve і HTTPS-сертифікати у твоїй мережі. Відкрий {url}, підтверди і натисни «Перевірити знову».',
+    device_ios_not_macos: 'iOS-симулятор працює лише на macOS',
+    device_xcode_missing: 'Xcode не знайдено: встановіть Xcode з App Store і виберіть його: {command}',
+    device_simctl_broken: 'xcrun simctl не працює: встановіть повний Xcode (не лише Command Line Tools) і виберіть його: {command}',
+    device_ios_not_arm64: 'iOS-симулятор у Kermanych працює лише на Mac з Apple Silicon: serve-sim постачається тільки для arm64',
+    device_serve_sim_missing: 'serve-sim не знайдено: перевстановіть Kermanych або вкажіть шлях до serve-sim у {env}',
+    device_serve_sim_env_missing: 'serve-sim не знайдено за {env}={path}',
+    device_android_sdk_missing: 'Android SDK не знайдено: встановіть Android Studio (або Android SDK) і задайте ANDROID_HOME, якщо SDK не в {dir}',
+    device_android_emulator_missing: 'В Android SDK ({dir}) немає емулятора: встановіть «Android Emulator» у SDK Manager Android Studio',
+    device_android_adb_missing: 'В Android SDK ({dir}) немає adb: встановіть «Android SDK Platform-Tools» у SDK Manager Android Studio',
+    device_android_emulator_old: 'Емулятор у {dir} застарий (немає emulator/lib/emulator_controller.proto): оновіть «Android Emulator» у SDK Manager Android Studio',
+    device_avd_missing: 'AVD {name} не знайдено: виберіть інший пристрій',
+    device_avd_running: 'Закрийте AVD {name}: він запущений (наприклад, в Android Studio), і Kermanych не може зробити його копію',
+    device_simulator_missing: 'Симулятор {name} ({id}) не знайдено: виберіть інший пристрій',
+    device_simulator_running: 'Закрийте {name}: симулятор запущений, і Kermanych не може зробити його копію',
+    device_none_available: 'Немає пристрою, щоб запустити застосунок: чого бракує кожній платформі, показує вкладка «Пристрій»',
+    stt_download_http: 'Сервер моделі відповів HTTP {status} на {file}.',
+    stt_download_corrupt: 'Файл моделі {file} пошкоджений (контрольна сума не збігається) — завантажте ще раз.',
+    stt_download_interrupted: 'Завантаження {file} перервалося (мережа) — натисніть «Продовжити завантаження», щоб продовжити з того ж місця.',
     worktree_setup_turn_running: 'агент зараз працює — запустити підготовку worktree ще раз можна, коли його хід закінчиться',
     worktree_setup_card_open: 'налаштування підготовки worktree вже йде — відкрийте його картку або закрийте її, щоб почати заново',
     conversation_id_missing: 'не вказано розмову (conversationId)',
@@ -5208,6 +5315,10 @@ export const uk = {
       'Репозиторій проєкту у стані detached HEAD — перейдіть на гілку або увімкніть «Ізолювати у worktree».',
     // «Розслідування» (специфікація 2026-12-14-investigation-card, рішення 5–7).
     investigation_access: 'Не всі відмічені MCP-сервери відповідають: {servers}.',
+    // One server of `investigation_access` that waits for an OAuth sign-in (lib/i18n-coded.ts).
+    mcpServerSignIn: '{name}: потрібен вхід (OAuth)',
+    trigger_agent_unknown: 'агента «{agent}» не існує',
+    tool_output_gone: 'вивід більше недоступний',
     investigation_no_servers: 'У «{project}» немає відмічених MCP-серверів — розслідуванню нема звідки брати дані. Додайте сервер у «ШІ-команда → MCP-сервери» або виберіть інший репозиторій.',
     investigation_native: 'Розслідування працює лише в режимі «Керманич».',
     // «Перенесення фічі» (специфікація 2026-12-15-feature-port-guide).
@@ -5328,6 +5439,7 @@ export const uk = {
     trigger_launches_agent: 'тригер «{trigger}» запускає «{agent}»',
     trigger_skill_missing: 'тригер «{trigger}»: навички не знайдено: {skills}',
     trigger_agent_launch_failed: 'тригер «{trigger}» не запустив агента: {reason}',
+    synergy_checkpoint_failed: 'Не вдалося зберегти крок «Синергії»: {reason}',
     session_dormant_merged: 'Сесію завершено — worktree прибрано, гілка лишилась. Натисни «↻ Відновити» вгорі, щоб підняти worktree і продовжити.',
     session_dormant_inactive: 'Сесія неактивна. Надішли повідомлення, щоб відновити її та підтягнути історію.',
     context_compacted: 'контекст ущільнено — історію діалогу стиснуто, ліміт токенів звільнено',
@@ -5656,6 +5768,8 @@ export const uk = {
       runNow: 'Запустити зараз',
       started: '«{name}» запущено — результат прийде в «Центр сповіщень».',
       deleted: '«{name}» видалено з розкладу.',
+      // A run that finished without a summary line: the slip has no text of its own.
+      doneText: 'Виконано.',
       status: {
         running: 'виконується',
         done: 'виконано',

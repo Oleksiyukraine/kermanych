@@ -870,7 +870,11 @@
                 </KBtn>
               </div>
               <p v-if="sttModel.status.error" class="set__error" role="alert">
-                {{ t('settings.voice.stt.failed', { error: sttModel.status.error }) }}
+                {{
+                  t('settings.voice.stt.failed', {
+                    error: localizeError({ t, te }, sttModel.status.errorCode, sttModel.status.errorParams, sttModel.status.error),
+                  })
+                }}
               </p>
             </template>
             <p v-else-if="sttPhase === 'ready'" class="set__note">{{ t('settings.voice.stt.unknown') }}</p>
@@ -1245,6 +1249,7 @@ import { computed, effectScope, onBeforeUnmount, onMounted, reactive, ref, watch
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import { confirmAction } from '../lib/confirm';
+import { localizeError } from '../lib/i18n-coded';
 import { IS_MAC, ROW_SHORTCUTS, shortcutLabel } from '../lib/row-menu';
 import type { EnvFileView, ThinkingLevel, AgentLanguage, DocsPolicyKey, DocsRule, LimitPauseSettings, MachineResources, NativeSettings, Platform, PrLoopSettings, ProjectWorktreeSetup, ProjectWorktreeSetupCard, QuestionnaireSettings, RestartResumeSettings, SessionStatus, SkillImprovementLevel } from '@kermanych/core';
 import {
@@ -1342,7 +1347,7 @@ import { useOnboarding } from 'stores/onboarding';
 const store = useOrchestrator();
 const projects = useProjects();
 const onb = useOnboarding();
-const { t } = useI18n();
+const { t, te } = useI18n();
 const auth = useAuth();
 const appUpdate = useAppUpdate();
 const feedback = useFeedback();

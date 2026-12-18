@@ -677,8 +677,12 @@ const stripItems = computed<StripItem[]>(() => {
   const items: StripItem[] = [
     { sha: v.startSha, n: 0, kind: 'start', label: t('synergy.strip.start'), full: s.synergy?.page ?? v.base, at: s.createdAt, current: false },
     ...v.steps.map((step): StripItem => {
-      const label = step.kind === 'restore' ? t('synergy.strip.restored', { n: numberOf(step.restoreOf) }) : step.request.split('\n')[0]!.trim();
-      return { sha: step.sha, n: step.n, kind: step.kind, label, full: step.kind === 'restore' ? label : step.request, at: step.at, current: false };
+      // A turn with no words has an empty request (core synergyCheckpointMessage).
+      const label =
+        step.kind === 'restore'
+          ? t('synergy.strip.restored', { n: numberOf(step.restoreOf) })
+          : step.request.split('\n')[0]!.trim() || t('synergy.strip.untitled');
+      return { sha: step.sha, n: step.n, kind: step.kind, label, full: step.kind === 'restore' || !step.request ? label : step.request, at: step.at, current: false };
     }),
   ];
   items[items.length - 1]!.current = true;

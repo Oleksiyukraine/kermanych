@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { errorFor } from "../src/lib/api";
 import { DICTIONARIES, langOf, relativeTime, statusText, t } from "../src/lib/i18n";
 
 describe("dictionaries", () => {
@@ -45,5 +46,20 @@ describe("t / statusText / relativeTime", () => {
     expect(relativeTime("2026-11-24T09:00:00Z", now, "en")).toBe("3 h ago");
     expect(relativeTime("2026-11-22T12:00:00Z", now, "en")).toBe("2 d ago");
     expect(relativeTime("never", now, "en")).toBe("");
+  });
+});
+
+// The test runner has no navigator, so the phone's language here is English: a refusal must read
+// in it whatever the computer's own (Ukrainian) message said.
+describe("errorFor", () => {
+  it("words a known reason, with its params", () => {
+    expect(errorFor("bad_request", "images_too_many", { max: 10 }).message).toBe("At most 10 photos in one message.");
+    expect(errorFor("failed", "questionnaire_closed").message).toBe("This questionnaire is already closed: the agent no longer waits for it.");
+  });
+
+  it("falls back to the code's wording, then to the generic one — never to the server's prose", () => {
+    expect(errorFor("native_unsupported", undefined).message).toBe("An agent in a terminal is answered only on the computer.");
+    expect(errorFor("bad_request", "some_new_reason").message).toBe("The computer did not understand the request.");
+    expect(errorFor("failed", "pr_conflict_busy").message).toBe("The action failed.");
   });
 });

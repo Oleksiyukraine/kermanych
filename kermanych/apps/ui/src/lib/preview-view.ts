@@ -2,11 +2,14 @@
 // (docs/specs/2026-11-03-session-browser-preview.md, decision 6;
 // docs/specs/2026-11-03-mobile-device-preview.md, decision 11): the status line of the preview
 // row, the tab's status mark, and the logs panel's per-step buffer. Pure: no Vue, no i18n
-// instance — the row resolves `key` under `agents.preview.status`.
+// instance — the row resolves `key` under `agents.preview.status`, and the caller hands in how
+// a coded failure is worded.
 import {
   PREVIEW_DEVICE_STEP,
   PREVIEW_INSTALL_STEP,
   PREVIEW_SETUP_STEP,
+  type ApiErrorCode,
+  type ApiErrorParams,
   type PreviewConfigStatus,
   type PreviewLogLine,
   type PreviewLogs,
@@ -15,12 +18,14 @@ import {
 
 export type PreviewTone = 'idle' | 'busy' | 'ok' | 'error';
 export type PreviewStatusView = { key: string; params: Record<string, string | number>; tone: PreviewTone };
+// A coded reason in the UI's locale, `fallback` (the api's Ukrainian) when the build lacks it.
+export type ErrorWording = (code: ApiErrorCode, params: ApiErrorParams | undefined, fallback: string) => string;
 
 // A preview that is starting or running wins over the config: the file may have changed under
 // a running preview, and the row must still say what runs. Otherwise a missing or broken file is
 // what the operator has to act on next, ahead of how the last run ended. Null until the config
 // has been read (the row shows a skeleton, not a guess).
-export function previewStatusView(state: PreviewState | null, config: PreviewConfigStatus | undefined): PreviewStatusView | null {
+export function previewStatusView(state: PreviewState | null, config: PreviewConfigStatus | undefined, word?: ErrorWording): PreviewStatusView | null {
   if (state?.phase === 'starting') {
     if (state.step === PREVIEW_SETUP_STEP) return { key: 'setup', params: {}, tone: 'busy' };
     // Clone + boot (up to 3 min), and the platform's build-and-install command (up to 20 min):
@@ -43,7 +48,16 @@ export function previewStatusView(state: PreviewState | null, config: PreviewCon
       ? { key: 'crashed', params: { service: state.step, code: state.code }, tone: 'error' }
       : { key: 'crashedSignal', params: { service: state.step, signal: state.signal ?? '?' }, tone: 'error' };
   }
-  if (state?.phase === 'failed') return { key: 'failed', params: { step: state.step, error: state.error }, tone: 'error' };
+  if (state?.phase === 'failed') {
+    // A coded reason (a device that cannot be found or copied) is `error`'s first line; the
+    // step's log tail after it is process output and stays as it is.
+    let error = state.error;
+    if (state.errorCode && word) {
+      const cut = error.indexOf('\n');
+      error = word(state.errorCode, state.errorParams, cut < 0 ? error : error.slice(0, cut)) + (cut < 0 ? '' : error.slice(cut));
+    }
+    return { key: 'failed', params: { step: state.step, error }, tone: 'error' };
+  }
   if (state?.phase === 'stopped') return { key: 'stopped', params: {}, tone: 'idle' };
   return { key: 'idle', params: {}, tone: 'idle' };
 }

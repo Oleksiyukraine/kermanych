@@ -63,6 +63,7 @@ describe("the remote server", () => {
       sendMessage: async (id: string, text: string, mode: string, images?: unknown[]) => {
         calls.push(`message ${id} ${mode} ${text} ${images?.length ?? 0}`);
         if (id === "native-busy") throw new CodedError("native_busy", "Агент зараз працює");
+        if (text === "answers a closed form") throw new CodedError("questionnaire_closed", "Ця анкета вже закрита");
       },
       answerUi: (id: string, res: unknown) => void calls.push(`answer ${id} ${JSON.stringify(res)}`),
       stopSession: async (id: string) => void calls.push(`stop ${id}`),
@@ -217,9 +218,13 @@ describe("the remote server", () => {
 
       const command = await msg({ text: "  /minion go" });
       expect(command.status).toBe(400);
-      expect(await command.json()).toMatchObject({ code: "bad_request" });
-      expect((await msg({ text: "" })).status).toBe(400);
-      expect((await msg({ text: "x", images: [{ data: "x", mimeType: "text/html" }] })).status).toBe(400);
+      expect(await command.json()).toMatchObject({ code: "bad_request", reason: "message_command" });
+      const empty = await msg({ text: "" });
+      expect(empty.status).toBe(400);
+      expect(await empty.json()).toMatchObject({ code: "bad_request", reason: "message_empty" });
+      const photo = await msg({ text: "x", images: [{ data: "x", mimeType: "text/html" }] });
+      expect(photo.status).toBe(400);
+      expect(await photo.json()).toMatchObject({ code: "bad_request", reason: "image_invalid" });
       expect(calls).toHaveLength(2);
     });
 
@@ -228,6 +233,13 @@ describe("the remote server", () => {
       const res = await call(`${REMOTE_API_PREFIX}/sessions/native-busy/message`, { method: "POST", key, body: { text: "hi" } });
       expect(res.status).toBe(400);
       expect(await res.json()).toEqual({ code: "native_busy", message: "Агент зараз працює" });
+    });
+
+    it("relays any other coded refusal of the computer as `failed` with its code as the reason", async () => {
+      const { key } = device();
+      const res = await call(`${REMOTE_API_PREFIX}/sessions/s-1/message`, { method: "POST", key, body: { text: "answers a closed form" } });
+      expect(res.status).toBe(500);
+      expect(await res.json()).toMatchObject({ code: "failed", reason: "questionnaire_closed" });
     });
 
     it("answers the open question of a managed agent, refuses a native one's", async () => {

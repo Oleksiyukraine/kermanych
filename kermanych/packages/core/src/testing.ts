@@ -247,6 +247,8 @@ export type TestRun = {
   summary: string;
   /** Why the run ended in `error` (or what it waits for while `queued`). */
   error?: string;
+  /** What `error` says, structured: the UI words it in its locale, `error` is the fallback. */
+  note?: TestRunNote;
   /** The run's local agent session, on the machine that started it. */
   sessionId?: string;
   /** Present for an exploratory run. */
@@ -256,6 +258,22 @@ export type TestRun = {
   startedAt: string;
   finishedAt?: string;
 };
+
+/**
+ * What a run's `error` says, structured for the UI to word: `waiting` — a queued run waits for the
+ * run ahead on its target (`title`: that run's scenario; absent for an exploration); `no_flow` —
+ * an exploration ended without recording a step. A run without one shows its `error` as written.
+ */
+export type TestRunNote = { code: "waiting"; title?: string } | { code: "no_flow" };
+
+/** An untrusted stored note → a TestRunNote, or undefined. */
+export function readTestRunNote(v: unknown): TestRunNote | undefined {
+  if (typeof v !== "object" || v === null || Array.isArray(v)) return undefined;
+  const { code, title } = v as Record<string, unknown>;
+  if (code === "no_flow") return { code };
+  if (code === "waiting") return { code, ...(typeof title === "string" && title ? { title } : {}) };
+  return undefined;
+}
 
 export class TestScenarioCycleError extends Error {
   constructor(readonly scenarioId: string) {
@@ -497,12 +515,12 @@ export function testRunTargetLabel(t: TestRunTarget): string {
 /**
  * A card / issue from a run (decision 6): the title and the markdown body of the chosen issues.
  * English section heads like a finding's; the notes are the agent's own words. The operator edits
- * both in the filing dialog before anything is created. One issue → its own title.
+ * both in the filing dialog before anything is created. One issue → its own title; several →
+ * `null`, and the UI names the card in the operator's language (a counted, pluralized phrase).
  */
-export function renderTestRunTask(scenario: string, issues: readonly TestRunIssue[], origin: TestRunOrigin): { title: string; description: string } {
+export function renderTestRunTask(scenario: string, issues: readonly TestRunIssue[], origin: TestRunOrigin): { title: string | null; description: string } {
   const one = issues.length === 1 ? issues[0] : undefined;
-  const many = origin.exploration ? `Дослідницьке тестування${scenario ? ` «${scenario}»` : ""}` : `Тестування «${scenario}»`;
-  const title = (one ? (scenario ? `${scenario}: ${one.title}` : one.title) : `${many}: ${issues.length} проблем`).slice(0, 120);
+  const title = one ? (scenario ? `${scenario}: ${one.title}` : one.title).slice(0, 120) : null;
   const out: string[] = [];
   for (const [i, issue] of issues.entries()) {
     if (!one) out.push(`## ${i + 1}. ${issue.title}`);

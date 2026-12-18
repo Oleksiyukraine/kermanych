@@ -45,7 +45,7 @@ import { liveChat } from "./live-chat";
 const body = (name: string): string => {
   const hit = DEFAULT_HELPERS.find((h) => h.name === name);
   if (!hit) throw new Error(`no such helper: ${name}`);
-  return hit.body.trim();
+  return hit.body.uk.trim();
 };
 
 const trigger = (pattern: string): AiTrigger => ({

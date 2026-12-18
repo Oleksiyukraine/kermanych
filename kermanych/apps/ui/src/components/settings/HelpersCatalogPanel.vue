@@ -33,13 +33,13 @@
       <li v-for="h in DEFAULT_HELPERS" :key="h.name" class="hp__row">
         <div class="hp__head">
           <span class="hp__name mono">/{{ h.name }}</span>
-          <span class="hp__label">{{ h.label }}</span>
+          <span class="hp__label">{{ t(`kit.helperPicker.helpers.${h.name}.label`) }}</span>
           <span class="hp__badge" :class="{ 'hp__badge--keyword': h.kind === 'keyword' }">
             {{ h.kind === 'keyword' ? t('aiTeam.helpersCatalog.kindKeyword') : t('aiTeam.helpersCatalog.kindDirective') }}
           </span>
         </div>
-        <p class="hp__hint">{{ h.hint }}</p>
-        <pre class="hp__body mono">{{ h.body }}</pre>
+        <p class="hp__hint">{{ t(`kit.helperPicker.helpers.${h.name}.hint`) }}</p>
+        <pre class="hp__body mono">{{ h.body[locale] }}</pre>
       </li>
     </ul>
 
@@ -48,10 +48,10 @@
       <li v-for="c in DEFAULT_COMMANDS" :key="c.name" class="hp__row">
         <div class="hp__head">
           <span class="hp__name mono">/{{ c.name }}</span>
-          <span class="hp__label">{{ c.label }}</span>
+          <span class="hp__label">{{ t(`kit.helperPicker.commands.${c.name}.label`) }}</span>
           <span class="hp__badge hp__badge--command">{{ t('aiTeam.helpersCatalog.kindCommand') }}</span>
         </div>
-        <p class="hp__hint">{{ c.hint }}</p>
+        <p class="hp__hint">{{ t(`kit.helperPicker.commands.${c.name}.hint`) }}</p>
       </li>
     </ul>
   </section>
@@ -62,9 +62,11 @@
 // compile-time constant of the app, identical for every project, workspace and machine, so
 // this panel makes no api call and no cloud query. It keeps the stance AiAgentEditor takes for
 // an agent's instruction: the text shown IS the text the model gets, not a description of it —
-// what it does NOT have is a project override, because a helper is a harness command.
+// what it does NOT have is a project override, because a helper is a harness command. The body
+// shown is the one the model gets in the current UI language (the api expands in it too).
 import { DEFAULT_COMMANDS, DEFAULT_HELPERS } from '@kermanych/core';
 import { useI18n } from 'vue-i18n';
+import { locale } from '../../lib/locale';
 
 const { t } = useI18n();
 </script>

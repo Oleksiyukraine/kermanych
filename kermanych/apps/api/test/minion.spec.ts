@@ -431,7 +431,11 @@ describe("the claim", () => {
 
     // «a» is back in the backlog and oldest: it fails again, and the minion pauses.
     await minion.poll();
-    expect(minion.state()).toMatchObject({ failures: 2, pause: { code: "failures", detail: "«Broken A»: fatal: invalid reference" } });
+    expect(minion.state()).toMatchObject({
+      failures: 2,
+      pause: { code: "failures", title: "Broken A", result: { outcome: "failed", code: "launch_failed", reason: "fatal: invalid reference" } },
+    });
+    expect(minion.state().pause?.error).toBeUndefined();
     await minion.poll();
     expect(claims).toEqual(["a", "a"]);
     // Resumed with «a» gone: «b», already the user's, fails too and keeps that assignment.
@@ -810,7 +814,7 @@ describe("the run protocol", () => {
 
     await vi.waitFor(() => expect(row(second.id).minionResult).toEqual({ outcome: "needs_decision", code: "no_pr" }));
     expect(row(second.id).status).toBe("in_review");
-    expect(minion.state()).toMatchObject({ failures: 2, pause: { code: "failures", detail: "«Second»: no_pr" } });
+    expect(minion.state()).toMatchObject({ failures: 2, pause: { code: "failures", title: "Second", result: { outcome: "needs_decision", code: "no_pr" } } });
 
     minion.update({ paused: false });
     expect(minion.state().failures).toBe(0);

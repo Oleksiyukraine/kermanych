@@ -25,6 +25,25 @@ export function withFilings(run: TestRun, refs: readonly string[], target: Findi
 
 type Tr = (key: string, named?: Record<string, unknown>) => string;
 
+// The `error` an exploration that recorded no step was stored with before runs carried a note.
+const LEGACY_NO_FLOW = 'Агент завершив дослідження, не записавши жодного кроку';
+
+/**
+ * A run's `error` in the operator's words: its structured note when it has one (what a queued run
+ * waits for, an exploration that built nothing), else the text as it was stored. '' for none.
+ */
+export function runNoteText(t: Tr, run: Pick<TestRun, 'error' | 'note' | 'target'>): string {
+  const note = run.note;
+  if (note?.code === 'waiting') {
+    const title = note.title || t('testing.run.waitExploration');
+    return run.target.kind === 'branch'
+      ? t('testing.run.waitBranch', { branch: run.target.branch, title })
+      : t('testing.run.waitSession', { session: run.target.sessionName, title });
+  }
+  if (note?.code === 'no_flow' || run.error === LEGACY_NO_FLOW) return t('testing.run.noFlow');
+  return run.error ?? '';
+}
+
 /** A refused scenario write in the operator's words; anything else keeps its own message. */
 export function scenarioErrorText(e: unknown, t: Tr, titleOf: (id: string) => string | undefined): string {
   if (e instanceof TestScenarioCycleError) return t('testing.errors.cycle', { title: titleOf(e.scenarioId) ?? '—' });
