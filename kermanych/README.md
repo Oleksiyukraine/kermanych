@@ -1265,6 +1265,11 @@ for the author, `select` for `service_role` only), its rate-limit trigger and th
 adds, and no older client reads it, but push it before shipping a client that has the form:
 until then «Надіслати» fails with the database's «table not found».
 
+`20261220090000_app_feedback_telegram.sql` posts every new `app_feedback` row to the
+maintainers' Telegram chat: the trigger `app_feedback_notify_telegram` and the message builder
+`app_feedback_telegram_text` (see [Feedback](#feedback-надіслати-відгук)). It only adds, and no
+client changes, so push it whenever. It sends nothing until the two Vault secrets are set.
+
 `20261118090000_nail_game.sql` adds «Кімната відпочинку» (the nail game): the table `nail_game_scores` (insert-only for the
 player), its guard trigger and the function `nail_game_leaderboard` (see [Break game
 («Кімната відпочинку»)](#break-game-кімната-відпочинку)). It only adds, and no older client reads it, but push it
@@ -1685,6 +1690,36 @@ select f.created_at, p.github_username, f.kind, f.message, f.app_version, f.clie
 from public.app_feedback f join public.profiles p on p.id = f.user_id
 order by f.created_at desc;
 ```
+
+**Telegram.** Spec: `docs/specs/2026-12-20-feedback-telegram.md`. The database also posts each
+new report to the maintainers' Telegram chat through the team's bot
+(`20261220090000_app_feedback_telegram.sql`, an `after insert` trigger calling the Bot API through
+`pg_net`). The message is plain text: the kind and `@github-name`, the version, `desktop`/`web`,
+the language and the screen, how many screenshots there are, the report (cut at 3500 characters)
+and the row's `id`. Screenshots are not attached: open them in Storage → `feedback-images`. The
+request is sent after the commit and nothing waits for it, so a Telegram outage never loses or
+delays a report; the table stays the full archive. The text and the GitHub name pass through
+Telegram's servers, and a bot chat is not end-to-end encrypted.
+
+Set it up once per project:
+
+1. Create a bot with @BotFather (`/newbot`) and keep the token.
+2. Add the bot to the maintainers' group and send `/start@<bot_name>` there. Open
+   `https://api.telegram.org/bot<token>/getUpdates`; `message.chat.id` is the chat id (a group's
+   is negative).
+3. In the dashboard's SQL Editor:
+
+   ```sql
+   select vault.create_secret('<token>', 'feedback_telegram_bot_token');
+   select vault.create_secret('<chat id>', 'feedback_telegram_chat_id');
+   ```
+
+To change a value, use `vault.update_secret((select id from vault.secrets where name = '…'), '<new value>')`.
+To switch it off, use `delete from vault.secrets where name in ('feedback_telegram_bot_token', 'feedback_telegram_chat_id')`.
+If a report did not arrive, the answers from Telegram are in
+`select status_code, content, created from net._http_response order by created desc limit 5`
+(`pg_net` keeps them for 6 hours): `401` is a wrong token, `400 chat not found` is a wrong chat id
+or a bot that is not in the group.
 
 A `before insert` trigger allows 10 reports per user per hour; the eleventh is refused with
 `feedback_rate_limited`, which the form shows as «Забагато відгуків за годину».
