@@ -203,6 +203,7 @@ describe('the voice store bridges GPT-Live and the agent', () => {
   const said = () => sentOf('session.commentary.append').map((e) => e.content);
   function agentReplies(text: string) {
     reduce!({ type: 'session_update', session: session({ status: 'thinking' }) });
+    reduce!({ type: 'transcript_append', sessionId: 's1', entry: { kind: 'user_text', id: 'u1', at: Date.now(), text: 'розкажи', via: 'voice' } });
     reduce!({ type: 'transcript_append', sessionId: 's1', entry: entry('assistant_text', 'a1', text) });
     reduce!({ type: 'session_update', session: session({ status: 'done' }) });
   }

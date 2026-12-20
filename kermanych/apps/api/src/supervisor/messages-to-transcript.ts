@@ -72,6 +72,8 @@ export function messagesToTranscript(messages: unknown[], opts?: { skillSource?:
           ...(spoken !== null ? { via: "voice" as const } : {}),
         });
     } else if (m.role === "assistant") {
+      // The live path marks the text of a message the provider's stream cut; so does a reload.
+      const cutPart = m.stopReason === "error" ? parts.findLast((p) => p.type === "text" && p.text?.trim()) : undefined;
       for (const p of parts) {
         if (p.type === "thinking" && p.thinking?.trim())
           entries.push({
@@ -81,7 +83,8 @@ export function messagesToTranscript(messages: unknown[], opts?: { skillSource?:
             ...(m.duration === undefined ? {} : { ms: m.duration }),
             ...(m.usage?.output === undefined ? {} : { tokens: m.usage.output }),
           });
-        else if (p.type === "text" && p.text?.trim()) entries.push({ kind: "assistant_text", id: `h${++seq}`, at, text: p.text });
+        else if (p.type === "text" && p.text?.trim())
+          entries.push({ kind: "assistant_text", id: `h${++seq}`, at, text: p.text, ...(p === cutPart ? { cut: true as const } : {}) });
         else if (p.type === "toolCall") {
           const id = `h${++seq}`;
           if (p.arguments) pendingArgs.set(id, p.arguments);

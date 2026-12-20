@@ -39,6 +39,7 @@ import {
   disputeReplyPrompt,
   draftStepsPrompt,
   expandScenario,
+  finalReply,
   finalizePlan,
   finishedRunStatus,
   isGitBranchName,
@@ -67,7 +68,6 @@ import {
   type TestScenario,
   type TestStep,
   type ThinkingLevel,
-  type TranscriptEntry,
 } from "@kermanych/core";
 import {
   downloadTestRunImage,
@@ -171,14 +171,6 @@ function waitNote(target: TestRunTarget, title: string): { error: string; note: 
   const named = title || EXPLORATION_TITLE;
   const error = target.kind === "branch" ? `Чекає: на гілці ${target.branch} іде "${named}"` : `Чекає: у сесії «${target.sessionName}» іде "${named}"`;
   return { error, note: { code: "waiting", ...(title ? { title } : {}) } };
-}
-
-function lastAssistantText(entries: readonly TranscriptEntry[]): string {
-  for (let i = entries.length - 1; i >= 0; i--) {
-    const e = entries[i]!;
-    if (e.kind === "assistant_text" && e.text.trim()) return e.text.trim();
-  }
-  return "";
 }
 
 function errText(err: unknown): string {
@@ -459,7 +451,7 @@ export class TestingService implements OnModuleInit, OnModuleDestroy {
   private async finish(d: Driven, how: "done" | "error" | "stopped", detail?: string): Promise<void> {
     d.sub?.unsubscribe();
     const outcome = d.stopAsked ? "stopped" : how;
-    const summary = d.sessionId ? lastAssistantText(this.supervisor.getTranscript(d.sessionId)) : "";
+    const summary = d.sessionId ? (finalReply(this.supervisor.getTranscript(d.sessionId))?.text.trim() ?? "") : "";
     const at = new Date().toISOString();
     let written = false;
     try {

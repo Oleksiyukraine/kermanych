@@ -253,13 +253,3 @@ export const VOICE_SILENCE_HANGUP_MS = 180_000;
 export function shouldHangUp(lastActivityAt: number, agentBusy: boolean, now: number): boolean {
   return !agentBusy && now - lastActivityAt >= VOICE_SILENCE_HANGUP_MS;
 }
-
-/** The reply to speak when a turn ends: the last assistant message after the last operator message. */
-export function finalReply(transcript: readonly TranscriptEntry[]): Extract<TranscriptEntry, { kind: "assistant_text" }> | undefined {
-  for (let i = transcript.length - 1; i >= 0; i--) {
-    const e = transcript[i]!;
-    if (e.kind === "assistant_text") return e;
-    if (e.kind === "user_text") return undefined;
-  }
-  return undefined;
-}

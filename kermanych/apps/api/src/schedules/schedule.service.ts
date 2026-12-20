@@ -691,7 +691,7 @@ export class ScheduleService implements OnModuleInit, OnModuleDestroy {
         if (this.finish(run, { status: "skipped", reason: "usage_limit" })) this.slip(t, { ...run, status: "skipped", reason: "usage_limit" }, { text: reasonText("usage_limit"), late });
         return;
       }
-      const { answer, notes } = splitRunNotes(readTurn(events, notices, startedAt).raw);
+      const { answer, notes } = splitRunNotes(readTurn(events, notices, startedAt).reply);
       const body = answer.trim();
       const summary = firstLine(body);
       if (this.finish(run, { status: "done", summary, ...(notes ? { notes } : {}) }))

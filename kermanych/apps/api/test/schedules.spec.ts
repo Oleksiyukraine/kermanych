@@ -272,6 +272,29 @@ function limitStop(child: FakeChild, retryAfterMs: number) {
   child.emit({ type: "agent_end", isTerminal: true } as unknown as RpcEvent);
 }
 
+// A turn whose final reply the provider's stream cut twice, as omp ends it (the runs of
+// 2026-12-19): a remark and a tool call, then the reply in three messages, each going on from the
+// character the one before stopped at.
+const CUT_REPLY = ["Пропоную фічу «Пробудження».\n\nПодробиці нижче.", "- **17.12:** не вдалося.\n\n## Notes for the next run\n- спільні «Зн", "ахідки» (11-23)."];
+function cutAnswer(child: FakeChild) {
+  const said = (text: string, stopReason: string) => {
+    child.emit({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: text } } as unknown as RpcEvent);
+    const error = stopReason === "error" ? { errorMessage: "The socket connection was closed unexpectedly before the response completed" } : {};
+    child.emit({ type: "message_end", message: { role: "assistant", stopReason, ...error } } as unknown as RpcEvent);
+  };
+  child.emit({ type: "agent_start" } as RpcEvent);
+  said("Дивлюся журнали.", "toolUse");
+  child.emit({ type: "tool_execution_start", toolName: "bash", toolCallId: "c1", args: { command: "ls" } } as RpcEvent);
+  child.emit({ type: "tool_execution_end", toolName: "bash", toolCallId: "c1", isError: false, result: { content: [{ type: "text", text: "ok" }] } } as RpcEvent);
+  said(CUT_REPLY[0]!, "error");
+  said(CUT_REPLY[1]!, "error");
+  said(CUT_REPLY[2]!, "stop");
+  child.emit({ type: "agent_end", isTerminal: true } as unknown as RpcEvent);
+}
+// What the cut turn above records: the whole final reply, mended where it broke.
+const CUT_RUN = { status: "done", summary: "Пропоную фічу «Пробудження».", notes: "- спільні «Знахідки» (11-23)." };
+const CUT_BODY = "Пропоную фічу «Пробудження».\n\nПодробиці нижче.\n- **17.12:** не вдалося.";
+
 const childIn = (cwd: string) => spawns.find((s) => s.opts.cwd === cwd)?.child;
 
 beforeEach(() => {
@@ -601,6 +624,21 @@ describe("a project run", () => {
     expect(hold).toHaveBeenLastCalledWith(false);
   });
 
+  it("records the whole final reply of a turn the provider's stream cut, its notes included", async () => {
+    const { svc, registry, bindProject, slips } = make();
+    bindProject("p1");
+    at("2026-11-06T18:00:00Z");
+    const task = await svc.create(agentDraft());
+    at("2026-11-06T19:00:20Z");
+    await svc.tick();
+    const session = registry.listSessions().find((s) => s.schedule?.id === task.id)!;
+    const run = registry.listScheduleRuns(task.id)[0]!;
+
+    cutAnswer(childIn(session.worktreePath!)!);
+    expect(registry.getScheduleRun(run.id)).toMatchObject(CUT_RUN);
+    expect(slips().at(-1)).toMatchObject({ status: "done", text: CUT_RUN.summary, body: CUT_BODY });
+  });
+
   it("deletes the card when the launch fails", async () => {
     const { svc, registry, bindProject, slips } = make();
     bindProject("p1");
@@ -880,6 +918,19 @@ describe("memory between runs", () => {
     // A run that left no notes does not hide the last ones.
     at("2026-11-09T08:00:00Z");
     expect((await nextRun(svc, registry, task.id)).prompt).toContain("Переглянуто до 6 листопада.");
+  });
+
+  it("keeps the whole final reply of a turn the provider's stream cut, without the remarks before its tools", async () => {
+    const { svc, registry, slips } = make();
+    at("2026-11-06T08:00:00Z");
+    const task = await svc.create(draft({ kind: "agent", name: "Новини", prompt: "Збери новини" }));
+    const first = await nextRun(svc, registry, task.id);
+    cutAnswer(spawns.at(-1)!.child);
+    await vi.waitFor(() => expect(registry.getScheduleRun(first.run.id)).toMatchObject(CUT_RUN));
+    expect(slips().at(-1)).toMatchObject({ status: "done", text: CUT_RUN.summary, body: CUT_BODY });
+
+    at("2026-11-07T08:00:00Z");
+    expect((await nextRun(svc, registry, task.id)).prompt).toContain(CUT_RUN.notes);
   });
 
   it("stops handing on notes the operator cleared, while the run keeps them", async () => {
