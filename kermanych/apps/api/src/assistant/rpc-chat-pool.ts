@@ -12,6 +12,7 @@
 import { Logger } from "@nestjs/common";
 import {
   INTERACTIVE_UI_METHODS,
+  finalReply,
   shortPath,
   type ImageInput,
   type Notice,
@@ -98,7 +99,8 @@ export type ChatPoolConfig<X> = {
 };
 
 // The prose and the accounting of one finished turn, read off its events.
-export type ChatTurnRead = { raw: string; usage?: Usage; model?: string };
+// `raw`: every text of the turn; `reply`: only its final reply (finalReply), what a scheduled run answers.
+export type ChatTurnRead = { raw: string; reply: string; usage?: Usage; model?: string };
 
 // Where a streamed turn's progress goes as it happens (docs/specs/2026-11-15-faster-assistant-
 // answers.md, decisions 4 and 6): the prose as omp writes it, and each tool the model starts.
@@ -438,6 +440,7 @@ export function readTurn(events: RpcEvent[], notices: Notice[], startedAt: numbe
   const { usage, model } = sumTurnUsage(events, startedAt);
   return {
     raw: texts.join("\n\n"),
+    reply: finalReply(entries)?.text ?? "",
     ...(usage === undefined ? {} : { usage }),
     ...(model === undefined ? {} : { model }),
   };

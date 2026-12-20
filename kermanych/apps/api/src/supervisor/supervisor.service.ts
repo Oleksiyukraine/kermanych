@@ -62,6 +62,7 @@ import {
   reduceStatus,
   ACTIVE_STATUSES,
   UNFINISHED_STATUSES,
+  finalReply,
   limitStopOf,
   limitClock,
   LIMIT_AUTO_RESUME_MAX,
@@ -7632,9 +7633,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     this.scheduleEnds.next({ sessionId: id, scheduleId: run.scheduleId, ...end });
   }
 
-  // The turn settled: its last assistant text is the answer, whose first line is the summary.
+  // The turn settled: its final reply is the answer, whose first line is the summary.
   private onScheduleTurnEnd(id: string, transcript: readonly TranscriptEntry[]): void {
-    const answer = transcript.findLast((e): e is Extract<TranscriptEntry, { kind: "assistant_text" }> => e.kind === "assistant_text");
+    const answer = finalReply(transcript);
     this.endScheduleRun(id, { outcome: "done", ...(answer ? { answer: answer.text } : {}) });
   }
 

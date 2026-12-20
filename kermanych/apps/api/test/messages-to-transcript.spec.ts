@@ -34,6 +34,17 @@ test("skips empty/whitespace reasoning parts", () => {
   expect(out).toEqual([{ kind: "assistant_text", id: "h1", at: 1, text: "x" }]);
 });
 
+test("marks the text of a message the provider's stream cut, as the live stream does", () => {
+  const out = entriesOf([
+    { role: "assistant", stopReason: "error", content: [{ type: "text", text: "спільні «Зн" }] },
+    { role: "assistant", stopReason: "stop", content: [{ type: "text", text: "ахідки»" }] },
+  ]);
+  expect(out).toEqual([
+    { kind: "assistant_text", id: "h1", at: 1, text: "спільні «Зн", cut: true },
+    { kind: "assistant_text", id: "h2", at: 2, text: "ахідки»" },
+  ]);
+});
+
 test("prefers the message timestamp over the ordering counter", () => {
   const out = entriesOf([{ role: "user", timestamp: 1_700_000_000_000, content: [{ type: "text", text: "hi" }] }]);
   expect(out).toEqual([{ kind: "user_text", id: "h1", at: 1_700_000_000_000, text: "hi" }]);

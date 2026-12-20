@@ -1,9 +1,8 @@
 import { describe, expect, it } from "vitest";
-import type { RpcExtensionUIRequest, TranscriptEntry } from "../src/types";
+import type { RpcExtensionUIRequest } from "../src/types";
 import {
   COMMENTARY_CHUNK_CHARS,
   delegationAction,
-  finalReply,
   parseUiAnswer,
   shouldHangUp,
   takeUtterance,
@@ -130,18 +129,6 @@ describe("toCommentaryChunks", () => {
     expect(chunks.length).toBeGreaterThan(1);
     for (const c of chunks) expect(c.length).toBeLessThanOrEqual(COMMENTARY_CHUNK_CHARS);
     expect(chunks.join(" ").replace(/\s+/g, " ")).toBe(text.replace(/\s+/g, " "));
-  });
-});
-
-describe("finalReply", () => {
-  const e = (kind: "user_text" | "assistant_text", id: string): TranscriptEntry => ({ kind, id, at: 0, text: id });
-
-  it("is the last assistant message after the operator's last message", () => {
-    expect(finalReply([e("user_text", "u1"), e("assistant_text", "a1"), e("assistant_text", "a2")])?.id).toBe("a2");
-  });
-
-  it("is nothing when the operator spoke last", () => {
-    expect(finalReply([e("assistant_text", "a1"), e("user_text", "u1")])).toBeUndefined();
   });
 });
 

@@ -353,7 +353,9 @@ export type TranscriptEntry =
   // `via: "voice"`: said in a voice conversation (docs/specs/2026-11-02-voice-conversation.md) —
   // `text` is the operator's own words; the child received them under the voice note (voice-bridge.ts).
   | { kind: "user_text"; id: string; at: number; text: string; images?: string[]; via?: "voice" }
-  | { kind: "assistant_text"; id: string; at: number; text: string }
+  // `cut`: the provider's stream broke off inside this message (`stopReason: "error"`); omp goes on
+  // with the text in its next message, from the character it stopped at (final-reply.ts).
+  | { kind: "assistant_text"; id: string; at: number; text: string; cut?: true }
   | { kind: "assistant_thinking"; id: string; at: number; text: string; ms?: number; tokens?: number }
   // `images`: the screenshots (and any other image block) the result carried, as shot names the
   // api serves from GET /sessions/:id/shots/:name (docs/specs/2026-12-18-agent-screenshots.md).
