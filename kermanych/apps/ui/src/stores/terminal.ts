@@ -12,6 +12,7 @@ import { SOCKET_ORIGIN, installRefusalRetry, installVisibilityResync } from '../
 import { globalTr } from '../boot/i18n';
 import { useOrchestrator } from './orchestrator';
 import { panelTerminals } from '../lib/native-session';
+import { trackFeature } from '../lib/telemetry';
 
 // What an attached view hands the store: `reset` repaints from the replay (on attach, and
 // again after a reconnect, whose room join replays the same history), `data` is the stream.
@@ -197,6 +198,7 @@ export const useTerminal = defineStore('terminal', () => {
       }
       add(reply.terminal);
       setActive(projectId, reply.terminal.id);
+      trackFeature('terminal');
       return reply.terminal;
     } finally {
       const rest = { ...opening.value };

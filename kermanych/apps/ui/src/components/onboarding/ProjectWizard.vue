@@ -278,6 +278,7 @@ import type { GitCloneState, GitInspect, GitProvider, GitRepo } from '@kermanych
 import { useOrchestrator } from 'stores/orchestrator';
 import { useProjects } from 'stores/projects';
 import { api, ApiError } from '../../lib/api';
+import { track } from '../../lib/telemetry';
 import { PLATFORM_CHOICES } from '../../lib/settings';
 import { useAsyncAction, errorText } from '../../composables/useAsyncAction';
 import { useLoadPhase } from '../../composables/useLoadPhase';
@@ -794,12 +795,25 @@ const { run: runCreation, busy: creating } = useAsyncAction(
     }
     current = null;
     finished.value = true;
+    track(props.mode === 'create' ? 'project_created' : 'project_connected', {
+      method: 'wizard',
+      git_provider: tokenValue.value ? provider.value : 'none',
+      repo_source: source.value,
+    });
   },
   {
     onError: (e) => {
       const stage = current ?? 'bind';
       current = null;
       stages[stage] = 'failed';
+      track('project_wizard_failed', {
+        mode: props.mode,
+        stage,
+        repo_source: source.value,
+        auth_failed: e instanceof CloneEnded && e.state.authFailed,
+        cancelled: e instanceof CloneEnded && e.state.phase === 'cancelled',
+        ...(e instanceof ApiError && e.code ? { error_code: e.code } : {}),
+      });
       if (e instanceof CloneEnded) {
         const s = e.state;
         failure.value = {
@@ -829,6 +843,7 @@ const { run: cancelClone, busy: cancelling } = useAsyncAction(async () => {
 
 // Going back to the token after a refused clone: the clone runs again with the new token.
 watch(step, (s) => {
+  track('project_wizard_step_viewed', { mode: props.mode, step: s });
   if (s !== 'create' && failure.value?.stage === 'clone') {
     failure.value = null;
     stages.clone = 'pending';
@@ -841,6 +856,8 @@ const locked = computed(() => creating.value || leavingRepo.value || checkingTok
 
 function close(): void {
   if (locked.value) return;
+  // Left before the project was ready: where the first steps lose people.
+  if (!finished.value) track('project_wizard_closed', { mode: props.mode, step: step.value, failed: !!failure.value });
   emit('close');
 }
 

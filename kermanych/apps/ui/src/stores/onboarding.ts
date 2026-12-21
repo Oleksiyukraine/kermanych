@@ -5,6 +5,7 @@ import { useAuth } from './auth';
 import { useProjects } from './projects';
 import { useOrchestrator } from './orchestrator';
 import { IS_PREVIEW } from '../lib/preview';
+import { track } from '../lib/telemetry';
 
 // The first run (docs/specs/2026-11-18-first-run-and-project-wizard.md). Two surfaces share
 // this store:
@@ -176,18 +177,22 @@ export const useOnboarding = defineStore('onboarding', () => {
   }
 
   function toggleAck(key: string): void {
-    ack.value = ack.value.includes(key) ? ack.value.filter((k) => k !== key) : [...ack.value, key];
+    const done = !ack.value.includes(key);
+    ack.value = done ? [...ack.value, key] : ack.value.filter((k) => k !== key);
     persistAck();
+    if (done) track('onboarding_card_done', { card: key, via: 'checkbox' });
   }
 
   function markAck(key: string): void {
     if (ack.value.includes(key)) return;
     ack.value = [...ack.value, key];
     persistAck();
+    track('onboarding_card_done', { card: key, via: 'opened' });
   }
 
   function show(): void {
     open.value = true;
+    track('onboarding_checklist_opened', { done_count: doneCount.value, required_left: requiredLeft.value });
   }
 
   function hide(): void {
@@ -195,6 +200,7 @@ export const useOnboarding = defineStore('onboarding', () => {
   }
 
   function dismiss(): void {
+    track('onboarding_checklist_dismissed', { done_count: doneCount.value, required_left: requiredLeft.value });
     dismissed.value = true;
     try {
       localStorage.setItem(dismissKey(), '1');
@@ -216,6 +222,7 @@ export const useOnboarding = defineStore('onboarding', () => {
   const wizardSeq = ref(0);
 
   function openWizard(req: ProjectWizardRequest): void {
+    track('project_wizard_opened', { mode: req.mode, from_welcome_screen: welcomeState.value !== null });
     wizard.value = req;
     wizardSeq.value++;
   }

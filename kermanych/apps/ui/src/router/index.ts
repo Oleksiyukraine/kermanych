@@ -10,6 +10,7 @@ import {
 import routes from './routes';
 import { useAuth } from '../stores/auth';
 import { signInLoaderHold } from '../lib/sign-in-loader';
+import { track, trackScreen } from '../lib/telemetry';
 
 export default defineRouter(({ store }) => {
   const createHistory = process.env.SERVER
@@ -50,6 +51,7 @@ export default defineRouter(({ store }) => {
             // exchangeCodeForSession resolved in place. The sign-in loader gets
             // its minimum time first; the session or the route may change meanwhile.
             if (at === 'login' || at === 'auth-callback') {
+              track('sign_in_completed', { provider: auth.signInProvider });
               void signInLoaderHold().then(() => {
                 const still = Router.currentRoute.value.name;
                 if (auth.user && (still === 'login' || still === 'auth-callback')) {
@@ -80,6 +82,8 @@ export default defineRouter(({ store }) => {
     // persisted session landing straight on /auth/callback, where no `user`
     // transition happens for the watcher to see.
     if (auth.user && (to.name === 'login' || to.name === 'auth-callback')) {
+      // The browser build's OAuth return: the session was read before this first navigation.
+      if (to.name === 'auth-callback') track('sign_in_completed', { provider: auth.signInProvider });
       return { name: 'agents' };
     }
     return true;
@@ -87,6 +91,9 @@ export default defineRouter(({ store }) => {
 
   Router.afterEach((to) => {
     if (!to.matched.some((r) => r.meta.public === true)) writeLastRoute(to.fullPath);
+    // Product analytics: the route's name and its section, never its other params or query.
+    const section = to.params.section;
+    trackScreen(String(to.name ?? 'unknown'), typeof section === 'string' && section ? section : undefined);
   });
 
   return Router;

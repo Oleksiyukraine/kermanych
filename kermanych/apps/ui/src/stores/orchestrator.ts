@@ -40,6 +40,7 @@ import { isYourTurnEvent } from '../lib/attention';
 import { sessionOwner, sessionRepoIds } from '../lib/task-repos';
 import { bounceDock } from '../lib/dock';
 import { synergyOutgoing, type SynergyContext } from '../lib/synergy-outgoing';
+import { trackErrorShown, trackFeature, trackPrompt, trackSession } from '../lib/telemetry';
 import type { Task } from '@kermanych/cloud';
 
 // The persisted selection (see `savedSelection` in the store). Guarded both ways: a missing
@@ -302,8 +303,12 @@ export const useOrchestrator = defineStore('orchestrator', () => {
         selectedSessionId.value = undefined;
       }
     } else if (e.type === 'session_update') {
-      const prev = sessionById(e.session.id)?.status;
+      const before = sessionById(e.session.id);
+      const prev = before?.status;
       putSession(e.session);
+      // Product analytics: started, PR opened, merged, failed. Only after the snapshot, so a
+      // session that already existed is never counted as a new one.
+      if (snapshotReceived.value) trackSession(before, e.session);
       // A completed session («Завершити», a merged discussion/review) closes its chat pane:
       // there is nothing left to do in it. Only on the transition, so opening an already
       // merged card from «Завершені» (to read it or ↻ restore it) still shows the chat.
@@ -641,6 +646,7 @@ export const useOrchestrator = defineStore('orchestrator', () => {
     const drop = () => setOutgoing(id, (outgoing.value[id] ?? []).filter((m) => m.id !== msg.id));
     try {
       const res = await api.sendMessage(id, text, mode, images, opts.voice);
+      trackPrompt(sessionById(id), { mode, voice: !!opts.voice, has_images: !!images?.length });
       if (ctx?.picks.length) ctx.clear();
       settleOutgoing(id);
       if (outgoing.value[id]?.some((m) => m.id === msg.id)) setTimeout(drop, PENDING_TIMEOUT_MS);
@@ -702,6 +708,7 @@ export const useOrchestrator = defineStore('orchestrator', () => {
   // «Виконати тестування» (docs/specs/2026-11-04-qa-tester-agent.md): the api answers with the
   // tester child, which the caller selects. The child's own row also arrives as session_update.
   function runTester(id: string, scope: QaRunScope) {
+    trackFeature('qa_run');
     return api.runTester(id, scope);
   }
 
@@ -812,6 +819,7 @@ export const useOrchestrator = defineStore('orchestrator', () => {
   async function startPreview(id: string, restart = false, device: { platform?: DevicePlatform; base?: string } = {}) {
     const before = previews.value[id];
     const state = await api.startPreview(id, { restart, ...device });
+    trackFeature(device.platform ? 'device_preview' : 'live_preview', { restart, ...(device.platform ? { platform: device.platform } : {}) });
     if (restart || !previewLive(before)) await untilPreview(id, (s) => s !== before && s !== undefined);
     return state;
   }
@@ -994,6 +1002,7 @@ export const useOrchestrator = defineStore('orchestrator', () => {
   // Minimal transient notifications. notify() pushes a toast that auto-dismisses;
   // components read `toasts` and may dismiss one early.
   function notify(message: string, kind: Toast['kind'] = 'info', ms = 4000, action?: Toast['action']) {
+    if (kind === 'error') trackErrorShown(message);
     const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
     toasts.value = [...toasts.value, { id, message, kind, ...(action ? { action } : {}) }];
     setTimeout(() => dismissToast(id), ms);

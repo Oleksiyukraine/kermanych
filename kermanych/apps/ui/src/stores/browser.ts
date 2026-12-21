@@ -10,6 +10,7 @@ import { defineStore } from 'pinia';
 import { ref, watch } from 'vue';
 import { loadPicksTray, savePicksTray, type TrayPick } from '../lib/browser-picks';
 import { setTipKeepOut } from '../lib/tip';
+import { trackFeature } from '../lib/telemetry';
 import { globalTr } from '../boot/i18n';
 import { useOrchestrator } from './orchestrator';
 
@@ -149,6 +150,7 @@ export const useSessionBrowser = defineStore('sessionBrowser', () => {
   }
   // `ephemeral`: a «Тестувальник» run's view lives in its own in-memory partition.
   function navigate(sessionId: string, projectId: string, url: string, ephemeral = false): Promise<boolean> {
+    if (bridge && !ephemeral) trackFeature('session_browser');
     return bridge ? settled(bridge.navigate(sessionId, projectId, url, ephemeral)) : Promise.resolve(false);
   }
   // The running live preview: main keeps the path of a page on the previous preview's origin.

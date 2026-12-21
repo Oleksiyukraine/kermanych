@@ -1689,6 +1689,41 @@ order by f.created_at desc;
 A `before insert` trigger allows 10 reports per user per hour; the eleventh is refused with
 `feedback_rate_limited`, which the form shows as «Забагато відгуків за годину».
 
+## Product analytics (PostHog)
+
+Spec: `docs/specs/2026-12-21-posthog-product-analytics.md`; every event, where it is sent and its
+properties: `docs/analytics/tracking-plan.md`. The UI sends usage events to PostHog US Cloud
+through one wrapper, `apps/ui/src/lib/telemetry.ts`, to show the team how new users get through
+their first steps, which features are used, and where people hit errors.
+
+**Off unless the build has a key.** `VITE_POSTHOG_KEY` (the PostHog project key, `phc_…`, public
+by design) is compiled into the UI. The release workflow takes it from the repository
+**variable** `POSTHOG_PROJECT_KEY` (Settings → Secrets and variables → Actions → Variables). With no
+key — `pnpm dev`, a live preview, the tests, a release built without the variable — nothing is
+sent. To try it locally, put `VITE_POSTHOG_KEY` (and optionally `VITE_POSTHOG_HOST`, by default
+`https://us.i.posthog.com`) in `apps/ui/.env`, preferably for a separate PostHog project.
+
+**On by default, with a switch.** Налаштування → Застосунок → «Загальне» → «Надсилати статистику
+використання» turns it off on this machine (`localStorage` `kermanych.telemetry`).
+
+**What is sent.** A person is the Supabase user id, with `sign_in_provider` and `agent_provider`;
+every event carries `app_version`, `client` (`desktop`/`web`) and `ui_language`. Screens are route
+names (`$current_url` is `kermanych://app/<route>/<section>`), failed local api requests are path
+templates (`/sessions/:id/preview`), error toasts are scrubbed of URLs, emails, paths and ids.
+Autocapture records clicks, rage clicks and dead clicks with element text and attributes masked;
+uncaught exceptions go to PostHog error tracking with home folders removed from stack paths.
+Nothing loads from PostHog's CDN (`posthog-js/full/no-external`), there is no session recording,
+no surveys and no feature flags. Names, emails, GitHub handles, task, message and prompt texts,
+code, file paths, branch names and URLs are never sent.
+
+**Adding an event.** Add its name to `TelemetryEvent` (or the feature to `Feature`) in
+`lib/telemetry.ts`, send it with `track()` / `trackFeature()` from the store action or handler
+where the action succeeds, and add its row to the tracking plan in the same change.
+
+**Reading the data.** The repository's `.mcp.json` registers PostHog's read-only MCP server
+(`https://mcp.posthog.com/mcp?readonly=true…`, signed in with OAuth on first use), so agents
+working in this repository can query the events.
+
 ## Break game («Кімната відпочинку»)
 
 Specs: `docs/specs/2026-11-18-nail-hammer-minigame.md`, `docs/specs/2026-11-19-nail-game-ai-opponents.md`,

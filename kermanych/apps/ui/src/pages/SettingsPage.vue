@@ -637,6 +637,12 @@
           <div v-if="hasCapture" class="set__group">
             <ScreenCaptureSection />
           </div>
+          <!-- Product analytics (docs/specs/2026-12-21-posthog-product-analytics.md): on by
+               default, device-local, applied on click. -->
+          <div class="set__group">
+            <KCheckbox :model-value="telemetryOn" :label="t('settings.appGeneral.telemetry')" @update:model-value="setTelemetryEnabled" />
+            <p class="set__note">{{ t('settings.appGeneral.telemetryNote') }}</p>
+          </div>
           <!-- The app's version. It used to sit beside the logo; the header gave that room to
                the project switcher, and «what am I running» is a settings-page question. -->
           <div class="set__group">
@@ -1294,6 +1300,7 @@ import { errorText, useAsyncAction, useKeyedAction } from '../composables/useAsy
 import { useOptimisticValue } from '../composables/useOptimisticValue';
 import { useLoadPhase } from '../composables/useLoadPhase';
 import { dockBadgeOn, dockBounceOn } from '../lib/dock';
+import { setTelemetryEnabled, telemetryOn } from '../lib/telemetry';
 import { ASSISTANT_MASCOTS, assistantGestureOn, assistantMascot } from 'stores/assistant-overlay';
 import AssistantMascot from 'components/assistant/AssistantMascot.vue';
 import { voiceGatePick, voicePick } from '../lib/voice';

@@ -450,6 +450,8 @@ const { run: promote, busy: promoting } = useAsyncAction(async (projectId: strin
       store.projects.find((p) => p.id === projectId),
       userId,
     ),
+    [],
+    'research',
   );
   if (!card) return; // the board store has said why
   await store.promoteChat(s.id, card.id);

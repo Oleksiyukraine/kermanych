@@ -57,6 +57,7 @@ import type {
 import type { AttachedFile } from '../lib/files';
 import { globalTr } from '../boot/i18n';
 import { localizeNotice, localizeRejection } from '../lib/i18n-coded';
+import { trackFeature } from '../lib/telemetry';
 import { locale } from '../lib/locale';
 import { api } from '../lib/api';
 import { StreamedAnswer, type AssistantStep, type AssistantTurnEntry } from '../lib/streamed-answer';
@@ -572,6 +573,8 @@ export const useManagementChat = defineStore('management-chat', () => {
         store.projects.find((p) => p.id === project.id) ?? project,
         auth.user?.id ?? '',
       ),
+      [],
+      'management',
     );
     if (!created) {
       result(workspaceId, 'error', globalTr.t('management.chat.ticketCreateFailed', { title: action.ticket.title }));
@@ -776,6 +779,7 @@ export const useManagementChat = defineStore('management-chat', () => {
     // the composer disables its own send disc in exactly these three states. A turn of
     // files alone is a legitimate message — «ось документ» often has no words.
     if (busy.value || resetting.value || (!body && !attachments.length) || !workspaceId) return;
+    trackFeature('management_assistant_message', { section, files: attachments.length });
 
     // Appended before the request, so the operator's words are on screen while the model
     // thinks — a turn that takes twenty seconds must not look like a dropped keystroke.

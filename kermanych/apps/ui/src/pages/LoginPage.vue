@@ -31,6 +31,7 @@ import { useI18n } from 'vue-i18n';
 import { useAuth, type SignInProvider } from 'stores/auth';
 import KBtn from 'components/kit/KBtn.vue';
 import AuthLoader from 'components/auth/AuthLoader.vue';
+import { scrub, track } from '../lib/telemetry';
 
 // Brand names, not translated.
 const PROVIDER_LABEL: Record<SignInProvider, string> = {
@@ -52,10 +53,12 @@ const { t } = useI18n();
 async function signIn(provider: SignInProvider): Promise<void> {
   busy.value = true;
   error.value = null;
+  track('sign_in_started', { provider });
   try {
     await auth.signIn(provider);
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e);
+    track('sign_in_failed', { provider, error: scrub(error.value) });
     busy.value = false;
   }
 }

@@ -22,6 +22,7 @@ import {
   type ScheduledTask,
 } from '@kermanych/core';
 import { api } from '../lib/api';
+import { trackFeature } from '../lib/telemetry';
 import { useAuth } from './auth';
 import { useOrchestrator } from './orchestrator';
 
@@ -170,6 +171,7 @@ export const useSchedules = defineStore('schedules', () => {
 
   async function runNow(id: string): Promise<ScheduleRun> {
     const { run } = await api.runSchedule(id);
+    trackFeature('schedule_run_now');
     putRun(run);
     return run;
   }

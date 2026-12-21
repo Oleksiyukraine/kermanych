@@ -12,6 +12,7 @@ import {
   type NailGameLeaderRow,
 } from '@kermanych/cloud';
 import { globalTr } from '../boot/i18n';
+import { trackFeature } from '../lib/telemetry';
 import { useAuth } from './auth';
 import { useOrchestrator } from './orchestrator';
 import { useProjects } from './projects';
@@ -106,6 +107,7 @@ export const useNailGame = defineStore('nail-game', () => {
   }
 
   function show(): void {
+    trackFeature('break_game');
     open.value = true;
     void loadBoard();
     void loadCatalog();

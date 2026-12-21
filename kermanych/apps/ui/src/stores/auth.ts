@@ -16,6 +16,7 @@ import {
 import type { AgentProvider, AgentLanguage, SkillImprovementLevel } from '@kermanych/core';
 import { api, setAuthToken, setUnauthorizedHandler } from '../lib/api';
 import { IS_PREVIEW, PREVIEW_USER_ID } from '../lib/preview';
+import { forgetUser, identifyUser, track } from '../lib/telemetry';
 import { useOrchestrator } from './orchestrator';
 import { globalTr } from '../boot/i18n';
 
@@ -68,6 +69,9 @@ export const useAuth = defineStore('auth', () => {
   // /auth/v1/settings. GitHub until that read answers, and after a failed or empty one: it is
   // the provider every Kermanych backend has had from the start, so the screen always has a way in.
   const signInProviders = ref<SignInProvider[]>(['github']);
+  // The provider the current session signed in with (Supabase's `app_metadata.provider`), for
+  // product analytics; null while signed out.
+  const signInProvider = ref<string | null>(null);
 
   let resolveReady: () => void = () => undefined;
   // Resolves once the initial session (if any) has been read and handed to the
@@ -123,6 +127,9 @@ export const useAuth = defineStore('auth', () => {
         avatar_url?: string;
       };
       user.value = { id: session.user.id, ...(session.user.email ? { email: session.user.email } : {}) };
+      const appMeta = (session.user.app_metadata ?? {}) as { provider?: string };
+      signInProvider.value = appMeta.provider ?? null;
+      if (fresh) identifyUser(session.user.id, { sign_in_provider: signInProvider.value });
       profile.value = {
         id: session.user.id,
         // `exactOptionalPropertyTypes` is on: an explicit `undefined` is not the
@@ -143,6 +150,7 @@ export const useAuth = defineStore('auth', () => {
         provider.value = await getMyAgentProvider(client);
         providerUnset.value = provider.value === null;
         providerFor = session.user.id;
+        if (provider.value) identifyUser(session.user.id, { agent_provider: provider.value });
       } catch {
         if (providerFor !== session.user.id) {
           provider.value = null;
@@ -167,6 +175,9 @@ export const useAuth = defineStore('auth', () => {
     }
 
     const had = accessToken.value;
+    if (user.value) track('signed_out');
+    forgetUser();
+    signInProvider.value = null;
     user.value = null;
     profile.value = null;
     accessToken.value = null;
@@ -231,6 +242,7 @@ export const useAuth = defineStore('auth', () => {
     // cannot bounce back in.
     setUnauthorizedHandler(() => {
       if (!user.value) return;
+      track('session_expired');
       ui.notify(globalTr.t('common.notify.sessionExpired'), 'error');
       void signOut();
     });
@@ -313,6 +325,8 @@ export const useAuth = defineStore('auth', () => {
 
   async function chooseProvider(next: AgentProvider): Promise<void> {
     await setMyAgentProvider(client, next);   // cloud = source of truth
+    track('ai_provider_chosen', { provider: next, first_run: providerUnset.value });
+    if (user.value) identifyUser(user.value.id, { agent_provider: next });
     provider.value = next;
     providerUnset.value = false;
     providerFor = user.value?.id;
@@ -345,6 +359,7 @@ export const useAuth = defineStore('auth', () => {
     ready,
     init,
     signInProviders,
+    signInProvider,
     signIn,
     signOut,
     chooseProvider,

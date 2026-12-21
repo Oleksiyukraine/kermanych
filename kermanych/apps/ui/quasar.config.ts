@@ -73,8 +73,9 @@ export default defineConfig((ctx) => {
   return {
     // app boot files (/src/boot) — order matters. `splash` mounts the start-up loader and needs
     // the tokens and the messages; none of the three talks to the local api. `backend` then holds
-    // every later boot until main's local api listens.
-    boot: ['tokens', 'i18n', 'splash', 'backend', 'tip', 'supabase'],
+    // every later boot until main's local api listens. `telemetry` (product analytics) comes
+    // before `supabase`, which identifies the restored user.
+    boot: ['tokens', 'i18n', 'telemetry', 'splash', 'backend', 'tip', 'supabase'],
 
     // global CSS (/src/css)
     css: ['app.scss'],
