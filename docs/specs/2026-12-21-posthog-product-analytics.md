@@ -69,8 +69,12 @@ The operator chose 1–4 in the decision form; the others follow from the code.
     transitions (pure `sessionEvents(before, after)`), after the snapshot, so they cover every way
     a session starts (task form, trackers, ЦУК, minion, schedules) and never count a session that
     already existed.
-11. **Read access for agents.** `.mcp.json` registers PostHog's read-only MCP server
-    (`mcp.posthog.com`, OAuth) with the same feature set the MCP catalog uses for the «Маркетолог».
+11. **Read access for agents.** `.mcp.json` and `.codex/config.toml` register PostHog's read-only
+    MCP server (`mcp.posthog.com`) with the same feature set the MCP catalog uses for the
+    «Маркетолог». It signs in with a personal API key (`Authorization: Bearer
+    ${POSTHOG_PERSONAL_API_KEY}`, the value in the gitignored `.env`; key scopes Read only, one
+    project), not OAuth: OAuth needs an interactive `/mcp` sign-in inside each harness, which
+    Kermanych's UI does not offer, while a key works at once in omp, Claude Code and codex.
 
 ## Changes
 
@@ -92,7 +96,7 @@ The operator chose 1–4 in the decision form; the others follow from the code.
   Менеджмент chat, decision form, break game).
 - `pages/SettingsPage.vue`, `i18n/{uk,en}/index.ts`: the switch and its note.
 - `.github/workflows/release.yml`: `VITE_POSTHOG_KEY: ${{ vars.POSTHOG_PROJECT_KEY }}` in Build.
-- `.mcp.json`: the `posthog` server.
+- `.mcp.json`, `.codex/config.toml`: the `posthog` server, with the bearer key from `.env`.
 - `apps/ui/test/telemetry.spec.ts` (new): the gate, the init config, the switch, sign-out reset,
   throttling, path templates, scrubbing, URL rewriting, session transitions.
 
@@ -108,10 +112,12 @@ The operator chose 1–4 in the decision form; the others follow from the code.
   tags and positions only, then `sign_in_started` with `provider: github`.
 - Live preview, Налаштування → Застосунок → «Загальне»: the switch shows, on by default, with its
   note; turning it off and on writes `0` / `1` to `kermanych.telemetry`.
+- PostHog MCP with the operator's read-only key from `.env`: connected (one `exec` tool), and
+  `execute-sql` over `events` in project 834080 answered (no rows yet — nothing has been released
+  with the key).
 
-Not verified here: the packaged desktop app (`file://` origin) sending to PostHog US, events that
-need a signed-in account (no test account in this environment), and the PostHog MCP server's OAuth
-sign-in.
+Not verified here: the packaged desktop app (`file://` origin) sending to PostHog US, and events
+that need a signed-in account (no test account in this environment).
 
 ## Documentation impact
 

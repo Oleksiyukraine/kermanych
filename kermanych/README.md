@@ -1755,9 +1755,14 @@ code, file paths, branch names and URLs are never sent.
 `lib/telemetry.ts`, send it with `track()` / `trackFeature()` from the store action or handler
 where the action succeeds, and add its row to the tracking plan in the same change.
 
-**Reading the data.** The repository's `.mcp.json` registers PostHog's read-only MCP server
-(`https://mcp.posthog.com/mcp?readonly=true…`, signed in with OAuth on first use), so agents
-working in this repository can query the events.
+**Reading the data.** The repository's `.mcp.json` (and `.codex/config.toml` for codex) registers
+PostHog's read-only MCP server (`https://mcp.posthog.com/mcp?readonly=true…`), so agents working in
+this repository can query the events. It signs in with a personal API key, sent as
+`Authorization: Bearer ${POSTHOG_PERSONAL_API_KEY}`: each person creates their own key at
+<https://us.posthog.com/settings/user-api-keys?preset=mcp_server> with every scope set to **Read**
+and access limited to the Kermanych project, and puts it in the project's `.env` (gitignored) as
+`POSTHOG_PERSONAL_API_KEY=phx_…`. Without it the server answers 401 and agents simply go without
+PostHog.
 
 ## Break game («Кімната відпочинку»)
 
