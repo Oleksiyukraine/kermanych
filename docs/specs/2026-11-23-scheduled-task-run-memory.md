@@ -22,6 +22,10 @@ This change gives a run four kinds of memory. The operator picked all four
 - A run's record is `schedule_runs`. The first line of the answer becomes `summary`
   (`schedule.service.ts` `onProjectRunEnd` / `oneShot`). Each task keeps its newest
   `SCHEDULE_RUNS_KEEP = 50` runs.
+- The answer is the turn's final reply (`finalReply`, `packages/core/src/final-reply.ts`): the
+  agent's text after its last tool call, without the remarks it made before its tools. A reply
+  the provider's stream cut (`stopReason: "error"`, `assistant_text.cut`) and omp continued in
+  its next message is joined back into one text, so its first line and its notes heading survive.
 - A one-shot run's whole answer is the slip's `body` (`schedule_slips`, `SCHEDULE_SLIPS_KEEP = 200`
   across all tasks). A project run's answer stays in its retired session's transcript.
 - Findings are stored in `session_findings.session_id`, and a run's session has

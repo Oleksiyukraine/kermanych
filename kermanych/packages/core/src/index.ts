@@ -258,7 +258,6 @@ export {
   VOICE_SILENCE_HANGUP_MS,
   delegationAction,
   describeUiRequest,
-  finalReply,
   parseUiAnswer,
   progressNote,
   shouldHangUp,
@@ -269,6 +268,7 @@ export {
   type HeardFragment,
   type VoiceAction,
 } from "./voice-bridge";
+export { finalReply, type FinalReply } from "./final-reply";
 export { STE_LEVELS, STE_RULES, type SteCell, type SteLevel, type SteRule, type SteRuleId } from "./ste";
 export {
   ASSIGNED_BLOCK_HEADER,

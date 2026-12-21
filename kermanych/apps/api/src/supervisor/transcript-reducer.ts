@@ -229,7 +229,8 @@ export function reduceRpcEvents(events: RpcEvent[], opts?: ReduceOpts): Reduced 
           ...(m?.duration === undefined ? {} : { ms: m.duration }),
           ...(m?.usage?.output === undefined ? {} : { tokens: m.usage.output }),
         });
-      if (textBuf.trim()) entries.push({ kind: "assistant_text", id: `a${at}`, at, text: textBuf });
+      // A message the provider's stream cut omp continues in its next one (finalReply joins them).
+      if (textBuf.trim()) entries.push({ kind: "assistant_text", id: `a${at}`, at, text: textBuf, ...(m?.stopReason === "error" ? { cut: true as const } : {}) });
       if (m?.role === "assistant") entries.push(turnEntry(`r${at}`, at, m));
       textBuf = "";
       thinkBuf = "";
