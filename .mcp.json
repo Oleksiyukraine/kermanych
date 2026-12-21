@@ -14,6 +14,13 @@
       "headers": {
         "Authorization": "Bearer ${POSTHOG_PERSONAL_API_KEY}"
       }
+    },
+    "supabase": {
+      "type": "http",
+      "url": "https://mcp.supabase.com/mcp?project_ref=uqqdudlfizfwqfegfrlh&read_only=true&features=database,debugging,development,docs,functions",
+      "headers": {
+        "Authorization": "Bearer ${SUPABASE_ACCESS_TOKEN}"
+      }
     }
   }
 }
