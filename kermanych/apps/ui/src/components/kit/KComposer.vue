@@ -9,10 +9,10 @@
     <KHelperPicker :open="pickerOpen" :commands="commands" @select="onHelper" @close="closePicker" />
     <!-- Ctrl+R: the prompts sent from any composer (lib/prompt-history.ts). -->
     <KPromptHistoryPicker :open="historyOpen" @select="onHistoryPick" @close="closeHistory" />
-    <!-- The «@» file panel: the session's own tree, opened by `@` at a word start or by the
-         @ button. Only when the host names a tree to read (`files`). -->
+    <!-- The «@» file panel: the session's own tree or this machine's folders, opened by `@` at
+         a word start or by the @ button. Only when the host offers mentions (`files`). -->
     <KFilePicker
-      v-if="files"
+      v-if="files !== undefined"
       :open="mention.open.value"
       :source="files"
       @select="mention.select"
@@ -85,7 +85,7 @@
           @click="pickerOpen = !pickerOpen"
         >/</button>
         <button
-          v-if="files"
+          v-if="files !== undefined"
           type="button"
           class="k-composer__attach-btn mono"
           v-tip="t('kit.composer.filesTip')"
@@ -300,7 +300,9 @@ const props = withDefaults(
     // than a token total: the row prints tokens AND money, and summing them here keeps every
     // caller from re-deriving the same two figures.
     usage?: Usage | undefined;
-    // The tree a file mention reads — the session's. Absent: no @ button, and `@` is plain text.
+    // The tree a file mention reads — the session's. `null`: no project tree (a retired
+    // worktree), so the picker offers only this machine's folders. Absent: no @ button, and
+    // `@` is plain text.
     files?: { kind: 'session' | 'project'; id: string } | null | undefined;
     // The host can start voice with this session: shows the 🎤 button.
     voice?: boolean | undefined;
@@ -472,7 +474,7 @@ const mention = useFileMention({
   el: () => fieldEl.value,
   value: () => props.modelValue,
   set: (v) => emit('update:modelValue', v),
-  enabled: () => !!props.files && !props.disabled,
+  enabled: () => props.files !== undefined && !props.disabled,
 });
 
 // Ctrl+R: the history panel. Its pick replaces the draft, the way omp's search does, and the

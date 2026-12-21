@@ -46,7 +46,8 @@ export type EnvEntry = { key: string; value: string };
 export type EnvFileView = { entries: EnvEntry[]; ignored: boolean };
 
 // `hasSkill` is set only by a skills-mode listing (`?hidden=1`): the folder holds a SKILL.md.
-export type DirEntry = { name: string; isRepo: boolean; hasSkill?: boolean };
+// `file` only by a files listing (`?files=1`): the entry is not a folder.
+export type DirEntry = { name: string; isRepo: boolean; hasSkill?: boolean; file?: true };
 export type DirListing = { path: string; parent: string | null; entries: DirEntry[] };
 
 // A file-manager entry — one level of a session's worktree. `type` is all the tree needs
