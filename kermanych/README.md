@@ -2776,10 +2776,16 @@ developer's machine. The direction is always task → session.
    A project file is named the same way: <kbd>@</kbd> at the start of a word or the «@ Файл»
    button opens the project's tree (one folder at a time, its filter narrows the open folder),
    and the pick lands at the caret as `@path/from/repo/root` — plain text the agent reads as
-   «this file», native launches included. It reads this machine's checkout of the project, so
-   a project not bound here has the button disabled. The agent chat's composer does the same
-   with the session's own tree (the worktree, or the checkout an in-place session runs in):
-   <kbd>@</kbd> at a word start or the **@** button.
+   «this file», native launches included. «вибрати цю теку» names the open folder instead
+   (`@path/`). The picker's «Комп'ютер» tab (<kbd>→</kbd> on an empty filter) browses this
+   machine's whole filesystem for another project or folder the task points at: it opens
+   where it was last left, shows dot-files once the filter starts with `.`, and its pick lands
+   as an absolute `@/Users/…` path (a folder with a trailing `/`). A filter typed or pasted as
+   a path (`/…`, `~/…`) jumps there: the folder up to the last `/` opens with the rest as the
+   filter. «Проєкт» reads this machine's checkout of the project; with no checkout here (a
+   project not bound on this machine, a multi-repo task) the picker opens on «Комп'ютер». The
+   agent chat's composer does the same with the session's own tree (the worktree, or the
+   checkout an in-place session runs in): <kbd>@</kbd> at a word start or the **@** button.
 2. **Assign** — the assignee may hand a card over or release it, and the workspace owner
    may take one back from someone who is gone. Anyone may claim an UNASSIGNED card, and
    pressing «Запустити» on one self-assigns it atomically — in the same write that moves it

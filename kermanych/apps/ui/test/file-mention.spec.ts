@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { insertFileMention, opensMention } from '../src/lib/file-mention';
+import { insertFileMention, opensMention, typedPath } from '../src/lib/file-mention';
 
 // The token is the whole contract with the agent: `@path` the harness reads as a file, kept
 // apart from the words around it, the typed `@` replaced rather than doubled.
@@ -9,6 +9,23 @@ describe('opensMention', () => {
     expect(opensMention('see ', 4)).toBe(true);
     expect(opensMention('line\n', 5)).toBe(true);
     expect(opensMention('mail me at me', 13)).toBe(false);
+  });
+});
+
+// A pasted path opens the folder holding its last segment, which stays as the filter.
+describe('typedPath', () => {
+  it('splits a typed path into the folder to open and the filter left in it', () => {
+    expect(typedPath('/Users/me/proj/.env.example')).toEqual({ dir: '/Users/me/proj', name: '.env.example' });
+    expect(typedPath('/Users/me/proj/')).toEqual({ dir: '/Users/me/proj', name: '' });
+    expect(typedPath('/Users')).toEqual({ dir: '/', name: 'Users' });
+    expect(typedPath('~')).toEqual({ dir: '~', name: '' });
+    expect(typedPath('~/proj')).toEqual({ dir: '~', name: 'proj' });
+  });
+
+  it('leaves a plain filter alone', () => {
+    expect(typedPath('src')).toBeNull();
+    expect(typedPath('~user')).toBeNull();
+    expect(typedPath('.env')).toBeNull();
   });
 });
 

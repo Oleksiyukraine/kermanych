@@ -1173,10 +1173,12 @@ export const api = {
     get<TranscriptEntry[]>(`/sessions/${id}/subagents/${encodeURIComponent(subagentId)}/transcript`),
 
   // `hidden` is the skill import picker's mode: dot-folders listed, skill folders marked.
-  listDirs: (path?: string, opts?: { hidden?: boolean }): Promise<DirListing> => {
+  // `files` is the «@ Файл» picker's «Комп'ютер» scope: files listed too, nothing hidden.
+  listDirs: (path?: string, opts?: { hidden?: boolean; files?: boolean }): Promise<DirListing> => {
     const q = new URLSearchParams();
     if (path) q.set('path', path);
     if (opts?.hidden) q.set('hidden', '1');
+    if (opts?.files) q.set('files', '1');
     const qs = q.toString();
     return get<DirListing>(`/fs/list${qs ? `?${qs}` : ''}`);
   },

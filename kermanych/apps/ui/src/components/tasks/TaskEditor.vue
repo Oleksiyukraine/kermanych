@@ -45,8 +45,9 @@
           <!-- Хелпери, the same panel as the chat composer's: `/` on an empty task or the
                «/ Хелпери» button below prepends a helper, and the launch expands it. A native
                harness gets the text as-is, so there the button and `/` state why they cannot
-               act. Файли (`@` at a word start or «@ Файл») name a file of the project's checkout
-               as `@path` — plain text, so a native harness gets it too. -->
+               act. Файли (`@` at a word start or «@ Файл») name a file or folder of the project's
+               checkout as `@path`, or one anywhere on this machine as `@/abs/path` — plain text,
+               so a native harness gets it too. -->
           <div v-else class="task-editor__task-wrap">
             <KHelperPicker v-if="!native" :open="helperOpen" placement="below" @select="onHelper" @close="closeHelper" />
             <KFilePicker :open="mention.open.value" :source="filesSource" placement="below" @select="mention.select" @close="mention.close" />
@@ -93,7 +94,6 @@
               type="button"
               class="task-editor__attach-btn mono"
               v-tip="filesSource ? t('taskEditor.filesTip') : linked.length ? t('repos.filesMulti') : t('taskEditor.filesUnbound')"
-              :disabled="!filesSource"
               @click="mention.toggle"
             >{{ t('taskEditor.files') }}</button>
           </template>
@@ -962,10 +962,11 @@ function onHelpersBtn(): void {
 const dictation = useDictationField({ el: () => taskInput.value, value: text });
 // Файли: the first repository's checkout on this machine — the tree a worktree is cut from. A
 // multi-repo session starts in its session folder, where a repo-relative path names nothing.
+// Without that tree the picker still offers this machine's folders (absolute paths).
 const filesSource = computed(() =>
   localProject.value?.localRepoPath && !linked.value.length ? { kind: 'project' as const, id: localProject.value.id } : null,
 );
-const mention = useFileMention({ el: () => taskInput.value, value: () => text.value, set: (v) => (text.value = v), enabled: () => !!filesSource.value });
+const mention = useFileMention({ el: () => taskInput.value, value: () => text.value, set: (v) => (text.value = v), enabled: () => true });
 function onTaskKeydown(e: KeyboardEvent): void {
   dictation.onKeydown(e);
   if (e.defaultPrevented) return;
@@ -1651,8 +1652,7 @@ function close(open: boolean): void {
   border-color: var(--k-accent);
   color: var(--k-text);
 }
-// «@ Файл» without a checkout to read, or a «Керманич»-only control in a native «Режим»: shown,
-// so the feature is findable, but inert.
+// A «Керманич»-only control in a native «Режим»: shown, so the feature is findable, but inert.
 .task-editor__attach-btn:disabled,
 .task-editor__attach-btn--blocked {
   opacity: 0.5;
