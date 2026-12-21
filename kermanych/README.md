@@ -1175,6 +1175,7 @@ not credentials, so they are committed:
 | `GITLAB_CLIENT_ID` / `BITBUCKET_CLIENT_ID` | public | same as GitHub's, only when that provider is switched on |
 | `GITLAB_SECRET` / `BITBUCKET_SECRET` | **secret** | same as GitHub's, only when that provider is switched on |
 | `Secret key` (`sb_secret_…`, formerly `service_role`) | **secret** — never used by Kermanych | the dashboard, and nowhere else |
+| `SUPABASE_ACCESS_TOKEN` (`sbp_…`, personal access token) | **secret** — read by the agents' Supabase MCP server only, never by Kermanych | your own `.env` at the repository root (see [Agents reading the team's project](#agents-reading-the-teams-project)) |
 
 What protects the project is not the obscurity of those two values but **RLS**,
 verified against the live project: an anonymous read of any table is refused with
@@ -1282,6 +1283,32 @@ private Realtime topics `lounge:<workspace>` and `lounge:<workspace>:room:<id>` 
 workspace's members only (see [Break game («Кімната відпочинку»)](#break-game-кімната-відпочинку)).
 It only adds, and nothing older uses private channels. Push it before shipping a client that has
 the lobby: until then «Колеги онлайн» says it cannot connect, and solo and AI rounds still work.
+
+### Agents reading the team's project
+
+The repository's `.mcp.json` (and `.codex/config.toml` for codex) registers Supabase's hosted MCP
+server for the team's project, so agents working in this repository can look at the live schema,
+data, logs and advisors:
+
+```
+https://mcp.supabase.com/mcp?project_ref=uqqdudlfizfwqfegfrlh&read_only=true&features=database,debugging,development,docs,functions
+```
+
+- **Read-only, one project.** `project_ref` pins it to the team's project and turns the account
+  tools off; `read_only=true` runs SQL as a read-only Postgres user and removes
+  `apply_migration` and `deploy_edge_function`. Schema changes still go through
+  `supabase/migrations/**` and `supabase db push` (above), never through the agent. The local stack
+  is not registered.
+- **Signing in.** It sends `Authorization: Bearer ${SUPABASE_ACCESS_TOKEN}`, not OAuth (OAuth
+  needs an interactive `/mcp` sign-in in each harness, and its token is not limited to one
+  project). Each person creates their own token at
+  <https://supabase.com/dashboard/account/tokens>, scoped to the project
+  `uqqdudlfizfwqfegfrlh` with these permissions, all **Read only**: Database, Migrations, Logs,
+  Advisors, Project settings, API keys, Edge Functions. It goes into the repository's `.env`
+  (gitignored) as `SUPABASE_ACCESS_TOKEN=sbp_…`, or through «ШІ-команда → MCP-сервери» →
+  «Змінні» → «Задати». Without it the server answers 401 and agents go without Supabase.
+- **Data is production data.** Rows are real users' workspaces and tasks: ask for the narrowest
+  query that answers the question, and do not paste rows into issues, pull requests or chats.
 
 ### Running against a local stack or your own project
 
