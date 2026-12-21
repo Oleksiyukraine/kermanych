@@ -50,7 +50,7 @@ describe('telemetry gate', () => {
     const [key, config] = ph.init.mock.calls[0] as [string, Record<string, unknown>];
     expect(key).toBe('phc_test');
     expect(config).toMatchObject({
-      api_host: 'https://eu.i.posthog.com',
+      api_host: 'https://us.i.posthog.com',
       mask_all_text: true,
       mask_all_element_attributes: true,
       disable_session_recording: true,

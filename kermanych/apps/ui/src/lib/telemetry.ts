@@ -18,8 +18,8 @@ import { persisted } from './persisted';
 import { IS_PREVIEW } from './preview';
 
 const KEY = import.meta.env.VITE_POSTHOG_KEY ?? '';
-// EU Cloud (decision 1); VITE_POSTHOG_HOST points a test build at another project or a proxy.
-const HOST = import.meta.env.VITE_POSTHOG_HOST || 'https://eu.i.posthog.com';
+// US Cloud (decision 1); VITE_POSTHOG_HOST points a test build at another project or a proxy.
+const HOST = import.meta.env.VITE_POSTHOG_HOST || 'https://us.i.posthog.com';
 
 /** True when this build can send anything at all. */
 export const TELEMETRY_CONFIGURED = KEY !== '' && !IS_PREVIEW;

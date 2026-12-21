@@ -10,7 +10,7 @@
     },
     "posthog": {
       "type": "http",
-      "url": "https://mcp-eu.posthog.com/mcp?readonly=true&features=workspace,insights,product_analytics,web_analytics,events,data_schema,actions,annotations,experiments,flags,error_tracking,sql"
+      "url": "https://mcp.posthog.com/mcp?readonly=true&features=workspace,insights,product_analytics,web_analytics,events,data_schema,actions,annotations,experiments,flags,error_tracking,sql"
     }
   }
 }

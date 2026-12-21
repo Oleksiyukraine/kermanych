@@ -31,7 +31,9 @@ The operator wants to understand Kermanych's users better:
 
 The operator chose 1–4 in the decision form; the others follow from the code.
 
-1. **PostHog EU Cloud** (`https://eu.i.posthog.com`). `VITE_POSTHOG_HOST` overrides it.
+1. **PostHog US Cloud** (`https://us.i.posthog.com`), where the team's PostHog account already is.
+   EU Cloud was chosen first; it would need a separate account and a new project, since PostHog
+   cannot move a project between regions. `VITE_POSTHOG_HOST` overrides the host.
 2. **On by default, with a switch** in Налаштування → Застосунок → «Загальне» («Надсилати статистику
    використання»), with a note saying what is and is not sent. Device-local (`persisted`,
    `kermanych.telemetry`), like the other screen preferences. Rejected: a consent dialog on first
@@ -68,7 +70,7 @@ The operator chose 1–4 in the decision form; the others follow from the code.
     a session starts (task form, trackers, ЦУК, minion, schedules) and never count a session that
     already existed.
 11. **Read access for agents.** `.mcp.json` registers PostHog's read-only MCP server
-    (`mcp-eu.posthog.com`, OAuth) with the same feature set the MCP catalog uses for the «Маркетолог».
+    (`mcp.posthog.com`, OAuth) with the same feature set the MCP catalog uses for the «Маркетолог».
 
 ## Changes
 
@@ -107,7 +109,7 @@ The operator chose 1–4 in the decision form; the others follow from the code.
 - Live preview, Налаштування → Застосунок → «Загальне»: the switch shows, on by default, with its
   note; turning it off and on writes `0` / `1` to `kermanych.telemetry`.
 
-Not verified here: the packaged desktop app (`file://` origin) sending to PostHog EU, events that
+Not verified here: the packaged desktop app (`file://` origin) sending to PostHog US, events that
 need a signed-in account (no test account in this environment), and the PostHog MCP server's OAuth
 sign-in.
 

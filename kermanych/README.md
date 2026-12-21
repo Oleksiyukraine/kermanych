@@ -1692,7 +1692,7 @@ A `before insert` trigger allows 10 reports per user per hour; the eleventh is r
 ## Product analytics (PostHog)
 
 Spec: `docs/specs/2026-12-21-posthog-product-analytics.md`; every event, where it is sent and its
-properties: `docs/analytics/tracking-plan.md`. The UI sends usage events to PostHog EU Cloud
+properties: `docs/analytics/tracking-plan.md`. The UI sends usage events to PostHog US Cloud
 through one wrapper, `apps/ui/src/lib/telemetry.ts`, to show the team how new users get through
 their first steps, which features are used, and where people hit errors.
 
@@ -1701,7 +1701,7 @@ by design) is compiled into the UI. The release workflow takes it from the repos
 **variable** `POSTHOG_PROJECT_KEY` (Settings → Secrets and variables → Actions → Variables). With no
 key — `pnpm dev`, a live preview, the tests, a release built without the variable — nothing is
 sent. To try it locally, put `VITE_POSTHOG_KEY` (and optionally `VITE_POSTHOG_HOST`, by default
-`https://eu.i.posthog.com`) in `apps/ui/.env`, preferably for a separate PostHog project.
+`https://us.i.posthog.com`) in `apps/ui/.env`, preferably for a separate PostHog project.
 
 **On by default, with a switch.** Налаштування → Застосунок → «Загальне» → «Надсилати статистику
 використання» turns it off on this machine (`localStorage` `kermanych.telemetry`).
@@ -1721,7 +1721,7 @@ code, file paths, branch names and URLs are never sent.
 where the action succeeds, and add its row to the tracking plan in the same change.
 
 **Reading the data.** The repository's `.mcp.json` registers PostHog's read-only MCP server
-(`https://mcp-eu.posthog.com/mcp?readonly=true…`, signed in with OAuth on first use), so agents
+(`https://mcp.posthog.com/mcp?readonly=true…`, signed in with OAuth on first use), so agents
 working in this repository can query the events.
 
 ## Break game («Кімната відпочинку»)
