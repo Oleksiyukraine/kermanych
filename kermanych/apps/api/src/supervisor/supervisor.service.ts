@@ -425,6 +425,35 @@ const MATCH_MAX_CHARS = 1 << 14;
 // way, short enough for the launcher's one-line error slot.
 const DIRTY_FILES_SHOWN = 5;
 
+// Sessions handoverDocs reads at once. Each spawns up to four git processes at a time (more for
+// a multi-repo one), so a few keep the main process's event loop free between spawns while the
+// list still arrives in a second or two for hundreds of sessions.
+const HANDOVER_SESSIONS_AT_ONCE = 4;
+
+// `fn` over `items`, at most `limit` running at a time; the results in the order of `items`.
+async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array<R>(items.length);
+  let next = 0;
+  const worker = async (): Promise<void> => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i]!);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
+}
+
+// `fn` called once per key, its promise shared by every later call with the same key.
+function oncePerKey<R>(fn: (key: string) => Promise<R>): (key: string) => Promise<R> {
+  const known = new Map<string, Promise<R>>();
+  return (key) => {
+    let p = known.get(key);
+    if (!p) known.set(key, (p = fn(key)));
+    return p;
+  };
+}
+
 // The task a research promoted as «Глибокий аналіз» opens with (docs/specs/2026-11-16-research-mode.md,
 // decision 7), inside the deep-analysis wrapper: the conversation it continues holds the feature.
 const DEEP_ANALYSIS_PROMOTE_ASK =
@@ -6382,14 +6411,22 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // sessions of this machine created or changed in those repositories — from the worktree while it
   // stands, else from the session's branch, while that branch is still here. A repository or a
   // session that cannot be read is left out; the list is never refused for it.
+  //
+  // The api runs in Electron's main process, where every git spawn holds the event loop — and the
+  // app's input with it — for a millisecond or more. A workspace keeps hundreds of finished
+  // sessions, so the sessions are read a few at a time, and what is the same for all of them (a
+  // checkout's branch, its local branches) once per checkout: spawned all at once, they froze the
+  // task form for seconds as it opened.
   async handoverDocs(workspaceId: string): Promise<HandoverDoc[]> {
     const projects = this.registry.listProjects().filter((p) => p.workspaceId === workspaceId && p.localRepoPath);
+    const currentBranch = oncePerKey((dir: string) => this.worktree.currentBranch(dir));
+    const localBranches = oncePerKey((dir: string) => this.worktree.localBranches(dir));
     const seen = new Set<string>();
     const base = projects.map(async (p): Promise<HandoverDoc[]> => {
       if (seen.has(p.localRepoPath)) return [];
       seen.add(p.localRepoPath);
       try {
-        const branch = p.defaultBranch || (await this.worktree.currentBranch(p.localRepoPath));
+        const branch = p.defaultBranch || (await currentBranch(p.localRepoPath));
         const list = await this.worktree.baseDocs(p.localRepoPath, branch);
         return list.paths.map((path) => ({ projectId: p.id, path, from: { kind: "base", branch, sha: list.sha } }));
       } catch (err) {
@@ -6398,29 +6435,29 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       }
     });
     const ids = new Set(projects.map((p) => p.id));
-    const sessions = this.registry
+    const listed = this.registry
       .listSessions()
-      .filter((s) => s.kind === "agent" && !s.parentSessionId && !s.native && !s.synergy && s.worktree && s.branch && ids.has(s.projectId))
-      .map(async (s): Promise<HandoverDoc[]> => {
-        try {
-          const finished = !s.worktreePath || s.status === "merged";
-          const from = { kind: "session" as const, sessionId: s.id, branch: s.branch, title: s.name, finished };
-          const repos = [{ project: this.boundProject(s.projectId), dir: s.worktreePath, base: s.baseBranch }, ...this.linkedRepos(s).repos.map((r) => ({ project: r.project, dir: r.repo.worktreePath, base: r.repo.baseBranch }))];
-          const found = await Promise.all(
-            repos.map(async (r) => {
-              const target = r.base || (await this.worktree.currentBranch(r.project.localRepoPath));
-              if (r.dir) return (await this.worktree.changedDocs(r.dir, (await this.worktree.forkPoint(r.dir, target)) || target)).map((path) => ({ projectId: r.project.id, path, from }));
-              if (!target || !(await this.worktree.refExists(r.project.localRepoPath, `refs/heads/${s.branch}`))) return [];
-              return (await this.worktree.changedDocs(r.project.localRepoPath, target, s.branch)).map((path) => ({ projectId: r.project.id, path, from }));
-            }),
-          );
-          return found.flat();
-        } catch (err) {
-          console.warn(`[supervisor] no documents of session ${s.id} for the task form: ${(err as Error).message}`);
-          return [];
-        }
-      });
-    return (await Promise.all([...base, ...sessions])).flat();
+      .filter((s) => s.kind === "agent" && !s.parentSessionId && !s.native && !s.synergy && s.worktree && s.branch && ids.has(s.projectId));
+    const sessions = mapLimit(listed, HANDOVER_SESSIONS_AT_ONCE, async (s): Promise<HandoverDoc[]> => {
+      try {
+        const finished = !s.worktreePath || s.status === "merged";
+        const from = { kind: "session" as const, sessionId: s.id, branch: s.branch, title: s.name, finished };
+        const repos = [{ project: this.boundProject(s.projectId), dir: s.worktreePath, base: s.baseBranch }, ...this.linkedRepos(s).repos.map((r) => ({ project: r.project, dir: r.repo.worktreePath, base: r.repo.baseBranch }))];
+        const found = await Promise.all(
+          repos.map(async (r) => {
+            const target = r.base || (await currentBranch(r.project.localRepoPath));
+            if (r.dir) return (await this.worktree.changedDocs(r.dir, (await this.worktree.forkPoint(r.dir, target)) || target)).map((path) => ({ projectId: r.project.id, path, from }));
+            if (!target || !(await localBranches(r.project.localRepoPath)).has(s.branch)) return [];
+            return (await this.worktree.changedDocs(r.project.localRepoPath, target, s.branch)).map((path) => ({ projectId: r.project.id, path, from }));
+          }),
+        );
+        return found.flat();
+      } catch (err) {
+        console.warn(`[supervisor] no documents of session ${s.id} for the task form: ${(err as Error).message}`);
+        return [];
+      }
+    });
+    return [...(await Promise.all(base)), ...(await sessions)].flat();
   }
 
   // One document of «Документ» from a project's default branch (decision 1): as baseDocs listed

@@ -89,7 +89,45 @@ export function docKey(d: Pick<HandoverDoc, 'projectId' | 'path' | 'from'>): str
 // in the card's description, as the cards written by hand name it. `except`: the card of the
 // session that wrote it, which names its own document without taking it.
 export function docTakenBy(refs: readonly DocReference[], projectId: string, path: string, except?: string): DocReference[] {
-  return refs.filter((r) => r.id !== except && (r.source?.some((s) => s.projectId === projectId && s.doc === path) || r.description.includes(path)));
+  return docTakers(refs, [path])(projectId, path, except);
+}
+
+// docTakenBy's rule for a whole list of paths at once. A workspace holds up to a thousand cards,
+// many carrying whole documents in their descriptions, against hundreds of paths: searched for
+// path by path, they held the task form's thread for up to a second. Here each description is
+// read once — at every place a path's first characters stand, each length a path of that head
+// comes in is looked up — which finds exactly the paths `includes` would.
+const PATH_HEAD = 5;
+export function docTakers(refs: readonly DocReference[], paths: Iterable<string>): (projectId: string, path: string, except?: string) => DocReference[] {
+  const wanted = new Set(paths);
+  wanted.delete('');
+  const heads = new Map<string, Set<number>>();
+  for (const p of wanted) {
+    const head = p.slice(0, PATH_HEAD);
+    heads.set(head, (heads.get(head) ?? new Set()).add(p.length));
+  }
+  // Per path, the cards that name it in their description or their source, in the order of `refs`.
+  const byPath = new Map<string, { ref: DocReference; named: boolean }[]>();
+  for (const ref of refs) {
+    const text = ref.description;
+    const hits = new Map<string, boolean>();
+    for (const [head, lengths] of heads)
+      for (let at = text.indexOf(head); at !== -1; at = text.indexOf(head, at + 1))
+        for (const n of lengths) {
+          const p = text.slice(at, at + n);
+          if (wanted.has(p)) hits.set(p, true);
+        }
+    for (const s of ref.source ?? []) if (wanted.has(s.doc) && !hits.has(s.doc)) hits.set(s.doc, false);
+    for (const [p, named] of hits) {
+      const takers = byPath.get(p);
+      if (takers) takers.push({ ref, named });
+      else byPath.set(p, [{ ref, named }]);
+    }
+  }
+  return (projectId, path, except) =>
+    (byPath.get(path) ?? [])
+      .filter(({ ref, named }) => ref.id !== except && (named || !!ref.source?.some((s) => s.projectId === projectId && s.doc === path)))
+      .map(({ ref }) => ref);
 }
 
 // A merged or finished session's document that the default branch holds as well is offered once,
@@ -114,7 +152,9 @@ export function handoverGroups(
   repos: readonly { id: string; platform?: Platform | null | undefined }[],
   refs: readonly DocReference[],
 ): { here: DocPick[]; rest: DocPick[] } {
-  const picks = withoutStaleCopies(docs).map((d) => ({ ...d, key: docKey(d), takenBy: docTakenBy(refs, d.projectId, d.path) }));
+  const listed = withoutStaleCopies(docs);
+  const takenBy = docTakers(refs, listed.map((d) => d.path));
+  const picks = listed.map((d) => ({ ...d, key: docKey(d), takenBy: takenBy(d.projectId, d.path) }));
   const forHere = (d: DocPick): boolean => !repos.some((r) => r.id === d.projectId) && repos.some((r) => docAddressedTo(d.path, r.platform));
   const here = picks.filter(forHere).sort((a, b) => Number(a.takenBy.length > 0) - Number(b.takenBy.length > 0) || newestFirst(a, b));
   return { here, rest: picks.filter((d) => !forHere(d)).sort(newestFirst) };
