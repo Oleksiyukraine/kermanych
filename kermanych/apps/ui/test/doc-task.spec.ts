@@ -87,6 +87,21 @@ describe('the task form\'s «Документ»', () => {
     expect(docTakenBy(refs, 'be', path, 'author').map((r) => r.id)).toEqual(['by-source', 'by-hand']);
   });
 
+  it('finds every path a description names wherever it stands, a path inside a longer one too, as the list is read at once', () => {
+    const short = 'docs/a.md';
+    const long = 'docs/a.md.bak/docs/handoffs/2026-12-10-new.md';
+    const inner = 'docs/handoffs/2026-12-10-new.md';
+    const docs = [base('be', short), base('be', long), base('be', inner), base('be', 'docs/handoffs/2026-12-11-none.md')];
+    const refs = [
+      ref('nested', { description: `see ../plat-back-end/${long}` }),
+      ref('short-only', { description: `${short}x` }),
+      ref('source-other-repo', { source: [{ projectId: 'fe', branch: 'dev', doc: inner }] }),
+    ];
+    const taken = Object.fromEntries(handoverGroups(docs, [], refs).rest.map((d) => [d.path, d.takenBy.map((r) => r.id)]));
+    expect(taken).toEqual({ [short]: ['nested', 'short-only'], [long]: ['nested'], [inner]: ['nested'], 'docs/handoffs/2026-12-11-none.md': [] });
+    for (const d of docs) expect(taken[d.path]).toEqual(refs.filter((r) => r.description.includes(d.path)).map((r) => r.id));
+  });
+
   it('offers to take a path the text names, once, unless the card has it already', () => {
     const path = 'docs/handoffs/2026-12-10-new.md';
     const docs = [session('be', path, false), base('be', path), base('be', 'docs/handoffs/other.md')];

@@ -850,6 +850,14 @@ export class WorktreeService {
     return Number.isFinite(n) ? n : 0;
   }
 
+  // Every local branch by its name under refs/heads, in one process: what a list asks of many
+  // branches at once instead of a `refExists` each. Empty on a non-repo or error.
+  async localBranches(repoDir: string): Promise<Set<string>> {
+    const r = await gitStdout(repoDir, ["for-each-ref", "--format=%(refname)", "refs/heads"]);
+    if (!r.ok) return new Set();
+    return new Set(r.out.split("\n").flatMap((ref) => (ref.startsWith("refs/heads/") ? [ref.slice("refs/heads/".length)] : [])));
+  }
+
   // True when `ref` resolves — tells a reopen whether the session's own branch is still there.
   async refExists(repoDir: string, ref: string): Promise<boolean> {
     return (await git(repoDir, ["rev-parse", "--verify", "--quiet", ref])).ok;
