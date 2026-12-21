@@ -38,7 +38,8 @@ with the facts a maintainer needs to act on a report.
      have. The dashboard is enough for the people who own the project.
    - Rejected: Slack or e-mail delivery. Either needs a server-side secret (an Edge Function with a
      webhook URL) for one notification. The dashboard can add a database webhook later without a
-     client change.
+     client change. Later, `docs/specs/2026-12-20-feedback-telegram.md` posts each report to
+     Telegram from the database, with the bot token in Vault.
 2. **What a report carries.**
    - The kind: «Помилка», «Ідея» or «Інше» (`bug` / `idea` / `other`). The default is «Помилка».
    - The text: required, 1–5000 characters.
