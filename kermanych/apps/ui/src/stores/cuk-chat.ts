@@ -44,6 +44,7 @@ import { listAiSkills, type Task } from '@kermanych/cloud';
 import type { AttachedFile } from '../lib/files';
 import { globalTr } from '../boot/i18n';
 import { localizeNotice, localizeRejection } from '../lib/i18n-coded';
+import { trackFeature } from '../lib/telemetry';
 import { locale } from '../lib/locale';
 import { api } from '../lib/api';
 import { StreamedAnswer, type AssistantTurnEntry } from '../lib/streamed-answer';
@@ -544,6 +545,8 @@ export const useCukChat = defineStore('cuk-chat', () => {
         local,
         userId,
       ),
+      [],
+      'cuk',
     );
     // `createTask` reports its own failure in a toast and answers undefined; the transcript
     // still has to say the card did not land, because it was asked for here.
@@ -611,6 +614,7 @@ export const useCukChat = defineStore('cuk-chat', () => {
   async function send(text: string, attachments: AttachedFile[] = []): Promise<void> {
     const body = text.trim();
     if (busy.value || resetting.value || (!body && !attachments.length)) return;
+    trackFeature('cuk_message', { files: attachments.length });
     push({
       kind: 'user',
       id: entryId(),

@@ -10,6 +10,7 @@ import { defineStore } from 'pinia';
 import { ref } from 'vue';
 import type { Ref } from 'vue';
 import { persisted } from '../lib/persisted';
+import { trackFeature } from '../lib/telemetry';
 
 /** «Жест для виклику асистента»: a counter-clockwise mouse circle summons the assistant. */
 export const assistantGestureOn: Ref<boolean> = persisted(
@@ -88,6 +89,7 @@ export const useAssistantOverlay = defineStore('assistant-overlay', () => {
   // (docs/specs/2026-11-16-research-mode.md, decision 4): ⌘K in the middle of a research must
   // not fold it every time.
   function show(): void {
+    if (!open.value) trackFeature('central_terminal', { panel: panel.value });
     open.value = true;
     unread.value = false;
   }

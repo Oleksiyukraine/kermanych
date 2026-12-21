@@ -30,6 +30,7 @@
     "highlight.js": "^11.11.1",
     "markdown-it": "^14.1.0",
     "pinia": "^2.1.0",
+    "posthog-js": "^1.467.3",
     "quasar": "^2.16.0",
     "socket.io-client": "^4.8.3",
     "uiohook-napi": "^1.5.5",

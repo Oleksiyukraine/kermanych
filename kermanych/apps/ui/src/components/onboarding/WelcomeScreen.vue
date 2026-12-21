@@ -23,7 +23,7 @@
           <h3 class="welcome__path-title">{{ t('onboarding.welcome.start.create.title') }}</h3>
           <p class="welcome__text">{{ t('onboarding.welcome.start.create.body') }}</p>
           <div class="welcome__actions">
-            <KBtn variant="primary" @click="onb.askCreateWorkspace()">{{ t('onboarding.welcome.start.create.cta') }}</KBtn>
+            <KBtn variant="primary" @click="askCreateWorkspace()">{{ t('onboarding.welcome.start.create.cta') }}</KBtn>
           </div>
         </section>
         <section class="welcome__path">
@@ -68,7 +68,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useAuth } from 'stores/auth';
 import { useOnboarding } from 'stores/onboarding';
@@ -76,6 +76,7 @@ import { useOrchestrator } from 'stores/orchestrator';
 import { useProjects } from 'stores/projects';
 import { useAsyncAction } from '../../composables/useAsyncAction';
 import { useLoadPhase } from '../../composables/useLoadPhase';
+import { track } from '../../lib/telemetry';
 import KBtn from 'components/kit/KBtn.vue';
 import KSkeleton from 'components/kit/KSkeleton.vue';
 
@@ -92,15 +93,32 @@ const projects = useProjects();
 
 const state = computed(() => onb.welcomeState);
 const phase = useLoadPhase(() => onb.welcomeState === 'loading');
+// Which first-run state people see, and how often each one comes back.
+watch(
+  state,
+  (s) => {
+    if (s && s !== 'loading') track('welcome_screen_viewed', { state: s });
+  },
+  { immediate: true },
+);
+
+function askCreateWorkspace(): void {
+  track('welcome_action_clicked', { action: 'create_workspace' });
+  onb.askCreateWorkspace();
+}
 
 const email = computed(() => auth.user?.email ?? '');
 const copied = ref(false);
 const { run: copyEmail, busy: copying } = useAsyncAction(async () => {
   await navigator.clipboard.writeText(email.value);
   copied.value = true;
+  track('welcome_action_clicked', { action: 'copy_invite_email' });
 });
 
-const { run: retry, busy: retrying } = useAsyncAction(() => projects.load());
+const { run: retry, busy: retrying } = useAsyncAction(() => {
+  track('welcome_action_clicked', { action: 'retry_offline' });
+  return projects.load();
+});
 
 // The workspace a first project goes into: the one in scope, else the first in the sidebar.
 const firstWorkspace = computed(

@@ -687,6 +687,7 @@ import { usePrLoop } from 'stores/pr-loop';
 import { useAssistantOverlay } from 'stores/assistant-overlay';
 import { IS_PREVIEW } from '../lib/preview';
 import { api } from '../lib/api';
+import { track, trackFeature } from '../lib/telemetry';
 import { pullSummary } from '../lib/git-pull';
 import { isPlatform, MANAGEMENT_DEFAULT_SECTION, MINION_AGENT_ID } from '@kermanych/core';
 import { canDropProject, sessionScopedProjectIds } from '../lib/scope';
@@ -1097,6 +1098,7 @@ function onCaptureShot(shot: KermanychCaptureShot): void {
     return;
   }
   const s = store.sessions.find((x) => x.id === store.captureSessionId);
+  trackFeature('screen_capture', { into_session: !!s });
   if (!s) {
     store.notify(t('capture.clipboardOnly'), 'info');
     return;
@@ -1693,6 +1695,7 @@ async function checkOmpForGate(): Promise<void> {
       ompOk.value = true;
       return;
     }
+    track('runtime_check_failed', { code: verdict.code ?? 'unknown', where: 'provider_gate' });
     // A classified cause has a localized `errors.runtime_*` message naming the fix; anything
     // else falls back to the check's own words, which beat a generic "something went wrong".
     const key = `errors.runtime_${verdict.code ?? ''}`;
@@ -1806,6 +1809,7 @@ const { run: submitCreateWorkspace, busy: createWorkspaceBusy } = useAsyncAction
     if (!canCreateWorkspace.value) return;
     createError.value = null;
     const created = await projects.createWorkspace(createWorkspaceName.value.trim());
+    track('workspace_created', { from_welcome_screen: wizardAfterWorkspace.value });
     createWorkspaceOpen.value = false;
     // Scope moves to the new group, so the next «+» on its row is the obvious next step.
     store.selectWorkspace(created.id);
@@ -1831,6 +1835,7 @@ const { run: submitCreate, busy: createProjectBusy } = useAsyncAction(
       gitRemoteUrl: remote || undefined,
       platform: isPlatform(createPlatform.value) ? createPlatform.value : undefined,
     });
+    track('project_created', { method: 'quick', platform: created.platform ?? 'unset', has_remote: !!remote });
     createProjectFor.value = undefined;
     store.selectProject(created.id);
     store.notify(t('common.nav.notifyProjectCreated', { name: created.name }));

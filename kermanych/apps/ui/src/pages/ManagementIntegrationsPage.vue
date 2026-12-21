@@ -588,6 +588,7 @@ import {
 } from '../lib/api';
 import { parsePlaneAddress, planeTokenUrl } from '../lib/plane-view';
 import { IS_PREVIEW } from '../lib/preview';
+import { track } from '../lib/telemetry';
 import { SLACK_MANIFEST } from '../lib/slack-manifest';
 import { useAuth } from 'stores/auth';
 import { useJira } from 'stores/jira';
@@ -713,6 +714,7 @@ function connectFinish(): void {
   flowError.value = '';
   void jiraFlow.run(async () => {
     const created = await api.jiraConnect(props.workspaceId, siteInput.value.trim(), Number(boardPick.value));
+    track('integration_connected', { integration: 'jira' });
     await jira.probe(props.workspaceId);
     // Land on the board just added.
     await jira.setActive(created.id);
@@ -896,6 +898,7 @@ function linearConnectFinish(): void {
   linearFlowError.value = '';
   void linearFlow.run(async () => {
     await api.linearConnect(props.workspaceId, linearOrgUrlKey.value, linearTeamPick.value);
+    track('integration_connected', { integration: 'linear' });
     await linear.probe(props.workspaceId);
     linearConnectOpen.value = false;
     local.notify(t('linear.notify.connected'), 'info');
@@ -1112,6 +1115,7 @@ function planeConnectFinish(): void {
   planeFlowError.value = '';
   void planeFlow.run(async () => {
     const created = await api.planeConnect(props.workspaceId, planeSite.value, planeSlug.value, planeProjectPick.value);
+    track('integration_connected', { integration: 'plane' });
     await plane.probe(props.workspaceId);
     // Land on the project just added.
     await plane.setActive(created.id);
@@ -1398,6 +1402,7 @@ function slackConnectFinish(): void {
   slackFlowError.value = '';
   void slackFlow.run(async () => {
     const row = await api.slackConnect(props.workspaceId, slackChannelPick.value);
+    track('integration_connected', { integration: 'slack' });
     await probeSlack(props.workspaceId);
     slackConnectOpen.value = false;
     local.notify(t('slack.notify.connected', { channel: `#${row.channelName}` }), 'info');

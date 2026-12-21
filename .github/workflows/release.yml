@@ -10,6 +10,8 @@
 #
 # Secrets: CSC_LINK (Developer ID Application certificate, base64 .p12), CSC_KEY_PASSWORD,
 # APPLE_API_KEY (contents of the App Store Connect .p8), APPLE_API_KEY_ID, APPLE_API_ISSUER.
+# Variable (public, not a secret): POSTHOG_PROJECT_KEY, the PostHog project key (`phc_…`) the
+# build compiles in as VITE_POSTHOG_KEY. Unset, the build sends no product analytics.
 name: Release
 
 on:
@@ -89,6 +91,7 @@ jobs:
           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          VITE_POSTHOG_KEY: ${{ vars.POSTHOG_PROJECT_KEY }}
         run: pnpm build:app --publish never
 
       - name: Copy release notes next to the artifacts

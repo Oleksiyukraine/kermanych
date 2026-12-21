@@ -28,6 +28,7 @@ import { micErrorWords } from '../lib/voice-connection';
 import { voiceGatePick } from '../lib/voice';
 import { VOICE_GATE_LEVELS } from '../lib/voice-gate';
 import { encodeWav, toBase64 } from '../lib/wav';
+import { trackFeature } from '../lib/telemetry';
 import { locale } from '../lib/locale';
 import { globalTr } from '../boot/i18n';
 import { useAuth } from './auth';
@@ -196,6 +197,7 @@ export const useDictation = defineStore('dictation', () => {
     if (mine !== generation) return opened.close();
     capture = opened;
     phase.value = 'live';
+    trackFeature('voice_dictation');
     vad = vadStart(Date.now());
     ticker = setInterval(tick, TICK_MS);
   }

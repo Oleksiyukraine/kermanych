@@ -2037,6 +2037,8 @@ export const en: MessageSchema = {
       whatsNew: 'What’s new',
       assistantGesture: 'Gesture to call KCC',
       assistantGestureNote: 'A counter-clockwise mouse circle opens KCC from any tab — just like Ctrl/⌘ K or the character at the left edge. Turn it off if it fires by accident.',
+      telemetry: 'Send usage statistics',
+      telemetryNote: 'Helps us see which features are needed and where errors happen. Only screen and action names, error codes and texts (with paths, addresses and emails removed), the app version and an internal account id are sent. Task and message texts, code, file paths, your name and email are never sent; the screen is not recorded.',
       assistantMascot: 'KCC character',
       assistantMascotNote: 'The one peeking out of the window’s left edge — drag it anywhere, or back to the edge. Changes at once, on this computer only.',
       assistantMascots: {

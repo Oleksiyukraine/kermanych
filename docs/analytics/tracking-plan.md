@@ -1,0 +1,128 @@
+# План відстеження: Керманич (PostHog)
+
+Код: `kermanych/apps/ui/src/lib/telemetry.ts` — єдина обгортка над `posthog-js`; назви подій там
+задані типом `TelemetryEvent`, назви фіч — типом `Feature`, тож подія поза цим планом не
+скомпілюється. Рішення і приватність: `docs/specs/2026-12-21-posthog-product-analytics.md`.
+
+## Продукт і аудиторія
+
+Керманич — десктопний застосунок (Electron; також веб-збірка для розробки), що запускає кілька
+агентних сесій паралельно: кожна сесія — окремий git worktree і агент (`omp`, Claude Code, Codex).
+Задачі живуть на спільній дошці команди (Supabase), виконання — локально.
+
+Аудиторія: розробники та тімліди невеликих команд. Новий користувач входить через GitHub, GitLab або
+Bitbucket і бачить порожній застосунок, доки не створить воркспейс і проєкт або доки його не запросять.
+
+Що команда хоче зрозуміти:
+
+1. Перші кроки: чи доходять нові люди від входу до першої сесії агента і першого PR, і де зупиняються.
+2. Які фічі використовують, а про які не знають.
+3. Де в людей виникають проблеми: помилки, збої сесій, зламані кроки.
+
+## Ключові воронки і цілі
+
+Цільові значення команда задасть після перших 4 тижнів даних (базова лінія); до того воронки
+служать для пошуку кроку з найбільшим відсівом.
+
+### 1. Перший запуск (новий воркспейс)
+
+`sign_in_started` → `sign_in_completed` → `ai_provider_chosen` (`first_run = true`) →
+`workspace_created` → `project_wizard_opened` → `project_created` → `task_created` →
+`session_started` → `prompt_sent` → `pr_opened`
+
+Де відсів: `sign_in_failed`, `runtime_check_failed`, `project_wizard_step_viewed` (останній крок
+перед виходом), `project_wizard_failed` (`stage`), `project_wizard_closed` (`step`).
+
+### 2. Запрошений учасник
+
+`sign_in_completed` → `welcome_screen_viewed` (`state = connect` або `no-workspace` з
+`welcome_action_clicked`/`copy_invite_email`) → `project_wizard_opened` (`mode = connect`) →
+`project_connected` → `session_started`
+
+### 3. Чекліст «Розпочати»
+
+`onboarding_checklist_opened` → `onboarding_card_done` (`card`) → `onboarding_checklist_dismissed`
+(`done_count`, `required_left`).
+
+### 4. Використання фіч
+
+Тренд `feature_used` з розбивкою за `feature` (унікальні користувачі за тиждень) поруч із `$pageview`
+за `screen`. Фіча, яку бачать (`$pageview` її екрана), але не використовують — проблема зрозумілості;
+фіча без переглядів — проблема видимості. Також `session_started` за `runtime` і `role`,
+`task_created` за `via`, `integration_connected` за `integration`.
+
+### 5. Проблеми
+
+`error_shown` за `message` і `screen`, `api_request_failed` за `path` і `status`, `session_failed` за
+`error_code`, `$exception` (Error tracking), `$rageclick` і `$dead_click` за `$pathname`,
+`session_expired`, `session_paused_by_limit`, `feedback_sent`.
+
+## Події
+
+Спільні властивості кожної події (super properties): `app_version`, `client` (`desktop`/`web`),
+`ui_language`. Особа: внутрішній `user.id` Supabase; властивості особи `sign_in_provider`,
+`agent_provider`. `$current_url`/`$pathname` — шлях екрана з назв маршрутів
+(`kermanych://app/settings/app-general`), ніколи не справжня адреса.
+
+| Подія | Де надсилається | Властивості | Воронка |
+|---|---|---|---|
+| `$pageview` | `router/index.ts` (`afterEach`) | `screen`, `section` | 4 |
+| `sign_in_started` | `pages/LoginPage.vue` (`signIn`) | `provider` | 1 |
+| `sign_in_failed` | `pages/LoginPage.vue` (`signIn`, catch) | `provider`, `error` (очищений текст) | 1, 5 |
+| `sign_in_completed` | `router/index.ts` (watcher `auth.user`; повернення OAuth у веб-збірці) | `provider` | 1, 2 |
+| `signed_out` | `stores/auth.ts` (`apply(null)`) | — | — |
+| `session_expired` | `stores/auth.ts` (обробник 401) | — | 5 |
+| `ai_provider_chosen` | `stores/auth.ts` (`chooseProvider`) | `provider`, `first_run` | 1 |
+| `runtime_check_failed` | `layouts/MainLayout.vue` (`checkOmpForGate`) | `code`, `where` | 1, 5 |
+| `welcome_screen_viewed` | `components/onboarding/WelcomeScreen.vue` | `state` (`offline`/`no-workspace`/`no-project`/`connect`) | 1, 2 |
+| `welcome_action_clicked` | `WelcomeScreen.vue` | `action` (`create_workspace`/`copy_invite_email`/`retry_offline`) | 1, 2 |
+| `workspace_created` | `layouts/MainLayout.vue` (`submitCreateWorkspace`) | `from_welcome_screen` | 1 |
+| `project_wizard_opened` | `stores/onboarding.ts` (`openWizard`) | `mode`, `from_welcome_screen` | 1, 2 |
+| `project_wizard_step_viewed` | `components/onboarding/ProjectWizard.vue` (`watch(step)`; перший крок `token` покриває `project_wizard_opened`) | `mode`, `step` (`repo`/`place`/`create`, `token` — коли повертаються назад) | 1, 2 |
+| `project_wizard_failed` | `ProjectWizard.vue` (`runCreation`, onError) | `mode`, `stage`, `repo_source`, `auth_failed`, `cancelled`, `error_code` | 1, 5 |
+| `project_wizard_closed` | `ProjectWizard.vue` (`close`, лише незавершений) | `mode`, `step`, `failed` | 1, 2 |
+| `project_created` | `ProjectWizard.vue` (`runCreation`); `MainLayout.vue` (`submitCreate`, швидка форма) | `method` (`wizard`/`quick`), `git_provider`, `repo_source` або `platform`, `has_remote` | 1 |
+| `project_connected` | `ProjectWizard.vue` (`runCreation`, режим `connect`) | `method`, `git_provider`, `repo_source` | 2 |
+| `onboarding_checklist_opened` | `stores/onboarding.ts` (`show`) | `done_count`, `required_left` | 3 |
+| `onboarding_card_done` | `stores/onboarding.ts` (`markAck`, `toggleAck`) | `card`, `via` (`opened`/`checkbox`) | 3 |
+| `onboarding_checklist_dismissed` | `stores/onboarding.ts` (`dismiss`) | `done_count`, `required_left` | 3 |
+| `task_created` | `stores/board.ts` (`createTask`) | `via` (`form`/`cuk`/`management`/`research`/`synergy`), `kind`, `deep_analysis`, `marketer`, `auto_run`, `from_tracker`, `multi_repo`, `has_images` | 1, 4 |
+| `session_started` | `stores/orchestrator.ts` (`session_update`, нова сесія після snapshot) | `runtime`, `kind`, `role`, `from_task`, `multi_repo` | 1, 2, 4 |
+| `prompt_sent` | `stores/orchestrator.ts` (`sendMessage`); нативна сесія (TUI) сюди не потрапляє | властивості сесії + `mode`, `voice`, `has_images` | 1 |
+| `pr_opened` | `stores/orchestrator.ts` (`prOpened` false → true) | властивості сесії | 1 |
+| `session_merged` | `stores/orchestrator.ts` (статус → `merged`) | властивості сесії | 1 |
+| `session_failed` | `stores/orchestrator.ts` (статус → `error`) | властивості сесії + `error_code` | 5 |
+| `session_paused_by_limit` | `stores/orchestrator.ts` (статус → `paused_limit`) | властивості сесії | 5 |
+| `integration_connected` | `pages/ManagementIntegrationsPage.vue` (`*ConnectFinish`) | `integration` (`jira`/`linear`/`plane`/`slack`) | 4 |
+| `feedback_sent` | `stores/feedback.ts` (`send`) | `kind`, `images`, `screen` | 5 |
+| `feature_used` | див. нижче | `feature` + свої | 4 |
+| `api_request_failed` | `lib/api.ts` (`send`), не частіше раза на хвилину для того самого ключа | `method`, `path` (шаблон, `:id`), `status` (0 — api недосяжний), `error_code` | 5 |
+| `error_shown` | `stores/orchestrator.ts` (`notify`, `kind = error`), не частіше раза на хвилину | `message` (очищений, ≤200 символів), `screen` | 5 |
+| `$exception` | PostHog (вікно) і `boot/telemetry.ts` (`app.config.errorHandler`) | стек без імені користувача в шляхах | 5 |
+| `$autocapture`, `$rageclick`, `$dead_click` | PostHog | текст і атрибути елементів замасковано | 5 |
+
+### `feature_used.feature`
+
+| `feature` | Де | Додаткові властивості |
+|---|---|---|
+| `voice_conversation` | `stores/voice.ts` (`start`, зʼєднання відкрито) | — |
+| `voice_dictation` | `stores/dictation.ts` (`start`, `phase = live`) | — |
+| `session_browser` | `stores/browser.ts` (`navigate`, не ефемерний) | — |
+| `live_preview` / `device_preview` | `stores/orchestrator.ts` (`startPreview`) | `restart`, `platform` |
+| `terminal` | `stores/terminal.ts` (`open`, термінал створено) | — |
+| `remote_control` | `stores/remote.ts` (`setEnabled(true)`) | — |
+| `mcp_server_added` | `components/settings/McpServerEditor.vue` (`save`, новий сервер) | — |
+| `skill_saved` / `skill_imported` | `components/settings/SkillsLibraryPanel.vue` (`saveSkill`) | — |
+| `finding_dismissed` / `finding_filed` | `composables/useFindingDecisions.ts` | `finding_kind`, `target` |
+| `qa_run` | `stores/orchestrator.ts` (`runTester`) | — |
+| `testing_run` / `testing_exploration` | `stores/testing.ts` (`startRun`, `startExploration`) | — |
+| `central_terminal` | `stores/assistant-overlay.ts` (`show`) | `panel` |
+| `cuk_message` | `stores/cuk-chat.ts` (`send`) | `files` |
+| `schedule_run_now` | `stores/schedules.ts` (`runNow`) | — |
+| `management_assistant_message` | `stores/management-chat.ts` (`send`) | `section`, `files` |
+| `screen_capture` | `layouts/MainLayout.vue` (`onCaptureShot`) | `into_session` |
+| `decision_form_answered` | `components/kit/KDecisionForm.vue` (`send`) | — |
+| `break_game` | `stores/nail-game.ts` (`show`) | — |
+
+Що ніколи не надсилається: email, імʼя, GitHub-логін, тексти задач, повідомлень і промптів, код,
+шляхи до файлів, назви гілок, URL, ідентифікатори проєктів і сесій.

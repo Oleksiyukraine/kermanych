@@ -30,7 +30,11 @@ import { installReconcile, type ReconcileOptions } from '../lib/reconcile';
 import { assignmentRefusalText } from '../lib/cloud-errors';
 import { useDelayedTrue } from '../composables/useDelayedTrue';
 import { IS_PREVIEW } from '../lib/preview';
+import { track } from '../lib/telemetry';
 import { globalTr } from '../boot/i18n';
+
+// Where a task was filed from, for product analytics: the task form, or an assistant.
+export type TaskVia = 'form' | 'cuk' | 'management' | 'research' | 'synergy';
 
 // The shared board's TASKS, and nothing else. Cloud projects and membership live in
 // stores/projects.ts; local sessions and the socket live in stores/orchestrator.ts. Writes
@@ -465,7 +469,7 @@ export const useBoard = defineStore('board', () => {
   // Images are uploaded to the private task-images bucket BEFORE the row, so the id the
   // insert mints already carries their paths — one write, one Realtime echo. An upload
   // needs the project id (the storage RLS keys on it), which the insert has anyway.
-  async function createTask(input: TaskInsert, images: File[] = []): Promise<Task | undefined> {
+  async function createTask(input: TaskInsert, images: File[] = [], via: TaskVia = 'form'): Promise<Task | undefined> {
     const userId = auth.user?.id;
     if (!userId) {
       local.notify(globalTr.t('common.notify.signInFirst'), 'error');
@@ -487,6 +491,16 @@ export const useBoard = defineStore('board', () => {
         createdBy: userId,
       });
       upsertFull(created);
+      track('task_created', {
+        via,
+        kind: input.kind ?? 'task',
+        deep_analysis: !!input.deepAnalysis,
+        marketer: !!input.marketer,
+        auto_run: !!input.autoRun,
+        from_tracker: !!(input.jiraKey || input.linearKey || input.planeKey),
+        multi_repo: !!input.linkedProjectIds?.length,
+        has_images: imagePaths.length > 0,
+      });
       return created;
     } catch (e) {
       // The row never landed, so the objects it would have named are orphans — remove them

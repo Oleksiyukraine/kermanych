@@ -116,6 +116,7 @@ import type {
 } from '@kermanych/cloud';
 import { globalTr } from '../boot/i18n';
 import { localizeError } from './i18n-coded';
+import { trackApiFailure } from './telemetry';
 
 const BASE =
   (typeof window !== 'undefined' && window.kermanych?.apiBase) ||
@@ -174,12 +175,24 @@ async function send(
       ...(body !== undefined ? { body: JSON.stringify(body.json) } : {}),
     });
   let used = authToken;
-  let r = await attempt(used);
-  if (r.status === 401 && used !== authToken && authToken) {
-    used = authToken;
+  let r: Response;
+  try {
     r = await attempt(used);
+    if (r.status === 401 && used !== authToken && authToken) {
+      used = authToken;
+      r = await attempt(used);
+    }
+  } catch (e) {
+    // Never reached the local api (it is down or restarting): status 0 in the analytics.
+    trackApiFailure(method, path, 0);
+    throw e;
   }
-  if (!r.ok) throw await toError(r, used);
+  if (!r.ok) {
+    const err = await toError(r, used);
+    // A 401 is reported as `session_expired` by the handler it triggers (stores/auth.ts).
+    if (r.status !== 401) trackApiFailure(method, path, r.status, err instanceof ApiError ? err.code : undefined);
+    throw err;
+  }
   return r;
 }
 

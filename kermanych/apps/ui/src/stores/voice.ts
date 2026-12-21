@@ -28,6 +28,7 @@ import { voiceGatePick, voicePick, type VoiceBarState } from '../lib/voice';
 import { VOICE_GATE_LEVELS } from '../lib/voice-gate';
 import { locale } from '../lib/locale';
 import { nextMode } from '../lib/message-mode';
+import { trackFeature } from '../lib/telemetry';
 import { globalTr } from '../boot/i18n';
 import { errorText } from '../composables/useAsyncAction';
 import { useHeldTranscript } from '../composables/useHeldTranscript';
@@ -414,6 +415,7 @@ export const useVoice = defineStore('voice', () => {
     // «Завершити» pressed (or another conversation started) while this one was connecting.
     if (mine !== generation) return opened.close();
     conn = opened;
+    trackFeature('voice_conversation');
     ticker = setInterval(() => {
       now.value = Date.now();
       micLevel.value = conn && !muted.value ? conn.micLevel() : 0;

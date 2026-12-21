@@ -131,6 +131,7 @@ import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { mcpToCodex, type McpCodexConflict as Conflict, type McpProjectView, type McpServerRow } from '@kermanych/core';
 import { api } from '../../lib/api';
+import { trackFeature } from '../../lib/telemetry';
 import { emptyMcpDraft, emptyMcpPair, mcpDefLine, mcpDraftFrom, mcpDraftToSave, mcpPairVarName, type McpDraft, type McpPair } from '../../lib/mcp';
 import { mcpCatalogDraft, type McpCatalogEntry } from '../../lib/mcp-catalog';
 import { errorText, useAsyncAction } from '../../composables/useAsyncAction';
@@ -248,6 +249,7 @@ const save = useAsyncAction(
       conflict.value = res.conflict;
       return;
     }
+    if (!props.server) trackFeature('mcp_server_added');
     emit('saved', res.view);
     emit('update:modelValue', false);
   },

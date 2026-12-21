@@ -798,6 +798,8 @@ const implementAction = useAsyncAction(async (s: Session, brief: string) => {
     // The card the editor would start with from «Агенти», assigned to me: this session becomes its agent.
     const card = await board.createTask(
       quickTaskInsert('agents', { repos: [s.projectId], title: s.name, text: brief }, store.projects.find((p) => p.id === s.projectId), userId),
+      [],
+      'synergy',
     );
     if (!card) throw new Error(t('synergy.page.cardFailed'));
     cardId = card.id;

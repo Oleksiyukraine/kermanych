@@ -166,6 +166,7 @@ import { decisionInvalidIndex, decisionRow, type DecisionQuestion, type RpcExten
 import KBtn from './KBtn.vue';
 import KKbd from './KKbd.vue';
 import { decisionKey } from '../../lib/decision-form';
+import { trackFeature } from '../../lib/telemetry';
 import { renderDecisionInline, renderDecisionText } from '../../lib/markdown';
 import { useDecisionDrafts } from '../../stores/decision-drafts';
 
@@ -278,6 +279,7 @@ function addComment(): void {
 
 function send(): void {
   if (invalid.value >= 0 || props.answering) return;
+  trackFeature('decision_form_answered');
   emit('answer', drafts.response(props.request));
 }
 

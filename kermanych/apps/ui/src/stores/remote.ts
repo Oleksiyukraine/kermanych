@@ -7,6 +7,7 @@ import { defineStore } from 'pinia';
 import { ref } from 'vue';
 import type { Locale, RemoteState } from '@kermanych/core';
 import { api } from '../lib/api';
+import { trackFeature } from '../lib/telemetry';
 import { useOrchestrator } from './orchestrator';
 
 export const useRemote = defineStore('remote', () => {
@@ -55,7 +56,10 @@ export const useRemote = defineStore('remote', () => {
     if (run === readRun) state.value = next;
   }
 
-  const setEnabled = (enabled: boolean) => write(() => api.setRemote(enabled));
+  const setEnabled = async (enabled: boolean) => {
+    await write(() => api.setRemote(enabled));
+    if (enabled) trackFeature('remote_control');
+  };
   const recheck = () => write(() => api.recheckRemote());
   // Linux (decision 10): the system's own password dialog, once.
   const grantOperator = () => write(() => api.remoteOperator());

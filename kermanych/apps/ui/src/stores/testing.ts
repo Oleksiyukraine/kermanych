@@ -25,6 +25,7 @@ import {
 } from '@kermanych/cloud';
 import { api, type TestRunStartTarget } from '../lib/api';
 import { IS_PREVIEW } from '../lib/preview';
+import { trackFeature } from '../lib/telemetry';
 import { scenarioErrorText, upsertRun, upsertScenario, withFilings } from '../lib/test-runs';
 import { globalTr } from '../boot/i18n';
 import { useAuth } from './auth';
@@ -193,6 +194,7 @@ export const useTesting = defineStore('testing', () => {
   async function startRun(projectId: string, scenarioId: string, target: TestRunStartTarget): Promise<TestRun> {
     if (IS_PREVIEW) throw refused();
     const run = await api.testingStartRun({ projectId, scenarioId, target });
+    trackFeature('testing_run');
     putRun(run);
     return run;
   }
@@ -205,6 +207,7 @@ export const useTesting = defineStore('testing', () => {
   async function startExploration(projectId: string, target: TestRunStartTarget, hint: string): Promise<TestRun> {
     if (IS_PREVIEW) throw refused();
     const run = await api.testingStartRun({ projectId, target, exploration: { hint } });
+    trackFeature('testing_exploration');
     putRun(run);
     return run;
   }

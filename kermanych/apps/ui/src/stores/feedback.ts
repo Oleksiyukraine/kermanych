@@ -13,6 +13,7 @@ import {
 } from '@kermanych/cloud';
 import { useImageAttach } from '../composables/useImageAttach';
 import { imageToFile } from '../lib/images';
+import { track } from '../lib/telemetry';
 import { useDraft } from '../lib/drafts';
 import { globalTr } from '../boot/i18n';
 import { useAuth } from './auth';
@@ -92,6 +93,7 @@ export const useFeedback = defineStore('feedback', () => {
       if (e instanceof FeedbackRateLimitedError) throw new Error(globalTr.t('feedback.rateLimited'));
       throw e;
     }
+    track('feedback_sent', { kind: kind.value, images: attach.images.value.length, screen: context.screen ?? 'unknown' });
     clear();
     open.value = false;
     orch.notify(globalTr.t('feedback.sent'));

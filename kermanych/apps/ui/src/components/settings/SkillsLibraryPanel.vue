@@ -198,6 +198,7 @@ import {
 } from '@kermanych/core';
 import { deleteAiSkill, listAiSkills, upsertAiSkill, type AiOwner, type AiSkill } from '@kermanych/cloud';
 import { api } from '../../lib/api';
+import { trackFeature } from '../../lib/telemetry';
 import { useAuth } from 'stores/auth';
 import { useProjects } from 'stores/projects';
 import { blanksDefaultSkill, importNameProblem, ownerLibraryView, skillEditorDraft } from '../../lib/ai-team';
@@ -546,6 +547,7 @@ async function saveSkill(): Promise<boolean | undefined> {
   // Only the draft that started this save may close the editor: closing fires the `editorOpen`
   // watcher, which would wipe a draft that replaced it.
   if (token !== draftToken) return;
+  trackFeature(importing.value ? 'skill_imported' : 'skill_saved');
   editorOpen.value = false;
   return true;
 }

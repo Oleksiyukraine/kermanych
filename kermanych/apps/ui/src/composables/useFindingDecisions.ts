@@ -13,6 +13,7 @@ import { FINDING_JIRA_LABEL, renderFindingDescription, type AgentFinding, type F
 import { listTasksByIds } from '@kermanych/cloud';
 import { api } from '../lib/api';
 import { IS_PREVIEW } from '../lib/preview';
+import { trackFeature } from '../lib/telemetry';
 import { findingPrefix } from '../lib/task-editor';
 import { useKeyedAction } from './useAsyncAction';
 import { useAuth } from 'stores/auth';
@@ -45,6 +46,7 @@ export function useFindingDecisions<F extends AgentFinding>(list: Ref<F[]>, sour
     const f = list.value.find((x) => x.id === findingId);
     if (!f) return;
     replace(await api.dismissFinding(f.sessionId, f.id));
+    trackFeature('finding_dismissed', { finding_kind: f.kind });
   });
 
   // A board card is named by its title: from the board's window when it holds the card, else read
@@ -88,7 +90,10 @@ export function useFindingDecisions<F extends AgentFinding>(list: Ref<F[]>, sour
       tracker: { kind: f.kind, labels: [FINDING_JIRA_LABEL, f.kind] },
       // How a finding-born card is counted later (docs/specs/2026-10-23-minion-auto-run.md, decision 4).
       insert: { findingKind: f.kind },
-      record: async (target: FindingTarget) => replace(await api.fileFinding(f.sessionId, f.id, target)),
+      record: async (target: FindingTarget) => {
+        replace(await api.fileFinding(f.sessionId, f.id, target));
+        trackFeature('finding_filed', { finding_kind: f.kind, target: target.kind });
+      },
     });
   }
 
