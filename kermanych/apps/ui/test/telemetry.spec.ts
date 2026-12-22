@@ -57,8 +57,15 @@ describe('telemetry gate', () => {
       capture_pageview: false,
       person_profiles: 'identified_only',
     });
-    expect(ph.register).toHaveBeenCalledWith({ app_version: '1.7.0', client: 'desktop', ui_language: 'uk' });
+    expect(ph.register).toHaveBeenCalledWith({ app_version: '1.7.0', client: 'desktop', ui_language: 'uk', build: 'dev' });
     expect(ph.identify).toHaveBeenCalledWith('user-1', { sign_in_provider: 'github' });
+  });
+
+  it('tells a release build from a dev server', async () => {
+    vi.stubEnv('DEV', false);
+    const t = await load('phc_test');
+    t.initTelemetry(CTX);
+    expect(ph.register).toHaveBeenCalledWith(expect.objectContaining({ build: 'release' }));
   });
 
   it('stops on «off», resumes on «on», and resets the person on sign-out', async () => {

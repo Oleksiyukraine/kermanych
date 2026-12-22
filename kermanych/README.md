@@ -1772,7 +1772,8 @@ sent. To try it locally, put `VITE_POSTHOG_KEY` (and optionally `VITE_POSTHOG_HO
 використання» turns it off on this machine (`localStorage` `kermanych.telemetry`).
 
 **What is sent.** A person is the Supabase user id, with `sign_in_provider` and `agent_provider`;
-every event carries `app_version`, `client` (`desktop`/`web`) and `ui_language`. Screens are route
+every event carries `app_version`, `client` (`desktop`/`web`), `ui_language` and `build` (`dev` from
+`quasar dev`, `release` from a built app — count only `release` when reading the data). Screens are route
 names (`$current_url` is `kermanych://app/<route>/<section>`), failed local api requests are path
 templates (`/sessions/:id/preview`), error toasts are scrubbed of URLs, emails, paths and ids.
 Autocapture records clicks, rage clicks and dead clicks with element text and attributes masked;

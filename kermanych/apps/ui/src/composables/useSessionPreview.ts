@@ -15,7 +15,7 @@ import { errorText, useAsyncAction } from './useAsyncAction';
 import { useLoadPhase } from './useLoadPhase';
 import { useOptimisticValue } from './useOptimisticValue';
 import { localizeError } from '../lib/i18n-coded';
-import { previewStatusView } from '../lib/preview-view';
+import { previewStatusView, type PreviewStatusView } from '../lib/preview-view';
 import { previewProjectOf, sessionRepoIds } from '../lib/task-repos';
 
 const BUSY_STATUSES: Session['status'][] = ['thinking', 'tool'];
@@ -40,12 +40,22 @@ export function useSessionPreview(session: () => Session, opts: SessionPreviewOp
   const device = computed(() => (state.value?.phase === 'starting' || state.value?.phase === 'running' ? state.value.device ?? null : null));
   const appExited = computed(() => state.value?.phase === 'running' && state.value.app === 'exited');
 
+  // A finished session (merged or archived) has no worktree left to run: the api refuses it
+  // (PreviewService.resolve), so the row says so instead of asking. A merge is a status and
+  // state change the watchers below react to — the moment the question would fail.
+  const finished = computed(() => session().worktree && !session().worktreePath);
+
   // undefined = not read yet (the row shows a skeleton), apart from a read that failed.
   const config = ref<PreviewConfigStatus | undefined>(undefined);
   const configError = ref<string | null>(null);
   let configSeq = 0;
   async function loadConfig(): Promise<void> {
     const seq = ++configSeq;
+    if (finished.value) {
+      config.value = undefined;
+      configError.value = null;
+      return;
+    }
     const id = sessionId();
     try {
       const info = await store.previewInfo(id);
@@ -56,9 +66,11 @@ export function useSessionPreview(session: () => Session, opts: SessionPreviewOp
       if (seq === configSeq) configError.value = errorText(e);
     }
   }
-  const configPhase = useLoadPhase(() => config.value === undefined && configError.value === null);
-  const status = computed(() =>
-    previewStatusView(state.value, config.value, (code, params, fallback) => localizeError({ t, te }, code, params, fallback)),
+  const configPhase = useLoadPhase(() => !finished.value && config.value === undefined && configError.value === null);
+  const status = computed<PreviewStatusView | null>(() =>
+    finished.value
+      ? { key: 'finished', params: {}, tone: 'idle' }
+      : previewStatusView(state.value, config.value, (code, params, fallback) => localizeError({ t, te }, code, params, fallback)),
   );
   const configOk = computed(() => config.value?.kind === 'ok');
 

@@ -149,7 +149,14 @@ function start(): void {
   });
   // A previous «off» left PostHog's own opt-out stored; the switch is the one source of truth.
   if (posthog.has_opted_out_capturing()) posthog.opt_in_capturing({ captureEventName: null });
-  posthog.register({ app_version: context.appVersion, client: context.client, ui_language: context.uiLanguage });
+  // `build`: a `quasar dev` run with a key in apps/ui/.env reports the same app_version and
+  // client as the release, so the plan's baseline counts `build = release` only.
+  posthog.register({
+    app_version: context.appVersion,
+    client: context.client,
+    ui_language: context.uiLanguage,
+    build: import.meta.env.DEV ? 'dev' : 'release',
+  });
   if (person) identify(person.id, person.props);
 }
 

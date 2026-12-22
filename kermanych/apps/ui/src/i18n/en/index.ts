@@ -686,6 +686,7 @@ export const en: MessageSchema = {
         failed: 'Failed to start ({step}): {error}',
         stopped: 'Stopped',
         idle: 'Not running',
+        finished: 'Session finished: nothing left to preview',
         readFailed: 'Couldn’t read the preview settings: {error}',
       },
       rowAria: 'Branch preview',
