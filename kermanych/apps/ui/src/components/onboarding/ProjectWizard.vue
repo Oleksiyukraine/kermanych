@@ -47,6 +47,24 @@
           <KField v-model="server" :label="t('onboarding.wizard.token.server')" :placeholder="GIT_PROVIDER_DEFAULT_HOST.gitlab" />
           <p class="wiz__hint">{{ t('onboarding.wizard.token.serverHint') }}</p>
         </template>
+        <!-- Sign in through this machine's account (docs/specs/2026-12-22-git-account-sign-in.md,
+             decision 9); a self-managed GitLab shows only the token. -->
+        <template v-if="accountEligible">
+          <KSkeleton v-if="accountsPhase === 'skeleton'" variant="line" width="50%" />
+          <template v-else-if="accountsPhase === 'ready'">
+            <p v-if="connectedAccount" class="wiz__ok">{{ t('gitAccounts.connectedAs', { login: connectedAccount.login }) }}</p>
+            <template v-else>
+              <p v-if="git.account(provider)?.state === 'relogin'" class="wiz__warn">
+                {{ t('gitAccounts.relogin', { login: git.account(provider)!.login }) }}
+              </p>
+              <GitSignIn :provider="provider" variant="primary" :label="t('onboarding.wizard.token.signIn', { host: providerName })" />
+            </template>
+          </template>
+          <button v-if="!tokenOpen" type="button" class="wiz__quick" @click="tokenOpen = true">
+            {{ t('onboarding.wizard.token.orToken') }}
+          </button>
+        </template>
+        <template v-if="showToken">
         <KField
           v-model="token"
           type="password"
@@ -71,8 +89,9 @@
             @click="takeSource(s.token)"
           >{{ t('onboarding.wizard.token.reuse', { name: s.name }) }}</KBtn>
         </div>
+        </template>
 
-        <p class="wiz__warn">{{ t('onboarding.wizard.token.skipWarn') }}</p>
+        <p v-if="!auth" class="wiz__warn">{{ t('onboarding.wizard.token.skipWarn') }}</p>
         <button v-if="mode === 'create'" type="button" class="wiz__quick" @click="emit('quick')">
           {{ t('onboarding.wizard.quick') }}
         </button>
@@ -83,12 +102,20 @@
         <KTabs :model-value="source" :tabs="sourceTabs" @update:model-value="pickSource" />
 
         <template v-if="source === 'host'">
-          <div v-if="!tokenValue" class="wiz__empty">
+          <div v-if="!accessKey" class="wiz__empty">
             <p class="wiz__hint">{{ t('onboarding.wizard.repo.hostNeedsToken', { host: providerName }) }}</p>
             <KBtn @click="step = 'token'">{{ t('onboarding.wizard.repo.toToken') }}</KBtn>
           </div>
           <template v-else>
             <KField v-model="repoQuery" :placeholder="t('onboarding.wizard.repo.search')" />
+            <!-- On the account, GitHub lists only what Kermanych Git is installed on: an organisation
+                 missing from the list is one install away; the list reloads on return. -->
+            <div v-if="useAccount" class="wiz__row">
+              <a v-if="provider === 'github'" class="wiz__link" :href="GITHUB_APP_INSTALL_URL" target="_blank" rel="noopener" @click="awaitingInstall = true">
+                {{ t('onboarding.wizard.repo.installApp') }}
+              </a>
+              <KBtn variant="ghost" :loading="reposLoading" @click="loadRepos(accessKey)">{{ t('onboarding.wizard.repo.reload') }}</KBtn>
+            </div>
             <p v-if="reposError" class="wiz__error" role="alert">{{ reposError }}</p>
             <KSkeleton v-else-if="reposPhase === 'skeleton'" variant="rows" :rows="4" />
             <template v-else-if="reposPhase === 'ready' && repos">
@@ -222,7 +249,7 @@
       <template v-if="step === 'token'">
         <KBtn variant="ghost" @click="close()">{{ t('common.nav.cancel') }}</KBtn>
         <KBtn variant="ghost" @click="skipToken()">{{ t('onboarding.wizard.token.skip') }}</KBtn>
-        <KBtn variant="primary" :disabled="!tokenValue || checkingToken" @click="toRepo()">{{ t('onboarding.wizard.next') }}</KBtn>
+        <KBtn variant="primary" :disabled="!auth || checkingToken" @click="toRepo()">{{ t('onboarding.wizard.next') }}</KBtn>
       </template>
       <template v-else-if="step === 'repo'">
         <KBtn variant="ghost" :disabled="leavingRepo" @click="step = 'token'">{{ t('onboarding.wizard.back') }}</KBtn>
@@ -275,9 +302,11 @@ import {
   sameRemote,
 } from '@kermanych/core';
 import type { GitCloneState, GitInspect, GitProvider, GitRepo } from '@kermanych/core';
+import { GITHUB_APP_INSTALL_URL } from '@kermanych/cloud';
 import { useOrchestrator } from 'stores/orchestrator';
 import { useProjects } from 'stores/projects';
-import { api, ApiError } from '../../lib/api';
+import { useGitAccounts } from 'stores/git-accounts';
+import { api, ApiError, type GitAuth, type GitHostTarget } from '../../lib/api';
 import { track } from '../../lib/telemetry';
 import { PLATFORM_CHOICES } from '../../lib/settings';
 import { useAsyncAction, errorText } from '../../composables/useAsyncAction';
@@ -292,6 +321,7 @@ import KSkeleton from 'components/kit/KSkeleton.vue';
 import KSpinner from 'components/kit/KSpinner.vue';
 import KColorPicker from 'components/kit/KColorPicker.vue';
 import KDirPicker from 'components/kit/KDirPicker.vue';
+import GitSignIn from 'components/settings/GitSignIn.vue';
 
 // The project wizard (docs/specs/2026-11-18-first-run-and-project-wizard.md, decisions 3, 6, 7):
 // git access → repository → where and how → creation. `create` makes a new cloud project in
@@ -310,6 +340,7 @@ const emit = defineEmits<{ close: []; done: [projectId: string]; quick: [] }>();
 const { t } = useI18n();
 const store = useOrchestrator();
 const projects = useProjects();
+const git = useGitAccounts();
 
 // Where each provider's token is made (docs/specs/2026-12-07-git-providers.md, decision 11), and
 // the rights the hint under it names. GitHub: a fine-grained token, the page lets the operator
@@ -348,6 +379,7 @@ const title = computed(() =>
 // `token_invalid` and friends arrive as the error's message (the api throws them as words).
 const REFUSALS: Record<string, string> = {
   token_invalid: 'onboarding.wizard.errors.tokenInvalid',
+  git_account_missing: 'onboarding.wizard.errors.accountMissing',
   git_host_rate_limited: 'onboarding.wizard.errors.rateLimited',
   target_not_empty: 'onboarding.wizard.errors.targetNotEmpty',
   invalid_clone_request: 'onboarding.wizard.errors.invalidClone',
@@ -378,10 +410,16 @@ const providerName = computed(() => GIT_PROVIDER_NAMES[provider.value]);
 const serverHost = computed(
   () => server.value.trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '').toLowerCase() || GIT_PROVIDER_DEFAULT_HOST.gitlab,
 );
-// What the api's token routes take: `server` only means something for GitLab.
-const hostTarget = computed(() =>
-  provider.value === 'gitlab' ? { provider: provider.value, server: serverHost.value } : { provider: provider.value },
-);
+// The account only reaches the provider's default host: a self-managed GitLab keeps the token.
+const accountEligible = computed(() => provider.value !== 'gitlab' || serverHost.value === GIT_PROVIDER_DEFAULT_HOST.gitlab);
+const accountsPhase = useLoadPhase(() => git.accounts === undefined);
+const connectedAccount = computed(() => {
+  const a = accountEligible.value ? git.account(provider.value) : undefined;
+  return a?.state === 'ok' ? a : undefined;
+});
+// «Або вставити токен» opens today's token UI; a self-managed server has nothing else.
+const tokenOpen = ref(false);
+const showToken = computed(() => tokenOpen.value || !accountEligible.value);
 const tokenUrl = computed(() =>
   provider.value === 'gitlab'
     ? `https://${serverHost.value}/-/user_settings/personal_access_tokens?name=Kermanych&scopes=api`
@@ -400,8 +438,32 @@ function adoptRemote(url: string | undefined): void {
 
 const token = ref('');
 const tokenValue = computed(() => token.value.trim());
+// A typed token wins over the account (decision 3), as GIT_TOKEN does in a project.
+const useAccount = computed(() => !tokenValue.value && !!connectedAccount.value);
+// How every host call of the wizard is made, or nothing (a public repository).
+const auth = computed<GitAuth | undefined>(() =>
+  tokenValue.value
+    ? { token: tokenValue.value, provider: provider.value }
+    : useAccount.value
+      ? { account: true, provider: provider.value }
+      : undefined,
+);
+// What the api's host routes take: `server` only means something for GitLab with a token.
+const hostTarget = computed<GitHostTarget | undefined>(() =>
+  tokenValue.value
+    ? provider.value === 'gitlab'
+      ? { provider: provider.value, server: serverHost.value, token: tokenValue.value }
+      : { provider: provider.value, token: tokenValue.value }
+    : useAccount.value
+      ? { provider: provider.value, account: true }
+      : undefined,
+);
 // The token with the host it is for: a check, a login and a repository list belong to this pair.
 const tokenKey = computed(() => (tokenValue.value ? `${provider.value}|${provider.value === 'gitlab' ? serverHost.value : ''}|${tokenValue.value}` : ''));
+// The token's pair, or the account's: step 2's repository list is read once per access key.
+const accessKey = computed(() =>
+  tokenKey.value || (useAccount.value ? `${provider.value}|account|${connectedAccount.value?.login ?? ''}` : ''),
+);
 // Remembered with the token it was checked for, so editing the field (or the host) drops the «@login» line.
 const checked = ref<{ key: string; login: string } | null>(null);
 const tokenLogin = computed(() => (checked.value?.key === tokenKey.value ? checked.value.login : ''));
@@ -413,7 +475,9 @@ const { run: checkToken, busy: checkingToken } = useAsyncAction(
     const key = tokenKey.value;
     if (!key) return;
     tokenError.value = '';
-    const { login } = await api.gitHostTokenCheck({ ...hostTarget.value, token: tokenValue.value });
+    const target = hostTarget.value;
+    if (!target || !('token' in target)) return;
+    const { login } = await api.gitHostTokenCheck(target);
     checked.value = { key, login };
   },
   { onError: (e) => (tokenError.value = refusal(e)) },
@@ -451,8 +515,8 @@ function skipToken(): void {
 // the one the operator chose.
 let sourceChosen = false;
 function toRepo(): void {
-  // The host's list needs a token; without one the URL tab is the sensible first view.
-  if (props.mode === 'create' && !sourceChosen) source.value = tokenValue.value ? 'host' : 'url';
+  // The host's list needs a token or the account; without either the URL tab is the sensible first view.
+  if (props.mode === 'create' && !sourceChosen) source.value = accessKey.value ? 'host' : 'url';
   sourceChosen = true;
   step.value = 'repo';
 }
@@ -487,13 +551,15 @@ const filteredRepos = computed(() => {
   return q ? list.filter((r) => r.fullName.toLowerCase().includes(q)) : list;
 });
 
-const { run: loadRepos } = useAsyncAction(
+const { run: loadRepos, busy: reposLoading } = useAsyncAction(
   async (key: string) => {
+    const target = hostTarget.value;
+    if (!target) return;
     reposFor.value = key;
     reposError.value = '';
     repos.value = undefined;
     selectedRepo.value = null;
-    const list = await api.gitHostRepos({ ...hostTarget.value, token: tokenValue.value });
+    const list = await api.gitHostRepos(target);
     // A token or host edited while the read ran: its own read replaces this one.
     if (reposFor.value === key) repos.value = list;
   },
@@ -501,11 +567,21 @@ const { run: loadRepos } = useAsyncAction(
 );
 
 watch(
-  [step, source, tokenKey],
+  [step, source, accessKey],
   ([s, src, key]) => {
     if (s === 'repo' && src === 'host' && key && reposFor.value !== key) void loadRepos(key);
   },
 );
+
+// Back from GitHub's install page: the organisation just added shows up in a fresh list.
+const awaitingInstall = ref(false);
+function onFocus(): void {
+  if (!awaitingInstall.value) return;
+  awaitingInstall.value = false;
+  if (step.value === 'repo' && source.value === 'host' && useAccount.value) void loadRepos(accessKey.value);
+}
+window.addEventListener('focus', onFocus);
+onBeforeUnmount(() => window.removeEventListener('focus', onFocus));
 
 // URL, typed.
 const urlInput = ref('');
@@ -573,7 +649,7 @@ const { run: leaveRepo, busy: leavingRepo } = useAsyncAction(
         // only a new project reads the remote's HEAD. It doubles as an early access check:
         // a private repository the token cannot read fails here, before anything is cloned.
         else if (props.mode === 'create') {
-          const head = await api.gitRemoteHead(cloneUrl.value, tokenValue.value || undefined, tokenValue.value ? provider.value : undefined);
+          const head = await api.gitRemoteHead(cloneUrl.value, auth.value);
           branch.value = head.defaultBranch ?? '';
         }
       }
@@ -730,8 +806,9 @@ async function runClone(): Promise<void> {
     url: cloneUrl.value,
     parentDir: parentDir.value.trim(),
     dirName: dirName.value.trim(),
-    // The provider picks the username git presents the token under (decision 10).
-    ...(tokenValue.value ? { token: tokenValue.value, provider: provider.value } : {}),
+    // The provider picks the username git presents the token under (decision 10); on the account
+    // the api clones with this machine's sign-in and nothing is written to `.env`.
+    ...(auth.value ?? {}),
   });
   const final = untilFinal(started.jobId);
   cloneState.value = seenClones.get(started.jobId) ?? started;
@@ -755,7 +832,7 @@ async function runCloud(): Promise<void> {
   // The provider is stored only as an override (decision 2): when a token was given for it and the
   // remote says another one or none (a self-managed GitLab on `git.company.com`). Without a token
   // the switch was never really chosen, and the remote alone decides.
-  const override = tokenValue.value && provider.value !== detectGitProvider(remote) ? provider.value : undefined;
+  const override = auth.value && provider.value !== detectGitProvider(remote) ? provider.value : undefined;
   // create() takes only the remote and the platform; the rest is the ordinary project patch.
   const patch = {
     ...(color.value ? { color: color.value } : {}),
@@ -797,7 +874,7 @@ const { run: runCreation, busy: creating } = useAsyncAction(
     finished.value = true;
     track(props.mode === 'create' ? 'project_created' : 'project_connected', {
       method: 'wizard',
-      git_provider: tokenValue.value ? provider.value : 'none',
+      git_provider: auth.value ? provider.value : 'none',
       repo_source: source.value,
     });
   },
@@ -869,6 +946,7 @@ function onPicked(path: string): void {
 }
 
 onMounted(() => {
+  void git.load();
   void readTokenSources();
   void readDefaultParent();
 });

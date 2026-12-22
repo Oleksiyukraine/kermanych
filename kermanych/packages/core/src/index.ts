@@ -92,9 +92,13 @@ export {
   repoWebUrl,
   pullWebUrl,
   tokenUsername,
+  accountHostOf,
   type GitProvider,
   type RepoRef,
   type PullRef,
+  type GitAccount,
+  type GitDeviceCode,
+  type GitCredentialSource,
 } from "./git-provider";
 export {
   repoDirName,

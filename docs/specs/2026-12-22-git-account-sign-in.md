@@ -172,18 +172,24 @@ token-type question); GitLab self-managed sign-in (decision 7); Bitbucket Data C
 - **`supabase/functions/git-oauth`** (new) + `.env.example` entries; README «Why the backend is
   in the repository» table rows for the new values.
 - **`apps/api`.**
-  - `registry`: table `git_accounts` (`user_id`, `provider`, `host`, `login`, `access_token`,
+  - `registry`: table `git_accounts` (`user_id`, `provider`, `login`, `access_token`,
     `refresh_token`, `expires_at`, `refresh_expires_at`, `state`), owner-only like the rest of
     the registry.
-  - `git-account/` (new): GitHub device flow (start, poll), GitLab PKCE, Bitbucket via
-    `git-oauth`; refresh (single-flight); `GitCredentialService` (decision 15). Routes:
-    `GET /api/git-accounts`, `POST /api/git-accounts/:provider/start`,
-    `POST /api/git-accounts/:provider/finish`, `DELETE /api/git-accounts/:provider`,
-    `GET /api/git-accounts/github/installations`.
-  - The session credential route for the helper (decision 16), authenticated by the session's
-    bearer; `originCredentialEnv` gains the asking helper; `lockSecrets` and the native spawn use it.
-  - `gitToken` callers move to `GitCredentialService`; `pr-tools.ts` messages per decision 19.
-  - `git-host/github.ts`: the repository list from installations for an App token.
+  - `git-account/` (new): `GitAccountService` — GitHub device flow (start, poll), GitLab PKCE,
+    Bitbucket via `git-oauth`; refresh (single-flight); `GitCredentialService` (decision 15,
+    `token`, `projectToken`, `accountProvider`, `askCredentials`, `source`). Routes
+    (`http/git-account.controller.ts`): `GET /api/git-accounts`, `POST /api/git-accounts/github/device`,
+    `POST /api/git-accounts/github/device/poll`, `POST /api/git-accounts/:provider/authorize`,
+    `PUT /api/git-accounts/:provider` (`{ code }`), `DELETE /api/git-accounts/:provider`,
+    `GET /api/projects/:id/git-source`.
+  - `GET /api/git/credential?project=` (@Public, the session's MCP bearer) for the helper
+    (decision 16); `originCredentialEnv` gains the asking helper (`ask` + `KERMANYCH_GIT_ASK_TOKEN`);
+    `lockSecrets` and the native spawn use it.
+  - The supervisor's `gitToken` goes through `GitCredentialService`; `pr-tools.ts` messages per
+    decision 19.
+  - The wizard's `git-host/token-check`, `git-host/repos`, `git/remote-head`, `git/clone` take
+    `{ provider, account: true }` instead of a token (the api reads the account's token itself).
+  - `git-host/github.ts`: the repository list from `/user/installations` for an App token (`ghu_`).
 - **`apps/ui`.** «Git-акаунти» settings category; the wizard's step 1/2/4 (decision 9);
   project → «Git» shows the source; `uk` and `en`.
 - **README.** The project wizard, a new «Git accounts» section, «Secrets under lock» (the asking
