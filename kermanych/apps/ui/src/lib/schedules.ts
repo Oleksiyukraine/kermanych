@@ -58,7 +58,11 @@ export function scheduleUndo(before: ScheduledTask | undefined, after: Scheduled
   const back: SchedulePatch = {};
   if (sent.name !== undefined) back.name = before.name;
   if (sent.prompt !== undefined) back.prompt = before.prompt;
-  if (sent.projectId !== undefined) back.projectId = before.projectId ?? null;
+  // Naming a project or a workspace dropped the other one: both go back.
+  if (sent.projectId !== undefined || sent.workspaceId !== undefined) {
+    back.projectId = before.projectId ?? null;
+    back.workspaceId = before.workspaceId ?? null;
+  }
   if (sent.skills !== undefined) back.skills = [...before.skills];
   if (sent.model !== undefined) back.model = before.model ?? null;
   if (sent.schedule !== undefined) back.schedule = before.schedule;
@@ -68,15 +72,19 @@ export function scheduleUndo(before: ScheduledTask | undefined, after: Scheduled
 
 /**
  * «Розклад»'s rows for the workspace the switcher holds, as the notepad beside it shows that
- * workspace's «Список дій». `projectIds` are the workspace's projects (lib/scope.ts
- * `sessionScopedProjectIds`); `undefined` is no workspace selected, which keeps every task. A task
- * without a project — a reminder, or an agent run without one (decision 9) — belongs to no
- * workspace, so it stays in every one: hiding it would leave it on no list at all.
+ * workspace's «Список дій». `scope` is that workspace and its projects (lib/scope.ts
+ * `sessionScopedProjectIds`); `undefined` is no workspace selected, which keeps every task. A
+ * project's task shows in its project's workspace, a workspace's task in that workspace
+ * (docs/specs/2026-12-22-workspace-scheduled-tasks.md). A personal task — neither — stays in
+ * every one: hiding it would leave it on no list at all.
  */
-export function tasksInWorkspace(tasks: ScheduledTask[], projectIds: readonly string[] | undefined): ScheduledTask[] {
-  if (!projectIds) return tasks;
-  const inScope = new Set(projectIds);
-  return tasks.filter((t) => !t.projectId || inScope.has(t.projectId));
+export function tasksInWorkspace(
+  tasks: ScheduledTask[],
+  scope: { workspaceId: string; projectIds: readonly string[] } | undefined,
+): ScheduledTask[] {
+  if (!scope) return tasks;
+  const inScope = new Set(scope.projectIds);
+  return tasks.filter((t) => (t.projectId ? inScope.has(t.projectId) : !t.workspaceId || t.workspaceId === scope.workspaceId));
 }
 
 /**

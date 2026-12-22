@@ -276,7 +276,7 @@ export const useCukChat = defineStore('cuk-chat', () => {
         : {}),
       now: formatZonedWall(new Date(), timeZone, true),
       timeZone,
-      schedules: cukScheduleRows(schedules.tasks ?? [], projectName),
+      schedules: cukScheduleRows(schedules.tasks ?? [], projectName, (id) => projects.workspaceById.get(id)?.name ?? ''),
       skills,
     };
   }
@@ -358,6 +358,13 @@ export const useCukChat = defineStore('cuk-chat', () => {
     return project.id;
   }
 
+  // A workspace NAME, as the digest prints it, to its id (docs/specs/2026-12-22-workspace-scheduled-tasks.md).
+  function scheduleWorkspace(name: string): string | undefined {
+    const workspace = findProjectByName(projects.workspaces, name);
+    if (!workspace) result('warn', globalTr.t('cuk.result.workspaceMissing', { workspace: name }));
+    return workspace?.id;
+  }
+
   // «щодня о 19:00 · наступне: чт, 6 лист., 19:00» — the schedule in words and, while one is
   // ahead, the next firing.
   function scheduleWords(task: ScheduledTask): string {
@@ -390,12 +397,15 @@ export const useCukChat = defineStore('cuk-chat', () => {
     if (action.kind === 'schedule.create') {
       const projectId = action.project ? scheduleProject(action.project) : undefined;
       if (action.project && !projectId) return;
+      const workspaceId = action.workspace ? scheduleWorkspace(action.workspace) : undefined;
+      if (action.workspace && !workspaceId) return;
       const timeZone = machineTimeZone();
       const draft: ScheduleDraft = {
         name: action.name,
         kind: action.type,
         prompt: action.text,
         ...(projectId ? { projectId } : {}),
+        ...(workspaceId ? { workspaceId } : {}),
         ...(action.skills?.length ? { skills: action.skills } : {}),
         ...(action.model ? { model: action.model } : {}),
         schedule: resolveWhen(action.when, new Date(), timeZone),
@@ -410,10 +420,14 @@ export const useCukChat = defineStore('cuk-chat', () => {
     if (action.kind === 'schedule.update') {
       const projectId = action.project ? scheduleProject(action.project) : undefined;
       if (action.project && !projectId) return;
+      const workspaceId = action.workspace ? scheduleWorkspace(action.workspace) : action.workspace;
+      if (action.workspace && !workspaceId) return;
       const patch: SchedulePatch = {
         ...(action.name !== undefined ? { name: action.name } : {}),
         ...(action.text !== undefined ? { prompt: action.text } : {}),
         ...(projectId ? { projectId } : {}),
+        // `null` (personal) or the workspace's id.
+        ...(workspaceId !== undefined ? { workspaceId } : {}),
         ...(action.skills !== undefined ? { skills: action.skills } : {}),
         ...(action.model !== undefined ? { model: action.model } : {}),
         // Re-armed from now by the api: an edit never fires the past (spec «Defaults»).

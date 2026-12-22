@@ -604,6 +604,7 @@ export type ManagementRejectionCode =
   | "schedule_agent_only" // a reminder carrying project/skills/model (params: { field })
   | "schedule_timezone_invalid" // a time zone Intl does not know (params: { value })
   | "schedule_project_unknown" // apps/api schedules — a projectId not in the local registry (params: { value })
+  | "schedule_project_and_workspace" // a scheduled task given both a project and a workspace (params: none)
   | "schedule_skill_unknown" // apps/api schedules — skill names that resolve nowhere (params: { value } — comma-joined names)
   | "schedule_at_past" // apps/api schedules — a «once» whose date and time has already passed, on create, reschedule or resume (params: { value })
   | "schedule_run_no_result" // apps/api schedules — a reaction on a run that did not finish with a result (params: none)
@@ -687,6 +688,7 @@ export const MANAGEMENT_REJECTION_CODES = [
   "schedule_agent_only",
   "schedule_timezone_invalid",
   "schedule_project_unknown",
+  "schedule_project_and_workspace",
   "schedule_skill_unknown",
   "schedule_at_past",
   "schedule_run_no_result",

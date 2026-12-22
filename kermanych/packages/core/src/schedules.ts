@@ -58,6 +58,11 @@ export type ScheduledTask = {
   prompt: string;
   // Agent only. Absent = no project: a one-shot child, not a session (decision 9).
   projectId?: string;
+  // A task without a project may belong to a workspace
+  // (docs/specs/2026-12-22-workspace-scheduled-tasks.md): «Розклад» lists it in that workspace
+  // only, and an agent run reads the workspace's repositories. Never set together with
+  // `projectId` — a project's task is already its workspace's. Absent = personal, every workspace.
+  workspaceId?: string;
   // Agent only ([] for reminders): skill names, resolved when the run starts.
   skills: string[];
   // Agent only: a pinned model; absent = the project's default (or the backend's).
@@ -87,6 +92,7 @@ export type ScheduleDraft = {
   kind: ScheduleKind;
   prompt: string;
   projectId?: string;
+  workspaceId?: string;
   skills?: string[];
   model?: string;
   schedule: ScheduleSpec;
@@ -97,7 +103,9 @@ export type ScheduleDraft = {
 export type SchedulePatch = {
   name?: string;
   prompt?: string;
+  // Setting one of the two clears the other: a task belongs to a project or a workspace.
   projectId?: string | null;
+  workspaceId?: string | null;
   skills?: string[];
   model?: string | null;
   schedule?: ScheduleSpec;
@@ -168,6 +176,8 @@ export type ScheduleSlip = {
   runId?: string;
   sessionId?: string;
   projectId?: string;
+  // The task's workspace, for a task without a project that has one: the feed's scope.
+  workspaceId?: string;
   status?: ScheduleRunStatus;
   reason?: ScheduleRunReason;
   // Caught up late, or a missed reminder.
@@ -695,6 +705,11 @@ export function scheduleAgentOnly(field: "project" | "skills" | "model"): Refusa
   return { error: { text: `у нагадування не буває поля ${field} — лише в задачі агента`, code: "schedule_agent_only", params: { field } } };
 }
 
+/** A task belongs to a project or to a workspace, never both. */
+export function scheduleProjectAndWorkspace(): Refusal {
+  return { error: { text: "задача належить або проєкту, або воркспейсу — не обом", code: "schedule_project_and_workspace" } };
+}
+
 function isRefusal(v: unknown): v is Refusal {
   return isObj(v) && "error" in v;
 }
@@ -710,6 +725,8 @@ export function validateScheduleDraft(raw: unknown): ScheduleDraft | Refusal {
   const prompt = str(raw.prompt);
   if (prompt === undefined) return { error: { text: "задача без тексту", code: "schedule_text_missing" } };
   const projectId = str(raw.projectId);
+  const workspaceId = str(raw.workspaceId);
+  if (projectId !== undefined && workspaceId !== undefined) return scheduleProjectAndWorkspace();
   const model = str(raw.model);
   let skills: string[] = [];
   if (raw.skills !== undefined) {
@@ -731,6 +748,7 @@ export function validateScheduleDraft(raw: unknown): ScheduleDraft | Refusal {
     kind,
     prompt,
     ...(projectId !== undefined ? { projectId } : {}),
+    ...(workspaceId !== undefined ? { workspaceId } : {}),
     ...(kind === "agent" ? { skills } : {}),
     ...(model !== undefined ? { model } : {}),
     schedule,
@@ -756,6 +774,10 @@ export function validateSchedulePatch(raw: unknown, kind: ScheduleKind): Schedul
     const projectId = raw.projectId === null ? null : (str(raw.projectId) ?? null);
     if (projectId !== null && kind === "reminder") return scheduleAgentOnly("project");
     out.projectId = projectId;
+  }
+  if (raw.workspaceId !== undefined) {
+    out.workspaceId = raw.workspaceId === null ? null : (str(raw.workspaceId) ?? null);
+    if (out.workspaceId && out.projectId) return scheduleProjectAndWorkspace();
   }
   if (raw.skills !== undefined) {
     const skills = validateScheduleSkills(raw.skills);

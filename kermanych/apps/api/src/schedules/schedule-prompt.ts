@@ -15,6 +15,7 @@ import {
   RUN_NOTES_MAX,
   SCHEDULE_RUNS_KEEP,
   type AgentFinding,
+  type ReadRepoEntry,
   type ScheduledTask,
   type ScheduleRun,
 } from "@kermanych/core";
@@ -99,10 +100,24 @@ export function runMemoryBlock(task: RunMemoryTask, runs: readonly ScheduleRun[]
   return `${earlierResultsBlock(task, runs)}${previousNotesBlock(task, runs)}${earlierFindingsBlock(findings)}`;
 }
 
-// The whole opening prompt: the rules, the skills block (it starts with its own blank line,
-// or is empty), the memory (the same) and the task.
-export function scheduledRunPrompt(input: { name: string; prompt: string; skillsBlock: string; memoryBlock: string; project: boolean }): string {
-  return `${scheduledRunRules(input.name, input.project)}${input.skillsBlock}${input.memoryBlock}\n\n## The task\n\n${input.prompt.trim()}`;
+// A run of a workspace's task (docs/specs/2026-12-22-workspace-scheduled-tasks.md): where the
+// read-only copies of the workspace's repositories are. Starts with its own blank line; "" when
+// the workspace has no repository bound on this machine.
+export function workspaceReposBlock(repos: readonly ReadRepoEntry[]): string {
+  if (!repos.length) return "";
+  const lines = repos.map((r) => `- **${r.name}**: \`${r.path}\` — ${r.branch ? `\`${r.branch}\` at ` : ""}\`${r.sha}\``);
+  return [
+    "\n\n## The workspace's repositories\n",
+    "This task belongs to a workspace. Kermanych keeps a read-only copy of each of its repositories on this machine, at the latest commit of its default branch:\n",
+    ...lines,
+    "\nRead the code there with `read`, `grep` and `glob` when the task is about it. The copies are shared and Kermanych refreshes them itself.",
+  ].join("\n");
+}
+
+// The whole opening prompt: the rules, the workspace's repositories, the skills block and the
+// memory (each starts with its own blank line, or is empty) and the task.
+export function scheduledRunPrompt(input: { name: string; prompt: string; skillsBlock: string; memoryBlock: string; project: boolean; reposBlock?: string }): string {
+  return `${scheduledRunRules(input.name, input.project)}${input.reposBlock ?? ""}${input.skillsBlock}${input.memoryBlock}\n\n## The task\n\n${input.prompt.trim()}`;
 }
 
 // The first non-empty line of an answer, for the run's `summary` and the slip's `text`.

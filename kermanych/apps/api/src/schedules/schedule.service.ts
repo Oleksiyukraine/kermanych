@@ -66,7 +66,7 @@ import { secretsOverlay } from "../secrets/session-secrets";
 import { holdAwake } from "../minion/keep-awake";
 import { scheduleTray } from "./schedule-tray";
 import { onPowerEvent, WakeGate } from "./wake-gate";
-import { firstLine, ONE_SHOT_TOOLS, runMemoryBlock, scheduledRunPrompt } from "./schedule-prompt";
+import { firstLine, ONE_SHOT_TOOLS, runMemoryBlock, scheduledRunPrompt, workspaceReposBlock } from "./schedule-prompt";
 
 // The first tick waits for the api to listen: a project run launched before that gets no
 // `kermanych` MCP server, and so no `report_finding` (MinionService waits a whole poll for the
@@ -267,13 +267,14 @@ export class ScheduleService implements OnModuleInit, OnModuleDestroy {
     const now = new Date().toISOString();
     const past = pastOnce(draft.schedule, draft.timeZone, now);
     if (past) throw past;
-    await this.checkRefs(draft.projectId, skills);
+    await this.checkRefs(draft.projectId, draft.workspaceId, skills);
     const row: ScheduleRow = {
       id: randomUUID(),
       name: draft.name,
       kind: draft.kind,
       prompt: draft.prompt,
       ...(draft.projectId ? { projectId: draft.projectId } : {}),
+      ...(draft.workspaceId ? { workspaceId: draft.workspaceId } : {}),
       skills,
       ...(draft.model ? { model: draft.model } : {}),
       schedule: draft.schedule,
@@ -292,9 +293,11 @@ export class ScheduleService implements OnModuleInit, OnModuleDestroy {
   async update(id: string, patch: SchedulePatch): Promise<ScheduledTask> {
     const cur = this.registry.getSchedule(id);
     if (!cur) throw new ScheduleNotFound("schedule");
-    const projectId = patch.projectId === undefined ? cur.projectId : (patch.projectId ?? undefined);
+    // A task belongs to a project or a workspace: naming one drops the other.
+    const projectId = patch.workspaceId ? undefined : patch.projectId === undefined ? cur.projectId : (patch.projectId ?? undefined);
+    const workspaceId = patch.projectId ? undefined : patch.workspaceId === undefined ? cur.workspaceId : (patch.workspaceId ?? undefined);
     const skills = patch.skills ?? cur.skills;
-    if (patch.projectId !== undefined || patch.skills !== undefined) await this.checkRefs(projectId, skills);
+    if (patch.projectId !== undefined || patch.workspaceId !== undefined || patch.skills !== undefined) await this.checkRefs(projectId, workspaceId, skills);
     const now = new Date().toISOString();
     const model = patch.model === undefined ? cur.model : (patch.model ?? undefined);
     const schedule = patch.schedule ?? cur.schedule;
@@ -313,6 +316,7 @@ export class ScheduleService implements OnModuleInit, OnModuleDestroy {
       ...(patch.name !== undefined ? { name: patch.name } : {}),
       ...(patch.prompt !== undefined ? { prompt: patch.prompt } : {}),
       projectId,
+      workspaceId,
       skills,
       model,
       schedule,
@@ -394,13 +398,14 @@ export class ScheduleService implements OnModuleInit, OnModuleDestroy {
   }
 
   // A project must be known here; every skill must resolve — in the project's checkout, so a
-  // repository skill counts, or in the user's library for a task without a project.
-  private async checkRefs(projectId: string | undefined, skills: readonly string[]): Promise<void> {
+  // repository skill counts, or in the user's (and the task's workspace's) library for a task
+  // without a project.
+  private async checkRefs(projectId: string | undefined, workspaceId: string | undefined, skills: readonly string[]): Promise<void> {
     const project = projectId ? this.registry.listProjects().find((p) => p.id === projectId) : undefined;
     if (projectId && !project)
       throw new ScheduleRefusal({ text: `проєкту ${projectId} немає на цій машині`, code: "schedule_project_unknown", params: { value: projectId } });
     if (!skills.length) return;
-    const { missing } = await this.skills.assignedForNames(this.scope(project?.id, project?.workspaceId), skills, project?.localRepoPath ?? "");
+    const { missing } = await this.skills.assignedForNames(this.scope(project?.id, project?.workspaceId ?? workspaceId), skills, project?.localRepoPath ?? "");
     if (missing.length)
       throw new ScheduleRefusal({ text: `невідомі навички: ${missing.join(", ")}`, code: "schedule_skill_unknown", params: { value: missing.join(", ") } });
   }
@@ -671,19 +676,25 @@ export class ScheduleService implements OnModuleInit, OnModuleDestroy {
       await mkdir(cwd, { recursive: true });
       let block = "";
       if (t.skills.length) {
-        const resolved = await this.skills.assignedForNames(this.scope(undefined, undefined), t.skills, cwd);
+        const resolved = await this.skills.assignedForNames(this.scope(undefined, t.workspaceId), t.skills, cwd);
         if (resolved.missing.length) return this.fail(t, run, late, "skill_missing", resolved.missing.join(", "));
         block = resolved.block;
       }
+      // A workspace's task reads the workspace's repositories
+      // (docs/specs/2026-12-22-workspace-scheduled-tasks.md): their read-only copies, added as
+      // directories so omp loads each one's own rules.
+      const copies = t.workspaceId ? await this.supervisor.workspaceReadCopies(t.workspaceId) : [];
+      const addDirs = copies.map((c) => c.path);
       // A project-less run reads whatever it is pointed at, `.env` files included: omp hides the
       // values of secret-named variables and credential-shaped tokens from the model
       // (docs/specs/2026-12-16-session-secrets.md, decision 7).
       const configPaths = [await secretsOverlay(), await noAskOverlay()].filter((p): p is string => !!p);
       const live = await this.pool.child(key, () => ({
-        opts: { cwd, tools: [...ONE_SHOT_TOOLS], ...(t.model ? { model: t.model } : {}), ...(configPaths.length ? { configPaths } : {}) },
+        opts: { cwd, ...(addDirs.length ? { addDirs } : {}), tools: [...ONE_SHOT_TOOLS], ...(t.model ? { model: t.model } : {}), ...(configPaths.length ? { configPaths } : {}) },
       }));
       const memoryBlock = runMemoryBlock(t, this.registry.listScheduleRuns(t.id), []);
-      const { events, notices } = await this.pool.drive(key, live, scheduledRunPrompt({ name: t.name, prompt: t.prompt, skillsBlock: block, memoryBlock, project: false }), []);
+      const prompt = scheduledRunPrompt({ name: t.name, prompt: t.prompt, skillsBlock: block, memoryBlock, project: false, reposBlock: workspaceReposBlock(copies) });
+      const { events, notices } = await this.pool.drive(key, live, prompt, []);
       // A turn the plan's usage limit cut has no answer, and the one-shot queue cannot hold it for
       // hours until the reset (docs/specs/2026-12-03-usage-limit-pause.md, decision 9).
       const last = events.findLast((e): e is Extract<RpcEvent, { type: "message_end" }> => e.type === "message_end" && (e as Extract<RpcEvent, { type: "message_end" }>).message?.role === "assistant");
@@ -738,6 +749,7 @@ export class ScheduleService implements OnModuleInit, OnModuleDestroy {
       ...(t.kind === "agent" ? { runId: run.id, status: run.status, ...(run.reason ? { reason: run.reason } : {}) } : {}),
       ...(s.sessionId ? { sessionId: s.sessionId } : {}),
       ...(s.projectId ? { projectId: s.projectId } : {}),
+      ...(t.workspaceId ? { workspaceId: t.workspaceId } : {}),
       late: s.late,
       seen: false,
     };

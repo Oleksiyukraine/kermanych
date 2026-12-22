@@ -56,14 +56,18 @@ const enabled = useOptimisticValue(
   (next: boolean) => schedules.setEnabled(props.task.id, next),
 );
 
-// «проєкт · наступне: чт, 6 лист., 19:00», or why nothing is ahead.
+// «проєкт · наступне: чт, 6 лист., 19:00» (or «воркспейс X» for a workspace's task), or why
+// nothing is ahead.
 const meta = computed(() => {
   const task = props.task;
+  const workspace = task.workspaceId ? projects.workspaceById.get(task.workspaceId)?.name : undefined;
   const project = task.projectId
     ? (projects.byId.get(task.projectId)?.name ?? local.projects.find((p) => p.id === task.projectId)?.name ?? '')
-    : task.kind === 'agent'
-      ? t('cuk.card.noProject')
-      : '';
+    : workspace
+      ? t('cuk.schedule.workspaceOf', { name: workspace })
+      : task.kind === 'agent'
+        ? t('cuk.card.noProject')
+        : '';
   const next = !task.enabled
     ? t('cuk.schedule.paused')
     : task.nextAt

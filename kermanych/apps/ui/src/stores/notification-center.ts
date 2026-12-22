@@ -141,7 +141,12 @@ export const useNotificationCenter = defineStore('notification-center', () => {
       ui.projectWorkspace,
     );
   });
-  const scopedFeed = computed(() => feedInScope(feed.value, scopeIds.value));
+  // The scope's workspace, for the slips of a workspace's tasks: the selected one, or the selected
+  // project's.
+  const scopeWorkspaceId = computed(() => ui.selectedWorkspaceId ?? (ui.selectedProjectId ? ui.projectWorkspace[ui.selectedProjectId] : undefined));
+  const scopedFeed = computed(() =>
+    feedInScope(feed.value, scopeIds.value ? { projectIds: scopeIds.value, workspaceId: scopeWorkspaceId.value } : undefined),
+  );
   const visibleFeed = computed(() => (showAll.value ? feed.value : scopedFeed.value));
   // What the scope keeps out — the count on «Усі».
   const outOfScope = computed(() => feed.value.length - scopedFeed.value.length);
@@ -214,6 +219,7 @@ export const useNotificationCenter = defineStore('notification-center', () => {
     close();
     const ids = scopeIds.value;
     if (ids && slip.projectId && !ids.includes(slip.projectId)) showAll.value = true;
+    if (ids && slip.workspaceId && slip.workspaceId !== scopeWorkspaceId.value) showAll.value = true;
     tab.value = 'feed';
     overlay.show();
   }

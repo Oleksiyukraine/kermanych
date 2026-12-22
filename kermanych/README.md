@@ -4092,9 +4092,10 @@ and says when an assistant is thinking, has answered, or there are new notificat
   `localStorage` (the last 10), not in the cloud. Opening it shows that update's «Що нового».
 
   The feed shows the project selected in the header by default — or, with only a workspace
-  selected, that workspace's projects — plus the entries that belong to no project (Kermanych
-  updates, reminders without a project). «Цей проєкт» / «Цей воркспейс» | «Усі» at its top
-  switches to every project; «Усі · N» says how many entries the scope hides, and the choice holds
+  selected, that workspace's projects — plus the slips of that workspace's own scheduled tasks and
+  the entries that belong to nobody (Kermanych updates, personal reminders and runs). «Цей проєкт» /
+  «Цей воркспейс» | «Усі» at its top switches to every project; «Усі · N» says how many entries the
+  scope hides, and the choice holds
   until the app restarts. With nothing selected the feed shows everything. The unread count and
   the character's dot count every project. «Переглянути» on a toast of another project's slip
   opens the feed on «Усі».
@@ -4164,6 +4165,15 @@ else sees them and nothing is written to the cloud apart from a run's hidden boa
   - Without a project, the run is a one-shot agent in `~/.kermanych/schedules/<id>/` with the
     skills, web search and page reading; its whole answer is stored in the slip, and «Обговорити в
     ЦУК» puts it into the console.
+- **Personal or a workspace's.** A task without a project — a reminder or an agent task — is
+  personal by default, or belongs to a workspace (spec:
+  `docs/specs/2026-12-22-workspace-scheduled-tasks.md`). ЦУК decides by what you ask: a task about
+  the workspace's work («щопонеділка огляд змін у всіх репозиторіях», «нагадай підготувати демо для
+  клієнта») goes to the selected workspace, a personal one («вітаміни», «новини AI») stays
+  personal; «для воркспейсу X» or «особисте» settles it. A workspace's agent task is still a
+  one-shot run, but it also reads the read-only copies of every repository of the workspace bound
+  on this machine, at the latest commit of the default branch, and the workspace's skills. A task
+  belongs to a project or to a workspace, never both.
 - **A scheduled agent only analyses.** It reads, runs tests and the preview and reports; it never
   commits or opens a pull request, cannot ask you anything, and stops at «Посіпака»'s time cap. A
   run the plan's usage limit stops waits for the reset, or is skipped when the next occurrence comes
@@ -4212,8 +4222,8 @@ else sees them and nothing is written to the cloud apart from a run's hidden boa
   нотатки» (the next run starts without them; the history keeps them), the run history,
   «Запустити зараз» and «Видалити». Like
   the notepad beside it, «Розклад» shows the workspace picked in the switcher: the tasks of its
-  projects plus reminders and tasks without a project, which belong to no workspace. With no
-  workspace picked, it shows every task.
+  projects and the workspace's own tasks, plus the personal ones, which belong to no workspace.
+  With no workspace picked, it shows every task.
   «Оновлення» is the changelog (see [Updates and «What's new»](#updates-and-whats-new)).
 - **When Kermanych is closed or the Mac sleeps.** Nothing fires then. While at least one enabled
   task has a firing ahead (or a run going), closing the window keeps Kermanych running with an

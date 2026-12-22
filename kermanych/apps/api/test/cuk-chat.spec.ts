@@ -79,7 +79,10 @@ const context: CukContext = {
   notes: [{ text: "перевірити реліз", kind: "check", done: false }],
   now: "2026-11-06T18:42+02:00",
   timeZone: "Europe/Kyiv",
-  schedules: [{ ref: "1a2b3c4d", name: "Вітаміни", type: "reminder", when: "щодня о 19:00", next: "2026-11-06T19:00", enabled: true }],
+  schedules: [
+    { ref: "1a2b3c4d", name: "Вітаміни", type: "reminder", when: "щодня о 19:00", next: "2026-11-06T19:00", enabled: true },
+    { ref: "5e6f7a8b", name: "Огляд", type: "agent", workspace: "Студія", when: "щопонеділка о 09:00", enabled: false },
+  ],
   skills: ["weekly-report"],
 };
 
@@ -138,7 +141,8 @@ describe("CukChatService", () => {
     expect(sent[0]?.text).toContain("ТІЛЬКИ аналізує");
     for (const s of sent) {
       expect(s.text).toContain("Зараз: 2026-11-06T18:42+02:00 · часовий пояс Europe/Kyiv");
-      expect(s.text).toContain("- 1a2b3c4d · «Вітаміни» · reminder · без проєкту · щодня о 19:00 · 2026-11-06T19:00 · увімкнена");
+      expect(s.text).toContain("- 1a2b3c4d · «Вітаміни» · reminder · особиста · щодня о 19:00 · 2026-11-06T19:00 · увімкнена");
+      expect(s.text).toContain("- 5e6f7a8b · «Огляд» · agent · воркспейс Студія · щопонеділка о 09:00 · — · на паузі");
       expect(s.text).toContain("- weekly-report");
     }
   });
