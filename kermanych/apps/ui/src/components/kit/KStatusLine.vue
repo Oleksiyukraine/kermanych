@@ -96,6 +96,10 @@
           @click="emit('loopSend')"
         >{{ t('prLoop.action.send') }}</KBtn>
       </template>
+      <!-- A check in flight (docs/specs/2026-12-22-agent-team-workflow.md, decision 13): before a
+           pull request «Пропустити» opens the PR without it; the operator's own ⚖ just stops.
+           Not a minion run's: nobody skips that one. -->
+      <KBtn v-if="checkSkippable" variant="secondary" :loading="busy.checkSkip" @click="emit('checkSkip')">{{ t(session.check?.trigger === 'pr' ? 'statusLine.action.checkSkip' : 'statusLine.action.checkStop') }}</KBtn>
       <!-- A failed worktree setup (decision 5), when the status asks for nothing else. -->
       <KBtn
         v-if="setupRetry"
@@ -166,6 +170,25 @@
         <KWorktreeSetupPanel :session="session" :run="session.worktreeSetup" :loading="busy.setupRerun" @rerun="emit('setupRerun')" />
       </div>
       <div
+        v-else-if="menu.open.value && openStage === 'check' && session.check"
+        ref="menuEl"
+        class="k-sl__pop k-sl__pop--wide"
+        role="dialog"
+        :aria-label="t('statusLine.details', { stage: t('statusLine.stage.check') })"
+      >
+        <p class="k-sl__pop-title mono">{{ t('statusLine.stage.check') }}</p>
+        <KReviewCheckPanel
+          :session="session"
+          :check="session.check"
+          :reviewer="checkReviewer"
+          :skip-loading="busy.checkSkip"
+          :hand-loading="busy.checkHand"
+          @skip="emit('checkSkip')"
+          @hand="emit('checkHand')"
+          @open-reviewer="onOpenReviewer"
+        />
+      </div>
+      <div
         v-else-if="menu.open.value && openStage && popLoop"
         ref="menuEl"
         class="k-sl__pop"
@@ -220,7 +243,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch, type ComponentPublicInstance } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { GitProvider, PrLoopState, Session } from '@kermanych/core';
+import { reviewCheckActive, type GitProvider, type PrLoopState, type Session } from '@kermanych/core';
 // Directly from core's status module, like lib/attention.ts (see the note there).
 import { ACTIVE_STATUSES } from '@kermanych/core/status';
 import KBtn from './KBtn.vue';
@@ -228,6 +251,7 @@ import KIcon from './KIcon.vue';
 import KIconButton from './KIconButton.vue';
 import KSpinner from './KSpinner.vue';
 import KWorktreeSetupPanel from './KWorktreeSetupPanel.vue';
+import KReviewCheckPanel from './KReviewCheckPanel.vue';
 import { useNow } from '../../composables/useNow';
 import { useAnchoredMenu } from '../../composables/useAnchoredMenu';
 import { relativeTime, renderTime } from '../../lib/time';
@@ -261,7 +285,9 @@ import {
 // A narrow pane keeps the current and failed stages named and shrinks the rest to their node (a
 // container query, no measuring). CI and Ревʼю open a popover with the «Петля після ПР» details,
 // «Підготовка» one with the setup's command, run and live log (KWorktreeSetupPanel); the page
-// opens the latter itself through `openSetup` (the «Сесія» tab's `WORKTREE` row).
+// opens the latter itself through `openSetup` (the «Сесія» tab's `WORKTREE` row). «Перевірка»
+// (only once the branch has a check, docs/specs/2026-12-22-agent-team-workflow.md) opens one with
+// the check's findings and the operator's moves on it (KReviewCheckPanel).
 //
 // Presentational like the rest of the kit: every button emits, and the page wires it to the
 // action the rest of the page runs (AgentsPage). `loading` drives each button's spinner;
@@ -276,8 +302,10 @@ const props = withDefaults(
     variant?: 'full' | 'compact';
     loading?: StatusLineLoading | undefined;
     blocked?: boolean;
+    /** The session of the check's «Ревізор» while its row exists: the panel can open it. */
+    checkReviewer?: string | undefined;
   }>(),
-  { loop: null, repoLoops: () => [], variant: 'full', loading: undefined, blocked: false },
+  { loop: null, repoLoops: () => [], variant: 'full', loading: undefined, blocked: false, checkReviewer: undefined },
 );
 
 const emit = defineEmits<{
@@ -309,6 +337,12 @@ const emit = defineEmits<{
   limitResume: [];
   /** `paused_limit` with a timer: «Скасувати автопродовження». */
   limitCancel: [];
+  /** A check in flight: «Пропустити перевірку» / «Зупинити перевірку». */
+  checkSkip: [];
+  /** A settled check with findings left open: «Передати незакрите виконавцю». */
+  checkHand: [];
+  /** «Відкрити сесію Ревізора» in the check's panel. */
+  openSession: [sessionId: string];
 }>();
 
 const { t } = useI18n();
@@ -329,6 +363,7 @@ const signIn = computed(() => props.session.status === 'error' && needsSignIn(pr
 const stalled = computed(() => silentMs(props.session, now.value) >= STALL_MS);
 const busySession = computed(() => ACTIVE_STATUSES.includes(props.session.status));
 const fix = computed(() => conflictFix(props.session, props.loop));
+const checkSkippable = computed(() => reviewCheckActive(props.session.check) && props.session.check?.trigger !== 'minion');
 const busy = computed<StatusLineLoading>(() => props.loading ?? {});
 
 // The loop state worth acting on: an open PR the loop can read.
@@ -393,7 +428,8 @@ const minimized = statusLineMinimized;
 // ── Подробиці: Підготовка / CI / Ревʼю ──────────────────────────────────────────────────────
 // One popover for the pipeline's PR (`openFor` null) and each linked repository's row
 // (`openFor` its project id).
-const detailed = (key: StageKey): boolean => (key === 'setup' ? !!props.session.worktreeSetup : watching.value && (key === 'ci' || key === 'review'));
+const detailed = (key: StageKey): boolean =>
+  key === 'setup' ? !!props.session.worktreeSetup : key === 'check' ? !!props.session.check : watching.value && (key === 'ci' || key === 'review');
 const anchors = new Map<string, HTMLElement>();
 const anchorKey = (repo: string | null, key: StageKey): string => `${repo ?? ''}|${key}`;
 function setAnchor(repo: string | null, key: StageKey, el: Element | ComponentPublicInstance | null): void {
@@ -425,13 +461,23 @@ const popLoop = computed<PrLoopState | null>(() => {
   return openRow.value?.watching ? openRow.value.state : null;
 });
 const popName = computed(() => openRow.value?.name ?? '');
-// What the open popover shows: the session's worktree setup, or a PR's loop state.
-const popOpen = computed(() => (openStage.value === 'setup' && openFor.value === null ? !!props.session.worktreeSetup : !!popLoop.value));
+// What the open popover shows: the session's worktree setup, its check, or a PR's loop state.
+const popOpen = computed(() => {
+  if (openFor.value !== null) return !!popLoop.value;
+  if (openStage.value === 'setup') return !!props.session.worktreeSetup;
+  return openStage.value === 'check' ? !!props.session.check : !!popLoop.value;
+});
 // The loop went away (PR merged, session left review), the line folded to bars, or another
 // session took the line: nothing left to anchor the popover to.
 watch([popOpen, minimized, () => props.session.id], ([open, folded], [, , id]) => {
   if (!open || folded || id !== props.session.id) menu.close();
 });
+
+// The reviewer's session takes the pane: the popover would hang over another session's line.
+function onOpenReviewer(sessionId: string): void {
+  menu.close();
+  emit('openSession', sessionId);
+}
 
 /** Open «Підготовка»'s panel from elsewhere on the page; a folded line unfolds first. */
 async function openSetup(): Promise<void> {

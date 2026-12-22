@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { PrLoopState, Session, WorktreeSetupRun } from '@kermanych/core';
+import type { PrLoopState, ReviewCheck, ReviewFinding, Session, WorktreeSetupRun } from '@kermanych/core';
 import { conflictFix, pipelineLoop, pipelineOf, prStagesOf, prTally, renderNote, type StageKey, type StageState } from '../src/lib/status-line';
 
 // docs/specs/2026-11-25-status-line-pipeline.md, decision 2: which stage a session is on.
@@ -287,5 +287,65 @@ describe('cross-repo PRs', () => {
     expect(prTally(undefined, [api(), api({ pr: undefined })])).toEqual({ merged: 0, total: 1 });
     expect(prTally(loop(), [])).toBeNull();
     expect(prTally(loop(), [api({ pr: undefined })])).toBeNull();
+  });
+});
+
+// docs/specs/2026-12-22-agent-team-workflow.md, decision 12: «Перевірка» between «Агент» and «ПР».
+describe('«Перевірка»', () => {
+  const check = (over: Partial<ReviewCheck> = {}): ReviewCheck => ({ id: 'c', sessionId: 's', trigger: 'pr', state: 'reviewing', startedAt: ago(120_000), findings: [], ...over });
+  const finding = (id: number, severity: ReviewFinding['severity'], resolution?: ReviewFinding['resolution']): ReviewFinding => ({
+    id, severity, path: 'src/a.ts', title: 't', why: 'w', evidence: 'e', confidence: 'high', ...(resolution ? { resolution } : {}),
+  });
+  const stageOf = (s: Session, l?: PrLoopState) => pipelineOf(s, l, NOW).stages.find((x) => x.key === 'check');
+
+  it('is in the line only once the branch has a check', () => {
+    expect(stageOf(session({ status: 'done' }))).toBeUndefined();
+    expect(pipelineOf(session({ status: 'done', check: check() }), null, NOW).stages.map((x) => x.key)).toEqual(['task', 'agent', 'check', 'pr', 'ci', 'review', 'merge']);
+    // A chat or a branch has no check stage, whatever its row carries.
+    expect(pipelineOf(session({ kind: 'review', check: check() }), null, NOW).stages.map((x) => x.key)).toEqual(['agent']);
+  });
+
+  it('while «Ревізор» works the ball is not with the operator: «Агент» is done and «Перевірка» current', () => {
+    expect(shape(session({ status: 'done', check: check() }))).toEqual({
+      states: 'task:done agent:done check:running pr:todo ci:todo review:todo merge:todo',
+      current: 'check',
+    });
+    // A minion run held between its turns reads the same — not «запускаю» on «Задача».
+    expect(shape(session({ status: 'queued', minion: true, check: check({ trigger: 'minion' }) }))).toEqual({
+      states: 'task:done agent:done check:running pr:todo ci:todo review:todo merge:todo',
+      current: 'check',
+    });
+  });
+
+  it('the agent answering the findings runs «Агент», and «Перевірка» counts what it answers', () => {
+    const s = session({ status: 'tool', currentTool: 'edit', lastEventAt: NOW - 1_000, check: check({ state: 'fixing', findings: [finding(1, 'blocker'), finding(2, 'major'), finding(3, 'minor')] }) });
+    expect(shape(s)).toEqual({ states: 'task:done agent:running check:running pr:todo ci:todo review:todo merge:todo', current: 'agent' });
+    expect(stageOf(s)?.note).toEqual([{ key: 'statusLine.note.checkFixing', params: { n: 2 } }]);
+  });
+
+  it('ends ✓ with nothing serious left open, ✗ with some or with no review at all, grey when it was skipped', () => {
+    const reviewed = (c: ReviewCheck) => stageOf(session({ status: 'in_review', prOpened: true, check: c }), loop());
+    expect(reviewed(check({ state: 'passed' }))).toMatchObject({ state: 'done', note: [{ key: 'statusLine.note.checkPassed' }] });
+    expect(reviewed(check({ state: 'passed', findings: [finding(1, 'major', 'fixed'), finding(2, 'minor')] }))).toMatchObject({
+      state: 'done',
+      note: [{ key: 'statusLine.note.checkClosed', params: { n: 1 } }],
+    });
+    expect(reviewed(check({ state: 'unresolved', findings: [finding(1, 'blocker', 'not_fixed'), finding(2, 'major', 'dispute_accepted')] }))).toMatchObject({
+      state: 'failed',
+      note: [{ key: 'statusLine.note.checkUnresolved', params: { n: 1 } }],
+    });
+    expect(reviewed(check({ state: 'skipped', reason: 'operator_skip' }))).toMatchObject({ state: 'unknown', tip: [{ key: 'reviewCheck.reason.operator_skip' }] });
+    expect(reviewed(check({ state: 'failed', reason: 'timeout' }))).toMatchObject({ state: 'failed', tip: [{ key: 'reviewCheck.reason.timeout' }] });
+    expect(reviewed(check({ state: 'cancelled', reason: 'operator_message' }))?.state).toBe('todo');
+  });
+
+  it('a settled check never takes the line from the PR stages, and the agent\'s own turn stays the operator\'s', () => {
+    const open = check({ state: 'unresolved', findings: [finding(1, 'blocker', 'not_fixed')] });
+    expect(pipelineOf(session({ status: 'in_review', prOpened: true, check: open }), loop(), NOW).current).toBe('review');
+    // The operator's own ⚖ ended with no PR: the turn is theirs again, on «Агент».
+    expect(shape(session({ status: 'done', check: open }))).toEqual({
+      states: 'task:done agent:waiting check:failed pr:todo ci:todo review:todo merge:todo',
+      current: 'agent',
+    });
   });
 });

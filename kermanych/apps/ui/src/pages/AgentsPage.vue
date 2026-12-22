@@ -311,11 +311,14 @@
                 :title="t('agents.actions.agentMap')"
                 @click="openAgentMapAt(selectedSession.id)"
               >◈</KIconButton>
+              <!-- ⤴ pours a discussion branch into its parent and hands a tester's verdicts over.
+                   «Ревізор» has none: its findings reach the agent by themselves
+                   (docs/specs/2026-12-22-agent-team-workflow.md, decision 16). -->
               <template v-if="selectedSession.kind === 'discussion' || selectedSession.kind === 'review'">
                 <KIconButton
-                  v-if="selectedSession.status !== 'merged'"
+                  v-if="selectedSession.status !== 'merged' && (selectedSession.kind === 'discussion' || selectedSession.tester)"
                   :disabled="selectedPending"
-                  :title="selectedSession.tester ? t('tester.handoff.title') : selectedSession.kind === 'review' ? t('agents.merge.reviewTitle') : t('agents.actions.mergeTip')"
+                  :title="selectedSession.tester ? t('tester.handoff.title') : t('agents.actions.mergeTip')"
                   @click="openMerge(selectedSession)"
                 >⤴</KIconButton>
               </template>
@@ -547,6 +550,10 @@
           @limit-resume="onLimitResume"
           @limit-cancel="onLimitCancel"
           @pass="onLoopPass"
+          :check-reviewer="checkReviewer"
+          @check-skip="onCheckSkip"
+          @check-hand="onCheckHand"
+          @open-session="store.selectSession($event)"
         />
         <!-- Лог, and — with «Поруч із логом» on (stores/browser.ts `split`) — the session browser
              beside it, behind its own seam. The browser half is mounted only while this tab is
@@ -917,6 +924,13 @@
               <dt class="agents__meta-label">{{ t('agents.session.base') }}</dt>
               <dd class="agents__meta-value mono">{{ selectedSession.baseBranch || '—' }}</dd>
             </div>
+            <!-- «Перевірка перед ПР»: how the branch's last check ended — this machine's own
+                 record, else the summary the card keeps (a finished session, another machine;
+                 docs/specs/2026-12-22-agent-team-workflow.md, decision 22). -->
+            <div v-if="checkRow" class="agents__meta-row">
+              <dt class="agents__meta-label">{{ t('reviewCheck.card.label') }}</dt>
+              <dd class="agents__meta-value mono">{{ checkRow }}</dd>
+            </div>
             <!-- «Джерело»: the documents this task was filed from (decision 14; several since
                  docs/specs/2026-12-15-task-from-doc-picker.md, decision 8). -->
             <div v-if="linkedTask?.source" class="agents__meta-row">
@@ -1168,7 +1182,7 @@
               v-model="mergeSummary"
               class="agents__textarea mono"
               rows="6"
-              :placeholder="mergeIsReview ? t('agents.merge.summaryPlaceholderReview') : t('agents.merge.summaryPlaceholder')"
+              :placeholder="t('agents.merge.summaryPlaceholder')"
             />
           </label>
           <p class="agents__hint mono">
@@ -1180,7 +1194,7 @@
       </div>
       <template #controls>
         <KBtn variant="ghost" @click="mergeOpen = false">{{ t('agents.launcher.cancel') }}</KBtn>
-        <KBtn variant="primary" :loading="mergeBusy" @click="submitMerge">{{ mergeIsTester ? t('tester.handoff.action') : mergeIsReview ? t('agents.merge.give') : t('agents.merge.pour') }}</KBtn>
+        <KBtn variant="primary" :loading="mergeBusy" @click="submitMerge">{{ mergeIsTester ? t('tester.handoff.action') : t('agents.merge.pour') }}</KBtn>
       </template>
     </KModal>
 
@@ -1290,7 +1304,7 @@ import { EXPAND_ALL_NONE, nextExpandAll, type ExpandAllCommand } from '../lib/ex
 import { sessionScopedProjectIds } from '../lib/scope';
 import { BUCKETS } from '../lib/buckets';
 import { terminalPath } from '../lib/screen-capture';
-import { bucketOf, type Bucket } from '@kermanych/core';
+import { bucketOf, reviewCheckSummary, type Bucket } from '@kermanych/core';
 import { activeAgentCount, projectNodeId, sessionNodeId, workspaceNodeId } from '../lib/agentMap';
 import { changedDocsView, ownReports, unionInOrder } from '../lib/session-reports';
 import { myBacklogTasks, type NewTaskMode } from '../lib/tasks-view';
@@ -1999,6 +2013,13 @@ const taskImages = computed(() => (logImages.value.length ? logImages.value : ca
 // reducer already produced, joined with the card's record of them — the transcript is only the
 // dormant notice after an api restart, and the card's list is what survives it.
 const usedSkills = computed(() => unionInOrder(cardReports.value.session?.skills, skillsUsed(entries.value)));
+const checkRow = computed(() => {
+  const c = reviewCheckSummary(selectedSession.value?.check) ?? cardReports.value.session?.check;
+  if (!c) return '';
+  if (c.state === 'unresolved') return t('reviewCheck.card.unresolved', { n: c.unresolved });
+  if (c.state === 'passed') return c.fixed ? t('reviewCheck.card.passedFixed', { n: c.fixed }) : t('reviewCheck.card.passed');
+  return `${t(`reviewCheck.card.${c.state}`)}${c.reason ? ` · ${t(`reviewCheck.reason.${c.reason}`)}` : ''}`;
+});
 
 // The session's provider-side identifier — omp's session id, or Claude Code's session UUID —
 // stored on the row as `ompSessionId` once the child answers its first state poll. The «Сесія»
@@ -2408,10 +2429,9 @@ const branchAction = useAsyncAction(async (s: Session) => {
   const child = await pendingWhile(s.id, childAppeared(s.id), () => store.branchSession(s.id));
   if (child?.id) store.selectSession(child.id);
 });
-const reviewAction = useAsyncAction(async (s: Session) => {
-  const review = await pendingWhile(s.id, childAppeared(s.id), () => store.reviewSession(s.id));
-  if (review?.id) store.selectSession(review.id);
-});
+// ⚖: «Ревізор» checks the branch (docs/specs/2026-12-22-agent-team-workflow.md, decision 16). The
+// pane stays on the checked session: its «Перевірка» stage shows the check and opens the reviewer.
+const reviewAction = useAsyncAction((s: Session) => pendingWhile(s.id, childAppeared(s.id), () => store.reviewSession(s.id)));
 const stopAction = useAsyncAction(async (s: Session) => {
   await pendingWhile(
     s.id,
@@ -3503,7 +3523,28 @@ const lineLoading = computed<StatusLineLoading>(() => {
     setupRerun: setupRerunAction.busy.value,
     limitResume: limitResumeAction.busy.value,
     limitCancel: limitCancelAction.busy.value,
+    checkSkip: checkSkipAction.busy.value,
+    checkHand: checkHandAction.busy.value,
   };
+});
+
+// ── «Перевірка перед ПР» (docs/specs/2026-12-22-agent-team-workflow.md) ──────────────────
+// «Пропустити перевірку» / «Зупинити перевірку» end a running check (before a pull request the PR
+// turn then goes out); «Передати незакрите виконавцю» sends what a settled one left open.
+const checkSkipAction = useAsyncAction((s: Session) => store.skipCheck(s.id));
+const checkHandAction = useAsyncAction((s: Session) => store.handCheckFindings(s.id));
+async function onCheckSkip(): Promise<void> {
+  const s = selectedSession.value;
+  if (s) await checkSkipAction.run(s);
+}
+async function onCheckHand(): Promise<void> {
+  const s = selectedSession.value;
+  if (s && !sessionBlocked(s)) await checkHandAction.run(s);
+}
+// The check's reviewer, while its session is still in the list: the panel can open it.
+const checkReviewer = computed(() => {
+  const id = selectedSession.value?.check?.reviewerSessionId;
+  return id && findSession(id) ? id : undefined;
 });
 
 // ── Worktree setup (docs/specs/2026-12-02-worktree-setup.md) ────────────────────────────
@@ -3750,13 +3791,12 @@ const mergeFor = ref<Session | null>(null);
 const mergeSummary = ref('');
 const mergeBusy = ref(false);
 const mergeError = ref<string | null>(null);
-const mergeIsReview = computed(() => mergeFor.value?.kind === 'review');
 // ⤴ «Передати виконавцю» of a tester (docs/specs/2026-11-04-qa-tester-agent.md, decision 13): the
 // same merge, sent with no summary — the api writes the message from this run's verdicts, or
 // sends nothing when every item passed.
 const mergeIsTester = computed(() => mergeFor.value?.tester === true);
 const mergeTitle = computed(() =>
-  mergeIsTester.value ? t('tester.handoff.title') : mergeIsReview.value ? t('agents.merge.reviewTitle') : t('agents.merge.branchTitle'),
+  mergeIsTester.value ? t('tester.handoff.title') : t('agents.merge.branchTitle'),
 );
 
 function openMerge(s: Session): void {

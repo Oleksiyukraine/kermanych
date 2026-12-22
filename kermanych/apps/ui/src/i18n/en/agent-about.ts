@@ -12,7 +12,7 @@ export const agentAbout: typeof uk = {
       task: 'The card name, plus its description when it differs from the name.',
     },
     adds: 'A requirement to report a verdict at the end: ready, not needed or needs a decision. For cards from a Finding, a line about the finding type. Also the rules on commit co-authorship and keeping docs up to date.',
-    ends: 'Ready: Kermanych opens the PR itself and the session moves to In review. Not needed: the card closes. Needs a decision or failed: the session waits for you with the reason. After two failures in a row the Minion pauses.',
+    ends: 'Ready: the Reviewer checks the changes first, and the Minion answers its blockers and major findings once; then Kermanych opens the PR itself and the session moves to In review. If the Reviewer left a blocker open, the PR still opens and the card waits for you marked “needs a decision” — that is not a failure. Not needed: the card closes. Needs a decision or failed: the session waits for you with the reason. After two failures in a row the Minion pauses.',
   },
   marketer: {
     tagline: 'Analyses how people use the product, or sets tracking up',
@@ -85,18 +85,18 @@ export const agentAbout: typeof uk = {
     ends: 'The session leaves Synergy and works on the Agents page like any agent: PR and “Finish” as usual.',
   },
   review: {
-    tagline: 'Checks a session’s changes with fresh eyes and gives a verdict',
-    when: 'The “⚖ Reviewer” item in the session menu on the Agents page (⌘D), when the agent is idle and there are changes. A trigger can also run it.',
+    tagline: 'Checks a session’s changes with fresh eyes before the PR and hands its findings back to the doer',
+    when: 'By itself, every time you press “Create PR” or the Minion reports ready: the check first, then the PR. Switched off per project in Settings → project → Git → Check before PR (this machine only). By hand: the “⚖ Reviewer” item in the session menu on the Agents page (⌘D), when the agent is idle and there are changes; no PR opens after that check. A trigger can also run it. A branch that changes only documents is not checked.',
     steps:
-      'Computes the branch changes against the base, including uncommitted ones.\nOpens a separate session with none of the doer’s memory, in the same worktree, with read-only tools.\nSends it the task, the branches and the changes.\nThe Reviewer reads the code and changes nothing.',
+      'Computes the branch changes against the base, including uncommitted and new files.\nOpens a separate session with none of the doer’s memory, in the same worktree, with read-only tools, on the doer’s model and effort.\nSends it the task, the branches and the changes.\nThe Reviewer reads the code, changes nothing and asks nothing; it reports its verdict and findings with the `report_review` tool.\nKermanych hands blockers and major findings to the doer at once: it fixes each or disputes it with evidence, one time.\nThe same Reviewer checks exactly those findings (`report_recheck`): fixed, not fixed, dispute accepted or rejected.',
     inputs: {
       task: 'The task of the session under review.',
       base: 'The session’s base branch.',
       branch: 'The session branch.',
       diff: 'The branch changes against the base, including uncommitted ones.',
     },
-    adds: '',
-    ends: 'An APPROVE or NEEDS CHANGES answer with findings by priority, as text in the review session. The “⤴ Hand over” button passes the verdict to the doer and closes the review.',
+    adds: 'How to report: the verdict and findings only with the `report_review` tool, ten at most, each with its file, consequence, evidence and confidence; nobody answers questions; problems outside the branch’s changes go to `report_finding`. It applies even when the instruction was edited.',
+    ends: 'The “Check” stage in the session’s status line: ✓ when no serious finding is left, ✗ when some are; a click lists every finding with its state and opens the Reviewer’s session. Before a PR the result goes into the PR description as a “## Review” section, open findings first. The check never holds a PR back: if the Reviewer crashed, gave no verdict or ran past 30 minutes, the PR opens with a note. Your message to the doer, or ■, cancels the check; “Skip” opens the PR without it. Minor findings are not handed to the doer; they are only listed in the PR description.',
   },
   tester: {
     tagline: 'Walks the card’s QA checklist in the live browser or on the device and gives each item a verdict',
@@ -149,13 +149,13 @@ export const agentAbout: typeof uk = {
     tagline: 'Commits, pushes the branch and opens a pull request',
     when: 'The “Create PR” button in the finish sheet, while the branch has no PR. Also started by a trigger, and by the Minion after a ready verdict.',
     steps:
-      'Sends a message to the agent that did the work, in its own session.\nIt brings in the base branch with `git merge` (no rebase, no force-push) and resolves conflicts.\nCommits and pushes the branch, taking the token from the worktree .env.\nOpens the PR and replies with the link.',
+      'First the Reviewer checks the changes and the doer answers its findings (see the Reviewer agent); “Without the check” in the finish sheet or “Skip” in the status line opens the PR at once.\nSends a message to the agent that did the work, in its own session.\nIt brings in the base branch with `git merge` (no rebase, no force-push) and resolves conflicts.\nCommits and pushes the branch, taking the token from the worktree .env.\nOpens the PR and replies with the link.',
     inputs: {
       branch: 'The session branch.',
       conventions: 'The project’s PR conventions, or if none: Conventional Commits and a body with Summary and Testing sections.',
       baseLine: 'Which branch the PR targets: the session’s base or the default branch.',
     },
-    adds: 'The base-branch sync step; when the branch changes more than 400 lines (lockfiles not counted), its size and a request for a «## Size» section in the PR body on how to split the change; for the Minion, a [Minion] prefix in the PR title; for card sessions, a request to write a tester checklist. At the very end, a look back over the session for skill lessons (improve_skill), while «Improve skills» is not off.',
+    adds: 'The base-branch sync step; when the branch changes more than 400 lines (lockfiles not counted), its size and a request for a «## Size» section in the PR body on how to split the change; after the check, the finished «## Review» section, which the agent puts into the PR body unchanged; for the Minion, a [Minion] prefix in the PR title; for card sessions, a request to write a tester checklist. At the very end, a look back over the session for skill lessons (improve_skill), while «Improve skills» is not off.',
     ends: 'As soon as a PR link appears in the reply it is saved and the session moves to In review. The branch and worktree stay.',
   },
   commit: {

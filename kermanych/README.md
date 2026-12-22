@@ -2868,7 +2868,7 @@ developer's machine. The direction is always task → session.
    worktree being deleted. A session whose worktree is gone but which never reached `merged`
    still finishes: the sheet says so, and «Завершити» only stops the agent and settles the row.
    The moment a session lands on `merged` — from
-   «Завершити» here, a merged discussion or review, or a finish in another window — its chat
+   «Завершити» here, a merged discussion, a review that ended, or a finish in another window — its chat
    pane closes if it was open; an already finished session opened later from «Завершені»
    stays open. Once a session's branch has an open PR, that fact is
    durable: the finish sheet's secondary action stays «Закоміти» (never «Створити ПР», which
@@ -2929,7 +2929,8 @@ developer's machine. The direction is always task → session.
 
    **Status line.** Under the session's tabs in «Агенти», on every tab, the task's stages run
    left to right like a GitLab pipeline: `Задача → Агент → ПР → CI → Ревʼю → Злиття`, with
-   «Підготовка» between «Задача» and «Агент» when the worktree ran a setup. Each
+   «Підготовка» between «Задача» and «Агент» when the worktree ran a setup, and «Перевірка»
+   between «Агент» and «ПР» once the branch has been checked by «Ревізор» (below). Each
    stage is done ✓, running (a spinner), waiting ●, failed ✗ or not reached ○, and shows only
    its name; its short note (`bash: pnpm test · тиша 12 с`, `#41`, `1 з 4 впала`,
    `2 коментарі`) is in the stage's tooltip. On the right sits the
@@ -2995,6 +2996,55 @@ developer's machine. The direction is always task → session.
    the measured size and asks for a `## Size` section in the PR body: the numbers and how the
    change could be split into smaller PRs. The PR still opens as it is; the warning is for the
    reviewer. Like the base sync, it rides any «Провізор» instruction, an override included.
+
+   **Review before the PR («Перевірка перед ПР»).** «Створити ПР» does not send the PR turn at
+   once: Kermanych first runs «Ревізор» on the branch, so a second agent with none of the
+   doer's context reads the change before a person does. (Spec:
+   `docs/specs/2026-12-22-agent-team-workflow.md`.)
+   - **The reviewer.** A fresh `review` session in the doer's worktree with the read-only tools
+     (`read`, `grep`, `glob`), on the doer's current model and effort. It gets the task and the
+     branch's diff against its fork point — committed, uncommitted and new files — holds no
+     agent slot and can ask nobody. Its instruction is the «Ревізор» agent's in «ШІ-команда»;
+     how it reports is Kermanych's own step, appended after the instruction even when a project
+     overrides it.
+   - **The verdict is a tool call.** The reviewer reports with `report_review` of its
+     `kermanych` MCP server: `approve` or `needs_changes`, and at most 10 findings, each
+     `blocker`, `major` or `minor` with the file, what goes wrong, the evidence and its
+     confidence. The server gives a reviewer these tools and the findings tools only — no
+     browser, no preview, no PR tools. A turn that ends without the call counts as no review.
+   - **One round.** Blockers and majors go to the doer at once as Kermanych's message: it fixes
+     each or disputes it with evidence. Then the same reviewer checks exactly those findings
+     (`report_recheck`: fixed, not fixed, dispute accepted, dispute rejected), told the doer's
+     answer and the files that moved. Minor findings never go to the doer; they are only listed
+     in the PR.
+   - **The PR opens either way.** After the check the PR turn goes out with a `## Review`
+     section Kermanych wrote, which the agent puts into the description unchanged: what was
+     found, what was fixed, and first of all what stayed open. A reviewer that crashes, gives
+     no verdict or runs past 30 minutes does not hold the PR back — it opens with a note that
+     no review happened. Only your own move ends a check with nothing after it: a message to
+     the agent, or ■ on either session. A restart of the app ends a running check as «не
+     відбулася»; press «Створити ПР» again.
+   - **Skipping.** A branch that changes only documents and images is not checked. «Без
+     перевірки» beside «Створити ПР» in the finish sheet opens the PR at once, and «Пропустити
+     перевірку» in the status line does the same for a check already running; the skip is
+     written in the PR. The check is on for every project and switched off per project in
+     Settings → project → Git → «Перевірка перед ПР» — on this machine only, like «Петля після
+     ПР». Native sessions are not checked.
+   - **What you see.** The «Перевірка» stage: a spinner while the reviewer or the doer works
+     on it, ✓ when no blocker or major is left open, ✗ when some are, grey when it was skipped
+     or did not happen. A click lists every finding with how it ended and opens the
+     reviewer's session; «Передати незакрите виконавцю» sends what stayed open to the agent
+     again as an ordinary turn. A check that ends with open findings, or that did not happen,
+     is also a toast. The «Сесія» tab and the card keep the result.
+   - **By hand.** ⚖ «Ревізор» in the session menu (⌘D), or a trigger that names the agent, runs
+     the same check with no PR after it. A later «Створити ПР» on the same, unchanged changes
+     reuses that result instead of reviewing twice. A review has no ⤴: its findings reach the
+     agent by themselves. `POST /sessions/:id/review` starts it; `POST /sessions/:id/pr` takes
+     `{ skipCheck: true }`; `POST /sessions/:id/check/skip` and `/check/hand` are the status
+     line's two moves; `GET` / `PUT /projects/:id/review-check` is the switch (`{ enabled }`).
+   - **Cost.** In the trial on six merged PRs a review took 6–16 minutes and about $4–12, by
+     the size of the change (appendix of the spec). «Аналітика» shows what the checks of a
+     period found and cost.
 
    **Git providers.** GitHub, GitLab (gitlab.com or self-managed) and Bitbucket Cloud work
    alike. The agent pushes with a plain `git push`: the session's environment gives git a
@@ -3269,12 +3319,16 @@ request with nobody watching.
   ask tool is off — so it decides within the card, checks its work against the card's
   acceptance criteria and the project's checks, and ends with a verdict through the
   `report_outcome` tool of its `kermanych` MCP server:
-  - `ready`: Kermanych completes the documentation once if the project requires it and it is
-    missing, then runs «Створити ПР» as usual — the PR is opened with the project's
+  - `ready`: «Ревізор» checks the branch first («Перевірка перед ПР», above) and the run answers
+    its blockers and majors once — nobody can skip a minion's check. Then Kermanych completes
+    the documentation once if the project requires it and it is
+    missing, and runs «Створити ПР» as usual — the PR is opened with the project's
     `GIT_TOKEN` from this machine, and its title starts with `[Minion]` (e.g.
     `[Minion] fix(api): handle an empty list`) — and the card lands on «На ревʼю». A `ready`
     with nothing changed on the branch lands there with «потрібне рішення: немає змін» instead,
-    before any PR turn;
+    before any PR turn. A blocker the reviewer left open does not stop the PR: it opens with the
+    blocker first in `## Review`, and the card waits on «На ревʼю» with «потрібне рішення:
+    Ревізор лишив незакритий блокер» — a result for a person, not a failed run;
   - `not_needed`: the problem is already fixed, the card repeats another one, or the code it
     names is gone. The agent changes nothing and gives the evidence; when the branch has no
     changes, the card closes in «Завершені» with «не потрібно» and the evidence in its tooltip.
@@ -4013,9 +4067,13 @@ local SQLite only, nothing is sent to the cloud, and every signed-in user sees t
   за оцінку ×N» (spec: `docs/specs/2026-11-09-task-estimate.md`); «Зроблено без тебе» — Посіпака's
   runs by outcome, findings by kind and status, and the tasks Тестувальник tested (runs on the
   same task count once). These are counts only: nothing is converted into «saved hours», because
-  nothing records how long the same work would take by hand.
+  nothing records how long the same work would take by hand. «Перевірка перед ПР» — the period's
+  checks (reviewed, skipped, not happened), their findings by severity and how the serious ones
+  ended (fixed, dispute accepted, not closed), what the reviewers' sessions cost and its share
+  of the period's spend, and how many PRs were worked on again after opening, with a check
+  before them and without (spec: `docs/specs/2026-12-22-agent-team-workflow.md`).
 - **Where the figures come from.** A local ledger (`usage_hours`, `activity_spans`,
-  `analytics_meta`, `sessions.pr_opened_at`, `sessions.estimate_minutes`) recorded from the first start of this version: a
+  `analytics_meta`, `sessions.pr_opened_at`, `sessions.estimate_minutes`, `session_checks`) recorded from the first start of this version: a
   managed session's turns where the «Сесія» total is counted, a native session's harness file
   after each turn, and the coarse status of every session (working, waiting for input, waiting for
   a slot). «Agents waited for you» also counts the pause from the end of an agent's turn to your

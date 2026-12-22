@@ -291,6 +291,82 @@
               }}
             </p>
           </section>
+
+          <!-- «Перевірка перед ПР» (docs/specs/2026-12-22-agent-team-workflow.md): what the
+               «Ревізор» checks of the period found, what became of the serious findings, and what
+               the checks cost beside the rework of checked and unchecked PRs. Cancelled checks
+               alone are not a period with checks. -->
+          <section class="an__block">
+            <header class="an__block-head">
+              <h2 class="an__block-title">{{ t('analytics.check.title') }}</h2>
+              <span class="an__block-note">{{ t('analytics.check.lead') }}</span>
+            </header>
+            <p v-if="shown.check.reviewed + shown.check.skipped + shown.check.failed === 0" class="an__muted">
+              {{ t('analytics.check.none') }}
+            </p>
+            <div v-else class="an__pair an__pair--flat an__pair--three">
+              <div class="an__counts">
+                <h3 class="an__counts-title mono">{{ t('statusLine.stage.check') }}</h3>
+                <ul class="an__count-list">
+                  <li class="an__count">
+                    <span>{{ t('analytics.check.reviewed') }}</span>
+                    <span class="mono">{{ shown.check.reviewed }}</span>
+                  </li>
+                  <li class="an__count">
+                    <span>{{ t('analytics.check.skipped') }}</span>
+                    <span class="mono">{{ shown.check.skipped }}</span>
+                  </li>
+                  <li class="an__count">
+                    <span>{{ t('analytics.check.failed') }}</span>
+                    <span class="mono">{{ shown.check.failed }}</span>
+                  </li>
+                </ul>
+              </div>
+              <div class="an__counts">
+                <h3 class="an__counts-title mono">{{ t('analytics.check.findings') }}</h3>
+                <ul class="an__count-list">
+                  <li v-for="s in REVIEW_SEVERITIES" :key="s" class="an__count">
+                    <span>{{ t(`reviewCheck.severity.${s}`) }}</span>
+                    <span class="mono">{{ shown.check.findings[s] }}</span>
+                  </li>
+                </ul>
+                <ul class="an__count-list">
+                  <li class="an__count">
+                    <span>{{ t('analytics.check.fixed') }}</span>
+                    <span class="mono">{{ shown.check.fixed }}</span>
+                  </li>
+                  <li class="an__count">
+                    <span>{{ t('analytics.check.disputeAccepted') }}</span>
+                    <span class="mono">{{ shown.check.disputeAccepted }}</span>
+                  </li>
+                  <li class="an__count">
+                    <span>{{ t('analytics.check.unresolved') }}</span>
+                    <span class="mono">{{ shown.check.unresolved }}</span>
+                  </li>
+                </ul>
+              </div>
+              <div class="an__counts">
+                <h3 class="an__counts-title mono">{{ t('analytics.check.cost') }}</h3>
+                <ul class="an__count-list">
+                  <li class="an__count">
+                    <span class="mono">{{ money(shown.check.cost) }}</span>
+                    <span v-if="shown.check.costShare !== null">
+                      {{ t('analytics.check.costShare', { share: share(shown.check.costShare) }) }}
+                    </span>
+                  </li>
+                </ul>
+                <h4 class="an__counts-title mono">{{ t('analytics.check.rework') }}</h4>
+                <ul class="an__count-list">
+                  <li class="an__count">
+                    {{ t('analytics.check.checked', { n: shown.check.prs.checkedReworked, total: shown.check.prs.checked }) }}
+                  </li>
+                  <li class="an__count">
+                    {{ t('analytics.check.unchecked', { n: shown.check.prs.uncheckedReworked, total: shown.check.prs.unchecked }) }}
+                  </li>
+                </ul>
+              </div>
+            </div>
+          </section>
         </template>
       </template>
     </div>
@@ -315,6 +391,7 @@ import {
   FINDING_KINDS,
   FINDING_STATUSES,
   MINION_OUTCOMES,
+  REVIEW_SEVERITIES,
   isAnalyticsPeriod,
   type AnalyticsModelRow,
   type AnalyticsPeriod,

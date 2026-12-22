@@ -622,7 +622,7 @@ export class SessionsController {
     }
   }
 
-  // `skipCheck`: the finish sheet's «без перевірки» (docs/specs/2026-12-22-agent-team-workflow.md, decision 10).
+  // `skipCheck`: the finish sheet's «без перевірки» (docs/specs/2026-12-22-agent-team-workflow.md, decision 13).
   @Post(":id/pr")
   async pr(@Param("id") id: string, @Body() b: { skipCheck?: unknown } = {}) {
     try {

@@ -562,7 +562,7 @@ describe("the run protocol", () => {
     );
   });
 
-  // «Перевірка перед ПР» (docs/specs/2026-12-22-agent-team-workflow.md, decisions 2 and 12).
+  // «Перевірка перед ПР» (docs/specs/2026-12-22-agent-team-workflow.md, decisions 2 and 9).
   it("ready → «Ревізор» checks the branch → the run answers its findings → PR; a blocker left open hands the opened PR to a person", async () => {
     const { minion, bindProject, minionSessions, sup, row, childOf, report, registry, worktree, browser } = make();
     bindProject("p1");
