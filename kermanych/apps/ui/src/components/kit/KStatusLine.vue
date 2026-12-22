@@ -438,8 +438,9 @@ function setAnchor(repo: string | null, key: StageKey, el: Element | ComponentPu
 }
 const anchorEl = ref<HTMLElement | null>(null);
 const menuEl = ref<HTMLElement | null>(null);
-const menu = useAnchoredMenu(anchorEl, menuEl);
 const openStage = ref<StageKey | null>(null);
+// «Перевірка»'s findings are read as a whole: its panel takes the height the window has.
+const menu = useAnchoredMenu(anchorEl, menuEl, () => (openStage.value === 'check' ? Infinity : undefined));
 const openFor = ref<string | null>(null);
 const isOpen = (repo: string | null, key: StageKey): boolean => menu.open.value && openStage.value === key && openFor.value === repo;
 function toggleStage(key: StageKey, repo: string | null): void {

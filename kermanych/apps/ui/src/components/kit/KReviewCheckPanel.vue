@@ -12,6 +12,20 @@
     </p>
     <p v-if="check.detail" class="k-rcp__detail">{{ check.detail }}</p>
 
+    <!-- The moves before the findings: the popover scrolls as a whole, and a long list must
+         not push them out of sight. -->
+    <div v-if="reviewer || canSkip || (open.length && !active)" class="k-rcp__actions">
+      <KBtn v-if="reviewer" variant="ghost" @click="emit('openReviewer', reviewer)">{{ t('reviewCheck.openReviewer') }}</KBtn>
+      <KBtn v-if="canSkip" variant="secondary" :loading="skipLoading" @click="emit('skip')">{{ t(check.trigger === 'pr' ? 'statusLine.action.checkSkip' : 'statusLine.action.checkStop') }}</KBtn>
+      <KBtn
+        v-if="open.length && !active"
+        variant="secondary"
+        :loading="handLoading"
+        v-tip="busySession ? t('reviewCheck.handBusy') : ''"
+        @click="emit('hand')"
+      >{{ t('reviewCheck.hand') }}</KBtn>
+    </div>
+
     <ul v-if="rows.length" class="k-rcp__list">
       <li v-for="f in rows" :key="f.id" class="k-rcp__finding">
         <p class="k-rcp__head">
@@ -35,18 +49,6 @@
     </ul>
     <p v-else-if="check.verdict" class="k-rcp__meta">{{ t('reviewCheck.none') }}</p>
     <p v-if="check.notChecked" class="k-rcp__meta">{{ t('reviewCheck.notChecked', { text: check.notChecked }) }}</p>
-
-    <div class="k-rcp__actions">
-      <KBtn v-if="reviewer" variant="ghost" @click="emit('openReviewer', reviewer)">{{ t('reviewCheck.openReviewer') }}</KBtn>
-      <KBtn v-if="canSkip" variant="secondary" :loading="skipLoading" @click="emit('skip')">{{ t(check.trigger === 'pr' ? 'statusLine.action.checkSkip' : 'statusLine.action.checkStop') }}</KBtn>
-      <KBtn
-        v-if="open.length && !active"
-        variant="secondary"
-        :loading="handLoading"
-        v-tip="busySession ? t('reviewCheck.handBusy') : ''"
-        @click="emit('hand')"
-      >{{ t('reviewCheck.hand') }}</KBtn>
-    </div>
   </div>
 </template>
 
@@ -142,10 +144,8 @@ const rows = computed(() => {
   display: flex;
   flex-direction: column;
   gap: var(--k-sp-2);
-  max-height: 360px;
   margin: 0;
   padding: 0;
-  overflow-y: auto;
   list-style: none;
 }
 
@@ -216,7 +216,6 @@ const rows = computed(() => {
 .k-rcp__actions {
   display: flex;
   flex-wrap: wrap;
-  justify-content: flex-end;
   gap: var(--k-sp-2);
 }
 </style>

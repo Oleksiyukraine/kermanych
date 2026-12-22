@@ -4108,6 +4108,7 @@ export const en: MessageSchema = {
     },
     finish: {
       hint: 'First the Reviewer checks the changes and the agent answers its findings; then it commits the work, pushes the branch and opens the PR.',
+      reused: 'The Reviewer has already checked these changes: the agent commits the work, pushes the branch and opens the PR with the review’s result at once.',
       skip: 'Without the check',
       skipTip: 'Open the PR at once, without the Reviewer’s check',
       started: 'The Reviewer checks the changes of “{name}” — the PR opens after the check',
@@ -4273,6 +4274,7 @@ export const en: MessageSchema = {
       summaryBusyTip: 'The agent is working — you can ask for a summary after its turn',
       summaryTip: 'Short session summary',
       mergedNote: 'Session finished — the worktree is gone, the branch stayed. Press “↻ Restore” at the top to bring it up and continue.',
+      mergedChildNote: 'Session finished — this is its conversation, read-only.',
       newTask: '+ Task',
       newTaskTip: 'Create a task from the selection',
       status: {

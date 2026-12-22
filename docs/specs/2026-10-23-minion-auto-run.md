@@ -390,6 +390,11 @@ Rejected for now: an automatic «Ревізор» round, with or without one fix
 card and needs a parser for the review's prose. It can come later, once real minion PRs show that
 it is needed.
 
+Superseded by `docs/specs/2026-12-22-agent-team-workflow.md`: after `ready` «Ревізор» checks the
+branch and the run answers its blockers and majors once, before the docs turn and the PR. The
+verdict is a tool call, so no prose is parsed. A blocker left open still opens the PR and hands
+the card to a person with the reason code `review_blocker`, which counts as a result, not a failure.
+
 Known limit: if branch protection requires an approval from someone other than the PR author, the
 operator cannot approve a minion PR opened with their own token.
 

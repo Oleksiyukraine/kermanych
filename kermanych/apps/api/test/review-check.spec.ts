@@ -190,6 +190,10 @@ describe("«Створити ПР» checks the branch first", () => {
     expect(pr).toContain("## Review\n\nChecked by Kermanych's reviewer agent before this pull request: no blocker or major finding.");
     expect(pr).toContain("A duplicated helper");
     expect(checkOf(h.sup, id)).toMatchObject({ state: "passed", verdict: "approve" });
+    // The log says how the check ended, with the PR turn it rides — also in a session woken for it.
+    const log = h.sup.getTranscript(id);
+    const said = log.findIndex((e) => e.kind === "notice" && e.code === "check_passed");
+    expect(log[said - 1]).toMatchObject({ kind: "user_text", text: pr });
     // The reviewer is history: stopped, its row kept for its conversation.
     expect(child.alive).toBe(false);
     expect(reviewerRow(h.registry).status).toBe("merged");
@@ -273,6 +277,9 @@ describe("«Створити ПР» checks the branch first", () => {
   it("does not run a second check on changes the operator's own review already read", async () => {
     const h = make();
     const id = seed(h.registry);
+    // A file git does not know yet comes last in the diff, wherever its name sorts.
+    const added = "diff --git a/src/0.ts b/src/0.ts\nnew file mode 100644\n--- /dev/null\n+++ b/src/0.ts\n@@ -0,0 +1 @@\n+export const zero = 0;\n";
+    h.worktree.diff.mockResolvedValue(DIFF + added);
 
     const review = await h.sup.reviewSession(id);
     expect(review).toMatchObject({ kind: "review", parentSessionId: id });
@@ -281,6 +288,9 @@ describe("«Створити ПР» checks the branch first", () => {
     // The operator's own review opens no pull request.
     expect(doer()).toBeUndefined();
 
+    // Committed since, the new file is listed in its alphabetical place: the same changes, so
+    // the check stands.
+    h.worktree.diff.mockResolvedValue(added + DIFF);
     await h.sup.createPullRequest(id);
     expect(spawns.filter((c) => Array.isArray(c.opts.tools))).toHaveLength(1);
     expect(doer()!.prompts[0]).toContain("## Review\n\nChecked by Kermanych's reviewer agent");

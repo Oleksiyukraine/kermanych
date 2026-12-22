@@ -141,7 +141,7 @@
 // states).
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { reviewCheckActive, reviewSkipsFiles, type DocsGateFailure, type Session } from '@kermanych/core';
+import { reviewCheckActive, type DocsGateFailure, type Session } from '@kermanych/core';
 import { useOrchestrator } from 'stores/orchestrator';
 import { errorText, useAsyncAction } from '../../composables/useAsyncAction';
 import { useLoadPhase } from '../../composables/useLoadPhase';
@@ -196,6 +196,7 @@ const prHint = computed(() => {
   if (hasPr.value) return t(crossRepo.value ? 'agents.finish.commitHintRepos' : 'agents.finish.commitHint');
   if (checking.value) return t('reviewCheck.finish.running');
   if (willCheck.value) return t('reviewCheck.finish.hint');
+  if (info.value?.reviewCheck === 'reused') return t('reviewCheck.finish.reused');
   return t(crossRepo.value ? 'agents.finish.prHintRepos' : 'agents.finish.prHint');
 });
 // Files still to resolve in a worktree: a tree left mid-merge (the agent folded the base in)
@@ -215,17 +216,11 @@ const hasPr = computed(() => props.session?.prOpened === true || props.session?.
 // mid-turn or a tester runs decides the testing button's state.
 const liveSession = computed(() => (props.session ? (store.sessions.find((x) => x.id === props.session!.id) ?? props.session) : null));
 
-// «Перевірка перед ПР» (docs/specs/2026-12-22-agent-team-workflow.md): «Створити ПР» checks the
-// branch first when the project's switch is on (`info.reviewCheck`) and the branch changes more
-// than documents — the api decides by the same rule (`reviewSkipsFiles`). `checking`: a check of
-// this session runs now, and its end sends the PR turn.
+// «Перевірка перед ПР» (docs/specs/2026-12-22-agent-team-workflow.md): whether «Створити ПР»
+// checks the branch first is the api's answer (`info.reviewCheck`), by the rule the PR call
+// follows itself. `checking`: a check of this session runs now, and its end sends the PR turn.
 const checking = computed(() => !hasPr.value && reviewCheckActive(liveSession.value?.check));
-const willCheck = computed(() => {
-  const i = info.value;
-  if (!i?.reviewCheck || hasPr.value || checking.value) return false;
-  const paths = [...i.files, ...(i.repos ?? []).flatMap((r) => r.files)].map((f) => f.path);
-  return paths.length > 0 && !reviewSkipsFiles(paths);
-});
+const willCheck = computed(() => !hasPr.value && !checking.value && info.value?.reviewCheck === 'run');
 
 // A tester started (or the running one): show its session, where the run is watched.
 function onTester(testerId: string): void {

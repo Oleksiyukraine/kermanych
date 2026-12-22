@@ -3031,14 +3031,15 @@ developer's machine. The direction is always task → session.
      Settings → project → Git → «Перевірка перед ПР» — on this machine only, like «Петля після
      ПР». Native sessions are not checked.
    - **What you see.** The «Перевірка» stage: a spinner while the reviewer or the doer works
-     on it, ✓ when no blocker or major is left open, ✗ when some are, grey when it was skipped
-     or did not happen. A click lists every finding with how it ended and opens the
-     reviewer's session; «Передати незакрите виконавцю» sends what stayed open to the agent
+     on it, ✓ when no blocker or major is left open, ✗ when some are or when the review did
+     not happen, grey when you skipped it. A click lists every finding with how it ended and opens the
+     reviewer's session — it is stopped once the check ends, and its conversation stays
+     readable; «Передати незакрите виконавцю» sends what stayed open to the agent
      again as an ordinary turn. A check that ends with open findings, or that did not happen,
      is also a toast. The «Сесія» tab and the card keep the result.
    - **By hand.** ⚖ «Ревізор» in the session menu (⌘D), or a trigger that names the agent, runs
      the same check with no PR after it. A later «Створити ПР» on the same, unchanged changes
-     reuses that result instead of reviewing twice. A review has no ⤴: its findings reach the
+     reuses that result instead of reviewing twice, and the finish sheet says so. A review has no ⤴: its findings reach the
      agent by themselves. `POST /sessions/:id/review` starts it; `POST /sessions/:id/pr` takes
      `{ skipCheck: true }`; `POST /sessions/:id/check/skip` and `/check/hand` are the status
      line's two moves; `GET` / `PUT /projects/:id/review-check` is the switch (`{ enabled }`).

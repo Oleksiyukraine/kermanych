@@ -3,11 +3,13 @@
 // beside it (KSplitButton's rule). The popover is a `position: fixed` node teleported to <body>
 // (lib/menu.ts says why); this owns opening, placing, following scroll/resize, and closing on
 // a pointer outside both nodes or on Esc. Esc is claimed (preventDefault), so the window under
-// the popover does not close with it.
+// the popover does not close with it. `cap`: the tallest the popover may get before it scrolls,
+// read at each placing — absent, lib/menu.ts's cap for a list of choices; a panel that is read as
+// a whole passes Infinity and scrolls only when the window cannot hold it.
 import { nextTick, onBeforeUnmount, ref, type Ref } from 'vue';
 import { isAnchorOffscreen, placeMenu } from '../lib/menu';
 
-export function useAnchoredMenu(anchorEl: Ref<HTMLElement | null>, menuEl: Ref<HTMLElement | null>) {
+export function useAnchoredMenu(anchorEl: Ref<HTMLElement | null>, menuEl: Ref<HTMLElement | null>, cap?: () => number | undefined) {
   const open = ref(false);
 
   function place(): void {
@@ -21,7 +23,7 @@ export function useAnchoredMenu(anchorEl: Ref<HTMLElement | null>, menuEl: Ref<H
     }
     m.style.maxHeight = '';
     const box = { width: m.offsetWidth, height: m.offsetHeight };
-    const at = placeMenu({ top: r.top, bottom: r.bottom, width: r.width, left: r.right - box.width }, box, viewport);
+    const at = placeMenu({ top: r.top, bottom: r.bottom, width: r.width, left: r.right - box.width }, box, viewport, 'bottom', cap?.());
     m.style.left = `${at.left}px`;
     m.style.top = `${at.top}px`;
     m.style.maxHeight = `${at.maxHeight}px`;

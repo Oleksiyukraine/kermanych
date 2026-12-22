@@ -1348,9 +1348,10 @@ export const api = {
     conflicts: string[];
     files: { path: string; added: number; removed: number }[];
     docsGate: DocsGate;
-    // Whether «Створити ПР» checks this session's branch first: the project's switch on this
-    // machine, off for a native session (docs/specs/2026-12-22-agent-team-workflow.md).
-    reviewCheck: boolean;
+    // What «Створити ПР» does first (docs/specs/2026-12-22-agent-team-workflow.md): `run` —
+    // «Ревізор» checks the branch; `reused` — a check already read these very changes, and its
+    // result goes into the PR; `none` — no check (switched off, a native session, documents only).
+    reviewCheck: 'run' | 'reused' | 'none';
     // A cross-repo session's linked repositories (docs/specs/2026-12-02-cross-repo-cards.md,
     // decision 9); the fields above stay the session's own repository.
     repos?: RepoChanges[];

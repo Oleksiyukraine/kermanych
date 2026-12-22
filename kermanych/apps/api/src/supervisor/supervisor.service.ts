@@ -3129,7 +3129,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
   // the same as «Зміни» — not whatever branch the project checkout happens to be on. A multi-repo
   // session's repositories each go under their own heading, and the reviewer starts in the session
   // folder (docs/specs/2026-12-05-multi-repo-tasks.md). `fingerprint` names these changes: a check
-  // that read them is not run twice (decision 16).
+  // that read them is not run twice (decision 16). It is taken over the files' patches in a fixed
+  // order: a new file moves from the end of the diff to its alphabetical place once it is
+  // committed, and that commit changes nothing a reviewer would read.
   private async checkInput(s: Session, g: Project): Promise<CheckInput> {
     const { dir, target: base, from } = await this.branchBase(s, g);
     const folder = this.sessionFolder(s);
@@ -3139,7 +3141,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
       const more = await this.worktree.diff(r.dir, r.from);
       if (more.trim()) diff += `${diff.trim() ? "\n\n" : ""}# ${r.project.name} (${r.dir})\n\n${more}`;
     }
-    return { diff, fingerprint: createHash("sha256").update(diff).digest("hex"), cwd: folder ?? dir, base };
+    const patches = diff.split(/^(?=diff --git )/m).sort();
+    return { diff, fingerprint: createHash("sha256").update(patches.join("")).digest("hex"), cwd: folder ?? dir, base };
   }
 
   // Whether a branch on its way to a pull request is checked first. Not a native session's
@@ -3164,32 +3167,32 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
 
   // «Створити ПР» and a minion run's `ready` come through here. "started": a check runs, and its
   // end goes on with what it was started for (endCheck). Else nothing runs and the caller goes on
-  // now — with the check whose result belongs in the PR, when there is one: the reused one, the
-  // operator's skip (`skip`, the finish sheet's «без перевірки»), or the one whose reviewer never
-  // started. Never throws: a check that cannot start does not hold a pull request back (decision 20).
-  private async checkBefore(s: Session, trigger: "pr" | "minion", skip = false): Promise<ReviewCheck | "started" | undefined> {
+  // now — with the check whose result belongs in the PR, when there is one (the reused one, the
+  // operator's skip — `skip`, the finish sheet's «без перевірки» — or the one whose reviewer never
+  // started), and the line the log gets with the PR turn. Never throws: a check that cannot
+  // start does not hold a pull request back (decision 20).
+  private async checkBefore(s: Session, trigger: "pr" | "minion", skip = false): Promise<"started" | { check?: ReviewCheck; notice?: Notice }> {
     let due: CheckDue;
     try {
       due = await this.checkDue(s, this.boundProject(s.projectId));
     } catch (err) {
       console.warn(`[supervisor] no check before the pull request of session ${s.id}: ${(err as Error).message}`);
-      return undefined;
+      return {};
     }
-    if (due.notice) this.checkNotice(s.id, due.notice);
-    if (!due.input) return due.reused;
+    if (!due.input) return { ...(due.reused ? { check: due.reused } : {}), ...(due.notice ? { notice: due.notice } : {}) };
     if (skip) {
       const at = new Date().toISOString();
       const skipped: ReviewCheck = { id: randomUUID(), sessionId: s.id, trigger, state: "skipped", reason: "operator_skip", startedAt: at, endedAt: at, findings: [], fingerprint: due.input.fingerprint };
       this.saveCheck(skipped);
-      this.checkNotice(s.id, checkEndNotice(skipped));
-      return skipped;
+      return { check: skipped, notice: checkEndNotice(skipped) };
     }
     try {
       await this.startCheck(s, due.input, trigger);
       return "started";
     } catch (err) {
       console.warn(`[supervisor] the check of session ${s.id} did not start: ${(err as Error).message}`);
-      return this.checks.get(s.id);
+      const failed = this.checks.get(s.id);
+      return failed ? { check: failed, notice: checkEndNotice(failed) } : {};
     }
   }
 
@@ -3238,7 +3241,6 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
       const { reviewerSessionId: _removed, ...rest } = run.check;
       const failed: ReviewCheck = { ...rest, state: "failed", reason: "reviewer_error", detail: (err as Error).message.slice(0, REVIEW_TEXT_MAX), endedAt: new Date().toISOString() };
       this.saveCheck(failed);
-      this.checkNotice(s.id, checkEndNotice(failed), "warn");
       throw err;
     }
     // From here the reviewer's turns and its death are the check's (onCheckTurnEnd, wireLive): a
@@ -3405,11 +3407,14 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
       if (this.registry.getSession(check.reviewerSessionId))
         await this.retireReviewChild(check.reviewerSessionId).catch((err: unknown) => console.warn(`[supervisor] the reviewer of session ${doerId} did not stop: ${(err as Error).message}`));
     }
-    this.checkNotice(doerId, checkEndNotice(check), state === "unresolved" || state === "failed" ? "warn" : "info");
     void this.queueTaskReport(doerId, this.map.get(doerId)?.transcript);
+    // Before a pull request the line rides the PR turn (a session woken for it rebuilds its log
+    // from omp's history, which would lose a row appended now); else it goes into the log as it is.
+    const follows = run.then === "pr" && state !== "cancelled" && !!this.registry.getSession(doerId);
+    if (!follows) this.checkNotice(doerId, checkEndNotice(check), state === "unresolved" || state === "failed" ? "warn" : "info");
     if (state === "cancelled" || !this.registry.getSession(doerId)) return;
     try {
-      if (run.then === "pr") await this.openPullRequest(doerId, check);
+      if (run.then === "pr") await this.openPullRequest(doerId, check, checkEndNotice(check));
       else if (run.then === "minion") await this.afterMinionCheck(doerId, check);
     } catch (err) {
       console.warn(`[supervisor] nothing followed the check of session ${doerId}: ${(err as Error).message}`);
@@ -5135,13 +5140,14 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     if (s.kind !== "agent") throw new Error(`only agent sessions can open a pull request (this is a ${s.kind})`);
     if (this.checkRuns.has(id)) throw new CodedError("check_running", "перевірка цієї сесії вже триває");
     await this.assertDocsGate(id);
-    const check = await this.checkBefore(s, "pr", opts.skipCheck === true);
-    return check === "started" ? { ok: true } : this.openPullRequest(id, check);
+    const before = await this.checkBefore(s, "pr", opts.skipCheck === true);
+    return before === "started" ? { ok: true } : this.openPullRequest(id, before.check, before.notice);
   }
 
   // The PR turn itself. `check`: the check of these changes, whose result the description carries
   // word for word (reviewPrBlock; decision 23) — absent when the branch was not checked.
-  private async openPullRequest(id: string, check?: ReviewCheck): Promise<{ ok: true }> {
+  // `notice`: what the log says about the check, beside the turn's message.
+  private async openPullRequest(id: string, check?: ReviewCheck, notice?: Notice): Promise<{ ok: true }> {
     const s = this.registry.getSession(id);
     if (!s) throw new Error("session not found");
     const g = this.project(s.projectId);
@@ -5207,7 +5213,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     // A send parked for an agent slot replays this whole call later, so the flags below are armed
     // for the turn that call starts, not now on a child that is not running it. A check the
     // operator skipped mid-fix finds the agent's turn still running: the PR turn follows it.
-    if (!(await this.sendAsKermanych(id, prompt, this.midTurn(id) ? "follow_up" : "prompt", () => this.openPullRequest(id, check)))) return { ok: true };
+    if (!(await this.sendAsKermanych(id, prompt, this.midTurn(id) ? "follow_up" : "prompt", () => this.openPullRequest(id, check, notice), notice))) return { ok: true };
     // After the send, never before: the flag must belong to the turn this call just started,
     // and `deliver` awaits a respawn for a dormant session — a stale `agent_end` arriving
     // during that await must not consume it. `deliver` ends in a synchronous `rpc.prompt`,
@@ -6276,7 +6282,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
   // documentation gate over the same file list.
   // A multi-repo session's other repositories come in `repos`, each with the same figures
   // (docs/specs/2026-12-05-multi-repo-tasks.md, decision 7), and the gate covers every repository.
-  async finishInfo(id: string): Promise<{ branch: string; target: string; ahead: number; behind: number; dirty: boolean; conflicts: string[]; files: ChangedFile[]; docsGate: DocsGate; reviewCheck: boolean; repos?: RepoChanges[] }> {
+  async finishInfo(id: string): Promise<{ branch: string; target: string; ahead: number; behind: number; dirty: boolean; conflicts: string[]; files: ChangedFile[]; docsGate: DocsGate; reviewCheck: "run" | "reused" | "none"; repos?: RepoChanges[] }> {
     const s = this.registry.getSession(id);
     if (!s) throw new Error("session not found");
     const g = this.boundProject(s.projectId);
@@ -6309,8 +6315,10 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     }
     if (!conflicts.length && repos.every((r) => !r.conflicts.length)) this.clearConflict(s);
     const docsGate = repos.length ? this.joinGates(gates) : gates[0]!.gate;
-    // Whether «Створити ПР» checks the branch first (checkDue's first rule): the sheet says so.
-    const reviewCheck = !s.native && this.registry.getReviewCheckSettings(g.id).enabled;
+    // What «Створити ПР» would do first, by the rule it follows itself (checkDue): run «Ревізор»,
+    // carry the check that already read these changes, or neither. The sheet says which.
+    const due = await this.checkDue(s, g).catch((): CheckDue => ({}));
+    const reviewCheck = due.input ? "run" : due.reused ? "reused" : "none";
     return { branch: s.branch, target, ahead, behind, dirty, conflicts, files, docsGate, reviewCheck, ...(repos.length ? { repos } : {}) };
   }
 
@@ -7503,9 +7511,12 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
       // agent waiting for a slot shows what it waits to send.
       return [...entries, ...(s.restartHold ? [this.restartCutNotice(s.restartHold)] : []), ...(this.waiting.get(id)?.entries ?? [])];
     }
-    // A finished session's worktree is gone and a backlog card never ran: their notices stay.
+    // A finished agent's worktree is gone and a backlog card never ran: their notices stay. A
+    // finished branch, review or tester run never had a worktree of its own, and its conversation
+    // is what the operator opens it for — «Відкрити сесію Ревізора» from a check's details
+    // (docs/specs/2026-12-22-agent-team-workflow.md, decision 26).
     // A managed row of another harness has no omp file and cannot wake (refuseManagedClaude).
-    if (!s || this.map.has(id) || s.status === "merged" || s.status === "backlog" || this.managedClaude(s)) return this.getTranscript(id);
+    if (!s || this.map.has(id) || (s.status === "merged" && s.kind === "agent") || s.status === "backlog" || this.managedClaude(s)) return this.getTranscript(id);
     const messages = await this.fileMessages(s.ompSessionFile);
     // A child started while the file was read: its log is the current one.
     if (!messages || this.map.has(id)) return this.getTranscript(id);
@@ -8385,10 +8396,11 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
         run.phase = "review";
         this.saveMinionRun(id);
         const s = this.registry.getSession(id);
-        const check = s ? await this.checkBefore(s, "minion") : undefined;
-        if (check === "started" || !run.advancing) return;
+        const before = s ? await this.checkBefore(s, "minion") : {};
+        if (before === "started" || !run.advancing) return;
         run.reviewed = true;
-        if (check) run.checkId = check.id;
+        if (before.notice) this.checkNotice(id, before.notice);
+        if (before.check) run.checkId = before.check.id;
       }
       let { failures } = await this.docsGate(id);
       if (!run.advancing) return;

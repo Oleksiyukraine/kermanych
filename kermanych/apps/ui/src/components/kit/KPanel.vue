@@ -261,8 +261,10 @@
         </template>
       </KComposer>
     </div>
+    <!-- A finished agent can be restored with its worktree; a finished branch, review or tester
+         run never had one, and what is left of it is its conversation. -->
     <div v-else class="k-panel__composer k-panel__merged-note mono">
-      {{ t('kit.panel.mergedNote') }}
+      {{ t(session.kind === 'agent' ? 'kit.panel.mergedNote' : 'kit.panel.mergedChildNote') }}
     </div>
 
     <!-- floating "+ Задача" — appears over a text selection in the log -->
