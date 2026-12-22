@@ -38,6 +38,7 @@ import type { Locale, ManagementRejection, Notice } from "./i18n-codes";
 import {
   scheduleAgentOnly,
   scheduleName,
+  validateScheduleProjects,
   validateScheduleSkills,
   validateScheduleWhen,
   type ScheduleKind,
@@ -86,16 +87,17 @@ export type CukAction =
   // One message into a live session's conversation.
   | { kind: "session.message"; session: string; text: string }
   | { kind: CukSessionVerb; session: string }
-  // A scheduled task. `type` is its kind (decision 3); `project` a NAME as the digest prints it
-  // (absent = an agent task without a project, decision 9); `when` a schedule or «через N хв»,
-  // which the executor resolves to a «once» when it runs the action (`resolveWhen`). Reminders
-  // carry no project, skills or model.
+  // A scheduled task. `type` is its kind (decision 3); `projects` NAMES as the digest prints
+  // them, all of one workspace (docs/specs/2026-12-22-schedule-projects-and-form.md; absent or []
+  // = a personal task, decision 9); `when` a schedule or «через N хв», which the executor
+  // resolves to a «once» when it runs the action (`resolveWhen`). Reminders carry no skills or
+  // model.
   | {
       kind: "schedule.create";
       name: string;
       type: ScheduleKind;
       text: string;
-      project?: string;
+      projects?: string[];
       skills?: string[];
       model?: string;
       when: ScheduleWhen;
@@ -106,7 +108,8 @@ export type CukAction =
       ref: string;
       name?: string;
       text?: string;
-      project?: string;
+      // The whole new set; [] makes the task personal.
+      projects?: string[];
       skills?: string[];
       model?: string;
       when?: ScheduleWhen;
@@ -178,7 +181,7 @@ export type CukScheduleRow = {
   ref: string;
   name: string;
   type: ScheduleKind;
-  project?: string;
+  projects: string[];
   when: string;
   next?: string;
   enabled: boolean;
@@ -255,8 +258,13 @@ function isScheduleVerb(kind: string): kind is CukScheduleVerb {
 
 // The optional fields schedule.create and schedule.update share. A reminder's are refused here
 // for create; for update the kind is the stored task's, so the executor's PATCH refuses them.
-function scheduleFields(o: Record<string, unknown>): { project?: string; skills?: string[]; model?: string; when?: ScheduleWhen } | Refusal {
-  const project = str(o.project);
+function scheduleFields(o: Record<string, unknown>): { projects?: string[]; skills?: string[]; model?: string; when?: ScheduleWhen } | Refusal {
+  let projects: string[] | undefined;
+  if (o.projects !== undefined) {
+    const p = validateScheduleProjects(o.projects);
+    if ("error" in p) return p;
+    projects = p;
+  }
   const model = str(o.model);
   let skills: string[] | undefined;
   if (o.skills !== undefined) {
@@ -271,7 +279,7 @@ function scheduleFields(o: Record<string, unknown>): { project?: string; skills?
     when = w;
   }
   return {
-    ...(project !== undefined ? { project } : {}),
+    ...(projects !== undefined ? { projects } : {}),
     ...(skills !== undefined ? { skills } : {}),
     ...(model !== undefined ? { model } : {}),
     ...(when !== undefined ? { when } : {}),
@@ -292,11 +300,12 @@ function scheduleAction(kind: string, o: Record<string, unknown>): CukScheduleAc
     const fields = scheduleFields(o);
     if ("error" in fields) return fields;
     if (type === "reminder") {
-      if (fields.project !== undefined) return scheduleAgentOnly("project");
       if (fields.skills !== undefined && fields.skills.length > 0) return scheduleAgentOnly("skills");
       if (fields.model !== undefined) return scheduleAgentOnly("model");
       delete fields.skills;
     }
+    // A new task without projects is personal: an empty list says nothing.
+    if (fields.projects?.length === 0) delete fields.projects;
     return { kind, name, type, text, ...fields, when: fields.when as ScheduleWhen };
   }
   const ref = str(o.ref);

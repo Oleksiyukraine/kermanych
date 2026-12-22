@@ -35,9 +35,11 @@
           <dt>{{ t('cuk.card.type') }}</dt>
           <dd>{{ t(`cuk.schedule.kind.${sched.kind}`) }}</dd>
         </template>
+        <template v-if="sched.kind">
+          <dt>{{ t('cuk.card.projects') }}</dt>
+          <dd>{{ sched.projects.length ? sched.projects.join(' · ') : t('cuk.card.personal') }}</dd>
+        </template>
         <template v-if="sched.kind === 'agent'">
-          <dt>{{ t('cuk.card.project') }}</dt>
-          <dd>{{ sched.project || t('cuk.card.noProject') }}</dd>
           <dt>{{ t('cuk.card.skills') }}</dt>
           <dd>{{ sched.skills.length ? sched.skills.join(', ') : t('cuk.card.noSkills') }}</dd>
           <template v-if="sched.model">
@@ -197,7 +199,7 @@ const sched = computed(() => {
   return {
     task,
     kind,
-    project: edit?.project ?? (task?.projectId ? projectName(task.projectId) : ''),
+    projects: edit?.projects ?? (task?.projectIds ?? []).map(projectName).filter(Boolean),
     skills: edit?.skills ?? task?.skills ?? [],
     model: edit?.model ?? task?.model,
     words: spec ? describeSchedule(spec, locale.value) : '',

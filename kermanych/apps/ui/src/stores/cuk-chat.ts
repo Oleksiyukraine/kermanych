@@ -343,19 +343,25 @@ export const useCukChat = defineStore('cuk-chat', () => {
     return task;
   }
 
-  // A project NAME, as the digest prints it, to its id — resolved and refused as `agent.start`
-  // does: an unknown project, or one with no repository on this machine (no run could start).
-  function scheduleProject(name: string): string | undefined {
-    const project = findProjectByName(projects.projects, name);
-    if (!project) {
-      result('warn', globalTr.t('cuk.result.projectMissing', { project: name }));
-      return undefined;
+  // A task's project NAMES, as the digest prints them, to their ids — resolved and refused as
+  // `agent.start` does: an unknown project, or for an agent task one with no repository on this
+  // machine (no run could start). A reminder's projects only place it, so they need no checkout.
+  // `undefined` when any name was refused; the api checks they share a workspace.
+  function scheduleProjects(names: readonly string[], kind: ScheduledTask['kind']): string[] | undefined {
+    const ids: string[] = [];
+    for (const name of names) {
+      const project = findProjectByName(projects.projects, name);
+      if (!project) {
+        result('warn', globalTr.t('cuk.result.projectMissing', { project: name }));
+        return undefined;
+      }
+      if (kind === 'agent' && !store.projects.find((p) => p.id === project.id)?.localRepoPath) {
+        result('warn', globalTr.t('cuk.result.projectUnbound', { project: project.name }));
+        return undefined;
+      }
+      ids.push(project.id);
     }
-    if (!store.projects.find((p) => p.id === project.id)?.localRepoPath) {
-      result('warn', globalTr.t('cuk.result.projectUnbound', { project: project.name }));
-      return undefined;
-    }
-    return project.id;
+    return ids;
   }
 
   // «щодня о 19:00 · наступне: чт, 6 лист., 19:00» — the schedule in words and, while one is
@@ -388,14 +394,14 @@ export const useCukChat = defineStore('cuk-chat', () => {
       else result('info', text);
     };
     if (action.kind === 'schedule.create') {
-      const projectId = action.project ? scheduleProject(action.project) : undefined;
-      if (action.project && !projectId) return;
+      const projectIds = scheduleProjects(action.projects ?? [], action.type);
+      if (!projectIds) return;
       const timeZone = machineTimeZone();
       const draft: ScheduleDraft = {
         name: action.name,
         kind: action.type,
         prompt: action.text,
-        ...(projectId ? { projectId } : {}),
+        ...(projectIds.length ? { projectIds } : {}),
         ...(action.skills?.length ? { skills: action.skills } : {}),
         ...(action.model ? { model: action.model } : {}),
         schedule: resolveWhen(action.when, new Date(), timeZone),
@@ -408,12 +414,12 @@ export const useCukChat = defineStore('cuk-chat', () => {
     const before = scheduleFor(action.ref);
     if (!before) return;
     if (action.kind === 'schedule.update') {
-      const projectId = action.project ? scheduleProject(action.project) : undefined;
-      if (action.project && !projectId) return;
+      const projectIds = action.projects ? scheduleProjects(action.projects, before.kind) : undefined;
+      if (action.projects && !projectIds) return;
       const patch: SchedulePatch = {
         ...(action.name !== undefined ? { name: action.name } : {}),
         ...(action.text !== undefined ? { prompt: action.text } : {}),
-        ...(projectId ? { projectId } : {}),
+        ...(projectIds ? { projectIds } : {}),
         ...(action.skills !== undefined ? { skills: action.skills } : {}),
         ...(action.model !== undefined ? { model: action.model } : {}),
         // Re-armed from now by the api: an edit never fires the past (spec «Defaults»).
@@ -695,5 +701,6 @@ export const useCukChat = defineStore('cuk-chat', () => {
     cancel,
     undo,
     openSession,
+    skillNames,
   };
 });

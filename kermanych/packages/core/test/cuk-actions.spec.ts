@@ -107,7 +107,7 @@ test("schedule.create: a reminder with «через», an agent task with skills
       name: "Звіт",
       type: "agent",
       text: "згенеруй звіт",
-      project: "Альфа",
+      projects: ["Альфа", "Бета"],
       skills: ["report"],
       when: { type: "daily", time: "19:00" },
     }),
@@ -116,10 +116,20 @@ test("schedule.create: a reminder with «через», an agent task with skills
     name: "Звіт",
     type: "agent",
     text: "згенеруй звіт",
-    project: "Альфа",
+    projects: ["Альфа", "Бета"],
     skills: ["report"],
     when: { type: "daily", time: "19:00" },
   });
+});
+
+// docs/specs/2026-12-22-schedule-projects-and-form.md: a reminder may have projects; `[]` on an
+// update makes the task personal, on a create it says nothing.
+test("schedule projects: a reminder's, an update's empty set, a create's empty set dropped", () => {
+  const when = { type: "daily", time: "19:00" };
+  expect(validateCukAction({ kind: "schedule.create", name: "Демо", type: "reminder", text: "x", projects: ["Альфа"], when })).toMatchObject({ projects: ["Альфа"] });
+  expect(validateCukAction({ kind: "schedule.create", name: "Демо", type: "reminder", text: "x", projects: [], when })).not.toHaveProperty("projects");
+  expect(validateCukAction({ kind: "schedule.update", ref: "ab12cd34", projects: [] })).toEqual({ kind: "schedule.update", ref: "ab12cd34", projects: [] });
+  expect(validateCukAction({ kind: "schedule.update", ref: "ab12cd34", projects: "Альфа" })).toMatchObject({ error: { code: "schedule_projects_invalid" } });
 });
 
 test.each<[Record<string, unknown>, string]>([
@@ -129,7 +139,6 @@ test.each<[Record<string, unknown>, string]>([
   [{ when: undefined }, "schedule_when_invalid"],
   [{ when: { type: "in", minutes: 0 } }, "schedule_in_invalid"],
   [{ when: { type: "daily", time: "7pm" } }, "schedule_time_invalid"],
-  [{ project: "Альфа" }, "schedule_agent_only"],
   [{ skills: ["report"] }, "schedule_agent_only"],
   [{ model: "opus" }, "schedule_agent_only"],
   [{ skills: [""] }, "field_list_not_all_strings"],

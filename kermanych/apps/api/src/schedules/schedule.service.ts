@@ -151,9 +151,9 @@ function reasonText(reason: ScheduleRunReason, detail?: string): string {
     case "not_signed_in":
       return "Не виконано: ви не ввійшли в Керманич";
     case "project_unbound":
-      return "Не виконано: проєкт не привʼязано на цій машині";
+      return `Не виконано: проєкт не привʼязано на цій машині${detail ? `: ${detail}` : ""}`;
     case "project_missing":
-      return "Не виконано: проєкту більше немає";
+      return `Не виконано: проєкту більше немає${detail ? `: ${detail}` : ""}`;
     case "skill_missing":
       return `Не виконано: не знайдено навичок${detail ? `: ${detail}` : ""}`;
     case "launch_failed":
@@ -267,13 +267,14 @@ export class ScheduleService implements OnModuleInit, OnModuleDestroy {
     const now = new Date().toISOString();
     const past = pastOnce(draft.schedule, draft.timeZone, now);
     if (past) throw past;
-    await this.checkRefs(draft.projectId, skills);
+    const projectIds = draft.projectIds ?? [];
+    await this.checkRefs(projectIds, skills);
     const row: ScheduleRow = {
       id: randomUUID(),
       name: draft.name,
       kind: draft.kind,
       prompt: draft.prompt,
-      ...(draft.projectId ? { projectId: draft.projectId } : {}),
+      projectIds,
       skills,
       ...(draft.model ? { model: draft.model } : {}),
       schedule: draft.schedule,
@@ -292,9 +293,9 @@ export class ScheduleService implements OnModuleInit, OnModuleDestroy {
   async update(id: string, patch: SchedulePatch): Promise<ScheduledTask> {
     const cur = this.registry.getSchedule(id);
     if (!cur) throw new ScheduleNotFound("schedule");
-    const projectId = patch.projectId === undefined ? cur.projectId : (patch.projectId ?? undefined);
+    const projectIds = patch.projectIds ?? cur.projectIds;
     const skills = patch.skills ?? cur.skills;
-    if (patch.projectId !== undefined || patch.skills !== undefined) await this.checkRefs(projectId, skills);
+    if (patch.projectIds !== undefined || patch.skills !== undefined) await this.checkRefs(projectIds, skills);
     const now = new Date().toISOString();
     const model = patch.model === undefined ? cur.model : (patch.model ?? undefined);
     const schedule = patch.schedule ?? cur.schedule;
@@ -312,7 +313,7 @@ export class ScheduleService implements OnModuleInit, OnModuleDestroy {
       ...cur,
       ...(patch.name !== undefined ? { name: patch.name } : {}),
       ...(patch.prompt !== undefined ? { prompt: patch.prompt } : {}),
-      projectId,
+      projectIds,
       skills,
       model,
       schedule,
@@ -393,12 +394,20 @@ export class ScheduleService implements OnModuleInit, OnModuleDestroy {
     if (!this.registry.deleteScheduleSlip(id)) throw new ScheduleNotFound("slip");
   }
 
-  // A project must be known here; every skill must resolve — in the project's checkout, so a
+  // Every project must be known here, and all of them of one workspace
+  // (docs/specs/2026-12-22-schedule-projects-and-form.md, decision 1) — a project with no workspace
+  // (local-only) only alone. Every skill must resolve — in the first project's checkout, so a
   // repository skill counts, or in the user's library for a task without a project.
-  private async checkRefs(projectId: string | undefined, skills: readonly string[]): Promise<void> {
-    const project = projectId ? this.registry.listProjects().find((p) => p.id === projectId) : undefined;
-    if (projectId && !project)
-      throw new ScheduleRefusal({ text: `проєкту ${projectId} немає на цій машині`, code: "schedule_project_unknown", params: { value: projectId } });
+  private async checkRefs(projectIds: readonly string[], skills: readonly string[]): Promise<void> {
+    const known = this.registry.listProjects();
+    const projects = projectIds.map((id) => {
+      const p = known.find((x) => x.id === id);
+      if (!p) throw new ScheduleRefusal({ text: `проєкту ${id} немає на цій машині`, code: "schedule_project_unknown", params: { value: id } });
+      return p;
+    });
+    const project = projects[0];
+    if (projects.length > 1 && projects.some((p) => !p.workspaceId || p.workspaceId !== project!.workspaceId))
+      throw new ScheduleRefusal({ text: "усі проєкти задачі мають бути з одного воркспейсу", code: "schedule_projects_workspace" });
     if (!skills.length) return;
     const { missing } = await this.skills.assignedForNames(this.scope(project?.id, project?.workspaceId), skills, project?.localRepoPath ?? "");
     if (missing.length)
@@ -530,24 +539,32 @@ export class ScheduleService implements OnModuleInit, OnModuleDestroy {
       if (this.finish(run, { status: "done" })) this.slip(t, run, { text: t.prompt, late });
       return;
     }
-    if (t.projectId) await this.runProject(t, run, late);
+    if (t.projectIds.length) await this.runProject(t, run, late);
     else void this.pool.enqueue(ONE_SHOT_QUEUE, () => this.oneShot(t, run, late));
   }
 
-  // ── A run in a project (decisions 2, 5, 10) ────────────────────────────────────────────────
+  // ── A run in its projects (decisions 2, 5, 10) ─────────────────────────────────────────────
 
-  // Preconditions first, nothing spent on a failing one: signed in, the project known and bound
-  // here, every skill resolving in its checkout. Then the hidden card, claimed like a ▶ and
-  // launched; a launch that throws deletes the card, so a failing daily task fills no backlog.
+  // Preconditions first, nothing spent on a failing one: signed in, every project known and bound
+  // here, every skill resolving in the first one's checkout. Then the hidden card, claimed like a
+  // ▶ and launched: filed under the first project and naming the others as its repositories, so
+  // several projects are one session over all of them, as a multi-repo card's
+  // (docs/specs/2026-12-22-schedule-projects-and-form.md, decision 2; the supervisor checks they
+  // share a workspace). A launch that throws deletes the card, so a failing daily task fills no
+  // backlog.
   // A cloud call that does not answer times out; a launch that failed on the network or an
   // expired token waits in `pending` for another try (retryLater), and fails as `offline` once
   // the tries or the catch-up window run out.
   private async runProject(t: ScheduleRow, run: ScheduleRun, late: boolean): Promise<void> {
     const user = this.auth.current();
     if (!user) return this.fail(t, run, late, "not_signed_in");
-    const project = this.registry.listProjects().find((p) => p.id === t.projectId);
-    if (!project) return this.fail(t, run, late, "project_missing");
-    if (!project.localRepoPath) return this.fail(t, run, late, "project_unbound");
+    const known = this.registry.listProjects();
+    const projects = t.projectIds.map((id) => known.find((p) => p.id === id));
+    const missing = t.projectIds.filter((_, i) => !projects[i]);
+    if (missing.length) return this.fail(t, run, late, "project_missing", missing.join(", "));
+    const unbound = projects.filter((p) => !p!.localRepoPath).map((p) => p!.name);
+    if (unbound.length) return this.fail(t, run, late, "project_unbound", unbound.join(", "));
+    const project = projects[0]!;
     if (t.skills.length) {
       const { missing } = await this.skills.assignedForNames({ projectId: project.id, ...(project.workspaceId ? { workspaceId: project.workspaceId } : {}), userId: user.userId }, t.skills, project.localRepoPath);
       if (missing.length) return this.fail(t, run, late, "skill_missing", missing.join(", "));
@@ -561,6 +578,7 @@ export class ScheduleService implements OnModuleInit, OnModuleDestroy {
           projectId: project.id,
           title: scheduleRunTitle(this.registry.getUiLocale(), t.name, formatZonedWall(new Date(run.scheduledFor ?? run.startedAt), t.timeZone).replace("T", " ")),
           description: t.prompt,
+          ...(t.projectIds.length > 1 ? { linkedProjectIds: t.projectIds.slice(1) } : {}),
           assigneeId: user.userId,
           createdBy: user.userId,
           hidden: true,
@@ -615,7 +633,7 @@ export class ScheduleService implements OnModuleInit, OnModuleDestroy {
     const t = this.registry.getSchedule(e.scheduleId);
     if (run && t) {
       const late = run.trigger === "catch-up";
-      const projectId = this.registry.getSession(e.sessionId)?.projectId ?? t.projectId;
+      const projectId = this.registry.getSession(e.sessionId)?.projectId;
       const extra = { sessionId: e.sessionId, ...(projectId ? { projectId } : {}) };
       if (e.outcome === "done") {
         // The whole answer but its notes is the slip's body, as a run without a project keeps
@@ -650,7 +668,7 @@ export class ScheduleService implements OnModuleInit, OnModuleDestroy {
     if (!t || !run) return;
     const next = nextOccurrences(t.schedule, t.timeZone, new Date(), 1)[0];
     if (e.auto && (!next || next.getTime() > Date.parse(e.resumeAt))) return;
-    const projectId = this.registry.getSession(e.sessionId)?.projectId ?? t.projectId;
+    const projectId = this.registry.getSession(e.sessionId)?.projectId;
     if (this.finish(run, { status: "skipped", reason: "usage_limit", sessionId: e.sessionId }))
       this.slip(t, { ...run, status: "skipped", reason: "usage_limit" }, { text: reasonText("usage_limit"), late: run.trigger === "catch-up", sessionId: e.sessionId, ...(projectId ? { projectId } : {}) });
     await this.supervisor.retireScheduledRun(e.sessionId).catch((err: unknown) => console.warn(`[schedules] retiring ${e.sessionId}: ${(err as Error).message}`));
@@ -725,7 +743,10 @@ export class ScheduleService implements OnModuleInit, OnModuleDestroy {
     return done !== undefined;
   }
 
+  // The slip's project: the run's session's, else the task's first — the one a run files its card
+  // under, and what places a reminder of a project's in the feed's scope.
   private slip(t: ScheduleRow, run: ScheduleRun, s: { text: string; late: boolean; body?: string; sessionId?: string; projectId?: string }): void {
+    const projectId = s.projectId ?? t.projectIds[0];
     const slip: ScheduleSlip = {
       id: randomUUID(),
       kind: t.kind === "reminder" ? "reminder" : "run",
@@ -737,7 +758,7 @@ export class ScheduleService implements OnModuleInit, OnModuleDestroy {
       ...(s.body ? { body: s.body } : {}),
       ...(t.kind === "agent" ? { runId: run.id, status: run.status, ...(run.reason ? { reason: run.reason } : {}) } : {}),
       ...(s.sessionId ? { sessionId: s.sessionId } : {}),
-      ...(s.projectId ? { projectId: s.projectId } : {}),
+      ...(projectId ? { projectId } : {}),
       late: s.late,
       seen: false,
     };
@@ -791,11 +812,11 @@ export class ScheduleService implements OnModuleInit, OnModuleDestroy {
     for (const run of this.registry.listRunningScheduleRuns()) {
       const t = this.registry.getSchedule(run.scheduleId);
       const late = run.trigger === "catch-up";
-      const oneShot = !!t && t.kind === "agent" && !t.projectId && !run.sessionId;
+      const oneShot = !!t && t.kind === "agent" && !t.projectIds.length && !run.sessionId;
       if (t && (run.sessionId ? this.supervisor.scheduledRunGoesOn(run.sessionId) : oneShot && rerun)) {
         const last = this.registry.lastScheduledFor(t.id);
         if (dueOccurrence(t, last ? new Date(last) : undefined, now)?.fire === "run") {
-          const projectId = (run.sessionId ? this.registry.getSession(run.sessionId)?.projectId : undefined) ?? t.projectId;
+          const projectId = run.sessionId ? this.registry.getSession(run.sessionId)?.projectId : undefined;
           if (this.finish(run, { status: "skipped", reason: "app_restart" }))
             this.slip(t, { ...run, status: "skipped", reason: "app_restart" }, { text: reasonText("app_restart"), late, ...(run.sessionId ? { sessionId: run.sessionId } : {}), ...(projectId ? { projectId } : {}) });
         } else if (run.sessionId) continue;

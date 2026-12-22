@@ -2186,9 +2186,11 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     if (synergyBranch && this.registry.listSessions(project.id).some((x) => x.branch === synergyBranch))
       throw new Error(`branch ${synergyBranch} is already open in another session on this machine`);
     // A multi-repo card (docs/specs/2026-12-05-multi-repo-tasks.md, decisions 1–3): its other
-    // repositories, checked now so a refused launch leaves no git behind. Never for a «Синергія»
-    // continuation or a scheduled run, and never native: the session folder is an omp launch.
-    const linked = synergyBranch || schedule || readOnly ? [] : await this.taskRepos(task, cloudProject, cloudProjects);
+    // repositories, checked now so a refused launch leaves no git behind — a scheduled run's too,
+    // when its task names several projects (docs/specs/2026-12-22-schedule-projects-and-form.md,
+    // decision 2). Never for a «Синергія» continuation, and never native: the session folder is an
+    // omp launch.
+    const linked = synergyBranch || readOnly ? [] : await this.taskRepos(task, cloudProject, cloudProjects);
     if (linked.length && native) throw nativeUnsupported();
     const prefix: BranchPrefix = synergyBranch
       ? "synergy"
@@ -7715,13 +7717,18 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
         this.toolDetails.dropSession(id);
         this.skillLabels.delete(id);
       }
+      // Every repository's tree and temporary branch: a run over several projects worked in each.
       const g = this.registry.listProjects().find((p) => p.id === s.projectId);
-      if (g?.localRepoPath && s.worktree) {
+      const trees = [...(g?.localRepoPath ? [{ repoPath: g.localRepoPath, worktreePath: s.worktreePath }] : []), ...this.linkedRepos(s).repos.map(({ repo, project }) => ({ repoPath: project.localRepoPath, worktreePath: repo.worktreePath }))];
+      if (s.worktree) {
         const warn = (err: unknown) => console.warn(`[supervisor] retiring scheduled run ${id}: ${(err as Error).message}`);
-        if (s.worktreePath) await this.worktree.removeWorktree(g.localRepoPath, s.worktreePath).catch(warn);
-        if (s.branch) await this.worktree.removeBranch(g.localRepoPath, s.branch).catch(warn);
+        for (const tree of trees) {
+          if (tree.worktreePath) await this.worktree.removeWorktree(tree.repoPath, tree.worktreePath).catch(warn);
+          if (s.branch) await this.worktree.removeBranch(tree.repoPath, s.branch).catch(warn);
+        }
       }
-      if (this.registry.getSession(id)) this.registry.updateSession(id, { status: "merged", worktreePath: "" });
+      const extraRepos = s.extraRepos?.map((r) => ({ ...r, worktreePath: "" }));
+      if (this.registry.getSession(id)) this.registry.updateSession(id, { status: "merged", worktreePath: "", ...(extraRepos ? { extraRepos } : {}) });
     } finally {
       this.retiring.delete(id);
     }

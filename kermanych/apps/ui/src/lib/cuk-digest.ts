@@ -75,12 +75,11 @@ export function cukBoardRows(
 // is the wall clock in the task's own zone.
 export function cukScheduleRows(tasks: readonly ScheduledTask[], projectName: (projectId: string) => string): CukScheduleRow[] {
   return tasks.map((t) => {
-    const project = t.projectId ? projectName(t.projectId) : '';
     return {
       ref: sessionRef(t.id),
       name: t.name,
       type: t.kind,
-      ...(project ? { project } : {}),
+      projects: t.projectIds.map(projectName).filter(Boolean),
       when: describeSchedule(t.schedule, 'uk'),
       ...(t.nextAt ? { next: formatZonedWall(new Date(t.nextAt), t.timeZone) } : {}),
       enabled: t.enabled,

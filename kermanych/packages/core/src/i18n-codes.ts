@@ -601,7 +601,9 @@ export type ManagementRejectionCode =
   | "schedule_every_invalid" // an hourly interval outside 1–12 (params: none)
   | "schedule_at_invalid" // a once date-time that is not YYYY-MM-DDTHH:MM or not a real date (params: { value })
   | "schedule_in_invalid" // «через N хв» outside 1–10080 minutes (params: none)
-  | "schedule_agent_only" // a reminder carrying project/skills/model (params: { field })
+  | "schedule_agent_only" // a reminder carrying skills/model (params: { field })
+  | "schedule_projects_invalid" // a task's projects not a list of ids (params: none)
+  | "schedule_projects_workspace" // apps/api schedules — projects of different workspaces in one task (params: none)
   | "schedule_timezone_invalid" // a time zone Intl does not know (params: { value })
   | "schedule_project_unknown" // apps/api schedules — a projectId not in the local registry (params: { value })
   | "schedule_skill_unknown" // apps/api schedules — skill names that resolve nowhere (params: { value } — comma-joined names)
@@ -685,6 +687,8 @@ export const MANAGEMENT_REJECTION_CODES = [
   "schedule_at_invalid",
   "schedule_in_invalid",
   "schedule_agent_only",
+  "schedule_projects_invalid",
+  "schedule_projects_workspace",
   "schedule_timezone_invalid",
   "schedule_project_unknown",
   "schedule_skill_unknown",

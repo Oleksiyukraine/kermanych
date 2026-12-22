@@ -264,11 +264,11 @@ describe("validators", () => {
     expect(validateScheduleDraft(draft)).toEqual(draft);
   });
 
-  test("an agent draft keeps its project, skills and model", () => {
-    expect(validateScheduleDraft({ ...draft, kind: "agent", projectId: "p1", skills: [" report ", "report"], model: "opus" })).toEqual({
+  test("an agent draft keeps its projects (each once, in order), skills and model", () => {
+    expect(validateScheduleDraft({ ...draft, kind: "agent", projectIds: ["p2", "p1", "p2"], skills: [" report ", "report"], model: "opus" })).toEqual({
       ...draft,
       kind: "agent",
-      projectId: "p1",
+      projectIds: ["p2", "p1"],
       skills: ["report"],
       model: "opus",
     });
@@ -279,7 +279,8 @@ describe("validators", () => {
     [{ name: "н".repeat(61) }, "schedule_name_too_long"],
     [{ kind: "cron" }, "schedule_type_invalid"],
     [{ prompt: "" }, "schedule_text_missing"],
-    [{ projectId: "p1" }, "schedule_agent_only"],
+    [{ projectIds: "p1" }, "schedule_projects_invalid"],
+    [{ projectIds: ["p1", ""] }, "schedule_projects_invalid"],
     [{ skills: ["report"] }, "schedule_agent_only"],
     [{ model: "opus" }, "schedule_agent_only"],
     [{ skills: "report" }, "field_not_string_list"],
@@ -289,9 +290,15 @@ describe("validators", () => {
     expect(validateScheduleDraft({ ...draft, ...patch })).toMatchObject(refused(expected));
   });
 
+  test("a reminder may carry projects; an empty list is kept", () => {
+    expect(validateScheduleDraft({ ...draft, projectIds: ["p1"] })).toEqual({ ...draft, projectIds: ["p1"] });
+    expect(validateScheduleDraft({ ...draft, projectIds: [] })).toEqual(draft);
+  });
+
   test("a patch is checked against the task's kind", () => {
-    expect(validateSchedulePatch({ projectId: "p1" }, "reminder")).toMatchObject(refused("schedule_agent_only"));
-    expect(validateSchedulePatch({ projectId: null, model: null, enabled: false }, "agent")).toEqual({ projectId: null, model: null, enabled: false });
+    expect(validateSchedulePatch({ projectIds: ["p1", "p2"] }, "reminder")).toEqual({ projectIds: ["p1", "p2"] });
+    expect(validateSchedulePatch({ skills: ["report"] }, "reminder")).toMatchObject(refused("schedule_agent_only"));
+    expect(validateSchedulePatch({ projectIds: [], model: null, enabled: false }, "agent")).toEqual({ projectIds: [], model: null, enabled: false });
     expect(validateSchedulePatch({ schedule: { type: "weekdays", time: "8:00" } }, "reminder")).toEqual({ schedule: { type: "weekdays", time: "08:00" } });
   });
 });

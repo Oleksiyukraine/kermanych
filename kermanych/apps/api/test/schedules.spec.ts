@@ -114,10 +114,12 @@ const cards = new Map<string, Task>();
 const created: (TaskInsert & { createdBy: string })[] = [];
 const deleted: string[] = [];
 let cardSeq = 0;
+// The cloud's project list: a multi-project run's launch checks its projects share a workspace.
+let cloudProjects: { id: string; name: string; workspaceId: string }[] = [];
 vi.mock("@kermanych/cloud", () => ({
   cloudEnv: () => ({ url: "https://cloud.test", apiKey: "key" }),
   getTask: async (_c: unknown, id: string) => cards.get(id),
-  listProjects: async () => [],
+  listProjects: async () => cloudProjects,
   patchTask: async () => undefined,
   createTask: async (_c: unknown, input: TaskInsert & { createdBy: string }) => {
     cloudCalls.calls++;
@@ -138,6 +140,7 @@ vi.mock("@kermanych/cloud", () => ({
       model: input.model,
       prefix: input.prefix,
       branchSlug: input.branchSlug,
+      ...(input.linkedProjectIds ? { linkedProjectIds: input.linkedProjectIds } : {}),
       worktree: input.worktree ?? true,
       hidden: input.hidden ?? false,
       deepAnalysis: false,
@@ -212,6 +215,8 @@ function make(registry = new RegistryService(":memory:")) {
     fetchBranch: vi.fn().mockResolvedValue("skipped"),
     refExists: vi.fn().mockResolvedValue(false),
     behindCount: vi.fn().mockResolvedValue(0),
+    listBranches: vi.fn().mockResolvedValue([]),
+    readCopy: vi.fn(async (repo: string) => ({ path: `${repo}/.worktrees/kermanych-read`, sha: "abc1234567", stale: false })),
   };
   const auth = {
     current: () => (signedIn ? { userId: USER, accessToken: "token" } : undefined),
@@ -303,6 +308,7 @@ beforeEach(() => {
   created.length = 0;
   deleted.length = 0;
   cardSeq = 0;
+  cloudProjects = [];
   cloudCalls.calls = 0;
   cloudCalls.fail = [];
   cloudCalls.hold = undefined;
@@ -466,7 +472,7 @@ describe("the tick", () => {
     // First in the list: a project run whose card the cloud is slow to file. The list is ordered
     // by `created_at`, then the random id: each task gets its own second so the order is fixed.
     at("2026-11-06T18:00:00Z");
-    const slow = await svc.create(draft({ kind: "agent", name: "Звіт", prompt: "x", projectId: "p1", skills: [] }));
+    const slow = await svc.create(draft({ kind: "agent", name: "Звіт", prompt: "x", projectIds: ["p1"], skills: [] }));
     at("2026-11-06T18:00:01Z");
     const reminder = await svc.create(draft({ name: "Вітаміни" }));
     at("2026-11-06T18:00:02Z");
@@ -566,7 +572,7 @@ describe("reminder slips", () => {
 
 describe("a project run", () => {
   const agentDraft = (over: Partial<ScheduleDraft> = {}) =>
-    draft({ kind: "agent", name: "Звіт", prompt: "Згенеруй звіт про стан проєкту", projectId: "p1", skills: ["weekly-report"], ...over });
+    draft({ kind: "agent", name: "Звіт", prompt: "Згенеруй звіт про стан проєкту", projectIds: ["p1"], skills: ["weekly-report"], ...over });
 
   it("files a hidden card, opens with the scheduled-run rules and skills, and retires its worktree when it ends", async () => {
     const { svc, registry, bindProject, worktree, slips } = make();
@@ -622,6 +628,56 @@ describe("a project run", () => {
     await vi.waitFor(() => expect(registry.listSessions().find((s) => s.id === session.id)).toMatchObject({ status: "merged", worktreePath: "" }));
     expect(child.stopped).toBe(true);
     expect(hold).toHaveBeenLastCalledWith(false);
+  });
+
+  // docs/specs/2026-12-22-schedule-projects-and-form.md, decision 2.
+  it("of several projects is one session over all their repositories, retired in each", async () => {
+    const { svc, registry, worktree, slips } = make();
+    for (const id of ["fe", "be"]) registry.upsertProject({ id, name: id.toUpperCase(), localRepoPath: `/tmp/kmq-schedule-${id}`, workspaceId: "w1" });
+    cloudProjects = [
+      { id: "fe", name: "FE", workspaceId: "w1" },
+      { id: "be", name: "BE", workspaceId: "w1" },
+    ];
+    at("2026-11-06T18:00:00Z");
+    const task = await svc.create(agentDraft({ projectIds: ["fe", "be"], skills: [] }));
+    expect(task.projectIds).toEqual(["fe", "be"]);
+    at("2026-11-06T19:00:20Z");
+    await svc.tick();
+
+    expect(created).toHaveLength(1);
+    expect(created[0]).toMatchObject({ projectId: "fe", linkedProjectIds: ["be"], hidden: true });
+    const session = registry.listSessions().find((s) => s.schedule?.id === task.id)!;
+    expect(session.projectId).toBe("fe");
+    expect(session.extraRepos?.map((r) => r.projectId)).toEqual(["be"]);
+    const beTree = session.extraRepos![0]!.worktreePath;
+    expect(beTree).toBeTruthy();
+    expect(worktree.addWorktree).toHaveBeenCalledWith("/tmp/kmq-schedule-be", beTree, session.branch, expect.anything());
+
+    const { child } = spawns.find((s) => s.child.prompts.length)!;
+    answer(child, "FE і BE узгоджені");
+    expect(slips().at(-1)).toMatchObject({ kind: "run", status: "done", text: "FE і BE узгоджені", sessionId: session.id, projectId: "fe" });
+    await vi.waitFor(() => expect(worktree.removeBranch).toHaveBeenCalledWith("/tmp/kmq-schedule-be", session.branch));
+    expect(worktree.removeBranch).toHaveBeenCalledWith("/tmp/kmq-schedule-fe", session.branch);
+    expect(worktree.removeWorktree).toHaveBeenCalledWith("/tmp/kmq-schedule-be", beTree);
+    await vi.waitFor(() => expect(registry.listSessions().find((s) => s.id === session.id)).toMatchObject({ status: "merged", worktreePath: "" }));
+    expect(registry.listSessions().find((s) => s.id === session.id)!.extraRepos![0]!.worktreePath).toBe("");
+  });
+
+  it("refuses projects of two workspaces, and fails a run whose project is not bound here, naming it", async () => {
+    const { svc, registry, slips } = make();
+    registry.upsertProject({ id: "fe", name: "FE", localRepoPath: "/tmp/kmq-schedule-fe", workspaceId: "w1" });
+    registry.upsertProject({ id: "other", name: "Other", localRepoPath: "/tmp/kmq-schedule-other", workspaceId: "w2" });
+    registry.upsertProject({ id: "be", name: "BE", localRepoPath: "", workspaceId: "w1" });
+    at("2026-11-06T18:00:00Z");
+    await expect(svc.create(agentDraft({ projectIds: ["fe", "other"], skills: [] }))).rejects.toMatchObject({ rejection: { code: "schedule_projects_workspace" } });
+    const task = await svc.create(agentDraft({ projectIds: ["fe", "be"], skills: [] }));
+    await expect(svc.update(task.id, { projectIds: ["fe", "other"] })).rejects.toMatchObject({ rejection: { code: "schedule_projects_workspace" } });
+    await svc.runNow(task.id);
+    await vi.waitFor(() => expect(slips().at(-1)).toMatchObject({ status: "failed", reason: "project_unbound", projectId: "fe" }));
+    expect(created).toHaveLength(0);
+    // The set changes as a whole: a project goes, the task is personal with none.
+    expect((await svc.update(task.id, { projectIds: ["fe"] })).projectIds).toEqual(["fe"]);
+    expect((await svc.update(task.id, { projectIds: [] })).projectIds).toEqual([]);
   });
 
   it("records the whole final reply of a turn the provider's stream cut, its notes included", async () => {
@@ -1070,7 +1126,7 @@ describe("a run without a project", () => {
 // 10): what becomes of the runs a start of the app finds `running`.
 describe("a restart during a run", () => {
   const agentDraft = (over: Partial<ScheduleDraft> = {}) =>
-    draft({ kind: "agent", name: "Звіт", prompt: "Згенеруй звіт про стан проєкту", projectId: "p1", skills: [], ...over });
+    draft({ kind: "agent", name: "Звіт", prompt: "Згенеруй звіт про стан проєкту", projectIds: ["p1"], skills: [], ...over });
 
   // The app goes down and comes up on the same database. The scheduler recovers its runs before
   // the supervisor collects the cut turns, as in the app, where that waits for the api to listen.
@@ -1303,7 +1359,7 @@ describe("after a sleep", () => {
     at("2026-12-12T09:00:00Z");
     const p = started();
     p.bindProject("p1");
-    const task = await p.svc.create(daily10({ name: "Звіт", projectId: "p1" }));
+    const task = await p.svc.create(daily10({ name: "Звіт", projectIds: ["p1"] }));
     const run = await p.svc.runNow(task.id);
     await vi.waitFor(() => expect(p.registry.getScheduleRun(run.id)?.sessionId).toBeDefined());
     const childOf = (sessionId: string) => spawns.find((s) => s.opts.cwd === p.registry.listSessions().find((x) => x.id === sessionId)!.worktreePath)!.child;
@@ -1347,7 +1403,7 @@ describe("SchedulesController", () => {
     const { ctl } = make();
     at("2026-11-06T08:00:00Z");
     expect((await refusal(() => ctl.create({ ...draft(), schedule: { type: "daily", time: "25:00" } }))).code).toBe("schedule_time_invalid");
-    expect((await refusal(() => ctl.create({ ...draft(), projectId: "p1" }))).code).toBe("schedule_agent_only");
+    expect((await refusal(() => ctl.create({ ...draft(), projectIds: "p1" }))).code).toBe("schedule_projects_invalid");
     expect((await refusal(() => ctl.create({ ...draft(), timeZone: "Mars/Olympus" }))).code).toBe("schedule_timezone_invalid");
     const task = await ctl.create(draft());
     const r = await refusal(() => ctl.update(task.id, { skills: ["weekly-report"] }));
@@ -1358,7 +1414,7 @@ describe("SchedulesController", () => {
     const { ctl } = make();
     at("2026-11-06T08:00:00Z");
     const agent = { ...draft(), kind: "agent" as const, prompt: "x" };
-    expect(await refusal(() => ctl.create({ ...agent, projectId: "nope" }))).toMatchObject({ code: "schedule_project_unknown", params: { value: "nope" } });
+    expect(await refusal(() => ctl.create({ ...agent, projectIds: ["nope"] }))).toMatchObject({ code: "schedule_project_unknown", params: { value: "nope" } });
     expect(await refusal(() => ctl.create({ ...agent, skills: ["no-such-skill"] }))).toMatchObject({ code: "schedule_skill_unknown", params: { value: "no-such-skill" } });
     expect(() => ctl.snooze("x", { minutes: 5 })).toThrow(BadRequestException);
   });
