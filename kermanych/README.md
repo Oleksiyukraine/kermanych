@@ -1175,7 +1175,7 @@ not credentials, so they are committed:
 | `GITLAB_CLIENT_ID` / `BITBUCKET_CLIENT_ID` | public | same as GitHub's, only when that provider is switched on |
 | `GITLAB_SECRET` / `BITBUCKET_SECRET` | **secret** | same as GitHub's, only when that provider is switched on |
 | `Secret key` (`sb_secret_…`, formerly `service_role`) | **secret** — never used by Kermanych | the dashboard, and nowhere else |
-| `SUPABASE_ACCESS_TOKEN` (`sbp_…`, personal access token) | **secret** — read by the agents' Supabase MCP server only, never by Kermanych | your own `.env` at the repository root (see [Agents reading the team's project](#agents-reading-the-teams-project)) |
+| `SUPABASE_MCP_TOKEN` (`sbp_…`, personal access token) | **secret** — read by the agents' Supabase MCP server only, never by Kermanych | your own `.env` at the repository root (see [Agents reading the team's project](#agents-reading-the-teams-project)) |
 
 What protects the project is not the obscurity of those two values but **RLS**,
 verified against the live project: an anonymous read of any table is refused with
@@ -1299,14 +1299,17 @@ https://mcp.supabase.com/mcp?project_ref=uqqdudlfizfwqfegfrlh&read_only=true&fea
   `apply_migration` and `deploy_edge_function`. Schema changes still go through
   `supabase/migrations/**` and `supabase db push` (above), never through the agent. The local stack
   is not registered.
-- **Signing in.** It sends `Authorization: Bearer ${SUPABASE_ACCESS_TOKEN}`, not OAuth (OAuth
+- **Signing in.** It sends `Authorization: Bearer ${SUPABASE_MCP_TOKEN}`, not OAuth (OAuth
   needs an interactive `/mcp` sign-in in each harness, and its token is not limited to one
   project). Each person creates their own token at
   <https://supabase.com/dashboard/account/tokens>, scoped to the project
   `uqqdudlfizfwqfegfrlh` with these permissions, all **Read only**: Database, Migrations, Logs,
   Advisors, Project settings, API keys, Edge Functions. It goes into the repository's `.env`
-  (gitignored) as `SUPABASE_ACCESS_TOKEN=sbp_…`, or through «ШІ-команда → MCP-сервери» →
+  (gitignored) as `SUPABASE_MCP_TOKEN=sbp_…`, or through «ШІ-команда → MCP-сервери» →
   «Змінні» → «Задати». Without it the server answers 401 and agents go without Supabase.
+  Not `SUPABASE_ACCESS_TOKEN`: the Supabase CLI reads that name from the `.env` of the folder it
+  runs in and prefers it to `supabase login`, so this read-only token would make
+  `supabase migration list` and `supabase db push` fail with 403 `database_write`.
 - **Data is production data.** Rows are real users' workspaces and tasks: ask for the narrowest
   query that answers the question, and do not paste rows into issues, pull requests or chats.
 

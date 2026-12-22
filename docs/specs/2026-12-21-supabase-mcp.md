@@ -28,7 +28,10 @@ The operator chose these in the decision form.
    and `deploy_edge_function` are not offered. Write access was rejected: it is production
    data, schema changes must stay in `supabase/migrations/**`, and a write-capable agent makes
    prompt injection from row data dangerous.
-3. **Personal access token from `.env`**, as `Authorization: Bearer ${SUPABASE_ACCESS_TOKEN}`.
+3. **Personal access token from `.env`**, as `Authorization: Bearer ${SUPABASE_MCP_TOKEN}`.
+   Not `SUPABASE_ACCESS_TOKEN` (renamed 2026-12-22): the Supabase CLI reads that name from the
+   `.env` of the folder it runs in and prefers it to `supabase login`, so the read-only token
+   broke `supabase migration list` with 403 `database_write`.
    OAuth was rejected: it needs an interactive `/mcp` sign-in in each harness, which Kermanych's
    UI does not offer, and the OAuth token is not limited to one project. Each person creates
    their own token, scoped to the project and set to Read only.
@@ -42,8 +45,8 @@ The operator chose these in the decision form.
   `https://mcp.supabase.com/mcp?project_ref=uqqdudlfizfwqfegfrlh&read_only=true&features=database,debugging,development,docs,functions`
   with the bearer header.
 - `.codex/config.toml`: `[mcp_servers.supabase]` with the same URL and
-  `bearer_token_env_var = "SUPABASE_ACCESS_TOKEN"`.
-- `kermanych/README.md`: a `SUPABASE_ACCESS_TOKEN` row in «Why the backend is in the repository»,
+  `bearer_token_env_var = "SUPABASE_MCP_TOKEN"`.
+- `kermanych/README.md`: a `SUPABASE_MCP_TOKEN` row in «Why the backend is in the repository»,
   and a new «Agents reading the team's project» section: what the server can do, how to create
   the token and its permissions, and where to put it.
 
