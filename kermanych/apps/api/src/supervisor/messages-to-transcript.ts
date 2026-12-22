@@ -1,4 +1,4 @@
-import { limitClock, limitStopOf, unwrapVoiceMessage, type LimitStopMessage, type ToolLine, type TranscriptEntry } from "@kermanych/core";
+import { limitClock, limitStopOf, unwrapKermanychMessage, unwrapVoiceMessage, type LimitStopMessage, type ToolLine, type TranscriptEntry } from "@kermanych/core";
 import { applyToolResult, hasTurnMeta, joinResultText, pendingToolEntry, toolRowMatches, turnEntry, type SkillSource, type TurnMeta } from "./transcript-reducer";
 import { resultShots, type ShotBytes } from "../shots/shot-store";
 
@@ -65,11 +65,15 @@ export function messagesToTranscript(messages: unknown[], opts?: { skillSource?:
       // A voice message reads as the operator said it, with its mark, not under the voice note
       // the child received (docs/specs/2026-11-02-voice-conversation.md, decision 6).
       const spoken = unwrapVoiceMessage(text);
+      // So does one of Kermanych's own messages: folded, without its mark
+      // (docs/specs/2026-12-22-collapse-kermanych-instructions.md).
+      const instruction = spoken === null ? unwrapKermanychMessage(text) : null;
       if (text.trim() || images.length)
         entries.push({
-          kind: "user_text", id: `h${++seq}`, at, text: spoken ?? text,
+          kind: "user_text", id: `h${++seq}`, at, text: spoken ?? instruction ?? text,
           ...(images.length ? { images } : {}),
           ...(spoken !== null ? { via: "voice" as const } : {}),
+          ...(instruction !== null ? { from: "kermanych" as const } : {}),
         });
     } else if (m.role === "assistant") {
       // The live path marks the text of a message the provider's stream cut; so does a reload.

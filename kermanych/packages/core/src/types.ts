@@ -357,7 +357,10 @@ export type ToolStat = string | { key: string; params?: Record<string, string | 
 export type TranscriptEntry =
   // `via: "voice"`: said in a voice conversation (docs/specs/2026-11-02-voice-conversation.md) —
   // `text` is the operator's own words; the child received them under the voice note (voice-bridge.ts).
-  | { kind: "user_text"; id: string; at: number; text: string; images?: string[]; via?: "voice" }
+  // `from: "kermanych"`: one of Kermanych's own messages (a PR request, an added repository, a
+  // resume), not words the operator typed; `text` is the instruction without its mark
+  // (kermanych-message.ts). The log folds it to one line.
+  | { kind: "user_text"; id: string; at: number; text: string; images?: string[]; via?: "voice"; from?: "kermanych" }
   // `cut`: the provider's stream broke off inside this message (`stopReason: "error"`); omp goes on
   // with the text in its next message, from the character it stopped at (final-reply.ts).
   | { kind: "assistant_text"; id: string; at: number; text: string; cut?: true }

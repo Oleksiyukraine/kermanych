@@ -19,6 +19,7 @@ import {
   MINION_TIME_CAP_MS,
   LIMIT_RESUME_PROMPT,
   RESTART_RESUME_PROMPT,
+  kermanychMessagePrompt,
   SCHEDULE_TICK_MS,
   type RpcEvent,
   type ScheduleDraft,
@@ -843,7 +844,7 @@ describe("a project run", () => {
 
     at("2026-11-06T21:32:00Z");
     ticking.limitTick();
-    await vi.waitFor(() => expect(child.prompts.at(-1)).toBe(LIMIT_RESUME_PROMPT));
+    await vi.waitFor(() => expect(child.prompts.at(-1)).toBe(kermanychMessagePrompt(LIMIT_RESUME_PROMPT)));
     answer(child, "Звіт готовий");
     await vi.waitFor(() => expect(registry.getScheduleRun(run.id)).toMatchObject({ status: "done", summary: "Звіт готовий" }));
     expect(slips().map((s) => s.status)).toEqual(["done"]);
@@ -1161,7 +1162,7 @@ describe("a restart during a run", () => {
     at("2026-11-06T18:10:00Z");
     const second = await restart(first);
     expect(second.registry.getScheduleRun(run.id)).toMatchObject({ status: "running" });
-    await vi.waitFor(() => expect(spawns.at(-1)!.child.prompts).toEqual([RESTART_RESUME_PROMPT]));
+    await vi.waitFor(() => expect(spawns.at(-1)!.child.prompts).toEqual([kermanychMessagePrompt(RESTART_RESUME_PROMPT)]));
     const { child, opts } = spawns.at(-1)!;
     expect(opts.cwd).toBe(session.worktreePath);
     expect(readFileSync((opts.configPaths as string[]).at(-1)!, "utf8")).toBe(NO_ASK_OVERLAY);
@@ -1188,7 +1189,7 @@ describe("a restart during a run", () => {
 
     await second.svc.tick();
     expect(second.registry.listScheduleRuns(task.id)[0]).toMatchObject({ scheduledFor: "2026-11-06T19:00:00.000Z", status: "running" });
-    expect(spawns.flatMap((s) => s.child.prompts)).not.toContain(RESTART_RESUME_PROMPT);
+    expect(spawns.flatMap((s) => s.child.prompts)).not.toContain(kermanychMessagePrompt(RESTART_RESUME_PROMPT));
   });
 
   it("with one slot continues the cut run first and then starts the run whose launch still waited", async () => {
@@ -1204,7 +1205,7 @@ describe("a restart during a run", () => {
     expect(spawns).toHaveLength(1);
 
     const second = await restart(first);
-    await vi.waitFor(() => expect(spawns.at(-1)!.child.prompts).toEqual([RESTART_RESUME_PROMPT]));
+    await vi.waitFor(() => expect(spawns.at(-1)!.child.prompts).toEqual([kermanychMessagePrompt(RESTART_RESUME_PROMPT)]));
     expect(spawns).toHaveLength(2);
     answer(spawns[1]!.child, "Звіт готовий");
     await vi.waitFor(() => expect(second.registry.getScheduleRun(cut.run.id)).toMatchObject({ status: "done", summary: "Звіт готовий" }));
@@ -1238,7 +1239,7 @@ describe("a restart during a run", () => {
     const ticking = second.sup as unknown as { limitTick(): void };
     at("2026-11-06T21:32:00Z");
     ticking.limitTick();
-    await vi.waitFor(() => expect(spawns.at(-1)!.child.prompts).toEqual([LIMIT_RESUME_PROMPT]));
+    await vi.waitFor(() => expect(spawns.at(-1)!.child.prompts).toEqual([kermanychMessagePrompt(LIMIT_RESUME_PROMPT)]));
     answer(spawns.at(-1)!.child, "Звіт готовий");
     await vi.waitFor(() => expect(second.registry.getScheduleRun(run.id)).toMatchObject({ status: "done", summary: "Звіт готовий" }));
   });

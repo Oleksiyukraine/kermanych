@@ -167,6 +167,7 @@ import {
   DEFAULT_SKILLS,
   type SkillView,
   voiceMessagePrompt,
+  kermanychMessagePrompt,
   TESTER_AGENT_ID,
   testerRefusal,
   PREVIEW_CONFIG_PATH,
@@ -469,6 +470,10 @@ const questionnaireClosed = () => new CodedError("questionnaire_closed", "Ця �
 const questionnaireInvalid = () =>
   new CodedError("questionnaire_invalid", "Анкета заповнена не до кінця: у кожному питанні оберіть варіант або напишіть свій.");
 const humanStepClosed = () => new CodedError("human_step_closed", "Цей крок уже закритий: агент більше на нього не чекає, або команда вже запущена.");
+
+// A message parked with its call: what the log shows while it waits. `kermanych`: one of
+// Kermanych's own, folded like the row it becomes (docs/specs/2026-12-22-collapse-kermanych-instructions.md).
+type ParkedMessage = { text: string; images?: ImageInput[]; kermanych?: boolean };
 
 // One agent waiting for a slot (docs/specs/2026-10-21-machine-resource-profile.md, decision 5).
 type SlotWaiter = {
@@ -1306,7 +1311,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     s: Session,
     op: () => Promise<unknown>,
     replay: () => Promise<unknown>,
-    message?: { text: string; images?: ImageInput[] },
+    message?: ParkedMessage,
   ): Promise<boolean> {
     if (this.setup?.running(s.id)) {
       this.park(s.id, replay, message);
@@ -1358,7 +1363,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   private park(
     id: string,
     job: () => Promise<unknown>,
-    message?: { text: string; images?: ImageInput[] },
+    message?: ParkedMessage,
     at = Date.now(),
     background = this.background(id),
     cut = false,
@@ -1371,7 +1376,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     if (message) {
       // Only text is persisted: an image-only message has nothing a restart could replay.
       if (message.text.trim()) w.texts.push(message.text);
-      if (message.text.trim() || message.images?.length) added.push(this.userEntry(message.text, message.images));
+      if (message.text.trim() || message.images?.length) added.push(this.userEntry(message.text, message.images, { kermanych: message.kermanych }));
     }
     if (first) {
       const { running } = this.slotCounts();
@@ -1508,7 +1513,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
           : s.status === "queued"
             ? () => this.relaunch(s.id, text)
             : () => this.deliver(s.id, text, "prompt", undefined, true);
-      this.park(s.id, job, { text }, at(s), !!s.schedule && s.status === "queued");
+      this.park(s.id, job, { text, kermanych: s.tester === true }, at(s), !!s.schedule && s.status === "queued");
     }
     // Started once the api listens, not here: a native harness is handed the api's port, and a
     // managed child its `kermanych` MCP server. The turns the restart cut join the queue then, when
@@ -3065,8 +3070,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     const childLive = this.wireLive(child.id, rpc, "queued");
     try {
       await this.startChild(child.id, rpc);
-      this.appendEntry(child.id, this.userEntry(prompt));
-      rpc.prompt(prompt);
+      this.appendEntry(child.id, this.userEntry(prompt, undefined, { kermanych: true }));
+      rpc.prompt(kermanychMessagePrompt(prompt));
     } catch (err) {
       this.stopPoll(childLive);
       await rpc.stop().catch(() => {});
@@ -3174,7 +3179,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // Run now in a free slot, or replayed by the queue when one frees up.
     const start = () => this.startTester(child, cwd, prompt);
     // The prompt rides the wait so an api restart can start the run (restoreSlotQueue).
-    await this.withSlot(child, start, start, { text: prompt });
+    await this.withSlot(child, start, start, { text: prompt, kermanych: true });
     this.pushUpdate(child.id);
     return this.merge(child);
   }
@@ -3198,8 +3203,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     const childLive = this.wireLive(child.id, rpc, "queued");
     try {
       await this.startChild(child.id, rpc);
-      this.appendEntry(child.id, this.userEntry(prompt));
-      rpc.prompt(prompt);
+      this.appendEntry(child.id, this.userEntry(prompt, undefined, { kermanych: true }));
+      rpc.prompt(kermanychMessagePrompt(prompt));
     } catch (err) {
       this.stopPoll(childLive);
       await rpc.stop().catch(() => {});
@@ -3485,12 +3490,16 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
 
   // Echo the user's own message (initial task or follow-up) into the transcript so
   // the log reads as a full conversation. Images ride along as data URLs for render.
-  private userEntry(text: string, images?: ImageInput[], voice?: boolean): TranscriptEntry {
+  // `kermanych`: one of Kermanych's own messages, which the log folds to one line
+  // (docs/specs/2026-12-22-collapse-kermanych-instructions.md); the child gets it under
+  // kermanychMessagePrompt's mark, so a log rebuilt from history folds it too.
+  private userEntry(text: string, images?: ImageInput[], opts: { voice?: boolean; kermanych?: boolean } = {}): TranscriptEntry {
     const at = this.stamp();
     return {
       kind: "user_text", id: `u${at}`, at, text,
       ...(images?.length ? { images: images.map((i) => `data:${i.mimeType};base64,${i.data}`) } : {}),
-      ...(voice ? { via: "voice" as const } : {}),
+      ...(opts.voice ? { via: "voice" as const } : {}),
+      ...(opts.kermanych ? { from: "kermanych" as const } : {}),
     };
   }
 
@@ -4225,7 +4234,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // runs behind a kept call — nor behind a kept step whose command runs: the message starts one.
     const how = (kept || this.kept.has(id)) && !this.turnRunning(row) ? "prompt" : mode;
     const parked = replay ?? (() => this.deliver(id, text, how === "prompt" && this.turnRunning(row) ? "follow_up" : how, images, fromOperator, undefined, sent));
-    return this.withSlot(row, () => this.deliverNow(row, text, how, images, fromOperator, sent), parked, { text, images });
+    return this.withSlot(row, () => this.deliverNow(row, text, how, images, fromOperator, sent), parked, { text, images, kermanych: !fromOperator });
   }
 
   private async deliverNow(
@@ -4264,7 +4273,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // A chat's opening message IS the ask. Record it once, so promoting the chat can name the
     // agent and its branch after the thing being built, and so review/PR prompts have a task.
     if (text.trim() && s?.kind === "chat" && !s.task.trim()) this.registry.updateSession(id, { task: text.trim() });
-    if (text.trim() || images?.length) this.appendEntry(id, this.userEntry(text, images, opts.voice));
+    if (text.trim() || images?.length) this.appendEntry(id, this.userEntry(text, images, { voice: opts.voice, kermanych: !fromOperator }));
     // After the message it explains, not before: the log folds every turn but the last, and a
     // notice above the message would sit at the end of the folded one.
     if (opts.notice) this.appendEntry(id, this.noticeEntry(opts.notice));
@@ -4297,7 +4306,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // The voice note goes in front of everything, so the history re-read after a restart can
     // recognise the message by its first line and show the operator's words again
     // (messages-to-transcript.ts).
-    const said = opts.voice ? voiceMessagePrompt(prompted) : prompted;
+    // Kermanych's own message goes under its mark the same way, so the log rebuilt from that
+    // history folds it again (docs/specs/2026-12-22-collapse-kermanych-instructions.md).
+    const said = opts.voice ? voiceMessagePrompt(prompted) : fromOperator ? prompted : kermanychMessagePrompt(prompted);
     // The operator wrote instead of answering a form or step the restart cut: the agent hears what
     // the call would have returned (decision 7 of the questionnaire spec) as this message.
     const body = opts.kept

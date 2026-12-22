@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   LIMIT_AUTO_RESUME_MAX,
   LIMIT_RESUME_PROMPT,
+  kermanychMessagePrompt,
   MINION_TIME_CAP_MS,
   MINION_TIME_CAP_PROMPT,
   type Project,
@@ -200,7 +201,7 @@ describe("a turn the plan's usage limit cut", () => {
 
     vi.setSystemTime(T0 + 2 * HOUR + 2 * 60_000);
     inner.limitTick();
-    await vi.waitFor(() => expect(instances[0].prompts.at(-1)).toBe(LIMIT_RESUME_PROMPT));
+    await vi.waitFor(() => expect(instances[0].prompts.at(-1)).toBe(kermanychMessagePrompt(LIMIT_RESUME_PROMPT)));
     // One slot: the second paused session waits for it, behind the first.
     expect(row(b.id)).toMatchObject({ status: "queued", slotWait: { position: 1 } });
     expect(instances[1].prompts).toHaveLength(1);
@@ -208,14 +209,14 @@ describe("a turn the plan's usage limit cut", () => {
     expect(row(a.id).limitResumes).toBe(1);
     // The tick does not send it twice.
     inner.limitTick();
-    expect(instances[0].prompts.filter((p) => p === LIMIT_RESUME_PROMPT)).toHaveLength(1);
+    expect(instances[0].prompts.filter((p) => p === kermanychMessagePrompt(LIMIT_RESUME_PROMPT))).toHaveLength(1);
 
     // The continued turn runs: the pause is over.
     instances[0].emit({ type: "agent_start" } as RpcEvent);
     expect(row(a.id).status).toBe("thinking");
     expect(row(a.id).limitPause).toBeUndefined();
     settle(instances[0]);
-    await vi.waitFor(() => expect(instances[1].prompts.at(-1)).toBe(LIMIT_RESUME_PROMPT));
+    await vi.waitFor(() => expect(instances[1].prompts.at(-1)).toBe(kermanychMessagePrompt(LIMIT_RESUME_PROMPT)));
     expect(row(a.id).status).toBe("done");
   });
 
@@ -227,7 +228,7 @@ describe("a turn the plan's usage limit cut", () => {
       vi.setSystemTime(Date.now() + 3 * 60_000);
       inner.limitTick();
       await vi.waitFor(() => expect(row(a.id).limitResumes).toBe(i));
-      await vi.waitFor(() => expect(instances[0].prompts.filter((p) => p === LIMIT_RESUME_PROMPT)).toHaveLength(i));
+      await vi.waitFor(() => expect(instances[0].prompts.filter((p) => p === kermanychMessagePrompt(LIMIT_RESUME_PROMPT))).toHaveLength(i));
     }
     limitStop(instances[0], 60_000);
     expect(row(a.id)).toMatchObject({ status: "paused_limit", limitPause: { hold: "cap" } });
@@ -270,7 +271,7 @@ describe("a turn the plan's usage limit cut", () => {
     expect(instances[0].prompts).toHaveLength(1);
 
     await sup.continueAfterLimit(a.id, "operator");
-    expect(instances[0].prompts.at(-1)).toBe(LIMIT_RESUME_PROMPT);
+    expect(instances[0].prompts.at(-1)).toBe(kermanychMessagePrompt(LIMIT_RESUME_PROMPT));
     expect(notices(a.id).at(-1)?.code).toBe("usage_limit_resumed_now");
     expect(row(a.id).limitResumes).toBeUndefined();
     await expect(sup.continueAfterLimit(a.id, "operator")).rejects.toThrow("not paused");
@@ -328,10 +329,10 @@ describe("a turn the plan's usage limit cut", () => {
 
     vi.setSystemTime(Date.now() + HOUR);
     inner.limitTick();
-    await vi.waitFor(() => expect(instances[0].prompts.at(-1)).toBe(LIMIT_RESUME_PROMPT));
+    await vi.waitFor(() => expect(instances[0].prompts.at(-1)).toBe(kermanychMessagePrompt(LIMIT_RESUME_PROMPT)));
     // The cap runs again with what was left of it.
     vi.advanceTimersByTime(MINION_TIME_CAP_MS);
-    await vi.waitFor(() => expect(instances[0].prompts).toContain(MINION_TIME_CAP_PROMPT));
+    await vi.waitFor(() => expect(instances[0].prompts).toContain(kermanychMessagePrompt(MINION_TIME_CAP_PROMPT)));
     expect(results).toEqual([]);
   });
 });
