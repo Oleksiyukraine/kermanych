@@ -4126,7 +4126,7 @@ export const en: MessageSchema = {
       label: 'Check before PR',
       local: 'this machine only',
       enabled: 'The Reviewer checks the changes before every PR',
-      note: 'When you press “Create PR” or the Minion reports ready, Kermanych first runs the Reviewer — a separate agent with none of the doer’s memory, on the same model. The doer gets blockers and major findings at once: it fixes each or disputes it with evidence, one time; the Reviewer checks its answers, and the PR opens with a “## Review” section. The check never holds a PR back, and a branch with documents only is not checked. It costs about $4–12 and 6–16 minutes per PR.',
+      note: 'When you press “Create PR” or the Minion reports ready, Kermanych first runs the Reviewer — a separate agent with none of the doer’s memory, on the same model. The doer gets blockers and major findings at once: it fixes each or disputes it with evidence, one time; the Reviewer checks its answers, and the PR opens with a “## Review” section. The check never holds a PR back, and a branch with documents only is not checked. Measured at $2–12 and 4–16 minutes for a large PR, by the model.',
     },
   },
   kit: {

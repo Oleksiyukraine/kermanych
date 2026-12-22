@@ -3043,9 +3043,10 @@ developer's machine. The direction is always task → session.
      agent by themselves. `POST /sessions/:id/review` starts it; `POST /sessions/:id/pr` takes
      `{ skipCheck: true }`; `POST /sessions/:id/check/skip` and `/check/hand` are the status
      line's two moves; `GET` / `PUT /projects/:id/review-check` is the switch (`{ enabled }`).
-   - **Cost.** In the trial on six merged PRs a review took 6–16 minutes and about $4–12, by
-     the size of the change (appendix of the spec). «Аналітика» shows what the checks of a
-     period found and cost.
+   - **Cost.** Measured on merged PRs of 1.5–7 thousand changed lines: 4–9 minutes and
+     $1.7–3.3 a review on claude-opus-5-5, 12–16 minutes and $9–12 on claude-fable-5-2 (the
+     spec has both runs and what each found). «Аналітика» shows what the checks of a period
+     found and cost.
 
    **Git providers.** GitHub, GitLab (gitlab.com or self-managed) and Bitbucket Cloud work
    alike. The agent pushes with a plain `git push`: the session's environment gives git a
