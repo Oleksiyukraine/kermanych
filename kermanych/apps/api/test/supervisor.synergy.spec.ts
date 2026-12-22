@@ -350,7 +350,7 @@ describe("checkpoints, restore and implement", () => {
 describe("the session's secrets", () => {
   it("go to the worktree's .omp/secrets.yml, and git gets the token for origin from the environment", async () => {
     git(repo, "remote", "add", "origin", "https://github.com/acme/shop.git");
-    writeFileSync(join(repo, ".env"), "PORT=3000\nGIT_TOKEN=ghp_project_token_1\nJWT_SECRET=jwt-secret-value-1\n");
+    writeFileSync(join(repo, ".env"), "PORT=3000\nGIT_TOKEN=ghp_project_token_1\nJWT_SECRET=jwt-secret-value-1\nDB_PASS=platinum\n");
     const { sup, row } = make();
     const s = await sup.createSynergy({ projectId: "p1", topic: "Кошик" });
     const child = instances[0]!;
@@ -370,6 +370,9 @@ describe("the session's secrets", () => {
     const keys = Object.entries(env).filter(([k]) => k.startsWith("GIT_CONFIG_KEY_")).map(([, v]) => v);
     expect(keys).toContain("credential.https://github.com/acme/shop.git.helper");
 
-    expect(sup.snapshot().sessions.find((x) => x.id === s.id)?.hiddenSecrets).toEqual(["GIT_TOKEN", "JWT_SECRET"]);
+    const card = sup.snapshot().sessions.find((x) => x.id === s.id);
+    expect(card?.hiddenSecrets).toEqual(["GIT_TOKEN", "JWT_SECRET"]);
+    // An ordinary word would garble the code the agent reads: left out, and the card says why.
+    expect(card?.skippedSecrets).toEqual([{ label: "DB_PASS", reason: "weak" }]);
   });
 });
