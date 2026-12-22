@@ -1,4 +1,4 @@
-import { limitClock, limitStopOf, unwrapVoiceMessage, type LimitStopMessage, type ToolLine, type TranscriptEntry } from "@kermanych/core";
+import { limitClock, limitStopOf, stripOpeningAddendum, unwrapVoiceMessage, type LimitStopMessage, type ToolLine, type TranscriptEntry } from "@kermanych/core";
 import { applyToolResult, hasTurnMeta, joinResultText, pendingToolEntry, toolRowMatches, turnEntry, type SkillSource, type TurnMeta } from "./transcript-reducer";
 import { resultShots, type ShotBytes } from "../shots/shot-store";
 
@@ -65,9 +65,11 @@ export function messagesToTranscript(messages: unknown[], opts?: { skillSource?:
       // A voice message reads as the operator said it, with its mark, not under the voice note
       // the child received (docs/specs/2026-11-02-voice-conversation.md, decision 6).
       const spoken = unwrapVoiceMessage(text);
+      // A session's opening reads as the live row did: without the directives Kermanych put
+      // behind it for the model (withOpeningAddendum).
       if (text.trim() || images.length)
         entries.push({
-          kind: "user_text", id: `h${++seq}`, at, text: spoken ?? text,
+          kind: "user_text", id: `h${++seq}`, at, text: spoken ?? stripOpeningAddendum(text),
           ...(images.length ? { images } : {}),
           ...(spoken !== null ? { via: "voice" as const } : {}),
         });

@@ -29,6 +29,7 @@ import {
   PR_CONVENTIONS_FALLBACK,
   COAUTHOR_DIRECTIVE,
   DOC_MAINTAIN_DIRECTIVE,
+  withOpeningAddendum,
   docsCompletionPrompt,
   docsFailureSkills,
   docsWritePrompt,
@@ -2777,11 +2778,12 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
         // A «Розслідування» or a «Перенесення фічі» commits nothing either: no branch, no tools that write.
         const directives = scheduled || readsCheckoutOnly(saved) ? "" : saved.taskId ? `${COAUTHOR_DIRECTIVE}\n\n${DOC_MAINTAIN_DIRECTIVE}` : COAUTHOR_DIRECTIVE;
         const modelPrompt = await this.openingPrompt(saved, helped.text, cwd);
-        // A cross-repo session's opening names its repositories, their paths and roles (decision 6).
-        const withRepos = cross.block ? `${modelPrompt}\n\n${cross.block}` : modelPrompt;
         // A failed worktree setup goes first (docs/specs/2026-12-02-worktree-setup.md, decision 6).
-        const opening = failure ? `${failure}\n\n${withRepos}` : withRepos;
-        rpc.prompt(directives ? `${opening}\n\n${directives}` : opening, images);
+        const opening = failure ? `${failure}\n\n${modelPrompt}` : modelPrompt;
+        // A cross-repo session's opening names its repositories, their paths and roles (decision 6).
+        // It and the directives go behind OPENING_ADDENDUM_NOTE, so a log rebuilt from omp's
+        // history shows the opening without them, like the live row.
+        rpc.prompt(withOpeningAddendum(opening, [cross.block, directives].filter(Boolean).join("\n\n")), images);
         // A minion run's time cap counts from this spawn to its first verdict (decision 9); a
         // scheduled run's from this spawn to its end.
         if (saved.minion) this.startMinionClock(id);
