@@ -220,7 +220,8 @@ first live sign-in.
 1. Register the GitHub App, the gitlab.com application and the Bitbucket consumer (decisions
    12–14) under the owner of the sign-in registrations (done, see «Registrations»).
 2. `supabase secrets set BITBUCKET_GIT_CLIENT_ID=… BITBUCKET_GIT_SECRET=…` and
-   `supabase functions deploy git-oauth` on the team's project.
+   `supabase functions deploy git-oauth` on the team's project (done 2026-12-22; an anonymous
+   call answers 401, `verify_jwt`).
 3. Organisation admins install the GitHub App (all or selected repositories).
 
 The client ids go into `packages/cloud` in this branch, so step 1 comes before the release.
