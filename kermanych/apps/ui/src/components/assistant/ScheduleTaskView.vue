@@ -24,13 +24,13 @@
         <dl class="stv__facts">
           <dt>{{ t('cuk.card.type') }}</dt>
           <dd>{{ t(`cuk.schedule.kind.${task.kind}`) }}</dd>
+          <dt>{{ t('cuk.card.projects') }}</dt>
+          <dd>{{ projectsText || t('cuk.card.personal') }}</dd>
           <template v-if="task.kind === 'agent'">
-            <dt>{{ t('cuk.card.project') }}</dt>
-            <dd>{{ project || t('cuk.card.noProject') }}</dd>
             <dt>{{ t('cuk.card.skills') }}</dt>
             <dd>{{ task.skills.length ? task.skills.join(', ') : t('cuk.card.noSkills') }}</dd>
             <dt>{{ t('cuk.card.model') }}</dt>
-            <dd>{{ task.model ?? t(task.projectId ? 'cuk.schedule.detail.defaultModel' : 'cuk.schedule.detail.backendModel') }}</dd>
+            <dd>{{ task.model ?? t(task.projectIds.length ? 'cuk.schedule.detail.defaultModel' : 'cuk.schedule.detail.backendModel') }}</dd>
           </template>
           <dt>{{ t('cuk.card.when') }}</dt>
           <dd>{{ when }}</dd>
@@ -91,6 +91,7 @@
       <KBtn variant="ghost" :loading="remove.busy.value" :disabled="runNow.busy.value" @click="remove.run()">
         {{ t('cuk.schedule.detail.delete') }}
       </KBtn>
+      <KBtn variant="ghost" :disabled="remove.busy.value" @click="nc.openForm(task.id)">{{ t('cuk.schedule.form.edit') }}</KBtn>
       <KBtn
         variant="primary"
         :loading="runNow.busy.value"
@@ -116,6 +117,8 @@ import { useAsyncAction } from '../../composables/useAsyncAction';
 import { useLoadPhase } from '../../composables/useLoadPhase';
 import { confirmAction } from '../../lib/confirm';
 import { formatFiring, machineTimeZone, reasonText } from '../../lib/schedules';
+import { repoNames } from '../../lib/task-repos';
+import { useNotificationCenter } from 'stores/notification-center';
 import { locale as localeRef } from '../../lib/locale';
 import KBtn from 'components/kit/KBtn.vue';
 import KSkeleton from 'components/kit/KSkeleton.vue';
@@ -129,6 +132,7 @@ const schedules = useSchedules();
 const projects = useProjects();
 const local = useOrchestrator();
 const chat = useCukChat();
+const nc = useNotificationCenter();
 const headingId = useId();
 const backEl = ref<HTMLButtonElement | null>(null);
 
@@ -140,10 +144,9 @@ const runsError = ref('');
 const phase = useLoadPhase(() => !runs.value && !runsError.value);
 const notesRun = computed(() => (task.value && runs.value ? currentNotesRun(task.value, runs.value) : undefined));
 
-const project = computed(() => {
-  const id = task.value?.projectId;
-  return id ? (projects.byId.get(id)?.name ?? local.projects.find((p) => p.id === id)?.name ?? '') : '';
-});
+const projectsText = computed(() =>
+  repoNames(task.value?.projectIds ?? [], (id) => projects.byId.get(id)?.name ?? local.projects.find((p) => p.id === id)?.name ?? ''),
+);
 const when = computed(() => (task.value ? describeSchedule(task.value.schedule, locale.value) : ''));
 const next = computed(() => {
   const x = task.value;

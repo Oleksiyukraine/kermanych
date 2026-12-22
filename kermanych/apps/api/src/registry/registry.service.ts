@@ -305,6 +305,7 @@ type ScheduleDbRow = {
   kind: string;
   prompt: string;
   project_id: string | null;
+  project_ids: string | null;
   skills: string;
   model: string | null;
   spec: string;
@@ -321,9 +322,11 @@ function readScheduleRow(r: ScheduleDbRow): ScheduleRow | undefined {
   if (r.kind !== "reminder" && r.kind !== "agent") return undefined;
   let spec: unknown;
   let skills: unknown;
+  let projectIds: unknown;
   try {
     spec = JSON.parse(r.spec);
     skills = JSON.parse(r.skills);
+    projectIds = r.project_ids ? JSON.parse(r.project_ids) : r.project_id ? [r.project_id] : [];
   } catch {
     return undefined;
   }
@@ -334,7 +337,7 @@ function readScheduleRow(r: ScheduleDbRow): ScheduleRow | undefined {
     name: r.name,
     kind: r.kind,
     prompt: r.prompt,
-    ...(r.project_id ? { projectId: r.project_id } : {}),
+    projectIds: Array.isArray(projectIds) ? projectIds.filter((s): s is string => typeof s === "string" && !!s) : [],
     skills: Array.isArray(skills) ? skills.filter((s): s is string => typeof s === "string") : [],
     ...(r.model ? { model: r.model } : {}),
     schedule,
@@ -349,7 +352,7 @@ function readScheduleRow(r: ScheduleDbRow): ScheduleRow | undefined {
   };
 }
 
-const SCHEDULE_COLUMNS = "id, name, kind, prompt, project_id, skills, model, spec, time_zone, enabled, armed_at, created_at, updated_at, prompt_changed_at, notes_cleared_at";
+const SCHEDULE_COLUMNS = "id, name, kind, prompt, project_id, project_ids, skills, model, spec, time_zone, enabled, armed_at, created_at, updated_at, prompt_changed_at, notes_cleared_at";
 
 const RUN_COLUMNS = "id, schedule_id, scheduled_for, run_trigger, status, reason, detail, started_at, ended_at, session_id, summary, notes, reaction";
 type RunDbRow = {
@@ -1214,6 +1217,14 @@ export class RegistryService {
     // (docs/specs/2026-12-05-resume-agents-after-restart.md, decision 10).
     try {
       this.db.exec(`ALTER TABLE schedule_runs ADD COLUMN restarts INTEGER NOT NULL DEFAULT 0`);
+    } catch {
+      /* column already exists */
+    }
+    // Additive: a task's projects, a JSON list (docs/specs/2026-12-22-schedule-projects-and-form.md,
+    // decision 6). A row from before it reads its `project_id` as its one project; `project_id`
+    // keeps the first project, so an older build still reads the task as that project's.
+    try {
+      this.db.exec(`ALTER TABLE schedules ADD COLUMN project_ids TEXT`);
     } catch {
       /* column already exists */
     }
@@ -2762,14 +2773,15 @@ export class RegistryService {
   putSchedule(t: ScheduleRow): void {
     this.db
       .prepare(
-        `INSERT OR REPLACE INTO schedules (${SCHEDULE_COLUMNS}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        `INSERT OR REPLACE INTO schedules (${SCHEDULE_COLUMNS}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       )
       .run(
         t.id,
         t.name,
         t.kind,
         t.prompt,
-        t.projectId ?? null,
+        t.projectIds[0] ?? null,
+        JSON.stringify(t.projectIds),
         JSON.stringify(t.skills),
         t.model ?? null,
         JSON.stringify(t.schedule),

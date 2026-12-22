@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ScheduleSlip, ScheduledTask, SkillImprovementEntry } from '@kermanych/core';
-import { scheduleUndo, tasksInWorkspace } from '../src/lib/schedules';
+import { scheduleFormDraft, scheduleFormOf, scheduleFormPatch, scheduleFormReady, scheduleUndo, tasksInWorkspace } from '../src/lib/schedules';
 import { isUnseen, mergeFeed, type NotificationItem } from '../src/lib/notification-feed';
 import type { AppUpdateEntry } from '../src/stores/app-update';
 import { cukScheduleRows } from '../src/lib/cuk-digest';
@@ -16,6 +16,7 @@ function task(over: Partial<ScheduledTask> = {}): ScheduledTask {
     name: 'Вітаміни',
     kind: 'reminder',
     prompt: 'Випити вітаміни',
+    projectIds: [],
     skills: [],
     schedule: { type: 'daily', time: '19:00' },
     timeZone: 'Europe/Kyiv',
@@ -46,11 +47,20 @@ describe('scheduleUndo', () => {
 
   it('clears an optional field the task did not have', () => {
     const before = task({ kind: 'agent', skills: ['qa-tester'] });
-    const after = task({ kind: 'agent', model: 'opus', projectId: 'p1', skills: [] });
-    expect(scheduleUndo(before, after, { model: 'opus', projectId: 'p1', skills: [] })).toEqual({
+    const after = task({ kind: 'agent', model: 'opus', projectIds: ['p1'], skills: [] });
+    expect(scheduleUndo(before, after, { model: 'opus', projectIds: ['p1'], skills: [] })).toEqual({
       op: 'patch',
       id: before.id,
-      patch: { model: null, projectId: null, skills: ['qa-tester'] },
+      patch: { model: null, projectIds: [], skills: ['qa-tester'] },
+    });
+  });
+
+  it('undoes a change of the projects back to the whole set before it', () => {
+    const before = task({ kind: 'agent', projectIds: ['fe', 'be'] });
+    expect(scheduleUndo(before, task({ kind: 'agent', projectIds: ['fe'] }), { projectIds: ['fe'] })).toEqual({
+      op: 'patch',
+      id: before.id,
+      patch: { projectIds: ['fe', 'be'] },
     });
   });
 
@@ -70,12 +80,16 @@ describe('scheduleUndo', () => {
 
 describe('tasksInWorkspace', () => {
   const reminder = task({ id: 'r' });
-  const here = task({ id: 'here', kind: 'agent', projectId: 'p1' });
-  const elsewhere = task({ id: 'elsewhere', kind: 'agent', projectId: 'p2' });
-  const all = [reminder, here, elsewhere];
+  const here = task({ id: 'here', kind: 'agent', projectIds: ['p1'] });
+  const elsewhere = task({ id: 'elsewhere', kind: 'agent', projectIds: ['p2'] });
+  // docs/specs/2026-12-22-schedule-projects-and-form.md: several projects, a reminder of a project.
+  const both = task({ id: 'both', kind: 'agent', projectIds: ['p3', 'p1'] });
+  const placed = task({ id: 'placed', projectIds: ['p2'] });
+  const all = [reminder, here, elsewhere, both, placed];
 
-  it('keeps the workspace’s project tasks and the project-less ones, drops other workspaces’', () => {
-    expect(tasksInWorkspace(all, ['p1']).map((t) => t.id)).toEqual(['r', 'here']);
+  it('keeps the workspace’s project tasks and the personal ones, drops other workspaces’', () => {
+    expect(tasksInWorkspace(all, ['p1', 'p3']).map((t) => t.id)).toEqual(['r', 'here', 'both']);
+    expect(tasksInWorkspace(all, ['p2']).map((t) => t.id)).toEqual(['r', 'elsewhere', 'placed']);
     expect(tasksInWorkspace(all, []).map((t) => t.id)).toEqual(['r']);
   });
 
@@ -139,14 +153,61 @@ describe('cukScheduleRows', () => {
     const rows = cukScheduleRows(
       [
         task({ nextAt: '2026-11-06T17:00:00.000Z' }),
-        task({ id: 'aa11bb22-0000-0000-0000-000000000000', name: 'Звіт', kind: 'agent', projectId: 'p1', enabled: false }),
+        task({ id: 'aa11bb22-0000-0000-0000-000000000000', name: 'Звіт', kind: 'agent', projectIds: ['p1', 'p2'], enabled: false }),
       ],
-      (id) => (id === 'p1' ? 'Керманич' : ''),
+      (id) => (({ p1: 'Керманич', p2: 'Лендинг' }) as Record<string, string>)[id] ?? '',
     );
-    expect(rows[0]).toMatchObject({ ref: '0f3a9c21', name: 'Вітаміни', type: 'reminder', next: '2026-11-06T19:00', enabled: true });
-    expect(rows[0]).not.toHaveProperty('project');
-    expect(rows[1]).toMatchObject({ ref: 'aa11bb22', type: 'agent', project: 'Керманич', enabled: false });
+    expect(rows[0]).toMatchObject({ ref: '0f3a9c21', name: 'Вітаміни', type: 'reminder', projects: [], next: '2026-11-06T19:00', enabled: true });
+    expect(rows[1]).toMatchObject({ ref: 'aa11bb22', type: 'agent', projects: ['Керманич', 'Лендинг'], enabled: false });
     expect(rows[1]).not.toHaveProperty('next');
     expect(rows[0]!.when).toContain('19:00');
+  });
+});
+
+// docs/specs/2026-12-22-schedule-projects-and-form.md, decision 4: what «+» creates and what
+// «Змінити» sends.
+describe('the schedule form', () => {
+  const now = new Date('2026-12-22T10:00:00Z');
+
+  it('starts a new task as a daily reminder at 09:00 for the project picked at the top', () => {
+    const f = scheduleFormOf(undefined, now, 'Europe/Kyiv', ['p1']);
+    expect(f).toMatchObject({ kind: 'reminder', type: 'daily', time: '09:00', date: '2026-12-22', projectIds: ['p1'] });
+    expect(scheduleFormReady(f)).toBe(false);
+  });
+
+  it('creates what the form holds: a reminder without skills or model, an agent task with them', () => {
+    const f = { ...scheduleFormOf(undefined, now, 'Europe/Kyiv'), name: ' Вода ', prompt: 'випити', skills: ['x'], model: 'opus' };
+    expect(scheduleFormDraft(f, 'Europe/Kyiv')).toEqual({
+      name: 'Вода',
+      kind: 'reminder',
+      prompt: 'випити',
+      schedule: { type: 'daily', time: '09:00' },
+      timeZone: 'Europe/Kyiv',
+    });
+    const agent = { ...f, kind: 'agent' as const, projectIds: ['fe', 'be'], type: 'weekly' as const, days: [5, 1] as (1 | 5)[], time: '08:30' };
+    expect(scheduleFormDraft(agent, 'Europe/Kyiv')).toMatchObject({
+      kind: 'agent',
+      projectIds: ['fe', 'be'],
+      skills: ['x'],
+      model: 'opus',
+      schedule: { type: 'weekly', days: [1, 5], time: '08:30' },
+    });
+    expect(scheduleFormReady({ ...agent, days: [] })).toBe(false);
+    expect(scheduleFormDraft({ ...f, type: 'once', date: '2026-12-31', time: '23:00' }, 'Europe/Kyiv').schedule).toEqual({ type: 'once', at: '2026-12-31T23:00' });
+  });
+
+  it('edits only what changed: projects added or removed, a schedule kept as it was', () => {
+    const t = task({ kind: 'agent', projectIds: ['fe'], skills: ['a', 'b'], model: 'opus', schedule: { type: 'monthly', day: 31, time: '07:00' } });
+    const f = scheduleFormOf(t, now, 'UTC');
+    expect(f).toMatchObject({ type: 'monthly', day: 31, time: '07:00', projectIds: ['fe'], model: 'opus' });
+    expect(scheduleFormPatch(t, f)).toEqual({});
+    expect(scheduleFormPatch(t, { ...f, projectIds: ['fe', 'be'], skills: ['b', 'a'] })).toEqual({ projectIds: ['fe', 'be'] });
+    expect(scheduleFormPatch(t, { ...f, projectIds: [], model: '' })).toEqual({ projectIds: [], model: null });
+    expect(scheduleFormPatch(t, { ...f, day: 1 })).toEqual({ schedule: { type: 'monthly', day: 1, time: '07:00' } });
+  });
+
+  it('never sends skills or a model for a reminder', () => {
+    const r = task({ projectIds: [] });
+    expect(scheduleFormPatch(r, { ...scheduleFormOf(r, now, 'UTC'), skills: ['x'], model: 'opus', projectIds: ['p1'] })).toEqual({ projectIds: ['p1'] });
   });
 });

@@ -35,6 +35,7 @@ import { useProjects } from 'stores/projects';
 import { useOrchestrator } from 'stores/orchestrator';
 import { useOptimisticValue } from '../../composables/useOptimisticValue';
 import { formatFiring } from '../../lib/schedules';
+import { repoNames } from '../../lib/task-repos';
 import { locale } from '../../lib/locale';
 import KCheckbox from 'components/kit/KCheckbox.vue';
 import KIcon from 'components/kit/KIcon.vue';
@@ -56,14 +57,12 @@ const enabled = useOptimisticValue(
   (next: boolean) => schedules.setEnabled(props.task.id, next),
 );
 
-// «проєкт · наступне: чт, 6 лист., 19:00», or why nothing is ahead.
+// «FE · BE · наступне: чт, 6 лист., 19:00», or why nothing is ahead. A personal agent task says so;
+// a personal reminder needs no word.
 const meta = computed(() => {
   const task = props.task;
-  const project = task.projectId
-    ? (projects.byId.get(task.projectId)?.name ?? local.projects.find((p) => p.id === task.projectId)?.name ?? '')
-    : task.kind === 'agent'
-      ? t('cuk.card.noProject')
-      : '';
+  const names = repoNames(task.projectIds, (id) => projects.byId.get(id)?.name ?? local.projects.find((p) => p.id === id)?.name ?? '');
+  const project = names || (task.kind === 'agent' ? t('cuk.card.personal') : '');
   const next = !task.enabled
     ? t('cuk.schedule.paused')
     : task.nextAt

@@ -111,7 +111,7 @@
         </template>
       </div>
 
-      <div v-else-if="store.tab === 'schedule'" class="nc__page" role="tabpanel">
+      <div v-else-if="store.tab === 'schedule'" class="nc__page nc__page--schedule" role="tabpanel">
         <KSkeleton v-if="schedulePhase === 'skeleton'" variant="rows" :rows="4" />
         <div v-else-if="schedules.loadError && !schedules.tasks" class="nc__blank" role="alert">
           <p>{{ t('cuk.schedule.loadFailed', { error: schedules.loadError }) }}</p>
@@ -122,6 +122,17 @@
         <ul v-else-if="schedules.tasks" class="nc__list">
           <ScheduleRow v-for="task in sortedTasks" :key="task.id" :task="task" />
         </ul>
+        <!-- «+» (docs/specs/2026-12-22-schedule-projects-and-form.md, decision 4): a new task's form
+             over the console. Sticky in the page's bottom-right corner, over a long list. -->
+        <button
+          v-if="schedulePhase === 'ready'"
+          class="nc__add"
+          type="button"
+          :aria-label="t('cuk.schedule.form.newTitle')"
+          v-tip="t('cuk.schedule.form.newTitle')"
+          :aria-pressed="!!store.form && !store.form.id"
+          @click="store.openForm()"
+        >+</button>
       </div>
 
       <!-- Bundled with the build (stores/app-update.ts): nothing to load, so no skeleton. A version
@@ -387,6 +398,43 @@ function origin(e: SkillImprovementEntry): string {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+}
+
+// «Розклад» stacks its rows over «+»: the button sits at the board's bottom right while the list
+// is short, and sticks there over a long one.
+.nc__page--schedule {
+  display: flex;
+  flex-direction: column;
+}
+
+.nc__add {
+  position: sticky;
+  bottom: 0;
+  flex: none;
+  align-self: flex-end;
+  width: 40px;
+  height: 40px;
+  margin-top: auto;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: var(--k-accent);
+  color: var(--k-on-accent);
+  font-size: 22px;
+  line-height: 1;
+  box-shadow: var(--k-shadow-pop);
+  cursor: pointer;
+
+  &:hover,
+  &:focus-visible {
+    background: var(--k-accent-hover);
+  }
+}
+
+// Room between the last row and «+».
+.nc__page--schedule > .nc__list,
+.nc__page--schedule > .nc__blank {
+  margin-bottom: var(--k-sp-3);
 }
 
 .nc__blank {

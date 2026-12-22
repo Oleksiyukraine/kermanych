@@ -711,6 +711,7 @@ export {
   validateScheduleSpec,
   validateScheduleWhen,
   validateScheduleSkills,
+  validateScheduleProjects,
   validateScheduleDraft,
   validateSchedulePatch,
   type ScheduleKind,

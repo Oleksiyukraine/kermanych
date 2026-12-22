@@ -116,7 +116,10 @@ export const useNotificationCenter = defineStore('notification-center', () => {
   const openSlipId = ref<string | undefined>(undefined);
   const openTaskId = ref<string | undefined>(undefined);
   const openVersion = ref<string | undefined>(undefined);
-  const viewOpen = computed(() => !!(openId.value || openSlipId.value || openTaskId.value || openVersion.value));
+  // The scheduled-task form over the console (docs/specs/2026-12-22-schedule-projects-and-form.md,
+  // decision 4): `{}` creates a task, `{ id }` edits that one.
+  const form = ref<{ id?: string } | undefined>(undefined);
+  const viewOpen = computed(() => !!(openId.value || openSlipId.value || openTaskId.value || openVersion.value || form.value));
   // Which tab the column's head shows.
   const tab = ref<NotificationTab>('feed');
   // Opened entries, by id. A record's text never changes; its state is patched from Realtime.
@@ -358,6 +361,13 @@ export const useNotificationCenter = defineStore('notification-center', () => {
     overlay.show();
   }
 
+  /** Open the scheduled-task form over the console: a new task, or task `id` to edit. */
+  function openForm(id?: string): void {
+    close();
+    form.value = id ? { id } : {};
+    overlay.show();
+  }
+
   /** Open one version's notes from the «Оновлення» tab over the console. */
   function openChangelog(version: string): void {
     close();
@@ -370,6 +380,7 @@ export const useNotificationCenter = defineStore('notification-center', () => {
     openSlipId.value = undefined;
     openTaskId.value = undefined;
     openVersion.value = undefined;
+    form.value = undefined;
   }
 
   // The text the skill resolves to without the personal layer, where the record says it came
@@ -475,6 +486,8 @@ export const useNotificationCenter = defineStore('notification-center', () => {
     openId,
     openSlipId,
     openTaskId,
+    form,
+    openForm,
     openVersion,
     viewOpen,
     details,
