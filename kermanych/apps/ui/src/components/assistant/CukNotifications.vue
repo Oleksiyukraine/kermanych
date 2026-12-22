@@ -197,13 +197,10 @@ const schedulePhase = useLoadPhase(() => !schedules.tasks && !schedules.loadErro
 // while the cloud list is unread.
 const scopedTasks = computed(() => {
   const workspaceId = local.selectedWorkspaceId;
-  const scope = workspaceId
-    ? {
-        workspaceId,
-        projectIds: sessionScopedProjectIds({ workspaceId }, { projects: projects.projects, listRead: projects.listRead }, local.projectWorkspace),
-      }
+  const ids = workspaceId
+    ? sessionScopedProjectIds({ workspaceId }, { projects: projects.projects, listRead: projects.listRead }, local.projectWorkspace)
     : undefined;
-  return tasksInWorkspace(schedules.tasks ?? [], scope);
+  return tasksInWorkspace(schedules.tasks ?? [], ids);
 });
 
 // What fires soonest on top; paused and finished tasks after them, by name.

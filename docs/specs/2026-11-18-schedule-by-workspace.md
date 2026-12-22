@@ -24,9 +24,6 @@ notepad is. Today it shows every scheduled task whatever workspace the switcher 
 2. **Tasks without a project show in every workspace.** They belong to no workspace, so hiding
    them would leave them on no list at all. Rejected: showing them only with no workspace picked,
    because the switcher almost always holds one, so reminders would effectively disappear.
-   Since `docs/specs/2026-12-22-workspace-scheduled-tasks.md` a task without a project may belong
-   to a workspace; such a task shows in that workspace only, and only the personal ones show
-   everywhere.
 3. **No workspace picked shows every task.** This happens with nothing selected, or with a
    local-only project, which has no workspace. It keeps the list's old behaviour.
 4. **A separate empty state** when tasks exist but none belong here

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ScheduleSlip, ScheduledTask, SkillImprovementEntry } from '@kermanych/core';
 import { scheduleUndo, tasksInWorkspace } from '../src/lib/schedules';
-import { feedInScope, isUnseen, mergeFeed, type NotificationItem } from '../src/lib/notification-feed';
+import { isUnseen, mergeFeed, type NotificationItem } from '../src/lib/notification-feed';
 import type { AppUpdateEntry } from '../src/stores/app-update';
 import { cukScheduleRows } from '../src/lib/cuk-digest';
 
@@ -50,17 +50,7 @@ describe('scheduleUndo', () => {
     expect(scheduleUndo(before, after, { model: 'opus', projectId: 'p1', skills: [] })).toEqual({
       op: 'patch',
       id: before.id,
-      patch: { model: null, projectId: null, workspaceId: null, skills: ['qa-tester'] },
-    });
-  });
-
-  it('undoes a move to a workspace back to the project it dropped', () => {
-    const before = task({ kind: 'agent', projectId: 'p1' });
-    const after = task({ kind: 'agent', workspaceId: 'w1' });
-    expect(scheduleUndo(before, after, { workspaceId: 'w1' })).toEqual({
-      op: 'patch',
-      id: before.id,
-      patch: { projectId: 'p1', workspaceId: null },
+      patch: { model: null, projectId: null, skills: ['qa-tester'] },
     });
   });
 
@@ -82,14 +72,11 @@ describe('tasksInWorkspace', () => {
   const reminder = task({ id: 'r' });
   const here = task({ id: 'here', kind: 'agent', projectId: 'p1' });
   const elsewhere = task({ id: 'elsewhere', kind: 'agent', projectId: 'p2' });
-  const ownReminder = task({ id: 'own-r', workspaceId: 'w1' });
-  const ownRun = task({ id: 'own-a', kind: 'agent', workspaceId: 'w1' });
-  const otherRun = task({ id: 'other-a', kind: 'agent', workspaceId: 'w2' });
-  const all = [reminder, here, elsewhere, ownReminder, ownRun, otherRun];
+  const all = [reminder, here, elsewhere];
 
-  it('keeps the workspace’s own and project tasks and the personal ones, drops other workspaces’', () => {
-    expect(tasksInWorkspace(all, { workspaceId: 'w1', projectIds: ['p1'] }).map((t) => t.id)).toEqual(['r', 'here', 'own-r', 'own-a']);
-    expect(tasksInWorkspace(all, { workspaceId: 'w2', projectIds: [] }).map((t) => t.id)).toEqual(['r', 'other-a']);
+  it('keeps the workspace’s project tasks and the project-less ones, drops other workspaces’', () => {
+    expect(tasksInWorkspace(all, ['p1']).map((t) => t.id)).toEqual(['r', 'here']);
+    expect(tasksInWorkspace(all, []).map((t) => t.id)).toEqual(['r']);
   });
 
   it('keeps every task when no workspace is selected', () => {
@@ -128,22 +115,6 @@ describe('notification feed', () => {
   const idOf = (i: NotificationItem): string =>
     i.kind === 'skill-improvement' ? i.entry.id : i.kind === 'app-update' ? i.update.id : i.slip.id;
 
-  it('scopes a workspace task’s slip to its workspace, a project slip to its projects, and keeps personal ones everywhere', () => {
-    const feed = mergeFeed(
-      [],
-      [
-        slip('personal', '2026-11-06T09:00:00Z'),
-        { ...slip('own', '2026-11-06T09:01:00Z'), workspaceId: 'w1' },
-        { ...slip('other', '2026-11-06T09:02:00Z'), workspaceId: 'w2' },
-        { ...slip('project', '2026-11-06T09:03:00Z'), kind: 'run', projectId: 'p1' },
-      ],
-      [],
-    );
-    expect(feedInScope(feed, { projectIds: ['p1'], workspaceId: 'w1' }).map(idOf)).toEqual(['project', 'own', 'personal']);
-    expect(feedInScope(feed, { projectIds: [], workspaceId: 'w2' }).map(idOf)).toEqual(['other', 'personal']);
-    expect(feedInScope(feed, undefined)).toHaveLength(4);
-  });
-
   it('merges every source newest first, whatever the timestamp form', () => {
     const feed = mergeFeed(
       [improvement('i2', '2026-11-06T12:00:00Z'), improvement('i1', '2026-11-06T08:00:00Z')],
@@ -169,17 +140,12 @@ describe('cukScheduleRows', () => {
       [
         task({ nextAt: '2026-11-06T17:00:00.000Z' }),
         task({ id: 'aa11bb22-0000-0000-0000-000000000000', name: 'Звіт', kind: 'agent', projectId: 'p1', enabled: false }),
-        task({ id: 'cc33dd44-0000-0000-0000-000000000000', name: 'Огляд', kind: 'agent', workspaceId: 'w1' }),
       ],
       (id) => (id === 'p1' ? 'Керманич' : ''),
-      (id) => (id === 'w1' ? 'Студія' : ''),
     );
     expect(rows[0]).toMatchObject({ ref: '0f3a9c21', name: 'Вітаміни', type: 'reminder', next: '2026-11-06T19:00', enabled: true });
     expect(rows[0]).not.toHaveProperty('project');
-    expect(rows[0]).not.toHaveProperty('workspace');
     expect(rows[1]).toMatchObject({ ref: 'aa11bb22', type: 'agent', project: 'Керманич', enabled: false });
-    expect(rows[2]).toMatchObject({ ref: 'cc33dd44', workspace: 'Студія' });
-    expect(rows[2]).not.toHaveProperty('project');
     expect(rows[1]).not.toHaveProperty('next');
     expect(rows[0]!.when).toContain('19:00');
   });

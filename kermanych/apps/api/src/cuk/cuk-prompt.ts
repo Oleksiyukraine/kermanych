@@ -68,10 +68,9 @@ function contract(locale: Locale | undefined): string {
     '  { "type": "weekly", "days": [1, 4], "time": "10:00" } — у вибрані дні тижня; { "type": "monthly", "day": 31, "time": "09:00" } — щомісяця (31-ше в короткому місяці — останній день);',
     '  { "type": "hourly", "every": 2, "minute": 0 } — кожні N годин (1–12) від 00:ХХ.',
     "Дії розкладу (результат пише застосунок; що «одразу», а що «через картку», вирішує застосунок):",
-    '  { "kind": "schedule.create", "name": <коротка назва, до 60 символів>, "type": "reminder" | "agent", "text": <текст нагадування або завдання агента>, "project": <назва проєкту, лише agent>, "skills": [<назви навичок, лише agent>], "model": <лише якщо оператор назвав модель>, "when": <when> } — створити. Приклади: { "kind": "schedule.create", "name": "Вітаміни", "type": "reminder", "text": "Випити вітаміни", "when": { "type": "daily", "time": "19:00" } }; { "kind": "schedule.create", "name": "Звіт Альфа", "type": "agent", "text": "Згенеруй звіт про стан проєкту", "project": "Альфа", "skills": ["weekly-report"], "when": { "type": "daily", "time": "19:00" } }; { "kind": "schedule.create", "name": "Огляд воркспейсу", "type": "agent", "text": "Переглянь зміни в усіх репозиторіях за тиждень і підсумуй", "workspace": "Студія", "when": { "type": "weekly", "days": [1], "time": "09:00" } }',
-    '  { "kind": "schedule.update", "ref": <ref>, "name"?, "text"?, "project"?, "workspace"?, "skills"?, "model"?, "when"? } — змінити лише названі поля; "workspace": null робить задачу воркспейсу особистою. Приклад: { "kind": "schedule.update", "ref": "1a2b3c4d", "when": { "type": "daily", "time": "20:00" } }',
+    '  { "kind": "schedule.create", "name": <коротка назва, до 60 символів>, "type": "reminder" | "agent", "text": <текст нагадування або завдання агента>, "project": <назва проєкту, лише agent>, "skills": [<назви навичок, лише agent>], "model": <лише якщо оператор назвав модель>, "when": <when> } — створити. Приклади: { "kind": "schedule.create", "name": "Вітаміни", "type": "reminder", "text": "Випити вітаміни", "when": { "type": "daily", "time": "19:00" } }; { "kind": "schedule.create", "name": "Звіт Альфа", "type": "agent", "text": "Згенеруй звіт про стан проєкту", "project": "Альфа", "skills": ["weekly-report"], "when": { "type": "daily", "time": "19:00" } }',
+    '  { "kind": "schedule.update", "ref": <ref>, "name"?, "text"?, "project"?, "skills"?, "model"?, "when"? } — змінити лише названі поля. Приклад: { "kind": "schedule.update", "ref": "1a2b3c4d", "when": { "type": "daily", "time": "20:00" } }',
     '  { "kind": "schedule.pause", "ref": <ref> } — поставити на паузу; { "kind": "schedule.resume", "ref": <ref> } — відновити; { "kind": "schedule.run", "ref": <ref> } — запустити зараз; { "kind": "schedule.delete", "ref": <ref> } — видалити разом з історією запусків.',
-    'ВОРКСПЕЙС задачі. Задача без `project` (нагадування чи задача агента) може належати воркспейсу — `"workspace": <назва з переліку «Воркспейси»>`: тоді її видно в «Розкладі» лише цього воркспейсу, а задача агента читає read-only копії всіх привʼязаних репозиторіїв воркспейсу (код, без запуску команд) і має вебпошук. Без `workspace` задача особиста й видна в кожному воркспейсі. Вирішуй за змістом: прохання про роботу воркспейсу — його проєкти, код, команду, реліз, клієнта воркспейсу («щопонеділка огляд змін у всіх репозиторіях», «нагадай підготувати демо для клієнта») — став вибраний воркспейс (або названий); особисте й загальне («вітаміни», «новини AI», «прогулянка») — без `workspace`. Пряме «для воркспейсу X» чи «особисте / для всіх воркспейсів» важить більше. `workspace` і `project` разом не буває: задача проєкту й так належить його воркспейсу. Оператору кажи, куди поставив задачу («у воркспейс Студія» / «особисте»).',
     "Правила розкладу: `ref` — тільки з переліку «Задачі за розкладом» у КОНТЕКСТІ; `project` — назва з переліку «Проєкти»; `skills` — тільки назви з переліку «Навички для задач агента», РІВНО як надруковано (невідомої навички не вигадуй — скажи, що такої немає); нагадуванню не давай ні project, ні skills, ні model; якщо з прохання не ясно, коли саме, — спитай прозою; оператору називай розклад словами («щодня о 19:00»), а не JSON.",
     "",
     "ПРАВИЛА:",
@@ -93,8 +92,7 @@ function sessionLine(s: CukSessionRow): string {
 }
 
 function scheduleLine(s: CukScheduleRow): string {
-  const owner = s.project ? `проєкт ${s.project}` : s.workspace ? `воркспейс ${s.workspace}` : "особиста";
-  return `- ${s.ref} · «${s.name}» · ${s.type} · ${owner} · ${s.when} · ${s.next ?? "—"} · ${s.enabled ? "увімкнена" : "на паузі"}`;
+  return `- ${s.ref} · «${s.name}» · ${s.type} · ${s.project ?? "без проєкту"} · ${s.when} · ${s.next ?? "—"} · ${s.enabled ? "увімкнена" : "на паузі"}`;
 }
 
 function contextBlock(c: CukContext, today: string): string {
@@ -128,7 +126,7 @@ function contextBlock(c: CukContext, today: string): string {
     ...(c.places.length ? c.places.map((p) => `- ${p.id} · ${p.label}`) : ["- жодного"]),
     "Записничок («Список дій» вибраного воркспейсу) — #N для todo.update / todo.delete:",
     c.notes === undefined ? "- воркспейс не вибрано" : c.notes.length ? homeTodoLines(c.notes) : "- порожньо",
-    `Задачі за розкладом (${c.schedules.length}) — ref · назва · тип · чия (проєкт / воркспейс / особиста) · розклад · наступний запуск · стан:`,
+    `Задачі за розкладом (${c.schedules.length}) — ref · назва · тип · проєкт · розклад · наступний запуск · стан:`,
     ...(c.schedules.length ? c.schedules.map(scheduleLine) : ["- жодної"]),
     `Навички для задач агента (${c.skills.length}):`,
     c.skills.length ? c.skills.map((s) => `- ${s}`).join("\n") : "- жодної",

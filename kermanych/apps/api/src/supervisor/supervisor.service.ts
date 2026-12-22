@@ -1798,23 +1798,12 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   private async readCopies(s: Session, kind: Session["kind"]): Promise<(ReadRepoEntry & { stale: boolean })[]> {
     const { owner, repos } = this.linkedRepos(s);
     if (owner.native || owner.synergy || kind === "chat" || kind === "discussion") return [];
-    const own = this.registry.listProjects().find((p) => p.id === owner.projectId);
+    const projects = this.registry.listProjects();
+    const own = projects.find((p) => p.id === owner.projectId);
     if (!own?.workspaceId) return [];
-    return this.workspaceCopies(own.workspaceId, [own.localRepoPath, ...repos.map((r) => r.project.localRepoPath)], `session ${s.id}`);
-  }
-
-  // A scheduled agent task of a workspace (docs/specs/2026-12-22-workspace-scheduled-tasks.md):
-  // the read-only copy of every project of the workspace bound on this machine.
-  workspaceReadCopies(workspaceId: string): Promise<(ReadRepoEntry & { stale: boolean })[]> {
-    return this.workspaceCopies(workspaceId, [], `the workspace ${workspaceId}`);
-  }
-
-  // The read-only copies of the workspace's bound projects, one per checkout, but those in
-  // `skip`. Each is refreshed first; one that cannot be made is left out.
-  private async workspaceCopies(workspaceId: string, skip: readonly string[], forWhat: string): Promise<(ReadRepoEntry & { stale: boolean })[]> {
-    const seen = new Set(skip);
-    const others = this.registry.listProjects().filter((p) => {
-      if (p.workspaceId !== workspaceId || !p.localRepoPath || seen.has(p.localRepoPath)) return false;
+    const seen = new Set([own.localRepoPath, ...repos.map((r) => r.project.localRepoPath)]);
+    const others = projects.filter((p) => {
+      if (p.workspaceId !== own.workspaceId || !p.localRepoPath || seen.has(p.localRepoPath)) return false;
       seen.add(p.localRepoPath);
       return true;
     });
@@ -1825,7 +1814,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
           const copy = await this.worktree.readCopy(p.localRepoPath, branch);
           return [{ name: p.name, ...(p.platform ? { platform: p.platform } : {}), branch, ...copy }];
         } catch (err) {
-          console.warn(`[supervisor] no read-only copy of ${p.name} for ${forWhat}: ${(err as Error).message}`);
+          console.warn(`[supervisor] no read-only copy of ${p.name} for session ${s.id}: ${(err as Error).message}`);
           return [];
         }
       }),

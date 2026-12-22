@@ -72,22 +72,15 @@ export function cukBoardRows(
 
 // Every scheduled task, enabled or paused — «увімкни вітаміни» must find a paused one. `when` is
 // in Ukrainian whatever the screen's language: it is the model's reading, like the prompt. `next`
-// is the wall clock in the task's own zone. A workspace's task is named by its workspace
-// (docs/specs/2026-12-22-workspace-scheduled-tasks.md).
-export function cukScheduleRows(
-  tasks: readonly ScheduledTask[],
-  projectName: (projectId: string) => string,
-  workspaceName: (workspaceId: string) => string,
-): CukScheduleRow[] {
+// is the wall clock in the task's own zone.
+export function cukScheduleRows(tasks: readonly ScheduledTask[], projectName: (projectId: string) => string): CukScheduleRow[] {
   return tasks.map((t) => {
     const project = t.projectId ? projectName(t.projectId) : '';
-    const workspace = t.workspaceId ? workspaceName(t.workspaceId) : '';
     return {
       ref: sessionRef(t.id),
       name: t.name,
       type: t.kind,
       ...(project ? { project } : {}),
-      ...(workspace ? { workspace } : {}),
       when: describeSchedule(t.schedule, 'uk'),
       ...(t.nextAt ? { next: formatZonedWall(new Date(t.nextAt), t.timeZone) } : {}),
       enabled: t.enabled,

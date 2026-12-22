@@ -35,15 +35,9 @@
           <dt>{{ t('cuk.card.type') }}</dt>
           <dd>{{ t(`cuk.schedule.kind.${sched.kind}`) }}</dd>
         </template>
-        <template v-if="sched.workspace">
-          <dt>{{ t('cuk.card.workspace') }}</dt>
-          <dd>{{ sched.workspace }}</dd>
-        </template>
         <template v-if="sched.kind === 'agent'">
-          <template v-if="!sched.workspace">
-            <dt>{{ t('cuk.card.project') }}</dt>
-            <dd>{{ sched.project || t('cuk.card.noProject') }}</dd>
-          </template>
+          <dt>{{ t('cuk.card.project') }}</dt>
+          <dd>{{ sched.project || t('cuk.card.noProject') }}</dd>
           <dt>{{ t('cuk.card.skills') }}</dt>
           <dd>{{ sched.skills.length ? sched.skills.join(', ') : t('cuk.card.noSkills') }}</dd>
           <template v-if="sched.model">
@@ -200,22 +194,10 @@ const sched = computed(() => {
   const at = new Date(now.value);
   let spec: ScheduleSpec | undefined = task?.schedule;
   if (edit?.when) spec = resolveWhen(edit.when, at, timeZone);
-  // A task belongs to a project or a workspace (docs/specs/2026-12-22-workspace-scheduled-tasks.md):
-  // an edit naming one drops the other; `workspace: null` makes it personal.
-  const project = edit?.project ?? (edit?.workspace ? '' : task?.projectId ? projectName(task.projectId) : '');
-  const workspace =
-    edit?.workspace !== undefined
-      ? (edit.workspace ?? '')
-      : edit?.project
-        ? ''
-        : task?.workspaceId
-          ? (projects.workspaceById.get(task.workspaceId)?.name ?? '')
-          : '';
   return {
     task,
     kind,
-    project,
-    workspace,
+    project: edit?.project ?? (task?.projectId ? projectName(task.projectId) : ''),
     skills: edit?.skills ?? task?.skills ?? [],
     model: edit?.model ?? task?.model,
     words: spec ? describeSchedule(spec, locale.value) : '',

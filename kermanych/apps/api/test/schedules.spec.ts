@@ -212,7 +212,6 @@ function make(registry = new RegistryService(":memory:")) {
     fetchBranch: vi.fn().mockResolvedValue("skipped"),
     refExists: vi.fn().mockResolvedValue(false),
     behindCount: vi.fn().mockResolvedValue(0),
-    readCopy: vi.fn(async (dir: string) => ({ path: `${dir}/.worktrees/read`, sha: "abc1234", stale: false })),
   };
   const auth = {
     current: () => (signedIn ? { userId: USER, accessToken: "token" } : undefined),
@@ -1056,67 +1055,6 @@ describe("a run without a project", () => {
     expect(slips().at(-1)).toMatchObject({ kind: "run", status: "skipped", reason: "usage_limit" });
   });
 
-  it("of a workspace reads the copies of the workspace's bound repositories, and its slip carries the workspace", async () => {
-    const { svc, registry, slips, assignedForNames } = make();
-    registry.upsertProject({ id: "fe", name: "Фронт", localRepoPath: "/tmp/kmq-ws-fe", workspaceId: "w1" });
-    registry.upsertProject({ id: "be", name: "Бек", localRepoPath: "/tmp/kmq-ws-be", workspaceId: "w1" });
-    registry.upsertProject({ id: "loose", name: "Не привʼязаний", localRepoPath: "", workspaceId: "w1" });
-    registry.upsertProject({ id: "other", name: "Чужий", localRepoPath: "/tmp/kmq-ws-other", workspaceId: "w2" });
-    at("2026-11-06T08:00:00Z");
-    const task = await svc.create(draft({ kind: "agent", name: "Огляд", prompt: "Переглянь зміни в репозиторіях", workspaceId: "w1", skills: ["weekly-report"] }));
-    expect(task).toMatchObject({ workspaceId: "w1" });
-    expect(task.projectId).toBeUndefined();
-    const run = await svc.runNow(task.id);
-    await vi.waitFor(() => expect(childIn(scheduleDir(task.id))?.prompts).toHaveLength(1));
-    const { child, opts } = spawns[0]!;
-    expect([...(opts.addDirs as string[])].sort()).toEqual(["/tmp/kmq-ws-be/.worktrees/read", "/tmp/kmq-ws-fe/.worktrees/read"]);
-    expect(opts.tools).toEqual(["read", "grep", "glob", "web_search"]);
-    const prompt = child.prompts[0]!;
-    expect(prompt.startsWith(scheduledRunRules("Огляд", false))).toBe(true);
-    expect(prompt).toContain("## The workspace's repositories");
-    expect(prompt).toContain("- **Фронт**: `/tmp/kmq-ws-fe/.worktrees/read` — `main` at `abc1234`");
-    expect(prompt).not.toContain("Чужий");
-    expect(prompt).not.toContain("Не привʼязаний");
-    // The workspace's skill library resolves too.
-    expect(assignedForNames.mock.calls.at(-1)![0]).toMatchObject({ workspaceId: "w1" });
-
-    answer(child, "Два репозиторії без змін\n\nподробиці");
-    await vi.waitFor(() => expect(registry.getScheduleRun(run.id)).toMatchObject({ status: "done" }));
-    expect(slips().at(-1)).toMatchObject({ kind: "run", workspaceId: "w1", text: "Два репозиторії без змін" });
-    expect(slips().at(-1)!.projectId).toBeUndefined();
-    expect(registry.listScheduleSlips()[0]).toMatchObject({ workspaceId: "w1" });
-    expect(registry.getSchedule(task.id)).toMatchObject({ workspaceId: "w1" });
-  });
-
-  it("without a workspace gets no repositories", async () => {
-    const { svc, registry } = make();
-    registry.upsertProject({ id: "fe", name: "Фронт", localRepoPath: "/tmp/kmq-ws-fe", workspaceId: "w1" });
-    at("2026-11-06T08:00:00Z");
-    const task = await svc.create(draft({ kind: "agent", name: "Новини", prompt: "Збери новини", skills: [] }));
-    await svc.runNow(task.id);
-    await vi.waitFor(() => expect(childIn(scheduleDir(task.id))?.prompts).toHaveLength(1));
-    expect(spawns[0]!.opts.addDirs).toBeUndefined();
-    expect(spawns[0]!.child.prompts[0]).not.toContain("## The workspace's repositories");
-  });
-
-  it("moves between a workspace and a project: naming one drops the other", async () => {
-    const { svc, registry, bindProject } = make();
-    bindProject("p1");
-    at("2026-11-06T08:00:00Z");
-    const task = await svc.create(draft({ kind: "agent", name: "Огляд", prompt: "x", workspaceId: "w1" }));
-    const owner = () => {
-      const t = registry.getSchedule(task.id)!;
-      return [t.projectId, t.workspaceId];
-    };
-    await svc.update(task.id, { projectId: "p1" });
-    expect(owner()).toEqual(["p1", undefined]);
-    await svc.update(task.id, { workspaceId: "w2" });
-    expect(owner()).toEqual([undefined, "w2"]);
-    await svc.update(task.id, { workspaceId: null });
-    expect(owner()).toEqual([undefined, undefined]);
-    expect(await svc.create(draft({ workspaceId: "w1" }))).toMatchObject({ kind: "reminder", workspaceId: "w1" });
-  });
-
   it("refuses a skill that does not resolve before anything starts", async () => {
     const { svc, registry } = make();
     at("2026-11-06T08:00:00Z");
@@ -1414,16 +1352,6 @@ describe("SchedulesController", () => {
     const task = await ctl.create(draft());
     const r = await refusal(() => ctl.update(task.id, { skills: ["weekly-report"] }));
     expect(r).toMatchObject({ code: "schedule_agent_only", params: { field: "skills" } });
-  });
-
-  it("refuses a task given both a project and a workspace", async () => {
-    const { ctl, bindProject } = make();
-    bindProject("p1");
-    at("2026-11-06T08:00:00Z");
-    const agent = { ...draft(), kind: "agent" as const, prompt: "x" };
-    expect((await refusal(() => ctl.create({ ...agent, projectId: "p1", workspaceId: "w1" }))).code).toBe("schedule_project_and_workspace");
-    const task = await ctl.create({ ...agent, workspaceId: "w1" });
-    expect((await refusal(() => ctl.update(task.id, { projectId: "p1", workspaceId: "w1" }))).code).toBe("schedule_project_and_workspace");
   });
 
   it("refuses an unknown project or skill, and a snooze of any other length", async () => {

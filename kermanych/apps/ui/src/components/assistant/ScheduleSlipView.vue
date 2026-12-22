@@ -29,15 +29,9 @@
         <dl class="ssv__facts">
           <dt>{{ t('cuk.card.type') }}</dt>
           <dd>{{ t(slip.kind === 'reminder' ? 'cuk.schedule.kind.reminder' : 'cuk.schedule.kind.agent') }}</dd>
-          <template v-if="slip.workspaceId">
-            <dt>{{ t('cuk.card.workspace') }}</dt>
-            <dd>{{ projects.workspaceById.get(slip.workspaceId)?.name ?? '' }}</dd>
-          </template>
           <template v-if="slip.kind === 'run'">
-            <template v-if="!slip.workspaceId">
-              <dt>{{ t('cuk.card.project') }}</dt>
-              <dd>{{ project || t('cuk.card.noProject') }}</dd>
-            </template>
+            <dt>{{ t('cuk.card.project') }}</dt>
+            <dd>{{ project || t('cuk.card.noProject') }}</dd>
             <template v-if="slip.status">
               <dt>{{ t('cuk.notifications.slip.status') }}</dt>
               <dd>{{ t(`cuk.schedule.status.${slip.status}`) }}</dd>

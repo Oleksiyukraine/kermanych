@@ -24,15 +24,9 @@
         <dl class="stv__facts">
           <dt>{{ t('cuk.card.type') }}</dt>
           <dd>{{ t(`cuk.schedule.kind.${task.kind}`) }}</dd>
-          <template v-if="task.workspaceId">
-            <dt>{{ t('cuk.card.workspace') }}</dt>
-            <dd>{{ workspace }}</dd>
-          </template>
           <template v-if="task.kind === 'agent'">
-            <template v-if="!task.workspaceId">
-              <dt>{{ t('cuk.card.project') }}</dt>
-              <dd>{{ project || t('cuk.card.noProject') }}</dd>
-            </template>
+            <dt>{{ t('cuk.card.project') }}</dt>
+            <dd>{{ project || t('cuk.card.noProject') }}</dd>
             <dt>{{ t('cuk.card.skills') }}</dt>
             <dd>{{ task.skills.length ? task.skills.join(', ') : t('cuk.card.noSkills') }}</dd>
             <dt>{{ t('cuk.card.model') }}</dt>
@@ -149,10 +143,6 @@ const notesRun = computed(() => (task.value && runs.value ? currentNotesRun(task
 const project = computed(() => {
   const id = task.value?.projectId;
   return id ? (projects.byId.get(id)?.name ?? local.projects.find((p) => p.id === id)?.name ?? '') : '';
-});
-const workspace = computed(() => {
-  const id = task.value?.workspaceId;
-  return id ? (projects.workspaceById.get(id)?.name ?? '') : '';
 });
 const when = computed(() => (task.value ? describeSchedule(task.value.schedule, locale.value) : ''));
 const next = computed(() => {

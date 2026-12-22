@@ -289,14 +289,6 @@ describe("validators", () => {
     expect(validateScheduleDraft({ ...draft, ...patch })).toMatchObject(refused(expected));
   });
 
-  test("a task belongs to a workspace or a project, not both; a reminder may have a workspace", () => {
-    expect(validateScheduleDraft({ ...draft, workspaceId: "w1" })).toEqual({ ...draft, workspaceId: "w1" });
-    expect(validateScheduleDraft({ ...draft, kind: "agent", projectId: "p1", workspaceId: "w1" })).toMatchObject(refused("schedule_project_and_workspace"));
-    expect(validateSchedulePatch({ workspaceId: null }, "reminder")).toEqual({ workspaceId: null });
-    expect(validateSchedulePatch({ projectId: null, workspaceId: "w1" }, "agent")).toEqual({ projectId: null, workspaceId: "w1" });
-    expect(validateSchedulePatch({ projectId: "p1", workspaceId: "w1" }, "agent")).toMatchObject(refused("schedule_project_and_workspace"));
-  });
-
   test("a patch is checked against the task's kind", () => {
     expect(validateSchedulePatch({ projectId: "p1" }, "reminder")).toMatchObject(refused("schedule_agent_only"));
     expect(validateSchedulePatch({ projectId: null, model: null, enabled: false }, "agent")).toEqual({ projectId: null, model: null, enabled: false });

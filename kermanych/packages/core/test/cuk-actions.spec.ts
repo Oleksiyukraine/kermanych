@@ -138,26 +138,6 @@ test.each<[Record<string, unknown>, string]>([
   expect(validateCukAction({ ...base, ...patch })).toMatchObject({ error: { code } });
 });
 
-// docs/specs/2026-12-22-workspace-scheduled-tasks.md: a task without a project may be a workspace's.
-test("schedule.create and schedule.update carry a workspace, never beside a project", () => {
-  const when = { type: "weekly", days: [1], time: "09:00" };
-  expect(validateCukAction({ kind: "schedule.create", name: "Огляд", type: "agent", text: "x", workspace: "Студія", when })).toEqual({
-    kind: "schedule.create",
-    name: "Огляд",
-    type: "agent",
-    text: "x",
-    workspace: "Студія",
-    when,
-  });
-  expect(validateCukAction({ kind: "schedule.create", name: "Демо", type: "reminder", text: "x", workspace: "Студія", when })).toMatchObject({ workspace: "Студія" });
-  expect(validateCukAction({ kind: "schedule.create", name: "Огляд", type: "agent", text: "x", project: "Альфа", workspace: "Студія", when })).toMatchObject({
-    error: { code: "schedule_project_and_workspace" },
-  });
-  // `null` makes a workspace's task personal again; a new task is personal without it.
-  expect(validateCukAction({ kind: "schedule.update", ref: "ab12cd34", workspace: null })).toEqual({ kind: "schedule.update", ref: "ab12cd34", workspace: null });
-  expect(validateCukAction({ kind: "schedule.create", name: "Огляд", type: "agent", text: "x", workspace: null, when })).not.toHaveProperty("workspace");
-});
-
 test("schedule verbs need the task ref", () => {
   for (const kind of ["schedule.update", "schedule.pause", "schedule.resume", "schedule.run", "schedule.delete"]) {
     expect(validateCukAction({ kind })).toMatchObject({ error: { code: "schedule_ref_missing", params: { kind } } });

@@ -38,7 +38,6 @@ import type { Locale, ManagementRejection, Notice } from "./i18n-codes";
 import {
   scheduleAgentOnly,
   scheduleName,
-  scheduleProjectAndWorkspace,
   validateScheduleSkills,
   validateScheduleWhen,
   type ScheduleKind,
@@ -90,29 +89,24 @@ export type CukAction =
   // A scheduled task. `type` is its kind (decision 3); `project` a NAME as the digest prints it
   // (absent = an agent task without a project, decision 9); `when` a schedule or «через N хв»,
   // which the executor resolves to a «once» when it runs the action (`resolveWhen`). Reminders
-  // carry no project, skills or model. `workspace`, a workspace NAME, makes a task without a
-  // project the workspace's (docs/specs/2026-12-22-workspace-scheduled-tasks.md); never with
-  // `project`.
+  // carry no project, skills or model.
   | {
       kind: "schedule.create";
       name: string;
       type: ScheduleKind;
       text: string;
       project?: string;
-      workspace?: string;
       skills?: string[];
       model?: string;
       when: ScheduleWhen;
     }
-  // Change a task by the `ref` the digest prints; only the fields named change. `workspace: null`
-  // makes a workspace's task personal again.
+  // Change a task by the `ref` the digest prints; only the fields named change.
   | {
       kind: "schedule.update";
       ref: string;
       name?: string;
       text?: string;
       project?: string;
-      workspace?: string | null;
       skills?: string[];
       model?: string;
       when?: ScheduleWhen;
@@ -185,8 +179,6 @@ export type CukScheduleRow = {
   name: string;
   type: ScheduleKind;
   project?: string;
-  // A task without a project that belongs to a workspace: its name.
-  workspace?: string;
   when: string;
   next?: string;
   enabled: boolean;
@@ -263,10 +255,8 @@ function isScheduleVerb(kind: string): kind is CukScheduleVerb {
 
 // The optional fields schedule.create and schedule.update share. A reminder's are refused here
 // for create; for update the kind is the stored task's, so the executor's PATCH refuses them.
-function scheduleFields(o: Record<string, unknown>): { project?: string; workspace?: string | null; skills?: string[]; model?: string; when?: ScheduleWhen } | Refusal {
+function scheduleFields(o: Record<string, unknown>): { project?: string; skills?: string[]; model?: string; when?: ScheduleWhen } | Refusal {
   const project = str(o.project);
-  const workspace = o.workspace === null ? null : str(o.workspace);
-  if (project !== undefined && typeof workspace === "string") return scheduleProjectAndWorkspace();
   const model = str(o.model);
   let skills: string[] | undefined;
   if (o.skills !== undefined) {
@@ -282,7 +272,6 @@ function scheduleFields(o: Record<string, unknown>): { project?: string; workspa
   }
   return {
     ...(project !== undefined ? { project } : {}),
-    ...(workspace !== undefined ? { workspace } : {}),
     ...(skills !== undefined ? { skills } : {}),
     ...(model !== undefined ? { model } : {}),
     ...(when !== undefined ? { when } : {}),
@@ -308,9 +297,7 @@ function scheduleAction(kind: string, o: Record<string, unknown>): CukScheduleAc
       if (fields.model !== undefined) return scheduleAgentOnly("model");
       delete fields.skills;
     }
-    // A new task is personal without a workspace: `null` says nothing more here.
-    const { workspace, ...rest } = fields;
-    return { kind, name, type, text, ...rest, ...(workspace ? { workspace } : {}), when: fields.when as ScheduleWhen };
+    return { kind, name, type, text, ...fields, when: fields.when as ScheduleWhen };
   }
   const ref = str(o.ref);
   if (ref === undefined) return { error: { text: `${kind} без задачі`, code: "schedule_ref_missing", params: { kind } } };

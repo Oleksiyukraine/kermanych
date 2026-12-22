@@ -49,21 +49,15 @@ export function itemProjectId(i: NotificationItem): string | undefined {
 }
 
 /**
- * The feed narrowed to the header's scope: an item of one of `projectIds`; a slip of a workspace's
- * task without a project, in `workspaceId` (docs/specs/2026-12-22-workspace-scheduled-tasks.md);
- * or an item of neither — those are about the operator or the app, so every scope shows them (as
- * lib/schedules.ts tasksInWorkspace keeps the personal tasks). `undefined` is no scope.
+ * The feed narrowed to the header's scope: an item of one of `projectIds`, or of no project at all —
+ * those are about the operator or the app, not a project, so every scope shows them (as
+ * lib/schedules.ts tasksInWorkspace keeps the tasks without a project). `undefined` is no scope.
  */
-export function feedInScope(
-  items: NotificationItem[],
-  scope: { projectIds: readonly string[]; workspaceId: string | undefined } | undefined,
-): NotificationItem[] {
-  if (!scope) return items;
-  const inScope = new Set(scope.projectIds);
+export function feedInScope(items: NotificationItem[], projectIds: readonly string[] | undefined): NotificationItem[] {
+  if (!projectIds) return items;
+  const inScope = new Set(projectIds);
   return items.filter((i) => {
     const id = itemProjectId(i);
-    if (id) return inScope.has(id);
-    const workspaceId = i.kind === 'schedule-slip' ? i.slip.workspaceId : undefined;
-    return !workspaceId || workspaceId === scope.workspaceId;
+    return !id || inScope.has(id);
   });
 }

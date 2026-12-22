@@ -305,7 +305,6 @@ type ScheduleDbRow = {
   kind: string;
   prompt: string;
   project_id: string | null;
-  workspace_id: string | null;
   skills: string;
   model: string | null;
   spec: string;
@@ -336,7 +335,6 @@ function readScheduleRow(r: ScheduleDbRow): ScheduleRow | undefined {
     kind: r.kind,
     prompt: r.prompt,
     ...(r.project_id ? { projectId: r.project_id } : {}),
-    ...(r.workspace_id ? { workspaceId: r.workspace_id } : {}),
     skills: Array.isArray(skills) ? skills.filter((s): s is string => typeof s === "string") : [],
     ...(r.model ? { model: r.model } : {}),
     schedule,
@@ -351,7 +349,7 @@ function readScheduleRow(r: ScheduleDbRow): ScheduleRow | undefined {
   };
 }
 
-const SCHEDULE_COLUMNS = "id, name, kind, prompt, project_id, skills, model, spec, time_zone, enabled, armed_at, created_at, updated_at, prompt_changed_at, notes_cleared_at, workspace_id";
+const SCHEDULE_COLUMNS = "id, name, kind, prompt, project_id, skills, model, spec, time_zone, enabled, armed_at, created_at, updated_at, prompt_changed_at, notes_cleared_at";
 
 const RUN_COLUMNS = "id, schedule_id, scheduled_for, run_trigger, status, reason, detail, started_at, ended_at, session_id, summary, notes, reaction";
 type RunDbRow = {
@@ -388,7 +386,7 @@ function readRunRow(r: RunDbRow): ScheduleRun {
   };
 }
 
-const SLIP_COLUMNS = "id, kind, schedule_id, schedule_name, at, scheduled_for, text, body, run_id, session_id, project_id, status, reason, late, seen, snoozed_until, workspace_id";
+const SLIP_COLUMNS = "id, kind, schedule_id, schedule_name, at, scheduled_for, text, body, run_id, session_id, project_id, status, reason, late, seen, snoozed_until";
 type SlipDbRow = {
   id: string;
   kind: string;
@@ -406,7 +404,6 @@ type SlipDbRow = {
   late: number;
   seen: number;
   snoozed_until: string | null;
-  workspace_id: string | null;
 };
 
 function readSlipRow(r: SlipDbRow): ScheduleSlip {
@@ -422,7 +419,6 @@ function readSlipRow(r: SlipDbRow): ScheduleSlip {
     ...(r.run_id ? { runId: r.run_id } : {}),
     ...(r.session_id ? { sessionId: r.session_id } : {}),
     ...(r.project_id ? { projectId: r.project_id } : {}),
-    ...(r.workspace_id ? { workspaceId: r.workspace_id } : {}),
     ...(r.status ? { status: r.status as ScheduleRunStatus } : {}),
     ...(r.reason ? { reason: r.reason as ScheduleRunReason } : {}),
     late: r.late !== 0,
@@ -1206,9 +1202,6 @@ export class RegistryService {
       ["schedule_runs", "reaction TEXT"],
       ["schedules", "prompt_changed_at TEXT"],
       ["schedules", "notes_cleared_at TEXT"],
-      // A task's workspace, and its slips' (docs/specs/2026-12-22-workspace-scheduled-tasks.md).
-      ["schedules", "workspace_id TEXT"],
-      ["schedule_slips", "workspace_id TEXT"],
     ] as const) {
       try {
         this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${col}`);
@@ -2769,7 +2762,7 @@ export class RegistryService {
   putSchedule(t: ScheduleRow): void {
     this.db
       .prepare(
-        `INSERT OR REPLACE INTO schedules (${SCHEDULE_COLUMNS}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        `INSERT OR REPLACE INTO schedules (${SCHEDULE_COLUMNS}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       )
       .run(
         t.id,
@@ -2787,7 +2780,6 @@ export class RegistryService {
         t.updatedAt,
         t.promptChangedAt,
         t.notesClearedAt ?? null,
-        t.workspaceId ?? null,
       );
   }
 
@@ -2902,7 +2894,7 @@ export class RegistryService {
   putScheduleSlip(s: ScheduleSlip): void {
     this.db
       .prepare(
-        `INSERT OR REPLACE INTO schedule_slips (${SLIP_COLUMNS}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        `INSERT OR REPLACE INTO schedule_slips (id, kind, schedule_id, schedule_name, at, scheduled_for, text, body, run_id, session_id, project_id, status, reason, late, seen, snoozed_until) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       )
       .run(
         s.id,
@@ -2921,7 +2913,6 @@ export class RegistryService {
         s.late ? 1 : 0,
         s.seen ? 1 : 0,
         s.snoozedUntil ?? null,
-        s.workspaceId ?? null,
       );
     this.db
       .prepare(`DELETE FROM schedule_slips WHERE id NOT IN (SELECT id FROM schedule_slips ORDER BY at DESC, rowid DESC LIMIT ?)`)
