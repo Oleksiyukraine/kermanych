@@ -198,18 +198,21 @@ Public identifiers, compiled into `packages/cloud`:
 |---|---|---|---|
 | GitHub | GitHub App «Kermanych Git», <https://github.com/apps/kermanych-git> | @Oleksiyukraine | Client ID `Iv23ligCpF7hAx84JU3B` |
 | gitlab.com | application «Kermanych», non-confidential, scope `api`, device grant off | the operator's gitlab.com user | Application ID `aad1c19dc5ce5828fe2dddabb5caaee825e6da243c769b5836644723cef677bc` |
-| Bitbucket | consumer «Kermanych» | — | not yet registered |
+| Bitbucket | OAuth client «Kermanych Git» (Bitbucket renamed consumers to «OAuth clients»), grant «Authorization code» + refresh token, no client credentials; scopes Account email/read, Workspace membership read, Repositories read/write, Pull requests read/write, Pipelines read | workspace `kermanuch` | Client ID `VLMQhumjsCvMfqckXQhWTSK8NvCa2PM9` |
 
 Checked 2026-12-22: `POST github.com/login/device/code` with the Client ID answers with a device
 code (the id is right and the device flow is on); `POST gitlab.com/oauth/token` with the
 Application ID, no secret and a bogus code answers `invalid_grant` (an unknown id answers
-`invalid_client`), so the application is known and takes no secret.
+`invalid_client`), so the application is known and takes no secret. Bitbucket's token endpoint,
+asked with the client id and no secret, answers `unauthorized_client` «this request needs to be
+authenticated with the OAuth client id and secret» — decision 8 confirmed. Its authorize page asks
+for a Bitbucket sign-in before it says anything about the client, so the id is checked only by the
+first live sign-in.
 
 ## Post-deploy steps (the operator, once)
 
 1. Register the GitHub App, the gitlab.com application and the Bitbucket consumer (decisions
-   12–14) under the owner of the sign-in registrations (GitHub and GitLab done, see
-   «Registrations»).
+   12–14) under the owner of the sign-in registrations (done, see «Registrations»).
 2. `supabase secrets set BITBUCKET_GIT_CLIENT_ID=… BITBUCKET_GIT_SECRET=…` and
    `supabase functions deploy git-oauth` on the team's project.
 3. Organisation admins install the GitHub App (all or selected repositories).
