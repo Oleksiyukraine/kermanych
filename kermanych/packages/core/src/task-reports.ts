@@ -9,6 +9,7 @@
 
 import { docsRead, isDocPath } from "./docs";
 import { readMinionResult, type MinionResult } from "./minion";
+import { readReviewCheckSummary, reviewCheckSummary, type ReviewCheckSummary } from "./review-check";
 import { isNativeHarness, type NativeHarness } from "./runtime";
 import { skillsUsed } from "./skills";
 import { isThinkingLevel, type ThinkingLevel } from "./thinking";
@@ -46,6 +47,8 @@ export type SessionReport = {
   providerSessionId?: string;
   /** How a «Посіпака» run of this card ended (docs/specs/2026-10-23-minion-auto-run.md). */
   minion?: MinionResult;
+  /** How «Ревізор»'s check of the branch ended (docs/specs/2026-12-22-agent-team-workflow.md, decision 22). */
+  check?: ReviewCheckSummary;
 };
 
 export type TaskReports = { docs?: DocsReport; session?: SessionReport };
@@ -69,7 +72,7 @@ export type TaskReportsWrite = {
 
 export type ReportSource = Pick<
   Session,
-  "id" | "runtime" | "native" | "model" | "effort" | "branch" | "baseBranch" | "worktree" | "usage" | "ompSessionId" | "minion" | "minionResult"
+  "id" | "runtime" | "native" | "model" | "effort" | "branch" | "baseBranch" | "worktree" | "usage" | "ompSessionId" | "minion" | "minionResult" | "check"
 >;
 
 /**
@@ -85,6 +88,7 @@ export function taskReportsWrite(input: {
   changedFiles?: readonly DocChange[];
 }): TaskReportsWrite {
   const { session: s, entries, changedFiles } = input;
+  const check = reviewCheckSummary(s.check);
   const facts: SessionFacts = {
     runtime: s.runtime ?? "omp",
     native: s.native === true,
@@ -96,6 +100,7 @@ export function taskReportsWrite(input: {
     ...(s.usage ? { usage: s.usage } : {}),
     ...(s.ompSessionId ? { providerSessionId: s.ompSessionId } : {}),
     ...(s.minion && s.minionResult ? { minion: s.minionResult } : {}),
+    ...(check ? { check } : {}),
   };
   return {
     sessionId: s.id,
@@ -206,6 +211,7 @@ export function readSessionReport(raw: unknown): SessionReport | undefined {
   if (!head || !isNativeHarness(raw.runtime) || typeof raw.branch !== "string") return undefined;
   const usage = readUsage(raw.usage);
   const minion = readMinionResult(raw.minion);
+  const check = readReviewCheckSummary(raw.check);
   return {
     ...head,
     runtime: raw.runtime,
@@ -219,5 +225,6 @@ export function readSessionReport(raw: unknown): SessionReport | undefined {
     ...(usage ? { usage } : {}),
     ...(typeof raw.providerSessionId === "string" && raw.providerSessionId ? { providerSessionId: raw.providerSessionId } : {}),
     ...(minion ? { minion } : {}),
+    ...(check ? { check } : {}),
   };
 }

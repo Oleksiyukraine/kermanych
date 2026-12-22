@@ -43,6 +43,7 @@ import { PortGuideService } from "../port-guide/port-guide.service";
 import { resolveLanguage } from "../runtime/resolve-language";
 import { callOutcomeTool, outcomeTool } from "../minion/outcome-tool";
 import { PR_TOOLS, PR_TOOL_NAMES, callPrTool, ghAuthToken, type PrToolsPort } from "../git-host/pr-tools";
+import { REVIEW_TOOL_NAMES, callReviewTool, isReviewerSession, reviewTools, type ReviewToolsPort } from "../review/review-tools";
 import { putShots, shotOf } from "../shots/shot-store";
 import { AuthService } from "../auth/auth.service";
 import { IMPROVE_SKILL_TOOL_NAME, callImproveSkillTool, improveSkillTool } from "../skills/improve-skill-tool";
@@ -790,6 +791,10 @@ export class BrowserMcpService {
   // The supervisor's side of the pull-request tools; set by it at construction (it depends on this
   // service, so it cannot be injected here). Unset (specs without it): the tools are not listed.
   private prTools?: { port: PrToolsPort; ghToken: () => Promise<string> };
+  // The supervisor's side of «Ревізор»'s tools (docs/specs/2026-12-22-agent-team-workflow.md,
+  // decision 17); set by it at construction, like the PR tools. Unset (specs without it): the
+  // tools are not listed.
+  private reviewPort?: ReviewToolsPort;
 
   constructor(
     private registry: RegistryService,
@@ -862,6 +867,11 @@ export class BrowserMcpService {
   private improvesSkills(session: Session | undefined): boolean {
     // A «Синергія» child runs no skills (docs/specs/2026-11-06-synergy.md, decision 7).
     return !!this.improvements && !!session && !session.native && !session.synergy && (session.kind === "agent" || session.kind === "chat") && !isTesterSession(session);
+  }
+
+  /** Serve «Ревізор»'s report tools through `port`. */
+  useReviewTools(port: ReviewToolsPort): void {
+    this.reviewPort = port;
   }
 
   /** Serve the pull-request tools through `port`; `ghToken` is the no-GIT_TOKEN fallback (a seam for specs). */
@@ -956,6 +966,9 @@ export class BrowserMcpService {
         const authRow = this.registry.getAuthSession();
         const language = resolveLanguage(process.env.KERMANYCH_LANGUAGE, authRow?.agentLanguage);
         const findings = findingTools(language);
+        // A «Ревізор» child reads the code and reports (docs/specs/2026-12-22-agent-team-workflow.md,
+        // decision 19): its report tools and the findings tools, never the browser, a preview or a device.
+        if (isReviewerSession(session)) return result({ tools: [...(this.reviewPort ? reviewTools(language) : []), ...findings] });
         // A tester run (a `review` child stamped `tester`) gets the agent's browser or device and
         // the parent's preview, plus its QA and credential tools; any other review or discussion
         // fork is never handed this server at all. In a Mobile project the device and the preview
@@ -997,9 +1010,18 @@ export class BrowserMcpService {
         const name = typeof params.name === "string" ? params.name : "";
         const args = (params.arguments && typeof params.arguments === "object" ? params.arguments : {}) as Record<string, unknown>;
         let run: Promise<ToolResult>;
+        const caller = this.registry.getSession(sessionId);
         // A «Тестування» run is listed neither the findings nor the QA tools: a call by name is refused.
-        const testRunCaller = (FINDING_TOOL_NAMES.has(name) || TESTER_QA_TOOL_NAMES.has(name)) && !!this.registry.getSession(sessionId)?.testRun;
+        const testRunCaller = (FINDING_TOOL_NAMES.has(name) || TESTER_QA_TOOL_NAMES.has(name)) && !!caller?.testRun;
+        const reviewPort = this.reviewPort;
         if (testRunCaller) run = Promise.reject(new Error(`${name} is not available in a «Тестування» run: record a problem with report_test_problem.`));
+        // A «Ревізор» child is listed its report tools and the findings tools only: nothing else runs for it.
+        else if (isReviewerSession(caller) && !REVIEW_TOOL_NAMES.has(name) && !FINDING_TOOL_NAMES.has(name))
+          run = Promise.reject(new Error(`${name} is not available to a reviewer: it reads the code and reports with report_review.`));
+        else if (REVIEW_TOOL_NAMES.has(name))
+          run = reviewPort
+            ? Promise.resolve().then(() => callReviewTool(reviewPort, caller, name, args))
+            : Promise.reject(new Error(`${name} is not available: this api runs no reviews.`));
         else if (FINDING_TOOL_NAMES.has(name))
           run = Promise.resolve().then(() => this.callFinding(sessionId, name, args));
         else if (name === PORT_GUIDE_TOOL_DEF.name) {
@@ -1045,7 +1067,6 @@ export class BrowserMcpService {
             : onDevice
               ? () => this.callDevice(sessionId, name, args)
               : () => this.call(sessionId, name, args);
-          const caller = onDevice || report ? this.registry.getSession(sessionId) : undefined;
           const deviceQueue = onDevice || (report && platformHasDevice(caller ? previewProject(this.registry, caller)?.platform : undefined));
           const key = caller && deviceQueue ? this.previewOwner(caller) : sessionId;
           run = (this.queues.get(key) ?? Promise.resolve()).then(exec);

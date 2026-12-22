@@ -86,6 +86,8 @@ afterEach(() => {
 // on a real worktree branched off `dev`; `work` runs inside the worktree before the row exists.
 async function seed(work: (wtDir: string) => void, docsRequired = true, docsPolicy?: DocsPolicy): Promise<{ id: string; wtDir: string }> {
   reg.upsertProject({ id: P, name: "g", localRepoPath: repo, docsRequired, docsPolicy });
+  // The gate is what these specs watch; «Перевірка перед ПР» has its own (review-check.spec.ts).
+  reg.setReviewCheckSettings(P, { enabled: false });
   const parent = mkdtempSync(join(tmpdir(), "kmq-docs-gate-wt-"));
   trash.push(parent);
   const wtDir = join(parent, "wt");

@@ -6,8 +6,35 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { mkdirSync } from "node:fs";
 import { Subject } from "rxjs";
+import { REVIEW_CHECK_DEFAULTS, isReviewCheckReason, isReviewCheckState, isReviewCheckTrigger, readReviewFindings, reviewCounts, type AnalyticsCheckRow, type ReviewCheck, type ReviewCheckSettings } from "@kermanych/core";
 import { isThinkingLevel, isNativeHarness, isAgentLanguage, isSkillImprovementLevel, DEFAULT_SKILL_IMPROVEMENT_LEVEL, isFindingKind, isGitProvider, isPlatform, parseFindingTarget, docsPolicy, combineReportWrites, readMinionResult, isMinionPauseCode, API_ERROR_CODES, clampMinionCap, MINION_CAP_DEFAULT, isDevicePlatform, ACTIVE_STATUSES, validateScheduleSpec, isScheduleRunReaction, SCHEDULE_RUNS_KEEP, SCHEDULE_SLIPS_KEEP, ACTIVITY_SPAN_KINDS, analyticsSessionClass, normalizePrLoopSettings, PR_LOOP_DEFAULTS, isRestartHold } from "@kermanych/core";
 import type { Locale, AgentFinding, LeakHit, PortGuideReview, PortGuideVersion, FindingBaseCheck, FindingBaseCommit, FindingSighting, ProjectFinding, DeviceChoice, DocsPolicy, FindingReport, FindingTarget, GitProvider, LimitPause, LimitPauseSettings, MinionPause, MinionResult, NativeSettings, Platform, Project, QuestionnaireSettings, ResourceDecision, RestartHold, RestartResumeSettings, SelfInstall, Session, SessionDevice, SessionRepo, SessionStatus, ThinkingLevel, Usage, AgentLanguage, SkillImprovementLevel, TaskReportsWrite, TesterSettings, ScheduledTask, ScheduleRun, ScheduleRunReason, ScheduleRunStatus, ScheduleRunTrigger, ScheduleSlip, ActivitySpanKind, ActivitySpanRow, AnalyticsFindingRow, AnalyticsImportState, AnalyticsInput, AnalyticsSessionClass, AnalyticsSessionRow, UsageHourRow, PrLoopSettings, RemotePushSubscription, TestRunStatus, WorktreeSetupRun } from "@kermanych/core";
+
+// A `session_checks` row (docs/specs/2026-12-22-agent-team-workflow.md, decision 22).
+type CheckDbRow = {
+  id: string;
+  session_id: string;
+  run_trigger: string;
+  state: string;
+  started_at: string;
+  ended_at: string | null;
+  reviewer_session_id: string | null;
+  verdict: string | null;
+  findings: string;
+  not_checked: string | null;
+  reason: string | null;
+  detail: string | null;
+  fingerprint: string | null;
+};
+
+// A stored JSON column as a value to check, or undefined when it does not parse.
+function parseJson(raw: string): unknown {
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+}
 
 // A watched session's loop bookkeeping (docs/specs/2026-11-23-pr-feedback-loop.md).
 export type PrLoopRow = {
@@ -1182,6 +1209,19 @@ export class RegistryService {
       `CREATE TABLE IF NOT EXISTS pr_loop (session_id TEXT PRIMARY KEY, pr_number INTEGER, head_sha TEXT, ci_reported_sha TEXT, round INTEGER NOT NULL DEFAULT 0, last_sent_at TEXT, baselined INTEGER NOT NULL DEFAULT 0)`,
     );
     this.db.exec(`CREATE TABLE IF NOT EXISTS pr_loop_seen (session_id TEXT NOT NULL, comment_key TEXT NOT NULL, PRIMARY KEY (session_id, comment_key))`);
+    // «Перевірка перед ПР» (docs/specs/2026-12-22-agent-team-workflow.md, decisions 10 and 22),
+    // machine-local and never synced like the loop above. `review_check_projects`: whether this
+    // machine checks the project's pull requests, a missing row reads as REVIEW_CHECK_DEFAULTS.
+    // `session_checks`: one row per check of a session's branch — what started it, where it stands,
+    // the reviewer's verdict and findings (JSON, with each serious one's resolution) and a hash of
+    // the changes it read. No FK to `sessions`: like the «Аналітика» ledger, a check outlives a
+    // deleted session (removeProject takes it), and its project is copied in for the same reason.
+    this.db.exec(`CREATE TABLE IF NOT EXISTS review_check_projects (project_id TEXT PRIMARY KEY, enabled INTEGER NOT NULL)`);
+    this.db.exec(
+      `CREATE TABLE IF NOT EXISTS session_checks (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, project_id TEXT NOT NULL, run_trigger TEXT NOT NULL, state TEXT NOT NULL, started_at TEXT NOT NULL, ended_at TEXT, reviewer_session_id TEXT, verdict TEXT, findings TEXT NOT NULL DEFAULT '[]', not_checked TEXT, reason TEXT, detail TEXT, fingerprint TEXT)`,
+    );
+    this.db.exec(`CREATE INDEX IF NOT EXISTS session_checks_session_idx ON session_checks (session_id, started_at)`);
+    this.db.exec(`CREATE INDEX IF NOT EXISTS session_checks_started_idx ON session_checks (started_at)`);
     // Scheduled tasks (docs/specs/2026-11-06-scheduled-tasks.md, decision 1): personal and
     // machine-local, never synced. `spec` is the JSON ScheduleSpec, `skills` a JSON name list.
     // A run is claimed by its insert: UNIQUE (schedule_id, scheduled_for) is what makes an
@@ -1611,6 +1651,8 @@ export class RegistryService {
     this.db.prepare(`DELETE FROM minion_projects WHERE project_id = ?`).run(id);
     this.db.prepare(`DELETE FROM tester_settings WHERE project_id = ?`).run(id);
     this.db.prepare(`DELETE FROM pr_loop_projects WHERE project_id = ?`).run(id);
+    this.db.prepare(`DELETE FROM review_check_projects WHERE project_id = ?`).run(id);
+    this.db.prepare(`DELETE FROM session_checks WHERE project_id = ?`).run(id);
     this.db.prepare(`DELETE FROM tester_accounts WHERE project_id = ?`).run(id);
     this.db.prepare(`DELETE FROM testing_copies WHERE project_id = ?`).run(id);
     this.db.prepare(`DELETE FROM test_runs_local WHERE project_id = ?`).run(id);
@@ -2056,7 +2098,7 @@ export class RegistryService {
   // previous period's start; the aggregation clips); a span still open reads as ending `now`.
   // Sessions and findings of the scope whole: the session figures look at any age, and
   // `lifetimeCost` sums every known-cost row of the session for «вартість PR».
-  analyticsRows(projectIds: string[] | undefined, since: string, now: string): Pick<AnalyticsInput, "usage" | "spans" | "sessions" | "findings"> {
+  analyticsRows(projectIds: string[] | undefined, since: string, now: string): Pick<AnalyticsInput, "usage" | "spans" | "sessions" | "findings" | "checks"> {
     const scope = (col: string) => (projectIds ? ` AND ${col} IN (SELECT value FROM json_each(?))` : "");
     const args = projectIds ? [JSON.stringify(projectIds)] : [];
     const usage = (
@@ -2132,7 +2174,17 @@ export class RegistryService {
         createdAt: r.created_at,
       }),
     );
-    return { usage, spans, sessions, findings };
+    // «Перевірка перед ПР» (docs/specs/2026-12-22-agent-team-workflow.md, decision 24).
+    const checks = (
+      this.db
+        .prepare(`SELECT session_id, state, started_at, findings FROM session_checks WHERE started_at >= ?${scope("project_id")}`)
+        .all(since, ...args) as { session_id: string; state: string; started_at: string; findings: string }[]
+    ).flatMap((r): AnalyticsCheckRow[] => {
+      if (!isReviewCheckState(r.state)) return [];
+      const { findings: by, fixed, disputeAccepted, unresolved } = reviewCounts(readReviewFindings(parseJson(r.findings)));
+      return [{ sessionId: r.session_id, state: r.state, startedAt: r.started_at, findings: by, fixed, disputeAccepted, unresolved }];
+    });
+    return { usage, spans, sessions, findings, checks };
   }
 
   // ── Findings (docs/specs/2026-10-13-agent-findings.md) ───────────────────────────
@@ -2568,6 +2620,76 @@ export class RegistryService {
     const rows = this.db.prepare(`SELECT id FROM remote_devices WHERE last_seen_at < ?`).all(before) as { id: string }[];
     if (rows.length) this.db.prepare(`DELETE FROM remote_devices WHERE last_seen_at < ?`).run(before);
     return rows.map((r) => r.id);
+  }
+
+  // ── «Перевірка перед ПР» (docs/specs/2026-12-22-agent-team-workflow.md) ──────────────────────
+
+  // No row reads as the defaults (decision 3: checked unless this machine switched it off).
+  getReviewCheckSettings(projectId: string): ReviewCheckSettings {
+    const row = this.db.prepare(`SELECT enabled FROM review_check_projects WHERE project_id = ?`).get(projectId) as { enabled: number } | undefined;
+    return row ? { enabled: row.enabled !== 0 } : { ...REVIEW_CHECK_DEFAULTS };
+  }
+
+  setReviewCheckSettings(projectId: string, s: ReviewCheckSettings): void {
+    this.db.prepare(`INSERT OR REPLACE INTO review_check_projects (project_id, enabled) VALUES (?,?)`).run(projectId, s.enabled ? 1 : 0);
+  }
+
+  /** Write a check whole: its insert, and every later move of it. */
+  saveCheck(c: ReviewCheck): void {
+    const projectId = (this.db.prepare(`SELECT project_id FROM sessions WHERE id = ?`).get(c.sessionId) as { project_id: string } | undefined)?.project_id;
+    // The checked session is gone: nothing reads the row by it any more.
+    if (!projectId) return;
+    this.db
+      .prepare(
+        `INSERT OR REPLACE INTO session_checks (id, session_id, project_id, run_trigger, state, started_at, ended_at, reviewer_session_id, verdict, findings, not_checked, reason, detail, fingerprint) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      )
+      .run(
+        c.id,
+        c.sessionId,
+        projectId,
+        c.trigger,
+        c.state,
+        c.startedAt,
+        c.endedAt ?? null,
+        c.reviewerSessionId ?? null,
+        c.verdict ?? null,
+        JSON.stringify(c.findings),
+        c.notChecked ?? null,
+        c.reason ?? null,
+        c.detail ?? null,
+        c.fingerprint ?? null,
+      );
+  }
+
+  /** The latest check of every session that has one, by session id — what `Session.check` carries. */
+  latestChecks(): Map<string, ReviewCheck> {
+    const rows = this.db
+      .prepare(
+        `SELECT c.id, c.session_id, c.run_trigger, c.state, c.started_at, c.ended_at, c.reviewer_session_id, c.verdict, c.findings, c.not_checked, c.reason, c.detail, c.fingerprint
+         FROM session_checks c JOIN sessions s ON s.id = c.session_id
+         WHERE c.started_at = (SELECT MAX(started_at) FROM session_checks WHERE session_id = c.session_id)`,
+      )
+      .all() as CheckDbRow[];
+    const out = new Map<string, ReviewCheck>();
+    for (const r of rows) {
+      if (!isReviewCheckState(r.state) || !isReviewCheckTrigger(r.run_trigger)) continue;
+      out.set(r.session_id, {
+        id: r.id,
+        sessionId: r.session_id,
+        trigger: r.run_trigger,
+        state: r.state,
+        startedAt: r.started_at,
+        ...(r.ended_at ? { endedAt: r.ended_at } : {}),
+        ...(r.reviewer_session_id ? { reviewerSessionId: r.reviewer_session_id } : {}),
+        ...(r.verdict === "approve" || r.verdict === "needs_changes" ? { verdict: r.verdict } : {}),
+        findings: readReviewFindings(parseJson(r.findings)),
+        ...(r.not_checked ? { notChecked: r.not_checked } : {}),
+        ...(isReviewCheckReason(r.reason) ? { reason: r.reason } : {}),
+        ...(r.detail ? { detail: r.detail } : {}),
+        ...(r.fingerprint ? { fingerprint: r.fingerprint } : {}),
+      });
+    }
+    return out;
   }
 
   // ── «Петля після ПР» (docs/specs/2026-11-23-pr-feedback-loop.md) ─────────────────────────────

@@ -85,6 +85,8 @@ function teammateMerges(file: string, text?: string): void {
 // saved conversation so a message resumes its agent.
 async function session(start: string): Promise<{ id: string; dir: string }> {
   const g = reg.upsertProject({ id: "p1", name: "g", localRepoPath: repo });
+  // These specs are about the PR turn itself; «Перевірка перед ПР» has its own (review-check.spec.ts).
+  reg.setReviewCheckSettings(g.id, { enabled: false });
   const dir = join(root, "wt");
   await wt.addWorktree(repo, dir, "feature/s1", start);
   const s = reg.createSession({ projectId: g.id, name: "s1", task: "t", worktreePath: dir, branch: "feature/s1", baseBranch: "dev" });

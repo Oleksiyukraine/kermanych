@@ -46,7 +46,8 @@ export type MinionOutcome = (typeof MINION_OUTCOMES)[number];
  * Kermanych's own reasons, which the UI words. `reason` beside one carries the free text: the
  * agent's summary for its own `needs_decision` or `not_needed`, or an error message.
  * `no_changes`: a `ready` with nothing changed on the branch. `has_changes`: a `not_needed` that
- * left changes on it.
+ * left changes on it. `review_blocker`: the pull request is open, and «Ревізор» left a blocker
+ * the run did not close (docs/specs/2026-12-22-agent-team-workflow.md, decision 9).
  */
 export const MINION_REASON_CODES = [
   "no_outcome",
@@ -57,6 +58,7 @@ export const MINION_REASON_CODES = [
   "launch_failed",
   "no_changes",
   "has_changes",
+  "review_blocker",
 ] as const;
 export type MinionReasonCode = (typeof MINION_REASON_CODES)[number];
 

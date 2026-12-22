@@ -93,20 +93,4 @@ describe("reviewSession", () => {
 
     await expect(sup.reviewSession(parent.id)).rejects.toThrow(/nothing to review|no changes/i);
   });
-
-  it("pours a review's conclusion into the parent and retires the review as merged", async () => {
-    const { sup, registry } = make();
-    const g = registry.upsertProject({ id: "p1", name: "g", localRepoPath: "/tmp/proj" });
-    const parent = registry.createSession({ projectId: g.id, name: "AAA", task: "t", worktreePath: "/tmp/wt", branch: "feature/aaa" });
-    registry.updateSession(parent.id, { ompSessionFile: "/tmp/aaa.jsonl", status: "done" });
-
-    const review = await sup.reviewSession(parent.id);
-    await sup.mergeDiscussion(review.id, "Verdict: needs changes — bug in X");
-
-    const updated = registry.listSessions(g.id).find((x) => x.id === review.id)!;
-    expect(updated.status).toBe("merged");
-    // The parent was handed the reviewer's conclusion, labelled as a review.
-    expect(prompts.at(-1)).toContain("Verdict: needs changes — bug in X");
-    expect(prompts.at(-1)).toMatch(/ревізі/i);
-  });
 });

@@ -57,6 +57,8 @@ function make(skills: SkillsService = stubSkills()) {
   };
   // Partial mock: createPullRequest only resumes the agent — the DI seam is cast once.
   const sup = new SupervisorService(registry, worktree as unknown as WorktreeService, offlineAuth(), skills);
+  // These specs are about the PR turn itself; «Перевірка перед ПР» has its own (review-check.spec.ts).
+  registry.setReviewCheckSettings("p1", { enabled: false });
   return { sup, registry, worktree };
 }
 
