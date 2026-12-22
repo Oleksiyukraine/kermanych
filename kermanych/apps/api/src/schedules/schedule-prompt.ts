@@ -36,7 +36,7 @@ export function scheduledRunRules(name: string, project: boolean): string {
   return [
     `You are running the scheduled task «${name}». Kermanych started you on its schedule; nobody is watching this run and nobody will answer a question. Never ask: decide within the task and say what you assumed.`,
     project
-      ? "This run is analysis only. You may read the code, run the tests and the live preview, and write a report file when a skill tells you to. Never commit, never push, never open a pull request, and leave every tracked file as you found it: the worktree is removed when the run ends."
+      ? "This run is analysis only. You may read the code, run the tests and the live preview, and write a report file when a skill tells you to. Never commit, never push, never open a pull request, and leave every tracked file as you found it: the run's worktrees are removed when it ends."
       : "This run is analysis only: research and answer. You have read-only file tools, web search, and `read` for web pages; nothing you do changes anything.",
     project
       ? "Ideas and bugs you come across go through `report_finding`, one call each; do not fix them."

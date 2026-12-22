@@ -22,13 +22,17 @@ Bitbucket і бачить порожній застосунок, доки не �
 ## Ключові воронки і цілі
 
 Цільові значення команда задасть після перших 4 тижнів даних (базова лінія); до того воронки
-служать для пошуку кроку з найбільшим відсівом.
+служать для пошуку кроку з найбільшим відсівом. Базову лінію й воронки рахують лише з
+`build = release`: збірка `quasar dev` з ключем в `apps/ui/.env` має ті самі `app_version` і `client`.
 
 ### 1. Перший запуск (новий воркспейс)
 
 `sign_in_started` → `sign_in_completed` → `ai_provider_chosen` (`first_run = true`) →
 `workspace_created` → `project_wizard_opened` → `project_created` → `task_created` →
 `session_started` → `prompt_sent` → `pr_opened`
+
+`session_started` і `pr_opened` рахують без `role in (schedule, minion)`: сесії «Розкладу» і
+Посіпаки запускаються самі, а не людиною, і завищили б крок «перша сесія».
 
 Де відсів: `sign_in_failed`, `runtime_check_failed`, `project_wizard_step_viewed` (останній крок
 перед виходом), `project_wizard_failed` (`stage`), `project_wizard_closed` (`step`).
@@ -60,8 +64,9 @@ Bitbucket і бачить порожній застосунок, доки не �
 ## Події
 
 Спільні властивості кожної події (super properties): `app_version`, `client` (`desktop`/`web`),
-`ui_language`. Особа: внутрішній `user.id` Supabase; властивості особи `sign_in_provider`,
-`agent_provider`. `$current_url`/`$pathname` — шлях екрана з назв маршрутів
+`ui_language`, `build` (`dev` — `quasar dev`, `release` — зібраний застосунок). Особа: внутрішній
+`user.id` Supabase; властивості особи `sign_in_provider`, `agent_provider`.
+`$current_url`/`$pathname` — шлях екрана з назв маршрутів
 (`kermanych://app/settings/app-general`), ніколи не справжня адреса.
 
 | Подія | Де надсилається | Властивості | Воронка |

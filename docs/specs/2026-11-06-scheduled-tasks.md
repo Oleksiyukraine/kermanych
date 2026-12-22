@@ -109,7 +109,9 @@ The operator wants tasks on a schedule, the way Hermes Agent has them
      switch. Opening a row shows, over the console (as a skill improvement opens today), its
      prompt, skills, history of runs (time, status, a link to the session), «Запустити зараз» and
      «Видалити». The list is scoped to the selected workspace, as the notepad is
-     (`docs/specs/2026-11-18-schedule-by-workspace.md`).
+     (`docs/specs/2026-11-18-schedule-by-workspace.md`). Since
+     `docs/specs/2026-12-22-schedule-projects-and-form.md` «+» and «Змінити» open a form that
+     creates and edits a task, and a task has a set of projects of one workspace.
    - Local slips and cloud skill improvements merge into one feed by time.
    - Rejected: a single feed with a pinned «Найближче» block (no full overview with a dozen
      tasks); the right column beside the notepad; a section on «Агенти»; Settings.
@@ -134,7 +136,9 @@ The operator wants tasks on a schedule, the way Hermes Agent has them
    `rpc-chat-pool` mechanics in its own folder `~/.kermanych/schedules/<id>/`, with the task's
    skills, web search and page reading, on the user's backend. The whole answer is stored in its
    slip: the feed shows the first line, opening shows the text, «Обговорити в ЦУК» puts it into
-   the ЦУК composer. Tasks in a project stay sessions (decision 5).
+   the ЦУК composer. Tasks in a project stay sessions (decision 5); a task of several projects is
+   one session over all their repositories (`docs/specs/2026-12-22-schedule-projects-and-form.md`,
+   decision 2).
    - Accepted: no follow-up in the agent's own context; the follow-up goes through ЦУК.
    - Rejected: a session in an «Особисте» group with no card (a second launch path in
      `supervisor.service.ts`); no agent tasks without a project.

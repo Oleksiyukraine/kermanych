@@ -56,8 +56,11 @@ export type ScheduledTask = {
   kind: ScheduleKind;
   // The reminder text, or the agent's task.
   prompt: string;
-  // Agent only. Absent = no project: a one-shot child, not a session (decision 9).
-  projectId?: string;
+  // The projects the task is for, all of one workspace (docs/specs/2026-12-22-schedule-projects-and-form.md,
+  // decision 1); the first is the one a run's card is filed under. [] = a personal task: an agent
+  // task then runs as a one-shot child, not a session (decision 9). A reminder's projects only
+  // place it in their workspace.
+  projectIds: string[];
   // Agent only ([] for reminders): skill names, resolved when the run starts.
   skills: string[];
   // Agent only: a pinned model; absent = the project's default (or the backend's).
@@ -86,18 +89,18 @@ export type ScheduleDraft = {
   name: string;
   kind: ScheduleKind;
   prompt: string;
-  projectId?: string;
+  projectIds?: string[];
   skills?: string[];
   model?: string;
   schedule: ScheduleSpec;
   timeZone: string;
 };
 
-// `null` clears an optional field.
+// `null` clears an optional field; `projectIds: []` makes the task personal.
 export type SchedulePatch = {
   name?: string;
   prompt?: string;
-  projectId?: string | null;
+  projectIds?: string[];
   skills?: string[];
   model?: string | null;
   schedule?: ScheduleSpec;
@@ -691,15 +694,27 @@ export function scheduleName(raw: unknown): string | Refusal {
   return name;
 }
 
-export function scheduleAgentOnly(field: "project" | "skills" | "model"): Refusal {
+export function scheduleAgentOnly(field: "skills" | "model"): Refusal {
   return { error: { text: `у нагадування не буває поля ${field} — лише в задачі агента`, code: "schedule_agent_only", params: { field } } };
+}
+
+/** A task's projects: a list of ids, each once, in the order given (the first files the run's card). */
+export function validateScheduleProjects(raw: unknown): string[] | Refusal {
+  if (!Array.isArray(raw)) return { error: { text: "проєкти задачі мають бути списком", code: "schedule_projects_invalid" } };
+  const out: string[] = [];
+  for (const v of raw) {
+    const id = str(v);
+    if (id === undefined) return { error: { text: "проєкти задачі мають бути списком", code: "schedule_projects_invalid" } };
+    if (!out.includes(id)) out.push(id);
+  }
+  return out;
 }
 
 function isRefusal(v: unknown): v is Refusal {
   return isObj(v) && "error" in v;
 }
 
-/** POST /schedules. Reminders carry no project, skills or model. */
+/** POST /schedules. Reminders carry no skills or model; either kind may carry projects. */
 export function validateScheduleDraft(raw: unknown): ScheduleDraft | Refusal {
   if (!isObj(raw)) return { error: { text: "задача має бути JSON-об'єктом", code: "action_not_object" } };
   const name = scheduleName(raw.name);
@@ -709,7 +724,12 @@ export function validateScheduleDraft(raw: unknown): ScheduleDraft | Refusal {
     return { error: { text: `невідомий тип ${shown(kind)}`, code: "schedule_type_invalid", params: { value: shown(kind) } } };
   const prompt = str(raw.prompt);
   if (prompt === undefined) return { error: { text: "задача без тексту", code: "schedule_text_missing" } };
-  const projectId = str(raw.projectId);
+  let projectIds: string[] = [];
+  if (raw.projectIds !== undefined) {
+    const p = validateScheduleProjects(raw.projectIds);
+    if (isRefusal(p)) return p;
+    projectIds = p;
+  }
   const model = str(raw.model);
   let skills: string[] = [];
   if (raw.skills !== undefined) {
@@ -718,7 +738,6 @@ export function validateScheduleDraft(raw: unknown): ScheduleDraft | Refusal {
     skills = s;
   }
   if (kind === "reminder") {
-    if (projectId !== undefined) return scheduleAgentOnly("project");
     if (skills.length > 0) return scheduleAgentOnly("skills");
     if (model !== undefined) return scheduleAgentOnly("model");
   }
@@ -730,7 +749,7 @@ export function validateScheduleDraft(raw: unknown): ScheduleDraft | Refusal {
     name,
     kind,
     prompt,
-    ...(projectId !== undefined ? { projectId } : {}),
+    ...(projectIds.length ? { projectIds } : {}),
     ...(kind === "agent" ? { skills } : {}),
     ...(model !== undefined ? { model } : {}),
     schedule,
@@ -752,10 +771,10 @@ export function validateSchedulePatch(raw: unknown, kind: ScheduleKind): Schedul
     if (prompt === undefined) return { error: { text: "задача без тексту", code: "schedule_text_missing" } };
     out.prompt = prompt;
   }
-  if (raw.projectId !== undefined) {
-    const projectId = raw.projectId === null ? null : (str(raw.projectId) ?? null);
-    if (projectId !== null && kind === "reminder") return scheduleAgentOnly("project");
-    out.projectId = projectId;
+  if (raw.projectIds !== undefined) {
+    const projectIds = validateScheduleProjects(raw.projectIds);
+    if (isRefusal(projectIds)) return projectIds;
+    out.projectIds = projectIds;
   }
   if (raw.skills !== undefined) {
     const skills = validateScheduleSkills(raw.skills);

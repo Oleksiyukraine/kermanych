@@ -123,13 +123,13 @@ function scheduleRow(x: Record<string, unknown>): CukScheduleRow | undefined {
   const ref = text(x.ref, MAX_REF);
   // A row the model cannot address, or of a kind this build does not know, is dropped.
   if (!ref || (x.type !== "reminder" && x.type !== "agent")) return undefined;
-  const project = text(x.project);
+  const projects = Array.isArray(x.projects) ? x.projects.map((p) => text(p)).filter(Boolean) : [];
   const next = text(x.next, 40);
   return {
     ref,
     name: text(x.name),
     type: x.type,
-    ...(project ? { project } : {}),
+    projects,
     when: text(x.when),
     ...(next ? { next } : {}),
     enabled: x.enabled === true,

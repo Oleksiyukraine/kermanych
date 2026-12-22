@@ -277,7 +277,7 @@ import { MachineResourcesService } from "../machine/machine-resources.service";
 import { WatchdogService } from "../machine/watchdog.service";
 import { BranchNameService, type BranchContext } from "./branch-name.service";
 import { noAskOverlay } from "../minion/ask-overlay";
-import { carriedSecrets, distinctSecrets, secretsOverlay, writeSessionSecrets, type SessionSecret } from "../secrets/session-secrets";
+import { carriedSecrets, screenSecrets, secretsOverlay, writeSessionSecrets, type SecretRepo, type SessionSecret, type SkippedSecret } from "../secrets/session-secrets";
 import { EARLIER_FINDINGS_MAX, runMemoryBlock, scheduledRunPrompt } from "../schedules/schedule-prompt";
 import { findingBaseCheck } from "../findings/finding-base-check";
 import { EnvFileService } from "../env/env-file.service";
@@ -1571,6 +1571,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
         l.pid = pid;
         if (locked.labels?.length) l.live.hiddenSecrets = locked.labels;
         else delete l.live.hiddenSecrets;
+        if (locked.skipped?.length) l.live.skippedSecrets = locked.skipped;
+        else delete l.live.skippedSecrets;
       },
     };
   }
@@ -1589,15 +1591,21 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // of each repository's carried files (and the variables its MCP servers take), its project's
   // `GIT_TOKEN`, its test accounts' passwords — and each https `origin` whose project has a token
   // gets a credential helper in the child's environment, so the agent never needs to read the
-  // token. `labels`: what the card names, undefined when the file was not Kermanych's to write.
+  // token. A value the repositories' tracked files already have, or a short word or number, is
+  // left out (`screenSecrets`): a placeholder there would only garble the code the agent reads.
+  // `labels`: what the card names, undefined when the file was not Kermanych's to write;
+  // `skipped`: the values left out and why, only alongside `labels`.
   // Never throws: the agent starts either way.
-  private async lockSecrets(row: Session | undefined, cwd: string): Promise<{ env: Record<string, string>; labels?: string[] }> {
+  private async lockSecrets(row: Session | undefined, cwd: string): Promise<{ env: Record<string, string>; labels?: string[]; skipped?: SkippedSecret[] }> {
     if (!row || !cwd) return { env: {} };
     try {
       const secrets: SessionSecret[] = [];
+      const repos: SecretRepo[] = [];
       const creds: OriginCredential[] = [];
       for (const { project, dir } of this.secretRepos(row, cwd)) {
-        const carried = carriedSecrets(dir, project.carryFiles ?? [".env"], new Set(Object.keys(mcpLaunchEnv(dir))));
+        const carryFiles = project.carryFiles ?? [".env"];
+        repos.push({ dir, carryFiles });
+        const carried = carriedSecrets(dir, carryFiles, new Set(Object.keys(mcpLaunchEnv(dir))));
         // The bound checkout's token is the project's current one; the worktree's copy may be older.
         const token = (project.localRepoPath && (await this.projectGitToken(project.localRepoPath))) || carried.find((s) => s.label === "GIT_TOKEN")?.value.trim() || "";
         if (token) secrets.push({ label: "GIT_TOKEN", value: token });
@@ -1610,8 +1618,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
       }
       const binding = this.browser?.bindingFor(row.id);
       if (this.gitCredentials && binding) creds.push(...(await this.gitCredentials.askCredentials(this.secretRepos(row, cwd), binding.url)));
-      const labels = await writeSessionSecrets(cwd, distinctSecrets(secrets));
-      return { env: originCredentialEnv(creds, process.env, binding?.token), ...(labels ? { labels } : {}) };
+      const { hidden, skipped } = await screenSecrets(secrets, repos);
+      const labels = await writeSessionSecrets(cwd, hidden);
+      return { env: originCredentialEnv(creds, process.env, binding?.token), ...(labels ? { labels, skipped } : {}) };
     } catch (err) {
       console.warn(`[supervisor] secrets of session ${row.id} not locked: ${(err as Error).message}`);
       return { env: {} };
@@ -2203,9 +2212,11 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     if (synergyBranch && this.registry.listSessions(project.id).some((x) => x.branch === synergyBranch))
       throw new Error(`branch ${synergyBranch} is already open in another session on this machine`);
     // A multi-repo card (docs/specs/2026-12-05-multi-repo-tasks.md, decisions 1–3): its other
-    // repositories, checked now so a refused launch leaves no git behind. Never for a «Синергія»
-    // continuation or a scheduled run, and never native: the session folder is an omp launch.
-    const linked = synergyBranch || schedule || readOnly ? [] : await this.taskRepos(task, cloudProject, cloudProjects);
+    // repositories, checked now so a refused launch leaves no git behind — a scheduled run's too,
+    // when its task names several projects (docs/specs/2026-12-22-schedule-projects-and-form.md,
+    // decision 2). Never for a «Синергія» continuation, and never native: the session folder is an
+    // omp launch.
+    const linked = synergyBranch || readOnly ? [] : await this.taskRepos(task, cloudProject, cloudProjects);
     if (linked.length && native) throw nativeUnsupported();
     const prefix: BranchPrefix = synergyBranch
       ? "synergy"
@@ -7740,13 +7751,18 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
         this.toolDetails.dropSession(id);
         this.skillLabels.delete(id);
       }
+      // Every repository's tree and temporary branch: a run over several projects worked in each.
       const g = this.registry.listProjects().find((p) => p.id === s.projectId);
-      if (g?.localRepoPath && s.worktree) {
+      const trees = [...(g?.localRepoPath ? [{ repoPath: g.localRepoPath, worktreePath: s.worktreePath }] : []), ...this.linkedRepos(s).repos.map(({ repo, project }) => ({ repoPath: project.localRepoPath, worktreePath: repo.worktreePath }))];
+      if (s.worktree) {
         const warn = (err: unknown) => console.warn(`[supervisor] retiring scheduled run ${id}: ${(err as Error).message}`);
-        if (s.worktreePath) await this.worktree.removeWorktree(g.localRepoPath, s.worktreePath).catch(warn);
-        if (s.branch) await this.worktree.removeBranch(g.localRepoPath, s.branch).catch(warn);
+        for (const tree of trees) {
+          if (tree.worktreePath) await this.worktree.removeWorktree(tree.repoPath, tree.worktreePath).catch(warn);
+          if (s.branch) await this.worktree.removeBranch(tree.repoPath, s.branch).catch(warn);
+        }
       }
-      if (this.registry.getSession(id)) this.registry.updateSession(id, { status: "merged", worktreePath: "" });
+      const extraRepos = s.extraRepos?.map((r) => ({ ...r, worktreePath: "" }));
+      if (this.registry.getSession(id)) this.registry.updateSession(id, { status: "merged", worktreePath: "", ...(extraRepos ? { extraRepos } : {}) });
     } finally {
       this.retiring.delete(id);
     }

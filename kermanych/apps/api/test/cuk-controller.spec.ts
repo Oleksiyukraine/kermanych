@@ -197,7 +197,7 @@ describe("CukController", () => {
           schedules: [
             { ref: "", name: "без ref", type: "reminder", when: "щодня о 19:00", enabled: true },
             { ref: "x1", name: "дивний", type: "cron", when: "?", enabled: true },
-            ...many(60, (i) => ({ ref: `r${i}`, name: `t${i}`, type: "agent", project: "Альфа", when: "щодня о 09:00", next: "2026-11-07T09:00", enabled: i % 2 === 0 })),
+            ...many(60, (i) => ({ ref: `r${i}`, name: `t${i}`, type: "agent", projects: ["Альфа", "", 7, "Бета"], when: "щодня о 09:00", next: "2026-11-07T09:00", enabled: i % 2 === 0 })),
           ],
           skills: [" weekly-report ", "weekly-report", "", 7, ...many(120, (i) => `skill-${i}`)],
         },
@@ -209,7 +209,7 @@ describe("CukController", () => {
     expect(c.timeZone).toBe("Europe/Kyiv");
     // The two bad rows count toward the cap of 50 and are dropped.
     expect(c.schedules).toHaveLength(48);
-    expect(c.schedules[0]).toEqual({ ref: "r0", name: "t0", type: "agent", project: "Альфа", when: "щодня о 09:00", next: "2026-11-07T09:00", enabled: true });
+    expect(c.schedules[0]).toEqual({ ref: "r0", name: "t0", type: "agent", projects: ["Альфа", "Бета"], when: "щодня о 09:00", next: "2026-11-07T09:00", enabled: true });
     expect(c.skills[0]).toBe("weekly-report");
     expect(new Set(c.skills).size).toBe(c.skills.length);
     expect(c.skills.length).toBeLessThanOrEqual(100);

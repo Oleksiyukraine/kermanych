@@ -170,6 +170,13 @@
               class="asst-ovl__entry"
               @close="closeEntry"
             />
+            <ScheduleTaskForm
+              v-else-if="notifications.form"
+              :id="notifications.form.id"
+              :key="`form:${notifications.form.id ?? 'new'}`"
+              class="asst-ovl__entry"
+              @close="closeEntry"
+            />
             <ChangelogEntryView
               v-else-if="notifications.openVersion"
               :version="notifications.openVersion"
@@ -217,6 +224,7 @@ import CukNotifications from './CukNotifications.vue';
 import SkillImprovementView from './SkillImprovementView.vue';
 import ScheduleSlipView from './ScheduleSlipView.vue';
 import ScheduleTaskView from './ScheduleTaskView.vue';
+import ScheduleTaskForm from './ScheduleTaskForm.vue';
 import ChangelogEntryView from './ChangelogEntryView.vue';
 import { useCircleGesture } from '../../composables/useCircleGesture';
 import { useAsyncAction } from '../../composables/useAsyncAction';

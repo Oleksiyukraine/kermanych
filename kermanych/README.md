@@ -1779,7 +1779,8 @@ sent. To try it locally, put `VITE_POSTHOG_KEY` (and optionally `VITE_POSTHOG_HO
 використання» turns it off on this machine (`localStorage` `kermanych.telemetry`).
 
 **What is sent.** A person is the Supabase user id, with `sign_in_provider` and `agent_provider`;
-every event carries `app_version`, `client` (`desktop`/`web`) and `ui_language`. Screens are route
+every event carries `app_version`, `client` (`desktop`/`web`), `ui_language` and `build` (`dev` from
+`quasar dev`, `release` from a built app — count only `release` when reading the data). Screens are route
 names (`$current_url` is `kermanych://app/<route>/<section>`), failed local api requests are path
 templates (`/sessions/:id/preview`), error toasts are scrubbed of URLs, emails, paths and ids.
 Autocapture records clicks, rage clicks and dead clicks with element text and attributes masked;
@@ -2511,10 +2512,16 @@ A command that uses the placeholder still gets the real value. Spec:
   - the project's `GIT_TOKEN`;
   - the passwords of the project's test accounts.
 
-  omp ignores values shorter than 8 characters, so Kermanych does not list them. The file is
-  readable by its owner only and goes into the repository's `info/exclude`, so it never reaches a
-  commit. When the folder already has an `.omp/secrets.yml` that Kermanych did not write, that file
-  is left as it is.
+  omp ignores values shorter than 8 characters, so Kermanych does not list them. Two more kinds of
+  value stay unhidden, because omp would replace them in every file, path and URL the model reads
+  (and in a tool's allowed values, such as `browser_type_credential`'s `field: password`):
+  - a value that a tracked file of any of the session's repositories already contains, other
+    than its carried files (`git grep -F`): hiding it protects nothing;
+  - a weak one: at most 11 characters of letters only or digits only (`password`, `12345678`).
+
+  The file is readable by its owner only and goes into the repository's `info/exclude`, so it
+  never reaches a commit. When the folder already has an `.omp/secrets.yml` that Kermanych did not
+  write, that file is left as it is.
 - **git authenticates without the token in the conversation.** For each repository of the session
   whose project has a `GIT_TOKEN` and an https `origin`, the agent's environment gives git a
   credential helper scoped to that `origin`. It answers with the token and the provider's username.
@@ -2525,7 +2532,9 @@ A command that uses the placeholder still gets the real value. Spec:
   «Закоміти», the base sync and «Петля після ПР» no longer tell the agent to read `GIT_TOKEN`.
 - **The card shows it.** A lock with a number in the session card's marks row counts the hidden
   values; its tooltip names them (`GIT_TOKEN`, `DB_ATLAS_URI:password`, `tester:<account>`) and
-  never shows a value. The mark appears once the agent has started since the app launched.
+  never shows a value. It also names each value left unhidden and why: «є в коді» (already in the
+  code) or «слабкий пароль» (weak password — change it). The mark appears once the agent has
+  started since the app launched.
 - **Not covered:** native sessions (Claude Code, Codex in their own terminal), the Менеджмент chat
   and other helper calls. omp's own session files (`~/.omp/agent/sessions`) of a covered session
   keep the placeholders, not the values.
@@ -4232,20 +4241,28 @@ press still opens the window.
 
 Ask ЦУК in plain words and it schedules the task (spec: `docs/specs/2026-11-06-scheduled-tasks.md`):
 «нагадай випити вітаміни о 19:00», «щовечора о 19:00 генеруй звіт по проєкту X навичкою Y»,
-«щоранку о 9:00 пропонуй одне покращення для платформи», «нагадай через 20 хвилин про міт».
+«щоранку о 9:00 пропонуй одне покращення для платформи», «нагадай через 20 хвилин про міт». Or
+press «+» at the bottom right of «Центр сповіщень» → «Розклад» and fill in the form; «Змінити» in an
+opened task edits it in the same form (spec: `docs/specs/2026-12-22-schedule-projects-and-form.md`).
 Scheduled tasks are yours and live on this machine only (`~/.kermanych/kermanych.sqlite`); nobody
 else sees them and nothing is written to the cloud apart from a run's hidden board card.
 
 - **Two kinds.** A **reminder** spends nothing: at its time a slip lands in «Центр сповіщень» with
   a toast, a system notification and a Dock bounce. An **agent task** starts an agent with the
-  skills you named.
-  - With a project, every run is a session in «Агенти» marked «Розклад · <назва>», launched from a
-    hidden card with the project's defaults in a fresh worktree. When it ends, the worktree and its
-    temporary branch are removed and the session keeps its transcript; a follow-up message reopens
-    it. The sessions stay until you archive them.
+  skills you named. The kind is chosen when the task is created and does not change.
+- **Projects.** A task is for none, one or several projects of one workspace, picked in the form's
+  «Проєкти» (the same list as a card's «Репозиторії») or named to ЦУК; projects of two workspaces
+  are refused. Projects can be added and removed later. A task with no project is personal.
+  - With projects, every run of an agent task is one session in «Агенти» marked «Розклад · <назва>»,
+    launched from a hidden card with the first project's defaults: one project gets a fresh
+    worktree, several get one session folder with a worktree of each repository, as a multi-repo
+    card does. When it ends, every worktree and its temporary branch are removed and the session
+    keeps its transcript; a follow-up message reopens it. The sessions stay until you archive them.
   - Without a project, the run is a one-shot agent in `~/.kermanych/schedules/<id>/` with the
     skills, web search and page reading; its whole answer is stored in the slip, and «Обговорити в
     ЦУК» puts it into the console.
+  - A reminder's projects only place it: it shows in that workspace's «Розклад», and its slip in
+    the feed's scope of its first project.
 - **A scheduled agent only analyses.** It reads, runs tests and the preview and reports; it never
   commits or opens a pull request, cannot ask you anything, and stops at «Посіпака»'s time cap. A
   run the plan's usage limit stops waits for the reset, or is skipped when the next occurrence comes
@@ -4267,10 +4284,11 @@ else sees them and nothing is written to the cloud apart from a run's hidden boa
   week, a day of the month (the 31st means the month's last day), every N hours — always a wall
   clock in your time zone. Editing a schedule never fires a past time, and a one-off time that has
   already passed is refused.
-- **What waits for you.** Creating or changing a reminder and pausing anything happen at once, and
-  the result line has «Скасувати». Creating, changing or resuming an agent task and «запусти
-  зараз» show a card with the project, the editable text, the skills and the next three firings.
-  Deleting always asks.
+- **What waits for you.** Through ЦУК, creating or changing a reminder and pausing anything happen
+  at once, and the result line has «Скасувати». Creating, changing or resuming an agent task and
+  «запусти зараз» show a card with the projects, the editable text, the skills and the next three
+  firings. The form saves on «Створити» / «Зберегти» and opens the saved task; it sends only what
+  you changed, so an untouched schedule is not re-armed. Deleting always asks.
 - **Where to see them.** «Центр сповіщень» has three tabs. «Сповіщення» is the feed: skill changes,
   reminders (with «Готово» and «Відкласти» 10 хв / 1 год), finished runs and runs that were
   skipped or failed, with the reason. Clicking a slip opens its details over the console, the way
@@ -4290,12 +4308,12 @@ else sees them and nothing is written to the cloud apart from a run's hidden boa
   finished agent run takes your reaction in its slip and in the task's run history: «Взято в
   роботу» (the next runs may build on it) or «Не цікаво» (they drop it); press it again to take
   it back. «Розклад» lists the tasks with their next firing and a pause
-  switch; opening one shows its text, skills, «Нотатки для наступного запуску» with «Очистити
-  нотатки» (the next run starts without them; the history keeps them), the run history,
-  «Запустити зараз» and «Видалити». Like
+  switch; opening one shows its projects, text, skills, «Нотатки для наступного запуску» with
+  «Очистити нотатки» (the next run starts without them; the history keeps them), the run history,
+  «Видалити», «Змінити» and «Запустити зараз». Like
   the notepad beside it, «Розклад» shows the workspace picked in the switcher: the tasks of its
-  projects plus reminders and tasks without a project, which belong to no workspace. With no
-  workspace picked, it shows every task.
+  projects plus the personal ones, which belong to no workspace. With no workspace picked, it
+  shows every task.
   «Оновлення» is the changelog (see [Updates and «What's new»](#updates-and-whats-new)).
 - **When Kermanych is closed or the Mac sleeps.** Nothing fires then. While at least one enabled
   task has a firing ahead (or a run going), closing the window keeps Kermanych running with an
@@ -4305,8 +4323,8 @@ else sees them and nothing is written to the cloud apart from a run's hidden boa
   next morning; past that you get a «Пропущено» slip with «Запустити зараз».
 - **Limits.** One run per occurrence; an occurrence that comes while the previous run of the same
   task is still going is skipped. A project run takes an agent slot and waits in the queue like any
-  launch; the precondition checks (signed in, project bound here, skills found) fail it before
-  anything is spent. The latest 50 runs per task and 200 slips are kept.
+  launch; the precondition checks (signed in, every project bound here, skills found) fail it
+  before anything is spent. The latest 50 runs per task and 200 slips are kept.
 
 ## The Менеджмент tab and its assistant
 

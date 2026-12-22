@@ -5,7 +5,7 @@ import type { AddressInfo } from "node:net";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { carriedSecrets, distinctSecrets, dotenvSecrets, SECRETS_FILE_MARK, writeSessionSecrets } from "../src/secrets/session-secrets";
+import { carriedSecrets, distinctSecrets, dotenvSecrets, screenSecrets, SECRETS_FILE_MARK, writeSessionSecrets } from "../src/secrets/session-secrets";
 import { originCredentialEnv } from "../src/git/git-credentials";
 
 // «Секрети під замком» (docs/specs/2026-12-16-session-secrets.md): what Kermanych put within the
@@ -65,6 +65,62 @@ describe("which values are secrets", () => {
       { label: "tester:Admin", value: "short" },
     ]);
     expect(list).toEqual([{ label: "GIT_TOKEN", value: "ghp_same_value" }]);
+  });
+});
+
+describe("what is left unhidden", () => {
+  const commit = (cwd: string) => {
+    git(cwd, ["add", "-A"]);
+    git(cwd, ["-c", "user.email=t@example.com", "-c", "user.name=T", "commit", "-q", "-m", "init"]);
+  };
+  beforeEach(() => git(dir, ["-c", "init.defaultBranch=dev", "init", "-q"]));
+
+  test("a value the tracked code has and a short word or number are skipped; a long token stays hidden", async () => {
+    mkdirSync(join(dir, "src"));
+    writeFileSync(join(dir, "src", "login.ts"), 'export const field = "password";\nconst db = "postgres://app:shop-db-pass-1@localhost/app";\n');
+    // Only in a carried file, even a tracked one: that is the file the lock is for.
+    writeFileSync(join(dir, ".env"), "API_KEY=key-only-in-env-1\n");
+    commit(dir);
+    // In a file git does not track: not the code.
+    writeFileSync(join(dir, "notes.txt"), "sk_live_untracked_value\n");
+    const other = mkdtempSync(join(tmpdir(), "kmq-secrets-other-"));
+    try {
+      git(other, ["-c", "init.defaultBranch=dev", "init", "-q"]);
+      writeFileSync(join(other, "app.ts"), "const host = 'api.dev.platinumcommerce.com';\n");
+      commit(other);
+
+      const { hidden, skipped } = await screenSecrets(
+        [
+          { label: "GIT_TOKEN", value: "ghp_abcdefghijklmnop" },
+          { label: "DATABASE_URL:password", value: "shop-db-pass-1" },
+          { label: "API_KEY", value: "key-only-in-env-1" },
+          { label: "STRIPE_KEY", value: "sk_live_untracked_value" },
+          { label: "tester:admin", value: "password" },
+          { label: "tester:pin", value: "12345678" },
+          { label: "SHOP_PASSWORD", value: "platinumcommerce" },
+          { label: "PEM_KEY", value: "line-one-of-key\nexport const field" },
+        ],
+        [
+          { dir, carryFiles: [".env", "../outside.env"] },
+          { dir: other, carryFiles: [".env"] },
+        ],
+      );
+      expect(hidden.map((s) => s.label)).toEqual(["GIT_TOKEN", "API_KEY", "STRIPE_KEY", "PEM_KEY"]);
+      expect(skipped).toEqual([
+        { label: "DATABASE_URL:password", reason: "in-code" },
+        { label: "tester:admin", reason: "weak" },
+        { label: "tester:pin", reason: "weak" },
+        { label: "SHOP_PASSWORD", reason: "in-code" },
+      ]);
+    } finally {
+      rmSync(other, { recursive: true, force: true });
+    }
+  });
+
+  test("a folder git cannot grep hides everything that is not weak", async () => {
+    const { hidden, skipped } = await screenSecrets([{ label: "GIT_TOKEN", value: "ghp_abcdefghijklmnop" }], [{ dir: join(dir, "gone"), carryFiles: [".env"] }]);
+    expect(hidden.map((s) => s.label)).toEqual(["GIT_TOKEN"]);
+    expect(skipped).toEqual([]);
   });
 });
 

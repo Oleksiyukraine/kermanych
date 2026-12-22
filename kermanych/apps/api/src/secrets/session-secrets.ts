@@ -11,6 +11,7 @@ import { randomUUID } from "node:crypto";
 import { dirname, join, resolve, sep } from "node:path";
 import { parseEnv } from "../env/env-text";
 import { excludeFromGit } from "../git/git-exclude";
+import { runGit } from "../git/run-git";
 import { staticOverlay } from "../runtime/static-overlay";
 
 // One value to hide, and the label it goes by: the card names it, omp's placeholder carries it
@@ -81,6 +82,57 @@ export function distinctSecrets(all: readonly SessionSecret[]): SessionSecret[] 
     seen.add(s.value);
     return true;
   });
+}
+
+// A value left out of the list, and why: `in-code` — the repositories' tracked files already
+// have it, so hiding it protects nothing; `weak` — a short run of letters only or digits only,
+// an ordinary word or number. omp replaces a listed value wherever the model would see it, so
+// either would turn every occurrence in code, paths and URLs into a placeholder (and break a
+// tool enum such as `browser_type_credential`'s `field: password`). The card names them.
+export type SkippedSecret = { label: string; reason: "in-code" | "weak" };
+
+// At most this long and made of letters only or digits only (`password`, `platinum`,
+// `12345678`): a word or a number, not a secret worth a placeholder.
+export const WEAK_SECRET_MAX_LENGTH = 11;
+const WEAK_SECRET_RE = /^(?:\p{L}+|\p{N}+)$/u;
+
+// One repository of the session: its checkout, and the carried files (repo-relative) whose own
+// values do not count as being in its code.
+export type SecretRepo = { dir: string; carryFiles: readonly string[] };
+
+// `value` in a tracked file of `repo`, its carried files aside: `git grep -F -q`, case-sensitive
+// as omp's replacing is. The value goes through stdin, never the process list or any output. A
+// multi-line value (a PEM key) is never a line of code; a failed or slow grep counts as not found,
+// so the value stays hidden.
+async function inRepoCode(repo: SecretRepo, value: string): Promise<boolean> {
+  if (/[\r\n]/.test(value)) return false;
+  // Only files inside the checkout: git refuses a pathspec outside it, and the grep with it.
+  const base = resolve(repo.dir);
+  const exclude = repo.carryFiles
+    .map((f) => resolve(base, f))
+    .filter((p) => p.startsWith(base + sep))
+    .map((p) => `:(top,exclude,literal)${p.slice(base.length + 1).split(sep).join("/")}`);
+  return (await runGit(repo.dir, ["grep", "-q", "-I", "-F", "-f", "-", "--", ".", ...exclude], { input: value, timeoutMs: 10_000 })).ok;
+}
+
+// The distinct values omp should hide, and those left out with the reason. Never throws.
+export async function screenSecrets(all: readonly SessionSecret[], repos: readonly SecretRepo[]): Promise<{ hidden: SessionSecret[]; skipped: SkippedSecret[] }> {
+  const distinct = distinctSecrets(all);
+  const reasons = await Promise.all(
+    distinct.map(async (s): Promise<SkippedSecret["reason"] | undefined> => {
+      if (s.value.length <= WEAK_SECRET_MAX_LENGTH && WEAK_SECRET_RE.test(s.value)) return "weak";
+      const found = await Promise.all(repos.map((r) => inRepoCode(r, s.value)));
+      return found.includes(true) ? "in-code" : undefined;
+    }),
+  );
+  const hidden: SessionSecret[] = [];
+  const skipped: SkippedSecret[] = [];
+  distinct.forEach((s, i) => {
+    const reason = reasons[i];
+    if (reason) skipped.push({ label: s.label, reason });
+    else hidden.push(s);
+  });
+  return { hidden, skipped };
 }
 
 // The first line of a file Kermanych writes: a file without it is the operator's own, and is

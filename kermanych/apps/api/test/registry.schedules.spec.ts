@@ -15,7 +15,7 @@ const task: ScheduleRow = {
   name: "Звіт",
   kind: "agent",
   prompt: "Згенеруй звіт",
-  projectId: "p1",
+  projectIds: ["p1", "p2"],
   skills: ["weekly-report"],
   schedule: { type: "weekly", days: [1, 4], time: "10:00" },
   timeZone: "Europe/Kyiv",
@@ -40,9 +40,16 @@ test("a task round-trips, and a row with a spec this build cannot read is left o
     const file = join(dir, "k.sqlite");
     const r = new RegistryService(file);
     r.putSchedule(task);
-    r.putSchedule({ ...task, id: "t2", kind: "reminder", projectId: undefined, skills: [], schedule: { type: "daily", time: "19:00" } });
+    r.putSchedule({ ...task, id: "t2", kind: "reminder", projectIds: [], skills: [], schedule: { type: "daily", time: "19:00" } });
     expect(r.getSchedule("t1")).toEqual(task);
+    expect(r.getSchedule("t2")!.projectIds).toEqual([]);
     expect(r.listSchedules().map((t) => t.id)).toEqual(["t1", "t2"]);
+    // A row written before the list (docs/specs/2026-12-22-schedule-projects-and-form.md,
+    // decision 6): its one `project_id` is its one project.
+    const older = new Database(file);
+    older.prepare(`UPDATE schedules SET project_ids = NULL, project_id = 'p9' WHERE id = ?`).run("t1");
+    older.close();
+    expect(r.getSchedule("t1")!.projectIds).toEqual(["p9"]);
     // Another version wrote a schedule type this build does not know.
     const other = new Database(file);
     other.prepare(`UPDATE schedules SET spec = ? WHERE id = ?`).run(JSON.stringify({ type: "cron", expr: "* * * * *" }), "t2");
