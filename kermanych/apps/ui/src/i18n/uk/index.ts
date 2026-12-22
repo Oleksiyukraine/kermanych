@@ -4487,6 +4487,9 @@ export const uk = {
       draft: 'Чернетка: тут є ненадісланий текст',
       repos: 'Репозиторії задачі',
       secrets: 'Секрети під замком: {n} — модель бачить лише заглушки. {names}',
+      secretsSkipped: 'Не приховано: {names}.',
+      secretsInCode: 'є в коді',
+      secretsWeak: 'слабкий пароль, змініть його',
     },
     aiMark: {
       label: 'ШІ',

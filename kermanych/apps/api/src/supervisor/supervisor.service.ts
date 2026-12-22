@@ -276,7 +276,7 @@ import { MachineResourcesService } from "../machine/machine-resources.service";
 import { WatchdogService } from "../machine/watchdog.service";
 import { BranchNameService, type BranchContext } from "./branch-name.service";
 import { noAskOverlay } from "../minion/ask-overlay";
-import { carriedSecrets, distinctSecrets, secretsOverlay, writeSessionSecrets, type SessionSecret } from "../secrets/session-secrets";
+import { carriedSecrets, screenSecrets, secretsOverlay, writeSessionSecrets, type SecretRepo, type SessionSecret, type SkippedSecret } from "../secrets/session-secrets";
 import { EARLIER_FINDINGS_MAX, runMemoryBlock, scheduledRunPrompt } from "../schedules/schedule-prompt";
 import { findingBaseCheck } from "../findings/finding-base-check";
 import { EnvFileService } from "../env/env-file.service";
@@ -1566,6 +1566,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
         l.pid = pid;
         if (locked.labels?.length) l.live.hiddenSecrets = locked.labels;
         else delete l.live.hiddenSecrets;
+        if (locked.skipped?.length) l.live.skippedSecrets = locked.skipped;
+        else delete l.live.skippedSecrets;
       },
     };
   }
@@ -1584,15 +1586,21 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
   // of each repository's carried files (and the variables its MCP servers take), its project's
   // `GIT_TOKEN`, its test accounts' passwords — and each https `origin` whose project has a token
   // gets a credential helper in the child's environment, so the agent never needs to read the
-  // token. `labels`: what the card names, undefined when the file was not Kermanych's to write.
+  // token. A value the repositories' tracked files already have, or a short word or number, is
+  // left out (`screenSecrets`): a placeholder there would only garble the code the agent reads.
+  // `labels`: what the card names, undefined when the file was not Kermanych's to write;
+  // `skipped`: the values left out and why, only alongside `labels`.
   // Never throws: the agent starts either way.
-  private async lockSecrets(row: Session | undefined, cwd: string): Promise<{ env: Record<string, string>; labels?: string[] }> {
+  private async lockSecrets(row: Session | undefined, cwd: string): Promise<{ env: Record<string, string>; labels?: string[]; skipped?: SkippedSecret[] }> {
     if (!row || !cwd) return { env: {} };
     try {
       const secrets: SessionSecret[] = [];
+      const repos: SecretRepo[] = [];
       const creds: OriginCredential[] = [];
       for (const { project, dir } of this.secretRepos(row, cwd)) {
-        const carried = carriedSecrets(dir, project.carryFiles ?? [".env"], new Set(Object.keys(mcpLaunchEnv(dir))));
+        const carryFiles = project.carryFiles ?? [".env"];
+        repos.push({ dir, carryFiles });
+        const carried = carriedSecrets(dir, carryFiles, new Set(Object.keys(mcpLaunchEnv(dir))));
         // The bound checkout's token is the project's current one; the worktree's copy may be older.
         const token = (project.localRepoPath && (await this.gitToken(project.localRepoPath))) || carried.find((s) => s.label === "GIT_TOKEN")?.value.trim() || "";
         if (token) secrets.push({ label: "GIT_TOKEN", value: token });
@@ -1602,8 +1610,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
         const url = await this.worktree.originUrl(dir).catch(() => "");
         if (url) creds.push({ url, token, ...(project.gitProvider ? { provider: project.gitProvider } : {}) });
       }
-      const labels = await writeSessionSecrets(cwd, distinctSecrets(secrets));
-      return { env: originCredentialEnv(creds), ...(labels ? { labels } : {}) };
+      const { hidden, skipped } = await screenSecrets(secrets, repos);
+      const labels = await writeSessionSecrets(cwd, hidden);
+      return { env: originCredentialEnv(creds), ...(labels ? { labels, skipped } : {}) };
     } catch (err) {
       console.warn(`[supervisor] secrets of session ${row.id} not locked: ${(err as Error).message}`);
       return { env: {} };

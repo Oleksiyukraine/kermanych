@@ -2438,10 +2438,16 @@ A command that uses the placeholder still gets the real value. Spec:
   - the project's `GIT_TOKEN`;
   - the passwords of the project's test accounts.
 
-  omp ignores values shorter than 8 characters, so Kermanych does not list them. The file is
-  readable by its owner only and goes into the repository's `info/exclude`, so it never reaches a
-  commit. When the folder already has an `.omp/secrets.yml` that Kermanych did not write, that file
-  is left as it is.
+  omp ignores values shorter than 8 characters, so Kermanych does not list them. Two more kinds of
+  value stay unhidden, because omp would replace them in every file, path and URL the model reads
+  (and in a tool's allowed values, such as `browser_type_credential`'s `field: password`):
+  - a value that a tracked file of any of the session's repositories already contains, other
+    than its carried files (`git grep -F`): hiding it protects nothing;
+  - a weak one: at most 11 characters of letters only or digits only (`password`, `12345678`).
+
+  The file is readable by its owner only and goes into the repository's `info/exclude`, so it
+  never reaches a commit. When the folder already has an `.omp/secrets.yml` that Kermanych did not
+  write, that file is left as it is.
 - **git authenticates without the token in the conversation.** For each repository of the session
   whose project has a `GIT_TOKEN` and an https `origin`, the agent's environment gives git a
   credential helper scoped to that `origin`. It answers with the token and the provider's username.
@@ -2450,7 +2456,9 @@ A command that uses the placeholder still gets the real value. Spec:
   «Закоміти», the base sync and «Петля після ПР» no longer tell the agent to read `GIT_TOKEN`.
 - **The card shows it.** A lock with a number in the session card's marks row counts the hidden
   values; its tooltip names them (`GIT_TOKEN`, `DB_ATLAS_URI:password`, `tester:<account>`) and
-  never shows a value. The mark appears once the agent has started since the app launched.
+  never shows a value. It also names each value left unhidden and why: «є в коді» (already in the
+  code) or «слабкий пароль» (weak password — change it). The mark appears once the agent has
+  started since the app launched.
 - **Not covered:** native sessions (Claude Code, Codex in their own terminal), the Менеджмент chat
   and other helper calls. omp's own session files (`~/.omp/agent/sessions`) of a covered session
   keep the placeholders, not the values.

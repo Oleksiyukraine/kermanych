@@ -78,9 +78,10 @@
           <KDecisionMark v-if="needsDecision" :reason="needsDecision" icon-only />
           <KNotNeededMark v-else-if="notNeeded" :reason="notNeeded" icon-only />
           <!-- The session's secrets reach the model only as placeholders
-               (docs/specs/2026-12-16-session-secrets.md): a lock and how many, labels in the tip. -->
+               (docs/specs/2026-12-16-session-secrets.md): a lock and how many, labels in the tip,
+               and the values left unhidden with the reason. -->
           <span v-if="secretsTip" v-tip="secretsTip" class="k-session-card__secrets" role="img" :aria-label="secretsTip">
-            <KIcon name="lock" />{{ session?.hiddenSecrets?.length }}
+            <KIcon name="lock" />{{ session?.hiddenSecrets?.length ?? 0 }}
           </span>
         </span>
         <span v-if="spend" v-tip="spend" class="k-session-card__spend" role="img" :aria-label="spend">
@@ -239,8 +240,15 @@ defineEmits<{ click: []; remove: [] }>();
 const { t } = useI18n();
 const removeTitleLabel = computed(() => props.removeTitle ?? t('kit.sessionCard.remove'));
 const secretsTip = computed(() => {
-  const names = props.session?.hiddenSecrets;
-  return names?.length ? t('kit.sessionCard.secrets', { n: names.length, names: names.join(', ') }) : '';
+  const names = props.session?.hiddenSecrets ?? [];
+  const skipped = props.session?.skippedSecrets ?? [];
+  const parts: string[] = [];
+  if (names.length || skipped.length) parts.push(t('kit.sessionCard.secrets', { n: names.length, names: names.length ? `${names.join(', ')}.` : '' }).trimEnd());
+  if (skipped.length) {
+    const list = skipped.map((s) => `${s.label} (${t(s.reason === 'weak' ? 'kit.sessionCard.secretsWeak' : 'kit.sessionCard.secretsInCode')})`);
+    parts.push(t('kit.sessionCard.secretsSkipped', { names: list.join(', ') }));
+  }
+  return parts.join(' ');
 });
 // The statuses the status dot pulses for. Deliberately not `isRunningStatus` (lib/attention),
 // which also counts `queued` for the attention marks.

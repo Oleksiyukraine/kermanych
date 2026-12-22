@@ -194,6 +194,10 @@ export type Session = {
   // them as a `$$…$$` placeholder. Set at every spawn of its omp child and kept after the child
   // exits; absent before the first spawn since the app started, for a native session, and when none.
   hiddenSecrets?: string[];
+  // Live-only, set alongside `hiddenSecrets`: the values Kermanych did NOT hide, by label, and
+  // why — `in-code`: the session's repositories already have the value in tracked files; `weak`:
+  // a short word or number (letters only or digits only). Absent when none.
+  skippedSecrets?: { label: string; reason: "in-code" | "weak" }[];
   // Live-only: the pty (`TerminalInfo.id`) a native session's harness runs in, while it runs.
   terminalId?: string;
   // Live-only: this agent waits for a slot of the machine resource profile

@@ -4462,6 +4462,9 @@ export const en: MessageSchema = {
       draft: 'Draft: unsent text waits here',
       repos: 'The task’s repositories',
       secrets: 'Secrets locked: {n} — the model sees placeholders only. {names}',
+      secretsSkipped: 'Not hidden: {names}.',
+      secretsInCode: 'already in the code',
+      secretsWeak: 'weak password, change it',
     },
     analysisMark: {
       label: 'analysis',
