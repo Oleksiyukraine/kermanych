@@ -270,6 +270,7 @@ import { removeMcpConfig } from "../native/native-hooks";
 import { analyticsServersIn, mcpLaunchEnv } from "../mcp/mcp-files";
 import { McpService } from "../mcp/mcp.service";
 import { PortGuideService } from "../port-guide/port-guide.service";
+import { GitCredentialService } from "../git-account/git-credential.service";
 import { todayIso } from "../management/management-prompt";
 import { allPrUrls, firstPrUrl } from "./pr-url";
 import { launchAppendFor, launchToolsFor, readsCheckoutOnly, researchProjects } from "./chat-tools";
@@ -822,6 +823,10 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     // versions whose changes reach the UI as `port_guide_update`, and «Попросити прибрати». Optional so
     // specs construct the supervisor without it — then nothing is relayed and the ask is refused.
     @Optional() private portGuides?: PortGuideService,
+    // «Git-акаунти» (docs/specs/2026-12-22-git-account-sign-in.md, decision 15): a project's token is
+    // its `GIT_TOKEN`, else the connected account's. Optional so specs construct the supervisor
+    // without it — then only `GIT_TOKEN` is read.
+    @Optional() private gitCredentials?: GitCredentialService,
   ) {
     this.events$.subscribe((e) => {
       if (e.type === "session_removed") this.lastUpdate.delete(e.sessionId);
@@ -1607,21 +1612,33 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
         repos.push({ dir, carryFiles });
         const carried = carriedSecrets(dir, carryFiles, new Set(Object.keys(mcpLaunchEnv(dir))));
         // The bound checkout's token is the project's current one; the worktree's copy may be older.
-        const token = (project.localRepoPath && (await this.gitToken(project.localRepoPath))) || carried.find((s) => s.label === "GIT_TOKEN")?.value.trim() || "";
+        const token = (project.localRepoPath && (await this.projectGitToken(project.localRepoPath))) || carried.find((s) => s.label === "GIT_TOKEN")?.value.trim() || "";
         if (token) secrets.push({ label: "GIT_TOKEN", value: token });
         secrets.push(...carried);
         for (const a of this.registry.getTesterSettings(project.id).accounts) secrets.push({ label: `tester:${a.name}`, value: a.password });
-        if (!token) continue;
-        const url = await this.worktree.originUrl(dir).catch(() => "");
-        if (url) creds.push({ url, token, ...(project.gitProvider ? { provider: project.gitProvider } : {}) });
+        if (token) {
+          const url = await this.worktree.originUrl(dir).catch(() => "");
+          if (url) creds.push({ url, token, ...(project.gitProvider ? { provider: project.gitProvider } : {}) });
+        }
       }
+      const binding = this.browser?.bindingFor(row.id);
+      if (this.gitCredentials && binding) creds.push(...(await this.gitCredentials.askCredentials(this.secretRepos(row, cwd), binding.url)));
       const { hidden, skipped } = await screenSecrets(secrets, repos);
       const labels = await writeSessionSecrets(cwd, hidden);
-      return { env: originCredentialEnv(creds), ...(labels ? { labels, skipped } : {}) };
+      return { env: originCredentialEnv(creds, process.env, binding?.token), ...(labels ? { labels, skipped } : {}) };
     } catch (err) {
       console.warn(`[supervisor] secrets of session ${row.id} not locked: ${(err as Error).message}`);
       return { env: {} };
     }
+  }
+
+  // The bound checkout of `projectId` when it is one of the session's repositories: its own
+  // project, or another repository of a multi-repo task. The credential route's whole scope check.
+  credentialRepo(s: Session, projectId: string): { repoPath: string } | undefined {
+    const project = this.registry.listProjects().find((p) => p.id === projectId);
+    if (!project?.localRepoPath) return undefined;
+    const mine = s.projectId === projectId || this.crossRepoEntries(s).entries.some((e) => e.project.id === projectId);
+    return mine ? { repoPath: project.localRepoPath } : undefined;
   }
 
   // A run no operator answers while it is in flight: «Посіпака», «Тестування», a scheduled run.
@@ -6998,8 +7015,16 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy {
     return { dirty, unpushed };
   }
 
-  // The bound repo's `GIT_TOKEN`, "" without one (or without the env service, as in specs).
+  // The token for the bound repo (docs/specs/2026-12-22-git-account-sign-in.md, decision 15): its
+  // `GIT_TOKEN`, else the connected Git account's current one, "" with neither.
   private async gitToken(repoPath: string): Promise<string> {
+    if (this.gitCredentials) return this.gitCredentials.token(repoPath);
+    return this.projectGitToken(repoPath);
+  }
+
+  // The bound repo's `GIT_TOKEN`, "" without one (or without the env service, as in specs).
+  private async projectGitToken(repoPath: string): Promise<string> {
+    if (this.gitCredentials) return this.gitCredentials.projectToken(repoPath);
     try {
       const env = await this.envFile?.read(repoPath);
       return env?.entries.find((e) => e.key === "GIT_TOKEN")?.value.trim() ?? "";

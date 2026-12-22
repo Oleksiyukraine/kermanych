@@ -7,14 +7,35 @@
 // Authorization header. Refusals the wizard reacts to carry a stable message
 // (`target_not_empty`, `invalid_clone_request`, `token_invalid`, `git_host_rate_limited`);
 // anything else is git's or the host's own sentence.
-import { BadRequestException, Body, Controller, Get, NotFoundException, Param, Post } from "@nestjs/common";
+import { BadRequestException, Body, Controller, Get, NotFoundException, Param, Post, Req } from "@nestjs/common";
 import { GIT_PROVIDER_DEFAULT_HOST, GIT_PROVIDER_NAMES, isGitProvider, type GitCloneState, type GitInspect, type GitProvider, type GitRepo } from "@kermanych/core";
 import { GitSetupService } from "../git/git-setup.service";
+import { GitAccountService } from "../git-account/git-account.service";
 import { createGitHost, GitHostHttpError, type GitHost } from "../git-host";
+
+type Authed = { user: { id: string } };
+
+// «Git-акаунти» (docs/specs/2026-12-22-git-account-sign-in.md, decision 9): with `account: true`
+// instead of a token, a wizard request works with the signed-in person's connected account of
+// `provider`, whose token the api reads itself — it never travels to the UI. Only the host
+// Kermanych's registration lives on (github.com, gitlab.com, bitbucket.org).
+type CredentialBody = { token?: unknown; provider?: unknown; account?: unknown };
 
 @Controller()
 export class GitController {
-  constructor(private git: GitSetupService) {}
+  constructor(
+    private git: GitSetupService,
+    private accounts: GitAccountService,
+  ) {}
+
+  // The token a request authenticates with: its own, or its provider's connected account's.
+  private async tokenOf(b: CredentialBody, userId: string): Promise<string> {
+    if (b?.account !== true) return String(b?.token ?? "");
+    if (!isGitProvider(b.provider)) throw new BadRequestException("unknown git provider");
+    const token = await this.accounts.accessToken(b.provider, userId);
+    if (!token) throw new BadRequestException("git_account_missing");
+    return token;
+  }
 
   @Post("git/inspect")
   async inspect(@Body() b: { path?: string }): Promise<GitInspect> {
@@ -27,22 +48,24 @@ export class GitController {
   }
 
   @Post("git/remote-head")
-  async remoteHead(@Body() b: { url?: string; token?: string; provider?: unknown }): Promise<{ defaultBranch: string | null }> {
+  async remoteHead(@Body() b: { url?: string } & CredentialBody, @Req() req: Authed): Promise<{ defaultBranch: string | null }> {
+    const token = await this.tokenOf(b, req.user.id);
     try {
-      return { defaultBranch: await this.git.remoteHead(String(b?.url ?? ""), String(b?.token ?? ""), isGitProvider(b?.provider) ? b.provider : undefined) };
+      return { defaultBranch: await this.git.remoteHead(String(b?.url ?? ""), token, isGitProvider(b?.provider) ? b.provider : undefined) };
     } catch (err) {
       throw new BadRequestException((err as Error).message);
     }
   }
 
   @Post("git/clone")
-  async clone(@Body() b: { url?: string; parentDir?: string; dirName?: string; token?: string; provider?: unknown }): Promise<GitCloneState> {
+  async clone(@Body() b: { url?: string; parentDir?: string; dirName?: string } & CredentialBody, @Req() req: Authed): Promise<GitCloneState> {
+    const token = await this.tokenOf(b, req.user.id);
     try {
       return await this.git.clone({
         url: String(b?.url ?? ""),
         parentDir: String(b?.parentDir ?? ""),
         dirName: String(b?.dirName ?? ""),
-        token: String(b?.token ?? ""),
+        token,
         ...(isGitProvider(b?.provider) ? { provider: b.provider } : {}),
       });
     } catch (err) {
@@ -65,8 +88,8 @@ export class GitController {
   }
 
   @Post("git-host/token-check")
-  async tokenCheck(@Body() b: HostRequest): Promise<{ login: string }> {
-    const { provider, host } = hostOf(b);
+  async tokenCheck(@Body() b: HostRequest, @Req() req: Authed): Promise<{ login: string }> {
+    const { provider, host } = hostOf({ ...b, token: await this.tokenOf(b, req.user.id), ...(b?.account === true ? { server: "" } : {}) });
     try {
       const { login } = await host.user();
       return { login };
@@ -76,8 +99,8 @@ export class GitController {
   }
 
   @Post("git-host/repos")
-  async repos(@Body() b: HostRequest): Promise<GitRepo[]> {
-    const { provider, host } = hostOf(b);
+  async repos(@Body() b: HostRequest, @Req() req: Authed): Promise<GitRepo[]> {
+    const { provider, host } = hostOf({ ...b, token: await this.tokenOf(b, req.user.id), ...(b?.account === true ? { server: "" } : {}) });
     try {
       return await host.repos();
     } catch (err) {
@@ -86,7 +109,7 @@ export class GitController {
   }
 }
 
-type HostRequest = { provider?: unknown; server?: unknown; token?: unknown };
+type HostRequest = { provider?: unknown; server?: unknown; token?: unknown; account?: unknown };
 
 // The host a wizard request names: GitLab's server is the operator's (gitlab.com by default),
 // GitHub's and Bitbucket's are fixed. An unknown provider or an empty token is refused first.

@@ -390,3 +390,5 @@ export {
   insertTestRunMessage,
   recordTestRunReply,
 } from "./testing";
+export type { GitOAuthGrant } from "./git-apps";
+export { GIT_APPS, GITHUB_APP_INSTALL_URL, GIT_OAUTH_REDIRECT, GitOAuthRefused, bitbucketGrant } from "./git-apps";

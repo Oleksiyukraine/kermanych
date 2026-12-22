@@ -30,6 +30,7 @@ import {
 import type { RegistryService } from "../registry/registry.service";
 import type { PrSource, SessionPrRepo } from "../supervisor/supervisor.service";
 import { hasShot, readEvidence, readShot, withEvidence, writeEvidence } from "../shots/shot-store";
+import { GITHUB_APP_INSTALL_URL } from "@kermanych/cloud";
 import { createGitHost } from "./index";
 import { GitHostHttpError, GitHostRefusal, hostFailure, type EvidenceShot, type GitHost, type HostPull } from "./git-host";
 
@@ -195,7 +196,8 @@ function failure(err: unknown, provider: GitProvider, repo: RepoRef | null): str
   switch (hostFailure(err)) {
     case "no_access": {
       const status = err instanceof GitHostHttpError ? ` (${err.status})` : "";
-      return `${name} refused the request${status}: the project's Git token cannot do this on ${repo?.path ?? "this repository"}. Check the token and its permissions in the project's settings → Git.`;
+      const install = provider === "github" ? ` On a connected Git account, Kermanych Git may not be installed for this repository's owner: ${GITHUB_APP_INSTALL_URL}.` : "";
+      return `${name} refused the request${status}: the project's Git token or connected Git account cannot do this on ${repo?.path ?? "this repository"}. Check the token and its permissions in the project's settings → Git.${install}`;
     }
     case "rate_limited":
       return `${name}'s API rate limit for this token is spent. Try again later.`;
@@ -229,7 +231,8 @@ async function targetOf(deps: PrToolsDeps, sessionId: string, args: Record<strin
   if (!src.token) {
     // A GitHub project that relied on the machine's `gh` login keeps working; the loop does not.
     const fallback = src.provider === "github" ? await deps.ghToken() : "";
-    if (!fallback) throw new Refused(`«${r.name}» has no Git token: set GIT_TOKEN in the project's settings → Git.`);
+    if (!fallback)
+      throw new Refused(`«${r.name}» has no Git token: set GIT_TOKEN in the project's settings → Git, or sign in to ${GIT_PROVIDER_NAMES[src.provider]} in Kermanych's settings → «Git-акаунти».`);
     host = createGitHost(src.provider, src.host.host, fallback);
   }
   return { s, r, provider: src.provider, host, remote: src.remote, stored: src.stored };
