@@ -1693,7 +1693,7 @@ export const en: MessageSchema = {
       pick: 'Choose a folder…',
       quick: 'Quick create: no folder on this machine',
       token: {
-        lead: 'The token is the key the agent uses to send its work to {host} and open pull requests. It is kept only on this machine, in the project’s .env file.',
+        lead: 'For the agent to send its work to {host} and open pull requests, sign in to your account (kept only on this machine) or paste a token — it goes into the project’s .env file.',
         signIn: 'Sign in with {host}',
         orToken: 'Or paste a token',
         provider: 'Where the repository lives',
@@ -2317,7 +2317,7 @@ export const en: MessageSchema = {
       secrets: 'Secrets',
       source: {
         token: 'Works through GIT_TOKEN.',
-        account: 'Works through the {provider} account @{login}.',
+        account: "Works through the {provider} account {'@'}{login}.",
         relogin: '{provider} account: you need to sign in again.',
         toAccounts: 'Git accounts',
         unreachable: 'Kermanych Git has no access to this repository.',
@@ -6473,9 +6473,9 @@ export const en: MessageSchema = {
   },
   gitAccounts: {
     signIn: 'Sign in',
-    connectedAs: 'Connected as @{login}',
+    connectedAs: "Connected as {'@'}{login}",
     disconnect: 'Disconnect',
-    relogin: 'You need to sign in again (@{login}).',
+    relogin: "You need to sign in again ({'@'}{login}).",
     revoke: 'Revoke access on {host}',
     gitlabOnly: 'gitlab.com only. A self-managed GitLab server keeps using GIT_TOKEN.',
     desktopOnly: 'Signing in works only in the desktop app. Here, put a token in the project’s GIT_TOKEN.',
