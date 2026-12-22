@@ -319,12 +319,14 @@ const EXPLORATORY_TESTER = [
 
 // How git authenticates in a Kermanych session (docs/specs/2026-12-16-session-secrets.md): the
 // supervisor gives the omp child a credential helper scoped to each repository's https `origin`
-// that answers with the project's Git token, so a plain `git push`/`git fetch` is the project's
+// that answers with the project's Git token (or asks the api for the connected Git account's,
+// docs/specs/2026-12-22-git-account-sign-in.md), so a plain `git push`/`git fetch` is the project's
 // account and the token never enters the model's context. ONE wording for every block that pushes
 // or fetches, so they never drift.
 export const GIT_AUTH_RULE =
-  "Git authentication is Kermanych's: its environment already gives git the project's Git token for this " +
-  "repository's `origin`, so run plain `git push`/`git fetch` — they authenticate as the project's account, not " +
+  "Git authentication is Kermanych's: its environment already gives git the project's Git token (or the operator's " +
+  "connected Git account) for this repository's `origin`, so run plain `git push`/`git fetch` — they authenticate as " +
+  "the project's account, not " +
   "whatever ambient credential the machine has. Never read `GIT_TOKEN` from `.env`, and never put a token on a " +
   "command line, in a URL or in git config. An SSH `origin`, or a project without a token, uses the machine's own " +
   "credentials. If git refuses with a 401/403/404, report git's error as it is rather than hunting for the token.";

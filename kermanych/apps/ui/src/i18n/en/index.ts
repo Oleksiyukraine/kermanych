@@ -761,7 +761,7 @@ export const en: MessageSchema = {
         closed: 'closed without merging',
         notFound: 'PR not found',
         unsupported: 'unknown git provider',
-        noAccess: 'no access (check GIT_TOKEN)',
+        noAccess: 'no access (check GIT_TOKEN or the Git account)',
         rateLimited: '{host} API rate limit',
         offline: 'no network',
         error: 'could not check',
@@ -1694,7 +1694,9 @@ export const en: MessageSchema = {
       pick: 'Choose a folder…',
       quick: 'Quick create: no folder on this machine',
       token: {
-        lead: 'The token is the key the agent uses to send its work to {host} and open pull requests. It is kept only on this machine, in the project’s .env file.',
+        lead: 'For the agent to send its work to {host} and open pull requests, sign in to your account (kept only on this machine) or paste a token — it goes into the project’s .env file.',
+        signIn: 'Sign in with {host}',
+        orToken: 'Or paste a token',
         provider: 'Where the repository lives',
         server: 'Server',
         serverHint: 'Your GitLab’s address if it is not gitlab.com: for example, gitlab.company.com.',
@@ -1710,6 +1712,8 @@ export const en: MessageSchema = {
         skip: 'Skip',
       },
       repo: {
+        installApp: 'Install Kermanych Git in an organisation…',
+        reload: 'Reload list',
         tabs: {
           url: 'By URL',
           remote: 'Project repository',
@@ -1766,6 +1770,7 @@ export const en: MessageSchema = {
       },
       errors: {
         tokenInvalid: '{host} did not accept this token. Check that it was copied in full and has not expired.',
+        accountMissing: 'You are not signed in to {host} on this machine. Sign in or paste a token.',
         rateLimited: '{host} is limiting requests for now. Wait a minute and try again.',
         targetNotEmpty: 'A folder with this name already exists and is not empty. Go back and pick another folder or name.',
         invalidClone: 'Check the repository URL, the folder and the name: one of them is empty or invalid.',
@@ -2247,6 +2252,11 @@ export const en: MessageSchema = {
         sub: 'session, plan, queue',
         blurb: 'Who you are in Kermanych, what is left in your provider plan, and what has not reached the cloud.',
       },
+      'app-git': {
+        label: 'Git accounts',
+        sub: 'GitHub, GitLab, Bitbucket',
+        blurb: 'Sign in once on this machine, and projects without GIT_TOKEN work through your account.',
+      },
     },
     agentKind: {
       session: 'own session',
@@ -2306,6 +2316,15 @@ export const en: MessageSchema = {
       conventions: 'PR and commit conventions (fallback when the repo has none)',
       conventionsPlaceholder: 'Empty — Kermanych will use its own defaults',
       secrets: 'Secrets',
+      source: {
+        token: 'Works through GIT_TOKEN.',
+        account: "Works through the {provider} account {'@'}{login}.",
+        relogin: '{provider} account: you need to sign in again.',
+        toAccounts: 'Git accounts',
+        unreachable: 'Kermanych Git has no access to this repository.',
+        install: 'Install Kermanych Git…',
+        none: 'No GIT_TOKEN. Sign in to {provider} in «Git accounts» or paste a token below.',
+      },
       secretsNote:
         'The value lives in {env} of the bound folder, is copied into every session working folder, and never goes to the cloud.',
       token: 'Git token (GIT_TOKEN)',
@@ -3958,7 +3977,7 @@ export const en: MessageSchema = {
   prLoop: {
     unavailable: {
       unsupported_host: 'loop unavailable: the project’s git provider is unknown — set it in settings → Git',
-      no_token: 'loop unavailable: no GIT_TOKEN',
+      no_token: 'loop unavailable: no GIT_TOKEN and no Git account',
       no_access: 'loop unavailable: the token has no access to the repository',
       rate_limited: 'loop waiting: {host} rate limit reached',
       offline: 'loop waiting: {host} does not answer',
@@ -4028,7 +4047,7 @@ export const en: MessageSchema = {
       modeAuto: 'Auto — passes CI and comments to the agent by itself',
       modeManual: 'Manual — shows the feedback and waits for «Pass to the agent»',
       rounds: 'Rounds in a row without you',
-      note: 'Kermanych watches the CI and review comments of the session’s open PR and passes them to the agent. Comments from people without access to the repository are passed by hand only. Needs GIT_TOKEN.',
+      note: 'Kermanych watches the CI and review comments of the session’s open PR and passes them to the agent. Comments from people without access to the repository are passed by hand only. Needs GIT_TOKEN or a Git account.',
     },
   },
   kit: {
@@ -5344,7 +5363,7 @@ export const en: MessageSchema = {
     pr_conflict_busy: 'The agent is working — press “Fix” once its turn ends.',
     pr_conflict_dirty: 'The branch has uncommitted changes ({count}): {files}. Press “Commit” in the “Finish the session” window first.',
     pr_conflict_no_base: 'Nothing to merge: the base branch {base} is not set or not on origin.',
-    pr_conflict_fetch_failed: 'Could not fetch origin/{base} — check the network and the project’s GIT_TOKEN.',
+    pr_conflict_fetch_failed: 'Could not fetch origin/{base} — check the network, the project’s GIT_TOKEN or the Git account.',
     pr_conflict_merge_failed: 'git merge origin/{base} failed: {reason}',
     pr_conflict_not_agent: 'A conflict can be fixed only in an open agent session with a branch.',
     image: {
@@ -6486,6 +6505,25 @@ export const en: MessageSchema = {
       connected: 'Slack connected — Kermanych answers questions in {channel}',
       tokenSaved: 'Slack tokens saved on this machine',
       disconnected: 'Slack disconnected',
+    },
+  },
+  gitAccounts: {
+    signIn: 'Sign in',
+    connectedAs: "Connected as {'@'}{login}",
+    disconnect: 'Disconnect',
+    relogin: "You need to sign in again ({'@'}{login}).",
+    revoke: 'Revoke access on {host}',
+    gitlabOnly: 'gitlab.com only. A self-managed GitLab server keeps using GIT_TOKEN.',
+    desktopOnly: 'Signing in works only in the desktop app. Here, put a token in the project’s GIT_TOKEN.',
+    note: 'The sign-in is kept on this machine only. When a project has GIT_TOKEN, the token is used.',
+    device: {
+      lead: 'Enter this code on the GitHub page that opened in your browser:',
+      copy: 'Copy',
+      copied: 'Code copied',
+      waiting: 'Waiting for approval on GitHub…',
+      cancel: 'Cancel',
+      expired: 'The code expired. Start again.',
+      denied: 'Sign-in was denied on GitHub. You can start again.',
     },
   },
   releaseSlack: {

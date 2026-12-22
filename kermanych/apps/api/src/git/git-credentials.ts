@@ -41,9 +41,16 @@ export function credentialEnv(token: string, url?: string, provider?: GitProvide
   return env;
 }
 
-// One repository of an agent session whose project has a Git token: its `origin`, the token and
-// the project's provider (else the one the URL's host says).
-export type OriginCredential = { url: string; token: string; provider?: GitProvider };
+// One repository of an agent session git should authenticate to as the project's account: its
+// `origin`, the project's provider (else the one the URL's host says), and either the project's
+// own `GIT_TOKEN`, or — a project on a connected Git account (docs/specs/2026-12-22-git-account-
+// sign-in.md, decision 16) — `ask`: the local api's URL that answers with the account's current
+// token. An account token lives 2–8 hours, longer sessions outlive it, so it is never handed over
+// at spawn: the helper asks at every git call, with the session's bearer (`askBearer` below).
+export type OriginCredential = { url: string; provider?: GitProvider } & ({ token: string } | { ask: string });
+
+// The variable carrying the session's bearer for every `ask` helper of one environment.
+export const GIT_ASK_TOKEN_ENV = "KERMANYCH_GIT_ASK_TOKEN";
 
 // What an agent's own git needs to push and fetch as the project's account without ever reading
 // the token (docs/specs/2026-12-16-session-secrets.md): for each https `origin`, a credential
@@ -52,8 +59,11 @@ export type OriginCredential = { url: string; token: string; provider?: GitProvi
 // other one (another repository without a token, a read-only copy, an ssh remote). Both the URL
 // with `.git` and without it, since git matches the path exactly. The token rides its own
 // variable, `KERMANYCH_GIT_TOKEN_<n>`, never the command line: omp hides the values of such
-// variables from the model. Appended after any `GIT_CONFIG_*` entries `base` already has.
-export function originCredentialEnv(repos: readonly OriginCredential[], base: NodeJS.ProcessEnv = process.env): Record<string, string> {
+// variables from the model. An `ask` repository's helper runs `curl` against its URL
+// (`KERMANYCH_GIT_ASK_<n>`) with `askBearer` (GIT_ASK_TOKEN_ENV); the api answers in git's own
+// `username=… / password=…` lines, and nothing (a failed request) when it has no token to give.
+// Appended after any `GIT_CONFIG_*` entries `base` already has.
+export function originCredentialEnv(repos: readonly OriginCredential[], base: NodeJS.ProcessEnv = process.env, askBearer?: string): Record<string, string> {
   const env: Record<string, string> = {};
   let n = Number(base.GIT_CONFIG_COUNT) || 0;
   const add = (key: string, value: string) => {
@@ -63,10 +73,20 @@ export function originCredentialEnv(repos: readonly OriginCredential[], base: No
   };
   repos.forEach((r, i) => {
     const scope = httpsScope(r.url);
-    if (!scope || !r.token) return;
-    const variable = `KERMANYCH_GIT_TOKEN_${i}`;
-    env[variable] = r.token;
-    const helper = `!f() { test "$1" = get && echo username=${tokenUsername(r.provider ?? detectGitProvider(r.url))} && echo "password=$${variable}"; }; f`;
+    if (!scope) return;
+    let helper: string;
+    if ("ask" in r) {
+      if (!r.ask || !askBearer) return;
+      const variable = `KERMANYCH_GIT_ASK_${i}`;
+      env[variable] = r.ask;
+      env[GIT_ASK_TOKEN_ENV] = askBearer;
+      helper = `!f() { test "$1" = get && curl -fsS -m 20 -H "Authorization: Bearer $${GIT_ASK_TOKEN_ENV}" "$${variable}"; }; f`;
+    } else {
+      if (!r.token) return;
+      const variable = `KERMANYCH_GIT_TOKEN_${i}`;
+      env[variable] = r.token;
+      helper = `!f() { test "$1" = get && echo username=${tokenUsername(r.provider ?? detectGitProvider(r.url))} && echo "password=$${variable}"; }; f`;
+    }
     for (const url of [scope, `${scope}.git`]) {
       add(`credential.${url}.helper`, "");
       add(`credential.${url}.helper`, helper);

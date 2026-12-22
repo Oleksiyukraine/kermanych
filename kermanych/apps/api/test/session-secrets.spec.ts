@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -194,5 +196,42 @@ describe("git credentials per origin", () => {
 
   test("no token, no entries", () => {
     expect(originCredentialEnv([{ url: "https://github.com/acme/app.git", token: "" }], env)).toEqual({});
+  });
+
+  // «Git-акаунти» (docs/specs/2026-12-22-git-account-sign-in.md, decision 16): an account's token
+  // expires within hours, so the helper asks the api at every call, with the session's bearer.
+  test("an account repository's helper asks the api for the current token with the session's bearer", async () => {
+    const tokens = ["ghu_first", "ghu_renewed"];
+    const server = createServer((req, res) => {
+      if (req.headers.authorization !== "Bearer session-bearer" || !req.url?.includes("project=p1")) {
+        res.writeHead(404).end();
+        return;
+      }
+      res.writeHead(200, { "content-type": "text/plain" }).end(`username=x-access-token\npassword=${tokens.shift()}\n`);
+    });
+    const listening = Promise.withResolvers<void>();
+    server.listen(0, "127.0.0.1", listening.resolve);
+    await listening.promise;
+    const port = (server.address() as AddressInfo).port;
+    const fillAsync = (url: string, extra: Record<string, string>): Promise<Record<string, string>> => {
+      const { promise, resolve, reject } = Promise.withResolvers<Record<string, string>>();
+      const p = execFile("git", ["credential", "fill"], { cwd: dir, env: { ...env, ...extra } }, (err, out) =>
+        err ? reject(err) : resolve(Object.fromEntries(out.trim().split("\n").map((l) => l.split("=", 2) as [string, string]))),
+      );
+      p.stdin!.end(`url=${url}\n\n`);
+      return promise;
+    };
+    try {
+      const ask = `http://127.0.0.1:${port}/api/git/credential?project=p1`;
+      const extra = originCredentialEnv([{ url: "https://github.com/acme/app.git", provider: "github", ask }], env, "session-bearer");
+      expect(Object.values(extra).join("\n")).not.toContain("ghu_");
+      expect(await fillAsync("https://github.com/acme/app.git", extra)).toMatchObject({ username: "x-access-token", password: "ghu_first" });
+      expect(await fillAsync("https://github.com/acme/app.git", extra)).toMatchObject({ password: "ghu_renewed" });
+      expect(await fillAsync("https://github.com/acme/other.git", extra)).toMatchObject({ username: "ambient" });
+      const stranger = originCredentialEnv([{ url: "https://github.com/acme/app.git", ask }], env, "wrong-bearer");
+      await expect(fillAsync("https://github.com/acme/app.git", stranger)).rejects.toThrow();
+    } finally {
+      server.close();
+    }
   });
 });

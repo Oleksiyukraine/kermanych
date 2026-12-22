@@ -26,6 +26,8 @@ import { claudeMcpConfigPath, claudeSettingsPath, codexConfigArgs, codexHookPath
 import { BrowserMcpService } from "../browser/browser-mcp.service";
 import { MCP_TOKEN_ENV, MCP_URL_ENV, ompMcpBridgePath } from "../runtime/omp-mcp-bridge";
 import { mcpLaunchEnv } from "../mcp/mcp-files";
+import { GitCredentialService } from "../git-account/git-credential.service";
+import { originCredentialEnv } from "../git/git-credentials";
 import { MachineResourcesService } from "../machine/machine-resources.service";
 
 // `settled`: a turn just came to rest at `status` — the supervisor checks the tree for a merge
@@ -489,6 +491,10 @@ export class NativeSessionService implements OnModuleInit, OnModuleDestroy {
     // claude gets its CLAUDE_CODE_* limits, and every harness the lower
     // priority. Optional so specs construct the service without it — then nothing is limited.
     @Optional() private resources?: MachineResourcesService,
+    // «Git-акаунти» (docs/specs/2026-12-22-git-account-sign-in.md, decision 16): a project on the
+    // person's connected Git account gets the asking credential helper here too. A project with
+    // `GIT_TOKEN` keeps what native sessions always had: the machine's own credentials.
+    @Optional() private gitCredentials?: GitCredentialService,
   ) {
     this.sub = this.terminal.events$.subscribe((e) => {
       if (e.type !== "exit") return;
@@ -571,6 +577,7 @@ export class NativeSessionService implements OnModuleInit, OnModuleDestroy {
     const prompt = opts.prompt?.trim() ? opts.prompt : undefined;
     const mcp = this.browser?.bindingFor(session.id);
     const { file, args } = await this.command(session, cwd, opts.resume, prompt, mcp);
+    const asks = project && mcp && this.gitCredentials ? await this.gitCredentials.askCredentials([{ project, dir: cwd }], mcp.url) : [];
 
     const run = { token, status: prompt ? "queued" : this.settled(session.id) } as Run;
     run.exited = new Promise<void>((resolve) => (run.onExit = resolve));
@@ -586,6 +593,7 @@ export class NativeSessionService implements OnModuleInit, OnModuleDestroy {
           // The variables the folder's MCP files reference, from its `.env`, under every key of
           // Kermanych's own (docs/specs/2026-11-14-project-mcp-servers.md, decision 6).
           ...mcpLaunchEnv(cwd),
+          ...(asks.length ? originCredentialEnv(asks, process.env, mcp?.token) : {}),
           [NATIVE_URL_ENV]: `http://127.0.0.1:${port}/api/native/${session.id}`,
           [NATIVE_TOKEN_ENV]: token,
           // omp's bridge reads the browser server from here, and codex its bearer

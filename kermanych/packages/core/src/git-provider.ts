@@ -136,3 +136,29 @@ export function pullWebUrl(r: PullRef): string {
 export function tokenUsername(provider: GitProvider | undefined): string {
   return provider === "gitlab" ? "oauth2" : provider === "bitbucket" ? "x-token-auth" : "x-access-token";
 }
+
+/**
+ * A git host account connected on this machine (docs/specs/2026-12-22-git-account-sign-in.md):
+ * Kermanych's own registration on GitHub, gitlab.com or Bitbucket Cloud, signed in once.
+ * `relogin`: the host no longer accepts its refresh token — the person signs in again.
+ */
+export type GitAccount = { provider: GitProvider; login: string; state: "ok" | "relogin" };
+
+/** GitHub's device-flow step the person completes on github.com: the code to enter there. */
+export type GitDeviceCode = { userCode: string; verificationUri: string; expiresIn: number; interval: number };
+
+/**
+ * What a project talks to its git host with (decisions 3 and 11): its own `GIT_TOKEN` (always
+ * first), else the connected account of its provider, else nothing. `account` carries whether
+ * the account can see the repository (`reachable`; unknown when it was not asked) and, for a
+ * GitHub repository Kermanych's App is not installed on, the page that installs it.
+ */
+export type GitCredentialSource =
+  | { kind: "token" }
+  | { kind: "account"; provider: GitProvider; login: string; state: GitAccount["state"]; reachable?: boolean; installUrl?: string }
+  | { kind: "none"; provider?: GitProvider; accountAvailable: boolean };
+
+/** The hosts Kermanych's registrations live on: a self-managed GitLab keeps `GIT_TOKEN` (decision 7). */
+export function accountHostOf(provider: GitProvider, host: string | undefined): boolean {
+  return (host ?? GIT_PROVIDER_DEFAULT_HOST[provider]) === GIT_PROVIDER_DEFAULT_HOST[provider];
+}

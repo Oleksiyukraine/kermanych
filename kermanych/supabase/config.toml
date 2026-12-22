@@ -429,6 +429,14 @@ deno_version = 2
 enabled = true
 verify_jwt = true
 
+# git-oauth — Bitbucket's code exchange and token refresh for Git accounts
+# (docs/specs/2026-12-22-git-account-sign-in.md, decision 14): the only step that needs the
+# OAuth client's secret. verify_jwt = true: only a signed-in Kermanych user may call it.
+# Secrets BITBUCKET_GIT_CLIENT_ID / BITBUCKET_GIT_SECRET from supabase/functions/.env locally.
+[functions.git-oauth]
+enabled = true
+verify_jwt = true
+
 [analytics]
 enabled = true
 port = 54427

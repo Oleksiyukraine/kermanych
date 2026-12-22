@@ -94,6 +94,9 @@ import type {
   GitInspect,
   GitRepo,
   GitProvider,
+  GitAccount,
+  GitCredentialSource,
+  GitDeviceCode,
   GitCloneState,
   DraftedSteps,
   RefinedSteps,
@@ -502,6 +505,16 @@ export type ReleaseNoteSent = { channelName: string; ts: string };
 export type TestRunStartTarget = { kind: 'branch'; branch: string } | { kind: 'session'; sessionId: string };
 export type TestRunStartInput = { projectId: string; target: TestRunStartTarget } & ({ scenarioId: string } | { exploration: { hint: string } });
 export type TestingCopy = { id: string; branch: string; path: string; lastUsedAt: string; busy: boolean };
+
+// How a wizard call reaches the host: a token (with the provider it is for), or the account
+// connected on this machine for the provider (always its default host).
+export type GitAuth = { token: string; provider: GitProvider } | { account: true; provider: GitProvider };
+export type GitHostTarget = { provider: GitProvider; server?: string; token: string } | { provider: GitProvider; account: true };
+export type GitDevicePoll =
+  | { status: 'pending'; interval: number }
+  | { status: 'done'; account: GitAccount }
+  | { status: 'expired' }
+  | { status: 'denied' };
 
 export const api = {
   // LOCAL project rows. Creation and deletion live in the cloud (see stores/projects.ts);
@@ -1188,10 +1201,11 @@ export const api = {
   gitInspect: (path: string): Promise<GitInspect> => post<GitInspect>('/git/inspect', { path }),
   // `provider` picks the username git presents the token under (docs/specs/2026-12-07-git-providers.md,
   // decision 10): a self-managed GitLab's host does not say it.
-  gitRemoteHead: (url: string, token?: string, provider?: GitProvider): Promise<{ defaultBranch: string | null }> =>
-    post<{ defaultBranch: string | null }>('/git/remote-head', { url, ...(token ? { token } : {}), ...(provider ? { provider } : {}) }),
+  // `auth` is a token, or this machine's account for the provider (docs/specs/2026-12-22-git-account-sign-in.md).
+  gitRemoteHead: (url: string, auth?: GitAuth): Promise<{ defaultBranch: string | null }> =>
+    post<{ defaultBranch: string | null }>('/git/remote-head', { url, ...(auth ?? {}) }),
   // Answers the job in `cloning`; every later state arrives as the `git_clone` server event.
-  gitClone: (body: { url: string; parentDir: string; dirName: string; token?: string; provider?: GitProvider }): Promise<GitCloneState> =>
+  gitClone: (body: { url: string; parentDir: string; dirName: string } & Partial<GitAuth>): Promise<GitCloneState> =>
     post<GitCloneState>('/git/clone', body),
   gitCloneState: (jobId: string): Promise<GitCloneState> =>
     get<GitCloneState>(`/git/clone/${encodeURIComponent(jobId)}`),
@@ -1199,10 +1213,23 @@ export const api = {
     post<GitCloneState>(`/git/clone/${encodeURIComponent(jobId)}/cancel`, {}),
   // The wizard's «Перевірити» and step 2's repository list, on the chosen provider. `server` is a
   // GitLab host (gitlab.com when absent); the api ignores it for the other two.
-  gitHostTokenCheck: (body: { provider: GitProvider; server?: string; token: string }): Promise<{ login: string }> =>
+  gitHostTokenCheck: (body: GitHostTarget): Promise<{ login: string }> =>
     post<{ login: string }>('/git-host/token-check', body),
-  gitHostRepos: (body: { provider: GitProvider; server?: string; token: string }): Promise<GitRepo[]> =>
+  gitHostRepos: (body: GitHostTarget): Promise<GitRepo[]> =>
     post<GitRepo[]>('/git-host/repos', body),
+
+  // «Git-акаунти»: this machine's sign-ins to GitHub / gitlab.com / Bitbucket Cloud.
+  gitAccounts: (): Promise<GitAccount[]> => get<GitAccount[]>('/git-accounts'),
+  gitAccountDeviceStart: (): Promise<GitDeviceCode> => post<GitDeviceCode>('/git-accounts/github/device', {}),
+  gitAccountDevicePoll: (): Promise<GitDevicePoll> => post<GitDevicePoll>('/git-accounts/github/device/poll', {}),
+  gitAccountAuthorize: (provider: 'gitlab' | 'bitbucket'): Promise<{ url: string }> =>
+    post<{ url: string }>(`/git-accounts/${provider}/authorize`, {}),
+  gitAccountComplete: (provider: 'gitlab' | 'bitbucket', code: string): Promise<GitAccount> =>
+    put<GitAccount>(`/git-accounts/${provider}`, { code }),
+  gitAccountDisconnect: (provider: GitProvider): Promise<void> => del(`/git-accounts/${provider}`),
+  // What the project's git calls use now: GIT_TOKEN, the account, or nothing. Asks the host.
+  projectGitSource: (id: string): Promise<GitCredentialSource> =>
+    get<GitCredentialSource>(`/projects/${encodeURIComponent(id)}/git-source`),
 
   // The «Навички» import picker: this machine's skill folders, read by the local api.
   skillImportRoots: (): Promise<SkillImportRoot[]> => get<SkillImportRoot[]>('/skills/import/roots'),
