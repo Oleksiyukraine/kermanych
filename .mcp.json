@@ -19,7 +19,7 @@
       "type": "http",
       "url": "https://mcp.supabase.com/mcp?project_ref=uqqdudlfizfwqfegfrlh&read_only=true&features=database,debugging,development,docs,functions",
       "headers": {
-        "Authorization": "Bearer ${SUPABASE_ACCESS_TOKEN}"
+        "Authorization": "Bearer ${SUPABASE_MCP_TOKEN}"
       }
     }
   }
