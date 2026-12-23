@@ -233,6 +233,12 @@ Details settled while building, within the decisions above:
 - **A testing copy is a machine-local row**, not a session: SQLite `testing_copies` (project,
   branch, worktree path, last use), a detached worktree of `origin/<branch>`. The preview and device
   services resolve a copy id like a session id, and a branch run's agent is the copy's child.
+- **A run session's end.** A run's agent session stays `merged` after the run for its «Лог». It is
+  deleted (row, omp conversation file, screenshots) when its run is deleted on the machine that ran
+  it (`DELETE /testing/runs/:id/session`, called by the UI after the cloud row goes), when its
+  testing copy is removed (by hand or by housekeeping), or with its tested session. Housekeeping
+  also deletes a run session whose parent is neither a session nor a copy (a copy removed by an
+  older build). A run deleted from another machine keeps its session here until one of those.
 - **Screenshots** are taken by Kermanych, not saved as files: the agent passes `screenshot: true`
   and the api captures the run's page (or the device screen) and uploads it to `test-run-images`.
 - **The reference FK** is `deferrable initially deferred` rather than `restrict`: with `restrict`

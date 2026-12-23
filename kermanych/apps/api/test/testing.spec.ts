@@ -588,6 +588,65 @@ describe("the testing copy of a branch", () => {
     expect(testing.listCopies("p1")).toEqual([]);
     expect(existsSync(copyDir())).toBe(false);
   });
+
+  it("takes the sessions of its runs and their omp conversations along when it is removed", async () => {
+    const { registry, browser, testing } = make();
+    const run = await branchRun(testing);
+    await running(run.id);
+    const { session, rpc } = childOf(browser, registry, run.id);
+    const file = join(root, "omp", "1_run.jsonl");
+    execFileSync("mkdir", ["-p", join(root, "omp", "1_run")]);
+    writeFileSync(file, "{}\n");
+    registry.updateSession(session.id, { ompSessionFile: file });
+    endTurn(rpc, "Done.");
+    await finished(run.id);
+    expect(registry.listSessions().find((s) => s.id === session.id)?.status).toBe("merged");
+
+    await testing.deleteCopy(testing.listCopies("p1")[0]!.id);
+    expect(registry.listSessions().find((s) => s.id === session.id)).toBeUndefined();
+    expect(existsSync(file)).toBe(false);
+    expect(existsSync(join(root, "omp", "1_run"))).toBe(false);
+  });
+
+  it("housekeeping removes the run sessions a copy removed earlier left behind", async () => {
+    const { registry, browser, testing } = make();
+    const run = await branchRun(testing);
+    await running(run.id);
+    const { session, rpc } = childOf(browser, registry, run.id);
+    endTurn(rpc, "Done.");
+    await finished(run.id);
+    // A copy removed by an older build: the row only.
+    registry.removeTestingCopy(testing.listCopies("p1")[0]!.id);
+
+    await testing.housekeeping();
+    expect(registry.listSessions().find((s) => s.id === session.id)).toBeUndefined();
+  });
+});
+
+describe("a deleted run", () => {
+  it("takes its agent session and omp conversation along on the machine that ran it, and leaves the other runs' alone", async () => {
+    const { registry, browser, testing } = make();
+    const first = await branchRun(testing);
+    await running(first.id);
+    const a = childOf(browser, registry, first.id);
+    const file = join(root, "a.jsonl");
+    writeFileSync(file, "{}\n");
+    registry.updateSession(a.session.id, { ompSessionFile: file });
+    endTurn(a.rpc, "Done.");
+    await finished(first.id);
+    const second = await branchRun(testing);
+    await running(second.id);
+    const b = childOf(browser, registry, second.id);
+    endTurn(b.rpc, "Done.");
+    await finished(second.id);
+
+    await testing.forgetRun(first.id);
+    expect(registry.listSessions().find((s) => s.id === a.session.id)).toBeUndefined();
+    expect(existsSync(file)).toBe(false);
+    expect(registry.listSessions().find((s) => s.id === b.session.id)?.status).toBe("merged");
+    // A run another machine drove has no session here.
+    await expect(testing.forgetRun("elsewhere")).resolves.toEqual({ ok: true });
+  });
 });
 
 describe("the runs of one target", () => {

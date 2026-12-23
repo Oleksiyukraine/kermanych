@@ -561,9 +561,21 @@ export class TestingService implements OnModuleInit, OnModuleDestroy {
     return { ok: true };
   }
 
-  // Its preview and device first (they run in the tree), then the tree, then the row.
+  /**
+   * A run deleted from the history: its agent session on this machine goes too — the row, the
+   * conversation file omp wrote and the screenshots. A run this machine never drove has none.
+   */
+  async forgetRun(runId: string): Promise<{ ok: true }> {
+    for (const s of this.registry.listSessions().filter((x) => x.testRun === runId)) await this.supervisor.deleteSession(s.id);
+    return { ok: true };
+  }
+
+  // The sessions of the runs made on it first (the run log has nothing to read once the tree is
+  // gone, and nothing else ever removes them), then its preview and device (they run in the
+  // tree), then the tree, then the row.
   private async removeCopy(copy: TestingCopyRow): Promise<void> {
     if (!this.registry.getTestingCopy(copy.id)) return;
+    for (const s of this.registry.listSessions(copy.projectId).filter((x) => x.testRun && x.parentSessionId === copy.id)) await this.supervisor.deleteSession(s.id);
     await this.preview.forget(copy.id);
     const repo = this.registry.listProjects().find((p) => p.id === copy.projectId)?.localRepoPath;
     if (repo) await this.worktree.removeWorktree(repo, copy.worktreePath);
@@ -572,7 +584,8 @@ export class TestingService implements OnModuleInit, OnModuleDestroy {
 
   /**
    * At api start and every 6 h: a copy no run used for TESTING_COPY_IDLE_DAYS, or whose branch is
-   * gone on origin, is removed. A busy copy is left alone.
+   * gone on origin, is removed. A busy copy is left alone. Then the run sessions whose copy was
+   * removed before removeCopy took them along go too.
    */
   housekeeping(now = Date.now()): Promise<void> {
     this.sweeping ??= (async () => {
@@ -589,6 +602,10 @@ export class TestingService implements OnModuleInit, OnModuleDestroy {
         } catch (err) {
           console.warn(`[testing] removing the testing copy of ${c.branch} failed: ${errText(err)}`);
         }
+      }
+      for (const s of this.registry.listSessions()) {
+        if (!s.testRun || !s.parentSessionId || this.registry.getSession(s.parentSessionId) || this.registry.getTestingCopy(s.parentSessionId)) continue;
+        await this.supervisor.deleteSession(s.id).catch((err: unknown) => console.warn(`[testing] removing the session of run ${s.testRun} failed: ${errText(err)}`));
       }
     })().finally(() => (this.sweeping = undefined));
     return this.sweeping;
