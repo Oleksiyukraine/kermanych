@@ -33,7 +33,7 @@ import { offlineAuth } from "./offline-auth";
 import { stubSkills } from "./skills-stub";
 import type { SkillsService } from "../src/skills/skills.service";
 import type { HttpAdapterHost } from "@nestjs/core";
-import { GIT_AUTH_RULE, skillReflectionBlock } from "@kermanych/core";
+import { GIT_AUTH_RULE, kermanychMessagePrompt, skillReflectionBlock } from "@kermanych/core";
 import { BrowserMcpService } from "../src/browser/browser-mcp.service";
 import type { PreviewService } from "../src/preview/preview.service";
 import type { SkillImprovementService } from "../src/skills/skill-improvement.service";
@@ -166,7 +166,7 @@ describe("createPullRequest", () => {
     await sup.createPullRequest(s.id);
 
     const p = prompts.at(-1)!;
-    expect(p.startsWith("Відкрий ПР для feature/aaa.")).toBe(true);
+    expect(p.startsWith(kermanychMessagePrompt("Відкрий ПР для feature/aaa."))).toBe(true);
     expect(p).toContain("Target the PR at `dev`");
     expect(p).not.toContain("Open the PR as described below"); // the default text is gone, not appended to
     // How the PR is opened is Kermanych's own block, appended to an override too (decision 6).

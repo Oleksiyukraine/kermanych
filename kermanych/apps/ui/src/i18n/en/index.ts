@@ -4278,6 +4278,10 @@ export const en: MessageSchema = {
       calls: '{count} calls',
       files: '{count} files',
       think: 'thinking {value}',
+      instructionMark: 'Kermanych',
+      instructionTip: 'Kermanych sent this instruction to the agent — not a message you typed',
+      instructionShow: 'Show the instruction ({count} line) | Show the instruction ({count} lines)',
+      instructionHide: 'Hide the instruction',
     },
     workspaceRow: {
       collapse: 'Collapse “{name}”',
@@ -4800,6 +4804,10 @@ export const en: MessageSchema = {
         wall84: 'wall 8.4 s',
         assistant3: 'Done. Token rotation consolidated into a single request.',
         user4: 'Add a test for an expired refresh.',
+      },
+      instruction: {
+        text: 'Open a pull request for this session\'s branch `feature/token-rotation`.\n\nFollow the repository\'s own PR and commit conventions from its CLAUDE.md or AGENTS.md.\n\n1. Commit every change of the session.\n2. Bring the latest base in and resolve conflicts.\n3. Push the branch and open the PR with open_pull_request.',
+        reply: 'PR opened: committed the changes, brought the base in, pushed the branch.',
       },
       waitingLog: {
         user0: 'Where exactly is the session stored?',

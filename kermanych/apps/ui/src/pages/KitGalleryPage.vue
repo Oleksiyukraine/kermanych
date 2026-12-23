@@ -243,6 +243,7 @@
       <div class="kit__label">{{ t('kit.gallery.sec.logBlocks') }}</div>
       <div class="kit__logblocks">
         <KLogBlock v-for="(e, i) in logSamples" :key="i" :entry="e" session-id="kit-demo" :expand-all="galleryExpandAll" />
+        <KRequestBlock :block="instructionBlock" session-id="kit-demo" :open="true" :expand-all="galleryExpandAll" />
         <!-- omp's «Tool commands» burst, as KRequestBlock renders it once buildChatBlocks coalesced it -->
         <KToolCommandsRow :notices="toolCommandNotices" :expand-all="galleryExpandAll" class="kit__tool-commands" />
       </div>
@@ -755,7 +756,7 @@ import { useI18n } from 'vue-i18n';
 import type {
   SessionStatus, Session, TranscriptEntry, RpcExtensionUIResponse, ThinkingLevel, Usage, ModelOption, McpRailEntry,
 } from '@kermanych/core';
-import { DICTATION_SEND_MS, emptyPrLoopCi, type PrLoopState } from '@kermanych/core';
+import { DICTATION_SEND_MS, buildChatBlocks, emptyPrLoopCi, type PrLoopState } from '@kermanych/core';
 import type { RepoLoop, StatusLineLoading } from '../lib/status-line';
 import type { ComposerDictationState } from '../composables/useComposerDictation';
 import type { VoiceMode } from '../composables/useVoicePanel';
@@ -771,6 +772,7 @@ import KToggle from 'components/kit/KToggle.vue';
 import KModal from 'components/kit/KModal.vue';
 import KPanel from 'components/kit/KPanel.vue';
 import KLogBlock from 'components/kit/KLogBlock.vue';
+import KRequestBlock from 'components/kit/KRequestBlock.vue';
 import KToolCommandsRow from 'components/kit/KToolCommandsRow.vue';
 import KRailItem, { type RailProject } from 'components/kit/KRailItem.vue';
 import KWorkspaceRow from 'components/kit/KWorkspaceRow.vue';
@@ -1198,6 +1200,13 @@ const panelLog: TranscriptEntry[] = [
   // what makes it visible at all.
   { kind: 'user_text', id: '4', at: nowMs, text: t('kit.gallery.panelLog.user4') },
 ];
+// «Створити ПР»: Kermanych's own instruction as KRequestBlock renders it — open, as the latest
+// block is, and still one line; the full text is behind «Показати інструкцію»
+// (docs/specs/2026-12-22-collapse-kermanych-instructions.md).
+const instructionBlock = buildChatBlocks([
+  { kind: 'user_text', id: 'k0', at: nowMs, text: t('kit.gallery.instruction.text'), from: 'kermanych' },
+  { kind: 'assistant_text', id: 'k1', at: nowMs, text: t('kit.gallery.instruction.reply') },
+])[0]!;
 const waitingLog: TranscriptEntry[] = [
   { kind: 'user_text', id: '0', at: nowMs, text: t('kit.gallery.waitingLog.user0') },
   { kind: 'tool', id: '1', at: nowMs, tool: 'read', status: 'pending', target: 'src/session.ts' },

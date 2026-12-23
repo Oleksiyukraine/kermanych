@@ -19,6 +19,7 @@ import {
   MINION_POLL_MS,
   MINION_TIME_CAP_MS,
   MINION_TIME_CAP_PROMPT,
+  kermanychMessagePrompt,
   agentById,
   minionFindingLine,
   minionTakeoverPrompt,
@@ -864,7 +865,7 @@ describe("the run protocol", () => {
     child.emit({ type: "agent_start" } as RpcEvent);
 
     await vi.advanceTimersByTimeAsync(MINION_TIME_CAP_MS);
-    await vi.waitFor(() => expect(child.steers).toEqual([MINION_TIME_CAP_PROMPT]));
+    await vi.waitFor(() => expect(child.steers).toEqual([kermanychMessagePrompt(MINION_TIME_CAP_PROMPT)]));
     expect(child.alive).toBe(true);
 
     await vi.advanceTimersByTimeAsync(MINION_GRACE_MS);
@@ -935,7 +936,7 @@ describe("`/minion` hands a session over (docs/specs/2026-11-09-minion-takeover.
     expect(row(s.id).status).not.toBe("error");
     const { child, opts } = spawns[1]!;
     expect(readFileSync((opts.configPaths as string[]).at(-1)!, "utf8")).toBe(NO_ASK_OVERLAY);
-    expect(child.prompts).toEqual([`${minionTakeoverPrompt("keep the old endpoint")}\n\n${MINION_OUTCOME_CONTRACT}`]);
+    expect(child.prompts).toEqual([kermanychMessagePrompt(`${minionTakeoverPrompt("keep the old endpoint")}\n\n${MINION_OUTCOME_CONTRACT}`)]);
     expect(child.prompts[0]).toContain("keep the old endpoint");
     expect(sup.getTranscript(s.id)).toContainEqual(expect.objectContaining({ kind: "notice", code: "minion_takeover_started" }));
 
@@ -1016,7 +1017,7 @@ describe("`/take` and `/deep` take a session back (docs/specs/2026-12-14-minion-
     expect(((opts.configPaths as string[] | undefined) ?? []).map((p) => readFileSync(p, "utf8"))).not.toContain(NO_ASK_OVERLAY);
     expect((opts.hostTools as { name: string }[]).map((t) => t.name)).toEqual(["ask_decisions", "hand_to_operator"]);
     expect(await tools(browser, s!.id)).not.toContain("report_outcome");
-    expect(child.prompts).toEqual([deepAnalysisPrompt(minionTakebackPrompt("start with S1", { deep: true }), { questionnaire: true })]);
+    expect(child.prompts).toEqual([kermanychMessagePrompt(deepAnalysisPrompt(minionTakebackPrompt("start with S1", { deep: true }), { questionnaire: true }))]);
     expect(child.prompts[0]).toContain("start with S1");
     expect(sup.getTranscript(s!.id)).toContainEqual(expect.objectContaining({ kind: "notice", code: "minion_takeback_deep_started" }));
     // The card's report drops the verdict, so «потрібне рішення» leaves the card.
@@ -1043,7 +1044,7 @@ describe("`/take` and `/deep` take a session back (docs/specs/2026-12-14-minion-
 
     expect(first.alive).toBe(false);
     const { child, opts } = spawns.at(-1)!;
-    expect(child.prompts).toEqual([minionTakebackPrompt("", { deep: false })]);
+    expect(child.prompts).toEqual([kermanychMessagePrompt(minionTakebackPrompt("", { deep: false }))]);
     expect((opts.hostTools as { name: string }[]).map((t) => t.name)).toContain("ask_decisions");
     expect(row(s!.id).minion).toBeUndefined();
     expect(row(s!.id).deepAnalysis).toBeUndefined();
