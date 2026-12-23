@@ -5,7 +5,21 @@
 // so the mapping is testable without vue-i18n. Also the stall threshold KPanel's banner uses on
 // the surfaces that have no status line, and the device's choice to fold the line to bars.
 import type { Ref } from 'vue';
-import { detectGitProvider, GIT_PROVIDER_NAMES, isReadyToMerge, limitClock, LIMIT_AUTO_RESUME_MAX, type GitProvider, type PrLoopState, type Session, type WorktreeSetupRun } from '@kermanych/core';
+import {
+  detectGitProvider,
+  GIT_PROVIDER_NAMES,
+  isReadyToMerge,
+  limitClock,
+  LIMIT_AUTO_RESUME_MAX,
+  reviewCheckActive,
+  seriousFindings,
+  unresolvedFindings,
+  type GitProvider,
+  type PrLoopState,
+  type ReviewCheck,
+  type Session,
+  type WorktreeSetupRun,
+} from '@kermanych/core';
 import { dur, relativeTime } from './time';
 import { needsSignIn } from './session-auth';
 import { persisted } from './persisted';
@@ -66,6 +80,9 @@ export type StatusLineLoading = {
   /** «Продовжити зараз» / «Скасувати автопродовження» of a session paused on the plan's limit. */
   limitResume?: boolean;
   limitCancel?: boolean;
+  /** «Пропустити перевірку» / «Зупинити перевірку», and the panel's «Передати незакрите виконавцю». */
+  checkSkip?: boolean;
+  checkHand?: boolean;
 };
 
 /**
@@ -109,8 +126,9 @@ export function prTally(own: PrLoopState | null | undefined, linked: readonly Pr
 // ── The pipeline ───────────────────────────────────────────────────────────
 
 /** «Підготовка» (`setup`, docs/specs/2026-12-02-worktree-setup.md decision 3) is in the line only
- *  while the session has a worktree setup run (`Session.worktreeSetup`). */
-export const STAGES = ['task', 'setup', 'agent', 'pr', 'ci', 'review', 'merge'] as const;
+ *  while the session has a worktree setup run (`Session.worktreeSetup`), and «Перевірка» (`check`,
+ *  docs/specs/2026-12-22-agent-team-workflow.md decision 12) only once its branch has a check. */
+export const STAGES = ['task', 'setup', 'agent', 'check', 'pr', 'ci', 'review', 'merge'] as const;
 export type StageKey = (typeof STAGES)[number];
 
 /**
@@ -244,8 +262,19 @@ export function pipelineOf(s: Session, loop: PrLoopState | null | undefined, now
   }
   // After the switch: `merged` marks every stage done, but a failed setup stays ✗.
   if (setup) st.set('setup', setupStage(setup, now));
+  // …and «Перевірка» says how the check ended. While it runs the reviewer has the ball: an agent
+  // resting between turns (`done`, or a minion run held `queued`) is not the operator's move.
+  const check = s.kind === 'agent' ? s.check : undefined;
+  if (check) {
+    st.set('check', checkStage(check));
+    if (reviewCheckActive(check) && !hasPr && (s.status === 'done' || (s.status === 'queued' && !s.slotWait))) {
+      set('task', 'done');
+      set('agent', 'done');
+      current = 'check';
+    }
+  }
 
-  const all = STAGES.flatMap((key) => (key === 'setup' && !setup ? [] : [st.get(key)!]));
+  const all = STAGES.flatMap((key) => ((key === 'setup' && !setup) || (key === 'check' && !check) ? [] : [st.get(key)!]));
   if (s.kind !== 'agent') return { stages: [st.get(work)!], current: work };
   return { stages: all, current: current ?? settledCurrent(all) };
 }
@@ -277,6 +306,34 @@ export function setupStage(run: WorktreeSetupRun, now: number): Stage {
   return tip.length ? { key: 'setup', state: 'failed', note: [note], tip } : { key: 'setup', state: 'failed', note: [note] };
 }
 
+/** «Перевірка» from the session's latest check: running while «Ревізор» or the agent works on it,
+ *  ✓ when no blocker or major finding is left open, ✗ when some are or when the review did not
+ *  happen (the reason is the tip); a check the operator skipped is grey, a cancelled one an
+ *  empty ring. */
+export function checkStage(c: ReviewCheck): Stage {
+  const stage = (state: StageState, note: NotePart, tip?: NotePart): Stage => (tip ? { key: 'check', state, note: [note], tip: [tip] } : { key: 'check', state, note: [note] });
+  const serious = seriousFindings(c.findings).length;
+  const reason = c.reason ? k(`reviewCheck.reason.${c.reason}`) : undefined;
+  switch (c.state) {
+    case 'reviewing':
+      return stage('running', k('statusLine.note.checkReviewing'));
+    case 'fixing':
+      return stage('running', k('statusLine.note.checkFixing', { n: serious }));
+    case 'rechecking':
+      return stage('running', k('statusLine.note.checkRechecking', { n: serious }));
+    case 'passed':
+      return stage('done', serious ? k('statusLine.note.checkClosed', { n: serious }) : k('statusLine.note.checkPassed'));
+    case 'unresolved':
+      return stage('failed', k('statusLine.note.checkUnresolved', { n: unresolvedFindings(c.findings).length }));
+    case 'skipped':
+      return stage('unknown', k('statusLine.note.checkSkipped'), reason);
+    case 'failed':
+      return stage('failed', k('statusLine.note.checkFailed'), reason);
+    case 'cancelled':
+      return stage('todo', k('statusLine.note.checkCancelled'), reason);
+  }
+}
+
 /** A vue-i18n `t`, structural so this module stays free of the composer (as lib/time.ts). */
 type Translate = (key: string, named?: Record<string, unknown>, plural?: number) => string;
 
@@ -298,7 +355,8 @@ export function renderNote(t: Translate, parts: readonly NotePart[]): string {
 /** On review with nothing running: the first failure, else the first stage that waits or runs,
  *  else the last one done. «Підготовка» is behind the work by then: never picked. */
 function settledCurrent(stages: Stage[]): StageKey {
-  const rest = stages.filter((x) => x.key !== 'setup');
+  // «Перевірка» is behind an opened PR too; the PR stages say where the session is.
+  const rest = stages.filter((x) => x.key !== 'setup' && x.key !== 'check');
   const pick =
     rest.find((x) => x.state === 'failed') ??
     rest.find((x) => x.state === 'running' || x.state === 'waiting') ??

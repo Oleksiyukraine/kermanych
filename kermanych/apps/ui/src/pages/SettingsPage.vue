@@ -309,6 +309,25 @@
 
           <div class="set__rule"></div>
 
+          <!-- «Перевірка перед ПР» (docs/specs/2026-12-22-agent-team-workflow.md): whether «Ревізор»
+               reviews a session's branch before its pull request opens. Machine-local like «Петля
+               після ПР» below, so it is read from the local api, never the cloud, and saves on change. -->
+          <div class="set__group">
+            <span class="set__label">{{ t('reviewCheck.settings.label') }} <span class="set__local">· {{ t('reviewCheck.settings.local') }}</span></span>
+            <KSkeleton v-if="reviewCheckPhase === 'skeleton'" variant="line" width="60%" />
+            <p v-else-if="reviewCheckError" class="set__note" role="alert">{{ reviewCheckError }}</p>
+            <KCheckbox
+              v-else-if="reviewCheckPhase === 'ready'"
+              :model-value="reviewCheckPick.value"
+              :loading="reviewCheckPick.pending"
+              :label="t('reviewCheck.settings.enabled')"
+              @update:model-value="reviewCheckPick.set"
+            />
+            <p class="set__note">{{ t('reviewCheck.settings.note') }}</p>
+          </div>
+
+          <div class="set__rule"></div>
+
           <!-- «Петля після ПР» (docs/specs/2026-11-23-pr-feedback-loop.md, decision 2): machine-local
                like «Посіпака» — spend and provider limits are this machine's — so it is read from
                the local api, never the cloud, and each pick saves on change. -->
@@ -1285,7 +1304,7 @@ import { useI18n } from 'vue-i18n';
 import { confirmAction } from '../lib/confirm';
 import { localizeError } from '../lib/i18n-coded';
 import { IS_MAC, ROW_SHORTCUTS, shortcutLabel } from '../lib/row-menu';
-import type { EnvFileView, GitCredentialSource, ThinkingLevel, AgentLanguage, DocsPolicyKey, DocsRule, LimitPauseSettings, MachineResources, NativeSettings, Platform, PrLoopSettings, ProjectWorktreeSetup, ProjectWorktreeSetupCard, QuestionnaireSettings, RestartResumeSettings, SessionStatus, SkillImprovementLevel } from '@kermanych/core';
+import type { EnvFileView, GitCredentialSource, ThinkingLevel, AgentLanguage, DocsPolicyKey, DocsRule, LimitPauseSettings, MachineResources, NativeSettings, Platform, PrLoopSettings, ProjectWorktreeSetup, ProjectWorktreeSetupCard, QuestionnaireSettings, RestartResumeSettings, ReviewCheckSettings, SessionStatus, SkillImprovementLevel } from '@kermanych/core';
 import {
   AGENT_LANGUAGES,
   AGENT_LANGUAGE_LABELS,
@@ -1299,6 +1318,7 @@ import {
   PR_LOOP_DEFAULTS,
   PR_LOOP_MAX_ROUNDS_MAX,
   PR_LOOP_MAX_ROUNDS_MIN,
+  REVIEW_CHECK_DEFAULTS,
   WORKTREE_CONFIG_PATH,
   WORKTREE_SETUP_DEFAULT_MINUTES,
   VOICE_IDS,
@@ -2342,6 +2362,42 @@ const gitProviderPick = reactive(
       await projects.patch(id, { gitProvider: isGitProvider(next) ? next : '' });
     },
   ),
+);
+
+// «Перевірка перед ПР» per project, on this machine only
+// (docs/specs/2026-12-22-agent-team-workflow.md): read on entering «Git». Held with the project
+// it was read for, like «Петля після ПР» below, so a project switch shows the skeleton at once
+// and a late reply for the previous project is dropped.
+const reviewCheckSettings = ref<{ projectId: string; value: ReviewCheckSettings } | null>(null);
+const reviewCheckError = ref('');
+const reviewCheckPhase = useLoadPhase(
+  () => reviewCheckSettings.value?.projectId !== projectId.value && !reviewCheckError.value,
+);
+const reviewCheckPick = reactive(
+  useOptimisticValue<boolean>(
+    () => reviewCheckSettings.value?.value.enabled ?? REVIEW_CHECK_DEFAULTS.enabled,
+    async (next) => {
+      const id = projectId.value;
+      if (!id) return;
+      const value = await api.setReviewCheckSettings(id, { enabled: next });
+      if (projectId.value === id) reviewCheckSettings.value = { projectId: id, value };
+    },
+  ),
+);
+watch(
+  [() => section.value.key, projectId],
+  async ([key, id]) => {
+    if (key !== 'project-git' || !id) return;
+    reviewCheckError.value = '';
+    if (reviewCheckSettings.value?.projectId !== id) reviewCheckSettings.value = null;
+    try {
+      const value = await api.reviewCheckSettings(id);
+      if (projectId.value === id) reviewCheckSettings.value = { projectId: id, value };
+    } catch (e) {
+      if (projectId.value === id) reviewCheckError.value = errorText(e);
+    }
+  },
+  { immediate: true },
 );
 
 // «Петля після ПР» per project, on this machine only: read on entering «Git». Held with the

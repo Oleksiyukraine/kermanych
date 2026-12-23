@@ -75,6 +75,7 @@ import type {
   RemotePairing,
   RemoteState,
   PrLoopSettings,
+  ReviewCheckSettings,
   PrLoopState,
   NativeSettings,
   QuestionnaireSettings,
@@ -1374,6 +1375,10 @@ export const api = {
     conflicts: string[];
     files: { path: string; added: number; removed: number }[];
     docsGate: DocsGate;
+    // What «Створити ПР» does first (docs/specs/2026-12-22-agent-team-workflow.md): `run` —
+    // «Ревізор» checks the branch; `reused` — a check already read these very changes, and its
+    // result goes into the PR; `none` — no check (switched off, a native session, documents only).
+    reviewCheck: 'run' | 'reused' | 'none';
     // A cross-repo session's linked repositories (docs/specs/2026-12-02-cross-repo-cards.md,
     // decision 9); the fields above stay the session's own repository.
     repos?: RepoChanges[];
@@ -1444,8 +1449,22 @@ export const api = {
   finish: (id: string): Promise<{ finished: boolean; branch: string }> =>
     post(`/sessions/${id}/finish`, {}),
 
-  createPr: (id: string): Promise<{ ok: boolean }> =>
-    post<{ ok: boolean }>(`/sessions/${id}/pr`, {}),
+  // `skipCheck`: «Без перевірки» — the PR turn goes out without «Ревізор» first
+  // (docs/specs/2026-12-22-agent-team-workflow.md, decision 13).
+  createPr: (id: string, skipCheck = false): Promise<{ ok: boolean }> =>
+    post<{ ok: boolean }>(`/sessions/${id}/pr`, skipCheck ? { skipCheck } : {}),
+
+  // «Перевірка перед ПР»: end a running check («Пропустити перевірку» / «Зупинити перевірку»),
+  // hand a settled one's open findings to the agent, and the project's switch on this machine.
+  skipCheck: (id: string): Promise<{ ok: boolean }> => post<{ ok: boolean }>(`/sessions/${id}/check/skip`, {}),
+
+  handCheckFindings: (id: string): Promise<{ ok: boolean }> => post<{ ok: boolean }>(`/sessions/${id}/check/hand`, {}),
+
+  reviewCheckSettings: (projectId: string): Promise<ReviewCheckSettings> =>
+    get<ReviewCheckSettings>(`/projects/${projectId}/review-check`),
+
+  setReviewCheckSettings: (projectId: string, settings: ReviewCheckSettings): Promise<ReviewCheckSettings> =>
+    put<ReviewCheckSettings>(`/projects/${projectId}/review-check`, settings),
 
   // Whether this session's pull request is merged on its git host. Never fails for a host problem:
   // the api maps it to a state (no access, rate limit, offline …) the «Сесія» tab can show.

@@ -19,6 +19,7 @@ import type { SelfInstall, WorktreeSetupRun } from "./worktree-setup";
 import type { TestRun } from "./testing";
 import type { LimitPause } from "./usage-limit";
 import type { RestartHold } from "./restart-resume";
+import type { ReviewCheck } from "./review-check";
 
 // `in_review` is the PR hand-off state: the operator asked for a pull request, the agent
 // pushed it, and the work now waits on a HUMAN reviewer. It is settled (nothing moves on
@@ -265,6 +266,10 @@ export type Session = {
   // stamped at launch or when one is added to the running session. Absent for every
   // single-repository session.
   extraRepos?: SessionRepo[];
+  // «Перевірка перед ПР» (docs/specs/2026-12-22-agent-team-workflow.md): the latest check of this
+  // session's branch by «Ревізор» — in flight, or how it ended. Read from `session_checks` and
+  // attached by the supervisor, never written through updateSession. Absent when none ran.
+  check?: ReviewCheck;
   // Live-only: the running (or the last settled) turn was started by «Петля після ПР»
   // (docs/specs/2026-11-23-pr-feedback-loop.md, decision 10), so its settle at `in_review` is not
   // the operator's turn. Cleared by the operator's next message.

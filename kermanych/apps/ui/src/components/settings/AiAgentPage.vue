@@ -49,6 +49,12 @@
       {{ t('aiTeam.agents.testingSettings') }}
       <RouterLink :to="testingSettingsRoute(owner.id)">{{ t('aiTeam.agents.testingSettingsLink') }}</RouterLink>
     </p>
+    <!-- «Ревізор» in a project: whether it checks every branch before its PR is this machine's
+         switch in the project's Git settings (docs/specs/2026-12-22-agent-team-workflow.md, decision 14). -->
+    <p v-if="def.id === 'review' && owner.scope === 'project'" class="agp__note">
+      {{ t('aiTeam.agents.reviewCheck') }}
+      <RouterLink :to="{ name: 'settings', params: { section: 'project-git' } }">{{ t('aiTeam.agents.reviewCheckLink') }}</RouterLink>
+    </p>
     <!-- «Маркетолог» in a project: the analytics its agents can read
          (docs/specs/2026-12-02-marketer-agent.md, decision 16). -->
     <MarketerAnalyticsBlock v-if="def.id === MARKETER_AGENT_ID && owner.scope === 'project'" :project-id="owner.id" />

@@ -769,13 +769,26 @@ export class WorktreeService {
     }
   }
 
-  // Unified diff of a worktree against where its branch forked from `base`. The
-  // merge-base captures the session's committed work, and diffing from there also
-  // folds in changes still uncommitted in the tree. Empty string when nothing differs.
+  // Unified diff of a worktree against where its branch forked from `base`: what «Ревізор» reads.
+  // The merge-base captures the session's committed work, and diffing from there also folds in
+  // changes still uncommitted in the tree. Files never added to the index follow as new-file
+  // patches: git leaves them out of a diff, and a file the agent created and has not committed
+  // yet is part of its work (docs/specs/2026-12-22-agent-team-workflow.md). Empty string when
+  // nothing differs.
   async diff(dir: string, base: string): Promise<string> {
     const ref = base || "HEAD";
     const mergeBase = (await git(dir, ["merge-base", "HEAD", ref])).out.trim() || "HEAD";
-    return (await git(dir, ["diff", mergeBase])).out;
+    const parts = [(await git(dir, ["diff", mergeBase])).out];
+    const untracked = await git(dir, [...RAW_PATHS, "ls-files", "--others", "--exclude-standard"]);
+    if (!untracked.ok) return parts[0]!;
+    for (const path of untracked.out.split("\n").filter(Boolean).slice(0, MAX_CHANGED_FILES)) {
+      const size = await stat(join(dir, path)).then((st) => (st.isFile() ? st.size : -1), () => -1);
+      if (size < 0 || size > MAX_COUNT_BYTES) continue;
+      // `--no-index` exits 1 when the sides differ, so stdout alone says whether there is a patch.
+      const patch = await gitStdout(dir, [...RAW_PATHS, "diff", "--no-color", "--no-ext-diff", "--no-index", "--", "/dev/null", path]);
+      if (patch.out) parts.push(patch.out);
+    }
+    return parts.join("");
   }
 
   // Create a branch and switch to it in `dir` (in-place mode: no separate worktree).

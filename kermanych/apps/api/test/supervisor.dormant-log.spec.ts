@@ -62,4 +62,29 @@ describe("the log of a settled managed session", () => {
     ]);
     expect(spawned).toBe(0);
   });
+
+  // docs/specs/2026-12-22-agent-team-workflow.md, decision 26: «Відкрити сесію Ревізора».
+  it("a finished review still shows its conversation, while a finished agent keeps the notice about its worktree", async () => {
+    const file = join(dir, "r.jsonl");
+    writeFileSync(
+      file,
+      [
+        line({ type: "session", version: 3, id: "sess", cwd: "/tmp/wt" }),
+        line({ type: "message", id: "a", parentId: null, message: text("user", "Перевір зміни", 1) }),
+        line({ type: "message", id: "b", parentId: "a", message: text("assistant", "Знайшов блокер", 2) }),
+        "",
+      ].join("\n"),
+    );
+    const registry = new RegistryService(":memory:");
+    const sup = new SupervisorService(registry, { currentBranch: vi.fn() } as unknown as WorktreeService, offlineAuth(), stubSkills());
+    registry.upsertProject({ id: "p1", name: "g", localRepoPath: "/tmp/proj" });
+    const agent = registry.createSession({ projectId: "p1", name: "A", task: "t", worktreePath: "/tmp/wt", branch: "feature/a" });
+    registry.updateSession(agent.id, { ompSessionFile: file, status: "merged" });
+    const review = registry.createSession({ projectId: "p1", name: "ревізія: A", task: "t", worktreePath: "", branch: "", worktree: false, kind: "review", parentSessionId: agent.id });
+    registry.updateSession(review.id, { ompSessionFile: file, status: "merged" });
+
+    expect((await sup.sessionTranscript(review.id)).map((e) => e.kind)).toEqual(["user_text", "assistant_text"]);
+    expect(await sup.sessionTranscript(agent.id)).toMatchObject([{ kind: "notice", code: "session_dormant_merged" }]);
+    expect(spawned).toBe(0);
+  });
 });

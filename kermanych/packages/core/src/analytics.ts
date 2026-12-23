@@ -7,6 +7,7 @@
 
 import { FINDING_KINDS, FINDING_STATUSES, type FindingKind, type FindingStatus } from "./findings";
 import { MINION_OUTCOMES, type MinionOutcome } from "./minion";
+import { REVIEW_SEVERITIES, type ReviewCheckState, type ReviewSeverity } from "./review-check";
 import { wallMs, zonedInstant } from "./schedules";
 import type { Session, SessionStatus } from "./types";
 
@@ -136,6 +137,19 @@ export type AnalyticsSessionRow = {
 
 export type AnalyticsFindingRow = { kind: FindingKind; status: FindingStatus; createdAt: string };
 
+/** One `session_checks` row («Перевірка перед ПР», docs/specs/2026-12-22-agent-team-workflow.md, decision 24). */
+export type AnalyticsCheckRow = {
+  /** The session whose branch was checked. */
+  sessionId: string;
+  state: ReviewCheckState;
+  startedAt: string;
+  findings: Record<ReviewSeverity, number>;
+  /** Blocker and major findings by how they ended. */
+  fixed: number;
+  disputeAccepted: number;
+  unresolved: number;
+};
+
 /** Decision 6: the one-time history import. */
 export type AnalyticsImportState = { state: "pending" | "running" | "done"; done: number; total: number };
 
@@ -148,6 +162,7 @@ export type AnalyticsInput = {
   spans: ActivitySpanRow[];
   sessions: AnalyticsSessionRow[];
   findings: AnalyticsFindingRow[];
+  checks: AnalyticsCheckRow[];
   /** When live recording began: waiting/queued figures start here (decision 6). */
   ledgerStartedAt?: string;
   import: AnalyticsImportState;
@@ -277,6 +292,27 @@ export type AnalyticsReport = {
    * task checked twice counts once. Verdicts live in the cloud checklist and are not read here.
    */
   tester: { runs: number; tasks: number };
+  /**
+   * «Перевірка перед ПР» (docs/specs/2026-12-22-agent-team-workflow.md, decision 24), over the
+   * checks started in the period. `reviewed`: the ones «Ревізор» finished (`passed` or
+   * `unresolved`); the findings and how the serious ones ended are counted over those. `cost` is
+   * the known spend of the reviewers' sessions in the period and `costShare` its part of the
+   * period's whole known spend. `prs`: the period's pull requests by whether a finished check
+   * came before them, and how many of each kind the agent still worked on afterwards.
+   */
+  check: {
+    reviewed: number;
+    skipped: number;
+    failed: number;
+    cancelled: number;
+    findings: Record<ReviewSeverity, number>;
+    fixed: number;
+    disputeAccepted: number;
+    unresolved: number;
+    cost: number;
+    costShare: number | null;
+    prs: { checked: number; checkedReworked: number; unchecked: number; uncheckedReworked: number };
+  };
   findings: { byKind: Record<FindingKind, number>; byStatus: Record<FindingStatus, number> };
 };
 
@@ -550,13 +586,41 @@ export function analyticsReport(input: AnalyticsInput): AnalyticsReport {
     if (list === undefined) workingBySession.set(sp.sessionId, [sp]);
     else list.push(sp);
   }
+  // Worked on after its pull request opened: a working span that ends past it.
+  const reworked = (s: AnalyticsSessionRow): boolean => {
+    const at = Date.parse(s.prOpenedAt as string);
+    return (workingBySession.get(s.id) ?? []).some((sp) => sp.e > Math.max(sp.s, at));
+  };
   for (const s of agents) {
     const o = outcomeOf(s);
     counts[o]++;
-    if (o !== "pr" || s.prOpenedAt === undefined) continue;
-    const at = Date.parse(s.prOpenedAt);
-    if ((workingBySession.get(s.id) ?? []).some((sp) => sp.e > Math.max(sp.s, at))) prReworked++;
+    if (o === "pr" && s.prOpenedAt !== undefined && reworked(s)) prReworked++;
   }
+
+  // ── «Перевірка перед ПР» ──
+  const checks = input.checks.filter((c) => inRange(c.startedAt, cur));
+  const reviewed = checks.filter((c) => c.state === "passed" || c.state === "unresolved");
+  // A pull request counts as checked when a finished check of its session started before it opened.
+  const checkedBefore = (s: AnalyticsSessionRow): boolean =>
+    input.checks.some((c) => c.sessionId === s.id && (c.state === "passed" || c.state === "unresolved") && c.startedAt <= (s.prOpenedAt as string));
+  const checkPrs = { checked: 0, checkedReworked: 0, unchecked: 0, uncheckedReworked: 0 };
+  for (const s of prs) {
+    if (s.kind !== "agent") continue;
+    const was = checkedBefore(s);
+    const again = reworked(s);
+    if (was) {
+      checkPrs.checked++;
+      if (again) checkPrs.checkedReworked++;
+    } else {
+      checkPrs.unchecked++;
+      if (again) checkPrs.uncheckedReworked++;
+    }
+  }
+  const checkCost = sum(
+    usage.filter((r) => r.sessionClass === "review"),
+    knownCost,
+  );
+  const periodCost = sum(usage, knownCost);
 
   // ── Models ──
   const byModel = new Map<string, UsageHourRow[]>();
@@ -689,6 +753,19 @@ export function analyticsReport(input: AnalyticsInput): AnalyticsReport {
     topSessions,
     minion,
     tester,
+    check: {
+      reviewed: reviewed.length,
+      skipped: checks.filter((c) => c.state === "skipped").length,
+      failed: checks.filter((c) => c.state === "failed").length,
+      cancelled: checks.filter((c) => c.state === "cancelled").length,
+      findings: Object.fromEntries(REVIEW_SEVERITIES.map((k) => [k, sum(reviewed, (c) => c.findings[k])])) as Record<ReviewSeverity, number>,
+      fixed: sum(reviewed, (c) => c.fixed),
+      disputeAccepted: sum(reviewed, (c) => c.disputeAccepted),
+      unresolved: sum(reviewed, (c) => c.unresolved),
+      cost: checkCost,
+      costShare: periodCost > 0 ? checkCost / periodCost : null,
+      prs: checkPrs,
+    },
     estimate: {
       prs: leads.length,
       estimated: estimated.length,

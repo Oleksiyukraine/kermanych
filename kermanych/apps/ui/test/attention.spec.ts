@@ -193,6 +193,17 @@ describe('isYourTurnEvent', () => {
       expect(isYourTurnEvent('tool', session({ id: 'a', status, loopTurn: true }), noParent)).toBe(true);
     }
   });
+
+  // docs/specs/2026-12-22-agent-team-workflow.md: between the agent's answer and the recheck the
+  // ball is with «Ревізор».
+  it('ignores a turn that ends while «Перевірка перед ПР» runs, but not a question or a failure in it', () => {
+    const check = (state: 'fixing' | 'unresolved') => ({ id: 'c', sessionId: 'a', trigger: 'pr' as const, state, startedAt: '2026-12-22T10:00:00.000Z', findings: [] });
+    expect(isYourTurnEvent('tool', session({ id: 'a', status: 'done', check: check('fixing') }), noParent)).toBe(false);
+    expect(isYourTurnEvent('tool', session({ id: 'a', status: 'waiting_input', check: check('fixing') }), noParent)).toBe(true);
+    expect(isYourTurnEvent('tool', session({ id: 'a', status: 'error', check: check('fixing') }), noParent)).toBe(true);
+    // A check that is over hands nothing to anybody: the turn's end is the operator's again.
+    expect(isYourTurnEvent('tool', session({ id: 'a', status: 'done', check: check('unresolved') }), noParent)).toBe(true);
+  });
 });
 
 describe('attentionOutside', () => {

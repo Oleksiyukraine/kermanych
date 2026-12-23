@@ -57,6 +57,8 @@ Replaces: decision 9's `npx` rows of `docs/specs/2026-11-16-mcp-catalog.md` (now
   «Закоміти»; agents push in other turns too, a found secret in an already-made commit needs a
   history rewrite that Kermanych forbids, and false positives need an override. Needs its own design.
 - **4.1 Ревізор on high-risk paths.** Triggers today match keywords in the request, not changed paths.
+  Done more widely since: «Ревізор» checks every managed session's branch before its PR
+  (`docs/specs/2026-12-22-agent-team-workflow.md`).
 - **9.5 budgets and alerts, 3.6 parallelism tied to reviewers.** Features, not quick fixes.
 - Repo / GitHub items (CI as a wall, CODEOWNERS, gitleaks, FE `.claude/settings.json`, IP policy)
   belong to the Platinum repos.

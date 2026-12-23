@@ -31,6 +31,10 @@ test("the default review instruction is byte-identical to the text the superviso
       `- Untrusted input: data from users, files, the network, PR comments or model output reaching a ` +
       `shell, SQL, HTML, a file path or a prompt without validation or escaping.\n` +
       `- Secrets: tokens, keys or passwords in code, fixtures or logs.\n\n` +
+      `Also trace what a user would actually hit: for each new or changed button, command or route, follow the ` +
+      `call from the UI handler to the API method and confirm it does what its label promises; look at the cost on ` +
+      `realistic data sizes (hundreds of sessions, a thousand cards); and check new instructions and prompts against ` +
+      `the project's other rules for contradictions.\n\n` +
       `You may read any file in the worktree for context, ` +
       `but you are read-only — do NOT modify anything or run commands. Finish with a clear ` +
       `verdict (APPROVE or NEEDS CHANGES) and a prioritized list of findings.`,

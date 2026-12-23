@@ -79,6 +79,16 @@ export type NoticeCode =
   | "restart_cut_off" // supervisor.service.ts — a cut turn was not continued: the switch in Settings is off (params: none)
   | "restart_cut_cap" // supervisor.service.ts — a cut turn was not continued: the automatic continues in a row ran out (params: { max })
   | "session_continued" // supervisor.service.ts — the operator pressed «Продовжити» on a stopped session (params: none)
+  // supervisor.service.ts — «Перевірка перед ПР» (docs/specs/2026-12-22-agent-team-workflow.md):
+  | "check_started" // «Ревізор» started on the session's branch (params: none)
+  | "check_docs_only" // the branch changes documentation only: no check (params: none)
+  | "check_reused" // the branch has not changed since its last check: that one stands (params: none)
+  | "check_passed" // no blocker or major finding is left open (params: none)
+  | "check_unresolved" // some are (params: { count })
+  | "check_skipped" // the operator opened the PR without it (params: none)
+  | "check_cancelled" // the operator wrote to the agent, or stopped it, while the check ran (params: none)
+  | "check_failed" // the review did not happen (params: { reason })
+  | "check_pr_failed" // the check ended, and the PR turn it was started for did not go out (params: { reason })
   // supervisor.service.ts — an open form or step kept through a restart (docs/specs/2026-12-16-persist-decision-questionnaire.md):
   | "restart_questionnaire_kept" // supervisor.service.ts — the restart cut the turn while «Анкета рішень» waited; the form is shown again (params: none)
   | "restart_human_step_kept" // supervisor.service.ts — the same for «Крок для людини» (params: none)
@@ -261,6 +271,10 @@ export type ApiErrorCode =
   | "worktree_setup_turn_running" // a rerun while the agent's turn runs (params: none)
   // supervisor.service.ts configureProjectWorktreeSetup (docs/specs/2026-12-03-project-worktree-setup.md):
   | "worktree_setup_card_open" // the project's setup card is still open (params: none)
+  // supervisor.service.ts — «Перевірка перед ПР» (docs/specs/2026-12-22-agent-team-workflow.md):
+  | "check_running" // a check of this session already runs (params: none)
+  | "check_not_running" // «Пропустити» with no check in flight (params: none)
+  | "check_nothing" // the branch has no changes to review (params: none)
   | "nail_game_board_invalid" // the board snapshot is malformed (params: none)
   // testing/testing.service.ts — «Тестування» step drafting (docs/specs/2026-12-02-testing-scenarios.md, decision 3):
   | "testing_draft_unreadable" // the model's answer held no steps in the asked-for JSON (params: none)
@@ -329,6 +343,15 @@ export const NOTICE_CODES = [
   "restart_cut_off",
   "restart_cut_cap",
   "session_continued",
+  "check_started",
+  "check_docs_only",
+  "check_reused",
+  "check_passed",
+  "check_unresolved",
+  "check_skipped",
+  "check_cancelled",
+  "check_failed",
+  "check_pr_failed",
   "restart_questionnaire_kept",
   "restart_human_step_kept",
   "idle_questionnaire_kept",
@@ -471,6 +494,9 @@ export const API_ERROR_CODES = [
   "nail_game_board_invalid",
   "worktree_setup_turn_running",
   "worktree_setup_card_open",
+  "check_running",
+  "check_not_running",
+  "check_nothing",
   "testing_draft_unreadable",
   "testing_refine_unreadable",
   "testing_reply_unreadable",

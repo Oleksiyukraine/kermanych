@@ -219,6 +219,8 @@ function make() {
     forkPoint: vi.fn().mockResolvedValue(""),
     // A run's branch carries the agent's work unless a test says otherwise.
     changedFiles: vi.fn().mockResolvedValue([{ path: "src/login.ts", added: 12, removed: 3 }]),
+    // …and no diff a reviewer could read, so no run is checked before its PR unless a test gives one.
+    diff: vi.fn().mockResolvedValue(""),
     unmergedFiles: vi.fn().mockResolvedValue([]),
     hasUncommitted: vi.fn().mockResolvedValue(false),
     fetchBranch: vi.fn().mockResolvedValue("skipped"),
@@ -559,6 +561,62 @@ describe("the run protocol", () => {
     await vi.waitFor(() =>
       expect(registry.listReportOutbox().find((r) => r.taskId === "a")?.write.session).toMatchObject({ minion: { outcome: "pr" } }),
     );
+  });
+
+  // «Перевірка перед ПР» (docs/specs/2026-12-22-agent-team-workflow.md, decisions 2 and 9).
+  it("ready → «Ревізор» checks the branch → the run answers its findings → PR; a blocker left open hands the opened PR to a person", async () => {
+    const { minion, bindProject, minionSessions, sup, row, childOf, report, registry, worktree, browser } = make();
+    bindProject("p1");
+    card({ id: "a", projectId: "p1" });
+    worktree.diff.mockResolvedValue("diff --git a/src/login.ts b/src/login.ts\n+const route = '/old';\n");
+    const reviewerSpawn = () => spawns.find((x) => Array.isArray(x.opts.tools));
+    const reviewerCall = async (name: string, args: unknown): Promise<CallResult> => {
+      const reviewerId = registry.listSessions().find((x) => x.kind === "review")!.id;
+      const answer = (await browser.handle(reviewerId, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } })) as { result: CallResult };
+      return answer.result;
+    };
+
+    await minion.poll();
+    const [s] = minionSessions();
+    const child = childOf(s!.id);
+    child.emit({ type: "agent_start" } as RpcEvent);
+    await report(s!.id, { outcome: "ready", summary: "Added login." });
+    child.emit({ type: "agent_end" } as RpcEvent);
+
+    // The reviewer works; the run rests active and no PR turn has gone out.
+    await vi.waitFor(() => expect(reviewerSpawn()).toBeDefined());
+    const reviewer = reviewerSpawn()!.child;
+    expect(row(s!.id).status).toBe("queued");
+    expect(child.prompts).toHaveLength(1);
+    expect(row(s!.id).check).toMatchObject({ trigger: "minion", state: "reviewing" });
+    // Nobody skips a minion's check.
+    await expect(sup.skipCheck(s!.id)).rejects.toThrow(/cannot be skipped/);
+
+    reviewer.emit({ type: "agent_start" } as RpcEvent);
+    const blocker = { severity: "blocker", path: "src/login.ts", line: 1, title: "The form posts to the wrong route", why: "Login never succeeds.", evidence: "src/login.ts:1", confidence: "high" };
+    expect((await reviewerCall("report_review", { verdict: "needs_changes", findings: [blocker] })).isError).toBeFalsy();
+    reviewer.emit({ type: "agent_end" } as RpcEvent);
+
+    // The run's own turn on the finding, still held between turns when it ends.
+    await vi.waitFor(() => expect(child.prompts).toHaveLength(2));
+    expect(child.prompts[1]).toContain("The form posts to the wrong route");
+    turn(child);
+    expect(row(s!.id).status).toBe("queued");
+    await vi.waitFor(() => expect(reviewer.prompts).toHaveLength(2));
+    reviewer.emit({ type: "agent_start" } as RpcEvent);
+    await reviewerCall("report_recheck", { results: [{ finding: 1, resolution: "not_fixed", note: "src/login.ts:1 still posts to /old" }] });
+    reviewer.emit({ type: "agent_end" } as RpcEvent);
+
+    // The PR opens all the same, with the open blocker first in its description…
+    await vi.waitFor(() => expect(child.prompts).toHaveLength(3));
+    expect(child.prompts[2]).toMatch(/open_pull_request/);
+    expect(child.prompts[2]).toContain("**Not closed**");
+    await flush();
+    turn(child, ...prReply);
+    // …and the card goes to a person, which is not a failed run.
+    await vi.waitFor(() => expect(row(s!.id).minionResult).toEqual({ outcome: "needs_decision", code: "review_blocker", reason: "The form posts to the wrong route" }));
+    expect(row(s!.id).status).toBe("in_review");
+    expect(minion.state().failures).toBe(0);
   });
 
   it("a gate still failing after the docs turn hands the run to a person", async () => {

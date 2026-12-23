@@ -3,7 +3,7 @@
 // One rule for the project rows and the workspace rows above them, so a folded workspace
 // and the projects it hides can never disagree. The Dock icon's number and bounce
 // (docs/specs/2026-11-01-dock-attention.md) read the same rule.
-import { isTracked, type Session, type SessionStatus } from '@kermanych/core';
+import { isTracked, reviewCheckActive, type Session, type SessionStatus } from '@kermanych/core';
 // Import from core's status module directly (not the barrel): @kermanych/core is a CJS
 // workspace dep whose named exports vite/rollup only sees once its dist is commonjs-
 // transformed (see quasar.config commonjsOptions.include); status.js has a direct export.
@@ -139,13 +139,15 @@ export function yourTurnCount(a: Attention): number {
 // A turn «Петля після ПР» started (`loopTurn`) settling at `done` / `in_review` is not the
 // operator's turn: the loop announces what needs them on its own (stores/pr-loop.ts,
 // docs/specs/2026-11-23-pr-feedback-loop.md, decision 10). A question, a failure or a conflict
-// in that turn still is.
+// in that turn still is. Nor is a turn that ends `done` while «Перевірка перед ПР» runs: the agent
+// answered the findings, and «Ревізор» has the ball (docs/specs/2026-12-22-agent-team-workflow.md).
 export function isYourTurnEvent(
   prev: SessionStatus | undefined,
   s: Session,
   parent: (id: string) => Session | undefined,
 ): boolean {
   if (s.loopTurn && (s.status === 'in_review' || s.status === 'done')) return false;
+  if (s.status === 'done' && reviewCheckActive(s.check)) return false;
   // A «Тестування» run's agent settles on that page; its runs announce nothing here.
   return !s.testRun && shouldNotify(prev, s.status) && isTracked(s, parent);
 }

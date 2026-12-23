@@ -95,10 +95,21 @@
               <span class="finish__step-title">{{ t('agents.finish.prTitle') }}</span>
               <span class="finish__hint">{{ prHint }}</span>
             </div>
+            <!-- «Без перевірки» (docs/specs/2026-12-22-agent-team-workflow.md, decision 13): the
+                 PR turn goes out at once, and the skip is written in the PR's description. -->
+            <KBtn
+              v-if="willCheck"
+              class="finish__step-btn"
+              variant="ghost"
+              :loading="prSkipAction.busy.value"
+              :disabled="prAction.busy.value || finishAction.busy.value || docsAction.busy.value || !!docsFailures.length"
+              v-tip="t('reviewCheck.finish.skipTip')"
+              @click="run(prSkipAction)"
+            >{{ t('reviewCheck.finish.skip') }}</KBtn>
             <KBtn
               class="finish__step-btn"
               :loading="prAction.busy.value"
-              :disabled="finishAction.busy.value || docsAction.busy.value || !info || !!docsFailures.length"
+              :disabled="prSkipAction.busy.value || finishAction.busy.value || docsAction.busy.value || !info || !!docsFailures.length || checking"
               @click="run(prAction)"
             >{{ hasPr ? t('agents.finish.commit') : t('agents.finish.createPr') }}</KBtn>
           </div>
@@ -113,7 +124,7 @@
       <KBtn
         variant="primary"
         :loading="finishAction.busy.value"
-        :disabled="prAction.busy.value || docsAction.busy.value || !!conflicts.length || (!info && !treeGone) || !!docsFailures.length"
+        :disabled="prAction.busy.value || prSkipAction.busy.value || docsAction.busy.value || !!conflicts.length || (!info && !treeGone) || !!docsFailures.length"
         @click="run(finishAction)"
       >{{ t('agents.finish.action') }}</KBtn>
     </template>
@@ -130,7 +141,7 @@
 // states).
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { DocsGateFailure, Session } from '@kermanych/core';
+import { reviewCheckActive, type DocsGateFailure, type Session } from '@kermanych/core';
 import { useOrchestrator } from 'stores/orchestrator';
 import { errorText, useAsyncAction } from '../../composables/useAsyncAction';
 import { useLoadPhase } from '../../composables/useLoadPhase';
@@ -179,12 +190,15 @@ const repos = computed(() => {
   ];
 });
 const crossRepo = computed(() => repos.value.length > 1);
-// A cross-repo session's PR / commit goes to every repository with changes, one PR each.
-const prHint = computed(() =>
-  hasPr.value
-    ? t(crossRepo.value ? 'agents.finish.commitHintRepos' : 'agents.finish.commitHint')
-    : t(crossRepo.value ? 'agents.finish.prHintRepos' : 'agents.finish.prHint'),
-);
+// A cross-repo session's PR / commit goes to every repository with changes, one PR each. Before a
+// first PR «Ревізор» checks the branch (`willCheck`), and a check in flight opens it by itself.
+const prHint = computed(() => {
+  if (hasPr.value) return t(crossRepo.value ? 'agents.finish.commitHintRepos' : 'agents.finish.commitHint');
+  if (checking.value) return t('reviewCheck.finish.running');
+  if (willCheck.value) return t('reviewCheck.finish.hint');
+  if (info.value?.reviewCheck === 'reused') return t('reviewCheck.finish.reused');
+  return t(crossRepo.value ? 'agents.finish.prHintRepos' : 'agents.finish.prHint');
+});
 // Files still to resolve in a worktree: a tree left mid-merge (the agent folded the base in)
 // cannot be retired, so the sheet shows them instead of the finish summary — per repository,
 // and a conflict in any of them blocks. «Розвʼязати» is one call: the api resolves them all.
@@ -201,6 +215,12 @@ const hasPr = computed(() => props.session?.prOpened === true || props.session?.
 // The session as the store holds it now, not as it was when ✓ was pressed: whether the agent is
 // mid-turn or a tester runs decides the testing button's state.
 const liveSession = computed(() => (props.session ? (store.sessions.find((x) => x.id === props.session!.id) ?? props.session) : null));
+
+// «Перевірка перед ПР» (docs/specs/2026-12-22-agent-team-workflow.md): whether «Створити ПР»
+// checks the branch first is the api's answer (`info.reviewCheck`), by the rule the PR call
+// follows itself. `checking`: a check of this session runs now, and its end sends the PR turn.
+const checking = computed(() => !hasPr.value && reviewCheckActive(liveSession.value?.check));
+const willCheck = computed(() => !hasPr.value && !checking.value && info.value?.reviewCheck === 'run');
 
 // A tester started (or the running one): show its session, where the run is watched.
 function onTester(testerId: string): void {
@@ -253,9 +273,17 @@ const prAction = useAsyncAction(async (s: Session) => {
     await store.commitChanges(s.id);
     store.notify(t('agents.notify.committing', { name: s.name }), 'info');
   } else {
+    const checked = willCheck.value;
     await store.createPr(s.id);
-    store.notify(t('agents.notify.prCreating', { name: s.name }), 'info');
+    store.notify(t(checked ? 'reviewCheck.finish.started' : 'agents.notify.prCreating', { name: s.name }), 'info');
   }
+  close();
+  emit('focus', s.id);
+}, { onError });
+// «Без перевірки»: the PR turn at once.
+const prSkipAction = useAsyncAction(async (s: Session) => {
+  await store.createPr(s.id, true);
+  store.notify(t('agents.notify.prCreating', { name: s.name }), 'info');
   close();
   emit('focus', s.id);
 }, { onError });

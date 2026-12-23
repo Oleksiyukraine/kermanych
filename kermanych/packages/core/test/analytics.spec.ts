@@ -3,6 +3,7 @@ import {
   analyticsReport,
   type ActivitySpanKind,
   type ActivitySpanRow,
+  type AnalyticsCheckRow,
   type AnalyticsInput,
   type AnalyticsSessionRow,
   type UsageHourRow,
@@ -22,6 +23,7 @@ const input = (over: Partial<AnalyticsInput> = {}): AnalyticsInput => ({
   spans: [],
   sessions: [],
   findings: [],
+  checks: [],
   import: { state: "done", done: 0, total: 0 },
   ...over,
 });
@@ -367,5 +369,74 @@ describe("analyticsReport — оцінка vs факт", () => {
       input({ sessions: [session("d", "2026-11-05T08:00:00.000Z", { prOpened: true, prOpenedAt: "2026-11-05T09:00:00.000Z" })] }),
     );
     expect(r.estimate).toEqual({ prs: 1, estimated: 0, estimateMedianMs: null, leadMedianMs: null, ratioMedian: null });
+  });
+});
+
+describe("analyticsReport — «Перевірка перед ПР»", () => {
+  const counts = (over: Partial<AnalyticsCheckRow> = {}): AnalyticsCheckRow => ({
+    sessionId: "checked",
+    state: "passed",
+    startedAt: "2026-11-03T09:00:00.000Z",
+    findings: { blocker: 0, major: 0, minor: 0 },
+    fixed: 0,
+    disputeAccepted: 0,
+    unresolved: 0,
+    ...over,
+  });
+
+  test("counts finished checks and their findings; a skipped, failed or running one adds none", () => {
+    const r = analyticsReport(
+      input({
+        checks: [
+          counts({ findings: { blocker: 1, major: 2, minor: 3 }, fixed: 2, disputeAccepted: 1 }),
+          counts({ sessionId: "open", state: "unresolved", findings: { blocker: 1, major: 0, minor: 0 }, unresolved: 1 }),
+          counts({ sessionId: "skip", state: "skipped", findings: { blocker: 9, major: 9, minor: 9 } }),
+          counts({ sessionId: "fail", state: "failed" }),
+          counts({ sessionId: "gone", state: "cancelled" }),
+          counts({ sessionId: "live", state: "reviewing" }),
+          counts({ sessionId: "old", startedAt: "2026-10-20T09:00:00.000Z", findings: { blocker: 5, major: 5, minor: 5 } }),
+        ],
+      }),
+    );
+    expect(r.check).toMatchObject({
+      reviewed: 2,
+      skipped: 1,
+      failed: 1,
+      cancelled: 1,
+      findings: { blocker: 2, major: 2, minor: 3 },
+      fixed: 2,
+      disputeAccepted: 1,
+      unresolved: 1,
+    });
+  });
+
+  test("the reviewers' spend is its own share of the period's cost", () => {
+    const r = analyticsReport(
+      input({
+        usage: [usage("2026-11-03T09:00:00.000Z", { cost: 6 }), usage("2026-11-03T09:00:00.000Z", { sessionId: "rv", sessionClass: "review", cost: 2 })],
+      }),
+    );
+    expect(r.check.cost).toBe(2);
+    expect(r.check.costShare).toBe(0.25);
+    expect(analyticsReport(input()).check.costShare).toBeNull();
+  });
+
+  test("splits the period's PRs by whether a finished check came before them, with the rework of each", () => {
+    const pr = (id: string) => session(id, "2026-11-03T08:00:00.000Z", { prOpened: true, prOpenedAt: "2026-11-03T10:00:00.000Z", status: "in_review" });
+    const after = (sessionId: string) => span("working", "2026-11-03T11:00:00.000Z", "2026-11-03T12:00:00.000Z", { sessionId });
+    const r = analyticsReport(
+      input({
+        sessions: [pr("checked"), pr("checked-reworked"), pr("unchecked-reworked"), pr("skipped"), pr("late")],
+        spans: [after("checked-reworked"), after("unchecked-reworked")],
+        checks: [
+          counts(),
+          counts({ sessionId: "checked-reworked", state: "unresolved" }),
+          counts({ sessionId: "skipped", state: "skipped" }),
+          // A manual check after the PR opened did not come before it.
+          counts({ sessionId: "late", startedAt: "2026-11-03T10:30:00.000Z" }),
+        ],
+      }),
+    );
+    expect(r.check.prs).toEqual({ checked: 2, checkedReworked: 1, unchecked: 3, uncheckedReworked: 1 });
   });
 });

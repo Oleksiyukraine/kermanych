@@ -31,7 +31,7 @@ import { globalTr } from '../boot/i18n';
 import { localizeNotice } from '../lib/i18n-coded';
 import { readBucket } from '../lib/buckets';
 import { persisted } from '../lib/persisted';
-import { bucketOf } from '@kermanych/core';
+import { bucketOf, reviewCheckActive, unresolvedFindings } from '@kermanych/core';
 import type { Bucket } from '@kermanych/core';
 import { unsettledOutgoing, type OutgoingMessage } from '../lib/outgoing';
 import { PENDING_TIMEOUT_MS } from './pending';
@@ -309,6 +309,7 @@ export const useOrchestrator = defineStore('orchestrator', () => {
       // Product analytics: started, PR opened, merged, failed. Only after the snapshot, so a
       // session that already existed is never counted as a new one.
       if (snapshotReceived.value) trackSession(before, e.session);
+      announceCheck(before, e.session);
       // A completed session («Завершити», a merged discussion/review) closes its chat pane:
       // there is nothing left to do in it. Only on the transition, so opening an already
       // merged card from «Завершені» (to read it or ↻ restore it) still shows the chat.
@@ -961,8 +962,16 @@ export const useOrchestrator = defineStore('orchestrator', () => {
     return api.closeMerged(id);
   }
 
-  function createPr(id: string) {
-    return api.createPr(id);
+  function createPr(id: string, skipCheck = false) {
+    return api.createPr(id, skipCheck);
+  }
+
+  function skipCheck(id: string) {
+    return api.skipCheck(id);
+  }
+
+  function handCheckFindings(id: string) {
+    return api.handCheckFindings(id);
   }
 
   function commitChanges(id: string) {
@@ -997,6 +1006,20 @@ export const useOrchestrator = defineStore('orchestrator', () => {
     const session = await api.implementSynergy(id, taskId);
     reduce({ type: 'session_update', session });
     return session;
+  }
+
+  // «Перевірка перед ПР» (docs/specs/2026-12-22-agent-team-workflow.md, decision 9): a check
+  // that ends with findings left open, or that did not happen, is announced once, on the
+  // transition — and so is the end of the operator's own ⚖, which nothing else follows. The toast
+  // opens the session, where the «Перевірка» stage lists the findings. `info`: none of these is
+  // an error of the app.
+  function announceCheck(before: Session | undefined, s: Session): void {
+    const c = s.check;
+    if (!c || !reviewCheckActive(before?.check) || before?.check?.id !== c.id) return;
+    const open = { label: globalTr.t('reviewCheck.notify.open'), run: () => { scopeTo(s); selectSession(s.id); } };
+    if (c.state === 'unresolved') notify(globalTr.t('reviewCheck.notify.unresolved', { name: s.name, n: unresolvedFindings(c.findings).length }), 'info', 15_000, open);
+    else if (c.state === 'failed') notify(globalTr.t('reviewCheck.notify.failed', { name: s.name, reason: globalTr.t(`reviewCheck.reason.${c.reason ?? 'reviewer_error'}`) }), 'info', 15_000, open);
+    else if (c.state === 'passed' && c.trigger === 'manual') notify(globalTr.t('reviewCheck.notify.passed', { name: s.name }), 'info', 8000, open);
   }
 
   // Minimal transient notifications. notify() pushes a toast that auto-dismisses;
@@ -1127,6 +1150,8 @@ export const useOrchestrator = defineStore('orchestrator', () => {
     finishSession,
     closeMerged,
     createPr,
+    skipCheck,
+    handCheckFindings,
     commitChanges,
     completeDocs,
     writeDoc,

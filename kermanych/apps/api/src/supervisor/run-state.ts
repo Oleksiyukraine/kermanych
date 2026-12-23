@@ -10,8 +10,8 @@
 // it does in a pause on the limit.
 import { MINION_VERDICTS, type MinionVerdictReport } from "@kermanych/core";
 
-export type MinionPhase = "work" | "docs" | "pr" | "idle";
-const MINION_PHASES: readonly MinionPhase[] = ["work", "docs", "pr", "idle"];
+export type MinionPhase = "work" | "review" | "docs" | "pr" | "idle";
+const MINION_PHASES: readonly MinionPhase[] = ["work", "review", "docs", "pr", "idle"];
 
 export type FrozenClocks = { cap?: number; grace?: number };
 
@@ -21,6 +21,8 @@ export type MinionRunState = {
   verdict?: MinionVerdictReport;
   attended?: boolean;
   docsSent?: boolean;
+  reviewed?: boolean;
+  checkId?: string;
   capped?: boolean;
   takeover?: boolean;
   capDeadline?: number;
@@ -65,6 +67,8 @@ export function readRunState(raw: string | undefined): RunState | undefined {
       : {}),
     ...(o.attended === true ? { attended: true } : {}),
     ...(o.docsSent === true ? { docsSent: true } : {}),
+    ...(o.reviewed === true ? { reviewed: true } : {}),
+    ...(typeof o.checkId === "string" && o.checkId ? { checkId: o.checkId } : {}),
     ...(o.capped === true ? { capped: true } : {}),
     ...(o.takeover === true ? { takeover: true } : {}),
     ...defined({ capDeadline: ms(o.capDeadline), graceDeadline: ms(o.graceDeadline) }),

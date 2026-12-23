@@ -1,7 +1,7 @@
 // apps/api/src/preview/seed.ts
 import { randomUUID } from "node:crypto";
 import type { RegistryService } from "../registry/registry.service";
-import type { SessionStatus, Usage } from "@kermanych/core";
+import type { ReviewCheck, SessionStatus, Usage } from "@kermanych/core";
 
 // Demo data for a Kermanych-on-Kermanych preview. The previewed api boots on a fresh,
 // isolated DB (KERMANYCH_DB in the repository's .kermanych/preview.json), so without this the
@@ -38,6 +38,10 @@ type Demo = {
   // A «Посіпака» run that stopped on «потрібне рішення» with this reason, so the preview shows the
   // mark and its «Продовжити зі мною» / «Глибокий аналіз» actions.
   minionDecision?: string;
+  // «Перевірка перед ПР» (docs/specs/2026-12-22-agent-team-workflow.md): how «Ревізор»'s check of
+  // the branch ended, so the preview shows the «Перевірка» stage, its findings and the «Сесія»
+  // row. Its reviewer is the row's `review` fork when it has one.
+  check?: Pick<ReviewCheck, "trigger" | "state" | "findings"> & Partial<Pick<ReviewCheck, "verdict" | "reason" | "notChecked">>;
 };
 
 type Fork = {
@@ -98,6 +102,17 @@ export function seedDemo(registry: RegistryService): void {
         registry.updateSession(child.id, { ompSessionId: randomUUID() });
       }
     }
+    if (d.check) {
+      const reviewer = registry.listSessions(projectId).find((x) => x.parentSessionId === s.id && x.kind === "review");
+      registry.saveCheck({
+        id: randomUUID(),
+        sessionId: s.id,
+        startedAt: new Date(Date.now() - 26 * 60_000).toISOString(),
+        endedAt: new Date(Date.now() - 12 * 60_000).toISOString(),
+        ...(reviewer ? { reviewerSessionId: reviewer.id } : {}),
+        ...d.check,
+      });
+    }
     return s;
   };
 
@@ -107,8 +122,34 @@ export function seedDemo(registry: RegistryService): void {
     { name: "Додати онбординг", branch: "feature/onboarding", status: "thinking", model: "opus-5", usage: { input: 18_400, output: 9_200, cacheRead: 1_240_000, cacheWrite: 62_000, cost: 3.18 } },
     { name: "Виправити CSP на iframe", branch: "fix/csp-iframe", status: "tool", model: "sonnet-4.5", usage: { input: 6_100, output: 3_400, cacheRead: 214_000, cacheWrite: 18_000, cost: 0.62 } },
     { name: "Рефактор стора", branch: "refactoring/store", status: "waiting_input", model: "opus-5", deepAnalysis: true, usage: { input: 9_800, output: 4_100, cacheRead: 480_000, cacheWrite: 27_000, cost: 1.41 }, forks: [{ kind: "discussion", status: "done", model: "opus-5", usage: { input: 2_100, output: 1_300, cacheRead: 88_000, cacheWrite: 0, cost: 0.21 } }] },
-    { name: "Темна тема", branch: "feature/dark-theme", status: "done", model: "sonnet-4.5", usage: { input: 3_200, output: 1_900, cacheRead: 96_000, cacheWrite: 8_400, cost: 0.28 }, forks: [{ kind: "discussion", status: "thinking", model: "haiku", usage: { input: 410, output: 180, cacheRead: 6_200, cacheWrite: 0, cost: 0.004 } }, { kind: "review", status: "done", model: "opus-5", usage: { input: 7_400, output: 2_900, cacheRead: 132_000, cacheWrite: 9_600, cost: 0.88 } }] },
-    { name: "Пагінація списку", branch: "feature/pagination", status: "in_review", model: "sonnet-4.5", usage: { input: 4_700, output: 2_200, cacheRead: 118_000, cacheWrite: 6_900, cost: 0.34 } },
+    {
+      name: "Темна тема", branch: "feature/dark-theme", status: "done", model: "sonnet-4.5", usage: { input: 3_200, output: 1_900, cacheRead: 96_000, cacheWrite: 8_400, cost: 0.28 },
+      forks: [{ kind: "discussion", status: "thinking", model: "haiku", usage: { input: 410, output: 180, cacheRead: 6_200, cacheWrite: 0, cost: 0.004 } }, { kind: "review", status: "done", model: "opus-5", usage: { input: 7_400, output: 2_900, cacheRead: 132_000, cacheWrite: 9_600, cost: 0.88 } }],
+      // The operator's own ⚖, which left a blocker open: the stage is ✗ and offers «Передати незакрите виконавцю».
+      check: {
+        trigger: "manual",
+        state: "unresolved",
+        verdict: "needs_changes",
+        findings: [
+          { id: 1, severity: "blocker", path: "src/theme/toggle.ts", line: 24, title: "Перемикач теми не зберігає вибір: після перезавантаження тема знову світла", why: "Користувач щоразу перемикає тему заново — вимога «памʼятати вибір» не виконана.", evidence: "src/theme/toggle.ts:24 пише в `sessionStorage`, а src/theme/boot.ts:9 читає з `localStorage`.", confidence: "high", resolution: "not_fixed", note: "src/theme/toggle.ts:24 і далі пише в `sessionStorage`." },
+          { id: 2, severity: "major", path: "src/charts/palette.ts", line: 3, title: "Графіки в темній темі малюються чорним по чорному", why: "На дашборді в темній темі не видно жодної лінії.", evidence: "src/charts/palette.ts:3 — сталі кольори, src/charts/line.tsx:41 не читає тему.", confidence: "medium", resolution: "fixed", note: "src/charts/palette.ts:3 тепер бере кольори з токенів теми." },
+          { id: 3, severity: "minor", path: "src/theme/toggle.ts", line: 12, title: "Зайвий `console.log` у перемикачі теми", why: "Шум у консолі на кожен клік.", evidence: "src/theme/toggle.ts:12", confidence: "high" },
+        ],
+      },
+    },
+    {
+      name: "Пагінація списку", branch: "feature/pagination", status: "in_review", model: "sonnet-4.5", usage: { input: 4_700, output: 2_200, cacheRead: 118_000, cacheWrite: 6_900, cost: 0.34 },
+      // Checked before its PR: one finding fixed, one the reviewer withdrew after the agent's evidence.
+      check: {
+        trigger: "pr",
+        state: "passed",
+        verdict: "needs_changes",
+        findings: [
+          { id: 1, severity: "major", path: "src/list/paginate.ts", line: 31, title: "При рівно 20 рядках зникає кнопка «Далі»", why: "Другу сторінку не відкрити, коли рядків рівно стільки, скільки на сторінці.", evidence: "src/list/paginate.ts:31 рахує сторінки через `Math.floor`.", confidence: "high", resolution: "fixed", note: "src/list/paginate.ts:31 рахує через `Math.ceil`; тест src/list/paginate.test.ts:18 покриває межу." },
+          { id: 2, severity: "major", path: "src/list/list.tsx", line: 57, title: "Запит сторінки повторюється на кожен рендер", why: "Список смикає API кілька разів на одне гортання.", evidence: "src/list/list.tsx:57 — ефект без залежностей.", confidence: "low", resolution: "dispute_accepted", note: "Агент має рацію: src/list/list.tsx:55 мемоізує ключ запиту, повтору немає." },
+        ],
+      },
+    },
     { name: "Ліміт запитів до API", branch: "fix/api-rate-limit", status: "in_review", model: "opus-5", minionDecision: "Потрібно вирішити, чи міняти публічну схему відповіді: ліміт вимагає нового поля `retryAfter`. План: S1 — заголовок `Retry-After` без зміни схеми; S2 — поле в тілі відповіді.", usage: { input: 5_900, output: 2_600, cacheRead: 160_000, cacheWrite: 8_000, cost: 0.47 } },
     { name: "Аналітика онбордингу", branch: "feature/onboarding-analytics", status: "waiting_input", model: "opus-5", marketer: true, usage: { input: 5_200, output: 2_300, cacheRead: 140_000, cacheWrite: 9_000, cost: 0.52 } },
     { name: "Звіт по продажах", branch: "feature/sales-report", status: "paused_limit", limitPauseInMin: 47, model: "opus-5", usage: { input: 8_300, output: 3_900, cacheRead: 410_000, cacheWrite: 22_000, cost: 1.12 } },
@@ -190,7 +231,8 @@ export function seedDemo(registry: RegistryService): void {
 
   // A second project so the project switcher has something to switch to.
   const kmqRows: Demo[] = [
-    { name: "Секція архіву", branch: "feature/archive", status: "done", model: "opus-5", usage: { input: 5_400, output: 2_600, cacheRead: 168_000, cacheWrite: 11_000, cost: 0.74 } },
+    // A check that did not happen: the stage is ✗ with the reason, and «Створити ПР» checks again.
+    { name: "Секція архіву", branch: "feature/archive", status: "done", model: "opus-5", usage: { input: 5_400, output: 2_600, cacheRead: 168_000, cacheWrite: 11_000, cost: 0.74 }, check: { trigger: "pr", state: "failed", reason: "timeout", findings: [] } },
     { name: "Тумблер worktree", branch: "feature/worktree-toggle", status: "thinking", model: "sonnet-4.5", usage: { input: 1_800, output: 900, cacheRead: 42_000, cacheWrite: 3_100, cost: 0.16 } },
   ];
   for (const r of kmqRows) seed(kmq.id, r);
