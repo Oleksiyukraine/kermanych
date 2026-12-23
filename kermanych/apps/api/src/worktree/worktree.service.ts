@@ -8,6 +8,7 @@ import { isGitBranchName, worktreeDir, WORKTREE_FOLDERS, type CheckoutState, typ
 import { credentialEnv } from "../git/git-credentials";
 import { ompServices, within } from "../runtime/omp-services";
 import { runWorktreeTeardown } from "./worktree-config";
+import { dropLoneSessionSecrets } from "../secrets/session-secrets";
 
 export type ChangedFile = { path: string; added: number; removed: number };
 
@@ -380,11 +381,13 @@ export class WorktreeService {
   // A branch-named worktree nests (`.worktrees/feature/x`, worktreeDir): the prefix folders it
   // leaves behind go too once empty, up to — never including — the worktrees folder itself (the
   // current one or the older `.gitworktree`, WORKTREE_FOLDERS). rmdir removes only an empty
-  // folder, so a sibling worktree under the same prefix stops the walk.
+  // folder, so a sibling worktree under the same prefix stops the walk. A multi-repo session
+  // folder left with only Kermanych's `.omp/secrets.yml` counts as empty (dropLoneSessionSecrets).
   private async dropEmptyParents(wtDir: string): Promise<void> {
     const folders = new Set<string>(WORKTREE_FOLDERS);
     if (!resolve(wtDir).split(/[\\/]/).some((part) => folders.has(part))) return;
     for (let dir = dirname(resolve(wtDir)); !folders.has(basename(dir)) && dir !== dirname(dir); dir = dirname(dir)) {
+      await dropLoneSessionSecrets(dir);
       if (!(await rmdir(dir).then(() => true, () => false))) return;
     }
   }

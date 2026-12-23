@@ -2,10 +2,10 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { execFile, execFileSync } from "node:child_process";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { carriedSecrets, distinctSecrets, dotenvSecrets, screenSecrets, SECRETS_FILE_MARK, writeSessionSecrets } from "../src/secrets/session-secrets";
+import { carriedSecrets, distinctSecrets, dotenvSecrets, dropLoneSessionSecrets, screenSecrets, SECRETS_FILE_MARK, writeSessionSecrets } from "../src/secrets/session-secrets";
 import { originCredentialEnv } from "../src/git/git-credentials";
 
 // «Секрети під замком» (docs/specs/2026-12-16-session-secrets.md): what Kermanych put within the
@@ -154,6 +154,30 @@ describe(".omp/secrets.yml", () => {
     await writeSessionSecrets(dir, [{ label: "GIT_TOKEN", value: "ghp_abcdefghijklmnop" }]);
     expect(await writeSessionSecrets(dir, [])).toEqual([]);
     expect(() => statSync(path())).toThrow();
+  });
+});
+
+// A multi-repo session folder whose worktrees are gone: only Kermanych's own file is cleared away.
+describe("a session folder's leftover secrets", () => {
+  const folder = () => join(dir, "session");
+  const path = () => join(folder(), ".omp", "secrets.yml");
+
+  test("Kermanych's file and `.omp/` go once nothing else is left", async () => {
+    await writeSessionSecrets(folder(), [{ label: "JWT_SECRET", value: "jwt-secret-value-1" }]);
+    await dropLoneSessionSecrets(folder());
+    expect(readdirSync(folder())).toEqual([]);
+  });
+
+  test("a folder that still holds a worktree, or the operator's own file, is left as it is", async () => {
+    await writeSessionSecrets(folder(), [{ label: "JWT_SECRET", value: "jwt-secret-value-1" }]);
+    mkdirSync(join(folder(), "be"));
+    await dropLoneSessionSecrets(folder());
+    expect(readFileSync(path(), "utf8")).toContain("jwt-secret-value-1");
+
+    rmSync(join(folder(), "be"), { recursive: true });
+    writeFileSync(path(), "- type: plain\n  content: mine-own-secret\n");
+    await dropLoneSessionSecrets(folder());
+    expect(readFileSync(path(), "utf8")).toBe("- type: plain\n  content: mine-own-secret\n");
   });
 });
 
