@@ -51,6 +51,17 @@
       </header>
 
       <div class="set__body">
+        <!-- Sections that read the bound folder say what is missing in their own fields; the way
+             to fix it stands here, once, above them
+             (docs/specs/2026-12-23-connect-folder-from-project-settings.md). -->
+        <div v-if="connectOffered" class="set__connect" role="note">
+          <div class="set__connect-text">
+            <span>{{ t('settings.project.connectTitle') }}</span>
+            <span class="set__note">{{ t('settings.project.connectHint') }}</span>
+          </div>
+          <KBtn class="set__connect-btn" variant="primary" @click="chooseFolder()">{{ t('settings.project.connect') }}</KBtn>
+        </div>
+
         <!-- The selection IS the access rule for the two team scopes: with nothing
              chosen in the sidebar there is no row to configure. Same invitation the
              Менеджмент tab shows, once per scope rather than once per section. -->
@@ -65,6 +76,27 @@
 
         <!-- ── PROJECT · ОСНОВНЕ ────────────────────────────────────────────── -->
         <div v-else-if="section.key === 'project-basics' && draft" class="set__form">
+          <!-- The binding is per machine and manual (Requirement 3): the path must
+               already be a git repo, and each teammate binds their own checkout.
+               Hence a picker rather than a text field, and hence this block sitting
+               outside the cloud-locked group below — it works for a project the
+               cloud has never heard of. First in the form: the footer's path button
+               lands here, and a project a teammate created needs it before anything else. -->
+          <div class="set__group">
+            <span class="set__label">{{ t('settings.project.localFolder') }}</span>
+            <div class="set__row set__row--center">
+              <span class="set__path mono" :class="{ 'set__path--empty': !boundPath }">
+                {{ boundPath || t('settings.project.notBound') }}
+              </span>
+              <KBtn :variant="isBound ? 'secondary' : 'primary'" :loading="binding" @click="chooseFolder()">
+                {{ isBound ? t('settings.project.choose') : t('settings.project.connect') }}
+              </KBtn>
+            </div>
+            <p class="set__note">{{ isBound ? t('settings.project.folderNote') : t('settings.project.connectHint') }}</p>
+          </div>
+
+          <div class="set__rule"></div>
+
           <KField
             v-model="draft.name"
             :label="t('settings.project.name')"
@@ -160,24 +192,6 @@
               <router-link class="set__docs-link" :to="{ name: 'ai-team', params: { section: 'skills' } }">{{ t('settings.docs.templatesLink') }}</router-link>{{ t('settings.docs.templatesAfter') }}
             </p>
           </section>
-
-          <div class="set__rule"></div>
-
-          <!-- The binding is per machine and manual (Requirement 3): the path must
-               already be a git repo, and each teammate binds their own checkout.
-               Hence a picker rather than a text field, and hence this block sitting
-               outside the cloud-locked group above — it works for a project the
-               cloud has never heard of. -->
-          <div class="set__group">
-            <span class="set__label">{{ t('settings.project.localFolder') }}</span>
-            <div class="set__row">
-              <span class="set__path mono" :class="{ 'set__path--empty': !boundPath }">
-                {{ boundPath || t('settings.project.notBound') }}
-              </span>
-              <KBtn variant="secondary" :loading="binding" @click="chooseFolder()">{{ t('settings.project.choose') }}</KBtn>
-            </div>
-            <p class="set__note">{{ t('settings.project.folderNote') }}</p>
-          </div>
 
           <p v-if="cloudLocked" class="set__note">{{ noCloudRowHint }}</p>
         </div>
@@ -1439,6 +1453,12 @@ const cloudRow = computed(() => (projectId.value ? projects.byId.get(projectId.v
 const projectName = computed(() => cloudRow.value?.name ?? localRow.value?.name ?? '');
 const boundPath = computed(() => localRow.value?.localRepoPath ?? '');
 const isBound = computed(() => !!localRow.value?.localRepoPath);
+// The «not connected» notice: only where a field needs the folder, and only once the snapshot
+// has said so. «Основне» has the folder's own block instead.
+const FOLDER_SECTIONS: ReadonlySet<string> = new Set(['project-git', 'project-files', 'project-env']);
+const connectOffered = computed(
+  () => FOLDER_SECTIONS.has(section.value.key) && !!projectId.value && store.snapshotReceived && !isBound.value,
+);
 
 // The workspace in SCOPE. Set both by a workspace-row click and by selecting a
 // project (selectProject resolves the group), so it is there whenever anything in
@@ -3178,6 +3198,32 @@ const badges = computed<Record<string, number | undefined>>(() => ({
 
 .set__note--warn {
   color: var(--k-warning);
+}
+
+// The project is not connected on this machine: what that means and the button that fixes it.
+.set__connect {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--k-sp-4);
+  max-width: 620px;
+  margin-bottom: var(--k-sp-5);
+  padding: var(--k-sp-3) var(--k-sp-4);
+  border: var(--k-rule-thin) solid var(--k-line-strong);
+  border-radius: var(--k-r);
+  font-size: var(--k-fs-base);
+  color: var(--k-text);
+}
+
+.set__connect-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.set__connect-btn {
+  flex: none;
 }
 
 // «Підготовка worktree»: one framed row — the state on the left (a second muted line for the

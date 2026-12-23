@@ -2294,6 +2294,9 @@ export const en: MessageSchema = {
       localFolder: 'Local folder on this machine',
       notBound: 'not bound',
       choose: 'Choose…',
+      connect: 'Connect a folder…',
+      connectTitle: 'The project is not connected on this machine',
+      connectHint: 'Clone the repository or pick the folder where you already have it. Without it the agent cannot touch the repository.',
       folderNote:
         'The folder belongs to this machine and is not synced across devices. Without it the agent cannot touch the repository.',
       nameRequired: 'Project name cannot be empty',
