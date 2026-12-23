@@ -32,7 +32,9 @@ Bitbucket і бачить порожній застосунок, доки не �
 `session_started` → `prompt_sent` → `pr_opened`
 
 `session_started` і `pr_opened` рахують без `role in (schedule, minion)`: сесії «Розкладу» і
-Посіпаки запускаються самі, а не людиною, і завищили б крок «перша сесія».
+Посіпаки запускаються самі, а не людиною, і завищили б крок «перша сесія». `task_created` рахують
+без `via in (finding, testRun)`: таку картку людина подає з проблеми, яку знайшов агент, а не
+створює сама.
 
 Де відсів: `sign_in_failed`, `runtime_check_failed`, `project_wizard_step_viewed` (останній крок
 перед виходом), `project_wizard_failed` (`stage`), `project_wizard_closed` (`step`).
@@ -53,7 +55,7 @@ Bitbucket і бачить порожній застосунок, доки не �
 Тренд `feature_used` з розбивкою за `feature` (унікальні користувачі за тиждень) поруч із `$pageview`
 за `screen`. Фіча, яку бачать (`$pageview` її екрана), але не використовують — проблема зрозумілості;
 фіча без переглядів — проблема видимості. Також `session_started` за `runtime` і `role`,
-`task_created` за `via`, `integration_connected` за `integration`.
+`task_created` за `via` (звідки картка, див. нижче), `integration_connected` за `integration`.
 
 ### 5. Проблеми
 
@@ -91,7 +93,7 @@ Bitbucket і бачить порожній застосунок, доки не �
 | `onboarding_checklist_opened` | `stores/onboarding.ts` (`show`) | `done_count`, `required_left` | 3 |
 | `onboarding_card_done` | `stores/onboarding.ts` (`markAck`, `toggleAck`) | `card`, `via` (`opened`/`checkbox`) | 3 |
 | `onboarding_checklist_dismissed` | `stores/onboarding.ts` (`dismiss`) | `done_count`, `required_left` | 3 |
-| `task_created` | `stores/board.ts` (`createTask`) | `via` (`form`/`cuk`/`management`/`research`/`synergy`), `kind`, `deep_analysis`, `marketer`, `auto_run`, `from_tracker`, `multi_repo`, `has_images` | 1, 4 |
+| `task_created` | `stores/board.ts` (`createTask`) | `via` (див. нижче), `kind`, `deep_analysis`, `marketer`, `auto_run`, `from_tracker`, `multi_repo`, `has_images` | 1, 4 |
 | `session_started` | `stores/orchestrator.ts` (`session_update`, нова сесія після snapshot) | `runtime`, `kind`, `role`, `from_task`, `multi_repo` | 1, 2, 4 |
 | `prompt_sent` | `stores/orchestrator.ts` (`sendMessage`); нативна сесія (TUI) сюди не потрапляє | властивості сесії + `mode`, `voice`, `has_images` | 1 |
 | `pr_opened` | `stores/orchestrator.ts` (`prOpened` false → true) | властивості сесії | 1 |
@@ -105,6 +107,29 @@ Bitbucket і бачить порожній застосунок, доки не �
 | `error_shown` | `stores/orchestrator.ts` (`notify`, `kind = error`), не частіше раза на хвилину | `message` (очищений, ≤200 символів), `screen` | 5 |
 | `$exception` | PostHog (вікно) і `boot/telemetry.ts` (`app.config.errorHandler`) | стек без імені користувача в шляхах | 5 |
 | `$autocapture`, `$rageclick`, `$dead_click` | PostHog | текст і атрибути елементів замасковано | 5 |
+
+### `task_created.via`
+
+Звідки подано картку. Форма задачі передає місце, з якого її відкрили (`TaskEditorOrigin` у
+`lib/task-editor.ts`); асистенти, що створюють картку без форми, — власне значення (`TaskVia` у
+`stores/board.ts`).
+
+| `via` | Звідки картка |
+|---|---|
+| `agents` | форма: «Нова задача» на «Агентах» або в меню воркспейсу чи проєкту в бічній панелі |
+| `board` | форма: «Нова задача» на «Дошці» |
+| `selection` | форма: виділений текст у лозі («Агенти», «Синергія», «Дослідження») або ⊕ у «Дослідженні» |
+| `slip` | форма: «Створити задачу» з картки запуску «Розкладу» в центральному терміналі |
+| `doc` | форма: «Задача з документа» |
+| `finding` | форма: знахідка агента |
+| `testRun` | форма: проблеми тестового прогону |
+| `portGuide` | форма: «Створити задачу →» під гайдом «Перенесення фічі» |
+| `synergy` | «Синергія»: «Задача →» (форма) або «Імплементувати» (без форми) |
+| `research` | ▶ у «Дослідженні» (без форми) |
+| `cuk` | ЦУК (без форми) |
+| `management` | асистент «Менеджменту» (без форми) |
+
+Події до 2026-12-23 мають з форми лише `via = form`, без місця; це тільки dev-збірка.
 
 ### `feature_used.feature`
 

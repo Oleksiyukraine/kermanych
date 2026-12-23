@@ -2814,17 +2814,23 @@ async function loadChanges(id: string, reset: boolean): Promise<void> {
   }
 }
 
+// The session whose listing can be read: its row is here and its worktree is not retired. The
+// selection alone is not enough — it is restored from localStorage before the first snapshot,
+// when a retired worktree cannot be told from a live one and the api would refuse the read.
+const changesSessionId = computed(() => (worktreeGone.value ? undefined : selectedSession.value?.id));
+
+// Keyed on the resolved session's id, so a restored selection loads once its row arrives.
 watch(
-  () => store.selectedSessionId,
-  (id) => {
+  () => selectedSession.value?.id,
+  () => {
     // A new session invalidates whatever file was open in the changes pane.
     closeFile();
     changesInfo.value = null;
     // Load up front — not on tab-open — so the «Зміни» tab count is truthful the moment the
     // session opens, and switching to the pane is then instant. A retired worktree has
     // nothing to read; the pane renders `worktreeGone` instead.
-    if (!id || worktreeGone.value) return;
-    void loadChanges(id, true).then(() => restoreOpenFile(id));
+    const id = changesSessionId.value;
+    if (id) void loadChanges(id, true).then(() => restoreOpenFile(id));
   },
   { immediate: true },
 );
@@ -2835,8 +2841,8 @@ watch(
 // once (unless the selection's own load is still in flight), then it follows the agent again.
 const changesLive = computed(() => detailTab.value === 'changes' || detailTab.value === 'docs');
 watch(changesLive, (on) => {
-  const id = store.selectedSessionId;
-  if (on && id && !worktreeGone.value && !changesLoading.value) void loadChanges(id, false);
+  const id = changesSessionId.value;
+  if (on && id && !changesLoading.value) void loadChanges(id, false);
 });
 
 // A working agent bumps lastActivityAt once per tool call; coalesce a burst of those
@@ -2850,7 +2856,7 @@ watch(
     if (changesTimer || !changesLive.value || worktreeGone.value || !selectedSession.value?.worktree) return;
     changesTimer = setTimeout(() => {
       changesTimer = undefined;
-      const id = store.selectedSessionId;
+      const id = changesSessionId.value;
       if (id && changesLive.value) void loadChanges(id, false);
     }, CHANGES_REFRESH_MS);
   },
