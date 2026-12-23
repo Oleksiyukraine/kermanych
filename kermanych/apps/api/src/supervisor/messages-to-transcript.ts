@@ -1,4 +1,4 @@
-import { limitClock, limitStopOf, unwrapKermanychMessage, unwrapVoiceMessage, type LimitStopMessage, type ToolLine, type TranscriptEntry } from "@kermanych/core";
+import { limitClock, limitStopOf, stripOpeningAddendum, unwrapKermanychMessage, unwrapVoiceMessage, type LimitStopMessage, type ToolLine, type TranscriptEntry } from "@kermanych/core";
 import { applyToolResult, hasTurnMeta, joinResultText, pendingToolEntry, toolRowMatches, turnEntry, type SkillSource, type TurnMeta } from "./transcript-reducer";
 import { resultShots, type ShotBytes } from "../shots/shot-store";
 
@@ -68,9 +68,11 @@ export function messagesToTranscript(messages: unknown[], opts?: { skillSource?:
       // So does one of Kermanych's own messages: folded, without its mark
       // (docs/specs/2026-12-22-collapse-kermanych-instructions.md).
       const instruction = spoken === null ? unwrapKermanychMessage(text) : null;
+      // A session's opening reads as the live row did: without the directives Kermanych put
+      // behind it for the model (withOpeningAddendum).
       if (text.trim() || images.length)
         entries.push({
-          kind: "user_text", id: `h${++seq}`, at, text: spoken ?? instruction ?? text,
+          kind: "user_text", id: `h${++seq}`, at, text: spoken ?? instruction ?? stripOpeningAddendum(text),
           ...(images.length ? { images } : {}),
           ...(spoken !== null ? { via: "voice" as const } : {}),
           ...(instruction !== null ? { from: "kermanych" as const } : {}),

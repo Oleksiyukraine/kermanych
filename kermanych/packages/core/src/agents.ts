@@ -59,6 +59,24 @@ export const DOC_MAINTAIN_DIRECTIVE =
   "migration, or user-facing flow — keep the project's own documentation current in the same " +
   "change, following its existing structure; do not invent documentation the change does not warrant.";
 
+// The line between the opening the operator's «Лог» shows and what Kermanych appends behind it
+// for the model alone (SupervisorService.spawnLaunched): the cross-repo block, the co-author
+// trailer, the doc-maintain line. omp's history keeps only the text the model received, so a log
+// rebuilt after a wake or a restart (messagesToTranscript) cuts the opening here and shows the
+// same row as before. The line also tells the model where the operator's text ends.
+export const OPENING_ADDENDUM_NOTE = "[Kermanych directives] Added by Kermanych, the app that runs this session, not typed by the operator.";
+
+/** `opening` with Kermanych's `addendum` behind the note; `opening` itself when there is none. */
+export function withOpeningAddendum(opening: string, addendum: string): string {
+  return addendum ? `${opening}\n\n${OPENING_ADDENDUM_NOTE}\n\n${addendum}` : opening;
+}
+
+/** `text` without the addendum `withOpeningAddendum` put behind it; any other text unchanged. */
+export function stripOpeningAddendum(text: string): string {
+  const at = text.lastIndexOf(`\n\n${OPENING_ADDENDUM_NOTE}\n\n`);
+  return at < 0 ? text : text.slice(0, at);
+}
+
 const REVIEW = [
   "You are an INDEPENDENT code reviewer. You did NOT do this work and have no prior ",
   "context — audit ONLY the task and the diff below, with fresh eyes.\n\n",

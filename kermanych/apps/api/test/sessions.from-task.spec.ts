@@ -4,7 +4,8 @@ import type { WorktreeService } from "../src/worktree/worktree.service";
 import type { AuthService } from "../src/auth/auth.service";
 import type { ModelsService } from "../src/models/models.service";
 import type { CloudProject, Task } from "@kermanych/cloud";
-import { DEFAULT_DOCS_POLICY, DEFAULT_HELPERS, docsPolicyAppend, deepAnalysisPrompt } from "@kermanych/core";
+import { COAUTHOR_DIRECTIVE, DEFAULT_DOCS_POLICY, DEFAULT_HELPERS, DOC_MAINTAIN_DIRECTIVE, docsPolicyAppend, deepAnalysisPrompt } from "@kermanych/core";
+import { messagesToTranscript } from "../src/supervisor/messages-to-transcript";
 
 // The model guard (ModelsService.validModel) is not under test here; an identity
 // stub returns the wanted model unchanged so createSessionFromTask keeps task.model as before.
@@ -491,6 +492,24 @@ describe("createSessionFromTask", () => {
     expect(text).toMatch(/^wire GitHub OAuth\n\n/);
     expect(text).toMatch(/Co-Authored-By: Kermanych </);
     expect(images).toEqual([{ data: "aGk=", mimeType: "image/png" }]);
+  });
+
+  // After a wake or a restart the log is rebuilt from omp's history, which holds only what the
+  // model received: the first row must still read as the live one, without Kermanych's directives.
+  it("rebuilds the opening row without the directives the model received", async () => {
+    const { sup, registry } = make();
+    bind(registry);
+    task({ assigneeId: USER, createdBy: USER });
+
+    const session = await sup.createSessionFromTask("task-1", USER);
+
+    const [text] = prompts.at(-1) as [string];
+    expect(text).toContain(COAUTHOR_DIRECTIVE);
+    expect(text).toContain(DOC_MAINTAIN_DIRECTIVE);
+    const live = sup.getTranscript(session.id).find((e) => e.kind === "user_text");
+    const rebuilt = messagesToTranscript([{ role: "user", content: [{ type: "text", text }] }]).entries[0];
+    expect(rebuilt).toMatchObject({ kind: "user_text", text: "wire GitHub OAuth" });
+    expect(live).toMatchObject({ kind: "user_text", text: "wire GitHub OAuth" });
   });
 
   // «Глибокий аналіз» (docs/specs/2026-10-08-deep-analysis-task.md): the same launch, but the
