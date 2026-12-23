@@ -2,19 +2,77 @@
 // A multi-repo session (docs/specs/2026-12-05-multi-repo-tasks.md) over two real git repositories
 // that sit in one folder: the session folder and «Файли» rooted in it, «Зміни» per repository,
 // conflicts in any of them, finish / reopen / delete of every worktree, and the merged-PR check
-// that waits for every PR (a fake GitHub, `fetch` stubbed).
+// that waits for every PR (a fake GitHub, `fetch` stubbed). A card launched for real (the omp
+// child a fake, the cloud's task calls in memory) shows what its spawn leaves in the session folder.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { multiRepoFolder, type Session } from "@kermanych/core";
+import { DEFAULT_DOCS_POLICY, multiRepoFolder, type Session } from "@kermanych/core";
+import type { CloudProject, Task } from "@kermanych/cloud";
 import { RegistryService } from "../src/registry/registry.service";
 import { WorktreeService } from "../src/worktree/worktree.service";
 import { SupervisorService } from "../src/supervisor/supervisor.service";
 import { EnvFileService } from "../src/env/env-file.service";
 import { offlineAuth } from "./offline-auth";
 import { stubSkills } from "./skills-stub";
+import { stubModels } from "./models-stub";
+import type { AuthService } from "../src/auth/auth.service";
+
+// The omp child: `failStart` makes the next start fail, as a child that dies on launch does.
+let failStart = false;
+vi.mock("../src/rpc/rpc-session", () => {
+  class FakeRpc {
+    private alive = true;
+    onEvent() {}
+    onExit() {}
+    async start() {
+      if (failStart) {
+        failStart = false;
+        throw new Error("omp died on start");
+      }
+    }
+    async getState() {
+      return {};
+    }
+    async getAllMessages() {
+      return [];
+    }
+    isAlive() {
+      return this.alive;
+    }
+    async stop() {
+      this.alive = false;
+    }
+    async switchSession() {}
+    async setThinkingLevel() {}
+    prompt() {}
+    followUp() {}
+    steer() {}
+  }
+  return { RpcSession: FakeRpc };
+});
+
+// The cloud's side of a launch, in memory: the card, its claim and the projects' config.
+const cloudTasks = new Map<string, Task>();
+const cloudProjects: CloudProject[] = [];
+vi.mock("@kermanych/cloud", async (original) => ({
+  ...(await original<Record<string, unknown>>()),
+  getTask: async (_client: unknown, id: string) => cloudTasks.get(id),
+  claimTaskForLaunch: async (_client: unknown, id: string, userId: string) => {
+    const next = { ...cloudTasks.get(id)!, status: "queued", assigneeId: userId } as Task;
+    cloudTasks.set(id, next);
+    return next;
+  },
+  releaseLaunchClaim: async (_client: unknown, id: string, previous: { status: Task["status"] }) => {
+    cloudTasks.set(id, { ...cloudTasks.get(id)!, status: previous.status });
+  },
+  patchTask: async (_client: unknown, id: string, patch: Partial<Task>) => {
+    cloudTasks.set(id, { ...cloudTasks.get(id)!, ...patch });
+  },
+  listProjects: async () => cloudProjects,
+}));
 
 const FE = "11111111-aaaa-4aaa-8aaa-111111111111";
 const BE = "22222222-bbbb-4bbb-8bbb-222222222222";
@@ -151,6 +209,54 @@ describe("the session's life across repositories", () => {
     expect(existsSync(beWt)).toBe(false);
     expect(existsSync(folder)).toBe(false);
     expect(git(be, "branch", "--list", BRANCH)).toBe("");
+  });
+});
+
+// The agent of a multi-repo card starts in its session folder, so its spawn writes Kermanych's
+// `.omp/secrets.yml` there (docs/specs/2026-12-16-session-secrets.md, decision 2), outside every
+// worktree. A rolled-back launch, a delete and «Завершити» take it and the folder away, so the
+// card launches again on the same branch.
+describe("a launched card's session folder", () => {
+  const USER = "33333333-cccc-4ccc-8ccc-333333333333";
+  const WS = "00000000-0000-4000-8000-0000000000w1";
+  const cloud = (id: string, name: string): CloudProject => ({
+    id, name, carryFiles: [".env"], platform: "web", envKeys: [], docFolders: [], docsRequired: false, docsPolicy: DEFAULT_DOCS_POLICY, defaultBranch: "dev", workspaceId: WS, createdAt: "2026-12-23T00:00:00.000Z",
+  });
+
+  it("leaves no secrets file and no folder after a rolled-back launch, a delete and «Завершити»", async () => {
+    // No origin: the fork asks none, and nothing reaches the network.
+    for (const d of [fe, be]) git(d, "remote", "remove", "origin");
+    writeFileSync(join(be, ".env"), "JWT_SECRET=jwt-secret-value-1\n");
+    cloudProjects.splice(0, cloudProjects.length, cloud(FE, "FE"), cloud(BE, "BE"));
+    const card: Task = {
+      id: "card-1", projectId: FE, title: "Cross", description: "t", status: "backlog", createdBy: USER, assigneeId: USER,
+      createdAt: "2026-12-23T00:00:00.000Z", updatedAt: "2026-12-23T00:00:00.000Z", worktree: true, autoRun: false, prefix: "feature", branchSlug: "cross", linkedProjectIds: [BE],
+    };
+    const auth = { current: () => ({ userId: USER, accessToken: "token" }), cloudClient: () => ({}) } as unknown as AuthService;
+    const models = Object.assign(stubModels(), { validModel: async (wanted?: string) => wanted });
+    const live = new SupervisorService(reg, wt, auth, stubSkills(), models, undefined, undefined, undefined, undefined, undefined, undefined, new EnvFileService(wt));
+    const folder = multiRepoFolder([fe, be], BRANCH, "");
+    const secrets = join(folder, ".omp", "secrets.yml");
+    const launch = () => {
+      cloudTasks.set(card.id, card);
+      return live.createSessionFromTask(card.id, USER);
+    };
+
+    failStart = true;
+    await expect(launch()).rejects.toThrow("omp died on start");
+    expect(existsSync(folder)).toBe(false);
+
+    const first = await launch();
+    expect(first.branch).toBe(BRANCH);
+    expect(readFileSync(secrets, "utf8")).toContain("jwt-secret-value-1");
+    await live.deleteSession(first.id);
+    expect(existsSync(folder)).toBe(false);
+
+    const second = await launch();
+    expect(second.branch).toBe(BRANCH);
+    expect(existsSync(secrets)).toBe(true);
+    await live.finishSession(second.id);
+    expect(existsSync(folder)).toBe(false);
   });
 });
 
