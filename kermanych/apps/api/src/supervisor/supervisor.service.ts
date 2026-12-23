@@ -297,7 +297,7 @@ import { PortGuideService } from "../port-guide/port-guide.service";
 import { GitCredentialService } from "../git-account/git-credential.service";
 import { todayIso } from "../management/management-prompt";
 import { allPrUrls, firstPrUrl } from "./pr-url";
-import { launchAppendFor, launchToolsFor, readsCheckoutOnly, researchProjects } from "./chat-tools";
+import { launchAppendFor, launchToolsFor, readsCheckoutOnly, readsWorkspace, researchProjects, workspaceCheckouts } from "./chat-tools";
 import { MachineResourcesService } from "../machine/machine-resources.service";
 import { WatchdogService } from "../machine/watchdog.service";
 import { BranchNameService, type BranchContext } from "./branch-name.service";
@@ -1679,6 +1679,17 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     return project ? [{ project, dir: cwd }] : [];
   }
 
+  // The other workspace checkouts a session's system prompt lets it read (researchProjects): a
+  // research chat's, a «Розслідування»'s, a «Перенесення фічі»'s. Their carried files' secrets are
+  // within the agent's reach as much as its own project's; their push credentials and test
+  // accounts are not, so only those files count.
+  private readCheckouts(row: Session): Project[] {
+    if (!readsWorkspace(row)) return [];
+    const projects = this.registry.listProjects();
+    const own = projects.find((p) => p.id === row.projectId);
+    return own ? workspaceCheckouts(own, projects) : [];
+  }
+
   // «Секрети під замком» for one spawn (docs/specs/2026-12-16-session-secrets.md): every secret
   // Kermanych put within the agent's reach goes into `<cwd>/.omp/secrets.yml` — the secret values
   // of each repository's carried files (and the variables its MCP servers take), its project's
@@ -1708,6 +1719,12 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
           const url = await this.worktree.originUrl(dir).catch(() => "");
           if (url) creds.push({ url, token, ...(project.gitProvider ? { provider: project.gitProvider } : {}) });
         }
+      }
+      for (const project of this.readCheckouts(row)) {
+        const dir = project.localRepoPath;
+        const carryFiles = project.carryFiles ?? [".env"];
+        repos.push({ dir, carryFiles });
+        secrets.push(...carriedSecrets(dir, carryFiles, new Set(Object.keys(mcpLaunchEnv(dir)))));
       }
       const binding = this.browser?.bindingFor(row.id);
       if (this.gitCredentials && binding) creds.push(...(await this.gitCredentials.askCredentials(this.secretRepos(row, cwd), binding.url)));

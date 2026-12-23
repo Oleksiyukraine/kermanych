@@ -65,13 +65,22 @@ export function launchAppendFor(
 // project, plus every other project of the same workspace bound on this machine. A project with
 // no workspace gets itself only.
 export function researchProjects(own: Project, all: readonly Project[]): { own: ResearchProject; others: ResearchProject[] } {
-  const others = own.workspaceId
-    ? all.filter((p) => p.id !== own.id && p.workspaceId === own.workspaceId && p.localRepoPath)
-    : [];
   return {
     own: { name: own.name, localRepoPath: own.localRepoPath },
-    others: others.map((p) => ({ name: p.name, localRepoPath: p.localRepoPath })),
+    others: workspaceCheckouts(own, all).map((p) => ({ name: p.name, localRepoPath: p.localRepoPath })),
   };
+}
+
+// The other projects whose bound checkouts a research session may read (researchProjects). Their
+// carried files are within its reach, so their secrets go under lock too (lockSecrets).
+export function workspaceCheckouts(own: Project, all: readonly Project[]): Project[] {
+  return own.workspaceId ? all.filter((p) => p.id !== own.id && p.workspaceId === own.workspaceId && p.localRepoPath) : [];
+}
+
+// A session whose system prompt lets it read the workspace's other checkouts (systemAppendOpts):
+// a research chat, a «Розслідування» or a «Перенесення фічі».
+export function readsWorkspace(s: Pick<Session, "kind" | "investigation" | "featurePort">): boolean {
+  return s.kind === "chat" || (s.kind === "agent" && readsCheckoutOnly(s));
 }
 
 // A session that reads its project's checkout as it is, without a worktree or a branch of its

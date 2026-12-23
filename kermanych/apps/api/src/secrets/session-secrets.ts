@@ -6,9 +6,9 @@
 // omp does the replacing (its `secrets.enabled: "on"` mode); Kermanych hands it the list in the
 // session folder's `.omp/secrets.yml`, the only per-session place omp reads one from.
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, rename, rm, rmdir, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
-import { dirname, join, resolve, sep } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import { parseEnv } from "../env/env-text";
 import { excludeFromGit } from "../git/git-exclude";
 import { runGit } from "../git/run-git";
@@ -151,6 +151,29 @@ export function secretsFileText(secrets: readonly SessionSecret[]): string {
     JSON.stringify(entries, null, 2),
     "",
   ].join("\n");
+}
+
+// A multi-repo session's agent starts in its session folder, so Kermanych's `.omp/secrets.yml`
+// is written there, outside every worktree, and no worktree removal deletes it. Once the folder
+// holds no worktree (no entry with a `.git`), the session's trees are all gone and nothing reads
+// the file: it goes whatever else the folder holds, with the temporary copies an interrupted write
+// left beside it, then `.omp/` once empty — so an emptied folder can go too and the branch's next
+// launch finds it free. A folder that still holds a worktree belongs to a session at work, and the
+// operator's own file (no SECRETS_FILE_MARK) and every other entry stay. Never throws.
+export async function dropLoneSessionSecrets(folder: string): Promise<void> {
+  const entries = await readdir(folder, { withFileTypes: true }).catch(() => []);
+  if (!entries.some((e) => e.name === dirname(SECRETS_FILE))) return;
+  if (entries.some((e) => e.isDirectory() && existsSync(join(folder, e.name, ".git")))) return;
+  const omp = join(folder, dirname(SECRETS_FILE));
+  const path = join(folder, SECRETS_FILE);
+  try {
+    const temps = (await readdir(omp)).filter((name) => name.startsWith(`${basename(SECRETS_FILE)}.`) && name.endsWith(".tmp"));
+    for (const name of temps) await rm(join(omp, name), { force: true });
+    if (existsSync(path) && (await readFile(path, "utf8")).startsWith(SECRETS_FILE_MARK)) await rm(path);
+  } catch (err) {
+    console.warn(`[secrets] ${path} was not removed: ${(err as Error).message}`);
+  }
+  await rmdir(omp).catch(() => {});
 }
 
 // `<cwd>/.omp/secrets.yml` with `secrets`, kept out of git and readable by its owner only; with
