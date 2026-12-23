@@ -622,6 +622,122 @@ describe("the run protocol", () => {
     expect(minion.state().failures).toBe(0);
   });
 
+  it("a run the operator answered goes on to its PR once «Ревізор» passes the branch", async () => {
+    const { minion, bindProject, minionSessions, sup, row, childOf, report, registry, worktree, browser } = make();
+    bindProject("p1");
+    card({ id: "a", projectId: "p1" });
+    worktree.diff.mockResolvedValue("diff --git a/src/login.ts b/src/login.ts\n+const route = '/new';\n");
+
+    await minion.poll();
+    const [s] = minionSessions();
+    const child = childOf(s!.id);
+    child.emit({ type: "agent_start" } as RpcEvent);
+    await report(s!.id, { outcome: "needs_decision", summary: "SAML or OAuth?" });
+    child.emit({ type: "agent_end" } as RpcEvent);
+    await sup.sendMessage(s!.id, "OAuth.", "prompt");
+    child.emit({ type: "agent_start" } as RpcEvent);
+    await report(s!.id, { outcome: "ready", summary: "OAuth it is." });
+    child.emit({ type: "agent_end" } as RpcEvent);
+
+    await vi.waitFor(() => expect(row(s!.id).check).toMatchObject({ trigger: "minion", state: "reviewing" }));
+    await vi.waitFor(() => expect(spawns.find((x) => Array.isArray(x.opts.tools))?.child.prompts).toHaveLength(1));
+    await flush();
+    const reviewer = spawns.find((x) => Array.isArray(x.opts.tools))!.child;
+    const reviewerId = registry.listSessions().find((x) => x.kind === "review")!.id;
+    reviewer.emit({ type: "agent_start" } as RpcEvent);
+    await browser.handle(reviewerId, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "report_review", arguments: { verdict: "approve", findings: [] } } });
+    reviewer.emit({ type: "agent_end" } as RpcEvent);
+
+    await vi.waitFor(() => expect(child.prompts.at(-1)).toMatch(/open_pull_request/));
+    expect(row(s!.id).check).toMatchObject({ state: "passed" });
+    await flush();
+    turn(child, ...prReply);
+    await vi.waitFor(() => expect(row(s!.id).minionResult).toEqual({ outcome: "pr" }));
+    expect(row(s!.id).status).toBe("in_review");
+  });
+
+  it.each([
+    ["stops", (sup: SupervisorService, id: string) => sup.stopSession(id)],
+    ["writes to", (sup: SupervisorService, id: string) => sup.sendMessage(id, "What did you find?", "prompt")],
+  ])("an operator who %s the run's reviewer gets the run back on review, with no PR behind them", async (_what, act) => {
+    const { minion, bindProject, minionSessions, sup, row, childOf, report, registry, worktree } = make();
+    bindProject("p1");
+    card({ id: "a", projectId: "p1" });
+    registry.setMinionSettings({ cap: 1, failures: 1 });
+    worktree.diff.mockResolvedValue("diff --git a/src/login.ts b/src/login.ts\n+const route = '/new';\n");
+
+    await minion.poll();
+    const [s] = minionSessions();
+    const child = childOf(s!.id);
+    child.emit({ type: "agent_start" } as RpcEvent);
+    await report(s!.id, { outcome: "ready", summary: "Added login." });
+    child.emit({ type: "agent_end" } as RpcEvent);
+    await vi.waitFor(() => expect(spawns.find((x) => Array.isArray(x.opts.tools))?.child.prompts).toHaveLength(1));
+    await flush();
+
+    await act(sup, registry.listSessions().find((x) => x.kind === "review")!.id);
+
+    expect(row(s!.id)).toMatchObject({ status: "in_review", check: { state: "cancelled" }, minionResult: { outcome: "stopped" } });
+    expect(child.prompts).toHaveLength(1);
+    expect(minion.state().failures).toBe(1);
+  });
+
+  it.each([
+    ["a refused `/minion`", "/minion", /вже веде/],
+    ["`/compact`", "/compact", undefined],
+  ])("%s sent to a run held for its check leaves the check going, and the PR follows it", async (_what, text, refused) => {
+    const { minion, bindProject, minionSessions, sup, row, childOf, report, registry, worktree, browser } = make();
+    bindProject("p1");
+    card({ id: "a", projectId: "p1" });
+    worktree.diff.mockResolvedValue("diff --git a/src/login.ts b/src/login.ts\n+const route = '/new';\n");
+
+    await minion.poll();
+    const [s] = minionSessions();
+    const child = childOf(s!.id);
+    child.emit({ type: "agent_start" } as RpcEvent);
+    await report(s!.id, { outcome: "ready", summary: "Added login." });
+    child.emit({ type: "agent_end" } as RpcEvent);
+    await vi.waitFor(() => expect(spawns.find((x) => Array.isArray(x.opts.tools))?.child.prompts).toHaveLength(1));
+    await flush();
+
+    const sent = sup.sendMessage(s!.id, text, "prompt");
+    if (refused) await expect(sent).rejects.toThrow(refused);
+    else await sent;
+    expect(row(s!.id)).toMatchObject({ status: "queued", check: { state: "reviewing" } });
+    expect(child.prompts).toHaveLength(1);
+
+    const reviewer = spawns.find((x) => Array.isArray(x.opts.tools))!.child;
+    const reviewerId = registry.listSessions().find((x) => x.kind === "review")!.id;
+    reviewer.emit({ type: "agent_start" } as RpcEvent);
+    await browser.handle(reviewerId, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "report_review", arguments: { verdict: "approve", findings: [] } } });
+    reviewer.emit({ type: "agent_end" } as RpcEvent);
+    await vi.waitFor(() => expect(child.prompts.at(-1)).toMatch(/open_pull_request/));
+  });
+
+  // CloudSyncService turns the card to `stopped` only when the last status it saw was an active one.
+  it("a run deleted during its check never reads as waiting for review", async () => {
+    const { minion, bindProject, minionSessions, sup, childOf, report, registry, worktree, events } = make();
+    bindProject("p1");
+    card({ id: "a", projectId: "p1" });
+    worktree.diff.mockResolvedValue("diff --git a/src/login.ts b/src/login.ts\n+const route = '/new';\n");
+
+    await minion.poll();
+    const [s] = minionSessions();
+    const child = childOf(s!.id);
+    child.emit({ type: "agent_start" } as RpcEvent);
+    await report(s!.id, { outcome: "ready", summary: "Added login." });
+    child.emit({ type: "agent_end" } as RpcEvent);
+    await vi.waitFor(() => expect(spawns.find((x) => Array.isArray(x.opts.tools))?.child.prompts).toHaveLength(1));
+    await flush();
+
+    await sup.deleteSession(s!.id);
+
+    const updates = events.filter((e): e is Extract<ServerEvent, { type: "session_update" }> => e.type === "session_update" && e.session.id === s!.id);
+    expect(updates.map((e) => e.session.status)).not.toContain("in_review");
+    expect(updates.at(-1)!.session).toMatchObject({ status: "queued", minionResult: { outcome: "stopped" } });
+    expect(registry.listSessions()).toHaveLength(0);
+  });
+
   it("a gate still failing after the docs turn hands the run to a person", async () => {
     const { minion, bindProject, minionSessions, sup, row, childOf, report } = make();
     bindProject("p1");
