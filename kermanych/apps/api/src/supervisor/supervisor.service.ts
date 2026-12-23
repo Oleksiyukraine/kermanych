@@ -3476,6 +3476,19 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     }
   }
 
+  // The operator stepped into a check from either side of it: the checked session's or its
+  // reviewer's (decision 21). Stepping in on the reviewer's side touches nothing of the checked
+  // session, so a minion run held `queued` for that check would wait forever: it ends `stopped`
+  // and rests on review, where the operator takes it on.
+  private async cancelCheck(id: string, reason: ReviewCheckReason): Promise<void> {
+    const doerId = this.checkOf.get(id);
+    const heldRun = doerId !== undefined && this.checkRuns.get(doerId)?.then === "minion";
+    await this.endCheck(doerId ?? id, "cancelled", { reason });
+    if (!heldRun) return;
+    await this.endMinionRun(doerId);
+    this.settleMinionRest(doerId, "in_review");
+  }
+
   // «Пропустити» on a running check (decision 13): before a pull request, the PR turn goes out
   // without it; the operator's own ⚖ just stops. Not a minion run's: nobody skips that one.
   async skipCheck(id: string): Promise<{ ok: true }> {
@@ -4461,15 +4474,22 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     // `/minion` hands the session to «Посіпака» instead of taking it back: it must not attend the
     // run first. A voice transcript is never a command (deliverNow).
     const cmd = opts.voice ? null : parseCommand(text, { minion: written?.minion });
-    // A check this session is part of is the operator's to run again: nothing opens a PR behind
-    // their message, and a reviewer they write to no longer reports to Kermanych.
-    await this.endCheck(this.checkOf.get(id) ?? id, "cancelled", { reason: "operator_message" });
+    const status = this.map.get(id)?.state.status;
     if (cmd?.name === "minion") await this.handToMinion(id, text, cmd.args);
-    else if (cmd?.name === "take" || cmd?.name === "deep") await this.takeBackFromMinion(id, text, cmd.args, cmd.name === "deep");
+    // `/compact` between turns changes no code and starts no turn: a check goes on, and so does a
+    // minion run held for it — taken over here, nothing would move it again. Mid-turn omp aborts
+    // the turn first, so there it steps in like a message.
+    else if (cmd?.name === "compact" && !this.midTurn(id) && status !== "waiting_input") await this.deliver(id, text, mode, images, true, undefined, opts);
     else {
-      // The operator took over a «Посіпака» run: it works again, with no clock from here on.
-      this.attendMinionRun(id);
-      await this.deliver(id, text, mode, images, true, undefined, opts);
+      // A check this session is part of is the operator's to run again: nothing opens a PR behind
+      // their message, and a reviewer they write to no longer reports to Kermanych.
+      await this.cancelCheck(id, "operator_message");
+      if (cmd?.name === "take" || cmd?.name === "deep") await this.takeBackFromMinion(id, text, cmd.args, cmd.name === "deep");
+      else {
+        // The operator took over a «Посіпака» run: it works again, with no clock from here on.
+        this.attendMinionRun(id);
+        await this.deliver(id, text, mode, images, true, undefined, opts);
+      }
     }
     // The operator's turn from here: not the loop's, and the loop's rounds count from zero again.
     if (this.loopTurns.delete(id)) this.pushUpdate(id);
@@ -4535,6 +4555,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     if (row.minion && current && !current.attended && current.phase !== "idle")
       throw new CodedError("minion_takeover_running", "Посіпака вже веде цю сесію сам.");
 
+    // Only once accepted: a refused `/minion` leaves the check, and the run held for it, going.
+    await this.cancelCheck(id, "operator_message");
     this.forgetMinionRun(id);
     await this.stopForRespawn(id);
     // A result of an earlier run (its «потрібне рішення») is over: this run has none yet.
@@ -6080,7 +6102,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
 
   async stopSession(id: string) {
     // The operator's stop ends a check of this session, or the check this reviewer runs.
-    await this.endCheck(this.checkOf.get(id) ?? id, "cancelled", { reason: "stopped" });
+    await this.cancelCheck(id, "stopped");
     // The operator's stop ends a «Посіпака» run; the result is written while the turn still runs.
     await this.endMinionRun(id);
     // …and a scheduled run in flight ends failed; the session is the operator's from here.
@@ -6159,6 +6181,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     return { ok: true };
   }
   async deleteSession(id: string) {
+    // A check in flight ends with either side of it. Before the cascade: deleting the reviewer
+    // first would put this session on review, and its card would stay there with the session gone.
+    await this.cancelCheck(id, "stopped");
     // Cascade: discussion branches hang off this session — discard them first.
     for (const child of this.registry.listSessions().filter((x) => x.parentSessionId === id))
       await this.deleteSession(child.id);
@@ -6166,8 +6191,6 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     // Off the slot queue first, so nothing starts it while it is being torn down.
     this.unpark(id);
     this.dropKept(id);
-    // A check in flight ends with either side of it; its children were deleted above.
-    await this.endCheck(this.checkOf.get(id) ?? id, "cancelled", { reason: "stopped" });
     this.checks.delete(id);
     await this.endMinionRun(id);
     this.endScheduleRun(id, { outcome: "failed", detail: "deleted by the operator", byOperator: true });
@@ -8502,10 +8525,11 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
   }
 
   // A minion run's check ended (endCheck): the run goes on to its docs and its PR, unless the
-  // operator took it over meanwhile.
+  // operator took it over meanwhile — that moves the phase (attendMinionRun). `attended` says
+  // nothing here: it stays set on a run the operator answered once, whose `ready` started this check.
   private async afterMinionCheck(id: string, check: ReviewCheck): Promise<void> {
     const run = this.minionRun(id);
-    if (!run || run.phase !== "review" || run.attended) return;
+    if (!run || run.phase !== "review") return;
     run.reviewed = true;
     run.checkId = check.id;
     run.advancing = true;
