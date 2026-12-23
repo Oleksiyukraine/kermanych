@@ -1,8 +1,9 @@
 // What the task form's «Документ» lists and what is already taken
 // (docs/specs/2026-12-15-task-from-doc-picker.md, decisions 1, 4, 6, 9 and 19): the documents of
 // the workspace's repositories bound here and of this machine's sessions (the api), and the
-// workspace's cards that may name one (the cloud). Read on each `load()`, the two together; the
-// cloud's answer may fail on its own (offline), and then nothing reads as taken.
+// workspace's cards that may name one (the cloud). Read on each `load()`, the two together — the
+// cards from a short-lived cache (below); the cloud's answer may fail on its own (offline), and
+// then nothing reads as taken.
 import { ref } from 'vue';
 import { listDocReferences, type DocReference } from '@kermanych/cloud';
 import type { HandoverDoc } from '@kermanych/core';
@@ -10,6 +11,32 @@ import { useAuth } from 'stores/auth';
 import { useProjects } from 'stores/projects';
 import { api } from '../lib/api';
 import { errorText } from './useAsyncAction';
+
+// The task form and «Документація» ask for these cards on every opening, up to a thousand of them,
+// and the cloud's egress is limited (docs/specs/2026-11-03-board-egress-and-lag.md). One answer
+// per workspace (its projects, as this user sees them) serves every reader for a minute, and a
+// load still on its way serves the readers that ask meanwhile. A failed read is not kept.
+const REFERENCES_TTL_MS = 60_000;
+const referencesCache = new Map<string, { at: number; got: Promise<DocReference[]> }>();
+
+function readReferences(client: Parameters<typeof listDocReferences>[0], userId: string, ids: string[]): Promise<DocReference[]> {
+  const key = `${userId}\n${[...ids].sort().join(',')}`;
+  const now = Date.now();
+  const hit = referencesCache.get(key);
+  if (hit && now - hit.at < REFERENCES_TTL_MS) return hit.got;
+  const got = listDocReferences(client, ids);
+  const entry = { at: now, got };
+  referencesCache.set(key, entry);
+  got.catch(() => {
+    if (referencesCache.get(key) === entry) referencesCache.delete(key);
+  });
+  return got;
+}
+
+/** Drop the kept answers: a card was just saved here, and the next reader must see it. */
+export function forgetDocReferences(): void {
+  referencesCache.clear();
+}
 
 /** The workspace's cards that may name a document; `[]` until read or when the cloud is out of reach. */
 export function useDocReferences() {
@@ -23,7 +50,7 @@ export function useDocReferences() {
     const ids = workspaceId ? projects.projects.filter((p) => p.workspaceId === workspaceId).map((p) => p.id) : [];
     let got: DocReference[] = [];
     try {
-      got = await listDocReferences(auth.client, ids);
+      got = ids.length ? await readReferences(auth.client, auth.user?.id ?? '', ids) : [];
     } catch (e) {
       console.warn(`[docs] cards naming documents not read: ${errorText(e)}`);
     }

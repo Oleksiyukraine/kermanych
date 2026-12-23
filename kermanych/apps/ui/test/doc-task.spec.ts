@@ -48,7 +48,7 @@ describe('the task form\'s «Документ»', () => {
     path,
     from: { kind: 'session', sessionId: 's1', branch: 'feature/x', title: 'X', finished },
   });
-  const ref = (id: string, patch: Partial<DocReference>): DocReference => ({ id, projectId: 'fe', title: id, status: 'backlog', description: '', ...patch });
+  const ref = (id: string, patch: Partial<DocReference>): DocReference => ({ id, projectId: 'fe', title: id, status: 'backlog', mentions: [], sources: [], ...patch });
   const fe = { id: 'fe', platform: 'web' as const };
 
   it('heads the list with the other side\'s handoffs for a client, not yet taken first, newest first; the rest waits for a search', () => {
@@ -60,7 +60,7 @@ describe('the task form\'s «Документ»', () => {
       base('fe', 'docs/handoffs/2026-12-13-own.md'),
       base('be', 'docs/specs/2026-12-01-spec.md'),
     ];
-    const refs = [ref('c1', { source: [{ projectId: 'be', branch: 'dev', doc: 'docs/handoffs/2026-12-12-taken.md' }] })];
+    const refs = [ref('c1', { sources: [{ projectId: 'be', doc: 'docs/handoffs/2026-12-12-taken.md' }] })];
     const { here, rest } = handoverGroups(docs, [fe], refs);
     expect(here.map((d) => d.path)).toEqual(['docs/handoffs/2026-12-10-new.md', 'docs/handoffs/2026-12-01-old.md', 'docs/handoffs/2026-12-12-taken.md']);
     expect(here[2]!.takenBy.map((r) => r.id)).toEqual(['c1']);
@@ -76,30 +76,30 @@ describe('the task form\'s «Документ»', () => {
     expect(running.map((d) => d.from.kind).sort()).toEqual(['base', 'session']);
   });
 
-  it('counts a card as taking a document by its source or by the path in its description, but not the author\'s own card', () => {
+  it('counts a card as taking a document by its source or by the path it mentions, but not the author\'s own card', () => {
     const path = 'docs/handoffs/2026-12-10-new.md';
     const refs = [
-      ref('by-source', { source: [{ projectId: 'be', branch: 'dev', doc: path }] }),
-      ref('by-hand', { description: `${path} — новий хендоф від бекенда, скажи чи зрозуміла задача` }),
-      ref('other-repo', { source: [{ projectId: 'fe', branch: 'dev', doc: path }] }),
-      ref('author', { description: `Write ${path}` }),
+      ref('by-source', { sources: [{ projectId: 'be', doc: path }] }),
+      ref('by-hand', { mentions: ['docs/other.md', path] }),
+      ref('other-repo', { sources: [{ projectId: 'fe', doc: path }] }),
+      ref('author', { mentions: [path] }),
     ];
     expect(docTakenBy(refs, 'be', path, 'author').map((r) => r.id)).toEqual(['by-source', 'by-hand']);
   });
 
-  it('finds every path a description names wherever it stands, a path inside a longer one too, as the list is read at once', () => {
+  it('finds every path a card mentions, a path inside a longer one too, as the list is read at once', () => {
     const short = 'docs/a.md';
     const long = 'docs/a.md.bak/docs/handoffs/2026-12-10-new.md';
     const inner = 'docs/handoffs/2026-12-10-new.md';
     const docs = [base('be', short), base('be', long), base('be', inner), base('be', 'docs/handoffs/2026-12-11-none.md')];
     const refs = [
-      ref('nested', { description: `see ../plat-back-end/${long}` }),
-      ref('short-only', { description: `${short}x` }),
-      ref('source-other-repo', { source: [{ projectId: 'fe', branch: 'dev', doc: inner }] }),
+      ref('nested', { mentions: [long] }),
+      ref('short-only', { mentions: [`${short}x`] }),
+      ref('source-other-repo', { sources: [{ projectId: 'fe', doc: inner }] }),
     ];
     const taken = Object.fromEntries(handoverGroups(docs, [], refs).rest.map((d) => [d.path, d.takenBy.map((r) => r.id)]));
     expect(taken).toEqual({ [short]: ['nested', 'short-only'], [long]: ['nested'], [inner]: ['nested'], 'docs/handoffs/2026-12-11-none.md': [] });
-    for (const d of docs) expect(taken[d.path]).toEqual(refs.filter((r) => r.description.includes(d.path)).map((r) => r.id));
+    for (const d of docs) expect(taken[d.path]).toEqual(refs.filter((r) => r.mentions.some((m) => m.includes(d.path))).map((r) => r.id));
   });
 
   it('offers to take a path the text names, once, unless the card has it already', () => {

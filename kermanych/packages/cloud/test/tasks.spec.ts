@@ -8,6 +8,7 @@ import {
   findOpenTaskOfKind,
   forceStopTask,
   getTask,
+  listDocReferences,
   listMinionCandidates,
   listTaskPage,
   listTasksByIds,
@@ -161,6 +162,37 @@ describe("listTaskVersions", () => {
     const { client, queries } = fakeClient();
     await expect(listTaskVersions(client, [])).resolves.toEqual([]);
     expect(queries).toHaveLength(0);
+  });
+});
+
+describe("listDocReferences", () => {
+  it("reads the cards' documents without their descriptions, and tells a mention from a source", async () => {
+    const { client, queries } = fakeClient({
+      data: [
+        {
+          id: "t1",
+          project_id: "p1",
+          title: "Card",
+          status: "backlog",
+          task_assets: [
+            { origin: "mention", project_id: null, path: "docs/a.md" },
+            { origin: "source", project_id: "p2", path: "docs/b.md" },
+          ],
+        },
+      ],
+      error: null,
+    });
+    await expect(listDocReferences(client, ["p1"])).resolves.toEqual([
+      { id: "t1", projectId: "p1", title: "Card", status: "backlog", mentions: ["docs/a.md"], sources: [{ projectId: "p2", doc: "docs/b.md" }] },
+    ]);
+    const columns = queries[0]!.ops.find(([op]) => op === "select")![1] as string;
+    expect(columns).not.toContain("description");
+  });
+
+  it("asks nothing for no projects", async () => {
+    const { client, queries } = fakeClient();
+    await expect(listDocReferences(client, [])).resolves.toEqual([]);
+    expect(queries).toEqual([]);
   });
 });
 

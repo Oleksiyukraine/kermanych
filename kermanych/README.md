@@ -464,7 +464,9 @@ the cloud that this machine does not connect.
      `read:repository`, `write:repository`, `read:pullrequest`, `write:pullrequest`,
      `read:pipeline` (all `…:bitbucket`). App passwords no longer work.
 
-   «Використати токен з проєкту X» copies the token of another project connected on this machine.
+   «Токен з іншого проєкту» is a searchable list that copies and checks the token of another project
+   connected on this machine. Projects that share one token are a single row, and projects known to
+   be on another provider are left out.
    «Перевірити» asks the provider whose token it is. «Пропустити» goes on without one: cloning a
    public repository or picking an existing folder works, but the agents cannot push or open pull
    requests until a token is set.
@@ -1268,6 +1270,12 @@ column, so push it before shipping a client that knows it.
 minutes (NULL: not estimated; a check keeps it above zero). `tasks_guard()` is unchanged: an
 estimate is not what the card asks for, so setting it never switches auto-run off. It only adds,
 but every task read selects the column, so push it before shipping a client that knows it.
+
+`20261223090000_task_assets.sql` adds `task_assets`, the documents each card names in its
+description or was filed from (`docs/specs/2026-12-23-task-assets.md`). A trigger on `tasks` keeps
+the rows, clients only read them, and the migration fills the table for existing cards. It only
+adds, but «Документ» in the task form and a session's «Документація» read it to mark a document as
+already taken, so push it before shipping a client that knows it: until then no document is marked.
 
 `20261113090000_app_feedback.sql` adds the «Надіслати відгук» table `app_feedback` (insert-only
 for the author, `select` for `service_role` only), its rate-limit trigger and the private bucket

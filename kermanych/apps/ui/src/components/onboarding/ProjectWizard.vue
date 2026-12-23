@@ -64,32 +64,33 @@
             {{ t('onboarding.wizard.token.orToken') }}
           </button>
         </template>
-        <template v-if="showToken">
-        <KField
-          v-model="token"
-          type="password"
-          :label="t('onboarding.wizard.token.label')"
-          :placeholder="TOKEN_PLACEHOLDER[provider]"
-        />
-        <div class="wiz__row">
-          <KBtn :loading="checkingToken" :disabled="!tokenValue" @click="checkToken()">{{ t('onboarding.wizard.token.check') }}</KBtn>
-          <a class="wiz__link" :href="tokenUrl" target="_blank" rel="noopener">{{ t('onboarding.wizard.token.create', { host: providerName }) }}</a>
+        <div v-if="showToken" class="wiz__token" :class="{ 'wiz__token--alt': accountEligible }">
+          <!-- Another project on this machine already has a token: offer it instead of a new one. -->
+          <KSkeleton v-if="sourcesPhase === 'skeleton'" variant="line" width="60%" />
+          <KSelect
+            v-else-if="sourcesPhase === 'ready' && choices.length > 0"
+            searchable
+            :label="t('onboarding.wizard.token.reuse')"
+            :placeholder="t('onboarding.wizard.token.reusePick')"
+            :options="choiceOptions"
+            :model-value="pickedChoice"
+            :disabled="checkingToken"
+            @update:model-value="takeChoice"
+          />
+          <KField
+            v-model="token"
+            type="password"
+            :label="t('onboarding.wizard.token.label')"
+            :placeholder="TOKEN_PLACEHOLDER[provider]"
+          />
+          <div class="wiz__row">
+            <KBtn :loading="checkingToken" :disabled="!tokenValue" @click="checkToken()">{{ t('onboarding.wizard.token.check') }}</KBtn>
+            <a class="wiz__link" :href="tokenUrl" target="_blank" rel="noopener">{{ t('onboarding.wizard.token.create', { host: providerName }) }}</a>
+          </div>
+          <p v-if="tokenLogin" class="wiz__ok">{{ t('onboarding.wizard.token.belongs', { login: tokenLogin }) }}</p>
+          <p v-else-if="tokenError" class="wiz__error" role="alert">{{ tokenError }}</p>
+          <p class="wiz__hint">{{ t(RIGHTS_KEY[provider]) }}</p>
         </div>
-        <p class="wiz__hint">{{ t(RIGHTS_KEY[provider]) }}</p>
-        <p v-if="tokenLogin" class="wiz__ok">{{ t('onboarding.wizard.token.belongs', { login: tokenLogin }) }}</p>
-        <p v-else-if="tokenError" class="wiz__error" role="alert">{{ tokenError }}</p>
-
-        <!-- Another project on this machine already has a token: offer it instead of a new one. -->
-        <KSkeleton v-if="sourcesPhase === 'skeleton'" variant="line" width="60%" />
-        <div v-else-if="sourcesPhase === 'ready' && tokenSources && tokenSources.length > 0" class="wiz__sources">
-          <KBtn
-            v-for="s in tokenSources"
-            :key="s.id"
-            variant="ghost"
-            @click="takeSource(s.token)"
-          >{{ t('onboarding.wizard.token.reuse', { name: s.name }) }}</KBtn>
-        </div>
-        </template>
 
         <p v-if="!auth" class="wiz__warn">{{ t('onboarding.wizard.token.skipWarn') }}</p>
         <button v-if="mode === 'create'" type="button" class="wiz__quick" @click="emit('quick')">
@@ -309,6 +310,7 @@ import { useGitAccounts } from 'stores/git-accounts';
 import { api, ApiError, type GitAuth, type GitHostTarget } from '../../lib/api';
 import { track } from '../../lib/telemetry';
 import { PLATFORM_CHOICES } from '../../lib/settings';
+import { tokenChoices, type TokenSource } from '../../lib/token-sources';
 import { useAsyncAction, errorText } from '../../composables/useAsyncAction';
 import { useLoadPhase } from '../../composables/useLoadPhase';
 import KModal from 'components/kit/KModal.vue';
@@ -483,11 +485,14 @@ const { run: checkToken, busy: checkingToken } = useAsyncAction(
   { onError: (e) => (tokenError.value = refusal(e)) },
 );
 
-// «Використати токен з проєкту X»: every other project bound here whose `.env` has GIT_TOKEN.
+// «Токен з іншого проєкту»: every other project bound here whose `.env` has GIT_TOKEN.
 // Undefined until read; a project whose `.env` cannot be read is simply not offered.
-type TokenSource = { id: string; name: string; token: string };
 const tokenSources = ref<TokenSource[] | undefined>(undefined);
 const sourcesPhase = useLoadPhase(() => tokenSources.value === undefined);
+const choices = computed(() => tokenChoices(tokenSources.value ?? [], provider.value));
+const choiceOptions = computed(() => choices.value.map((c) => ({ value: c.id, label: c.label })));
+// Read off the field, so editing the token by hand lets go of the picked project.
+const pickedChoice = computed(() => choices.value.find((c) => c.token === tokenValue.value)?.id ?? '');
 
 async function readTokenSources(): Promise<void> {
   const bound = store.projects.filter((p) => p.localRepoPath && p.id !== props.projectId);
@@ -495,14 +500,16 @@ async function readTokenSources(): Promise<void> {
     bound.map(async (p): Promise<TokenSource | null> => {
       const env = await api.getEnv(p.id);
       const value = env.entries.find((e) => e.key === 'GIT_TOKEN')?.value.trim();
-      return value ? { id: p.id, name: projects.byId.get(p.id)?.name ?? p.name, token: value } : null;
+      if (!value) return null;
+      const cloud = projects.byId.get(p.id);
+      return { id: p.id, name: cloud?.name ?? p.name, token: value, provider: gitProviderOf(cloud?.gitProvider, cloud?.gitRemoteUrl) };
     }),
   );
   tokenSources.value = read.flatMap((r) => (r.status === 'fulfilled' && r.value ? [r.value] : []));
 }
 
-function takeSource(value: string): void {
-  token.value = value;
+function takeChoice(id: string): void {
+  token.value = choices.value.find((c) => c.id === id)?.token ?? '';
   void checkToken();
 }
 
@@ -1104,10 +1111,16 @@ onMounted(() => {
   color: var(--k-accent);
 }
 
-.wiz__sources {
+.wiz__token {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+  flex-direction: column;
+  gap: 14px;
+}
+
+// Under the account sign-in the token is the other way in: a rule tells the two apart.
+.wiz__token--alt {
+  padding-top: 14px;
+  border-top: var(--k-rule-thin) solid var(--k-line);
 }
 
 .wiz__quick {
