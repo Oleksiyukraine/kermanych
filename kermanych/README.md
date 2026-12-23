@@ -464,7 +464,9 @@ the cloud that this machine does not connect.
      `read:repository`, `write:repository`, `read:pullrequest`, `write:pullrequest`,
      `read:pipeline` (all `…:bitbucket`). App passwords no longer work.
 
-   «Використати токен з проєкту X» copies the token of another project connected on this machine.
+   «Токен з іншого проєкту» is a searchable list that copies and checks the token of another project
+   connected on this machine. Projects that share one token are a single row, and projects known to
+   be on another provider are left out.
    «Перевірити» asks the provider whose token it is. «Пропустити» goes on without one: cloning a
    public repository or picking an existing folder works, but the agents cannot push or open pull
    requests until a token is set.
