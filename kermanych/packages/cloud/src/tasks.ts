@@ -263,37 +263,47 @@ export async function listTasksByIds(client: SupabaseClient, ids: readonly strin
   return out;
 }
 
-/** A card that may name a document: what «вже в картці» needs of it, and nothing more. */
+/** A card that names a document: what «вже в картці» needs of it, and nothing more. */
 export type DocReference = {
   id: string;
   projectId: string;
   title: string;
   status: TaskStatus;
-  description: string;
-  source?: TaskSource[];
+  /** Paths under `docs/` its description names; in which repository is not known. */
+  mentions: string[];
+  /** The documents it was filed from. */
+  sources: Pick<TaskSource, "projectId" | "doc">[];
+};
+
+type DocReferenceRow = Pick<TaskRow, "id" | "project_id" | "title" | "status"> & {
+  task_assets: { origin: "mention" | "source"; project_id: string | null; path: string }[];
 };
 
 // The newest cards are enough: a document handed over long ago has long been worked on.
 const DOC_REFERENCE_LIMIT = 1000;
 
-// The cards of these projects that may have taken a document
-// (docs/specs/2026-12-15-task-from-doc-picker.md, decisions 9 and 19): filed from one (`source`),
-// or naming a path under `docs/` in their description, as the cards written by hand do. Which
-// document each one names is the caller's match; newest first.
+// The cards of these projects that took a document (docs/specs/2026-12-15-task-from-doc-picker.md,
+// decision 9): filed from one, or naming a path under `docs/` in their description, as the cards
+// written by hand do. The database keeps both in `task_assets`
+// (docs/specs/2026-12-23-task-assets.md), so no description is read; newest first.
 export async function listDocReferences(client: SupabaseClient, projectIds: readonly string[]): Promise<DocReference[]> {
   if (projectIds.length === 0) return [];
   const { data, error } = await client
     .from("tasks")
-    .select("id, project_id, title, status, description, source")
+    .select("id, project_id, title, status, task_assets!inner(origin, project_id, path)")
     .in("project_id", [...projectIds])
-    .or("source.not.is.null,description.ilike.*docs/*")
+    .eq("task_assets.type", "doc")
     .order("created_at", { ascending: false })
     .limit(DOC_REFERENCE_LIMIT);
   if (error) throw new Error(error.message);
-  return (data as Pick<TaskRow, "id" | "project_id" | "title" | "status" | "description" | "source">[]).map((r) => {
-    const source = readTaskSource(r.source);
-    return { id: r.id, projectId: r.project_id, title: r.title, status: r.status, description: r.description ?? "", ...(source ? { source } : {}) };
-  });
+  return (data as DocReferenceRow[]).map((r) => ({
+    id: r.id,
+    projectId: r.project_id,
+    title: r.title,
+    status: r.status,
+    mentions: r.task_assets.flatMap((a) => (a.origin === "mention" ? a.path : [])),
+    sources: r.task_assets.flatMap((a) => (a.origin === "source" && a.project_id ? { projectId: a.project_id, doc: a.path } : [])),
+  }));
 }
 
 // `undefined` means "no row this caller may see" — either the id does not exist or the

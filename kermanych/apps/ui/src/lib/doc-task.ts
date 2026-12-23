@@ -85,18 +85,17 @@ export function docKey(d: Pick<HandoverDoc, 'projectId' | 'path' | 'from'>): str
   return `${d.projectId}\n${d.path}\n${d.from.kind === 'session' ? d.from.sessionId : 'base'}`;
 }
 
-// The cards that took a document (decision 9): it is in a card's `source`, or its path is named
-// in the card's description, as the cards written by hand name it. `except`: the card of the
-// session that wrote it, which names its own document without taking it.
+// The cards that took a document (decision 9): the card was filed from it, or its path is among
+// those the card's description names, as the cards written by hand name it. `except`: the card of
+// the session that wrote it, which names its own document without taking it.
 export function docTakenBy(refs: readonly DocReference[], projectId: string, path: string, except?: string): DocReference[] {
   return docTakers(refs, [path])(projectId, path, except);
 }
 
-// docTakenBy's rule for a whole list of paths at once. A workspace holds up to a thousand cards,
-// many carrying whole documents in their descriptions, against hundreds of paths: searched for
-// path by path, they held the task form's thread for up to a second. Here each description is
-// read once — at every place a path's first characters stand, each length a path of that head
-// comes in is looked up — which finds exactly the paths `includes` would.
+// docTakenBy's rule for a whole list of paths at once: up to a thousand cards against hundreds of
+// paths. A mention may hold the path inside a longer one (`docs/` of another folder before it), so
+// each card's mentions are read once — at every place a path's first characters stand, each length
+// a path of that head comes in is looked up — which finds exactly the paths `includes` would.
 const PATH_HEAD = 5;
 export function docTakers(refs: readonly DocReference[], paths: Iterable<string>): (projectId: string, path: string, except?: string) => DocReference[] {
   const wanted = new Set(paths);
@@ -106,10 +105,10 @@ export function docTakers(refs: readonly DocReference[], paths: Iterable<string>
     const head = p.slice(0, PATH_HEAD);
     heads.set(head, (heads.get(head) ?? new Set()).add(p.length));
   }
-  // Per path, the cards that name it in their description or their source, in the order of `refs`.
+  // Per path, the cards that mention it or were filed from it, in the order of `refs`.
   const byPath = new Map<string, { ref: DocReference; named: boolean }[]>();
   for (const ref of refs) {
-    const text = ref.description;
+    const text = ref.mentions.join('\n');
     const hits = new Map<string, boolean>();
     for (const [head, lengths] of heads)
       for (let at = text.indexOf(head); at !== -1; at = text.indexOf(head, at + 1))
@@ -117,7 +116,7 @@ export function docTakers(refs: readonly DocReference[], paths: Iterable<string>
           const p = text.slice(at, at + n);
           if (wanted.has(p)) hits.set(p, true);
         }
-    for (const s of ref.source ?? []) if (wanted.has(s.doc) && !hits.has(s.doc)) hits.set(s.doc, false);
+    for (const s of ref.sources) if (wanted.has(s.doc) && !hits.has(s.doc)) hits.set(s.doc, false);
     for (const [p, named] of hits) {
       const takers = byPath.get(p);
       if (takers) takers.push({ ref, named });
@@ -126,7 +125,7 @@ export function docTakers(refs: readonly DocReference[], paths: Iterable<string>
   }
   return (projectId, path, except) =>
     (byPath.get(path) ?? [])
-      .filter(({ ref, named }) => ref.id !== except && (named || !!ref.source?.some((s) => s.projectId === projectId && s.doc === path)))
+      .filter(({ ref, named }) => ref.id !== except && (named || ref.sources.some((s) => s.projectId === projectId && s.doc === path)))
       .map(({ ref }) => ref);
 }
 
