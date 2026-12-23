@@ -31,6 +31,7 @@ import {
   type Session,
   type Project,
 } from "@kermanych/core";
+import { messagesToTranscript } from "../src/supervisor/messages-to-transcript";
 import type { WorktreeService } from "../src/worktree/worktree.service";
 import type { AuthService } from "../src/auth/auth.service";
 import type { ModelsService } from "../src/models/models.service";
@@ -340,6 +341,8 @@ describe("which card the minion takes", () => {
     expect(prompt).toContain(MINION_OUTCOME_CONTRACT);
     expect(prompt).toMatch(/Co-Authored-By: Kermanych </);
     expect(sup.getTranscript(s!.id).find((e) => e.kind === "user_text")).toMatchObject({ text: "do oldest" });
+    // So does a log rebuilt from what the model received, after a wake or a restart.
+    expect(messagesToTranscript([{ role: "user", content: [{ type: "text", text: prompt }] }]).entries[0]).toMatchObject({ kind: "user_text", text: "do oldest" });
     // No ask tool (a third omp overlay), and the `kermanych` MCP server that serves report_outcome.
     const overlay = (opts.configPaths as string[]).at(-1)!;
     expect(readFileSync(overlay, "utf8")).toBe(NO_ASK_OVERLAY);
