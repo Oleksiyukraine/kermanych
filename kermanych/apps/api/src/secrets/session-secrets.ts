@@ -155,21 +155,25 @@ export function secretsFileText(secrets: readonly SessionSecret[]): string {
 
 // A multi-repo session's agent starts in its session folder, so Kermanych's `.omp/secrets.yml`
 // is written there, outside every worktree, and no worktree removal deletes it. Once the folder
-// holds nothing but that file, the session's trees are all gone: the file goes, then `.omp/`, so
-// the emptied folder can go too and the branch's next launch finds it free. A folder that still
-// holds anything else — a worktree, the operator's own file — is left alone. Never throws.
+// holds no worktree (no entry with a `.git`), the session's trees are all gone and nothing reads
+// the file: it goes whatever else the folder holds, with the temporary copies an interrupted write
+// left beside it, then `.omp/` once empty — so an emptied folder can go too and the branch's next
+// launch finds it free. A folder that still holds a worktree belongs to a session at work, and the
+// operator's own file (no SECRETS_FILE_MARK) and every other entry stay. Never throws.
 export async function dropLoneSessionSecrets(folder: string): Promise<void> {
+  const entries = await readdir(folder, { withFileTypes: true }).catch(() => []);
+  if (!entries.some((e) => e.name === dirname(SECRETS_FILE))) return;
+  if (entries.some((e) => e.isDirectory() && existsSync(join(folder, e.name, ".git")))) return;
   const omp = join(folder, dirname(SECRETS_FILE));
   const path = join(folder, SECRETS_FILE);
-  if ((await readdir(folder).catch(() => [])).join("/") !== dirname(SECRETS_FILE)) return;
-  if ((await readdir(omp).catch(() => [])).join("/") !== basename(SECRETS_FILE)) return;
   try {
-    if (!(await readFile(path, "utf8")).startsWith(SECRETS_FILE_MARK)) return;
-    await rm(path);
-    await rmdir(omp);
+    const temps = (await readdir(omp)).filter((name) => name.startsWith(`${basename(SECRETS_FILE)}.`) && name.endsWith(".tmp"));
+    for (const name of temps) await rm(join(omp, name), { force: true });
+    if (existsSync(path) && (await readFile(path, "utf8")).startsWith(SECRETS_FILE_MARK)) await rm(path);
   } catch (err) {
     console.warn(`[secrets] ${path} was not removed: ${(err as Error).message}`);
   }
+  await rmdir(omp).catch(() => {});
 }
 
 // `<cwd>/.omp/secrets.yml` with `secrets`, kept out of git and readable by its owner only; with

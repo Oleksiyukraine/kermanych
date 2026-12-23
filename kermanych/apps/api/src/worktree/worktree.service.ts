@@ -382,7 +382,7 @@ export class WorktreeService {
   // leaves behind go too once empty, up to — never including — the worktrees folder itself (the
   // current one or the older `.gitworktree`, WORKTREE_FOLDERS). rmdir removes only an empty
   // folder, so a sibling worktree under the same prefix stops the walk. A multi-repo session
-  // folder left with only Kermanych's `.omp/secrets.yml` counts as empty (dropLoneSessionSecrets).
+  // folder with no worktree left loses Kermanych's `.omp/secrets.yml` first (dropLoneSessionSecrets).
   private async dropEmptyParents(wtDir: string): Promise<void> {
     const folders = new Set<string>(WORKTREE_FOLDERS);
     if (!resolve(wtDir).split(/[\\/]/).some((part) => folders.has(part))) return;

@@ -168,9 +168,21 @@ describe("a session folder's leftover secrets", () => {
     expect(readdirSync(folder())).toEqual([]);
   });
 
+  test("Kermanych's file and an interrupted write's copy go whatever else is left; the other entries stay", async () => {
+    await writeSessionSecrets(folder(), [{ label: "JWT_SECRET", value: "jwt-secret-value-1" }]);
+    writeFileSync(join(folder(), ".DS_Store"), "");
+    writeFileSync(join(folder(), "notes.md"), "the agent's\n");
+    writeFileSync(join(folder(), ".omp", "secrets.yml.123-abc.tmp"), "JWT_SECRET=jwt-secret-value-1");
+    writeFileSync(join(folder(), ".omp", "config.yml"), "mine\n");
+    await dropLoneSessionSecrets(folder());
+    expect(readdirSync(folder()).sort()).toEqual([".DS_Store", ".omp", "notes.md"]);
+    expect(readdirSync(join(folder(), ".omp"))).toEqual(["config.yml"]);
+  });
+
   test("a folder that still holds a worktree, or the operator's own file, is left as it is", async () => {
     await writeSessionSecrets(folder(), [{ label: "JWT_SECRET", value: "jwt-secret-value-1" }]);
     mkdirSync(join(folder(), "be"));
+    writeFileSync(join(folder(), "be", ".git"), "gitdir: /elsewhere\n");
     await dropLoneSessionSecrets(folder());
     expect(readFileSync(path(), "utf8")).toContain("jwt-secret-value-1");
 
