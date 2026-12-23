@@ -7,7 +7,7 @@
 import { setImmediate as tick } from "node:timers/promises";
 import type { HttpAdapterHost } from "@nestjs/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { REVIEW_TURN_CAP_MS, type ReviewCheck, type RpcEvent } from "@kermanych/core";
+import { REVIEW_TURN_CAP_MS, unwrapKermanychMessage, type ReviewCheck, type RpcEvent } from "@kermanych/core";
 import type { WorktreeService } from "../src/worktree/worktree.service";
 import type { ModelsService } from "../src/models/models.service";
 import type { PreviewService } from "../src/preview/preview.service";
@@ -193,7 +193,8 @@ describe("«Створити ПР» checks the branch first", () => {
     // The log says how the check ended, with the PR turn it rides — also in a session woken for it.
     const log = h.sup.getTranscript(id);
     const said = log.findIndex((e) => e.kind === "notice" && e.code === "check_passed");
-    expect(log[said - 1]).toMatchObject({ kind: "user_text", text: pr });
+    // The row is Kermanych's own message: the child got it under the mark, the log shows the text.
+    expect(log[said - 1]).toMatchObject({ kind: "user_text", from: "kermanych", text: unwrapKermanychMessage(pr) });
     // The reviewer is history: stopped, its row kept for its conversation.
     expect(child.alive).toBe(false);
     expect(reviewerRow(h.registry).status).toBe("merged");
