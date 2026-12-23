@@ -375,4 +375,30 @@ describe("the session's secrets", () => {
     // An ordinary word would garble the code the agent reads: left out, and the card says why.
     expect(card?.skippedSecrets).toEqual([{ label: "DB_PASS", reason: "weak" }]);
   });
+
+  // A research chat may read every other bound checkout of its workspace (researchProjects), so
+  // their carried files' secrets are within its reach too.
+  it("of a research chat include the carried secrets of the workspace's other checkouts", async () => {
+    const other = mkdtempSync(join(tmpdir(), "kmq-synergy-ui-"));
+    try {
+      git(other, "init", "-q", "-b", "main");
+      writeFileSync(join(other, ".env"), "UI_API_KEY=ui-api-key-value-2\n");
+      writeFileSync(join(repo, ".env"), "JWT_SECRET=jwt-secret-value-1\n");
+      const { sup, registry } = make();
+      registry.upsertProject({ id: "p1", name: "g", localRepoPath: repo, workspaceId: "w1" });
+      registry.upsertProject({ id: "p2", name: "ui", localRepoPath: other, workspaceId: "w1" });
+      const chat = await sup.createChat("p1");
+      await sup.sendMessage(chat.id, "Як влаштовано вхід?", "prompt");
+      (instances[0]!.opts.onSpawn as (pid: number) => void)(4242);
+
+      const listed = JSON.parse(readFileSync(join(repo, ".omp", "secrets.yml"), "utf8").replace(/^#.*\n/gm, "")) as { content: string; friendlyName: string }[];
+      expect(listed.map((e) => [e.friendlyName, e.content])).toEqual([
+        ["JWT_SECRET", "jwt-secret-value-1"],
+        ["UI_API_KEY", "ui-api-key-value-2"],
+      ]);
+      expect(sup.snapshot().sessions.find((x) => x.id === chat.id)?.hiddenSecrets).toEqual(["JWT_SECRET", "UI_API_KEY"]);
+    } finally {
+      rmSync(other, { recursive: true, force: true });
+    }
+  });
 });

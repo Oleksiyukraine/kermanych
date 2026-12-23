@@ -2510,7 +2510,11 @@ A command that uses the placeholder still gets the real value. Spec:
   - the password of every connection URL in those files (`mongodb+srv://user:password@…`);
   - every variable a server in the project's MCP files takes;
   - the project's `GIT_TOKEN`;
-  - the passwords of the project's test accounts.
+  - the passwords of the project's test accounts;
+  - for a research chat, a «Розслідування» or a «Перенесення фічі», the same secrets of the
+    carried files (and MCP variables) of every other bound project of the workspace, whose
+    checkouts its prompt lets it read. Their tokens get no credential helper, and their test
+    accounts are not listed: neither is within that agent's reach.
 
   omp ignores values shorter than 8 characters, so Kermanych does not list them. Two more kinds of
   value stay unhidden, because omp would replace them in every file, path and URL the model reads
