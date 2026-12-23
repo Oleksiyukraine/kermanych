@@ -489,7 +489,9 @@ the project's remote or «Вже є на цій машині» (warned when the 
 repository), then the parent folder. Name, colour and platform belong to the project and are
 shown read-only. A URL typed for a project that had no remote is saved to it. Connect mode opens
 wherever a project not connected on this machine is first needed: the welcome screen, the first
-«Запустити» on the board (the launch continues afterwards) and the project's settings.
+«Запустити» on the board (the launch continues afterwards) and the project's settings: «Підключити
+теку…» is the first row of «Основне» and stands above «Git Налаштування», «Файли сесії» and «Змінні
+середовища» until the project is connected.
 Re-binding a connected project to another folder keeps the plain folder picker.
 
 **The token stays in the project's `.env`** — the file every agent reads it from. When git does
