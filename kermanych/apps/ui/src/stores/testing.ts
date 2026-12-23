@@ -221,6 +221,7 @@ export const useTesting = defineStore('testing', () => {
   async function deleteRun(run: Pick<TestRun, 'id' | 'projectId'>): Promise<void> {
     if (IS_PREVIEW) throw refused();
     await cloudDeleteRun(auth.client, run);
+    await api.testingForgetRun(run.id);
     const list = runs.value[run.projectId];
     if (list) runs.value = { ...runs.value, [run.projectId]: list.filter((r) => r.id !== run.id) };
   }
