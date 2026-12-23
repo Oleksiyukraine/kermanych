@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Project, RpcEvent, Session } from "@kermanych/core";
+import { messagesToTranscript } from "../src/supervisor/messages-to-transcript";
 import type { WorktreeService as WorktreeServiceType } from "../src/worktree/worktree.service";
 
 type FakeChild = { prompts: string[]; emit: (e: RpcEvent) => void };
@@ -282,6 +283,9 @@ describe("launch with a worktree setup", () => {
     expect(prompt).toMatch(/preparation failed: the setup command `echo 'ERR_PNPM_NO_LOCKFILE'; exit 1` from .* exited with code 1/);
     expect(prompt).toContain("ERR_PNPM_NO_LOCKFILE");
     expect(prompt.indexOf("preparation failed")).toBeLessThan(prompt.indexOf("task a"));
+    // A log rebuilt from what the model received opens with the task, as the live row does.
+    const rebuilt = messagesToTranscript([{ role: "user", content: [{ type: "text", text: prompt }] }]).entries[0];
+    expect(rebuilt).toMatchObject({ kind: "user_text", text: "task a" });
     const notice = sup.getTranscript(a.id).find((e) => e.kind === "notice" && e.code === "worktree_setup_failed");
     expect(notice).toMatchObject({ params: { reason: "exited with code 1", tail: "ERR_PNPM_NO_LOCKFILE" } });
     expect(row(a.id).worktreeSetup).toMatchObject({ state: "failed", noticeShown: true, modelTold: true });
