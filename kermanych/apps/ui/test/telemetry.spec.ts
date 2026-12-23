@@ -78,8 +78,8 @@ describe('telemetry gate', () => {
     expect(ph.capture).not.toHaveBeenCalled();
     t.setTelemetryEnabled(true);
     expect(ph.opt_in_capturing).toHaveBeenCalled();
-    t.track('task_created', { via: 'form' });
-    expect(ph.capture).toHaveBeenCalledWith('task_created', { via: 'form' });
+    t.track('task_created', { via: 'board' });
+    expect(ph.capture).toHaveBeenCalledWith('task_created', { via: 'board' });
     t.forgetUser();
     expect(ph.reset).toHaveBeenCalledTimes(1);
   });

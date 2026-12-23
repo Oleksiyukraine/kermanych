@@ -1375,7 +1375,7 @@ async function fileCard(launch: boolean): Promise<void> {
   if (!c) {
     const source = docChips.sources();
     const extra = { ...loadedInsert, ...(source.length ? { source } : {}), ...(req.before ? await req.before() : {}) };
-    const made = await board.createTask(taskInsertFromFields({ ...fields.value, text: docChips.description(text.value) }, extra), fresh.map(imageToFile));
+    const made = await board.createTask(taskInsertFromFields({ ...fields.value, text: docChips.description(text.value) }, extra), fresh.map(imageToFile), req.origin);
     if (!made) throw new Error(t('taskEditor.createFailed'));
     c = made;
     createdCard.value = made;
