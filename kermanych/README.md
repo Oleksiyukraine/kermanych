@@ -1267,6 +1267,12 @@ minutes (NULL: not estimated; a check keeps it above zero). `tasks_guard()` is u
 estimate is not what the card asks for, so setting it never switches auto-run off. It only adds,
 but every task read selects the column, so push it before shipping a client that knows it.
 
+`20261223090000_task_assets.sql` adds `task_assets`, the documents each card names in its
+description or was filed from (`docs/specs/2026-12-23-task-assets.md`). A trigger on `tasks` keeps
+the rows, clients only read them, and the migration fills the table for existing cards. It only
+adds, but «Документ» in the task form and a session's «Документація» read it to mark a document as
+already taken, so push it before shipping a client that knows it: until then no document is marked.
+
 `20261113090000_app_feedback.sql` adds the «Надіслати відгук» table `app_feedback` (insert-only
 for the author, `select` for `service_role` only), its rate-limit trigger and the private bucket
 `feedback-images` with own-folder policies (see [Feedback](#feedback-надіслати-відгук)). It only

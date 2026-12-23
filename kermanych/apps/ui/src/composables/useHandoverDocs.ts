@@ -12,11 +12,10 @@ import { useProjects } from 'stores/projects';
 import { api } from '../lib/api';
 import { errorText } from './useAsyncAction';
 
-// The cards' descriptions carry whole documents: the answer runs to hundreds of kilobytes on a
-// busy workspace, and the task form and «Документація» ask for it on every opening — the egress
-// the board was cut down for (docs/specs/2026-11-03-board-egress-and-lag.md). One answer per
-// workspace (its projects, as this user sees them) serves every reader for a minute, and a load
-// still on its way serves the readers that ask meanwhile. A failed read is not kept.
+// The task form and «Документація» ask for these cards on every opening, up to a thousand of them,
+// and the cloud's egress is limited (docs/specs/2026-11-03-board-egress-and-lag.md). One answer
+// per workspace (its projects, as this user sees them) serves every reader for a minute, and a
+// load still on its way serves the readers that ask meanwhile. A failed read is not kept.
 const REFERENCES_TTL_MS = 60_000;
 const referencesCache = new Map<string, { at: number; got: Promise<DocReference[]> }>();
 

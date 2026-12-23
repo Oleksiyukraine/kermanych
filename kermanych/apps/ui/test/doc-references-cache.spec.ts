@@ -2,9 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DocReference } from '@kermanych/cloud';
 import { forgetDocReferences, useDocReferences } from '../src/composables/useHandoverDocs';
 
-// The task form and «Документація» read the workspace's cards that may name a document on every
-// opening, and those cards' descriptions carry whole documents: each read cost hundreds of
-// kilobytes of Supabase egress. One answer per workspace now serves the readers for a minute.
+// The task form and «Документація» ask for the workspace's cards that name a document on every
+// opening, and each read is Supabase egress. One answer per workspace serves them for a minute.
 const listDocReferences = vi.fn<(client: unknown, ids: readonly string[]) => Promise<DocReference[]>>();
 
 vi.mock('@kermanych/cloud', async (importOriginal) => ({
@@ -23,7 +22,7 @@ vi.mock('stores/projects', () => ({
 }));
 vi.mock('../src/lib/api', () => ({ api: { handoverDocs: vi.fn(async () => []) } }));
 
-const card = (id: string): DocReference => ({ id, projectId: 'p1', title: id, status: 'backlog', description: 'docs/a.md' });
+const card = (id: string): DocReference => ({ id, projectId: 'p1', title: id, status: 'backlog', mentions: ['docs/a.md'], sources: [] });
 
 describe('useDocReferences cache', () => {
   beforeEach(() => {
