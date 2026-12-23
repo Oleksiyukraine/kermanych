@@ -538,6 +538,10 @@ type CheckRun = {
 // What a check is run on: the branch's changes, where the reviewer works, and the base it is told.
 type CheckInput = { diff: string; fingerprint: string; cwd: string; base: string };
 
+// The repositories of a session as a check reads them: its own and every linked one on disk,
+// each with the fork point it is diffed from.
+type CheckBases = { own: { dir: string; target: string; from: string }; linked: { project: Project; dir: string; from: string }[] };
+
 // Whether a branch on its way to a pull request is checked: on `input`, or not at all — then with
 // the earlier check that already read these changes (`reused`), and the log line that says why.
 type CheckDue = { input?: CheckInput; reused?: ReviewCheck; notice?: Notice };
@@ -3144,6 +3148,10 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     return this.merge(await this.startCheck(s, input, "manual"));
   }
 
+  private async checkBases(s: Session, g: Project): Promise<CheckBases> {
+    return { own: await this.branchBase(s, g), linked: await this.linkedBases(s) };
+  }
+
   // The branch's changes as a reviewer reads them: against the session's own base and fork point,
   // the same as «Зміни» — not whatever branch the project checkout happens to be on. A multi-repo
   // session's repositories each go under their own heading, and the reviewer starts in the session
@@ -3151,12 +3159,13 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
   // that read them is not run twice (decision 16). It is taken over the files' patches in a fixed
   // order: a new file moves from the end of the diff to its alphabetical place once it is
   // committed, and that commit changes nothing a reviewer would read.
-  private async checkInput(s: Session, g: Project): Promise<CheckInput> {
-    const { dir, target: base, from } = await this.branchBase(s, g);
+  private async checkInput(s: Session, g: Project, bases?: CheckBases): Promise<CheckInput> {
+    const { own, linked } = bases ?? (await this.checkBases(s, g));
+    const { dir, target: base, from } = own;
     const folder = this.sessionFolder(s);
     let diff = await this.worktree.diff(dir, from);
     if (folder && diff.trim()) diff = `# ${g.name} (${dir})\n\n${diff}`;
-    for (const r of await this.linkedBases(s)) {
+    for (const r of linked) {
       const more = await this.worktree.diff(r.dir, r.from);
       if (more.trim()) diff += `${diff.trim() ? "\n\n" : ""}# ${r.project.name} (${r.dir})\n\n${more}`;
     }
@@ -3168,15 +3177,19 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
   // (decision 15), not with this machine's switch for the project off (decision 3), not a branch
   // that changed no code (decision 7), and not one whose changes the last check already read
   // (`reused`, decision 16). `notice`: the line the session's log gets when the operator should
-  // know why nothing ran.
-  private async checkDue(s: Session, g: Project): Promise<CheckDue> {
+  // know why nothing ran. `known`: the bases and the changed paths a caller has already read
+  // (finishInfo), so git is not asked for them twice.
+  private async checkDue(s: Session, g: Project, known?: CheckBases & { files: string[] }): Promise<CheckDue> {
     if (s.native || !this.registry.getReviewCheckSettings(g.id).enabled) return {};
-    const { dir, from } = await this.branchBase(s, g);
-    const files = (await this.worktree.changedFiles(dir, from)).map((f) => f.path);
-    for (const r of await this.linkedBases(s)) files.push(...(await this.worktree.changedFiles(r.dir, r.from)).map((f) => f.path));
+    const bases = known ?? (await this.checkBases(s, g));
+    let files = known?.files;
+    if (!files) {
+      files = (await this.worktree.changedFiles(bases.own.dir, bases.own.from)).map((f) => f.path);
+      for (const r of bases.linked) files.push(...(await this.worktree.changedFiles(r.dir, r.from)).map((f) => f.path));
+    }
     if (!files.length) return {};
     if (reviewSkipsFiles(files)) return { notice: { text: "перевірку перед ПР пропущено: гілка змінює лише документи", code: "check_docs_only" } };
-    const input = await this.checkInput(s, g);
+    const input = await this.checkInput(s, g, bases);
     if (!input.diff.trim()) return {};
     const last = this.checks.get(s.id);
     if (last?.fingerprint === input.fingerprint && (last.state === "passed" || last.state === "unresolved"))
@@ -6316,7 +6329,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     const files = await this.worktree.changedFiles(dir, from);
     const gates = [{ project: g, dir, gate: await this.evaluateDocsGate(g, dir, files) }];
     const repos: RepoChanges[] = [];
-    for (const r of await this.linkedBases(s)) {
+    const linked = await this.linkedBases(s);
+    for (const r of linked) {
       const changed = await this.worktree.changedFiles(r.dir, r.from);
       gates.push({ project: r.project, dir: r.dir, gate: await this.evaluateDocsGate(r.project, r.dir, changed) });
       repos.push({
@@ -6336,7 +6350,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     const docsGate = repos.length ? this.joinGates(gates) : gates[0]!.gate;
     // What «Створити ПР» would do first, by the rule it follows itself (checkDue): run «Ревізор»,
     // carry the check that already read these changes, or neither. The sheet says which.
-    const due = await this.checkDue(s, g).catch((): CheckDue => ({}));
+    const changed = [files, ...repos.map((r) => r.files)].flat().map((f) => f.path);
+    const due = await this.checkDue(s, g, { own: { dir, target, from }, linked, files: changed }).catch((): CheckDue => ({}));
     const reviewCheck = due.input ? "run" : due.reused ? "reused" : "none";
     return { branch: s.branch, target, ahead, behind, dirty, conflicts, files, docsGate, reviewCheck, ...(repos.length ? { repos } : {}) };
   }
