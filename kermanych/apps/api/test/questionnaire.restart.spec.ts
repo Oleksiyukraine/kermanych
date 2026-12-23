@@ -7,6 +7,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   RESTART_RESUME_PROMPT,
+  kermanychMessagePrompt,
   decisionMessageResultText,
   decisionResultText,
   humanStepResultText,
@@ -199,7 +200,7 @@ describe("«Анкета рішень» kept through a restart", () => {
     await sup.answerUi(w.id, { type: "extension_ui_response", id: "h1", decisions });
 
     expect(children).toHaveLength(2);
-    expect(children[1]!.prompts).toEqual([keptCallPrompt("ask_decisions", decisionResultText(questions, decisions))]);
+    expect(children[1]!.prompts).toEqual([kermanychMessagePrompt(keptCallPrompt("ask_decisions", decisionResultText(questions, decisions)))]);
     expect(children[1]!.prompts[0]).not.toContain(RESTART_RESUME_PROMPT);
     expect(w.session(sup).pendingUiRequest).toBeUndefined();
     expect(stored(w.registry, w.id)).toBeUndefined();
@@ -278,7 +279,7 @@ describe("«Крок для людини» kept through a restart", () => {
     ptys[0]!.onEnd({ exitCode: 0, lines: ["Successfully logged in"] });
     const kept = { ...step, place: "checkout" as const };
     const text = keptCallPrompt("hand_to_operator", humanStepResultText(kept, "aws sso login --profile dev", { exitCode: 0, tail: { text: "Successfully logged in", cut: false } }));
-    await vi.waitFor(() => expect(children[1]!.prompts).toEqual(["поки чекаю", text]));
+    await vi.waitFor(() => expect(children[1]!.prompts).toEqual(["поки чекаю", kermanychMessagePrompt(text)]));
     expect(w.session(sup).pendingUiRequest).toBeUndefined();
   });
 });
@@ -309,7 +310,7 @@ describe("«Анкета рішень» kept through the idle stop", () => {
     await w.first.answerUi(w.id, { type: "extension_ui_response", id: "h1", decisions });
 
     expect(children).toHaveLength(2);
-    expect(children[1]!.prompts).toEqual([keptCallPrompt("ask_decisions", decisionResultText(questions, decisions))]);
+    expect(children[1]!.prompts).toEqual([kermanychMessagePrompt(keptCallPrompt("ask_decisions", decisionResultText(questions, decisions)))]);
     expect(w.session(w.first).pendingUiRequest).toBeUndefined();
     expect(stored(w.registry, w.id)).toBeUndefined();
   });

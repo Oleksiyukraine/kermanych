@@ -4406,6 +4406,10 @@ export const uk = {
       calls: '{count} викликів',
       files: '{count} файлів',
       think: 'роздуми {value}',
+      instructionMark: 'Kermanych',
+      instructionTip: 'Цю інструкцію агентові надіслав Kermanych — це не ваше повідомлення',
+      instructionShow: 'Показати інструкцію ({count} рядок) | Показати інструкцію ({count} рядки) | Показати інструкцію ({count} рядків)',
+      instructionHide: 'Сховати інструкцію',
     },
     workspaceRow: {
       collapse: 'Згорнути «{name}»',
@@ -4928,6 +4932,10 @@ export const uk = {
         wall84: 'wall 8.4 с',
         assistant3: 'Готово. Ротація токенів зведена в один запит.',
         user4: 'Додай тест на прострочений refresh.',
+      },
+      instruction: {
+        text: 'Open a pull request for this session\'s branch `feature/token-rotation`.\n\nFollow the repository\'s own PR and commit conventions from its CLAUDE.md or AGENTS.md.\n\n1. Commit every change of the session.\n2. Bring the latest base in and resolve conflicts.\n3. Push the branch and open the PR with open_pull_request.',
+        reply: 'ПР відкрито: закомітив зміни, підтягнув базу, запушив гілку.',
       },
       waitingLog: {
         user0: 'Де саме зберігається сесія?',

@@ -2952,6 +2952,15 @@ developer's machine. The direction is always task → session.
    which drive the card through «в роботі» mid-turn. «Закоміти» has the agent commit and push
    that follow-up work onto the same branch, updating the open PR.
 
+   **Kermanych's own messages in «Лог».** The instructions Kermanych sends the agent itself —
+   «Створити ПР», «Закоміти», an added repository, a resume, a «Петля після ПР» round, the
+   opening of a «Ревізор» or «Тестувальник» run — show as one line: a «Kermanych» mark and the
+   instruction's first line. «Показати інструкцію» under it (or «розгорнути все») opens the full
+   text. The agent receives each one under a one-line mark,
+   `[Kermanych instruction] Sent by Kermanych, …`, so the log rebuilt after a wake or a restart
+   folds them too; messages sent before this mark existed still show in full. The phone's
+   «Пульт» folds them the same way. (Spec: `docs/specs/2026-12-22-collapse-kermanych-instructions.md`.)
+
    **Merged PR.** The merge itself is not watched in the background. When you select a session in
    «Агенти» that opened a PR and is not running a turn, it asks the project's git provider about
    that PR: the URL the agent got back, or, for a session from before the URL was kept or when

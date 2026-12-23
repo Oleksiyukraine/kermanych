@@ -4,7 +4,7 @@
 // the only party that sees the operator's message, and a child has no callback into it.
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { AiTrigger } from "@kermanych/cloud";
-import type { TranscriptEntry } from "@kermanych/core";
+import { kermanychMessagePrompt, type TranscriptEntry } from "@kermanych/core";
 import type { WorktreeService } from "../src/worktree/worktree.service";
 import type { AiScopeSet, SkillsService } from "../src/skills/skills.service";
 
@@ -232,7 +232,7 @@ describe("an operator trigger fires before the message is forwarded", () => {
     await sup.resolveConflict(chat.id);
 
     expect(sent).toHaveLength(1);
-    expect(sent[0]!.text.startsWith("A git merge is in progress")).toBe(true);
+    expect(sent[0]!.text.startsWith(kermanychMessagePrompt("A git merge is in progress"))).toBe(true);
     expect(notices(sup.getTranscript(chat.id))).toEqual([]);
   });
 

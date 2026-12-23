@@ -6,6 +6,7 @@
 // there is no `v-html` here, so nothing an agent writes can become markup on the phone.
 import { reactive } from "vue";
 import type { TranscriptEntry } from "@kermanych/core";
+import { instructionHeadline } from "@kermanych/core/kermanych-message";
 import { t } from "../lib/i18n";
 import { isInlineImage, splitFences, type TextPart } from "../lib/text";
 
@@ -31,7 +32,16 @@ function toggle(id: string): void {
 <template>
   <ol class="log">
     <template v-for="e in entries" :key="e.id">
-      <li v-if="e.kind === 'user_text'" class="log__user">
+      <!-- Kermanych's own message (a PR request, an added repository): folded to its first line
+           like thinking (docs/specs/2026-12-22-collapse-kermanych-instructions.md). -->
+      <li v-if="e.kind === 'user_text' && e.from === 'kermanych'" class="log__thinking">
+        <button type="button" class="log__think-toggle log__instr-toggle" :aria-expanded="open.has(e.id)" @click="toggle(e.id)">
+          {{ open.has(e.id) ? t("session.instructionHide") : t("session.instruction", { line: instructionHeadline(e.text) }) }}
+        </button>
+        <p v-if="open.has(e.id)" class="log__think-text">{{ e.text }}</p>
+      </li>
+
+      <li v-else-if="e.kind === 'user_text'" class="log__user">
         <div v-if="e.text" class="log__bubble">{{ e.text }}</div>
         <div v-if="e.images?.length" class="log__images">
           <template v-for="(src, i) in e.images" :key="i">
@@ -142,6 +152,13 @@ function toggle(id: string): void {
   font-size: var(--k-fs-sm);
   font-style: italic;
   cursor: pointer;
+}
+.log__instr-toggle {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
 }
 .log__think-text {
   margin: 0;

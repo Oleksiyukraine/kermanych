@@ -13,12 +13,24 @@
       <span v-if="block.request.via === 'voice'" class="k-rb__voice" role="img" :aria-label="t('kit.requestBlock.voice')" v-tip="t('kit.requestBlock.voice')">
         <KIcon name="mic" />
       </span>
+      <!-- Kermanych's own message (a PR request, an added repository, a resume): one line, open
+           or not — its full text is behind «Показати інструкцію» below
+           (docs/specs/2026-12-22-collapse-kermanych-instructions.md). -->
+      <span v-if="instruction" class="k-rb__from mono" v-tip="t('kit.requestBlock.instructionTip')">{{ t('kit.requestBlock.instructionMark') }}</span>
+      <span v-if="instruction" v-tip.overflow="headline" class="k-rb__tx k-rb__tx--instr">{{ headline }}</span>
       <!-- `.trim()`: a whitespace-only request is as empty as a missing one, and would
            otherwise render a blank header line instead of the attachment placeholder. -->
-      <span class="k-rb__tx" :class="{ 'k-rb__tx--full': shown }">{{ block.request.text.trim() || t('kit.requestBlock.attachment') }}</span>
+      <span v-else class="k-rb__tx" :class="{ 'k-rb__tx--full': shown }">{{ block.request.text.trim() || t('kit.requestBlock.attachment') }}</span>
       <span v-if="!shown" class="k-rb__sum mono">{{ summary }}</span>
       <span v-else class="k-rb__time mono">{{ clock }}</span>
     </button>
+
+    <template v-if="shown && instruction && foldsMore">
+      <button type="button" class="k-rb__instr-toggle mono" :aria-expanded="instructionOpen" @click="instructionOpen = !instructionOpen">
+        {{ instructionOpen ? t('kit.requestBlock.instructionHide') : t('kit.requestBlock.instructionShow', { count: lineCount }, lineCount) }}
+      </button>
+      <div v-if="instructionOpen" class="k-rb__instr">{{ block.request!.text.trim() }}</div>
+    </template>
 
     <!-- The operator's attachments. `buildChatBlocks` keeps `user_text` out of `items`, so
          this is the only place they can render; gated on `shown` to keep the collapsed row
@@ -65,7 +77,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { ChatBlock, GroupStat, ToolEntry } from '@kermanych/core';
+import { instructionHeadline, type ChatBlock, type GroupStat, type ToolEntry } from '@kermanych/core';
 import KLogBlock from './KLogBlock.vue';
 import KToolRow from './KToolRow.vue';
 import KToolCommandsRow from './KToolCommandsRow.vue';
@@ -121,6 +133,17 @@ function onHead(e: MouseEvent): void {
   open.value = !open.value;
 }
 
+// Kermanych's own message folds to its first line: nobody reads a screen of PR instructions to
+// follow the log. The text stays one click away, and «розгорнути все» opens it with the rest.
+const instruction = computed(() => props.block.request?.from === 'kermanych');
+const headline = computed(() => (instruction.value ? instructionHeadline(props.block.request!.text) : ''));
+// Lines of text, not the blank ones between paragraphs.
+const lineCount = computed(() => (instruction.value ? props.block.request!.text.split('\n').filter((l) => l.trim()).length : 0));
+// A one-line instruction short enough to read whole in the header has nothing more to show.
+const HEADLINE_FITS = 120;
+const foldsMore = computed(() => lineCount.value > 1 || headline.value.length > HEADLINE_FITS);
+const instructionOpen = ref(false);
+
 const opened = ref(new Set<number>());
 function toggle(i: number): void {
   const next = new Set(opened.value);
@@ -141,6 +164,7 @@ watch(
     opened.value = props.expandAll.on
       ? new Set(props.block.items.flatMap((it, i) => (it.kind === 'group' ? [i] : [])))
       : new Set();
+    instructionOpen.value = props.expandAll.on;
   },
   { immediate: true },
 );
@@ -222,6 +246,27 @@ const summary = computed(() => {
    collapsed one-liner stays unselectable, and `onHead`'s drag guard is scoped to match:
    with nothing to select there, travel over the collapsed row is not a selection. */
 .k-rb__tx--full { overflow: visible; text-overflow: clip; white-space: pre-wrap; word-break: break-word; user-select: text; }
+/* Kermanych's own message: a mark naming who sent it, then its first line in muted ink — it is
+   context, not the operator's words. */
+.k-rb__from {
+  flex: none; align-self: center; padding: 1px 5px;
+  border: 1px solid var(--k-line-strong); border-radius: var(--k-r);
+  font-size: 10.5px; line-height: 1.4; color: var(--k-muted);
+}
+.k-rb__tx--instr { color: var(--k-muted); }
+.k-rb__instr-toggle {
+  display: block; margin: 0 0 6px 10px; padding: 0;
+  background: transparent; border: none; cursor: pointer;
+  font-size: 11.5px; color: var(--k-muted); text-decoration: underline dotted;
+}
+.k-rb__instr-toggle:hover { color: var(--k-text); }
+.k-rb__instr-toggle:focus-visible { outline: 1px solid var(--k-accent); outline-offset: 2px; }
+.k-rb__instr {
+  margin: 0 0 10px 10px; padding: 8px 10px;
+  border-left: 2px solid var(--k-line-strong); background: var(--k-surface);
+  font-family: var(--k-font-ui); font-size: 13px; line-height: 1.5; color: var(--k-muted);
+  white-space: pre-wrap; word-break: break-word; user-select: text;
+}
 .k-rb__imgs { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 0 10px; }
 .k-rb__img { display: block; max-width: 220px; max-height: 220px; border: 1px solid var(--k-line-strong); }
 .k-rb__sum, .k-rb__time { flex: none; font-size: 10.5px; color: var(--k-muted); }

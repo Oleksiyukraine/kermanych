@@ -15,6 +15,7 @@ import {
   MINION_TIME_CAP_PROMPT,
   RESTART_RESUME_MAX,
   RESTART_RESUME_PROMPT,
+  kermanychMessagePrompt,
   STOPPED_RESUME_PROMPT,
   type MinionVerdictReport,
   type RpcEvent,
@@ -231,7 +232,7 @@ describe("the mark of a running turn", () => {
 
     const second = make(registry);
     await second.sup.onModuleInit();
-    await vi.waitFor(() => expect(instances[1]?.prompts).toEqual([RESTART_RESUME_PROMPT]));
+    await vi.waitFor(() => expect(instances[1]?.prompts).toEqual([kermanychMessagePrompt(RESTART_RESUME_PROMPT)]));
   });
 });
 
@@ -247,7 +248,7 @@ describe("a start that finds cut turns", () => {
     const idle = agent("idle");
 
     await sup.onModuleInit();
-    await vi.waitFor(() => expect(childOf("a")?.prompts).toEqual([RESTART_RESUME_PROMPT]));
+    await vi.waitFor(() => expect(childOf("a")?.prompts).toEqual([kermanychMessagePrompt(RESTART_RESUME_PROMPT)]));
     expect(instances).toHaveLength(1);
     expect(notices(a.id).at(-1)).toMatchObject({ code: "restart_resumed", params: { n: 1, max: RESTART_RESUME_MAX } });
     expect(row(a.id).restartResumes).toBe(1);
@@ -259,7 +260,7 @@ describe("a start that finds cut turns", () => {
     settle(childOf("a")!);
     expect(row(a.id).status).toBe("done");
     expect(row(a.id).restartResumes).toBeUndefined();
-    await vi.waitFor(() => expect(childOf("b")?.prompts).toEqual([RESTART_RESUME_PROMPT]));
+    await vi.waitFor(() => expect(childOf("b")?.prompts).toEqual([kermanychMessagePrompt(RESTART_RESUME_PROMPT)]));
     expect(childOf("w")).toBeUndefined();
     settle(childOf("b")!);
     await vi.waitFor(() => expect(childOf("w")?.prompts).toEqual(["add the tests"]));
@@ -272,7 +273,7 @@ describe("a start that finds cut turns", () => {
     for (let n = 1; n <= RESTART_RESUME_MAX; n++) {
       const run = make(registry);
       await run.sup.onModuleInit();
-      await vi.waitFor(() => expect(instances[n - 1]?.prompts).toEqual([RESTART_RESUME_PROMPT]));
+      await vi.waitFor(() => expect(instances[n - 1]?.prompts).toEqual([kermanychMessagePrompt(RESTART_RESUME_PROMPT)]));
       expect(run.notices(a.id).at(-1)).toMatchObject({ code: "restart_resumed", params: { n, max: RESTART_RESUME_MAX } });
       // The continued turn runs when the app goes down again.
       instances[n - 1].emit({ type: "agent_start" } as RpcEvent);
@@ -363,7 +364,7 @@ describe("a start that finds cut turns", () => {
     const b = cut("b", T0 - 1_000);
 
     await sup.onModuleInit();
-    await vi.waitFor(() => expect(childOf("a")?.prompts).toEqual([RESTART_RESUME_PROMPT]));
+    await vi.waitFor(() => expect(childOf("a")?.prompts).toEqual([kermanychMessagePrompt(RESTART_RESUME_PROMPT)]));
     await sup.stopSession(b.id);
     expect(row(b.id).status).toBe("stopped");
     expect(row(b.id).turnOpenAt).toBeUndefined();
@@ -420,7 +421,7 @@ describe("«Продовжити» of a stopped session", () => {
     expect(instances[0].prompts).toEqual([]);
 
     await sup.continueStopped(a.id);
-    expect(instances[0].prompts).toEqual([RESTART_RESUME_PROMPT]);
+    expect(instances[0].prompts).toEqual([kermanychMessagePrompt(RESTART_RESUME_PROMPT)]);
     expect(row(a.id).restartHold).toBeUndefined();
     expect(row(a.id).restartResumes).toBeUndefined();
     expect(notices(a.id).at(-1)).toMatchObject({ code: "session_continued" });
@@ -435,7 +436,7 @@ describe("«Продовжити» of a stopped session", () => {
     expect(row(a.id).status).toBe("stopped");
 
     await sup.continueStopped(a.id);
-    expect(instances.at(-1)!.prompts).toEqual([STOPPED_RESUME_PROMPT]);
+    expect(instances.at(-1)!.prompts).toEqual([kermanychMessagePrompt(STOPPED_RESUME_PROMPT)]);
   });
 
   it("refuses a session that is not stopped", async () => {
@@ -459,7 +460,7 @@ describe("a «Посіпака» run the restart cut", () => {
     const results: MinionRunResult[] = [];
     second.sup.minionResult$.subscribe((r) => results.push(r));
     await second.sup.onModuleInit();
-    await vi.waitFor(() => expect(instances[1]?.prompts).toEqual([RESTART_RESUME_PROMPT]));
+    await vi.waitFor(() => expect(instances[1]?.prompts).toEqual([kermanychMessagePrompt(RESTART_RESUME_PROMPT)]));
     settle(instances[1]);
     await vi.waitFor(() => expect(results).toHaveLength(1));
     expect(results[0]).toMatchObject({ sessionId: m.id, effect: "success", result: { outcome: "needs_decision", reason: "the API key is missing" } });
@@ -482,12 +483,12 @@ describe("a «Посіпака» run the restart cut", () => {
     vi.setSystemTime(T0 + 5 * HOUR);
     const second = make(registry);
     await second.sup.onModuleInit();
-    await vi.waitFor(() => expect(instances[1]?.prompts).toEqual([RESTART_RESUME_PROMPT]));
+    await vi.waitFor(() => expect(instances[1]?.prompts).toEqual([kermanychMessagePrompt(RESTART_RESUME_PROMPT)]));
     instances[1].emit({ type: "agent_start" } as RpcEvent);
     vi.advanceTimersByTime(MINION_TIME_CAP_MS - HOUR / 2 - 60_000);
-    expect(instances[1].prompts).toEqual([RESTART_RESUME_PROMPT]);
+    expect(instances[1].prompts).toEqual([kermanychMessagePrompt(RESTART_RESUME_PROMPT)]);
     vi.advanceTimersByTime(2 * 60_000);
-    await vi.waitFor(() => expect(instances[1].prompts.at(-1)).toBe(MINION_TIME_CAP_PROMPT));
+    await vi.waitFor(() => expect(instances[1].prompts.at(-1)).toBe(kermanychMessagePrompt(MINION_TIME_CAP_PROMPT)));
   });
 
   it("ends like a stopped run when the switch is off", async () => {

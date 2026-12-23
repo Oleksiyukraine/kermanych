@@ -272,6 +272,7 @@ export {
   type HeardFragment,
   type VoiceAction,
 } from "./voice-bridge";
+export { KERMANYCH_NOTE, instructionHeadline, kermanychMessagePrompt, unwrapKermanychMessage } from "./kermanych-message";
 export { finalReply, type FinalReply } from "./final-reply";
 export { STE_LEVELS, STE_RULES, type SteCell, type SteLevel, type SteRule, type SteRuleId } from "./ste";
 export {
