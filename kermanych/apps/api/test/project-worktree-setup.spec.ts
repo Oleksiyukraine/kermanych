@@ -7,11 +7,12 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { RpcEvent } from "@kermanych/core";
+import { OPENING_ADDENDUM_NOTE, type RpcEvent } from "@kermanych/core";
 import type { CloudProject, Task } from "@kermanych/cloud";
 import type { AuthService } from "../src/auth/auth.service";
 import type { SkillsService } from "../src/skills/skills.service";
 import type { ModelsService } from "../src/models/models.service";
+import { messagesToTranscript } from "../src/supervisor/messages-to-transcript";
 
 type FakeChild = { prompts: string[]; emit: (e: RpcEvent) => void };
 const instances: FakeChild[] = [];
@@ -183,7 +184,10 @@ describe("«Налаштувати» for the project", () => {
     expect(prompt).toContain("no `.kermanych/worktree.json` with a `setup`");
     expect(prompt).toContain(`\`${PREVIEW.setup}\``);
     expect(prompt).toContain("[skill worktree-config]");
-    expect(prompt).not.toContain(card.description!); // the card's summary is the board's, not the model's
+    // The card's summary is the board's, not the model's: it rides only behind the log-row note,
+    // so a log rebuilt from omp's history shows the same first row as the live one.
+    expect(prompt.slice(0, prompt.indexOf(OPENING_ADDENDUM_NOTE))).not.toContain(card.description!);
+    expect(messagesToTranscript([{ role: "user", content: [{ type: "text", text: prompt }] }]).entries[0]).toMatchObject({ kind: "user_text", text: card.description });
 
     const status = await sup.projectWorktreeSetup("p1");
     expect(status.card).toMatchObject({ taskId: card.id, sessionId: s.id, branch: "chore/worktree-setup" });

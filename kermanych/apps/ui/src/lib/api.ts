@@ -1042,6 +1042,10 @@ export const api = {
   testingStopRun: (id: string): Promise<{ ok: true }> =>
     post<{ ok: true }>(`/testing/runs/${encodeURIComponent(id)}/stop`, {}),
 
+  // A deleted run's agent session on this machine — its log and omp conversation; none when
+  // another machine drove the run.
+  testingForgetRun: (id: string): Promise<void> => del(`/testing/runs/${encodeURIComponent(id)}/session`),
+
   // «Розбити на кроки»: a free-text description → steps and the warnings about them (one model
   // turn that reads the app's code and the tester's accounts).
   testingDraftSteps: (projectId: string, text: string): Promise<DraftedSteps> => post<DraftedSteps>('/testing/draft-steps', { projectId, text }),

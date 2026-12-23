@@ -13,7 +13,8 @@ import type { DocChip } from './doc-task';
 
 /**
  * Where the editor opened. It decides the starting «Виконавець», whether the launch parameters
- * start folded, and what happens after «Створити».
+ * start folded, and what happens after «Створити»; product analytics gets it as
+ * `task_created.via`, so a new origin goes into docs/analytics/tracking-plan.md too.
  * - `agents`: «Нова задача» on «Агенти», its ▾ modes, a card of «Задачі».
  * - `board`: «Нова задача» on «Дошка», a card there.
  * - `selection`: a text selection or «Дослідження»'s ⊕.

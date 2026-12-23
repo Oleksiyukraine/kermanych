@@ -22,6 +22,12 @@ export class TestingController {
     return guard(() => this.testing.stop(id));
   }
 
+  // A run deleted from the history (the UI deletes the cloud row): its agent session on this machine.
+  @Delete("runs/:id/session")
+  forgetRun(@Param("id") id: string): Promise<{ ok: true }> {
+    return guard(() => this.testing.forgetRun(id));
+  }
+
   // «Обговорення» of a finished run: a member's message and the tester agent's reply, which may
   // change a verdict (docs/specs/2026-12-14-testing-verdict-dispute.md).
   @Post("runs/:id/messages")

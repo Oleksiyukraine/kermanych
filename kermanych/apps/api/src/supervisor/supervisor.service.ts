@@ -2891,9 +2891,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
         // A failed worktree setup goes first (docs/specs/2026-12-02-worktree-setup.md, decision 6).
         const opening = failure ? `${failure}\n\n${modelPrompt}` : modelPrompt;
         // A cross-repo session's opening names its repositories, their paths and roles (decision 6).
-        // It and the directives go behind OPENING_ADDENDUM_NOTE, so a log rebuilt from omp's
-        // history shows the opening without them, like the live row.
-        rpc.prompt(withOpeningAddendum(opening, [cross.block, directives].filter(Boolean).join("\n\n")), images);
+        // It and the directives go behind OPENING_ADDENDUM_NOTE, and so does the row's own text when
+        // the opening differs from it, so a log rebuilt from omp's history shows the live row.
+        rpc.prompt(withOpeningAddendum(opening, [cross.block, directives].filter(Boolean).join("\n\n"), firstPrompt), images);
         // A minion run's time cap counts from this spawn to its first verdict (decision 9); a
         // scheduled run's from this spawn to its end.
         if (saved.minion) this.startMinionClock(id);

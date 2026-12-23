@@ -529,6 +529,9 @@ describe("createSessionFromTask", () => {
     expect(text).toMatch(/Co-Authored-By: Kermanych </);
     const first = sup.getTranscript(session.id).find((e) => e.kind === "user_text");
     expect(first).toMatchObject({ kind: "user_text", text: "wire GitHub OAuth" });
+    // A log rebuilt from what the model received shows the same row, not the wrapper.
+    const rebuilt = messagesToTranscript([{ role: "user", content: [{ type: "text", text }] }]).entries[0];
+    expect(rebuilt).toMatchObject({ kind: "user_text", text: "wire GitHub OAuth" });
   });
 
   // «Маркетолог» (docs/specs/2026-12-02-marketer-agent.md, decisions 4 and 12): the card's mode is
@@ -552,6 +555,8 @@ describe("createSessionFromTask", () => {
     expect(text).not.toContain("{{");
     const first = sup.getTranscript(session.id).find((e) => e.kind === "user_text");
     expect(first).toMatchObject({ kind: "user_text", text: "wire GitHub OAuth" });
+    const rebuilt = messagesToTranscript([{ role: "user", content: [{ type: "text", text }] }]).entries[0];
+    expect(rebuilt).toMatchObject({ kind: "user_text", text: "wire GitHub OAuth" });
   });
 
   // «Задача →» from «Синергія» (docs/specs/2026-11-09-merge-design-into-synergy.md, decision 5): the
@@ -602,6 +607,9 @@ describe("createSessionFromTask", () => {
     const entries = sup.getTranscript(session.id);
     expect(entries.find((e) => e.kind === "user_text")).toMatchObject({ text: "/el10 wire GitHub OAuth" });
     expect(entries.find((e) => e.kind === "notice")).toMatchObject({ code: "helper_added_instruction" });
+    // After a wake or a restart the row keeps the slash too, not the expanded instruction.
+    const rebuilt = messagesToTranscript([{ role: "user", content: [{ type: "text", text }] }]).entries[0];
+    expect(rebuilt).toMatchObject({ kind: "user_text", text: "/el10 wire GitHub OAuth" });
   });
 
   // docs/specs/2026-10-14-create-pr-base-sync.md, decision 4: origin could not be asked before

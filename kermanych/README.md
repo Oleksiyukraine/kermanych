@@ -3625,7 +3625,9 @@ and has an agent walk one in the live app (spec: `docs/specs/2026-12-02-testing-
     fetches the branch, resets the copy to it (`git clean -fd`: ignored files such as
     `node_modules` stay, so a repeated `setup` is quicker) and restarts the preview. A copy unused for
     7 days, or whose branch is gone from origin, is removed by Kermanych; the project's copies can
-    also be removed by hand. The back end the app talks to is whatever the project's `.env` says.
+    also be removed by hand. A removed copy takes the local agent sessions of the runs made on it
+    along (their «Лог» and omp conversation files); the runs' results stay in the history. The back
+    end the app talks to is whatever the project's `.env` says.
   - **Сесія** — an open agent session of the project: its worktree and preview, as «Тестувальник»
     uses them. Refused while the session is mid-turn or a QA run of it is open.
   One run at a time per branch copy and per session: the next waits in «Зараз» and starts when the
@@ -3645,7 +3647,8 @@ and has an agent walk one in the live app (spec: `docs/specs/2026-12-02-testing-
 - **After a run.** The centre shows the agent's summary and every failed or blocked step and noticed
   problem with its screenshot. «Створити задачу» files one card / Jira issue / Plane work item for the
   issues you tick; «Створити задачу →» files one issue (the task form, as for «Знахідки»). A filed
-  issue shows its card or key and cannot be filed again.
+  issue shows its card or key and cannot be filed again. «Видалити запуск» removes the run from the
+  history and, when this machine ran it, its agent session (the «Лог» and the omp conversation file).
 - **Disputing a verdict.** When the agent got a step wrong — marked a correct flow ✗, or passed a
   broken one — any member of the project, not only the one who ran it, opens «Оскаржити» on the step
   (in «Кроки» or on the issue) or the run's «Обговорення» tab, next to «Кроки» and «Лог» once the run
@@ -3701,7 +3704,8 @@ and has an agent walk one in the live app (spec: `docs/specs/2026-12-02-testing-
   `POST /api/testing/refine-steps` (`{ projectId, runId, scenarioId, title, description, steps,
   cleanup }` → `{ changes, warnings }`), `POST /api/testing/runs/:id/messages` (`{ text, stepId? }`
   → `{ message, reply, run }`), `GET /api/testing/projects/:id/copies`,
-  `DELETE /api/testing/copies/:id`; the socket event `test_run_update`.
+  `DELETE /api/testing/copies/:id`, `DELETE /api/testing/runs/:id/session` (a deleted run's agent
+  session on this machine; none when another machine ran it); the socket event `test_run_update`.
 
 ### Agents («ШІ-команда → Агенти»)
 

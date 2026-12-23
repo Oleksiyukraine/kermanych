@@ -11,6 +11,7 @@ import type { ModelsService } from "../src/models/models.service";
 import type { SkillsService } from "../src/skills/skills.service";
 import type { McpService } from "../src/mcp/mcp.service";
 import type { NativeSessionService } from "../src/native/native-session.service";
+import { messagesToTranscript } from "../src/supervisor/messages-to-transcript";
 
 type SpawnOpts = { cwd: string; fork?: string; tools?: string[]; appendSystemPrompt?: string };
 const started: SpawnOpts[] = [];
@@ -187,6 +188,11 @@ describe("launching a «Розслідування» card", () => {
     expect(opening).toContain("Чому ордер 51234 повернувся з ретерном?");
     // It commits nothing, so neither the co-author trailer nor the doc-maintain line rides along.
     expect(opening).not.toContain("Co-Authored-By");
+    // A log rebuilt from what the model received shows the live row, not the investigator's opening.
+    const live = sup.getTranscript(session.id).find((e) => e.kind === "user_text");
+    const rebuilt = messagesToTranscript([{ role: "user", content: [{ type: "text", text: opening }] }]).entries[0];
+    expect(live).toMatchObject({ kind: "user_text", text: "Чому ордер 51234 повернувся з ретерном?" });
+    expect(rebuilt).toMatchObject({ kind: "user_text", text: "Чому ордер 51234 повернувся з ретерном?" });
     expect(cloudTasks.get("task-1")).toMatchObject({ status: "queued", assigneeId: USER });
   });
 

@@ -31,10 +31,12 @@ import { assignmentRefusalText } from '../lib/cloud-errors';
 import { useDelayedTrue } from '../composables/useDelayedTrue';
 import { IS_PREVIEW } from '../lib/preview';
 import { track } from '../lib/telemetry';
+import type { TaskEditorOrigin } from '../lib/task-editor';
 import { globalTr } from '../boot/i18n';
 
-// Where a task was filed from, for product analytics: the task form, or an assistant.
-export type TaskVia = 'form' | 'cuk' | 'management' | 'research' | 'synergy';
+// Where a task was filed from, for product analytics: the place the task form opened from, or
+// the assistant that filed the card without the form.
+export type TaskVia = TaskEditorOrigin | 'cuk' | 'management' | 'research';
 
 // The shared board's TASKS, and nothing else. Cloud projects and membership live in
 // stores/projects.ts; local sessions and the socket live in stores/orchestrator.ts. Writes
@@ -469,7 +471,7 @@ export const useBoard = defineStore('board', () => {
   // Images are uploaded to the private task-images bucket BEFORE the row, so the id the
   // insert mints already carries their paths — one write, one Realtime echo. An upload
   // needs the project id (the storage RLS keys on it), which the insert has anyway.
-  async function createTask(input: TaskInsert, images: File[] = [], via: TaskVia = 'form'): Promise<Task | undefined> {
+  async function createTask(input: TaskInsert, images: File[], via: TaskVia): Promise<Task | undefined> {
     const userId = auth.user?.id;
     if (!userId) {
       local.notify(globalTr.t('common.notify.signInFirst'), 'error');
