@@ -122,6 +122,16 @@ MCP-серверів, паролі тестових акаунтів. Коли �
 7. **Розкладові запуски без проєкту** (`ScheduleService.oneShot`) теж отримують overlay. Списку
    в них немає, бо немає проєкту, але omp ховає секретні змінні оточення й вбудовані шаблони
    токенів. Саме такий запуск зібрав докази для цієї знахідки, прочитавши `.env` усіх проєктів.
+8. **Інші checkout-и воркспейсу** (знахідка з ревʼю ПР #432, 22.12). Чат «Дослідження»,
+   «Розслідування» і «Перенесення фічі» отримують у системному промпті шляхи checkout-ів інших
+   прив'язаних проєктів воркспейсу з дозволом їх читати (`researchProjects`). Тож у їхній список
+   (`lockSecrets` → `readCheckouts`) ідуть і секрети carried-файлів цих проєктів та змінні їхніх
+   MCP-серверів, а `screenSecrets` перевіряє значення й по їхніх відстежуваних файлах. Набір
+   проєктів той самий, що в промпті (`workspaceCheckouts`), умова — `readsWorkspace`.
+   - Credential helper для їхніх `origin` не додається: такий агент не push-ить, і токен чужого
+     проєкту не має йому діставатися. Паролі тестових акаунтів цих проєктів теж не йдуть: вони в
+     базі Керманича, а не в checkout-і.
+   - Мітки лишаються іменами змінних без назви проєкту, як і для кількох репозиторіїв.
 
 ## Changes
 
@@ -137,7 +147,11 @@ MCP-серверів, паролі тестових акаунтів. Коли �
 - `apps/api/src/supervisor/supervisor.service.ts`:
   - `spawnOpts` додає overlay, `env` і `hiddenSecrets`;
   - нові `secretRepos` і `lockSecrets`;
+  - `readCheckouts` (рішення 8): інші checkout-и воркспейсу для чату, розслідування й
+    перенесення фічі;
   - виклики `baseSyncBlock`/`gitPushBlock` без провайдера, `withProviders` прибрано.
+- `apps/api/src/supervisor/chat-tools.ts`: `workspaceCheckouts` (спільний з `researchProjects`)
+  і `readsWorkspace` (рішення 8).
 - `apps/api/src/schedules/schedule.service.ts`: overlay для запусків без проєкту.
 - `apps/api/src/pr-loop/pr-loop.service.ts`: `baseSyncBlock(base)`.
 - `packages/core/src/agents.ts`, `cross-repo.ts`, `pr-loop.ts`, `skills.ts`, `index.ts`:
@@ -149,7 +163,8 @@ MCP-серверів, паролі тестових акаунтів. Коли �
   - `apps/api/test/session-secrets.spec.ts` (новий): відбір секретів, файл, `info/exclude`,
     чужий файл, справжній `git credential fill` для кількох `origin` і провайдерів;
   - `supervisor.synergy.spec.ts`: запуск у справжньому worktree пише список, дає `env` для git
-    і показує `hiddenSecrets`;
+    і показує `hiddenSecrets`; чат «Дослідження» з двома прив'язаними проєктами воркспейсу
+    отримує в списку значення з `.env` обох (рішення 8);
   - оновлено `supervisor.skills.spec.ts`, `supervisor.synergy.spec.ts`, `supervisor.pr.spec.ts`
     і core `agents`, `cross-repo`, `pr-loop`.
 - `README.md`: розділ «Secrets under lock («Секрети під замком»)», речення про push агента в
