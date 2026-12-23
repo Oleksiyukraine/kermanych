@@ -142,15 +142,27 @@ export class GithubHost implements GitHost {
     return this.get("/user");
   }
 
-  // Own, collaborator and organization repositories, most recently pushed first.
+  // Own, collaborator and organization repositories, most recently pushed first. A GitHub App's
+  // user token (`ghu_…`, «Git-акаунти», docs/specs/2026-12-22-git-account-sign-in.md, decision 12)
+  // reaches only the repositories of the App's installations the person can see, so those are
+  // listed instead: `/user/installations`, then each one's repositories.
   async repos(): Promise<GitRepo[]> {
     const byName = new Map<string, GitRepo>();
-    for (let page = 1; page <= MAX_REPO_PAGES; page++) {
-      const q = new URLSearchParams({ per_page: "100", sort: "pushed", affiliation: "owner,collaborator,organization_member", page: String(page) });
-      const batch = await this.get<GithubRepoBody[]>(`/user/repos?${q}`);
-      for (const r of batch)
-        byName.set(r.full_name, { fullName: r.full_name, cloneUrl: r.clone_url, private: r.private, defaultBranch: r.default_branch, description: r.description, pushedAt: r.pushed_at });
-      if (batch.length < 100) break;
+    const add = (r: GithubRepoBody) =>
+      byName.set(r.full_name, { fullName: r.full_name, cloneUrl: r.clone_url, private: r.private, defaultBranch: r.default_branch, description: r.description, pushedAt: r.pushed_at });
+    if (this.token.startsWith("ghu_")) {
+      const installations = (await this.list<{ installations?: { id: number }[] }>("/user/installations?per_page=100")).flatMap((p) => p.installations ?? []);
+      for (const i of installations) {
+        const pages = await this.list<{ repositories?: GithubRepoBody[] }>(`/user/installations/${i.id}/repositories?per_page=100`);
+        for (const r of pages.flatMap((p) => p.repositories ?? [])) add(r);
+      }
+    } else {
+      for (let page = 1; page <= MAX_REPO_PAGES; page++) {
+        const q = new URLSearchParams({ per_page: "100", sort: "pushed", affiliation: "owner,collaborator,organization_member", page: String(page) });
+        const batch = await this.get<GithubRepoBody[]>(`/user/repos?${q}`);
+        for (const r of batch) add(r);
+        if (batch.length < 100) break;
+      }
     }
     // A push between two page reads can move a repository across the page boundary — seen twice,
     // or out of order: keep one of each, order the whole list again, never-pushed ones last.

@@ -212,6 +212,21 @@ export type SlackUserTokenRow = {
 const SLACK_USER_TOKEN_COLUMNS =
   "workspace_id as workspaceId, access_token as accessToken, refresh_token as refreshToken, expires_at as expiresAt, client_id as clientId, team_id as teamId, team_name as teamName, slack_user_id as slackUserId, slack_user_name as slackUserName";
 
+// A git host account connected on this machine (docs/specs/2026-12-22-git-account-sign-in.md,
+// decision 5): one per Kermanych user and provider. `expiresAt` / `refreshExpiresAt` are epoch ms,
+// null when the host did not say. `state` `relogin`: the host refused the refresh token.
+export type GitAccountRow = {
+  provider: GitProvider;
+  login: string;
+  accessToken: string;
+  refreshToken: string | null;
+  expiresAt: number | null;
+  refreshExpiresAt: number | null;
+  state: "ok" | "relogin";
+};
+const GIT_ACCOUNT_COLUMNS =
+  "provider, login, access_token as accessToken, refresh_token as refreshToken, expires_at as expiresAt, refresh_expires_at as refreshExpiresAt, state";
+
 // The `usage` column, back into a shape. Tolerant on purpose: a row written before the
 // column existed reads `null`, and a hand-edited or half-written blob must degrade to
 // "no figure" rather than crash the board. Absent stays absent — zeros would be a claim.
@@ -1114,6 +1129,11 @@ export class RegistryService {
         /* column already exists */
       }
     }
+    // Git accounts (docs/specs/2026-12-22-git-account-sign-in.md, decision 5): the tokens of
+    // Kermanych's own registrations on GitHub, gitlab.com and Bitbucket, THIS machine only.
+    this.db.exec(
+      `CREATE TABLE IF NOT EXISTS git_accounts (user_id TEXT NOT NULL, provider TEXT NOT NULL, login TEXT NOT NULL, access_token TEXT NOT NULL, refresh_token TEXT, expires_at INTEGER, refresh_expires_at INTEGER, state TEXT NOT NULL DEFAULT 'ok', PRIMARY KEY (user_id, provider))`,
+    );
     // «Знахідки» (docs/specs/2026-10-13-agent-findings.md): problems a session's agent reported
     // outside its task, waiting here — on the machine whose operator will sign whatever they
     // become — until that operator files or dismisses them. Owned by the session: removed with
@@ -1626,6 +1646,29 @@ export class RegistryService {
 
   deleteSlackUserToken(workspaceId: string, userId: string): void {
     this.db.prepare(`DELETE FROM slack_user_tokens WHERE workspace_id = ? AND user_id = ?`).run(workspaceId, userId);
+  }
+
+  listGitAccounts(userId: string): GitAccountRow[] {
+    return this.db.prepare(`SELECT ${GIT_ACCOUNT_COLUMNS} FROM git_accounts WHERE user_id = ? ORDER BY provider`).all(userId) as GitAccountRow[];
+  }
+
+  getGitAccount(userId: string, provider: GitProvider): GitAccountRow | undefined {
+    return this.db.prepare(`SELECT ${GIT_ACCOUNT_COLUMNS} FROM git_accounts WHERE user_id = ? AND provider = ?`).get(userId, provider) as GitAccountRow | undefined;
+  }
+
+  setGitAccount(userId: string, row: GitAccountRow): void {
+    this.db
+      .prepare(
+        `INSERT INTO git_accounts (user_id, provider, login, access_token, refresh_token, expires_at, refresh_expires_at, state) VALUES (?,?,?,?,?,?,?,?)
+         ON CONFLICT(user_id, provider) DO UPDATE SET login = excluded.login, access_token = excluded.access_token,
+           refresh_token = excluded.refresh_token, expires_at = excluded.expires_at,
+           refresh_expires_at = excluded.refresh_expires_at, state = excluded.state`,
+      )
+      .run(userId, row.provider, row.login, row.accessToken, row.refreshToken, row.expiresAt, row.refreshExpiresAt, row.state);
+  }
+
+  deleteGitAccount(userId: string, provider: GitProvider): void {
+    this.db.prepare(`DELETE FROM git_accounts WHERE user_id = ? AND provider = ?`).run(userId, provider);
   }
 
   removeProject(id: string): void {

@@ -450,7 +450,10 @@ on its first step opens the old short form instead (name, git remote, platform):
 the cloud that this machine does not connect.
 
 1. **Доступ до git.** A switch picks the git provider — GitHub, GitLab or Bitbucket (Cloud) —
-   and GitLab adds «Сервер» (`gitlab.com` by default, or your self-managed host). Then
+   and GitLab adds «Сервер» (`gitlab.com` by default, or your self-managed host). The main action
+   is «Увійти через <provider>» — the [Git account](#git-accounts-git-акаунти) of this machine; an
+   account already connected shows «Підключено як @login» and the step goes on without a token (a
+   self-managed GitLab server offers only the token). «Або вставити токен» opens the token field:
    `GIT_TOKEN`, with a link to create one and the permissions it needs:
    - **GitHub:** a fine-grained token (Contents and Pull requests read/write, Metadata read; for
      the PR feedback loop also Actions and Commit statuses read — GitHub offers fine-grained
@@ -466,14 +469,16 @@ the cloud that this machine does not connect.
    public repository or picking an existing folder works, but the agents cannot push or open pull
    requests until a token is set.
 2. **Репозиторій.** The provider's tab («GitHub», «GitLab» or «Bitbucket») lists the
-   repositories the token can read, with a search; «За URL» takes any https or ssh URL; «Вже є на
+   repositories the token (or the account) can read, with a search. On a GitHub account those are
+   the repositories of the organisations where Kermanych Git is installed; «Встановити Kermanych Git
+   в організацію…» opens GitHub's install page, and the list reloads on return. «За URL» takes any https or ssh URL; «Вже є на
    цій машині» picks a folder that is already a clone and reads its `origin`, branch and name —
    nothing is cloned then. Both set the provider switch from the URL.
 3. **Куди і як.** The parent folder (by default the one holding the last connected project,
    else `~/Projects`), the final path, the name, colour, platform and default branch (from the
    remote's `HEAD`). A path that exists and is not empty is refused.
 4. **Створення.** Clone → project in the cloud → connect the folder → `GIT_TOKEN` into its
-   `.env`. A failed clone leaves nothing in the cloud; a credentials refusal offers the token
+   `.env` (nothing is written on an account: the project works through it). A failed clone leaves nothing in the cloud; a credentials refusal offers the token
    step again. A failed cloud write keeps the clone, and «Спробувати ще раз» does not clone
    again. «Скасувати» during the clone stops git and deletes only the folder the wizard created.
 
@@ -1175,6 +1180,8 @@ not credentials, so they are committed:
 | `GITLAB_CLIENT_ID` / `BITBUCKET_CLIENT_ID` | public | same as GitHub's, only when that provider is switched on |
 | `GITLAB_SECRET` / `BITBUCKET_SECRET` | **secret** | same as GitHub's, only when that provider is switched on |
 | `Secret key` (`sb_secret_…`, formerly `service_role`) | **secret** — never used by Kermanych | the dashboard, and nowhere else |
+| Git account client ids (`GIT_APPS`: GitHub App, gitlab.com application, Bitbucket OAuth client) | public | `packages/cloud/src/git-apps.ts` |
+| `BITBUCKET_GIT_SECRET` (with `BITBUCKET_GIT_CLIENT_ID`) | **secret** | the `git-oauth` Edge Function's secrets (hosted), `supabase/functions/.env` (local) |
 | `SUPABASE_MCP_TOKEN` (`sbp_…`, personal access token) | **secret** — read by the agents' Supabase MCP server only, never by Kermanych | your own `.env` at the repository root (see [Agents reading the team's project](#agents-reading-the-teams-project)) |
 
 What protects the project is not the obscurity of those two values but **RLS**,
@@ -2416,6 +2423,72 @@ it and shows the screen live in the tab, in the desktop app and the web build al
   `GET /api/sessions/:id/device/screenshot`, and the `/device` socket.io namespace (`watch`,
   `unwatch`, `input`, `frame`), authenticated like `/terminal`.
 
+## Git accounts («Git-акаунти»)
+
+Instead of a `GIT_TOKEN` per project, a person can sign in to GitHub, gitlab.com or Bitbucket Cloud
+once on this machine, and every project of that provider without a `GIT_TOKEN` works with the
+account (spec: `docs/specs/2026-12-22-git-account-sign-in.md`). `GIT_TOKEN` keeps working exactly as
+before.
+
+- **Where.** Налаштування → Застосунок → «Git-акаунти»: one row per provider — «Увійти»,
+  «Підключено як @login · Відключити», or «Потрібно увійти знову» when the host stopped accepting
+  the account's refresh token. The project wizard's first step offers the same sign-in.
+- **How each one signs in.**
+  - **GitHub** — Kermanych's GitHub App «Kermanych Git». Kermanych opens `github.com/login/device`
+    and shows a code to enter there (GitHub's device flow): no secret is involved anywhere. The
+    App reaches only repositories where it is installed: an organisation's admin installs it once
+    (all or selected repositories) at <https://github.com/apps/kermanych-git>; a member who is not
+    an admin sends the admin a request from the same page. Its token lives 8 hours, the refresh
+    token 6 months. Permissions: Contents, Pull requests and Workflows read/write; Checks, Actions,
+    Commit statuses and Metadata read.
+  - **gitlab.com** — the application «Kermanych» (scope `api`), through the desktop app's loopback
+    `http://localhost:53170/callback` with PKCE, no secret. A self-managed GitLab server keeps
+    `GIT_TOKEN`. Token: 2 hours.
+  - **Bitbucket Cloud** — the OAuth client «Kermanych Git», through the same loopback. Bitbucket
+    trades the code and renews the token only with the client's secret, so those two steps go
+    through the Edge Function `git-oauth` (`supabase/functions/git-oauth`), the only holder of the
+    secret; it needs a signed-in Kermanych user and keeps and logs no token. Token: 2 hours; an
+    unused refresh token expires after 3 months.
+
+  gitlab.com and Bitbucket sign in only in the desktop app (the browser build has no loopback).
+- **Which token a project uses.** Its own `GIT_TOKEN` when it has one, always. Otherwise the
+  connected account of its provider, when its remote is on github.com, gitlab.com or bitbucket.org.
+  Otherwise nothing, as before (a GitHub project's PR tools still fall back to `gh auth token`).
+  Nothing switches by itself: to move a project to the account, remove its `GIT_TOKEN` in the
+  project's settings → «Git». That pane says what the project works with now — `GIT_TOKEN`, the
+  account (@login), or nothing — and, for a GitHub repository the App cannot see, links the App's
+  install page.
+- **Tokens stay on this machine**, in the registry SQLite (`git_accounts`), never in the cloud and
+  never in `.env`. Every use renews a token that expires within 5 minutes first; one renewal at a
+  time per account, because each host replaces the refresh token on use. «Відключити» forgets them
+  here; revoking the access itself is done on the host (GitHub → Settings → Applications, GitLab →
+  Preferences → Applications, Bitbucket → Personal settings → App authorizations).
+- **Agents ask for the token at each git call.** A session's repository on the account gets a
+  credential helper scoped to its https `origin` that asks the local API
+  (`GET /api/git/credential?project=<id>` with the session's own bearer) for the current token, so a
+  session that outlives a token keeps pushing. The token is never in the agent's environment or
+  `.omp/secrets.yml`. Native sessions (Claude Code, Codex) of such a project get the same helper;
+  native sessions of a `GIT_TOKEN` project keep the machine's credentials as before.
+- **«Петля після ПР» sees every check.** A GitHub App token may read check runs, so the loop reads
+  the checks of every GitHub App, not only GitHub Actions.
+
+Routes: `GET /api/git-accounts`, `POST /api/git-accounts/github/device`,
+`POST /api/git-accounts/github/device/poll`, `POST /api/git-accounts/:provider/authorize` and
+`PUT /api/git-accounts/:provider` (`{ code }`, gitlab and bitbucket), `DELETE /api/git-accounts/:provider`,
+`GET /api/projects/:id/git-source`. The wizard's `POST /api/git-host/token-check`, `/api/git-host/repos`,
+`/api/git/remote-head` and `/api/git/clone` take `{ provider, account: true }` instead of a token.
+
+**Setting it up on another Supabase project** (the team's already has it): the three registrations
+are Kermanych's own and their public ids are compiled in (`GIT_APPS` in
+`packages/cloud/src/git-apps.ts`); deploy the function and give it the Bitbucket client's secret:
+
+```bash
+supabase secrets set BITBUCKET_GIT_CLIENT_ID=<key> BITBUCKET_GIT_SECRET=<secret>
+supabase functions deploy git-oauth
+```
+
+Locally both go into `supabase/functions/.env` (see `.env.example`).
+
 ## Secrets under lock («Секрети під замком»)
 
 Kermanych puts secrets within the agent's reach itself: the carried `.env`, the project's
@@ -2452,8 +2525,10 @@ A command that uses the placeholder still gets the real value. Spec:
 - **git authenticates without the token in the conversation.** For each repository of the session
   whose project has a `GIT_TOKEN` and an https `origin`, the agent's environment gives git a
   credential helper scoped to that `origin`. It answers with the token and the provider's username.
-  A plain `git push` or `git fetch` is then the project's account. Other remotes, an ssh `origin`
-  and a project without a token keep the machine's own credentials. The prompts of «Створити ПР»,
+  A plain `git push` or `git fetch` is then the project's account. A project without a token on a
+  connected Git account gets a helper that asks the API for the account's current token instead
+  ([Git accounts](#git-accounts-git-акаунти)). Other remotes, an ssh `origin` and a project with
+  neither keep the machine's own credentials. The prompts of «Створити ПР»,
   «Закоміти», the base sync and «Петля після ПР» no longer tell the agent to read `GIT_TOKEN`.
 - **The card shows it.** A lock with a number in the session card's marks row counts the hidden
   values; its tooltip names them (`GIT_TOKEN`, `DB_ATLAS_URI:password`, `tester:<account>`) and
@@ -2894,12 +2969,15 @@ developer's machine. The direction is always task → session.
    **PR feedback loop.** While a session's PR is open, the local API polls it every
    2 minutes (on GitHub with conditional requests, so an unchanged PR does not spend the API
    limit): the CI of the PR's head commit and its review comments. It needs the project's
-   `GIT_TOKEN`; without one the loop says so and does nothing. CI is the head's check runs and
+   `GIT_TOKEN`, or the connected Git account of its provider; with neither the loop says so and does
+   nothing. CI is the head's check runs and
    commit statuses on GitHub, its commit statuses (pipeline jobs and external CI) on GitLab and
    Bitbucket. GitHub refuses a
    fine-grained token the check runs (it offers such tokens no «Checks» permission); the loop then
    reads the head's GitHub Actions jobs through the Actions API instead («Actions: read»), and the
-   CI tooltip says checks of other GitHub Apps are not seen. A token that can read neither, or
+   CI tooltip says checks of other GitHub Apps are not seen. A project on a connected GitHub
+   account ([Git accounts](#git-accounts-git-акаунти)) reads check runs: its App has «Checks: read».
+   A token that can read neither, or
    lacks «Commit statuses: read», still runs the loop on what it can read (the PR, reviews,
    comments): CI then reads «немає даних» (or only the part it can read), the tooltip and the CI
    details name the missing permissions, the PR is never called ready to merge, and a merged PR
@@ -3056,9 +3134,10 @@ developer's machine. The direction is always task → session.
    the PR only with the `open_pull_request` tool of its `kermanych` MCP server, never `gh`,
    `glab` or curl: the local API asks the provider with the project's token and records the PR's
    URL on the session at once. That step is Kermanych's own, appended after the «Провізор»
-   instruction even when a project overrides it. Without a `GIT_TOKEN`, a GitHub project falls
-   back to this machine's `gh` login (`gh auth token`), as before; GitLab and Bitbucket need the
-   token. (Spec: `docs/specs/2026-12-07-git-providers.md`.)
+   instruction even when a project overrides it. Without a `GIT_TOKEN`, the connected Git account
+   of the project's provider is used ([Git accounts](#git-accounts-git-акаунти)); with neither, a
+   GitHub project falls back to this machine's `gh` login (`gh auth token`), as before, and GitLab
+   and Bitbucket need one of the two. (Spec: `docs/specs/2026-12-07-git-providers.md`.)
 
    **Screenshots in the pull request.** The agent marks the screenshots that prove a UI change
    (before and after, the variants) with `attach_evidence` (`shots: [{ shot, caption }]`,

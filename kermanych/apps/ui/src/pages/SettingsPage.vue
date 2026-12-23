@@ -260,6 +260,28 @@
                left open. -->
           <div class="set__group">
             <span class="set__label">{{ t('settings.git.secrets') }}</span>
+            <!-- What the project's git calls work with now (docs/specs/2026-12-22-git-account-sign-in.md,
+                 decision 11): GIT_TOKEN, this machine's account, or nothing. The token below wins when set. -->
+            <KSkeleton v-if="gitSourcePhase === 'skeleton'" variant="line" width="60%" />
+            <template v-else-if="gitSourcePhase === 'ready' && gitSourceNow">
+              <p v-if="gitSourceNow.kind === 'token'" class="set__note" role="status">{{ t('settings.git.source.token') }}</p>
+              <template v-else-if="gitSourceNow.kind === 'account'">
+                <p v-if="gitSourceNow.state === 'relogin'" class="set__note set__note--warn" role="status">
+                  {{ t('settings.git.source.relogin', { provider: GIT_PROVIDER_NAMES[gitSourceNow.provider] }) }}
+                  <a href="#" class="set__link" @click.prevent="goSection('app-git')">{{ t('settings.git.source.toAccounts') }}</a>
+                </p>
+                <p v-else-if="gitSourceNow.reachable === false" class="set__note set__note--warn" role="status">
+                  {{ t('settings.git.source.unreachable') }}
+                  <a v-if="gitSourceNow.installUrl" class="set__link" :href="gitSourceNow.installUrl" target="_blank" rel="noopener">{{ t('settings.git.source.install') }}</a>
+                </p>
+                <p v-else class="set__note" role="status">
+                  {{ t('settings.git.source.account', { provider: GIT_PROVIDER_NAMES[gitSourceNow.provider], login: gitSourceNow.login }) }}
+                </p>
+              </template>
+              <p v-else-if="gitSourceNow.provider && gitSourceNow.accountAvailable" class="set__note" role="status">
+                {{ t('settings.git.source.none', { provider: GIT_PROVIDER_NAMES[gitSourceNow.provider] }) }}
+              </p>
+            </template>
             <template v-if="isBound">
               <!-- Not editable before the `.env` is read: a token typed now would be replaced
                    by the late load (the same rule as the table in «Змінні середовища»). -->
@@ -973,6 +995,12 @@
           </div>
         </div>
 
+        <!-- ── APP · GIT-АКАУНТИ ────────────────────────────────────────────── -->
+        <!-- docs/specs/2026-12-22-git-account-sign-in.md, decision 11. Applies on click, no save bar. -->
+        <div v-else-if="section.key === 'app-git'" class="set__form">
+          <GitAccountsSection />
+        </div>
+
         <!-- ── APP · АКАУНТ ─────────────────────────────────────────────────── -->
         <div v-else-if="section.key === 'app-account'" class="set__form">
           <div class="set__group">
@@ -1276,7 +1304,7 @@ import { useI18n } from 'vue-i18n';
 import { confirmAction } from '../lib/confirm';
 import { localizeError } from '../lib/i18n-coded';
 import { IS_MAC, ROW_SHORTCUTS, shortcutLabel } from '../lib/row-menu';
-import type { EnvFileView, ThinkingLevel, AgentLanguage, DocsPolicyKey, DocsRule, LimitPauseSettings, MachineResources, NativeSettings, Platform, PrLoopSettings, ProjectWorktreeSetup, ProjectWorktreeSetupCard, QuestionnaireSettings, RestartResumeSettings, ReviewCheckSettings, SessionStatus, SkillImprovementLevel } from '@kermanych/core';
+import type { EnvFileView, GitCredentialSource, ThinkingLevel, AgentLanguage, DocsPolicyKey, DocsRule, LimitPauseSettings, MachineResources, NativeSettings, Platform, PrLoopSettings, ProjectWorktreeSetup, ProjectWorktreeSetupCard, QuestionnaireSettings, RestartResumeSettings, ReviewCheckSettings, SessionStatus, SkillImprovementLevel } from '@kermanych/core';
 import {
   AGENT_LANGUAGES,
   AGENT_LANGUAGE_LABELS,
@@ -1366,6 +1394,7 @@ import KLangToggle from 'components/kit/KLangToggle.vue';
 import KSkeleton from 'components/kit/KSkeleton.vue';
 import SteGuide from 'components/settings/SteGuide.vue';
 import RemoteSection from 'components/settings/RemoteSection.vue';
+import GitAccountsSection from 'components/settings/GitAccountsSection.vue';
 import ScreenCaptureSection from 'components/settings/ScreenCaptureSection.vue';
 import { APP_VERSION, useAppUpdate } from 'stores/app-update';
 import { useFeedback } from 'stores/feedback';
@@ -1650,6 +1679,30 @@ const defaultEffortPickOptions = computed(() => {
 // otherwise, so a load that never happened does not accuse the repo of committing
 // its secrets.
 const envFile = ref<EnvFileView>({ entries: [], ignored: true });
+
+// «Git» → what the project works with now (GET /projects/:id/git-source). Asks the host, so it may
+// take a second; read again after every `.env` read or save, kept on screen while it refreshes.
+const gitSource = ref<{ projectId: string; value: GitCredentialSource | null } | null>(null);
+const gitSourceNow = computed(() => {
+  const s = gitSource.value;
+  return s && s.projectId === projectId.value ? s.value : null;
+});
+const gitSourcePhase = useLoadPhase(() => !!projectId.value && gitSource.value?.projectId !== projectId.value);
+watch(
+  [() => section.value.key, projectId, envFile],
+  async ([key, id]) => {
+    if (key !== 'project-git' || !id) return;
+    let value: GitCredentialSource | null;
+    try {
+      value = await api.projectGitSource(id);
+    } catch {
+      // Nothing to say about the credential is better than a wrong line; the token field still works.
+      value = null;
+    }
+    if (projectId.value === id) gitSource.value = { projectId: id, value };
+  },
+  { immediate: true },
+);
 const envRows = ref<EnvRow[]>([]);
 const envBase = ref<EnvRow[]>([]);
 // Whether the table below reflects a `.env` this machine really read for the
@@ -3121,6 +3174,10 @@ const badges = computed<Record<string, number | undefined>>(() => ({
   color: var(--k-accent);
   text-decoration: underline;
   text-underline-offset: 2px;
+}
+
+.set__note--warn {
+  color: var(--k-warning);
 }
 
 // «Підготовка worktree»: one framed row — the state on the left (a second muted line for the

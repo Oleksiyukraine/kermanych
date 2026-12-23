@@ -78,6 +78,9 @@ import { FindingsController } from "./findings/findings.controller";
 import { StartupGcService } from "./gc/startup-gc.service";
 import { GitSetupService } from "./git/git-setup.service";
 import { GitController } from "./http/git.controller";
+import { GitAccountController } from "./http/git-account.controller";
+import { GitAccountService } from "./git-account/git-account.service";
+import { GitCredentialService } from "./git-account/git-credential.service";
 import { PrLoopController } from "./http/pr-loop.controller";
 import { ReviewCheckController } from "./http/review-check.controller";
 import { PrLoopService } from "./pr-loop/pr-loop.service";
@@ -88,7 +91,7 @@ import { TestingService } from "./testing/testing.service";
 import { TestRunRecorder } from "./testing/test-run-recorder";
 
 @Module({
-  controllers: [AuthController, ProjectsController, SessionsController, FsController, UsageController, CloudController, SkillsController, SkillImportController, McpController, McpSummaryController, ManagementController, ManagementMcpController, CukController, ModelsController, JiraController, LinearController, PlaneController, SlackController, AccountController, DocsController, NativeController, BrowserMcpController, MachineController, MinionController, TesterController, VoiceController, DeviceController, SchedulesController, AnalyticsController, FindingsController, GitController, NailGameController, PrLoopController, ReviewCheckController, RemoteController, TestingController],
+  controllers: [AuthController, ProjectsController, SessionsController, FsController, UsageController, CloudController, SkillsController, SkillImportController, McpController, McpSummaryController, ManagementController, ManagementMcpController, CukController, ModelsController, JiraController, LinearController, PlaneController, SlackController, AccountController, DocsController, NativeController, BrowserMcpController, MachineController, MinionController, TesterController, VoiceController, DeviceController, SchedulesController, AnalyticsController, FindingsController, GitController, GitAccountController, NailGameController, PrLoopController, ReviewCheckController, RemoteController, TestingController],
   providers: [
     RegistryService, WorktreeService, SupervisorService, PreviewService, EnvFileService, EventsGateway, McpService,
     // Worktree setup (docs/specs/2026-12-02-worktree-setup.md): the `setup` of a new worktree's
@@ -232,6 +235,10 @@ import { TestRunRecorder } from "./testing/test-run-recorder";
     // inspection, a remote's HEAD, and the background clone jobs whose `git_clone` events ride
     // the supervisor's `events$` to the socket. The supervisor never knows it.
     GitSetupService,
+    // «Git-акаунти» (docs/specs/2026-12-22-git-account-sign-in.md): the connected accounts and the
+    // one resolver of a project's token (its GIT_TOKEN, else the account's).
+    GitAccountService,
+    GitCredentialService,
     // «Пульт» (docs/specs/2026-11-24-mobile-remote-control.md): the phone's own server on
     // 127.0.0.1 behind `tailscale serve`, its pairing and device keys, the filtered session feed,
     // Web Push and the `remote` keep-awake holder. It drives the supervisor through a whitelist

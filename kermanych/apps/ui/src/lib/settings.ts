@@ -62,6 +62,8 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategory[] = [
   { key: 'app-voice', scope: 'app' },
   { key: 'app-resources', scope: 'app' },
   { key: 'app-account', scope: 'app' },
+  // «Git-акаунти» right after «Акаунт» (docs/specs/2026-12-22-git-account-sign-in.md, decision 11).
+  { key: 'app-git', scope: 'app' },
 ];
 
 /** Where a bare /settings lands. */

@@ -92,9 +92,13 @@ export {
   repoWebUrl,
   pullWebUrl,
   tokenUsername,
+  accountHostOf,
   type GitProvider,
   type RepoRef,
   type PullRef,
+  type GitAccount,
+  type GitDeviceCode,
+  type GitCredentialSource,
 } from "./git-provider";
 export {
   repoDirName,
@@ -354,6 +358,9 @@ export {
   KERMANYCH_COAUTHOR,
   COAUTHOR_DIRECTIVE,
   DOC_MAINTAIN_DIRECTIVE,
+  OPENING_ADDENDUM_NOTE,
+  withOpeningAddendum,
+  stripOpeningAddendum,
   agentById,
   effectiveInstruction,
   instructionErrors,

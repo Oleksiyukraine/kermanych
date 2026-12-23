@@ -59,6 +59,24 @@ export const DOC_MAINTAIN_DIRECTIVE =
   "migration, or user-facing flow — keep the project's own documentation current in the same " +
   "change, following its existing structure; do not invent documentation the change does not warrant.";
 
+// The line between the opening the operator's «Лог» shows and what Kermanych appends behind it
+// for the model alone (SupervisorService.spawnLaunched): the cross-repo block, the co-author
+// trailer, the doc-maintain line. omp's history keeps only the text the model received, so a log
+// rebuilt after a wake or a restart (messagesToTranscript) cuts the opening here and shows the
+// same row as before. The line also tells the model where the operator's text ends.
+export const OPENING_ADDENDUM_NOTE = "[Kermanych directives] Added by Kermanych, the app that runs this session, not typed by the operator.";
+
+/** `opening` with Kermanych's `addendum` behind the note; `opening` itself when there is none. */
+export function withOpeningAddendum(opening: string, addendum: string): string {
+  return addendum ? `${opening}\n\n${OPENING_ADDENDUM_NOTE}\n\n${addendum}` : opening;
+}
+
+/** `text` without the addendum `withOpeningAddendum` put behind it; any other text unchanged. */
+export function stripOpeningAddendum(text: string): string {
+  const at = text.lastIndexOf(`\n\n${OPENING_ADDENDUM_NOTE}\n\n`);
+  return at < 0 ? text : text.slice(0, at);
+}
+
 const REVIEW = [
   "You are an INDEPENDENT code reviewer. You did NOT do this work and have no prior ",
   "context — audit ONLY the task and the diff below, with fresh eyes.\n\n",
@@ -326,12 +344,14 @@ const EXPLORATORY_TESTER = [
 
 // How git authenticates in a Kermanych session (docs/specs/2026-12-16-session-secrets.md): the
 // supervisor gives the omp child a credential helper scoped to each repository's https `origin`
-// that answers with the project's Git token, so a plain `git push`/`git fetch` is the project's
+// that answers with the project's Git token (or asks the api for the connected Git account's,
+// docs/specs/2026-12-22-git-account-sign-in.md), so a plain `git push`/`git fetch` is the project's
 // account and the token never enters the model's context. ONE wording for every block that pushes
 // or fetches, so they never drift.
 export const GIT_AUTH_RULE =
-  "Git authentication is Kermanych's: its environment already gives git the project's Git token for this " +
-  "repository's `origin`, so run plain `git push`/`git fetch` — they authenticate as the project's account, not " +
+  "Git authentication is Kermanych's: its environment already gives git the project's Git token (or the operator's " +
+  "connected Git account) for this repository's `origin`, so run plain `git push`/`git fetch` — they authenticate as " +
+  "the project's account, not " +
   "whatever ambient credential the machine has. Never read `GIT_TOKEN` from `.env`, and never put a token on a " +
   "command line, in a URL or in git config. An SSH `origin`, or a project without a token, uses the machine's own " +
   "credentials. If git refuses with a 401/403/404, report git's error as it is rather than hunting for the token.";
