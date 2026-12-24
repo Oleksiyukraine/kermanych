@@ -1,13 +1,3 @@
 {
-  "mcpServers": {
-    "project-docs": {
-      "command": "npx",
-      "args": [
-        "-y",
-        "@andygo.dev/docs-harness",
-        "mcp",
-        "start"
-      ]
-    }
-  }
+  "mcpServers": {}
 }
