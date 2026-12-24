@@ -11,7 +11,7 @@
 // denormalises workspace_id, so a project that moves between workspaces takes its
 // visibility with it.
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { DocChunk, ManagementDocFragment } from "@kermanych/core";
+import type { DocChunk, DocIndexFailure, ManagementDocFragment } from "@kermanych/core";
 
 // The one Edge Function. `action` discriminates search from index inside it, so the browser
 // (search) and the api (index) share a single deployed function and a single caller-JWT
@@ -131,6 +131,9 @@ export type DocIndexResult = {
   deletedFiles: number;
   chunkCount: number;
   embeddingModel: string;
+  // The files of the request that were not written; the others were. Absent from a function
+  // deployed before it reported them, which fails the whole request instead.
+  failed?: DocIndexFailure[];
 };
 
 // Send changed files to the Edge Function to be embedded and written. Runs under the

@@ -19,6 +19,7 @@
 // locally (see .env.example), NOT from `supabase secrets set`.
 import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { CORS_HEADERS, jsonResponse } from "../_shared/cors.ts";
+import { removeFile, writeFile } from "./write-file.ts";
 
 // The product-wide embedding model. Stored on every chunk row (embedding_model) and passed
 // to the search RPC so vectors from two models are never compared. Changing it requires a
@@ -47,7 +48,7 @@ function halfvecLiteral(v: number[]): string {
 
 // Embed a list of texts with Voyage, batched. Returns null when no key is configured, which
 // is the deliberate "Voyage unavailable" signal the search path degrades on. THROWS on an
-// actual API error so the index path fails loudly (a half-embedded index is worse than none).
+// actual API error so the index path reports the file as failed and leaves its old chunks alone.
 async function embed(texts: string[], inputType: "query" | "document"): Promise<number[][] | null> {
   const key = Deno.env.get("VOYAGE_API_KEY");
   if (!key) return null;
@@ -133,6 +134,11 @@ async function handleSearch(client: SupabaseClient, body: Record<string, unknown
 
 type IndexUpsert = { folder: string; path: string; fileHash: string; chunks: ChunkInput[] };
 type IndexDelete = { folder: string; path: string };
+type IndexFailure = { folder: string; path: string; error: string };
+
+function failure(f: { folder: string; path: string }, e: unknown): IndexFailure {
+  return { folder: f.folder, path: f.path, error: e instanceof Error ? e.message : "internal error" };
+}
 
 async function handleIndex(client: SupabaseClient, body: Record<string, unknown>): Promise<Response> {
   const projectId = body.projectId;
@@ -144,69 +150,46 @@ async function handleIndex(client: SupabaseClient, body: Record<string, unknown>
   const who = await client.auth.getUser();
   const userId = who.data.user?.id ?? null;
 
+  // One file that cannot be written must not hold back the others: it is reported in `failed`
+  // and the caller retries it on the next index.
+  const failed: IndexFailure[] = [];
   let deletedFiles = 0;
   for (const d of deletes) {
-    const dc = await client.from("project_doc_chunks").delete().eq("project_id", projectId).eq("folder", d.folder).eq("path", d.path);
-    if (dc.error) return jsonResponse(400, { error: dc.error.message });
-    const ds = await client.from("project_doc_index_state").delete().eq("project_id", projectId).eq("folder", d.folder).eq("path", d.path);
-    if (ds.error) return jsonResponse(400, { error: ds.error.message });
-    deletedFiles++;
+    try {
+      await removeFile(client, { projectId, folder: d.folder, path: d.path });
+      deletedFiles++;
+    } catch (e) {
+      failed.push(failure(d, e));
+    }
   }
 
   let indexedFiles = 0;
   let chunkCount = 0;
   for (const u of upserts) {
-    const texts = u.chunks.map((c) => c.content);
-    let embeddings: number[][] | null = null;
-    if (texts.length > 0) {
-      embeddings = await embed(texts, "document");
-      // Indexing MUST embed — there is no full-text-only index. No key / Voyage down here is
-      // a hard failure so the caller retries rather than storing vectorless rows.
+    try {
+      // Indexing MUST embed — there is no full-text-only index. No key here is a hard failure
+      // so the caller retries rather than storing vectorless rows.
+      const embeddings = u.chunks.length > 0 ? await embed(u.chunks.map((c) => c.content), "document") : [];
       if (!embeddings) return jsonResponse(503, { error: "voyage_unavailable" });
+      const rows = u.chunks.map((c, i) => ({
+        chunk_ix: c.chunkIx,
+        heading_path: c.headingPath,
+        start_line: c.startLine,
+        end_line: c.endLine,
+        content: c.content,
+        embedding: halfvecLiteral(embeddings[i]!),
+        embedding_model: VOYAGE_MODEL,
+      }));
+      await writeFile(client, { projectId, folder: u.folder, path: u.path }, rows, u.fileHash, userId);
+      indexedFiles++;
+      chunkCount += u.chunks.length;
+    } catch (e) {
+      failed.push(failure(u, e));
     }
-
-    // Replace the file's chunks atomically enough for a re-index: delete then insert. The
-    // natural PK (project_id, folder, path, chunk_ix) makes this dedup within the project.
-    const del = await client.from("project_doc_chunks").delete().eq("project_id", projectId).eq("folder", u.folder).eq("path", u.path);
-    if (del.error) return jsonResponse(400, { error: del.error.message });
-
-    const rows = u.chunks.map((c, i) => ({
-      project_id: projectId,
-      folder: u.folder,
-      path: u.path,
-      chunk_ix: c.chunkIx,
-      heading_path: c.headingPath,
-      start_line: c.startLine,
-      end_line: c.endLine,
-      content: c.content,
-      embedding: embeddings ? halfvecLiteral(embeddings[i]!) : null,
-      embedding_model: VOYAGE_MODEL,
-    }));
-    if (rows.length > 0) {
-      const ins = await client.from("project_doc_chunks").insert(rows);
-      if (ins.error) return jsonResponse(400, { error: ins.error.message });
-    }
-
-    const st = await client.from("project_doc_index_state").upsert(
-      {
-        project_id: projectId,
-        folder: u.folder,
-        path: u.path,
-        file_hash: u.fileHash,
-        chunk_count: u.chunks.length,
-        indexed_at: new Date().toISOString(),
-        indexed_by: userId,
-      },
-      { onConflict: "project_id,folder,path" },
-    );
-    if (st.error) return jsonResponse(400, { error: st.error.message });
-
-    indexedFiles++;
-    chunkCount += u.chunks.length;
   }
 
-  console.log(JSON.stringify({ action: "index", projectId, indexedFiles, deletedFiles, chunkCount }));
-  return jsonResponse(200, { indexedFiles, deletedFiles, chunkCount, embeddingModel: VOYAGE_MODEL });
+  console.log(JSON.stringify({ action: "index", projectId, indexedFiles, deletedFiles, failedFiles: failed.length, chunkCount }));
+  return jsonResponse(200, { indexedFiles, deletedFiles, chunkCount, embeddingModel: VOYAGE_MODEL, failed });
 }
 
 Deno.serve(async (req: Request): Promise<Response> => {

@@ -528,7 +528,13 @@ export type ServerEvent =
   // «Виправити» on a PR conflict (docs/specs/2026-12-02-status-line-conflict-fix.md): the api's push
   // of the merged branch went through (`ok`) or failed. Every window toasts the notice; a managed
   // session's transcript gets it too, a native one's cannot.
-  | { type: "conflict_fix"; sessionId: string; ok: boolean; notice: Notice };
+  | { type: "conflict_fix"; sessionId: string; ok: boolean; notice: Notice }
+  // The background documentation index after a pull left files out (`failed`), or did not run at
+  // all (`error`, with no files). Every window toasts it; the next index retries those files.
+  | { type: "docs_index_failed"; projectId: string; failed: DocIndexFailure[]; error?: string };
+
+// A documentation file that could not be indexed, or whose removal could not be, and why.
+export type DocIndexFailure = { folder: string; path: string; error: string };
 
 // How much of omp's subagent activity a session subscribes to. "progress" streams lifecycle
 // + coalesced progress (enough for the agent map); "events" adds every subagent tool/message
