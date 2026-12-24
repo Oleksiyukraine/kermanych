@@ -195,6 +195,7 @@
             :model-loading="modelPick.pending.value"
             :effort-loading="effortPick.pending.value"
             :composer-disabled="logPhase !== 'ready'"
+            :composer-focus="true"
             :models="store.models"
             :placeholder="t('synergy.page.placeholder')"
             @stop="onStop"

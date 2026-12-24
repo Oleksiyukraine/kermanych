@@ -302,6 +302,7 @@ import { STALL_MS, silentMs as sessionSilentMs } from '../../lib/status-line';
 import KVoiceBar from './KVoiceBar.vue';
 import type { VoiceBarState } from '../../lib/voice';
 import { sessionDraftKey, useDraft } from '../../lib/drafts';
+import { isField } from '../../lib/typing';
 import type { ComposerDictationHost, ComposerDictationState } from '../../composables/useComposerDictation';
 import type { VoiceMode } from '../../composables/useVoicePanel';
 
@@ -350,6 +351,9 @@ const props = withDefaults(
     effortLoading?: boolean;
     // The log is not loaded yet: sending would land in a transcript the operator cannot see.
     composerDisabled?: boolean;
+    // The caret goes to the composer when a session is opened here, once its log lets it type
+    // (docs/specs/2026-12-24-focus-composer-on-session-select.md).
+    composerFocus?: boolean;
     // The omp model catalog, forwarded to the composer's model chip so it can offer a picker.
     models?: readonly ModelOption[] | undefined;
     // Suppresses this panel's own header + density toolbar. The agent detail column
@@ -383,6 +387,7 @@ const props = withDefaults(
     modelLoading: false,
     effortLoading: false,
     composerDisabled: false,
+    composerFocus: false,
     models: () => [],
     bare: false,
     voiceable: false,
@@ -464,11 +469,25 @@ function attachImages(files: File[]): boolean {
   composer.field()?.focus();
   return true;
 }
-defineExpose({ restoreDraft, dictationHost, attachImages, focusForm });
+defineExpose({ restoreDraft, dictationHost, attachImages, focusForm, focusComposer });
 // «Жоден не підходить» in a waiting form: the caret goes to the composer, whose message replaces the form.
 function focusComposer(): void {
   composerEl.value?.field()?.focus();
 }
+// `composerFocus`: a session opened here takes the caret to its composer. The composer is locked
+// until the log has loaded, so the unlock counts too. A session can also open by itself or load
+// late, so a field the operator went to meanwhile, or an open dialog, keeps the keyboard.
+// After the tick: a host that brings this panel back with `v-show` in the same render lifts its
+// `display: none` only after this panel's own hooks, and a hidden field ignores `focus()`.
+async function focusOpened(): Promise<void> {
+  await nextTick();
+  if (!props.composerFocus || props.composerDisabled) return;
+  const active = document.activeElement;
+  if (isField(active) || active?.closest('[role="dialog"]')) return;
+  focusComposer();
+}
+onMounted(focusOpened);
+watch([() => props.session.id, () => props.composerDisabled], focusOpened);
 // The option or button a dictated phrase picked, lit until the countdown answers with it.
 const picked = computed(() => props.dictation?.highlight ?? null);
 

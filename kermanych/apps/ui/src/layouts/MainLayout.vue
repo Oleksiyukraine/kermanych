@@ -710,6 +710,7 @@ import KWorkspaceRow from 'components/kit/KWorkspaceRow.vue';
 import KRowMenu from 'components/kit/KRowMenu.vue';
 import { IS_MAC, MOVE_PREFIX, SETTINGS_PREFIX, moveMenu, projectMenu, shortcutItem, workspaceMenu, type RowMenuEntry, type RowMenuRequest } from '../lib/row-menu';
 import { overlayOnScreen } from '../composables/useOverlayOpen';
+import { isTyping } from '../lib/typing';
 import KTopNav from 'components/kit/KTopNav.vue';
 import KProjectSwitcher from 'components/kit/KProjectSwitcher.vue';
 import KNavItem from 'components/kit/KNavItem.vue';
@@ -1120,8 +1121,7 @@ onUnmounted(() => offCaptureShot?.());
 function onFileManagerHotkey(e: KeyboardEvent): void {
   if (e.key !== 'b' && e.key !== 'B') return;
   if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
-  const el = e.target as HTMLElement | null;
-  if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return;
+  if (isTyping(e.target)) return;
   e.preventDefault();
   store.toggleFileManager(store.fileManagerSide);
 }
@@ -2014,8 +2014,7 @@ const selectedRowTarget = computed<RowMenuTarget | undefined>(() => {
 
 function onRowHotkey(e: KeyboardEvent): void {
   if (!(e.metaKey || e.ctrlKey)) return;
-  const el = e.target as HTMLElement | null;
-  if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return;
+  if (isTyping(e.target)) return;
   const m = selectedRowTarget.value;
   if (!m || overlayOnScreen()) return;
   const id = shortcutItem(e, rowEntries(m));
