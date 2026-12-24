@@ -867,6 +867,7 @@ describe("pull-request tools", () => {
       sessionPulls: (_s, _base, pulls) => pulls,
       branchPushed: vi.fn(async () => opts.pushed ?? true),
       recordPullRequest: (sessionId, projectId, url) => void recorded.push([sessionId, projectId, url]),
+      prGate: vi.fn(async (): Promise<string | undefined> => undefined),
       evidenceNotice: (_sessionId, outcome) => void notices.push(outcome),
     };
     const ghToken = vi.fn(async () => opts.ghToken ?? "");
@@ -947,6 +948,20 @@ describe("pull-request tools", () => {
     expect(r.isError).toBeFalsy();
     expect(r.content[0]!.text).toBe(MR);
     expect(host.openPull).toHaveBeenCalledWith({ provider: "gitlab", host: "gitlab.com", path: "g/r" }, { head: "b", base: "main", title: "feat: x", body: "## Summary" });
+    expect(recorded).toEqual([[s.id, "p1", MR]]);
+  });
+
+  it("opens nothing while the branch waits for its review, but still answers with the PR it has", async () => {
+    const { call, host, port, recorded, s } = prMake();
+    vi.mocked(port.prGate).mockResolvedValue("Not opened yet.");
+    const r = await call("open_pull_request", { title: "feat: x", body: "" });
+    expect(r.isError).toBeFalsy();
+    expect(r.content[0]!.text).toBe("Not opened yet.");
+    expect(host.openPull).not.toHaveBeenCalled();
+    expect(recorded).toEqual([]);
+
+    host.pullsByBranch.mockResolvedValue([{ number: 5, url: MR, state: "open", title: "t", headSha: "h", headBranch: "b", base: "main", createdAt: new Date().toISOString() }]);
+    expect((await call("open_pull_request", { title: "feat: x", body: "" })).content[0]!.text).toContain(MR);
     expect(recorded).toEqual([[s.id, "p1", MR]]);
   });
 

@@ -12,6 +12,7 @@ import type { WorktreeService } from "../src/worktree/worktree.service";
 import type { ModelsService } from "../src/models/models.service";
 import type { PreviewService } from "../src/preview/preview.service";
 import type { DeviceApi } from "../src/device/device.contract";
+import type { HostPull } from "../src/git-host";
 
 type FakeChild = {
   opts: Record<string, unknown>;
@@ -102,6 +103,7 @@ function make(registry = new RegistryService(":memory:")) {
     refExists: vi.fn().mockResolvedValue(false),
     behindCount: vi.fn().mockResolvedValue(0),
     originUrl: vi.fn().mockResolvedValue("git@github.com:o/r.git"),
+    revParse: vi.fn().mockResolvedValue("abc123"),
   };
   const browser = new BrowserMcpService(registry, { urlOf: () => undefined } as unknown as PreviewService, {} as DeviceApi, http);
   const models = { validModel: async (w: string | undefined) => w, provider: async () => "anthropic" } as unknown as ModelsService;
@@ -149,6 +151,33 @@ async function reviewerTurn(h: ReturnType<typeof make>, tool: string, args: unkn
   child.emit({ type: "agent_end" } as RpcEvent);
   return result;
 }
+
+const PR = "https://github.com/o/r/pull/7";
+
+// The session's git host: `open` is the request that opens a pull request.
+function hostOf(h: ReturnType<typeof make>) {
+  const pull = (url: string): HostPull => ({ number: 7, url, state: "open", title: "t", headSha: "h", headBranch: "feature/aaa", base: "dev", createdAt: new Date().toISOString() });
+  const open = vi.fn(async (repo: { path: string }) => pull(PR.replace("o/r", repo.path)));
+  const listed: HostPull[] = [];
+  vi.spyOn(h.sup, "prSource").mockImplementation(async (r) => ({
+    provider: "github",
+    token: "t",
+    stored: null,
+    remote: { provider: "github", host: "github.com", path: r.projectId === "p1" ? "o/r" : `o/${r.projectId}` },
+    host: { provider: "github", host: "github.com", pullsByBranch: async () => listed, openPull: open } as never,
+  }));
+  return { open, listed, pull };
+}
+
+// The session's agent at work in its first turn, on the operator's message.
+async function working(h: ReturnType<typeof make>, id: string): Promise<FakeChild> {
+  await h.sup.sendMessage(id, "Add feature X. PR into dev.", "prompt");
+  doer()!.emit({ type: "agent_start" } as RpcEvent);
+  return doer()!;
+}
+const askPr = (h: ReturnType<typeof make>, id: string, args: Record<string, unknown> = {}) => h.call(id, "open_pull_request", { title: "feat: x", body: "b", ...args });
+const end = (child: FakeChild) => child.emit({ type: "agent_end" } as RpcEvent);
+const viewOf = (h: ReturnType<typeof make>, id: string) => h.sup.snapshot().sessions.find((x) => x.id === id)!;
 
 beforeEach(() => {
   spawns.length = 0;
@@ -427,6 +456,253 @@ describe("the operator stepping in ends the check with nothing after it", () => 
     } finally {
       await second.sup.onModuleDestroy();
     }
+  });
+});
+
+// docs/specs/2026-12-24-self-opened-pr-review.md
+describe("a pull request the agent opens by itself", () => {
+  it("waits for the review: the turn's end goes on as «Створити ПР», and the PR turn opens it", async () => {
+    const h = make();
+    const host = hostOf(h);
+    const id = seed(h.registry);
+    const child = await working(h, id);
+
+    const early = await askPr(h, id);
+    expect(early.isError).toBeFalsy();
+    expect(early.content[0]!.text).toMatch(/^Not opened yet[^]*end your turn/);
+    // Asking twice is one request.
+    await askPr(h, id);
+    expect(host.open).not.toHaveBeenCalled();
+    expect(reviewerRow(h.registry)).toBeUndefined();
+    expect(h.sup.getTranscript(id).filter((e) => e.kind === "notice" && e.code === "check_pr_asked")).toHaveLength(1);
+
+    end(child);
+    // The turn's end is not the operator's move.
+    expect(viewOf(h, id)).toMatchObject({ status: "done", prPending: true });
+    await vi.waitFor(() => expect(checkOf(h.sup, id)).toMatchObject({ trigger: "pr", state: "reviewing" }));
+    await vi.waitFor(() => expect(reviewer().prompts).toHaveLength(1));
+    await vi.waitFor(() => expect(viewOf(h, id).prPending).toBeUndefined());
+
+    await reviewerTurn(h, "report_review", { verdict: "needs_changes", findings: [blocker] });
+    await vi.waitFor(() => expect(child.prompts).toHaveLength(2));
+    // The turn on the findings cannot open it either.
+    child.emit({ type: "agent_start" } as RpcEvent);
+    expect((await askPr(h, id)).content[0]!.text).toMatch(/^Not opened yet[^]*under way/);
+    end(child);
+    await vi.waitFor(() => expect(reviewer().prompts).toHaveLength(2));
+    await reviewerTurn(h, "report_recheck", { results: [{ finding: 1, resolution: "fixed", note: "src/a.ts:1" }] });
+
+    await vi.waitFor(() => expect(child.prompts).toHaveLength(3));
+    expect(child.prompts[2]).toContain("## Review\n\n");
+    // The base merge of the PR turn moved the diff: it still opens, with no second check.
+    h.worktree.diff.mockResolvedValue(FIXED_DIFF);
+    child.emit({ type: "agent_start" } as RpcEvent);
+    expect((await askPr(h, id)).content[0]!.text).toBe(PR);
+    end(child);
+    await tick();
+    expect(host.open).toHaveBeenCalledTimes(1);
+    expect(viewOf(h, id)).toMatchObject({ status: "in_review", prUrl: PR, check: { state: "passed" } });
+    expect(spawns.filter((c) => Array.isArray(c.opts.tools))).toHaveLength(1);
+    expect(child.prompts).toHaveLength(3);
+  });
+
+  it("opens in the PR turn after a reviewer that failed and after a skip", async () => {
+    for (const how of ["failed", "skipped"] as const) {
+      spawns.length = 0;
+      const h = make();
+      const host = hostOf(h);
+      const id = seed(h.registry);
+      const child = await working(h, id);
+      await askPr(h, id);
+      end(child);
+      await vi.waitFor(() => expect(reviewer()?.prompts).toHaveLength(1));
+      await tick();
+      if (how === "failed") turn(reviewer(), "Looks fine.");
+      else await h.sup.skipCheck(id);
+      await vi.waitFor(() => expect(child.prompts).toHaveLength(2));
+      child.emit({ type: "agent_start" } as RpcEvent);
+      expect((await askPr(h, id)).content[0]!.text).toBe(PR);
+      end(child);
+      await tick();
+      expect(host.open).toHaveBeenCalledTimes(1);
+      expect(checkOf(h.sup, id)?.state).toBe(how);
+    }
+  });
+
+  it.each([
+    ["the project's switch off", (h: ReturnType<typeof make>) => h.registry.setReviewCheckSettings("p1", { enabled: false })],
+    ["only documents changed", (h: ReturnType<typeof make>) => h.worktree.changedFiles.mockResolvedValue([{ path: "docs/specs/x.md", added: 5, removed: 0 }])],
+    ["its pull request already open", (h: ReturnType<typeof make>, id: string) => h.registry.updateSession(id, { prOpened: true, prUrl: PR })],
+  ])("opens at once with %s, and nothing calls it unchecked", async (_what, prepare) => {
+    const h = make();
+    const host = hostOf(h);
+    const id = seed(h.registry);
+    prepare(h, id);
+    const child = await working(h, id);
+    expect((await askPr(h, id)).content[0]!.text).toBe(PR);
+    end(child);
+    await tick();
+    expect(host.open).toHaveBeenCalledTimes(1);
+    expect(checkOf(h.sup, id)).toBeUndefined();
+    expect(reviewerRow(h.registry)).toBeUndefined();
+    expect(child.prompts).toHaveLength(1);
+  });
+
+  it("one check covers every repository of the session, and the PR turn opens all its pull requests", async () => {
+    const h = make();
+    const host = hostOf(h);
+    const id = seed(h.registry);
+    h.registry.upsertProject({ id: "p2", name: "web", localRepoPath: "/tmp/web" });
+    h.registry.updateSession(id, { extraRepos: [{ projectId: "p2", role: "", access: "write", worktreePath: "/tmp/wt-web", baseBranch: "dev" } as never] });
+    const child = await working(h, id);
+    expect((await askPr(h, id)).content[0]!.text).toMatch(/^Not opened yet/);
+    expect((await askPr(h, id, { repository: "web" })).content[0]!.text).toMatch(/^Not opened yet/);
+    end(child);
+    await vi.waitFor(() => expect(reviewer()?.prompts).toHaveLength(1));
+    await tick();
+    await reviewerTurn(h, "report_review", { verdict: "approve", findings: [] });
+    await vi.waitFor(() => expect(child.prompts).toHaveLength(2));
+    child.emit({ type: "agent_start" } as RpcEvent);
+    expect((await askPr(h, id)).content[0]!.text).toBe(PR);
+    expect((await askPr(h, id, { repository: "web" })).content[0]!.text).toBe("https://github.com/o/p2/pull/7");
+    end(child);
+    await tick();
+    expect(host.open).toHaveBeenCalledTimes(2);
+    expect(spawns.filter((c) => Array.isArray(c.opts.tools))).toHaveLength(1);
+  });
+
+  it.each([
+    ["■", (h: ReturnType<typeof make>, id: string) => h.sup.stopSession(id), 1],
+    ["a message", (h: ReturnType<typeof make>, id: string) => h.sup.sendMessage(id, "wait", "steer"), 2],
+  ])("the operator's %s drops the request: neither a check nor a PR follows", async (_what, act, prompts) => {
+    const h = make();
+    hostOf(h);
+    const id = seed(h.registry);
+    const child = await working(h, id);
+    await askPr(h, id);
+    await act(h, id);
+    expect(viewOf(h, id).prPending).toBeUndefined();
+    end(child);
+    await tick();
+    await tick();
+    expect(reviewerRow(h.registry)).toBeUndefined();
+    expect(child.prompts).toHaveLength(prompts);
+  });
+
+  it("asked during the operator's own ⚖, it follows that check instead of a second one", async () => {
+    const h = make();
+    hostOf(h);
+    const id = seed(h.registry);
+    await h.sup.reviewSession(id);
+    await reviewerTurn(h, "report_review", { verdict: "needs_changes", findings: [blocker] });
+    await vi.waitFor(() => expect(doer()?.prompts).toHaveLength(1));
+    const child = doer()!;
+    child.emit({ type: "agent_start" } as RpcEvent);
+    expect((await askPr(h, id)).content[0]!.text).toMatch(/^Not opened yet/);
+    end(child);
+    await vi.waitFor(() => expect(reviewer().prompts).toHaveLength(2));
+    await reviewerTurn(h, "report_recheck", { results: [{ finding: 1, resolution: "fixed", note: "src/a.ts:1" }] });
+    await vi.waitFor(() => expect(child.prompts).toHaveLength(2));
+    expect(child.prompts[1]).toMatch(/## Review\n\n[^]*1 fixed/);
+    expect(spawns.filter((c) => Array.isArray(c.opts.tools))).toHaveLength(1);
+  });
+
+  it("«Зупинити перевірку» on that ⚖ drops the request, and a later «Створити ПР» sends one PR turn", async () => {
+    const h = make();
+    hostOf(h);
+    const id = seed(h.registry);
+    await h.sup.reviewSession(id);
+    await reviewerTurn(h, "report_review", { verdict: "needs_changes", findings: [blocker] });
+    await vi.waitFor(() => expect(doer()?.prompts).toHaveLength(1));
+    const child = doer()!;
+    child.emit({ type: "agent_start" } as RpcEvent);
+    await askPr(h, id);
+    end(child);
+    await vi.waitFor(() => expect(checkOf(h.sup, id)?.state).toBe("rechecking"));
+    expect(viewOf(h, id).prPending).toBe(true);
+
+    await h.sup.skipCheck(id);
+    expect(checkOf(h.sup, id)?.state).toBe("cancelled");
+    expect(viewOf(h, id).prPending).toBeUndefined();
+    await tick();
+    expect(child.prompts).toHaveLength(1);
+
+    await h.sup.createPullRequest(id, { skipCheck: true });
+    expect(child.prompts).toHaveLength(2);
+    child.emit({ type: "agent_start" } as RpcEvent);
+    expect((await askPr(h, id)).content[0]!.text).toBe(PR);
+    end(child);
+    await tick();
+    await tick();
+    expect(child.prompts).toHaveLength(2);
+    expect(viewOf(h, id).status).toBe("in_review");
+  });
+
+  it("the operator's own «Створити ПР» serves a request still pending: no second PR turn follows", async () => {
+    const h = make();
+    hostOf(h);
+    const id = seed(h.registry);
+    const gate = vi.spyOn(h.sup, "docsGate").mockResolvedValue({ enabled: true, failures: ["task-spec"] as never });
+    const child = await working(h, id);
+    await askPr(h, id);
+    end(child);
+    await vi.waitFor(() => expect(child.prompts).toHaveLength(2));
+    await tick();
+    child.emit({ type: "agent_start" } as RpcEvent);
+    gate.mockResolvedValue({ enabled: true, failures: [] });
+    await h.sup.createPullRequest(id, { skipCheck: true });
+    expect(child.prompts).toHaveLength(3);
+    end(child);
+    await tick();
+    turn(child);
+    await tick();
+    await tick();
+    expect(child.prompts).toHaveLength(3);
+    expect(reviewerRow(h.registry)).toBeUndefined();
+  });
+
+  it("missing documentation gets one turn first; still missing, the operator hears why no PR followed", async () => {
+    const h = make();
+    hostOf(h);
+    const heard: unknown[] = [];
+    h.sup.events$.subscribe((e) => {
+      // What the operator is told comes once the session reads as theirs.
+      if (e.type === "pr_ask_failed") heard.push([e.sessionId, e.notice.code, viewOf(h, e.sessionId).prPending]);
+    });
+    const id = seed(h.registry);
+    vi.spyOn(h.sup, "docsGate").mockResolvedValue({ enabled: true, failures: ["task-spec"] as never });
+    const child = await working(h, id);
+    await askPr(h, id);
+    end(child);
+    await vi.waitFor(() => expect(child.prompts).toHaveLength(2));
+    expect(child.prompts[1]).toContain("the project requires documentation");
+    expect(viewOf(h, id).prPending).toBe(true);
+    await tick();
+    turn(child);
+    await vi.waitFor(() => expect(h.sup.getTranscript(id)).toContainEqual(expect.objectContaining({ kind: "notice", code: "check_pr_ask_failed" })));
+    expect(viewOf(h, id).prPending).toBeUndefined();
+    expect(heard).toEqual([[id, "check_pr_ask_failed", undefined]]);
+    expect(reviewerRow(h.registry)).toBeUndefined();
+    expect(child.prompts).toHaveLength(2);
+  });
+
+  it("a pull request found open on an unchecked branch marks «Перевірка», and ⚖ then reviews it", async () => {
+    const h = make();
+    const host = hostOf(h);
+    host.listed.push(host.pull(PR));
+    const id = seed(h.registry);
+    const child = await working(h, id);
+    expect((await askPr(h, id)).content[0]!.text).toContain(PR);
+    await vi.waitFor(() => expect(checkOf(h.sup, id)).toMatchObject({ state: "failed", reason: "pr_unchecked" }));
+    expect(h.registry.latestChecks().get(id)).toMatchObject({ reason: "pr_unchecked" });
+    end(child);
+    await tick();
+    expect(viewOf(h, id).status).toBe("in_review");
+
+    await h.sup.reviewSession(id);
+    await tick();
+    await reviewerTurn(h, "report_review", { verdict: "approve", findings: [] });
+    await vi.waitFor(() => expect(checkOf(h.sup, id)).toMatchObject({ trigger: "manual", state: "passed" }));
   });
 });
 

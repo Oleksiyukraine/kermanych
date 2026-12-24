@@ -622,6 +622,34 @@ describe("the run protocol", () => {
     expect(minion.state().failures).toBe(0);
   });
 
+  // docs/specs/2026-12-24-self-opened-pr-review.md
+  it("a run that opens its PR itself, with no verdict, is checked like a `ready` one", async () => {
+    const { minion, bindProject, minionSessions, sup, row, childOf, worktree } = make();
+    bindProject("p1");
+    card({ id: "a", projectId: "p1" });
+    worktree.diff.mockResolvedValue("diff --git a/src/login.ts b/src/login.ts\n+const route = '/new';\n");
+    await minion.poll();
+    const [s] = minionSessions();
+    const child = childOf(s!.id);
+    child.emit({ type: "agent_start" } as RpcEvent);
+    expect(await sup.prGate(s!.id)).toMatch(/^Not opened yet[^]*`report_outcome`/);
+    child.emit({ type: "agent_end" } as RpcEvent);
+    expect(row(s!.id).status).toBe("queued");
+    await vi.waitFor(() => expect(row(s!.id).check).toMatchObject({ trigger: "minion", state: "reviewing" }));
+    expect(await sup.prGate(s!.id)).toMatch(/under way/);
+
+    const reviewer = () => spawns.find((x) => Array.isArray(x.opts.tools))!.child;
+    await vi.waitFor(() => expect(reviewer().prompts).toHaveLength(1));
+    await flush();
+    turn(reviewer());
+    await vi.waitFor(() => expect(child.prompts.at(-1)).toMatch(/open_pull_request/));
+    expect(await sup.prGate(s!.id)).toBeUndefined();
+    await flush();
+    turn(child, ...prReply);
+    await vi.waitFor(() => expect(row(s!.id).minionResult).toEqual({ outcome: "pr" }));
+    expect(minion.state().failures).toBe(0);
+  });
+
   it("a run the operator answered goes on to its PR once «Ревізор» passes the branch", async () => {
     const { minion, bindProject, minionSessions, sup, row, childOf, report, registry, worktree, browser } = make();
     bindProject("p1");

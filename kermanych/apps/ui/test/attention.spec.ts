@@ -201,6 +201,8 @@ describe('isYourTurnEvent', () => {
     expect(isYourTurnEvent('tool', session({ id: 'a', status: 'done', check: check('fixing') }), noParent)).toBe(false);
     expect(isYourTurnEvent('tool', session({ id: 'a', status: 'waiting_input', check: check('fixing') }), noParent)).toBe(true);
     expect(isYourTurnEvent('tool', session({ id: 'a', status: 'error', check: check('fixing') }), noParent)).toBe(true);
+    // The agent asked for its PR: Kermanych goes on with the check it has not started yet.
+    expect(isYourTurnEvent('tool', session({ id: 'a', status: 'done', prPending: true }), noParent)).toBe(false);
     // A check that is over hands nothing to anybody: the turn's end is the operator's again.
     expect(isYourTurnEvent('tool', session({ id: 'a', status: 'done', check: check('unresolved') }), noParent)).toBe(true);
   });

@@ -47,6 +47,9 @@ export interface PrToolsPort {
   sessionPulls(s: Session, base: string, pulls: HostPull[]): HostPull[];
   branchPushed(dir: string, branch: string): Promise<boolean>;
   recordPullRequest(sessionId: string, projectId: string, url: string): void;
+  /** The answer for an agent that must not open its pull request yet, or undefined: open it
+   *  (docs/specs/2026-12-24-self-opened-pr-review.md). */
+  prGate(sessionId: string): Promise<string | undefined>;
   /** What publishing the marked screenshots came to, for the session's conversation. */
   evidenceNotice(sessionId: string, outcome: { ok: true; count: number; url: string } | { ok: false; reason: string }): void;
 }
@@ -66,7 +69,8 @@ export const PR_TOOLS = [
       "Open the pull request (a GitLab merge request) of this session's branch on the project's Git host — GitHub, GitLab or Bitbucket — with the project's token. " +
       "Push the branch to `origin` first: the tool refuses while `origin` does not have it. " +
       "This is the only way to open it: never `gh`, `glab`, curl or the host's web API. " +
-      "Returns the pull request's URL; reply with it. When the branch already has an open pull request, returns that one's URL instead of opening a second.",
+      "Returns the pull request's URL; reply with it. When the branch already has an open pull request, returns that one's URL instead of opening a second. " +
+      "When Kermanych has not reviewed the branch yet, it opens nothing and says so: end your turn as it asks, and Kermanych asks you for the pull request after the review.",
     inputSchema: {
       type: "object",
       properties: {
@@ -271,6 +275,8 @@ async function open(deps: PrToolsDeps, t: Target, args: Record<string, unknown>)
     const published = t.r.linked ? "" : await withEvidence(t.s.id, () => publishEvidence(deps.port, t, { ...remote, number: existing.number }));
     return text(`${existing.url}\nThis branch already has this open pull request; change it with ${PR_TOOL_EDIT} if needed.${published ? `\n${published}` : ""}`);
   }
+  const wait = await deps.port.prGate(t.s.id);
+  if (wait) return text(wait);
   const pull = await t.host.openPull(remote, {
     head: branch,
     base,

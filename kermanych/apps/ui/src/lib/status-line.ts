@@ -83,6 +83,8 @@ export type StatusLineLoading = {
   /** «Пропустити перевірку» / «Зупинити перевірку», and the panel's «Передати незакрите виконавцю». */
   checkSkip?: boolean;
   checkHand?: boolean;
+  /** «Запустити Ревізора» in the panel of a check that did not happen. */
+  checkRun?: boolean;
 };
 
 /**

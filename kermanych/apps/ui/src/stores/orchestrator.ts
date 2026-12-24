@@ -32,7 +32,7 @@ import { globalTr } from '../boot/i18n';
 import { localizeNotice } from '../lib/i18n-coded';
 import { readBucket } from '../lib/buckets';
 import { persisted } from '../lib/persisted';
-import { bucketOf, reviewCheckActive, unresolvedFindings } from '@kermanych/core';
+import { bucketOf, isTracked, reviewCheckActive, unresolvedFindings } from '@kermanych/core';
 import type { Bucket } from '@kermanych/core';
 import { unsettledOutgoing, type OutgoingMessage } from '../lib/outgoing';
 import { PENDING_TIMEOUT_MS } from './pending';
@@ -327,18 +327,8 @@ export const useOrchestrator = defineStore('orchestrator', () => {
       // over the sessions the sidebar tracks. Guarded so the browser build (no Notification) never
       // throws. A snapshot (every socket (re)connect) never gets here: it only sets the number.
       if (isYourTurnEvent(prev, e.session, sessionById)) {
-        bounceDock();
-        if (typeof document !== 'undefined' && !document.hasFocus() && typeof Notification !== 'undefined') {
-          const key = STATUS_LABEL_KEY[e.session.status];
-          const n = new Notification(e.session.name, {
-            body: key ? globalTr.t(key) : e.session.status,
-          });
-          n.onclick = () => {
-            window.kermanych?.focus();
-            scopeTo(e.session);
-            selectSession(e.session.id);
-          };
-        }
+        const key = STATUS_LABEL_KEY[e.session.status];
+        announceTurn(e.session, key ? globalTr.t(key) : e.session.status);
       }
     } else if (e.type === 'session_heartbeat') {
       // A running turn's liveness tick: only the silence clock moved (the api sends a full
@@ -398,6 +388,14 @@ export const useOrchestrator = defineStore('orchestrator', () => {
       // «Виправити» on a PR conflict (docs/specs/2026-12-02-status-line-conflict-fix.md, decision 6):
       // the api's push, done or failed. The only word a native session gets of it.
       notify(localizeNotice(globalTr, e.notice), e.ok ? 'info' : 'error', e.ok ? 4000 : 10_000);
+    } else if (e.type === 'pr_ask_failed') {
+      // The turn's own end was not announced (`prPending`): Kermanych meant to go on, and could not.
+      const s = sessionById(e.sessionId);
+      if (s && isTracked(s, sessionById)) {
+        const text = localizeNotice(globalTr, e.notice);
+        announceTurn(s, text);
+        notify(`${s.name}: ${text}`, 'info', 15_000, { label: globalTr.t('reviewCheck.notify.open'), run: () => { scopeTo(s); selectSession(s.id); } });
+      }
     } else if (e.type === 'docs_index_failed') {
       // Named when it is not the selected project, like the Pull toast it follows.
       const name = e.projectId === selectedProjectId.value ? undefined : projects.value.find((p) => p.id === e.projectId)?.name;
@@ -406,6 +404,19 @@ export const useOrchestrator = defineStore('orchestrator', () => {
         : globalTr.t('docsPage.reindexFail', { error: e.error ?? '' });
       notify(name ? `«${name}»: ${text}` : text, 'error', 10_000);
     }
+  }
+
+  // The operator's turn in a session: one Dock bounce, and a native notification while the window
+  // is unfocused, whose click opens the session.
+  function announceTurn(s: Session, body: string): void {
+    bounceDock();
+    if (typeof document === 'undefined' || document.hasFocus() || typeof Notification === 'undefined') return;
+    const n = new Notification(s.name, { body });
+    n.onclick = () => {
+      window.kermanych?.focus();
+      scopeTo(s);
+      selectSession(s.id);
+    };
   }
 
   function withoutKey<T>(map: Record<string, T>, key: string): Record<string, T> {
