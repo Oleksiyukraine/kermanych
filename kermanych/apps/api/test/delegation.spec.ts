@@ -471,6 +471,19 @@ describe("the result", () => {
     expect(sent()[0]).toMatch(/The results of 2 tasks[\s\S]*One[\s\S]*Two[\s\S]*rejected[\s\S]*Three/);
   });
 
+  it("waits while the pull request the author asked for is being prepared", async () => {
+    const h = make();
+    h.pulls.set(launch(h, await propose(h), { prOpened: true, status: "in_review" }), merged(5));
+    const asked = (h.sup as unknown as { prAsked: Map<string, object> }).prAsked;
+    asked.set(h.author, {});
+    await settle(h);
+    expect(h.svc.list(h.author)[0]!.status).toBe("merged");
+    expect(sent()).toEqual([]);
+    asked.delete(h.author);
+    h.sup.refresh(h.author);
+    await vi.waitFor(() => expect(sent()).toHaveLength(1));
+  });
+
   it("survives a restart of Kermanych between the merge and the message", async () => {
     const h = make();
     h.registry.updateSession(h.author, { status: "stopped" });

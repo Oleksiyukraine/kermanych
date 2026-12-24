@@ -62,7 +62,7 @@ const answer = (text: string, isError?: true): ToolResult => ({ content: [{ type
 // Whether the author can take a message now (decision 9): its turn is over, and nothing else is
 // about to happen in it. A stopped or failed session is the operator's to continue.
 function takesResults(s: Session): boolean {
-  return (s.status === "done" || s.status === "in_review") && !s.archived && !s.minion && !s.native && !s.slotWait && !s.pendingPrompt && !s.pendingUiRequest && !reviewCheckActive(s.check);
+  return (s.status === "done" || s.status === "in_review") && !s.archived && !s.minion && !s.native && !s.slotWait && !s.pendingPrompt && !s.pendingUiRequest && !s.prPending && !reviewCheckActive(s.check);
 }
 
 @Injectable()
