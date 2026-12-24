@@ -20,7 +20,9 @@ session the operator types at once, without a click in the field.
 
 1. `KPanel` does it, behind the `composerFocus` prop, when the session changes, when the composer
    unlocks and when the panel mounts. Rejected: a watcher in each page, the same code twice.
-   «Агенти» and «Синергія» pass the prop.
+   «Агенти» and «Синергія» pass the prop. The focus waits for `nextTick`: a pick can also switch
+   the detail from another tab back to «Лог», whose `v-show` unhides the panel at the end of that
+   render, and a hidden field ignores `focus()`.
 2. The focus is not taken from another text field or from an open dialog. A log can load late, and a
    session can be opened by something other than a click (ЦУК, a finished branch), so the operator
    may already be typing elsewhere.
@@ -51,6 +53,8 @@ session the operator types at once, without a click in the field.
     on «Синергія»;
   - the log delayed by 2.5 s: the caret arrived once it had loaded, and the list's search field,
     opened meanwhile, kept it;
+  - «Зміни» open on one session, then a click on another whose log was already loaded: «Лог» opened
+    with the caret in the composer (before the `nextTick` it stayed on the card);
   - six updates of the open session left the focus on a header button;
   - ⌘B opened «Файли» from the empty composer and did nothing with text in it; ⌘⌫ in the empty
     composer opened no dialog.
