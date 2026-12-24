@@ -285,6 +285,7 @@
             :label="t('synergy.new.model')"
             :options="modelPickOptions"
             :placeholder="t('agents.launcher.defaultOption')"
+            :loading="store.modelsLoading"
             searchable
           />
           <KSelect
@@ -295,6 +296,7 @@
             :placeholder="t('agents.launcher.defaultOption')"
           />
         </div>
+        <ModelCatalogNote />
         <p class="syn__form-hint mono">{{ t('synergy.new.hint') }}</p>
         <p v-if="newError" class="syn__error" role="alert">{{ newError }}</p>
       </div>
@@ -371,6 +373,7 @@ import { useTaskEditor } from 'stores/task-editor';
 import { imageToFile } from '../lib/images';
 import KField from 'components/kit/KField.vue';
 import KSelect from 'components/kit/KSelect.vue';
+import ModelCatalogNote from 'components/ModelCatalogNote.vue';
 import KSkeleton from 'components/kit/KSkeleton.vue';
 import KBrowserPane from 'components/kit/KBrowserPane.vue';
 

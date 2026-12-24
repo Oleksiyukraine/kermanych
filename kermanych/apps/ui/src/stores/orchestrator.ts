@@ -185,9 +185,12 @@ export const useOrchestrator = defineStore('orchestrator', () => {
   // Absent: not read yet.
   const portGuides = ref<Record<string, PortGuideVersion[]>>({});
   const toasts = ref<Toast[]>([]);
-  // The omp model catalog for THIS machine (see loadModels). Empty until it lands — and empty
-  // for good if omp cannot be read — so every picker built on it degrades to «за замовчуванням».
+  // The omp model catalog for THIS machine (see loadModels). Empty until it lands, and while omp
+  // is missing or signed out: the pickers then hold only «за замовчуванням», with the reason under
+  // them (components/ModelCatalogNote.vue).
   const models = ref<ModelOption[]>([]);
+  const modelsLoading = ref(false);
+  let modelsInFlight: Promise<void> | undefined;
   // Which «Агенти» tab the page shows. Lives here, not in AgentsPage, because launching from
   // «Дослідження» (promote, «В беклог») picks the tab before the page mounts. See lib/buckets.ts for
   // what each bucket holds.
@@ -664,15 +667,25 @@ export const useOrchestrator = defineStore('orchestrator', () => {
     return api.setEffort(id, level);
   }
 
-  // Fetched once: the catalog only changes when omp is upgraded or a provider credential
-  // appears, neither of which happens while the window is open. Failures are swallowed — the
-  // list is a convenience over omp's own default, and a «за замовчуванням»-only picker is fine.
-  async function loadModels() {
-    if (models.value.length) return;
+  // Read until it has models, then kept for the window's life. An empty answer is not final: omp
+  // may be installed or signed in while the window is open, so stores/omp-check.ts calls this again
+  // whenever its check finds omp working. Failures are swallowed: the pickers name the cause.
+  function loadModels(): Promise<void> {
+    if (models.value.length) return Promise.resolve();
+    modelsInFlight ??= readModels().finally(() => {
+      modelsInFlight = undefined;
+    });
+    return modelsInFlight;
+  }
+
+  async function readModels(): Promise<void> {
+    modelsLoading.value = true;
     try {
       models.value = await api.models();
     } catch {
       // Left empty on purpose — see above.
+    } finally {
+      modelsLoading.value = false;
     }
   }
 
@@ -1093,6 +1106,7 @@ export const useOrchestrator = defineStore('orchestrator', () => {
     provideSynergyContext,
     setEffort,
     models,
+    modelsLoading,
     loadModels,
     setSessionModel,
     answerUi,

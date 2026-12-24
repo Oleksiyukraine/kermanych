@@ -98,7 +98,8 @@
         </div>
         <div class="stf__field">
           <span class="stf__label mono">{{ t('cuk.card.model') }}</span>
-          <KSelect :model-value="form.model" :options="modelPick" searchable @update:model-value="form.model = $event" />
+          <KSelect :model-value="form.model" :options="modelPick" :loading="local.modelsLoading" searchable @update:model-value="form.model = $event" />
+          <ModelCatalogNote />
         </div>
       </template>
     </form>
@@ -143,6 +144,7 @@ import { locale as localeRef } from '../../lib/locale';
 import KBtn from 'components/kit/KBtn.vue';
 import KField from 'components/kit/KField.vue';
 import KSelect from 'components/kit/KSelect.vue';
+import ModelCatalogNote from 'components/ModelCatalogNote.vue';
 import KToggle from 'components/kit/KToggle.vue';
 import KDateField from 'components/kit/KDateField.vue';
 import KInfoTip from 'components/kit/KInfoTip.vue';

@@ -215,6 +215,12 @@ places:
   the pill, so it clears on its own once you have logged in. ЦУК and the Менеджмент chat show
   a blocking note with the fix (install omp / `omp login`) while omp is missing or signed out.
 
+The model lists («Модель» in the task form, Settings → «Запуск задач», Синергія, the schedule
+and the testing settings) are empty while omp is missing, signed out or too old to answer
+`omp models --json`, which they come from. A line under the picker then names the cause, with
+«Перевірити ще раз»; when the cause is unknown, it suggests `omp update`. Once a check finds omp
+working, the lists fill in without a restart.
+
 Native sessions (the harness's own TUI) show the CLI's own login screen in their terminal;
 only omp is checked.
 
