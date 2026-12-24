@@ -418,6 +418,8 @@ describe("prCheck over every PR", () => {
     expect(await sup.prCheck(id)).toMatchObject({ state: "merged", pulls: [{ state: "merged" }, { state: "merged" }] });
     await sup.closeMerged(id);
     expect(reg.listSessions()[0]!.status).toBe("merged");
+    // Finished, its worktrees are gone, and a «Доручення» still reads every pull request.
+    expect(await sup.prOutcome(id)).toMatchObject({ state: "merged", pulls: [{ projectId: FE, number: 1 }, { projectId: BE, number: 2 }] });
   });
 
   it("a repository with no PR and nothing on its branch does not hold the card", async () => {

@@ -31,6 +31,7 @@ import type {
   McpServerRow,
   McpSummary,
   PortGuideVersion,
+  Delegation,
   McpWriteResult,
   TranscriptEntry,
   ThinkingLevel,
@@ -1104,6 +1105,16 @@ export const api = {
   reviewPortGuide: (id: string, version: number): Promise<PortGuideVersion> =>
     post<PortGuideVersion>(`/sessions/${id}/port-guides/${version}/review`, {}),
   askPortGuideFix: (id: string, version: number): Promise<{ ok: true }> => post<{ ok: true }>(`/sessions/${id}/port-guides/${version}/ask-fix`, {}),
+
+  // «Доручення» (docs/specs/2026-12-24-agent-task-delegation.md): the tasks a session's agent handed
+  // over, oldest first, and the operator's decision on one. The board card is created first, by the
+  // board store; `delegationFiled` records it, and the launch is `createSessionFromTask` after it.
+  delegations: (id: string): Promise<Delegation[]> => get<Delegation[]>(`/sessions/${id}/delegations`),
+  delegationFiled: (
+    id: string,
+    card: { taskId: string; title: string; description: string; projectIds: string[]; model?: string; effort?: ThinkingLevel },
+  ): Promise<Delegation> => post<Delegation>(`/delegations/${id}/filed`, card),
+  rejectDelegation: (id: string): Promise<Delegation> => post<Delegation>(`/delegations/${id}/reject`, {}),
 
   // `voice`: the text is a transcript from a voice conversation (docs/specs/2026-11-02-voice-conversation.md).
   sendMessage: (id: string, text: string, mode: MessageMode, images?: ImageInput[], voice?: boolean): Promise<unknown> =>

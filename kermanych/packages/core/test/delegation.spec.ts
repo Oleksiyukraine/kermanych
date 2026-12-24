@@ -1,0 +1,115 @@
+import { describe, expect, it } from "vitest";
+import {
+  delegationNext,
+  delegationResultsPrompt,
+  delegationTextOf,
+  proposedDelegationId,
+  proposedDelegationText,
+  renderDelegationDescription,
+  validateDelegation,
+  validateDelegationReport,
+  type Delegation,
+  type DelegationFacts,
+  type DelegationStatus,
+} from "../src";
+
+// docs/specs/2026-12-24-agent-task-delegation.md
+
+const facts = (over: Partial<DelegationFacts>): DelegationFacts => ({ cardGone: false, rested: false, ...over });
+const next = (status: DelegationStatus, over: Partial<DelegationFacts>, executorId?: string) =>
+  delegationNext({ status, ...(executorId ? { executorId } : {}) }, facts(over));
+
+describe("delegationNext", () => {
+  it("waits as a card until a session runs it, and is lost with the card", () => {
+    expect(next("filed", {})).toBe("filed");
+    expect(next("filed", { session: { status: "queued" } })).toBe("running");
+    expect(next("filed", { cardGone: true })).toBe("removed");
+    expect(next("running", {}, "s")).toBe("removed");
+  });
+
+  it("is merged only once the executor's turn is over", () => {
+    expect(next("running", { session: { status: "thinking" }, pull: "merged" })).toBe("running");
+    expect(next("running", { session: { status: "in_review" }, pull: "merged" })).toBe("merged");
+    // The session was finished, or its card deleted, before the merge was seen.
+    expect(next("running", { session: { status: "merged" }, pull: "merged" })).toBe("merged");
+    expect(next("running", { session: { status: "in_review" }, pull: "merged", cardGone: true })).toBe("merged");
+  });
+
+  it("keeps waiting for a finished session's pull request while the merge can still come", () => {
+    for (const pull of ["open", "offline", "rate_limited", "error"] as const) expect(next("running", { session: { status: "merged" }, pull })).toBe("running");
+    for (const pull of [undefined, "not_found", "unsupported", "no_access"] as const) expect(next("running", { session: { status: "merged" }, pull })).toBe("finished");
+    expect(next("running", { session: { status: "in_review" }, pull: "closed" })).toBe("closed");
+  });
+
+  it("calls a stop a result only after a rest, and never a stop the restart made", () => {
+    expect(next("running", { session: { status: "stopped" } })).toBe("running");
+    expect(next("running", { session: { status: "stopped" }, rested: true })).toBe("stopped");
+    expect(next("running", { session: { status: "error" }, rested: true })).toBe("stopped");
+    expect(next("running", { session: { status: "stopped", restartHold: "off" }, rested: true })).toBe("running");
+    // Known as stopped, it stays so after a restart of the app forgot how long it rested…
+    expect(next("stopped", { session: { status: "stopped" } })).toBe("stopped");
+    // …until the operator writes to it, or merges the pull request it had left.
+    expect(next("stopped", { session: { status: "thinking" } })).toBe("running");
+    expect(next("stopped", { session: { status: "stopped" }, pull: "merged" })).toBe("merged");
+  });
+});
+
+describe("the tools' arguments", () => {
+  it("names the first problem of a proposal", () => {
+    const ok = { title: "Fix the filter", task: "Do it." };
+    expect(validateDelegation(ok)).toEqual({ ok: true, value: { title: "Fix the filter", text: "Do it.", repositories: [], findings: [] } });
+    for (const [args, what] of [
+      [{ ...ok, title: " " }, "title"],
+      [{ ...ok, title: "x".repeat(121) }, "title"],
+      [{ ...ok, task: undefined }, "task"],
+      [{ ...ok, task: "x".repeat(30_001) }, "task"],
+      [{ ...ok, repositories: "BE" }, "repositories"],
+      [{ ...ok, findings: [1] }, "findings"],
+      [{ ...ok, replaces: "" }, "replaces"],
+    ] as const) {
+      const v = validateDelegation(args);
+      expect(v.ok ? "" : v.error).toContain(`\`${what}\``);
+    }
+  });
+
+  it("takes a report without deviations and refuses one without a summary", () => {
+    expect(validateDelegationReport({ summary: " Done. ", deviations: " " })).toEqual({ ok: true, value: { summary: "Done.", from: "report" } });
+    expect(validateDelegationReport({ deviations: "x" }).ok).toBe(false);
+  });
+});
+
+describe("texts", () => {
+  it("gives the task text back from the card, whatever the text itself holds", () => {
+    const text = "# Task\n\n---\nDelegated by hand, step two.";
+    const card = renderDelegationDescription(text, { project: "BE", branch: "feature/a", session: "Audit" });
+    expect(card).toContain("project «BE», branch `feature/a`, session «Audit»");
+    expect(delegationTextOf(card)).toBe(text);
+    expect(delegationTextOf("Typed over.")).toBe("Typed over.");
+  });
+
+  it("finds the delegation in the tool's own answer only", () => {
+    const id = "28cc3006-e620-419f-9066-84748049a252";
+    expect(proposedDelegationId(proposedDelegationText(id))).toBe(id);
+    expect(proposedDelegationId(`Not proposed: finding ${id} is already filed.`)).toBeUndefined();
+  });
+
+  it("puts every waiting result into one message, with what the author must know of each", () => {
+    const d = (over: Partial<Delegation>): Delegation => ({
+      id: "d1", sessionId: "a", status: "merged", title: "One", text: "T", projectIds: ["p"], findingIds: [], createdAt: "", updatedAt: "", ...over,
+    });
+    const text = delegationResultsPrompt([
+      d({ findingIds: ["f1"], pulls: [{ projectId: "p", state: "merged", number: 359, url: "https://github.com/o/r/pull/359" }], report: { summary: "Did it.", deviations: "Kept the old name.", from: "report" } }),
+      d({ id: "d2", title: "Two", status: "closed", findingIds: ["f2"], report: { summary: "PR is open.", from: "reply" } }),
+      d({ id: "d3", title: "Three", status: "stopped", edited: true, text: "Shorter task." }),
+      d({ id: "d4", title: "Four", status: "rejected" }),
+    ]);
+    expect(text).toContain("The results of 3 tasks");
+    expect(text).toContain("#359 https://github.com/o/r/pull/359 (merged)");
+    expect(text).toContain("Findings marked resolved: f1");
+    expect(text).toContain("Kept the old name.");
+    expect(text).toContain("Findings open again: f2");
+    expect(text).toContain("did not call `report_delegation`");
+    expect(text).toMatch(/Three\nDelegation d3: NOT finished[\s\S]*left no report[\s\S]*Shorter task\./);
+    expect(text).toContain("rejected these proposals; do not propose them again unchanged: «Four» (d4)");
+  });
+});

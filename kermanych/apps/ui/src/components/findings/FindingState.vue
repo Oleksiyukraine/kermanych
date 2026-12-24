@@ -1,6 +1,12 @@
 <template>
   <span class="finding-state mono">
-    <template v-if="finding.target?.kind === 'jira'">
+    <!-- The merged pull requests, once the task it was handed over with is in
+         (docs/specs/2026-12-24-agent-task-delegation.md, decision 10). -->
+    <template v-if="finding.status === 'resolved'">
+      <span class="finding-state__word">{{ t('agents.findings.resolved') }}</span>
+      <a v-for="url in finding.prs ?? []" :key="url" class="finding-state__link" :href="url" target="_blank" rel="noopener">{{ pullLabel(url) }}</a>
+    </template>
+    <template v-else-if="finding.target?.kind === 'jira'">
       <span class="finding-state__word">{{ t('agents.findings.filedJira') }}</span>
       <a class="finding-state__link" :href="finding.target.url" target="_blank" rel="noopener">{{ finding.target.key }}</a>
     </template>
@@ -29,6 +35,7 @@ import { RouterLink } from 'vue-router';
 import type { AgentFinding } from '@kermanych/core';
 import { useAssistantOverlay } from 'stores/assistant-overlay';
 import { useNotificationCenter } from 'stores/notification-center';
+import { pullLabel } from '../../lib/delegation';
 
 defineProps<{
   finding: AgentFinding;

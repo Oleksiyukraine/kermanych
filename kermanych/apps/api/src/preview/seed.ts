@@ -229,6 +229,49 @@ export function seedDemo(registry: RegistryService): void {
     acceptanceCriteria: ["Друга сторінка відкривається при 20 рядках"],
   });
 
+  // «Доручення» (docs/specs/2026-12-24-agent-task-delegation.md) on «Темна тема»: one waits for the
+  // decision, one runs, one is merged with the executor's report. The preview has no conversations,
+  // so the cards show on the «Доручення» tab. The executors hold their cards' ids, or the service
+  // would read them as deleted.
+  const executor = (name: string, branch: string, status: SessionStatus, taskId: string) => {
+    const s = registry.createSession({ projectId: acme.id, taskId, name, task: name, worktreePath: "", branch, status, model: "haiku", effort: "low" });
+    registry.addUsage(s.id, { input: 2_100, output: 1_400, cacheRead: 64_000, cacheWrite: 4_200, cost: 0.17 });
+    return s.id;
+  };
+  const doneTask = randomUUID();
+  registry.saveDelegation({
+    ...registry.addDelegation(theme, {
+      title: "Винести палітру графіків у токени теми",
+      text: "У `src/charts/palette.ts:3` кольори задано сталими.\n\n1. Додай токени `chart-1…chart-6` в обидві теми.\n2. `palette.ts` читає їх через `useTheme`.\n\nПеревірка: графіки на `/dashboard` читаються в обох темах.",
+      projectIds: [acme.id],
+      findingIds: [filed.id],
+    }),
+    status: "merged",
+    model: "haiku",
+    effort: "low",
+    taskId: doneTask,
+    executorId: executor("Винести палітру графіків у токени теми", "feature/chart-tokens", "merged", doneTask),
+    report: { summary: "Палітру винесено в токени `chart-1…chart-6`, `src/charts/palette.ts` бере їх із теми.", deviations: "Додано сьомий токен `chart-grid`: лінії сітки теж були сталими.", from: "report" },
+    pulls: [{ projectId: acme.id, state: "merged", number: 212, url: "https://github.com/acme/web/pull/212" }],
+    endedAt: new Date(Date.now() - 40 * 60_000).toISOString(),
+    deliveredAt: new Date(Date.now() - 39 * 60_000).toISOString(),
+  });
+  const runningTask = randomUUID();
+  registry.saveDelegation({
+    ...registry.addDelegation(theme, { title: "Темні варіанти ілюстрацій порожніх станів", text: "Додай темні варіанти для `src/empty/*.svg` і вибір за темою.", projectIds: [acme.id], findingIds: [] }),
+    status: "running",
+    model: "haiku",
+    effort: "low",
+    taskId: runningTask,
+    executorId: executor("Темні варіанти ілюстрацій порожніх станів", "feature/dark-empty-states", "thinking", runningTask),
+  });
+  registry.addDelegation(theme, {
+    title: "Запамʼятовувати вибір теми між сесіями",
+    text: "## Мета\nВибір теми губиться після перезавантаження.\n\n## Що зробити\n- `src/theme/toggle.ts:24` пише в `sessionStorage`, а `src/theme/boot.ts:9` читає з `localStorage`: звести до `localStorage`.\n- Не змінювати назву ключа `acme.theme`.\n\n## Перевірка\nУвімкнути темну тему, перезавантажити сторінку: тема лишається темною.",
+    projectIds: [acme.id],
+    findingIds: [],
+  });
+
   // A second project so the project switcher has something to switch to.
   const kmqRows: Demo[] = [
     // A check that did not happen: the stage is ✗ with the reason, and «Створити ПР» checks again.

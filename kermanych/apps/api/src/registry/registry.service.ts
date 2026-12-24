@@ -6,6 +6,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { mkdirSync } from "node:fs";
 import { Subject } from "rxjs";
+import { FINDING_STATUSES, isDelegationStatus, type Delegation, type DelegationReport, type RepoPull } from "@kermanych/core";
 import { REVIEW_CHECK_DEFAULTS, isReviewCheckReason, isReviewCheckState, isReviewCheckTrigger, readReviewFindings, reviewCounts, type AnalyticsCheckRow, type ReviewCheck, type ReviewCheckSettings } from "@kermanych/core";
 import { isThinkingLevel, isNativeHarness, isAgentLanguage, isSkillImprovementLevel, DEFAULT_SKILL_IMPROVEMENT_LEVEL, isFindingKind, isGitProvider, isPlatform, parseFindingTarget, docsPolicy, combineReportWrites, readMinionResult, isMinionPauseCode, API_ERROR_CODES, clampMinionCap, MINION_CAP_DEFAULT, isDevicePlatform, ACTIVE_STATUSES, validateScheduleSpec, isScheduleRunReaction, SCHEDULE_RUNS_KEEP, SCHEDULE_SLIPS_KEEP, ACTIVITY_SPAN_KINDS, analyticsSessionClass, normalizePrLoopSettings, PR_LOOP_DEFAULTS, isRestartHold } from "@kermanych/core";
 import type { Locale, AgentFinding, LeakHit, PortGuideReview, PortGuideVersion, FindingBaseCheck, FindingBaseCommit, FindingSighting, ProjectFinding, DeviceChoice, DocsPolicy, FindingReport, FindingTarget, GitProvider, LimitPause, LimitPauseSettings, MinionPause, MinionResult, NativeSettings, Platform, Project, QuestionnaireSettings, ResourceDecision, RestartHold, RestartResumeSettings, SelfInstall, Session, SessionDevice, SessionRepo, SessionStatus, ThinkingLevel, Usage, AgentLanguage, SkillImprovementLevel, TaskReportsWrite, TesterSettings, ScheduledTask, ScheduleRun, ScheduleRunReason, ScheduleRunStatus, ScheduleRunTrigger, ScheduleSlip, ActivitySpanKind, ActivitySpanRow, AnalyticsFindingRow, AnalyticsImportState, AnalyticsInput, AnalyticsSessionClass, AnalyticsSessionRow, UsageHourRow, PrLoopSettings, RemotePushSubscription, TestRunStatus, WorktreeSetupRun } from "@kermanych/core";
@@ -527,6 +528,7 @@ type FindingRow = {
   acceptanceCriteria: string;
   suggestedFix: string | null;
   target: string | null;
+  prs: string | null;
   baseCheck: string | null;
   createdAt: string;
   updatedAt: string;
@@ -535,7 +537,7 @@ type FindingRow = {
 // `id`, `status` or `created_at` of its own.
 function findingColumns(t = ""): string {
   const c = t ? `${t}.` : "";
-  return `${c}id as id, ${c}session_id as sessionId, ${c}status as status, ${c}kind as kind, ${c}title as title, ${c}context as context, ${c}evidence as evidence, ${c}acceptance_criteria as acceptanceCriteria, ${c}suggested_fix as suggestedFix, ${c}target as target, ${c}base_check as baseCheck, ${c}created_at as createdAt, ${c}updated_at as updatedAt`;
+  return `${c}id as id, ${c}session_id as sessionId, ${c}status as status, ${c}kind as kind, ${c}title as title, ${c}context as context, ${c}evidence as evidence, ${c}acceptance_criteria as acceptanceCriteria, ${c}suggested_fix as suggestedFix, ${c}target as target, ${c}prs as prs, ${c}base_check as baseCheck, ${c}created_at as createdAt, ${c}updated_at as updatedAt`;
 }
 const FINDING_COLUMNS = findingColumns();
 
@@ -576,13 +578,19 @@ function readBaseCheck(raw: string | null): FindingBaseCheck | undefined {
   }
 }
 
+// An unknown word from a hand-edited row reads as `open`: the operator decides again.
+function findingStatus(raw: string): AgentFinding["status"] {
+  return FINDING_STATUSES.find((s) => s === raw) ?? "open";
+}
+
 function toFinding(r: FindingRow): AgentFinding {
   const target = readTarget(r.target);
+  const prs = r.prs ? readLines(r.prs) : [];
   const baseCheck = readBaseCheck(r.baseCheck);
   return {
     id: r.id,
     sessionId: r.sessionId,
-    status: r.status === "filed" || r.status === "dismissed" ? r.status : "open",
+    status: findingStatus(r.status),
     // An unknown word from an older or hand-edited row reads as the most generic kind.
     kind: isFindingKind(r.kind) ? r.kind : "tech-debt",
     title: r.title,
@@ -591,9 +599,62 @@ function toFinding(r: FindingRow): AgentFinding {
     acceptanceCriteria: readLines(r.acceptanceCriteria),
     ...(r.suggestedFix ? { suggestedFix: r.suggestedFix } : {}),
     ...(target ? { target } : {}),
+    ...(prs.length ? { prs } : {}),
     ...(baseCheck ? { baseCheck } : {}),
     createdAt: r.createdAt,
     updatedAt: r.updatedAt,
+  };
+}
+
+// A `delegations` row (docs/specs/2026-12-24-agent-task-delegation.md).
+type DelegationRow = {
+  id: string;
+  sessionId: string;
+  status: string;
+  title: string;
+  text: string;
+  edited: number;
+  projectIds: string;
+  findingIds: string;
+  model: string | null;
+  effort: string | null;
+  taskId: string | null;
+  executorId: string | null;
+  report: string | null;
+  pulls: string | null;
+  filedBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+  endedAt: string | null;
+  deliveredAt: string | null;
+};
+const DELEGATION_SELECT = `SELECT id, session_id as sessionId, status, title, text, edited, project_ids as projectIds, finding_ids as findingIds, model, effort, task_id as taskId, executor_id as executorId, report, pulls, filed_by as filedBy, created_at as createdAt, updated_at as updatedAt, ended_at as endedAt, delivered_at as deliveredAt FROM delegations`;
+
+/** A delegation with what only the api needs: who filed its card, so another account's cloud is not asked about it. */
+export type StoredDelegation = Delegation & { filedBy?: string };
+
+function toDelegation(r: DelegationRow): StoredDelegation {
+  return {
+    id: r.id,
+    sessionId: r.sessionId,
+    // Only this service writes the column; an unknown word must not become a launchable proposal.
+    status: isDelegationStatus(r.status) ? r.status : "rejected",
+    title: r.title,
+    text: r.text,
+    ...(r.edited ? { edited: true as const } : {}),
+    projectIds: readLines(r.projectIds),
+    findingIds: readLines(r.findingIds),
+    ...(r.model ? { model: r.model } : {}),
+    ...(isThinkingLevel(r.effort) ? { effort: r.effort } : {}),
+    ...(r.taskId ? { taskId: r.taskId } : {}),
+    ...(r.executorId ? { executorId: r.executorId } : {}),
+    ...(r.report ? { report: JSON.parse(r.report) as DelegationReport } : {}),
+    ...(r.pulls ? { pulls: JSON.parse(r.pulls) as RepoPull[] } : {}),
+    ...(r.filedBy ? { filedBy: r.filedBy } : {}),
+    createdAt: r.createdAt,
+    updatedAt: r.updatedAt,
+    ...(r.endedAt ? { endedAt: r.endedAt } : {}),
+    ...(r.deliveredAt ? { deliveredAt: r.deliveredAt } : {}),
   };
 }
 
@@ -602,9 +663,9 @@ function toFinding(r: FindingRow): AgentFinding {
 type ProjectFindingRow = FindingRow & { projectId: string; sessionName: string; sessionBranch: string; minion: number; scheduleId: string | null };
 
 // The columns every session read selects (listSessions, getSession, listActiveSessions).
-const SESSION_SELECT = `SELECT id, project_id as projectId, task_id as taskId, name, task, worktree_path as worktreePath, branch, worktree, base_branch as baseBranch, omp_session_id as ompSessionId, omp_session_file as ompSessionFile, parent_session_id as parentSessionId, kind, model, prefix, runtime, native, deep_analysis, marketer, investigation, feature_port, worktree_config, synergy, synergy_page, minion, minion_result, finding_kind, tester, test_run, schedule_id, schedule_name, effort, status, pr_opened as prOpened, pr_url, pr_opened_at, extra_repos, archived, usage, pending_prompt, worktree_setup, self_install, limit_pause, limit_resumes, turn_open_at, restart_resumes, restart_hold, created_at as createdAt, last_activity_at as lastActivityAt, (SELECT COUNT(*) FROM session_findings f WHERE f.session_id = sessions.id AND f.status = 'open') as open_findings FROM sessions`;
+const SESSION_SELECT = `SELECT id, project_id as projectId, task_id as taskId, name, task, worktree_path as worktreePath, branch, worktree, base_branch as baseBranch, omp_session_id as ompSessionId, omp_session_file as ompSessionFile, parent_session_id as parentSessionId, kind, model, prefix, runtime, native, deep_analysis, marketer, investigation, feature_port, worktree_config, synergy, synergy_page, minion, minion_result, finding_kind, tester, test_run, schedule_id, schedule_name, effort, status, pr_opened as prOpened, pr_url, pr_opened_at, extra_repos, archived, usage, pending_prompt, worktree_setup, self_install, limit_pause, limit_resumes, turn_open_at, restart_resumes, restart_hold, created_at as createdAt, last_activity_at as lastActivityAt, (SELECT COUNT(*) FROM session_findings f WHERE f.session_id = sessions.id AND f.status = 'open') as open_findings, (SELECT COUNT(*) FROM delegations d WHERE d.session_id = sessions.id) as delegations_total, (SELECT COUNT(*) FROM delegations d WHERE d.session_id = sessions.id AND d.status = 'proposed') as delegations_proposed, (SELECT d.session_id FROM delegations d WHERE d.task_id = sessions.task_id) as delegated_by FROM sessions`;
 
-type SessionRow = Omit<Session, "archived" | "worktree" | "usage" | "effort" | "runtime" | "prOpened" | "prUrl" | "prOpenedAt" | "extraRepos" | "native" | "deepAnalysis" | "marketer" | "investigation" | "featurePort" | "worktreeConfig" | "synergy" | "minion" | "minionResult" | "findingKind" | "tester" | "testRun" | "schedule" | "openFindings" | "pendingPrompt" | "worktreeSetup" | "selfInstall" | "limitPause" | "limitResumes" | "turnOpenAt" | "restartResumes" | "restartHold"> & { archived: number; worktree: number; usage: string | null; effort: string | null; runtime: string | null; prOpened: number; pr_url: string | null; pr_opened_at: string | null; extra_repos: string | null; native: number; deep_analysis: number; marketer: number; investigation: number; feature_port: number; worktree_config: number; synergy: number; synergy_page: string | null; minion: number; minion_result: string | null; finding_kind: string | null; tester: number; test_run: string | null; schedule_id: string | null; schedule_name: string | null; open_findings: number; pending_prompt: string | null; worktree_setup: string | null; self_install: string | null; limit_pause: string | null; limit_resumes: number | null; turn_open_at: string | null; restart_resumes: number | null; restart_hold: string | null };
+type SessionRow = { delegations_total: number; delegations_proposed: number; delegated_by: string | null } & Omit<Session, "delegations" | "delegatedBy" | "archived" | "worktree" | "usage" | "effort" | "runtime" | "prOpened" | "prUrl" | "prOpenedAt" | "extraRepos" | "native" | "deepAnalysis" | "marketer" | "investigation" | "featurePort" | "worktreeConfig" | "synergy" | "minion" | "minionResult" | "findingKind" | "tester" | "testRun" | "schedule" | "openFindings" | "pendingPrompt" | "worktreeSetup" | "selfInstall" | "limitPause" | "limitResumes" | "turnOpenAt" | "restartResumes" | "restartHold"> & { archived: number; worktree: number; usage: string | null; effort: string | null; runtime: string | null; prOpened: number; pr_url: string | null; pr_opened_at: string | null; extra_repos: string | null; native: number; deep_analysis: number; marketer: number; investigation: number; feature_port: number; worktree_config: number; synergy: number; synergy_page: string | null; minion: number; minion_result: string | null; finding_kind: string | null; tester: number; test_run: string | null; schedule_id: string | null; schedule_name: string | null; open_findings: number; pending_prompt: string | null; worktree_setup: string | null; self_install: string | null; limit_pause: string | null; limit_resumes: number | null; turn_open_at: string | null; restart_resumes: number | null; restart_hold: string | null };
 
 // SQLite stores the flag as 0/1; hand callers a real boolean. `effort` is validated rather
 // than cast: a row written by an older build (or by hand) must degrade to "not known" —
@@ -624,13 +685,13 @@ type SessionRow = Omit<Session, "archived" | "worktree" | "usage" | "effort" | "
 // `limitPause` / `limitResumes` only while there is one (docs/specs/2026-12-03-usage-limit-pause.md),
 // and `turnOpenAt` / `restartResumes` / `restartHold` only while set
 // (docs/specs/2026-12-05-resume-agents-after-restart.md).
-function sessionOfRow({ native, deep_analysis, marketer, investigation, feature_port, worktree_config, synergy, synergy_page, minion, minion_result, finding_kind, tester, test_run, schedule_id, schedule_name, open_findings, pending_prompt, worktree_setup, self_install, limit_pause, limit_resumes, turn_open_at, restart_resumes, restart_hold, pr_url, pr_opened_at, extra_repos, ...r }: SessionRow): Session {
+function sessionOfRow({ native, deep_analysis, marketer, investigation, feature_port, worktree_config, synergy, synergy_page, minion, minion_result, finding_kind, tester, test_run, schedule_id, schedule_name, open_findings, delegations_total, delegations_proposed, delegated_by, pending_prompt, worktree_setup, self_install, limit_pause, limit_resumes, turn_open_at, restart_resumes, restart_hold, pr_url, pr_opened_at, extra_repos, ...r }: SessionRow): Session {
   const minionResult = readMinionColumn(minion_result);
   const extraRepos = readExtraRepos(extra_repos);
   const worktreeSetup = readWorktreeSetupColumn(worktree_setup);
   const selfInstall = readSelfInstallColumn(self_install);
   const limitPause = readLimitPauseColumn(limit_pause);
-  return { ...r, ...(native ? { native: true } : {}), ...(deep_analysis ? { deepAnalysis: true } : {}), ...(marketer ? { marketer: true } : {}), ...(investigation ? { investigation: true } : {}), ...(feature_port ? { featurePort: true } : {}), ...(worktree_config ? { worktreeConfig: true } : {}), ...(synergy ? { synergy: synergy_page ? { page: synergy_page } : {} } : {}), ...(minion ? { minion: true } : {}), ...(minionResult ? { minionResult } : {}), ...(isFindingKind(finding_kind) ? { findingKind: finding_kind } : {}), ...(tester ? { tester: true } : {}), ...(test_run ? { testRun: test_run } : {}), ...(schedule_id ? { schedule: { id: schedule_id, name: schedule_name ?? "" } } : {}), ...(open_findings ? { openFindings: open_findings } : {}), ...(pending_prompt !== null ? { pendingPrompt: pending_prompt } : {}), ...(worktreeSetup ? { worktreeSetup } : {}), ...(selfInstall ? { selfInstall } : {}), ...(limitPause ? { limitPause } : {}), ...(limit_resumes ? { limitResumes: limit_resumes } : {}), ...(turn_open_at ? { turnOpenAt: turn_open_at } : {}), ...(restart_resumes ? { restartResumes: restart_resumes } : {}), ...(isRestartHold(restart_hold) ? { restartHold: restart_hold } : {}), ...(pr_url ? { prUrl: pr_url } : {}), ...(pr_opened_at ? { prOpenedAt: pr_opened_at } : {}), ...(extraRepos ? { extraRepos } : {}), archived: r.archived !== 0, worktree: r.worktree !== 0, prOpened: r.prOpened !== 0, taskId: r.taskId ?? undefined, model: r.model ?? undefined, prefix: r.prefix ?? undefined, runtime: isNativeHarness(r.runtime) ? r.runtime : undefined, effort: isThinkingLevel(r.effort) ? r.effort : undefined, usage: readUsage(r.usage) };
+  return { ...r, ...(native ? { native: true } : {}), ...(deep_analysis ? { deepAnalysis: true } : {}), ...(marketer ? { marketer: true } : {}), ...(investigation ? { investigation: true } : {}), ...(feature_port ? { featurePort: true } : {}), ...(worktree_config ? { worktreeConfig: true } : {}), ...(synergy ? { synergy: synergy_page ? { page: synergy_page } : {} } : {}), ...(minion ? { minion: true } : {}), ...(minionResult ? { minionResult } : {}), ...(isFindingKind(finding_kind) ? { findingKind: finding_kind } : {}), ...(tester ? { tester: true } : {}), ...(test_run ? { testRun: test_run } : {}), ...(schedule_id ? { schedule: { id: schedule_id, name: schedule_name ?? "" } } : {}), ...(open_findings ? { openFindings: open_findings } : {}), ...(delegations_total ? { delegations: { total: delegations_total, proposed: delegations_proposed } } : {}), ...(delegated_by ? { delegatedBy: delegated_by } : {}), ...(pending_prompt !== null ? { pendingPrompt: pending_prompt } : {}), ...(worktreeSetup ? { worktreeSetup } : {}), ...(selfInstall ? { selfInstall } : {}), ...(limitPause ? { limitPause } : {}), ...(limit_resumes ? { limitResumes: limit_resumes } : {}), ...(turn_open_at ? { turnOpenAt: turn_open_at } : {}), ...(restart_resumes ? { restartResumes: restart_resumes } : {}), ...(isRestartHold(restart_hold) ? { restartHold: restart_hold } : {}), ...(pr_url ? { prUrl: pr_url } : {}), ...(pr_opened_at ? { prOpenedAt: pr_opened_at } : {}), ...(extraRepos ? { extraRepos } : {}), archived: r.archived !== 0, worktree: r.worktree !== 0, prOpened: r.prOpened !== 0, taskId: r.taskId ?? undefined, model: r.model ?? undefined, prefix: r.prefix ?? undefined, runtime: isNativeHarness(r.runtime) ? r.runtime : undefined, effort: isThinkingLevel(r.effort) ? r.effort : undefined, usage: readUsage(r.usage) };
 }
 
 @Injectable()
@@ -1156,6 +1217,23 @@ export class RegistryService {
     } catch {
       /* column already exists */
     }
+    // «Доручення» (docs/specs/2026-12-24-agent-task-delegation.md, decision 10): the merged pull
+    // requests of a `resolved` finding, a JSON list of addresses.
+    try {
+      this.db.exec(`ALTER TABLE session_findings ADD COLUMN prs TEXT`);
+    } catch {
+      /* column already exists */
+    }
+    // The tasks agents hand over (decision 6). Local only, like the findings. `session_id` is the
+    // author, `task_id` the board card once filed, `executor_id` the newest session that ran it;
+    // `project_ids` / `finding_ids` are JSON string arrays, `report` a JSON DelegationReport,
+    // `pulls` a JSON RepoPull[]. `delivered_at` NULL on a result: the author has not been told yet.
+    this.db.exec(
+      `CREATE TABLE IF NOT EXISTS delegations (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, status TEXT NOT NULL, title TEXT NOT NULL, text TEXT NOT NULL, edited INTEGER NOT NULL DEFAULT 0, project_ids TEXT NOT NULL, finding_ids TEXT NOT NULL, model TEXT, effort TEXT, task_id TEXT UNIQUE, executor_id TEXT, report TEXT, pulls TEXT, filed_by TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, ended_at TEXT, delivered_at TEXT)`,
+    );
+    this.db.exec(`CREATE INDEX IF NOT EXISTS delegations_session_idx ON delegations (session_id)`);
+    // What the operator last launched a delegation on, per project (decision 4).
+    this.db.exec(`CREATE TABLE IF NOT EXISTS delegation_models (project_id TEXT PRIMARY KEY, model TEXT, effort TEXT)`);
     // Another session's agent saw a finding's problem again and added its evidence instead of a
     // new report (decision 4). Removed with the finding, and with the session that added it.
     this.db.exec(
@@ -1680,6 +1758,8 @@ export class RegistryService {
       .run(id, id);
     this.db.prepare(`DELETE FROM session_findings WHERE session_id IN (SELECT id FROM sessions WHERE project_id = ?)`).run(id);
     this.db.prepare(`DELETE FROM port_guides WHERE session_id IN (SELECT id FROM sessions WHERE project_id = ?)`).run(id);
+    this.db.prepare(`DELETE FROM delegations WHERE session_id IN (SELECT id FROM sessions WHERE project_id = ?)`).run(id);
+    this.db.prepare(`DELETE FROM delegation_models WHERE project_id = ?`).run(id);
     // A session's own loop rows, and those of its linked repositories (`<session id>#…`).
     for (const table of ["pr_loop", "pr_loop_seen"])
       this.db
@@ -2015,6 +2095,10 @@ export class RegistryService {
     this.db.prepare(`DELETE FROM finding_sightings WHERE session_id = ? OR finding_id IN (SELECT id FROM session_findings WHERE session_id = ?)`).run(id, id);
     this.db.prepare(`DELETE FROM session_findings WHERE session_id = ?`).run(id);
     this.db.prepare(`DELETE FROM port_guides WHERE session_id = ?`).run(id);
+    // An author's delegations go with it, but one a session runs stays while that session does: it
+    // is what keeps the executor an executor, and what resolves the findings at the merge.
+    this.db.prepare(`DELETE FROM delegations WHERE session_id = ? AND executor_id IS NULL`).run(id);
+    this.db.prepare(`DELETE FROM delegations WHERE executor_id = ? AND session_id NOT IN (SELECT id FROM sessions WHERE id != ?)`).run(id, id);
     this.deleteSessionPrLoops(id);
     this.db.prepare(`DELETE FROM sessions WHERE id = ?`).run(id);
   }
@@ -2213,7 +2297,7 @@ export class RegistryService {
     ).map(
       (r): AnalyticsFindingRow => ({
         kind: isFindingKind(r.kind) ? r.kind : "tech-debt",
-        status: r.status === "filed" || r.status === "dismissed" ? r.status : "open",
+        status: findingStatus(r.status),
         createdAt: r.created_at,
       }),
     );
@@ -2370,6 +2454,112 @@ export class RegistryService {
       .prepare(`UPDATE session_findings SET status = ?, target = ?, updated_at = ? WHERE id = ?`)
       .run(next.status, target, now, id);
     return this.withSightings([toFinding({ ...row, status: next.status, target, updatedAt: now })])[0]!;
+  }
+
+  // ── «Доручення» (docs/specs/2026-12-24-agent-task-delegation.md) ─────────────────────────────
+
+  addDelegation(sessionId: string, d: Pick<Delegation, "title" | "text" | "projectIds" | "findingIds">): StoredDelegation {
+    const now = new Date().toISOString();
+    const id = randomUUID();
+    this.db
+      .prepare(`INSERT INTO delegations (id, session_id, status, title, text, project_ids, finding_ids, created_at, updated_at) VALUES (?,?,'proposed',?,?,?,?,?,?)`)
+      .run(id, sessionId, d.title, d.text, JSON.stringify(d.projectIds), JSON.stringify(d.findingIds), now, now);
+    return { id, sessionId, status: "proposed", ...d, createdAt: now, updatedAt: now };
+  }
+
+  getDelegation(id: string): StoredDelegation | undefined {
+    const row = this.stmt(`${DELEGATION_SELECT} WHERE id = ?`).get(id) as DelegationRow | undefined;
+    return row && toDelegation(row);
+  }
+
+  /** The delegation a board card was filed from. */
+  delegationOfTask(taskId: string): StoredDelegation | undefined {
+    const row = this.stmt(`${DELEGATION_SELECT} WHERE task_id = ?`).get(taskId) as DelegationRow | undefined;
+    return row && toDelegation(row);
+  }
+
+  /** A session's delegations in the order its agent proposed them. */
+  listDelegations(sessionId: string): StoredDelegation[] {
+    return (this.stmt(`${DELEGATION_SELECT} WHERE session_id = ? ORDER BY created_at, rowid`).all(sessionId) as DelegationRow[]).map(toDelegation);
+  }
+
+  /** Every launched delegation that is not merged: its result can still come, or change. */
+  unsettledDelegations(): StoredDelegation[] {
+    return (this.stmt(`${DELEGATION_SELECT} WHERE status IN ('filed','running','closed','finished','stopped','removed') ORDER BY created_at, rowid`).all() as DelegationRow[]).map(toDelegation);
+  }
+
+  /** The results, and the rejections, their authors have not been told of, oldest result first. */
+  undeliveredDelegations(): StoredDelegation[] {
+    return (
+      this.stmt(
+        `${DELEGATION_SELECT} WHERE delivered_at IS NULL AND status IN ('merged','closed','finished','stopped','removed','rejected') ORDER BY COALESCE(ended_at, updated_at), rowid`,
+      ).all() as DelegationRow[]
+    ).map(toDelegation);
+  }
+
+  /** Write a delegation whole; `updatedAt` is stamped here. */
+  saveDelegation(d: StoredDelegation): StoredDelegation {
+    const updatedAt = new Date().toISOString();
+    this.stmt(
+      `UPDATE delegations SET status = ?, title = ?, text = ?, edited = ?, project_ids = ?, model = ?, effort = ?, task_id = ?, executor_id = ?, report = ?, pulls = ?, filed_by = ?, updated_at = ?, ended_at = ?, delivered_at = ? WHERE id = ?`,
+    ).run(
+      d.status,
+      d.title,
+      d.text,
+      d.edited ? 1 : 0,
+      JSON.stringify(d.projectIds),
+      d.model ?? null,
+      d.effort ?? null,
+      d.taskId ?? null,
+      d.executorId ?? null,
+      d.report ? JSON.stringify(d.report) : null,
+      d.pulls ? JSON.stringify(d.pulls) : null,
+      d.filedBy ?? null,
+      updatedAt,
+      d.endedAt ?? null,
+      d.deliveredAt ?? null,
+      d.id,
+    );
+    return { ...d, updatedAt };
+  }
+
+  /** What the last delegation in the project was launched on; undefined before the first one. */
+  delegationModel(projectId: string): { model?: string; effort?: ThinkingLevel } | undefined {
+    const row = this.db.prepare(`SELECT model, effort FROM delegation_models WHERE project_id = ?`).get(projectId) as { model: string | null; effort: string | null } | undefined;
+    return row && { ...(row.model ? { model: row.model } : {}), ...(isThinkingLevel(row.effort) ? { effort: row.effort } : {}) };
+  }
+
+  setDelegationModel(projectId: string, choice: { model?: string; effort?: ThinkingLevel }): void {
+    this.db.prepare(`INSERT OR REPLACE INTO delegation_models (project_id, model, effort) VALUES (?,?,?)`).run(projectId, choice.model ?? null, choice.effort ?? null);
+  }
+
+  /** The newest agent session that runs a board card. */
+  sessionOfTask(taskId: string): Session | undefined {
+    const row = this.stmt(`${SESSION_SELECT} WHERE task_id = ? AND kind = 'agent' ORDER BY created_at DESC, rowid DESC LIMIT 1`).get(taskId) as SessionRow | undefined;
+    return row && sessionOfRow(row);
+  }
+
+  // Decision 10: the findings a delegation closes follow its card. Each answers the sessions whose
+  // open count or rows changed. Only the findings that point at the card move: one the operator
+  // filed or dismissed on their own keeps that decision.
+  fileFindingsTo(ids: readonly string[], taskId: string): string[] {
+    return this.moveFindings(ids, `status = 'open'`, [], { status: "filed", target: JSON.stringify({ kind: "board", taskId }), prs: null });
+  }
+
+  resolveFindingsOf(ids: readonly string[], taskId: string, prs: readonly string[]): string[] {
+    return this.moveFindings(ids, `status = 'filed' AND json_extract(target, '$.taskId') = ?`, [taskId], { status: "resolved", target: JSON.stringify({ kind: "board", taskId }), prs: JSON.stringify(prs) });
+  }
+
+  reopenFindingsOf(ids: readonly string[], taskId: string): string[] {
+    return this.moveFindings(ids, `status = 'filed' AND json_extract(target, '$.taskId') = ?`, [taskId], { status: "open", target: null, prs: null });
+  }
+
+  private moveFindings(ids: readonly string[], where: string, args: string[], to: { status: AgentFinding["status"]; target: string | null; prs: string | null }): string[] {
+    if (!ids.length) return [];
+    const rows = this.db
+      .prepare(`UPDATE session_findings SET status = ?, target = ?, prs = ?, updated_at = ? WHERE id IN (SELECT value FROM json_each(?)) AND ${where} RETURNING session_id as sessionId`)
+      .all(to.status, to.target, to.prs, new Date().toISOString(), JSON.stringify(ids), ...args) as { sessionId: string }[];
+    return [...new Set(rows.map((r) => r.sessionId))];
   }
 
   // Queue (or replace) the pending cloud status for a task. Resetting `attempts` is

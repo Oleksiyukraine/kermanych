@@ -36,7 +36,7 @@ const SIMILAR_NAMED = 3;
 /** One finding as an agent reads it: `[status → where] (kind) title`. */
 export function findingLine(f: AgentFinding): string {
   const t = f.target;
-  const where = t?.kind === "jira" ? ` → Jira ${t.key}` : t?.kind === "plane" ? ` → Plane ${t.key}` : t?.kind === "board" ? " → board card" : "";
+  const where = f.prs ? ` → ${f.prs.join(", ")}` : t?.kind === "jira" ? ` → Jira ${t.key}` : t?.kind === "plane" ? ` → Plane ${t.key}` : t?.kind === "board" ? " → board card" : "";
   return `[${f.status}${where}] (${f.kind}) ${f.title}`;
 }
 
@@ -98,7 +98,7 @@ export function findingTools(language: AgentLanguage | undefined) {
     {
       name: "list_findings",
       description:
-        "The findings of this project, from every session, in every state: open (waiting for the operator), filed (with the board card, Jira key or Plane key it became) and dismissed. " +
+        "The findings of this project, from every session, in every state: open (waiting for the operator), filed (with the board card, Jira key or Plane key it became), resolved (with the pull requests that were merged for it) and dismissed. " +
         `This session's come first, then the other sessions' newest first (the latest ${PROJECT_FINDINGS_LISTED}); \`search\` finds older ones. ` +
         "Call it before report_finding so nobody reports the same problem twice.",
       inputSchema: {

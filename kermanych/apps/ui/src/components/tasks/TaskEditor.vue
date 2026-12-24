@@ -495,7 +495,7 @@ import { useBoard } from 'stores/board';
 import { useAuth } from 'stores/auth';
 import { useAssistantOverlay } from 'stores/assistant-overlay';
 import { useOnboarding } from 'stores/onboarding';
-import { ASSIGNMENT_REFUSALS } from '../../lib/cloud-errors';
+import { launchErrorText } from '../../lib/launch-error';
 import { api } from '../../lib/api';
 import { confirmAction } from '../../lib/confirm';
 import { handleOf } from '../../lib/members';
@@ -1286,30 +1286,6 @@ function bindRepo(): void {
   if (id) onb.openWizard({ mode: 'connect', projectId: id, doneLabel: t('taskEditor.bindDone'), onDone: () => undefined });
 }
 
-// Every refusal `POST /sessions/from-task` can produce, phrased for the person who pressed the
-// button; anything else is shown as the api said it. A dropped connection is a TypeError whose
-// message is the browser's own English text.
-function launchErrorText(e: unknown): string {
-  if (e instanceof TypeError) return t('taskEditor.launchError.unreachable');
-  const raw = errorText(e);
-  const refusal = ASSIGNMENT_REFUSALS[raw];
-  if (refusal) return t(refusal);
-  switch (raw) {
-    case 'task not found':
-      return t('taskEditor.launchError.notFound');
-    case 'task already claimed':
-      return t('taskEditor.launchError.claimed');
-    case 'task is already running':
-      return t('taskEditor.launchError.running');
-    case 'not signed in':
-      return t('taskEditor.launchError.notSignedIn');
-    case 'project not bound':
-      return t('agents.hints.bind');
-    default:
-      return raw;
-  }
-}
-
 function canForceStop(c: Task): boolean {
   if (!isActive(c)) return false;
   return (!!auth.user && c.assigneeId === auth.user.id) || projects.isOwner(c.projectId);
@@ -1424,7 +1400,7 @@ async function fileCard(launch: boolean): Promise<void> {
     );
   } catch (e) {
     // The card is saved either way; the editor stays open on it, so a retry launches the same card.
-    throw new Error(launchErrorText(e));
+    throw new Error(launchErrorText(t, e));
   }
   close(false);
   // A multi-repo session is listed under its workspace only: revealSession moves the scope there.

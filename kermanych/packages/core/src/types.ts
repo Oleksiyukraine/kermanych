@@ -9,6 +9,7 @@ import type { NativeHarness } from "./runtime";
 import type { MachineAlert } from "./machine-profile";
 import type { MinionResult, MinionState } from "./minion";
 import type { PortGuideVersion } from "./feature-port";
+import type { Delegation } from "./delegation";
 import type { FindingKind } from "./findings";
 import type { GitCloneState } from "./git-setup";
 import type { QaChecklist } from "./task-actions";
@@ -189,6 +190,13 @@ export type Session = {
   // still wait for the operator (status `open`). Counted by the registry on every read, never
   // written through updateSession. Absent or 0 means nothing waits.
   openFindings?: number;
+  // «Доручення» (docs/specs/2026-12-24-agent-task-delegation.md): how many tasks this session's agent
+  // handed over, and how many of them wait for the operator. Counted by the registry on every read
+  // like `openFindings`; absent when there are none.
+  delegations?: { total: number; proposed: number };
+  // The session that delegated the card this one runs. Read by the card, never written through
+  // updateSession; absent for every other session.
+  delegatedBy?: string;
   // Live-only: «Секрети під замком» (docs/specs/2026-12-16-session-secrets.md). What Kermanych
   // registered with omp as reversible secrets for the running child — the labels only (a `.env`
   // variable name, «GIT_TOKEN», a test account's name), never a value; the model sees each of
@@ -502,6 +510,9 @@ export type ServerEvent =
   // A «Перенесення фічі» session's guide version was handed over or its checks moved on
   // (docs/specs/2026-12-15-feature-port-guide.md, decisions 4–7): the version as it is now.
   | { type: "port_guide_update"; sessionId: string; guide: PortGuideVersion }
+  // A delegation of `sessionId`'s agent was proposed or moved on
+  // (docs/specs/2026-12-24-agent-task-delegation.md): the delegation as it is now.
+  | { type: "delegation_update"; sessionId: string; delegation: Delegation }
   // The api wrote a card's QA checklist (docs/specs/2026-11-04-qa-tester-agent.md): a tester
   // verdict, a checklist the tester or «Створити ПР» composed, or verdicts cleared at a run's
   // start. Carries the checklist as written, so an open QA tab updates without re-reading the

@@ -263,6 +263,23 @@ describe("prCheck: which sessions are checked", () => {
   });
 });
 
+// «Доручення» (docs/specs/2026-12-24-agent-task-delegation.md, decision 8) follows a pull request
+// past the session's end.
+describe("prOutcome", () => {
+  it("reads the pull request of a finished session, whose worktree is gone", async () => {
+    const { id } = await seed({ prUrl: "https://github.com/o/r/pull/7", status: "merged", worktreePath: "" });
+    github((u) => (isPull(u, 7) ? { json: pull(7, { merged: true }) } : { status: 500 }));
+    expect(await sup.prOutcome(id)).toMatchObject({ state: "merged", number: 7, url: "https://github.com/o/r/pull/7" });
+  });
+
+  it("asks nobody about a session that opened none", async () => {
+    const { id } = await seed({ prOpened: false });
+    github(() => ({ status: 500 }));
+    expect(await sup.prOutcome(id)).toEqual({ state: "unsupported" });
+    expect(calls).toHaveLength(0);
+  });
+});
+
 describe("prCheck: credentials", () => {
   it("sends the project's GIT_TOKEN as a bearer token", async () => {
     const { id } = await seed({ prUrl: "https://github.com/o/r/pull/7" });

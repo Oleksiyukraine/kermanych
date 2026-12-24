@@ -21,6 +21,7 @@ import type {
   TesterSettings,
   SynergyStepsView,
   PortGuideVersion,
+  Delegation,
 } from '@kermanych/core';
 import { connectSocket } from '../lib/socket';
 import { locale } from '../lib/locale';
@@ -184,6 +185,10 @@ export const useOrchestrator = defineStore('orchestrator', () => {
   // guide versions, ascending; read when the session opens, kept current by `port_guide_update`.
   // Absent: not read yet.
   const portGuides = ref<Record<string, PortGuideVersion[]>>({});
+  // «Доручення» (docs/specs/2026-12-24-agent-task-delegation.md): the tasks each session's agent
+  // handed over, oldest first; read when a card or the tab first shows, kept current by
+  // `delegation_update`. Absent: not read yet.
+  const delegations = ref<Record<string, Delegation[]>>({});
   const toasts = ref<Toast[]>([]);
   // The omp model catalog for THIS machine (see loadModels). Empty until it lands, and while omp
   // is missing or signed out: the pickers then hold only «за замовчуванням», with the reason under
@@ -288,6 +293,8 @@ export const useOrchestrator = defineStore('orchestrator', () => {
       }
       snapshotReceived.value = true;
       previews.value = e.previews;
+      // What moved while this window was disconnected is unknown: what is on screen reads again.
+      delegations.value = {};
     } else if (e.type === 'project_update') {
       projects.value = [
         ...projects.value.filter((p) => p.id !== e.project.id),
@@ -352,6 +359,7 @@ export const useOrchestrator = defineStore('orchestrator', () => {
       // only ever added to it.
       dropTranscripts([e.sessionId]);
       if (portGuides.value[e.sessionId]) portGuides.value = withoutKey(portGuides.value, e.sessionId);
+      if (delegations.value[e.sessionId]) delegations.value = withoutKey(delegations.value, e.sessionId);
       // Free the removed session's subagent tree too, exactly as the transcript above.
       if (subagents.value[e.sessionId]) {
         const next = { ...subagents.value };
@@ -393,6 +401,8 @@ export const useOrchestrator = defineStore('orchestrator', () => {
       // A new version, or a version whose review finished. Only a read session keeps them: one
       // never opened reads them all when it opens.
       putPortGuide(e.sessionId, e.guide);
+    } else if (e.type === 'delegation_update') {
+      putDelegation(e.delegation);
     } else if (e.type === 'conflict_fix') {
       // «Виправити» on a PR conflict (docs/specs/2026-12-02-status-line-conflict-fix.md, decision 6):
       // the api's push, done or failed. The only word a native session gets of it.
@@ -767,6 +777,32 @@ export const useOrchestrator = defineStore('orchestrator', () => {
     }
   }
 
+  // One delegation, new or moved on, into a session whose list was read (see `delegations`).
+  function putDelegation(d: Delegation): void {
+    const list = delegations.value[d.sessionId];
+    if (!list) return;
+    const next = list.some((x) => x.id === d.id) ? list.map((x) => (x.id === d.id ? d : x)) : [...list, d];
+    delegations.value = { ...delegations.value, [d.sessionId]: next };
+  }
+
+  // Several cards of one log ask at once: one request answers them all. A failed first read leaves
+  // an empty list, as `loadPortGuides` does.
+  const delegationReads = new Map<string, Promise<void>>();
+  function loadDelegations(id: string): Promise<void> {
+    const running = delegationReads.get(id);
+    if (running) return running;
+    const read = api
+      .delegations(id)
+      .then((list) => void (delegations.value = { ...delegations.value, [id]: list }))
+      .catch((e: unknown) => {
+        delegations.value = { ...delegations.value, [id]: [] };
+        notify(e instanceof Error ? e.message : String(e), 'error');
+      })
+      .finally(() => delegationReads.delete(id));
+    delegationReads.set(id, read);
+    return read;
+  }
+
   async function loadTranscript(id: string) {
     const entries = await api.loadTranscript(id);
     putTranscript(id, entries);
@@ -1076,6 +1112,9 @@ export const useOrchestrator = defineStore('orchestrator', () => {
     portGuides,
     loadPortGuides,
     putPortGuide,
+    delegations,
+    loadDelegations,
+    putDelegation,
     outgoing,
     snapshotReceived,
     selectedProjectId,

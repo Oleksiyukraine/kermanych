@@ -11,7 +11,9 @@ import { renderTicketDescription } from "./management-actions";
 export const FINDING_KINDS = ["bug", "security", "tech-debt", "docs"] as const;
 export type FindingKind = (typeof FINDING_KINDS)[number];
 
-export const FINDING_STATUSES = ["open", "filed", "dismissed"] as const;
+// `resolved`: the work the finding was handed over with is merged
+// (docs/specs/2026-12-24-agent-task-delegation.md, decision 10); `prs` names the pull requests.
+export const FINDING_STATUSES = ["open", "filed", "resolved", "dismissed"] as const;
 export type FindingStatus = (typeof FINDING_STATUSES)[number];
 
 // The kanban card's title limit the Менеджмент tickets keep too.
@@ -74,12 +76,16 @@ export type FindingBaseCommit = { sha: string; subject: string; at: string };
  */
 export type FindingBaseCheck = { at: string; paths: string[]; commits: FindingBaseCommit[] };
 
-/** One stored finding. `target` is present exactly when `status` is `filed`. */
+/**
+ * One stored finding. `target` is present exactly when `status` is `filed` or `resolved`, `prs`
+ * (the merged pull requests' addresses) only when it is `resolved`.
+ */
 export type AgentFinding = FindingReport & {
   id: string;
   sessionId: string;
   status: FindingStatus;
   target?: FindingTarget;
+  prs?: string[];
   // Other sightings of the same problem, oldest first; absent when there are none.
   sightings?: FindingSighting[];
   baseCheck?: FindingBaseCheck;

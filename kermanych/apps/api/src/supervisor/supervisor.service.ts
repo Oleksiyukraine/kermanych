@@ -65,6 +65,7 @@ import {
   reduceStatus,
   ACTIVE_STATUSES,
   UNFINISHED_STATUSES,
+  delegationContract,
   finalReply,
   limitStopOf,
   limitClock,
@@ -1366,6 +1367,12 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
   // says the same for the other machines, but this machine's own push may not have landed yet.
   runsTask(taskId: string): boolean {
     return this.rowsInPlay().some((s) => s.taskId === taskId && UNFINISHED_STATUSES.includes(this.merge(s).status));
+  }
+
+  // Send a session to the UI again: another service changed what its row counts (a delegation, a
+  // finding it resolved).
+  refresh(id: string): void {
+    this.pushUpdate(id);
   }
 
   // An event of another service on the same stream the socket forwards (MinionService's state).
@@ -2893,7 +2900,12 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
         // A cross-repo session's opening names its repositories, their paths and roles (decision 6).
         // It and the directives go behind OPENING_ADDENDUM_NOTE, and so does the row's own text when
         // the opening differs from it, so a log rebuilt from omp's history shows the live row.
-        rpc.prompt(withOpeningAddendum(opening, [cross.block, directives].filter(Boolean).join("\n\n"), firstPrompt), images);
+        // The executor of a «Доручення» learns whom it works for and how to report back
+        // (docs/specs/2026-12-24-agent-task-delegation.md, decision 7).
+        const delegation = saved.taskId ? this.registry.delegationOfTask(saved.taskId) : undefined;
+        const author = delegation && this.registry.getSession(delegation.sessionId);
+        const contract = author ? delegationContract(author.name) : "";
+        rpc.prompt(withOpeningAddendum(opening, [cross.block, contract, directives].filter(Boolean).join("\n\n"), firstPrompt), images);
         // A minion run's time cap counts from this spawn to its first verdict (decision 9); a
         // scheduled run's from this spawn to its end.
         if (saved.minion) this.startMinionClock(id);
@@ -4516,6 +4528,21 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
       throw err;
     }
     this.pushUpdate(id);
+  }
+
+  // «Доручення» (docs/specs/2026-12-24-agent-task-delegation.md, decision 9): the results that waited
+  // for the author, as one message. DelegationService has checked that no turn of it runs.
+  async sendDelegationResults(id: string, text: string): Promise<void> {
+    await this.sendAsKermanych(id, text, "prompt");
+  }
+
+  // The agent's last answer, from the live log or omp's file: what a session that reported nothing
+  // itself is quoted by. Works for a finished session too, whose log the UI no longer reads.
+  async lastReply(id: string): Promise<string | undefined> {
+    const live = this.map.get(id)?.transcript;
+    if (live?.length) return finalReply(live)?.text;
+    const messages = await this.fileMessages(this.registry.getSession(id)?.ompSessionFile);
+    return messages && finalReply(messagesToTranscript(messages, { skillSource: this.skillSource(id) }).entries)?.text;
   }
 
   // Every session as the UI sees it (live status, slot wait, loopTurn), the whole history.
@@ -7314,7 +7341,18 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
       (s.worktree && !s.worktreePath) || !g?.localRepoPath
     )
       return { state: "unsupported" };
-    const repos = this.prRepos(s);
+    return this.checkPulls(s, this.prRepos(s));
+  }
+
+  // How a session's pull requests stand, whatever state the session is in — a finished one's
+  // included, whose worktrees are gone and whose repositories are then read in their checkouts
+  // («Доручення», docs/specs/2026-12-24-agent-task-delegation.md, decision 8).
+  async prOutcome(id: string): Promise<PrCheck> {
+    const s = this.registry.getSession(id);
+    return s?.prOpened ? this.checkPulls(s, this.prRepos(s, { retired: true })) : { state: "unsupported" };
+  }
+
+  private async checkPulls(s: Session, repos: SessionPrRepo[]): Promise<PrCheck> {
     if (repos.length === 1) return this.repoPrCheck(s, repos[0]!);
     const pulls: RepoPull[] = [];
     const leftover = { dirty: false, unpushed: false };
@@ -7332,20 +7370,21 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
   }
 
   // The repositories a session's pull requests live in: its own, then every other one whose
-  // worktree is on disk (docs/specs/2026-12-05-multi-repo-tasks.md). Shared with «Петля після ПР».
-  prRepos(s: Session): SessionPrRepo[] {
+  // worktree is on disk (docs/specs/2026-12-05-multi-repo-tasks.md) — or, with `retired`, whose
+  // worktree the finished session gave back. Shared with «Петля після ПР».
+  prRepos(s: Session, opts: { retired?: boolean } = {}): SessionPrRepo[] {
     const g = this.registry.listProjects().find((p) => p.id === s.projectId);
     if (!g?.localRepoPath) return [];
     const apart = !!sessionFolderOf(s);
     return [
       { projectId: g.id, name: g.name, repoPath: g.localRepoPath, dir: s.worktreePath || g.localRepoPath, base: s.baseBranch || g.defaultBranch || "", ...(s.prUrl ? { prUrl: s.prUrl } : {}), linked: false, apart },
       ...this.linkedRepos(s)
-        .repos.filter((r) => r.repo.worktreePath)
+        .repos.filter((r) => r.repo.worktreePath || opts.retired)
         .map(({ repo, project }) => ({
           projectId: project.id,
           name: project.name,
           repoPath: project.localRepoPath,
-          dir: repo.worktreePath,
+          dir: repo.worktreePath || project.localRepoPath,
           base: repo.baseBranch || project.defaultBranch || "",
           ...(repo.prUrl ? { prUrl: repo.prUrl } : {}),
           linked: true,
@@ -7399,7 +7438,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
   // Whether a repository's branch carries anything its base lacks: commits, or uncommitted work.
   private async hasBranchWork(r: SessionPrRepo, branch: string): Promise<boolean> {
     if (r.base && (await this.worktree.aheadCount(r.repoPath, r.base, branch)) > 0) return true;
-    return this.worktree.hasUncommitted(r.dir);
+    // A finished session's repository is read in the operator's checkout: its changes are not the branch's.
+    return r.dir !== r.repoPath && this.worktree.hasUncommitted(r.dir);
   }
 
   // The host side of a pull request, shared by the merged-PR check, «Петля після ПР»
