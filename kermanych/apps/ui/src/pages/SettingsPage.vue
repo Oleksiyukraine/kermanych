@@ -481,8 +481,10 @@
             :options="defaultModelPickOptions"
             :placeholder="t('settings.defaults.placeholder')"
             :disabled="cloudLocked"
+            :loading="store.modelsLoading"
             searchable
           />
+          <ModelCatalogNote />
           <KSelect
             v-model="draft.defaultEffort"
             :label="t('settings.defaults.effort')"
@@ -1394,6 +1396,7 @@ import KTopNav from 'components/kit/KTopNav.vue';
 import KCount from 'components/kit/KCount.vue';
 import KField from 'components/kit/KField.vue';
 import KSelect, { type KSelectOption } from 'components/kit/KSelect.vue';
+import ModelCatalogNote from 'components/ModelCatalogNote.vue';
 import KColorPicker from 'components/kit/KColorPicker.vue';
 import KEmojiPicker from 'components/kit/KEmojiPicker.vue';
 import KEnvEditor from 'components/kit/KEnvEditor.vue';

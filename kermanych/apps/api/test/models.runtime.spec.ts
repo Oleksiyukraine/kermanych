@@ -32,6 +32,23 @@ describe("ModelsService catalog", () => {
   });
 });
 
+// omp signed out (or not answering) when the app started, then `omp login`: the next read has to
+// see the models, not the empty answer from before the login.
+describe("ModelsService after an empty catalog", () => {
+  it.each([
+    ["signed out", { models: [] }],
+    ["unreadable", undefined],
+  ])("reads omp again (%s)", async (_name, first) => {
+    const svc = new ModelsService();
+    const answers: unknown[] = [first, OMP_RAW];
+    // `readOmp` is private, so the compiler cannot see it here — a narrow named cast.
+    const seam = svc as unknown as { readOmp: () => Promise<unknown> };
+    seam.readOmp = async () => answers.shift();
+    expect(await svc.list()).toEqual([]);
+    expect((await svc.list()).map((m) => m.id)).toEqual(["gpt-5"]);
+  });
+});
+
 describe("ModelsService.validModel", () => {
   it("drops a model omp's catalog does not list", async () => {
     const { svc } = svcWith(OMP_RAW);

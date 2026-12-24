@@ -6,8 +6,9 @@ import { mapOmpModels } from "./omp-models";
 
 // The catalog is a local sqlite-backed read of what omp itself was built with: it changes
 // only when omp is updated or `omp models refresh` runs, so five minutes is still a current
-// answer — and the picker is opened on every task form. Failures are cached under the same
-// TTL: a machine without `omp` on PATH must not fork a doomed 126 MB process per render.
+// answer — and the picker is opened on every task form. Only a catalog with models is cached:
+// an empty one means omp is missing, signed out or timed out, and the operator is fixing that
+// right now, so a remembered `[]` would keep the pickers empty after `omp login`.
 const TTL_MS = 300_000;
 // No network at all here (~0.6-1.2 s cold, faster warm), so ten seconds is a wedged process,
 // not a slow one — and it matches the usage reader rather than inventing a second budget.
@@ -61,7 +62,7 @@ export class ModelsService {
   private async load(): Promise<ModelOption[]> {
     const at = Date.now();
     const value = mapOmpModels(await this.readOmp());
-    this.cached = { at, value };
+    this.cached = value.length ? { at, value } : undefined;
     return value;
   }
 

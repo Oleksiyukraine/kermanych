@@ -52,9 +52,10 @@
         <!-- What a run starts on (docs/specs/2026-11-18-faster-tester-runs.md, decision 2). Empty is
              Kermanych's fast default, named in the first row of each list. -->
         <div class="tss__run">
-          <KSelect :model-value="draft.model" :label="t('testing.settings.model')" :options="modelPick" searchable @update:model-value="pickModel" />
+          <KSelect :model-value="draft.model" :label="t('testing.settings.model')" :options="modelPick" :loading="store.modelsLoading" searchable @update:model-value="pickModel" />
           <KSelect :model-value="draft.effort" :label="t('testing.settings.effort')" :options="effortPick" @update:model-value="pickEffort" />
         </div>
+        <ModelCatalogNote />
         <p class="tss__hint">{{ t('testing.settings.runHint') }}</p>
 
         <p v-if="saveError" class="tss__error" role="alert">{{ saveError }}</p>
@@ -84,6 +85,7 @@ import KBtn from 'components/kit/KBtn.vue';
 import KField from 'components/kit/KField.vue';
 import KIconButton from 'components/kit/KIconButton.vue';
 import KSelect from 'components/kit/KSelect.vue';
+import ModelCatalogNote from 'components/ModelCatalogNote.vue';
 import KSkeleton from 'components/kit/KSkeleton.vue';
 
 const props = defineProps<{ projectId: string }>();

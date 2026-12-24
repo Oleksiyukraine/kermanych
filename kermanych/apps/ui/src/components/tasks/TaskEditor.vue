@@ -192,13 +192,14 @@
             <div>
               <div class="task-editor__label">{{ t('taskEditor.model') }}</div>
               <!-- `searchable`: the catalog is ~26 rows all named «Claude …». -->
-              <KSelect v-model="model" :options="modelPickOptions" :placeholder="t('taskEditor.defaultOption')" :disabled="native" searchable />
+              <KSelect v-model="model" :options="modelPickOptions" :placeholder="t('taskEditor.defaultOption')" :disabled="native" :loading="store.modelsLoading" searchable />
             </div>
             <div>
               <div class="task-editor__label">{{ t('taskEditor.effort') }}</div>
               <KSelect v-model="effort" :options="effortPickOptions" :placeholder="t('taskEditor.defaultOption')" :disabled="native" />
             </div>
           </div>
+          <ModelCatalogNote v-if="!native" class="task-editor__no-models" />
         </div>
 
         <!-- QA checklist: the pull-request agent generated it, a human ticks it off here. A tick
@@ -540,6 +541,7 @@ import { useNow } from '../../composables/useNow';
 import { errorText, useAsyncAction } from '../../composables/useAsyncAction';
 import KModal from 'components/kit/KModal.vue';
 import KSelect, { type KSelectOption } from 'components/kit/KSelect.vue';
+import ModelCatalogNote from 'components/ModelCatalogNote.vue';
 import KCheckbox from 'components/kit/KCheckbox.vue';
 import KInfoTip from 'components/kit/KInfoTip.vue';
 import KBtn from 'components/kit/KBtn.vue';
@@ -1752,6 +1754,9 @@ function close(open: boolean): void {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 14px;
+}
+.task-editor__no-models {
+  margin-top: 14px;
 }
 .task-editor__name-input {
   width: 100%;

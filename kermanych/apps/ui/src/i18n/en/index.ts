@@ -81,6 +81,8 @@ export const en: MessageSchema = {
       missing: 'Kermanych’s AI functions run on omp, and omp was not found on this machine. Install omp and make sure the “omp” command resolves.',
       signedOut: 'Kermanych’s AI functions run on omp, and omp is not signed in on this machine. Run “omp login” in a terminal.',
       recheck: 'Check again',
+      noModels: 'The model list is empty: {reason}.',
+      noModelsUnknown: 'omp returned no models. It may be out of date: run “omp update” in a terminal. If that does not help, “omp models” shows why',
     },
     nav: {
       workspaces: 'Workspaces',

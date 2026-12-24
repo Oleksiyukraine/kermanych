@@ -18,6 +18,8 @@ import { useOrchestrator } from './orchestrator';
 //   * the api's check (GET /account/runtime/check) confirms or clears it once signed in,
 //     every 5 minutes while visible, when the window regains focus (the operator ran
 //     `omp login` in a terminal and came back, at most once per 30 s), and on `recheck()`.
+// A check that finds omp working also reads the model catalog if the window still has none: the
+// catalog is empty while omp is missing or signed out, and nothing else asks for it again.
 // Only a coded cause counts. A timeout, an unclassified failure or an api that is down leaves
 // the last answer standing: a wrong «log in» sends the operator to fix the wrong thing.
 const POLL_MS = 5 * 60_000;
@@ -33,26 +35,34 @@ export const useOmpCheck = defineStore('omp-check', () => {
   const code = ref<OmpProblem | undefined>(undefined);
   const auth = useAuth();
   const store = useOrchestrator();
-  let inflight = false;
+  let inflight: Promise<void> | undefined;
   let lastCheck = 0;
 
   // The pill names only a sign-out; the blocking notes also act on a missing binary.
   const signedOut = computed(() => code.value === 'omp_not_authenticated');
   const blocked = computed(() => code.value !== undefined);
 
-  async function check(): Promise<void> {
+  // A caller that arrives during a check gets that check's promise, so a button's spinner lasts
+  // until there is an answer.
+  function check(): Promise<void> {
     // The local api is guarded: an unauthorised read there signs the user out.
-    if (!auth.user || inflight) return;
-    inflight = true;
+    if (!auth.user) return Promise.resolve();
+    inflight ??= ask().finally(() => {
+      inflight = undefined;
+    });
+    return inflight;
+  }
+
+  async function ask(): Promise<void> {
     lastCheck = Date.now();
     try {
       const verdict = await api.checkAccountRuntime();
-      if (verdict.ok) code.value = undefined;
-      else if (isOmpProblem(verdict.code)) code.value = verdict.code;
+      if (verdict.ok) {
+        code.value = undefined;
+        await store.loadModels();
+      } else if (isOmpProblem(verdict.code)) code.value = verdict.code;
     } catch {
       /* api down or restarting — keep the last answer */
-    } finally {
-      inflight = false;
     }
   }
 
@@ -105,5 +115,5 @@ export const useOmpCheck = defineStore('omp-check', () => {
     { immediate: true },
   );
 
-  return { code, signedOut, blocked, start, recheck: () => void check() };
+  return { code, signedOut, blocked, start, recheck: check };
 });
