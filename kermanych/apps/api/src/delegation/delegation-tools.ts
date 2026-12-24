@@ -6,6 +6,7 @@
 // DelegationService's (DelegationToolsPort).
 import {
   DELEGATE_TOOL,
+  DELEGATION_DOCUMENTS_LIMIT,
   DELEGATION_REPORT_TOOL,
   DELEGATION_SUMMARY_MAX,
   DELEGATION_TEXT_MAX,
@@ -25,7 +26,7 @@ export type DelegationToolsPort = {
   /** The tools `session` is listed. */
   tools(session: Session, language: AgentLanguage | undefined): DelegationToolDef[];
   /** One call from `session`; a refusal is a tool error naming what to fix. */
-  call(session: Session, name: string, args: Record<string, unknown>): ToolResult;
+  call(session: Session, name: string, args: Record<string, unknown>): Promise<ToolResult>;
 };
 
 export const DELEGATION_TOOL_NAMES: ReadonlySet<string> = new Set([DELEGATE_TOOL, DELEGATION_REPORT_TOOL]);
@@ -41,7 +42,7 @@ export function delegateTool(language: AgentLanguage | undefined, repositories: 
       "The operator sees the proposal as a card in this conversation, may edit it, chooses the model and launches it, or rejects it: nothing starts by itself. " +
       "Once the pull request is merged, or the work ended some other way, Kermanych sends you the result as a message in this conversation: the pull requests, the executor's summary and where it departed from your text. " +
       "Do not wait or poll for it, do not ask the operator to carry the text or the result, and do not do the task yourself meanwhile. " +
-      "The executor sees nothing of this conversation: `task` must stand on its own. " +
+      "The executor sees nothing of this conversation: `task`, with the `documents` it comes with, must stand on its own. " +
       `At most ${OPEN_DELEGATIONS_LIMIT} proposals can wait for the operator at once. Propose tasks that depend on each other one at a time, the next one after the result of the previous one.`,
     inputSchema: {
       type: "object",
@@ -61,6 +62,14 @@ export function delegateTool(language: AgentLanguage | undefined, repositories: 
           type: "array",
           items: { type: "string" },
           description: "The ids of the open findings (list_findings) this task closes. They become its card at the launch, and resolved when it is merged.",
+        },
+        documents: {
+          type: "array",
+          items: { type: "string" },
+          maxItems: DELEGATION_DOCUMENTS_LIMIT,
+          description:
+            "Task documents to hand over, as paths from your working directory: a spec, a plan. Kermanych puts them into the executor's branch as they are now, so they merge with its pull request, and shows them to the operator with the proposal. " +
+            "Then `task` says which part of them to do and need not repeat them. Prose files only (Markdown and the like).",
         },
         replaces: { type: "string", description: "The id of an earlier proposal of yours that still waits for the operator and that this one replaces." },
       },

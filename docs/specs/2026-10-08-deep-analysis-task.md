@@ -11,6 +11,9 @@ approval, write code. The entry point is a split button in the style of Quasar's
 click on the main part opens the usual «Нова задача» popup, and the arrow opens a menu with
 «Глибокий аналіз». The operator must be able to tell which mode an agent runs in from its card.
 
+> Since 2026-12-24 the agent hands the implementation to another agent by default, and the launch
+> of that proposal is the approval: `docs/specs/2026-12-24-agent-task-delegation.md`, decision 14.
+
 ## Context
 
 - «Агенти» (`apps/ui/src/pages/AgentsPage.vue`): the board head's `KBtn` «Нова задача» calls

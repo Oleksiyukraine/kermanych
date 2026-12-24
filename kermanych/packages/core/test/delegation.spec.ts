@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  delegationDocumentsBlock,
   delegationNext,
   delegationResultsPrompt,
   delegationTextOf,
@@ -57,7 +58,7 @@ describe("delegationNext", () => {
 describe("the tools' arguments", () => {
   it("names the first problem of a proposal", () => {
     const ok = { title: "Fix the filter", task: "Do it." };
-    expect(validateDelegation(ok)).toEqual({ ok: true, value: { title: "Fix the filter", text: "Do it.", repositories: [], findings: [] } });
+    expect(validateDelegation(ok)).toEqual({ ok: true, value: { title: "Fix the filter", text: "Do it.", repositories: [], findings: [], documents: [] } });
     for (const [args, what] of [
       [{ ...ok, title: " " }, "title"],
       [{ ...ok, title: "x".repeat(121) }, "title"],
@@ -65,6 +66,8 @@ describe("the tools' arguments", () => {
       [{ ...ok, task: "x".repeat(30_001) }, "task"],
       [{ ...ok, repositories: "BE" }, "repositories"],
       [{ ...ok, findings: [1] }, "findings"],
+      [{ ...ok, documents: ["docs/a.md", "src/a.ts"] }, "documents"],
+      [{ ...ok, documents: Array.from({ length: 6 }, (_, i) => `d${i}.md`) }, "documents"],
       [{ ...ok, replaces: "" }, "replaces"],
     ] as const) {
       const v = validateDelegation(args);
@@ -87,6 +90,19 @@ describe("texts", () => {
     expect(delegationTextOf("Typed over.")).toBe("Typed over.");
   });
 
+  it("gives the executor the text of a document only when its branch does not hold it", () => {
+    const doc = (path: string, state: "placed" | "differs" | "elsewhere") => ({ projectId: "p", path, content: `TEXT OF ${path}`, state });
+    expect(delegationDocumentsBlock([])).toBe("");
+    const placed = delegationDocumentsBlock([doc("docs/a.md", "placed")]);
+    expect(placed).toContain("In your working tree already: `docs/a.md`");
+    expect(placed).not.toContain("TEXT OF");
+    const mixed = delegationDocumentsBlock([doc("docs/a.md", "placed"), doc("docs/b.md", "differs"), doc("docs/c.md", "elsewhere")]);
+    expect(mixed).toContain("another version of `docs/b.md`");
+    expect(mixed).toContain('<document path="docs/b.md">\nTEXT OF docs/b.md\n</document>');
+    expect(mixed).toContain("TEXT OF docs/c.md");
+    expect(mixed).not.toContain("TEXT OF docs/a.md");
+  });
+
   it("finds the delegation in the tool's own answer only", () => {
     const id = "28cc3006-e620-419f-9066-84748049a252";
     expect(proposedDelegationId(proposedDelegationText(id))).toBe(id);
@@ -99,14 +115,18 @@ describe("texts", () => {
     });
     const text = delegationResultsPrompt([
       d({ findingIds: ["f1"], pulls: [{ projectId: "p", state: "merged", number: 359, url: "https://github.com/o/r/pull/359" }], report: { summary: "Did it.", deviations: "Kept the old name.", from: "report" } }),
+      d({ id: "d5", title: "Five", projectIds: ["p"], documents: [{ projectId: "p", path: "docs/plan.md", content: "x" }, { projectId: "q", path: "docs/other.md", content: "x" }] }),
       d({ id: "d2", title: "Two", status: "closed", findingIds: ["f2"], report: { summary: "PR is open.", from: "reply" } }),
       d({ id: "d3", title: "Three", status: "stopped", edited: true, text: "Shorter task." }),
       d({ id: "d4", title: "Four", status: "rejected" }),
     ]);
-    expect(text).toContain("The results of 3 tasks");
+    expect(text).toContain("The results of 4 tasks");
     expect(text).toContain("#359 https://github.com/o/r/pull/359 (merged)");
     expect(text).toContain("Findings marked resolved: f1");
     expect(text).toContain("Kept the old name.");
+    // Only what the executor could merge is on `origin`.
+    expect(text).toMatch(/amended by the executor: `docs\/plan\.md`\. Take/);
+    expect(text).not.toContain("docs/other.md");
     expect(text).toContain("Findings open again: f2");
     expect(text).toContain("did not call `report_delegation`");
     expect(text).toMatch(/Three\nDelegation d3: NOT finished[\s\S]*left no report[\s\S]*Shorter task\./);

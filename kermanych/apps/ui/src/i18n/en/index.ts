@@ -281,6 +281,8 @@ export const en: MessageSchema = {
       eyebrow: 'Delegation',
       coming: 'The agent is preparing a delegation…',
       loading: 'Reading the delegations…',
+      loadFailed: 'Could not read this session’s delegations.',
+      retry: 'Try again',
       status: {
         proposed: 'awaiting your decision',
         rejected: 'rejected',
@@ -308,6 +310,7 @@ export const en: MessageSchema = {
       deviations: 'Deviations from the task text',
       showText: 'Show the task text',
       hideText: 'Hide the task text',
+      documents: 'Documents the executor gets',
       delivered: 'The author has the result',
       deliverySoon: 'The author gets the result as soon as it is free',
       authorStopped: 'The author is stopped: it gets the result after its next turn',
@@ -1024,7 +1027,7 @@ export const en: MessageSchema = {
     effort: 'Reasoning effort',
     defaultOption: 'default',
     deepLabel: 'Deep analysis',
-    deepDesc: 'The agent first studies the code and asks you about every decision, writes them into the task document, and starts coding only once you approve.',
+    deepDesc: 'The agent first studies the code and asks you about every decision, writes them into the task document, and proposes handing the work to another agent on a model you pick. No code is written until you approve.',
     // «Тип задачі»: the card's mode, one at most, picked in one select.
     cardType: {
       label: 'Task type',

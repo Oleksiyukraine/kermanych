@@ -21,7 +21,7 @@ export type DelegationModel = { model: string; effort: ThinkingLevel | '' };
 
 /** The board card a proposal becomes: the same with «Запустити» and as «Правити» opens it. */
 export function delegationSeed(d: Delegation, pick: DelegationModel, origin: { project: string; branch: string; session: string }): TaskFieldsSeed {
-  return { repos: d.projectIds, title: d.title, text: renderDelegationDescription(d.text, origin), ...pick };
+  return { repos: d.projectIds, title: d.title, text: renderDelegationDescription(d.text, origin, d.documents), ...pick };
 }
 
 /** A created card as `POST /delegations/:id/filed` takes it: what will really run. */

@@ -267,9 +267,16 @@ export function seedDemo(registry: RegistryService): void {
   });
   registry.addDelegation(theme, {
     title: "Запамʼятовувати вибір теми між сесіями",
-    text: "## Мета\nВибір теми губиться після перезавантаження.\n\n## Що зробити\n- `src/theme/toggle.ts:24` пише в `sessionStorage`, а `src/theme/boot.ts:9` читає з `localStorage`: звести до `localStorage`.\n- Не змінювати назву ключа `acme.theme`.\n\n## Перевірка\nУвімкнути темну тему, перезавантажити сторінку: тема лишається темною.",
+    text: "Зроби крок 2 документа `docs/specs/2026-12-20-dark-theme.md`: вибір теми губиться після перезавантаження.\n\nПеревірка: увімкнути темну тему, перезавантажити сторінку, тема лишається темною.",
     projectIds: [acme.id],
     findingIds: [],
+    documents: [
+      {
+        projectId: acme.id,
+        path: "docs/specs/2026-12-20-dark-theme.md",
+        content: "# Темна тема\n\n## Рішення\n\n1. Кольори графіків беруться з токенів теми.\n2. Вибір теми зберігається в `localStorage` під ключем `acme.theme`. Зараз `src/theme/toggle.ts:24` пише в `sessionStorage`, а `src/theme/boot.ts:9` читає з `localStorage`.\n\n*Відкинуто:* зберігати вибір у профілі користувача: тема має працювати й до входу.\n",
+      },
+    ],
   });
 
   // A second project so the project switcher has something to switch to.

@@ -4,6 +4,7 @@
 // other way — Kermanych tells the author itself. This module owns the shape both sides agree on,
 // the tools' arguments, the rule that says how a delegation stands, and the texts agents read.
 
+import { isMarkupPath } from "./docs";
 import { FINDING_TITLE_MAX } from "./findings";
 import { UNFINISHED_STATUSES } from "./status";
 import type { ThinkingLevel } from "./thinking";
@@ -16,6 +17,9 @@ export const DELEGATION_REPORT_TOOL = "report_delegation";
 
 export const DELEGATION_TEXT_MAX = 30_000;
 export const DELEGATION_SUMMARY_MAX = 4_000;
+/** How many documents go with one task, and how long each may be: a task document, not a folder of them. */
+export const DELEGATION_DOCUMENTS_LIMIT = 5;
+export const DELEGATION_DOCUMENT_MAX = 100_000;
 /** How many proposals of one session may wait for the operator (decision 11). */
 export const OPEN_DELEGATIONS_LIMIT = 5;
 /** How long an executor rests at `stopped` or `error` before that is its result (decision 8). */
@@ -41,6 +45,18 @@ export function isDelegationStatus(v: unknown): v is DelegationStatus {
 /** What the executor did. `reply`: it never called the tool, so this is its last answer. */
 export type DelegationReport = { summary: string; deviations?: string; from: "report" | "reply" };
 
+/**
+ * A document that goes with the task (decision 13), as it was when the task was proposed: what the
+ * operator approves is what the executor gets, whatever becomes of the author's worktree.
+ */
+export type DelegationDocument = {
+  /** The repository it is in. */
+  projectId: string;
+  /** Its path there. */
+  path: string;
+  content: string;
+};
+
 export type Delegation = {
   id: string;
   /** The author's session. */
@@ -54,6 +70,8 @@ export type Delegation = {
   projectIds: string[];
   /** The findings it closes. */
   findingIds: string[];
+  /** Absent when it goes without any. */
+  documents?: DelegationDocument[];
   /**
    * What the executor runs on. While `proposed`: what the card offers — the last launch's choice in
    * that project on this machine, else the project's default (decision 4). Absent: omp's default.
@@ -77,7 +95,7 @@ export type Delegation = {
 
 // ── The tools' arguments ─────────────────────────────────────────────────────────────────────
 
-export type DelegationProposal = { title: string; text: string; repositories: string[]; findings: string[]; replaces?: string };
+export type DelegationProposal = { title: string; text: string; repositories: string[]; findings: string[]; documents: string[]; replaces?: string };
 
 type Validated<T> = { ok: true; value: T } | { ok: false; error: string };
 
@@ -104,9 +122,14 @@ export function validateDelegation(v: unknown): Validated<DelegationProposal> {
   if (!repositories) return { ok: false, error: "`repositories` must be an array of repository names" };
   const findings = names(v.findings);
   if (!findings) return { ok: false, error: "`findings` must be an array of finding ids" };
+  const documents = names(v.documents)?.map((p) => p.replace(/^(?:\.\/)+/, ""));
+  if (!documents) return { ok: false, error: "`documents` must be an array of file paths" };
+  if (documents.length > DELEGATION_DOCUMENTS_LIMIT) return { ok: false, error: `\`documents\` names ${documents.length} files; at most ${DELEGATION_DOCUMENTS_LIMIT} go with a task` };
+  const code = documents.find((p) => !isMarkupPath(p));
+  if (code) return { ok: false, error: `\`documents\` takes Markdown and other prose files only, not ${code}` };
   if (v.replaces !== undefined && !trimmed(v.replaces)) return { ok: false, error: "`replaces` must be the id of a delegation" };
   const replaces = trimmed(v.replaces);
-  return { ok: true, value: { title, text, repositories, findings, ...(replaces ? { replaces } : {}) } };
+  return { ok: true, value: { title, text, repositories, findings, documents, ...(replaces ? { replaces } : {}) } };
 }
 
 /** `report_delegation`'s arguments → the report, or the reason the call is refused. */
@@ -162,9 +185,10 @@ export function mayDelegate(s: Pick<Session, "kind" | "native" | "minion" | "sch
 
 const ORIGIN_HEAD = "\n\n---\nDelegated by a Kermanych agent: ";
 
-/** The card's description: the task text, then where it came from (decision 6). */
-export function renderDelegationDescription(text: string, origin: { project: string; branch: string; session: string }): string {
-  return `${text.trim()}${ORIGIN_HEAD}project «${origin.project}»${origin.branch ? `, branch \`${origin.branch}\`` : ""}, session «${origin.session}».`;
+/** The card's description: the task text, then where it and its documents came from (decision 6). */
+export function renderDelegationDescription(text: string, origin: { project: string; branch: string; session: string }, documents: readonly DelegationDocument[] = []): string {
+  const docs = documents.length ? ` Documents: ${documents.map((d) => `\`${d.path}\``).join(", ")}.` : "";
+  return `${text.trim()}${ORIGIN_HEAD}project «${origin.project}»${origin.branch ? `, branch \`${origin.branch}\`` : ""}, session «${origin.session}».${docs}`;
 }
 
 /** The task text of a card's description, as the operator left it: without the origin line. */
@@ -180,6 +204,28 @@ export function delegationContract(authorName: string): string {
     `- When the work is done, before the pull request, call \`${DELEGATION_REPORT_TOOL}\` with a short summary and every place where you did something other than the task text says, with the reason. Call it again if later changes make that report wrong; the last call counts.`,
     "- Kermanych passes the report on once the pull request is merged. You cannot delegate this task further.",
   ].join("\n");
+}
+
+/**
+ * A document as the executor's launch left it. `placed`: it is in the executor's worktree. Else its
+ * text goes into the prompt: `differs` — the branch has another version of it, which is never
+ * overwritten (an earlier task of the same plan may have amended it); `elsewhere` — its repository
+ * is not one the executor works in, or the file could not be written.
+ */
+export type HandedDocument = DelegationDocument & { state: "placed" | "differs" | "elsewhere" };
+
+/** The task's documents in the executor's opening prompt (decision 13); "" when it has none. */
+export function delegationDocumentsBlock(documents: readonly HandedDocument[]): string {
+  if (!documents.length) return "";
+  const one = documents.length === 1;
+  const paths = (state: HandedDocument["state"]) => documents.filter((d) => d.state === state).map((d) => `\`${d.path}\``).join(", ");
+  const [placed, differs, elsewhere] = [paths("placed"), paths("differs"), paths("elsewhere")];
+  const lines = [`The task comes with ${one ? "a document" : `${documents.length} documents`} the operator approved by launching it. Read ${one ? "it" : "them"} first: the decisions there are settled, so follow them and do not reopen them.`];
+  if (placed) lines.push(`- In your working tree already: ${placed}. Keep ${documents.filter((d) => d.state === "placed").length === 1 ? "it" : "them"} in the pull request and record there how the work was verified and what turned out different. Do not write another task document for this work.`);
+  if (differs) lines.push(`- Your branch already has another version of ${differs}; the approved text is below. Where the two disagree on what to do, the text below holds. Bring the file in line with it, and keep what only the file has, such as notes on work already done.`);
+  if (elsewhere) lines.push(`- Not in your working tree, given below in full: ${elsewhere}.`);
+  const texts = documents.filter((d) => d.state !== "placed").map((d) => `<document path="${d.path}">\n${d.content.trim()}\n</document>`);
+  return [lines.join("\n"), ...texts].join("\n\n");
 }
 
 /** What `delegate_task` answers. The log finds the call's delegation by the id in it (proposedDelegationId). */
@@ -205,6 +251,8 @@ function resultBlock(d: Delegation, n: number): string {
   const lines = [`## ${n}. ${d.title}`, `Delegation ${d.id}: ${RESULT_LINE[d.status] ?? d.status}.`];
   if (pulls.length) lines.push(`Pull requests: ${pulls.map((p) => `${p.number ? `#${p.number} ` : ""}${p.url} (${p.state})`).join(", ")}`);
   if (d.findingIds.length && d.status === "merged") lines.push(`Findings marked resolved: ${d.findingIds.join(", ")}`);
+  const docs = (d.documents ?? []).filter((x) => d.projectIds.includes(x.projectId)).map((x) => `\`${x.path}\``);
+  if (docs.length && d.status === "merged") lines.push(`Merged with it, perhaps amended by the executor: ${docs.join(", ")}. Take the version on \`origin\` into your branch before you change it or pass it on again.`);
   if (d.findingIds.length && (d.status === "closed" || d.status === "removed")) lines.push(`Findings open again: ${d.findingIds.join(", ")}`);
   if (d.report) {
     lines.push("", d.report.from === "report" ? "The executor's summary:" : `The executor did not call \`${DELEGATION_REPORT_TOOL}\`; its last reply:`, d.report.summary);

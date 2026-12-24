@@ -14,6 +14,7 @@ import { Injectable, Optional, type OnModuleDestroy, type OnModuleInit } from "@
 import { listTaskVersions } from "@kermanych/cloud";
 import {
   DELEGATE_TOOL,
+  DELEGATION_DOCUMENT_MAX,
   DELEGATION_RESULTS,
   DELEGATION_STOP_GRACE_MS,
   DELEGATION_SUMMARY_MAX,
@@ -31,6 +32,7 @@ import {
   validateDelegationReport,
   type AgentLanguage,
   type Delegation,
+  type DelegationDocument,
   type DelegationStatus,
   type PrCheck,
   type Project,
@@ -128,7 +130,7 @@ export class DelegationService implements OnModuleInit, OnModuleDestroy, Delegat
     return mayDelegate(session) ? [delegateTool(language, this.repositories(session).map((p) => p.name))] : [];
   }
 
-  call(session: Session, name: string, args: Record<string, unknown>): ToolResult {
+  async call(session: Session, name: string, args: Record<string, unknown>): Promise<ToolResult> {
     return name === DELEGATE_TOOL ? this.propose(session, args) : this.report(session, args);
   }
 
@@ -140,12 +142,30 @@ export class DelegationService implements OnModuleInit, OnModuleDestroy, Delegat
     return [own, ...all.filter((p) => p.id !== own.id && !!own.workspaceId && p.workspaceId === own.workspaceId && p.localRepoPath)];
   }
 
-  private propose(session: Session, args: Record<string, unknown>): ToolResult {
+  // The documents as they are now (decision 13), or why one of them cannot go.
+  private async documents(session: Session, paths: readonly string[]): Promise<DelegationDocument[] | string> {
+    const out: DelegationDocument[] = [];
+    for (const path of paths) {
+      const doc = await this.supervisor.sessionDoc(session.id, path).catch(() => undefined);
+      if (!doc) return `there is no document ${path} in your working directory; give its path from there`;
+      if (doc.binary || !doc.content.trim()) return `${path} has no text`;
+      if (doc.truncated || doc.content.length > DELEGATION_DOCUMENT_MAX) return `${path} is longer than ${DELEGATION_DOCUMENT_MAX} characters`;
+      out.push({ projectId: doc.projectId, path: doc.path, content: doc.content });
+    }
+    return out;
+  }
+
+  private async propose(session: Session, args: Record<string, unknown>): Promise<ToolResult> {
     if (session.delegatedBy) return answer("Not proposed: this session is itself a delegated task, and a delegated task is not delegated further.", true);
     if (!mayDelegate(session)) return answer("Not proposed: this session cannot delegate tasks.", true);
     const v = validateDelegation(args);
     if (!v.ok) return answer(`Not proposed: ${v.error}.`, true);
     const p = v.value;
+
+    // Read before anything is checked against the registry: from there on nothing awaits, so two
+    // calls at once cannot both pass the limit.
+    const documents = await this.documents(session, p.documents);
+    if (typeof documents === "string") return answer(`Not proposed: ${documents}.`, true);
 
     const repos = this.repositories(session);
     const projectIds: string[] = [];
@@ -170,7 +190,7 @@ export class DelegationService implements OnModuleInit, OnModuleDestroy, Delegat
       return answer(`Not proposed: ${OPEN_DELEGATIONS_LIMIT} proposals of this session already wait for the operator. Go on once they are decided.`, true);
 
     if (old) this.save({ ...old, status: "replaced" });
-    const d = this.registry.addDelegation(session.id, { title: p.title, text: p.text, projectIds, findingIds: p.findings });
+    const d = this.registry.addDelegation(session.id, { title: p.title, text: p.text, projectIds, findingIds: p.findings, ...(documents.length ? { documents } : {}) });
     this.emit(d);
     return answer(proposedDelegationText(d.id));
   }

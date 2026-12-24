@@ -66,6 +66,8 @@ import {
   ACTIVE_STATUSES,
   UNFINISHED_STATUSES,
   delegationContract,
+  delegationDocumentsBlock,
+  mayDelegate,
   finalReply,
   limitStopOf,
   limitClock,
@@ -128,6 +130,8 @@ import {
   type SynergyStepsView,
   type BranchPrefix,
   type StatusState,
+  type DelegationDocument,
+  type HandedDocument,
   type Project,
   type ImageInput,
   type RpcEvent,
@@ -2805,14 +2809,16 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     const { images, fork, firstPrompt, staleFrom, staleRepos = [] } = opts;
     // A multi-repo session's agent starts in its session folder (decision 5).
     const cwd = this.sessionFolder(saved) ?? (worktree ? saved.worktreePath : project.localRepoPath);
+    const delegation = saved.taskId ? this.registry.delegationOfTask(saved.taskId) : undefined;
+    const documents = delegationDocumentsBlock(await this.handDocuments(saved, project, delegation?.documents ?? []));
 
     // A native session gets nothing of Kermanych's: no skills, triggers, system append or
     // directives — its harness starts in the worktree with the task text as its first prompt.
-    // The one exception is a deep-analysis card's wrapped prompt: it is part of the task the
-    // operator chose, not Kermanych's scaffolding.
+    // The exceptions are a deep-analysis card's wrapped prompt and a delegated task's documents:
+    // they are part of the task the operator chose, not Kermanych's scaffolding.
     if (saved.native) {
       try {
-        const opening = await this.openingPrompt(saved, firstPrompt, cwd);
+        const opening = [await this.openingPrompt(saved, firstPrompt, cwd), documents].filter(Boolean).join("\n\n");
         // Decision 7: a failed setup's paragraph is the one more thing a native TUI receives.
         const failure = opening.trim() ? await this.setupFailureParagraph(id) : "";
         const prompt = failure ? `${failure}\n\n${opening}` : opening;
@@ -2902,10 +2908,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
         // the opening differs from it, so a log rebuilt from omp's history shows the live row.
         // The executor of a «Доручення» learns whom it works for and how to report back
         // (docs/specs/2026-12-24-agent-task-delegation.md, decision 7).
-        const delegation = saved.taskId ? this.registry.delegationOfTask(saved.taskId) : undefined;
         const author = delegation && this.registry.getSession(delegation.sessionId);
         const contract = author ? delegationContract(author.name) : "";
-        rpc.prompt(withOpeningAddendum(opening, [cross.block, contract, directives].filter(Boolean).join("\n\n"), firstPrompt), images);
+        rpc.prompt(withOpeningAddendum(opening, [cross.block, documents, contract, directives].filter(Boolean).join("\n\n"), firstPrompt), images);
         // A minion run's time cap counts from this spawn to its first verdict (decision 9); a
         // scheduled run's from this spawn to its end.
         if (saved.minion) this.startMinionClock(id);
@@ -2926,6 +2931,36 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     }
     this.pushUpdate(id);
     return this.merge(this.registry.getSession(id) ?? saved);
+  }
+
+  // The documents of a «Доручення» go onto its executor's branch, each in the repository it is from
+  // (docs/specs/2026-12-24-agent-task-delegation.md, decision 13). Repeating it changes nothing: a
+  // launch replayed after a slot finds them in place. A document that cannot be placed goes into the
+  // prompt as text, so no failure here stops the launch; so do all of them for a session that only
+  // reads the checkout and has no branch.
+  private async handDocuments(s: Session, project: Project, documents: readonly DelegationDocument[]): Promise<HandedDocument[]> {
+    const out: HandedDocument[] = [];
+    const written = new Map<string, string[]>();
+    for (const doc of documents) {
+      let state: HandedDocument["state"] = "elsewhere";
+      if (!readsCheckoutOnly(s) && (doc.projectId === s.projectId || s.extraRepos?.some((r) => r.projectId === doc.projectId))) {
+        try {
+          const dir = this.sessionDir(s, project, doc.projectId);
+          const placed = await this.worktree.placeDoc(dir, doc.path, doc.content);
+          state = placed === "differs" ? "differs" : "placed";
+          if (placed === "placed") written.set(dir, [...(written.get(dir) ?? []), doc.path]);
+        } catch (err) {
+          console.warn(`[supervisor] ${doc.path} not placed for session ${s.id}: ${(err as Error).message}`);
+        }
+      }
+      out.push({ ...doc, state });
+    }
+    for (const [dir, paths] of written)
+      await this.worktree
+        .commitPaths(dir, paths, `docs: add the task document${paths.length > 1 ? "s" : ""}\n\nCo-Authored-By: ${KERMANYCH_COAUTHOR}`)
+        // Left uncommitted, they are still in the tree the agent commits from.
+        .catch((err: unknown) => console.warn(`[supervisor] task documents not committed for session ${s.id}: ${(err as Error).message}`));
+    return out;
   }
 
   // A launch replayed after waiting for a slot has nobody awaiting it, so a failure lands on the
@@ -3057,7 +3092,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     } catch (err) {
       console.warn(`[supervisor] no deep-analysis skill for ${session.id}: ${(err as Error).message}`);
     }
-    return deepAnalysisPrompt(task, { questionnaire: this.registry.getQuestionnaireSettings().enabled }) + block;
+    const delegate = mayDelegate(session) && !session.delegatedBy;
+    return deepAnalysisPrompt(task, { questionnaire: this.registry.getQuestionnaireSettings().enabled, delegate }) + block;
   }
 
   // Undo launch's git side effects: the worktree (or the in-place checkout) and the branch, in

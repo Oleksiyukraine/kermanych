@@ -737,7 +737,11 @@ prompt makes it study the code first, then interview you in waves — the indepe
 of one step together in one «Анкета рішень» (below), each with the options it sees and its
 recommended answer, the questions that depend on them in the next wave — until every decision is settled, write the
 task document (`docs/specs/YYYY-MM-DD-<topic>.md`, or wherever the project's documentation
-policy says), commit it, and wait for your explicit go-ahead before it writes any code. The
+policy says) and commit it. No code is written until you approve. By default the agent then
+proposes the implementation as a [«Доручення»](#delegated-tasks-доручення) with that document
+attached: you pick a cheaper model on the card, and «Запустити» is the approval. It offers to
+implement the task itself, and waits for your go-ahead, when the change is small, when the result
+is judged by eye, or when you ask for it; a native session always does, since it cannot delegate. The
 choice is «Глибокий аналіз» in the task form's «Тип задачі», and it is stored on the card
 (`tasks.deep_analysis`), so it survives «Створити»: launching the card later from «Задачі»,
 from «Дошка» or by a teammate still starts with the interview. Such cards and agents carry
@@ -3422,6 +3426,12 @@ itself. You no longer carry the text and the report between sessions (spec:
   closes. The proposal is a card in the conversation, at the call, and on the session's
   **Доручення** tab, which appears with the first one. Nothing starts without your click. At most
   5 proposals of a session wait at once.
+- **The documents.** The agent can attach up to 5 prose files (Markdown and the like, 100,000
+  characters each), such as the task document of a «Глибокий аналіз». The card lists them, and a
+  click shows the text. The executor gets them as they were when proposed: Kermanych commits them to
+  its branch at the launch («docs: add the task document»), so they merge with its pull request. When
+  the branch already has another version, the file is left alone and the approved text goes into the
+  executor's prompt; so does a document of a repository the executor does not work in.
 - **The model.** «Модель виконавця» and «Рівень роздумів» are on the card, so the research can run
   on an expensive model and the work on a simpler one. The card offers what you last launched a
   delegation on in that project on this machine, and before the first one the project's default.

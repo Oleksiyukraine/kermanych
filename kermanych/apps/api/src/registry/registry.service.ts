@@ -6,7 +6,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { mkdirSync } from "node:fs";
 import { Subject } from "rxjs";
-import { FINDING_STATUSES, isDelegationStatus, type Delegation, type DelegationReport, type RepoPull } from "@kermanych/core";
+import { FINDING_STATUSES, isDelegationStatus, type Delegation, type DelegationDocument, type DelegationReport, type RepoPull } from "@kermanych/core";
 import { REVIEW_CHECK_DEFAULTS, isReviewCheckReason, isReviewCheckState, isReviewCheckTrigger, readReviewFindings, reviewCounts, type AnalyticsCheckRow, type ReviewCheck, type ReviewCheckSettings } from "@kermanych/core";
 import { isThinkingLevel, isNativeHarness, isAgentLanguage, isSkillImprovementLevel, DEFAULT_SKILL_IMPROVEMENT_LEVEL, isFindingKind, isGitProvider, isPlatform, parseFindingTarget, docsPolicy, combineReportWrites, readMinionResult, isMinionPauseCode, API_ERROR_CODES, clampMinionCap, MINION_CAP_DEFAULT, isDevicePlatform, ACTIVE_STATUSES, validateScheduleSpec, isScheduleRunReaction, SCHEDULE_RUNS_KEEP, SCHEDULE_SLIPS_KEEP, ACTIVITY_SPAN_KINDS, analyticsSessionClass, normalizePrLoopSettings, PR_LOOP_DEFAULTS, isRestartHold } from "@kermanych/core";
 import type { Locale, AgentFinding, LeakHit, PortGuideReview, PortGuideVersion, FindingBaseCheck, FindingBaseCommit, FindingSighting, ProjectFinding, DeviceChoice, DocsPolicy, FindingReport, FindingTarget, GitProvider, LimitPause, LimitPauseSettings, MinionPause, MinionResult, NativeSettings, Platform, Project, QuestionnaireSettings, ResourceDecision, RestartHold, RestartResumeSettings, SelfInstall, Session, SessionDevice, SessionRepo, SessionStatus, ThinkingLevel, Usage, AgentLanguage, SkillImprovementLevel, TaskReportsWrite, TesterSettings, ScheduledTask, ScheduleRun, ScheduleRunReason, ScheduleRunStatus, ScheduleRunTrigger, ScheduleSlip, ActivitySpanKind, ActivitySpanRow, AnalyticsFindingRow, AnalyticsImportState, AnalyticsInput, AnalyticsSessionClass, AnalyticsSessionRow, UsageHourRow, PrLoopSettings, RemotePushSubscription, TestRunStatus, WorktreeSetupRun } from "@kermanych/core";
@@ -616,6 +616,7 @@ type DelegationRow = {
   edited: number;
   projectIds: string;
   findingIds: string;
+  documents: string | null;
   model: string | null;
   effort: string | null;
   taskId: string | null;
@@ -628,7 +629,7 @@ type DelegationRow = {
   endedAt: string | null;
   deliveredAt: string | null;
 };
-const DELEGATION_SELECT = `SELECT id, session_id as sessionId, status, title, text, edited, project_ids as projectIds, finding_ids as findingIds, model, effort, task_id as taskId, executor_id as executorId, report, pulls, filed_by as filedBy, created_at as createdAt, updated_at as updatedAt, ended_at as endedAt, delivered_at as deliveredAt FROM delegations`;
+const DELEGATION_SELECT = `SELECT id, session_id as sessionId, status, title, text, edited, project_ids as projectIds, finding_ids as findingIds, documents, model, effort, task_id as taskId, executor_id as executorId, report, pulls, filed_by as filedBy, created_at as createdAt, updated_at as updatedAt, ended_at as endedAt, delivered_at as deliveredAt FROM delegations`;
 
 /** A delegation with what only the api needs: who filed its card, so another account's cloud is not asked about it. */
 export type StoredDelegation = Delegation & { filedBy?: string };
@@ -644,6 +645,7 @@ function toDelegation(r: DelegationRow): StoredDelegation {
     ...(r.edited ? { edited: true as const } : {}),
     projectIds: readLines(r.projectIds),
     findingIds: readLines(r.findingIds),
+    ...(r.documents ? { documents: JSON.parse(r.documents) as DelegationDocument[] } : {}),
     ...(r.model ? { model: r.model } : {}),
     ...(isThinkingLevel(r.effort) ? { effort: r.effort } : {}),
     ...(r.taskId ? { taskId: r.taskId } : {}),
@@ -1229,7 +1231,7 @@ export class RegistryService {
     // `project_ids` / `finding_ids` are JSON string arrays, `report` a JSON DelegationReport,
     // `pulls` a JSON RepoPull[]. `delivered_at` NULL on a result: the author has not been told yet.
     this.db.exec(
-      `CREATE TABLE IF NOT EXISTS delegations (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, status TEXT NOT NULL, title TEXT NOT NULL, text TEXT NOT NULL, edited INTEGER NOT NULL DEFAULT 0, project_ids TEXT NOT NULL, finding_ids TEXT NOT NULL, model TEXT, effort TEXT, task_id TEXT UNIQUE, executor_id TEXT, report TEXT, pulls TEXT, filed_by TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, ended_at TEXT, delivered_at TEXT)`,
+      `CREATE TABLE IF NOT EXISTS delegations (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, status TEXT NOT NULL, title TEXT NOT NULL, text TEXT NOT NULL, edited INTEGER NOT NULL DEFAULT 0, project_ids TEXT NOT NULL, finding_ids TEXT NOT NULL, documents TEXT, model TEXT, effort TEXT, task_id TEXT UNIQUE, executor_id TEXT, report TEXT, pulls TEXT, filed_by TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, ended_at TEXT, delivered_at TEXT)`,
     );
     this.db.exec(`CREATE INDEX IF NOT EXISTS delegations_session_idx ON delegations (session_id)`);
     // What the operator last launched a delegation on, per project (decision 4).
@@ -2458,12 +2460,12 @@ export class RegistryService {
 
   // ── «Доручення» (docs/specs/2026-12-24-agent-task-delegation.md) ─────────────────────────────
 
-  addDelegation(sessionId: string, d: Pick<Delegation, "title" | "text" | "projectIds" | "findingIds">): StoredDelegation {
+  addDelegation(sessionId: string, d: Pick<Delegation, "title" | "text" | "projectIds" | "findingIds" | "documents">): StoredDelegation {
     const now = new Date().toISOString();
     const id = randomUUID();
     this.db
-      .prepare(`INSERT INTO delegations (id, session_id, status, title, text, project_ids, finding_ids, created_at, updated_at) VALUES (?,?,'proposed',?,?,?,?,?,?)`)
-      .run(id, sessionId, d.title, d.text, JSON.stringify(d.projectIds), JSON.stringify(d.findingIds), now, now);
+      .prepare(`INSERT INTO delegations (id, session_id, status, title, text, project_ids, finding_ids, documents, created_at, updated_at) VALUES (?,?,'proposed',?,?,?,?,?,?,?)`)
+      .run(id, sessionId, d.title, d.text, JSON.stringify(d.projectIds), JSON.stringify(d.findingIds), d.documents ? JSON.stringify(d.documents) : null, now, now);
     return { id, sessionId, status: "proposed", ...d, createdAt: now, updatedAt: now };
   }
 

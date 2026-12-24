@@ -36,6 +36,17 @@
 
     <div v-if="waiting || textOpen" class="k-log__markdown delegation__text delegation__text--task" v-html="renderMarkdown(delegation.text)" />
 
+    <!-- What goes with the task (decision 13), as the agent handed it over: the launch approves it. -->
+    <div v-if="delegation.documents?.length" class="delegation__docs">
+      <h4 class="delegation__label">{{ t('agents.delegation.documents') }}</h4>
+      <template v-for="d in delegation.documents" :key="`${d.projectId}/${d.path}`">
+        <button type="button" class="delegation__link delegation__toggle mono" :aria-expanded="openDoc === d" @click="openDoc = openDoc === d ? undefined : d">
+          {{ openDoc === d ? '▾' : '▸' }} {{ d.path }}
+        </button>
+        <div v-if="openDoc === d" class="k-log__markdown delegation__text delegation__text--doc" v-html="renderMarkdown(d.content)" />
+      </template>
+    </div>
+
     <footer v-if="waiting || delegation.status === 'filed'" class="delegation__foot">
       <template v-if="waiting">
         <div class="delegation__run">
@@ -58,9 +69,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, ref, shallowRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { DELEGATION_RESULTS, type Delegation, type ThinkingLevel } from '@kermanych/core';
+import { DELEGATION_RESULTS, type Delegation, type DelegationDocument, type ThinkingLevel } from '@kermanych/core';
 import type { Task } from '@kermanych/cloud';
 import { api } from '../../lib/api';
 import { delegationSeed, filedCard, pullLabel } from '../../lib/delegation';
@@ -94,6 +105,7 @@ const openSession = useOpenSession();
 
 const waiting = computed(() => props.delegation.status === 'proposed');
 const textOpen = ref(false);
+const openDoc = shallowRef<DelegationDocument>();
 const author = computed(() => store.sessionById(props.delegation.sessionId));
 
 function projectName(id: string): string {
@@ -233,6 +245,9 @@ function edit(): void {
 .delegation__label { margin: 0; font-size: 11px; font-weight: 800; letter-spacing: 0.14em; text-transform: uppercase; color: var(--k-muted); }
 .delegation__text { font-family: var(--k-font-ui); overflow-wrap: anywhere; }
 .delegation__text--task { padding-top: 10px; border-top: 1px solid var(--k-line); }
+.delegation__docs { display: flex; flex-direction: column; gap: 6px; }
+.delegation__docs .delegation__toggle { text-align: left; overflow-wrap: anywhere; }
+.delegation__text--doc { max-height: 480px; overflow-y: auto; padding: 10px 12px; border: 1px solid var(--k-line); border-radius: var(--k-r-sm); }
 .delegation__note { margin: 0; font-size: 11.5px; line-height: 1.5; color: var(--k-muted); }
 
 .delegation__foot { display: flex; flex-direction: column; gap: 10px; padding-top: 10px; border-top: 1px solid var(--k-line); }

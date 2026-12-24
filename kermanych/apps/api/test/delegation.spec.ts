@@ -2,19 +2,20 @@
 // «Доручення» (docs/specs/2026-12-24-agent-task-delegation.md) from the proposal to the author's
 // message: the real registry, MCP service and supervisor over a fake runtime and a fake cloud. Only
 // the pull requests' state is stubbed (`prOutcome`; its host reading is supervisor.pr-merged.spec).
-import { mkdtempSync, rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setImmediate as turn } from "node:timers/promises";
 import type { HttpAdapterHost } from "@nestjs/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Task } from "@kermanych/cloud";
-import { DELEGATION_STOP_GRACE_MS, OPEN_DELEGATIONS_LIMIT, proposedDelegationId, unwrapKermanychMessage, type PrCheck, type RpcEvent, type Session } from "@kermanych/core";
+import { DELEGATION_STOP_GRACE_MS, FEATURE_PORT_CARD_KIND, OPEN_DELEGATIONS_LIMIT, proposedDelegationId, unwrapKermanychMessage, type PrCheck, type RpcEvent, type Session } from "@kermanych/core";
 import type { AuthService } from "../src/auth/auth.service";
 import type { ModelsService } from "../src/models/models.service";
 import type { PreviewService } from "../src/preview/preview.service";
 import type { DeviceApi } from "../src/device/device.contract";
-import type { WorktreeService } from "../src/worktree/worktree.service";
+import { WorktreeService } from "../src/worktree/worktree.service";
 
 type FakeChild = { prompts: string[]; emit: (e: RpcEvent) => void };
 const spawns: FakeChild[] = [];
@@ -95,8 +96,15 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
+// The document half of the git service is the real one, over real files.
+const files = new WorktreeService();
+
 function services(registry: RegistryService) {
   const worktree = {
+    readFileContent: files.readFileContent.bind(files),
+    fileCommit: files.fileCommit.bind(files),
+    placeDoc: files.placeDoc.bind(files),
+    commitPaths: files.commitPaths.bind(files),
     isGitRepo: async () => true,
     addWorktree: async () => undefined,
     removeWorktree: async () => undefined,
@@ -105,6 +113,7 @@ function services(registry: RegistryService) {
     refExists: async () => false,
     currentBranch: async () => "dev",
     forkStart: async (_r: string, base: string) => ({ ref: base, stale: false }),
+    createBranchHere: async () => undefined,
     forkPoint: async () => "abc",
     changedFiles: async () => [],
     originUrl: async () => "",
@@ -261,6 +270,110 @@ describe("launching", () => {
     expect(readFiledCard({ taskId: "a", title: "T", description: "", projectIds: [] })).toContain("projectIds");
     await settle(h);
     expect(h.svc.list(h.author)[0]!.status).toBe("filed");
+  });
+});
+
+// Decision 13: the documents reach the executor's branch as the operator approved them.
+describe("the documents", () => {
+  const DOC = "docs/specs/plan.md";
+  const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8" });
+  const write = (root: string, text: string) => {
+    mkdirSync(join(root, "docs/specs"), { recursive: true });
+    writeFileSync(join(root, DOC), text);
+  };
+
+  // The author in a worktree of its own; the executor's is a repository `prepare` fills.
+  async function run(prepare: (tree: string) => void, over: { projectId?: string; repositories?: string[]; card?: Partial<Task> } = {}) {
+    const h = make();
+    const mine = join(dir, "author");
+    write(mine, "# Plan\n\nApproved.\n");
+    h.registry.updateSession(h.author, { worktreePath: mine });
+    const id = await propose(h, { documents: [`./${DOC}`], ...(over.repositories ? { repositories: over.repositories } : {}) });
+    // What the author writes afterwards is not what was approved.
+    write(mine, "# Plan\n\nChanged later.\n");
+    const projectId = over.projectId ?? "be";
+    let tree = "";
+    const seedTree = (at: string) => {
+      tree = at;
+      mkdirSync(at, { recursive: true });
+      git(at, "init", "-q");
+      git(at, "config", "user.email", "a@b.c");
+      git(at, "config", "user.name", "A");
+      git(at, "commit", "-q", "--allow-empty", "-m", "base");
+      prepare(at);
+    };
+    const fake = (h.sup as unknown as { worktree: { addWorktree: (repo: string, at: string) => Promise<unknown> } }).worktree;
+    fake.addWorktree = async (_repo, at) => seedTree(at);
+    if (over.card?.worktree === false) {
+      const checkout = join(dir, "checkout");
+      seedTree(checkout);
+      h.registry.upsertProject({ id: projectId, name: "BE", localRepoPath: checkout, workspaceId: "w", defaultBranch: "dev" });
+    }
+    const task = { id: "t1", projectId, title: "Step 1", description: "Do step 1.", status: "backlog", createdBy: USER, worktree: true, model: "sonnet", ...over.card } as Task;
+    cards.set("t1", task);
+    h.svc.filed(id, { taskId: "t1", title: task.title, description: task.description!, projectIds: [projectId] });
+    await h.sup.createSessionFromTask("t1", USER);
+    await vi.waitFor(() => expect(sent()).toHaveLength(1));
+    return { h, tree, prompt: sent()[0]! };
+  }
+
+  it("commits the approved text to the executor's branch, and nothing else that lies in the tree", async () => {
+    const { tree, prompt } = await run((at) => writeFileSync(join(at, "setup.log"), "x"));
+    expect(readFileSync(join(tree, DOC), "utf8")).toBe("# Plan\n\nApproved.\n");
+    expect(git(tree, "show", "--name-only", "--format=%B", "HEAD")).toMatch(/^docs: add the task document\n\nCo-Authored-By: Kermanych <[^\n]*\n+docs\/specs\/plan\.md\n$/);
+    expect(git(tree, "status", "--porcelain").trim()).toBe("?? setup.log");
+    expect(prompt).toContain(`In your working tree already: \`${DOC}\``);
+    expect(prompt).not.toContain("Approved.");
+  });
+
+  it("never overwrites the version an earlier task left on the base", async () => {
+    const { tree, prompt } = await run((at) => {
+      write(at, "# Plan\n\nStep 0 verified.\n");
+      git(at, "add", "-A");
+      git(at, "commit", "-q", "-m", "step 0");
+    });
+    expect(readFileSync(join(tree, DOC), "utf8")).toContain("Step 0 verified.");
+    expect(git(tree, "log", "-1", "--format=%s").trim()).toBe("step 0");
+    expect(prompt).toContain("Approved.");
+    expect(prompt).toContain("another version");
+  });
+
+  it("goes into the prompt when the executor works in another repository", async () => {
+    const { tree, prompt } = await run(() => {}, { projectId: "fe", repositories: ["FE"] });
+    expect(git(tree, "ls-files").trim()).toBe("");
+    expect(prompt).toMatch(/Not in your working tree[\s\S]*Approved\./);
+  });
+
+  it("is committed to the session's branch in the operator's own checkout too, but a reader's launch writes nothing", async () => {
+    const own = await run(() => {}, { card: { worktree: false } });
+    expect(own.tree).toBe(join(dir, "checkout"));
+    expect(git(own.tree, "log", "-1", "--format=%s").trim()).toBe("docs: add the task document");
+    spawns.length = 0;
+    rmSync(dir, { recursive: true, force: true });
+    mkdirSync(dir);
+    const reader = await run(() => {}, { card: { worktree: false, kind: FEATURE_PORT_CARD_KIND } });
+    expect(git(reader.tree, "status", "--porcelain").trim()).toBe("");
+    expect(git(reader.tree, "log", "--format=%s").trim()).toBe("base");
+    expect(reader.prompt).toContain("Approved.");
+  });
+
+  it("refuses what is not a document of this session", async () => {
+    const h = make();
+    writeFileSync(join(dir, "empty.md"), " \n");
+    writeFileSync(join(dir, "long.md"), "x".repeat(100_001));
+    for (const [path, why] of [["docs/none.md", "no document docs/none.md"], ["../x.md", "no document"], ["/etc/x.md", "no document"], ["empty.md", "no text"], ["long.md", "longer than"], ["src/a.ts", "prose files only"]]) {
+      const r = await h.call(h.author, "delegate_task", { title: "t", task: "x", documents: [path] });
+      expect(r.isError).toBe(true);
+      expect(r.content[0]!.text).toContain(why);
+    }
+    expect(h.svc.list(h.author)).toEqual([]);
+  });
+
+  it("keeps the limit when proposals with documents come at once", async () => {
+    const h = make();
+    write(dir, "# Plan\n");
+    const all = await Promise.all(Array.from({ length: OPEN_DELEGATIONS_LIMIT + 2 }, () => h.call(h.author, "delegate_task", { title: "t", task: "x", documents: [DOC] })));
+    expect(all.filter((r) => r.isError)).toHaveLength(2);
   });
 });
 
