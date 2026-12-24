@@ -4095,6 +4095,7 @@ export const en: MessageSchema = {
       timeout: 'the Reviewer ran past 30 minutes',
       reviewer_error: 'the Reviewer did not start or crashed',
       restart: 'Kermanych was restarted during the check',
+      pr_unchecked: 'the PR was opened without the check',
     },
     severity: {
       blocker: 'blocker',
@@ -4124,6 +4125,8 @@ export const en: MessageSchema = {
     openReviewer: 'Open the Reviewer’s session',
     hand: 'Hand the open findings to the agent',
     handBusy: 'The agent is working — it gets the findings after this turn',
+    run: 'Run the Reviewer',
+    runBusy: 'The agent is working — run it after this turn',
     notify: {
       title: 'Check before PR',
       passed: '“{name}”: the check passed — no serious finding is left',
@@ -5585,6 +5588,9 @@ export const en: MessageSchema = {
     check_cancelled: 'The check was cancelled.',
     check_failed: 'The check did not happen ({reason}) — the PR opens without it.',
     check_pr_failed: 'The check ended, but the PR was not started: {reason}',
+    check_pr_asked: 'The agent asks to open the PR. After this turn Kermanych checks the branch first, then opens the PR.',
+    check_pr_ask_failed: 'The agent asked to open the PR, but it was not started: {reason}',
+    check_pr_unchecked: 'The PR was opened without the check. You can run it from the “Check” stage in the status line.',
     synergy_checkpoint_failed: 'Could not save the Synergy step: {reason}',
     session_dormant_merged: 'Session finished — the worktree is gone, the branch stayed. Press “↻ Restore” at the top to bring it up and continue.',
     session_dormant_inactive: 'Session inactive. Send a message to restore it and pull in its history.',

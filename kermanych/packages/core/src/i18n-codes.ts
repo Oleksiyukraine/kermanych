@@ -89,6 +89,9 @@ export type NoticeCode =
   | "check_cancelled" // the operator wrote to the agent, or stopped it, while the check ran (params: none)
   | "check_failed" // the review did not happen (params: { reason })
   | "check_pr_failed" // the check ended, and the PR turn it was started for did not go out (params: { reason })
+  | "check_pr_asked" // the agent called open_pull_request on an unchecked branch: the check follows its turn (params: none)
+  | "check_pr_ask_failed" // …and what follows that turn did not start (params: { reason })
+  | "check_pr_unchecked" // a pull request was recorded with no check before it (params: none)
   // supervisor.service.ts — an open form or step kept through a restart (docs/specs/2026-12-16-persist-decision-questionnaire.md):
   | "restart_questionnaire_kept" // supervisor.service.ts — the restart cut the turn while «Анкета рішень» waited; the form is shown again (params: none)
   | "restart_human_step_kept" // supervisor.service.ts — the same for «Крок для людини» (params: none)
@@ -352,6 +355,9 @@ export const NOTICE_CODES = [
   "check_cancelled",
   "check_failed",
   "check_pr_failed",
+  "check_pr_asked",
+  "check_pr_ask_failed",
+  "check_pr_unchecked",
   "restart_questionnaire_kept",
   "restart_human_step_kept",
   "idle_questionnaire_kept",

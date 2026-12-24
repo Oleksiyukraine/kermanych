@@ -183,8 +183,10 @@
           :reviewer="checkReviewer"
           :skip-loading="busy.checkSkip"
           :hand-loading="busy.checkHand"
+          :run-loading="busy.checkRun"
           @skip="emit('checkSkip')"
           @hand="emit('checkHand')"
+          @run="emit('checkRun')"
           @open-reviewer="onOpenReviewer"
         />
       </div>
@@ -341,6 +343,8 @@ const emit = defineEmits<{
   checkSkip: [];
   /** A settled check with findings left open: «Передати незакрите виконавцю». */
   checkHand: [];
+  /** An open PR whose review did not happen: «Запустити Ревізора». */
+  checkRun: [];
   /** «Відкрити сесію Ревізора» in the check's panel. */
   openSession: [sessionId: string];
 }>();

@@ -7,6 +7,8 @@
 
 import { isDocImagePath, isDocPath } from "./docs";
 import { agentLanguageEnglishName, type AgentLanguage } from "./language";
+import { PR_TOOL_OPEN } from "./agents";
+import { MINION_OUTCOME_TOOL } from "./minion";
 
 /** The MCP tool the reviewer reports its verdict and findings with. */
 export const REVIEW_REPORT_TOOL = "report_review";
@@ -74,6 +76,7 @@ export const REVIEW_CHECK_REASONS = [
   "timeout", // no verdict within REVIEW_TURN_CAP_MS
   "reviewer_error", // the reviewer could not start, or its child died
   "restart", // Kermanych restarted while the check ran
+  "pr_unchecked", // the pull request was opened with no check before it
 ] as const;
 export type ReviewCheckReason = (typeof REVIEW_CHECK_REASONS)[number];
 
@@ -425,6 +428,23 @@ export function reviewRecheckPrompt(findings: readonly ReviewFinding[], answer: 
   ].join("");
 }
 
+/**
+ * What `open_pull_request` answers an agent that calls it before its branch was checked
+ * (docs/specs/2026-12-24-self-opened-pr-review.md): the call counts as «Створити ПР», pressed at the
+ * end of this turn. `underWay`: Kermanych is already on its way to the PR turn — a check or the
+ * documentation runs. `minion`: the run still owes its verdict.
+ */
+export function reviewFirstText(opts: { underWay: boolean; minion: boolean }): string {
+  return [
+    "Not opened yet, and this is not an error: Kermanych has another agent review the branch before its pull request opens. ",
+    opts.underWay
+      ? "That is under way: finish what Kermanych's last message asks and end your turn. "
+      : `Commit your work${opts.minion ? `, report \`ready\` with \`${MINION_OUTCOME_TOOL}\`` : ""} and end your turn now; say that the work is done and that the pull request follows the review. `,
+    `Kermanych then sends you a message that asks for the pull request: call \`${PR_TOOL_OPEN}\` again in that turn, not before. `,
+    "Never open it another way (`gh`, `glab`, curl). If the operator writes to you first, do what they ask and call the tool again when it is done.",
+  ].join("");
+}
+
 // What the pull request says of a check that did not review anything.
 const NO_REVIEW: Record<ReviewCheckReason, string> = {
   operator_skip: "The automatic review was skipped by the operator for this pull request.",
@@ -434,6 +454,7 @@ const NO_REVIEW: Record<ReviewCheckReason, string> = {
   timeout: "The automatic review did not happen: the reviewer gave no verdict in time.",
   reviewer_error: "The automatic review did not happen: the reviewer could not run.",
   restart: "The automatic review did not happen: Kermanych restarted while it ran.",
+  pr_unchecked: "The automatic review did not happen: the pull request was opened before it could run.",
 };
 
 function sectionLine(f: ReviewFinding, withNote: boolean): string {

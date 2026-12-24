@@ -233,6 +233,8 @@ export function seedDemo(registry: RegistryService): void {
   const kmqRows: Demo[] = [
     // A check that did not happen: the stage is ✗ with the reason, and «Створити ПР» checks again.
     { name: "Секція архіву", branch: "feature/archive", status: "done", model: "opus-5", usage: { input: 5_400, output: 2_600, cacheRead: 168_000, cacheWrite: 11_000, cost: 0.74 }, check: { trigger: "pr", state: "failed", reason: "timeout", findings: [] } },
+    // A pull request opened with no check before it: the stage says so and offers «Запустити Ревізора».
+    { name: "Експорт у CSV", branch: "feature/csv-export", status: "in_review", model: "opus-5", usage: { input: 3_900, output: 1_700, cacheRead: 88_000, cacheWrite: 6_200, cost: 0.41 }, check: { trigger: "pr", state: "failed", reason: "pr_unchecked", findings: [] } },
     { name: "Тумблер worktree", branch: "feature/worktree-toggle", status: "thinking", model: "sonnet-4.5", usage: { input: 1_800, output: 900, cacheRead: 42_000, cacheWrite: 3_100, cost: 0.16 } },
   ];
   for (const r of kmqRows) seed(kmq.id, r);

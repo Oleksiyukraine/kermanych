@@ -3138,6 +3138,17 @@ developer's machine. The direction is always task → session.
      no review happened. Only your own move ends a check with nothing after it: a message to
      the agent, or ■ on either session. A restart of the app ends a running check as «не
      відбулася»; press «Створити ПР» again.
+   - **A PR the agent opens by itself.** An agent whose task says «open a PR» calls
+     `open_pull_request` in its first turn. On a branch the check is due for the tool opens
+     nothing: it asks the agent to end its turn, and Kermanych then goes on exactly as if you had
+     pressed «Створити ПР» — the documentation gate (with one «Доповнити документацію» turn when
+     something is missing), the review, the PR turn with `## Review` and the QA checklist. The log
+     says so. Your message, ■ or «Зупинити перевірку» on your own ⚖ before that drops the request.
+     When the PR cannot be started (the documentation is still missing, say), you are notified as
+     at the end of any turn, and a toast and the log give the reason. A «Посіпака» run that does
+     it without a verdict goes on as after `ready`. With the check off, a branch of documents only,
+     changes already checked or a PR already open, the tool answers at once. (Spec:
+     `docs/specs/2026-12-24-self-opened-pr-review.md`.)
    - **Skipping.** A branch that changes only documents and images is not checked. «Без
      перевірки» beside «Створити ПР» in the finish sheet opens the PR at once, and «Пропустити
      перевірку» in the status line does the same for a check already running; the skip is
@@ -3146,8 +3157,10 @@ developer's machine. The direction is always task → session.
      ПР». Native sessions are not checked.
    - **What you see.** The «Перевірка» stage: a spinner while the reviewer or the doer works
      on it, ✓ when no blocker or major is left open, ✗ when some are or when the review did
-     not happen, grey when you skipped it. A click lists every finding with how it ended and opens the
-     reviewer's session — it is stopped once the check ends, and its conversation stays
+     not happen, grey when you skipped it. A PR Kermanych records with no check before it (found
+     already open on the branch) is ✗ «ПР відкрито без перевірки». While a PR is open, the details
+     of a check that did not happen offer «Запустити Ревізора». A click lists every finding with
+     how it ended and opens the reviewer's session — it is stopped once the check ends, and its conversation stays
      readable; «Передати незакрите виконавцю» sends what stayed open to the agent
      again as an ordinary turn. A check that ends with open findings, or that did not happen,
      is also a toast. The «Сесія» tab and the card keep the result.
@@ -3436,8 +3449,9 @@ request with nobody watching.
   ask tool is off — so it decides within the card, checks its work against the card's
   acceptance criteria and the project's checks, and ends with a verdict through the
   `report_outcome` tool of its `kermanych` MCP server:
-  - `ready`: «Ревізор» checks the branch first («Перевірка перед ПР», above) and the run answers
-    its blockers and majors once — nobody can skip a minion's check. Then Kermanych completes
+  - `ready` (or a try to open the PR itself, with no verdict): «Ревізор» checks the branch first
+    («Перевірка перед ПР», above) and the run answers its blockers and majors once — nobody can
+    skip a minion's check. Then Kermanych completes
     the documentation once if the project requires it and it is
     missing, and runs «Створити ПР» as usual — the PR is opened with the project's
     `GIT_TOKEN` from this machine, and its title starts with `[Minion]` (e.g.

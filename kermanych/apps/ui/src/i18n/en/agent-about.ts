@@ -86,7 +86,7 @@ export const agentAbout: typeof uk = {
   },
   review: {
     tagline: 'Checks a session’s changes with fresh eyes before the PR and hands its findings back to the doer',
-    when: 'By itself, every time you press “Create PR” or the Minion reports ready: the check first, then the PR. Switched off per project in Settings → project → Git → Check before PR (this machine only). By hand: the “⚖ Reviewer” item in the session menu on the Agents page (⌘D), when the agent is idle and there are changes; no PR opens after that check. A trigger can also run it. A branch that changes only documents is not checked.',
+    when: 'By itself, every time you press “Create PR”, the agent sets out to open the PR itself, or the Minion reports ready: the check first, then the PR. Switched off per project in Settings → project → Git → Check before PR (this machine only). By hand: the “⚖ Reviewer” item in the session menu on the Agents page (⌘D), when the agent is idle and there are changes; no PR opens after that check. A trigger can also run it. A branch that changes only documents is not checked.',
     steps:
       'Computes the branch changes against the base, including uncommitted and new files.\nOpens a separate session with none of the doer’s memory, in the same worktree, with read-only tools, on the doer’s model and effort.\nSends it the task, the branches and the changes.\nThe Reviewer reads the code, changes nothing and asks nothing; it reports its verdict and findings with the `report_review` tool.\nKermanych hands blockers and major findings to the doer at once: it fixes each or disputes it with evidence, one time.\nThe same Reviewer checks exactly those findings (`report_recheck`): fixed, not fixed, dispute accepted or rejected.',
     inputs: {
@@ -147,7 +147,7 @@ export const agentAbout: typeof uk = {
   },
   'pull-request': {
     tagline: 'Commits, pushes the branch and opens a pull request',
-    when: 'The “Create PR” button in the finish sheet, while the branch has no PR. Also started by a trigger, and by the Minion after a ready verdict.',
+    when: 'The “Create PR” button in the finish sheet, while the branch has no PR. Also started by a trigger, by the Minion after a ready verdict, and after a turn in which the agent tried to open the PR of an unchecked branch itself.',
     steps:
       'First the Reviewer checks the changes and the doer answers its findings (see the Reviewer agent); “Without the check” in the finish sheet or “Skip” in the status line opens the PR at once.\nSends a message to the agent that did the work, in its own session.\nIt brings in the base branch with `git merge` (no rebase, no force-push) and resolves conflicts.\nCommits and pushes the branch, taking the token from the worktree .env.\nOpens the PR and replies with the link.',
     inputs: {
