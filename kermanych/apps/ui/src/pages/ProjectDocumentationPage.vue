@@ -26,6 +26,7 @@ import { useFullscreenPopover } from '../composables/useFullscreenPopover';
 import { useAuth } from 'stores/auth';
 import { getDocIndexState, type DocIndexState } from '@kermanych/cloud';
 import { api } from '../lib/api';
+import { docIndexFailureText } from '../lib/doc-index';
 import { describeDocLink, parseDocLinkUrl, type DocLinkProvider } from '../lib/doc-links';
 import { IS_PREVIEW } from '../lib/preview';
 import KModal from 'components/kit/KModal.vue';
@@ -116,8 +117,12 @@ async function reindex(): Promise<void> {
   reindexMsg.value = null;
   try {
     const res = await api.reindexDocs(id);
-    reindexMsg.value = { level: 'ok', text: t('docsPage.reindexOk', { files: res.indexedFiles, chunks: res.chunkCount }) };
+    // First, because it clears the message.
     await loadIndexState(id);
+    const ok = t('docsPage.reindexOk', { files: res.indexedFiles, chunks: res.chunkCount });
+    reindexMsg.value = res.failed.length
+      ? { level: 'error', text: `${ok}. ${docIndexFailureText(res.failed, (k, named) => t(k, named ?? {}), 20)}` }
+      : { level: 'ok', text: ok };
     docs.refreshIfActive(id);
   } catch (e) {
     reindexMsg.value = { level: 'error', text: t('docsPage.reindexFail', { error: e instanceof Error ? e.message : String(e) }) };

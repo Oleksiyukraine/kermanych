@@ -536,7 +536,13 @@ export type ServerEvent =
   // The agent asked for its pull request and Kermanych could not start it
   // (docs/specs/2026-12-24-self-opened-pr-review.md, decision 11). The end of its turn was announced
   // to nobody (`prPending`), so this is the moment the session passes to the operator.
-  | { type: "pr_ask_failed"; sessionId: string; notice: Notice };
+  | { type: "pr_ask_failed"; sessionId: string; notice: Notice }
+  // The background documentation index after a pull left files out (`failed`), or did not run at
+  // all (`error`, with no files). Every window toasts it; the next index retries those files.
+  | { type: "docs_index_failed"; projectId: string; failed: DocIndexFailure[]; error?: string };
+
+// A documentation file that could not be indexed, or whose removal could not be, and why.
+export type DocIndexFailure = { folder: string; path: string; error: string };
 
 // How much of omp's subagent activity a session subscribes to. "progress" streams lifecycle
 // + coalesced progress (enough for the agent map); "events" adds every subagent tool/message

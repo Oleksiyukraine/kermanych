@@ -27,6 +27,7 @@ import { locale } from '../lib/locale';
 import { api, type MessageMode } from '../lib/api';
 import { applyTranscriptUpdate } from './transcript-update';
 import { machineAlertView } from '../lib/machine-alert';
+import { docIndexFailureText } from '../lib/doc-index';
 import { globalTr } from '../boot/i18n';
 import { localizeNotice } from '../lib/i18n-coded';
 import { readBucket } from '../lib/buckets';
@@ -395,6 +396,13 @@ export const useOrchestrator = defineStore('orchestrator', () => {
         announceTurn(s, text);
         notify(`${s.name}: ${text}`, 'info', 15_000, { label: globalTr.t('reviewCheck.notify.open'), run: () => { scopeTo(s); selectSession(s.id); } });
       }
+    } else if (e.type === 'docs_index_failed') {
+      // Named when it is not the selected project, like the Pull toast it follows.
+      const name = e.projectId === selectedProjectId.value ? undefined : projects.value.find((p) => p.id === e.projectId)?.name;
+      const text = e.failed.length
+        ? docIndexFailureText(e.failed, (k, named) => globalTr.t(k, named ?? {}), 3)
+        : globalTr.t('docsPage.reindexFail', { error: e.error ?? '' });
+      notify(name ? `«${name}»: ${text}` : text, 'error', 10_000);
     }
   }
 
