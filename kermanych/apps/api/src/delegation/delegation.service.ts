@@ -13,6 +13,7 @@
 import { Injectable, Optional, type OnModuleDestroy, type OnModuleInit } from "@nestjs/common";
 import { listTaskVersions } from "@kermanych/cloud";
 import {
+  ACTIVE_STATUSES,
   DELEGATE_TOOL,
   DELEGATION_DOCUMENT_MAX,
   DELEGATION_RESULTS,
@@ -76,6 +77,11 @@ export class DelegationService implements OnModuleInit, OnModuleDestroy, Delegat
   // Since when a followed executor rests at `stopped` or `error`, by delegation id. Memory only:
   // after a restart the grace runs anew.
   private restingSince = new Map<string, number>();
+  // Authors with a results message on its way: being sent, or waiting for an agent slot.
+  private sending = new Set<string>();
+  // Authors the operator stopped or finished while that message waited: like any stopped author,
+  // they get the results after their next turn, not right back. Memory only: a restart sends them.
+  private held = new Set<string>();
   // What of a session's state matters here, as last seen: an agent's every tool call is a
   // `session_update`, and only a change of this is worth a pass.
   private seen = new Map<string, string>();
@@ -112,11 +118,12 @@ export class DelegationService implements OnModuleInit, OnModuleDestroy, Delegat
   }
 
   private signature(s: Session): string {
-    return [UNFINISHED_STATUSES.includes(s.status), s.status === "merged", s.prOpened === true, takesResults(s)].join();
+    return [UNFINISHED_STATUSES.includes(s.status), s.status === "merged", s.prOpened === true, takesResults(s), this.supervisor.taskLaunching(s.id)].join();
   }
 
   private onSession(s: Session): void {
     if (!s.delegatedBy && !s.delegations) return;
+    if (ACTIVE_STATUSES.includes(s.status)) this.held.delete(s.id);
     const sig = this.signature(s);
     if (this.seen.get(s.id) === sig) return;
     this.seen.set(s.id, sig);
@@ -320,6 +327,9 @@ export class DelegationService implements OnModuleInit, OnModuleDestroy, Delegat
   // One launched delegation: its card's newest session, the pull requests, and what follows.
   private async follow(d: StoredDelegation, gone: ReadonlySet<string>): Promise<void> {
     const row = d.taskId ? this.registry.sessionOfTask(d.taskId) : undefined;
+    // A launch that fails takes its row back, and that is no deleted session: the card stays where
+    // it was, for the operator to press «Запустити» again.
+    if (row && this.supervisor.taskLaunching(row.id)) return;
     const s = row && this.supervisor.mergedSession(row.id);
     const working = !!s && UNFINISHED_STATUSES.includes(s.status);
     // A result other than a stop stands until the executor works again — after a deleted card, until
@@ -386,20 +396,25 @@ export class DelegationService implements OnModuleInit, OnModuleDestroy, Delegat
     for (const [authorId, list] of waiting) {
       if (this.destroyed) return;
       const author = this.supervisor.mergedSession(authorId);
-      if (!author || !takesResults(author) || list.every((d) => d.status === "rejected")) continue;
-      try {
-        await this.supervisor.sendDelegationResults(authorId, delegationResultsPrompt(list));
-      } catch (err) {
-        // The next pass tries again.
-        console.warn(`[delegation] results not sent to session ${authorId}: ${(err as Error).message}`);
-        continue;
-      }
-      const deliveredAt = new Date(this.now()).toISOString();
-      for (const d of list) {
-        // What moved on while the message went out is news again.
-        const now = this.registry.getDelegation(d.id);
-        if (now?.status === d.status) this.save({ ...now, deliveredAt });
-      }
+      if (!author || !takesResults(author) || this.sending.has(authorId) || this.held.has(authorId) || list.every((d) => d.status === "rejected")) continue;
+      this.sending.add(authorId);
+      await this.supervisor
+        .sendDelegationResults(authorId, delegationResultsPrompt(list), (how) => {
+          this.sending.delete(authorId);
+          if (how === "dropped") this.held.add(authorId);
+          else if (how === "sent") this.delivered(list);
+        })
+        // A later pass tries again.
+        .catch((err: unknown) => console.warn(`[delegation] results not sent to session ${authorId}: ${(err as Error).message}`));
+    }
+  }
+
+  private delivered(list: readonly StoredDelegation[]): void {
+    const deliveredAt = new Date(this.now()).toISOString();
+    for (const d of list) {
+      // What moved on while the message went out is news again.
+      const now = this.registry.getDelegation(d.id);
+      if (now?.status === d.status) this.save({ ...now, deliveredAt });
     }
   }
 }

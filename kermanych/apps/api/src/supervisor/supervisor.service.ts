@@ -493,7 +493,8 @@ const DEEP_ANALYSIS_PROMOTE_ASK =
 // How a message is delivered (deliver / deliverNow). `voice`: said in a voice conversation.
 // `notice`: a row the log shows under the message. `kept`: the operator wrote instead of
 // answering a form or step the restart cut (docs/specs/2026-12-16-persist-decision-questionnaire.md).
-type DeliverOpts = { voice?: boolean; notice?: Notice; kept?: KeptCall };
+// `dropped`: see ParkedMessage.
+type DeliverOpts = { voice?: boolean; notice?: Notice; kept?: KeptCall; dropped?: () => void };
 
 // A form or step answered after it closed: the agent no longer waits on it.
 const questionnaireClosed = () => new CodedError("questionnaire_closed", "Ця анкета вже закрита: агент більше на неї не чекає.");
@@ -503,7 +504,9 @@ const humanStepClosed = () => new CodedError("human_step_closed", "Цей кро
 
 // A message parked with its call: what the log shows while it waits. `kermanych`: one of
 // Kermanych's own, folded like the row it becomes (docs/specs/2026-12-22-collapse-kermanych-instructions.md).
-type ParkedMessage = { text: string; images?: ImageInput[]; kermanych?: boolean };
+// `dropped`: the sender keeps the text itself and sends it again after a restart, so the row does
+// not hold it; called when the wait ends without the message being sent (a stop, a finish, a delete).
+type ParkedMessage = { text: string; images?: ImageInput[]; kermanych?: boolean; dropped?: () => void };
 
 // One agent waiting for a slot (docs/specs/2026-10-21-machine-resource-profile.md, decision 5).
 type SlotWaiter = {
@@ -516,6 +519,8 @@ type SlotWaiter = {
   // The texts it waits to send: the persisted `pending_prompt`. Images ride only in `jobs`
   // (memory): base64 does not belong in the registry, so after a restart the text goes alone.
   texts: string[];
+  // The `dropped` of the messages that have one.
+  dropped: (() => void)[];
   // What the log shows meanwhile (the messages, «чекає на слот»). Never in a Live's transcript:
   // appendEntry needs a Live, and the real rows are appended when the delivery runs.
   entries: TranscriptEntry[];
@@ -849,6 +854,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
   // and nothing new starts: a slot freed by a stopping child would otherwise launch the next
   // waiting session into an api that is going away, and that child would outlive it.
   private destroyed = false;
+
+  // The sessions whose card launch is under way (taskLaunching).
+  private taskLaunches = new Set<string>();
 
   constructor(
     private registry: RegistryService,
@@ -1473,13 +1481,14 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     cut = false,
   ): void {
     const first = !this.waiting.has(id);
-    const w = this.waiting.get(id) ?? { at, jobs: [], texts: [], entries: [], background, cut };
+    const w = this.waiting.get(id) ?? { at, jobs: [], texts: [], dropped: [], entries: [], background, cut };
     this.waiting.set(id, w);
     w.jobs.push(job);
     const added: TranscriptEntry[] = [];
     if (message) {
       // Only text is persisted: an image-only message has nothing a restart could replay.
-      if (message.text.trim()) w.texts.push(message.text);
+      if (message.dropped) w.dropped.push(message.dropped);
+      else if (message.text.trim()) w.texts.push(message.text);
       if (message.text.trim() || message.images?.length) added.push(this.userEntry(message.text, message.images, { kermanych: message.kermanych }));
     }
     if (first) {
@@ -1506,10 +1515,11 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
 
   // Take a session off the wait — it starts, stops or goes away: its pending message leaves the
   // row, and the client's log loses the «чекає на слот» rows (the real ones follow if it runs).
-  private unpark(id: string): SlotWaiter | undefined {
+  private unpark(id: string, runs = false): SlotWaiter | undefined {
     const w = this.waiting.get(id);
     if (!w) return undefined;
     this.waiting.delete(id);
+    if (!runs) for (const dropped of w.dropped) dropped();
     const s = this.registry.getSession(id);
     if (!s) return w;
     this.registry.setPendingPrompt(id, undefined);
@@ -1562,7 +1572,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
   // (the HTTP request that parked them returned long ago), so a failure is logged; the replayed
   // call itself already put its own error state on the session.
   private async runWaiter(id: string): Promise<void> {
-    const w = this.unpark(id);
+    const w = this.unpark(id, true);
     if (!w) return;
     this.slotHolds.set(id, (this.slotHolds.get(id) ?? 0) + 1);
     this.pushUpdate(id);
@@ -2436,6 +2446,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     if (minion) this.minionRuns.set(session.id, { phase: "work", starting: true });
     if (schedule) this.scheduleRuns.set(session.id, { scheduleId: schedule.id, starting: true });
     if (investigation) this.investigationServers.set(session.id, investigation.servers);
+    this.taskLaunches.add(session.id);
     try {
       const launched = await this.launch(session, project, {
         images,
@@ -2449,8 +2460,11 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
       if (scheduled) scheduled.starting = false;
       this.saveMinionRun(session.id);
       this.saveScheduleRun(session.id);
+      this.taskLaunches.delete(session.id);
+      this.pushUpdate(session.id);
       return launched;
     } catch (err) {
+      this.taskLaunches.delete(session.id);
       this.forgetMinionRun(session.id);
       this.forgetScheduleRun(session.id);
       this.browser?.revoke(session.id);
@@ -2811,14 +2825,19 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     const cwd = this.sessionFolder(saved) ?? (worktree ? saved.worktreePath : project.localRepoPath);
     const delegation = saved.taskId ? this.registry.delegationOfTask(saved.taskId) : undefined;
     const documents = delegationDocumentsBlock(await this.handDocuments(saved, project, delegation?.documents ?? []));
+    // The executor of a «Доручення» learns whom it works for and how to report back
+    // (docs/specs/2026-12-24-agent-task-delegation.md, decision 7).
+    const author = delegation && this.registry.getSession(delegation.sessionId);
+    const contract = author ? delegationContract(author.name) : "";
 
     // A native session gets nothing of Kermanych's: no skills, triggers, system append or
     // directives — its harness starts in the worktree with the task text as its first prompt.
-    // The exceptions are a deep-analysis card's wrapped prompt and a delegated task's documents:
-    // they are part of the task the operator chose, not Kermanych's scaffolding.
+    // The exceptions are part of the task the operator chose, not Kermanych's scaffolding: a
+    // deep-analysis card's wrapped prompt, and a delegated task's documents and terms — its harness
+    // has `report_delegation` from the same MCP server as a managed child.
     if (saved.native) {
       try {
-        const opening = [await this.openingPrompt(saved, firstPrompt, cwd), documents].filter(Boolean).join("\n\n");
+        const opening = [await this.openingPrompt(saved, firstPrompt, cwd), documents, contract].filter(Boolean).join("\n\n");
         // Decision 7: a failed setup's paragraph is the one more thing a native TUI receives.
         const failure = opening.trim() ? await this.setupFailureParagraph(id) : "";
         const prompt = failure ? `${failure}\n\n${opening}` : opening;
@@ -2906,10 +2925,6 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
         // A cross-repo session's opening names its repositories, their paths and roles (decision 6).
         // It and the directives go behind OPENING_ADDENDUM_NOTE, and so does the row's own text when
         // the opening differs from it, so a log rebuilt from omp's history shows the live row.
-        // The executor of a «Доручення» learns whom it works for and how to report back
-        // (docs/specs/2026-12-24-agent-task-delegation.md, decision 7).
-        const author = delegation && this.registry.getSession(delegation.sessionId);
-        const contract = author ? delegationContract(author.name) : "";
         rpc.prompt(withOpeningAddendum(opening, [cross.block, documents, contract, directives].filter(Boolean).join("\n\n"), firstPrompt), images);
         // A minion run's time cap counts from this spawn to its first verdict (decision 9); a
         // scheduled run's from this spawn to its end.
@@ -4567,18 +4582,39 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
   }
 
   // «Доручення» (docs/specs/2026-12-24-agent-task-delegation.md, decision 9): the results that waited
-  // for the author, as one message. DelegationService has checked that no turn of it runs.
-  async sendDelegationResults(id: string, text: string): Promise<void> {
-    await this.sendAsKermanych(id, text, "prompt");
+  // for the author, as one message. DelegationService has checked that no turn of it runs. The
+  // message may wait for an agent slot, so what became of it comes through `settled`, once: `sent`
+  // when the agent has it, `failed` when it could not be given to the agent, `dropped` when the
+  // operator stopped or finished the author while it waited.
+  async sendDelegationResults(id: string, text: string, settled: (how: "sent" | "failed" | "dropped") => void): Promise<void> {
+    const send = async (): Promise<void> => {
+      let sent: boolean;
+      try {
+        sent = await this.sendAsKermanych(id, text, "prompt", send, undefined, () => settled("dropped"));
+      } catch (err) {
+        settled("failed");
+        throw err;
+      }
+      if (sent) settled("sent");
+    };
+    await send();
   }
 
-  // The agent's last answer, from the live log or omp's file: what a session that reported nothing
-  // itself is quoted by. Works for a finished session too, whose log the UI no longer reads.
+  // The agent's last answer, from the live log or the harness's own file: what a session that
+  // reported nothing itself is quoted by. Works for a finished session too, whose log the UI no
+  // longer reads.
   async lastReply(id: string): Promise<string | undefined> {
+    const s = this.registry.getSession(id);
+    if (s?.native) return this.native && finalReply((await this.native.transcript(s)).entries)?.text;
     const live = this.map.get(id)?.transcript;
     if (live?.length) return finalReply(live)?.text;
-    const messages = await this.fileMessages(this.registry.getSession(id)?.ompSessionFile);
+    const messages = await this.fileMessages(s?.ompSessionFile);
     return messages && finalReply(messagesToTranscript(messages, { skillSource: this.skillSource(id) }).entries)?.text;
+  }
+
+  // A card's launch has not succeeded or failed yet: a failure takes the session's row away again.
+  taskLaunching(id: string): boolean {
+    return this.taskLaunches.has(id);
   }
 
   // Every session as the UI sees it (live status, slot wait, loopTurn), the whole history.
@@ -4716,12 +4752,13 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
   // flag on the session: a genuine operator message arriving while this send is still in
   // flight is treated as normal, because a trigger that silently does not fire is the failure
   // this feature exists to remove.
-  // `replay`: see deliver. `notice`: a row the log shows right above the message.
-  private async sendAsKermanych(id: string, text: string, mode: "prompt" | "follow_up" | "steer", replay?: () => Promise<unknown>, notice?: Notice): Promise<boolean> {
+  // `replay`: see deliver. `notice`: a row the log shows right above the message. `dropped`: see
+  // ParkedMessage.
+  private async sendAsKermanych(id: string, text: string, mode: "prompt" | "follow_up" | "steer", replay?: () => Promise<unknown>, notice?: Notice, dropped?: () => void): Promise<boolean> {
     // A turn Kermanych starts on its own (or on an operator's button) is not the PR loop's: its
     // settle notifies as usual (docs/specs/2026-11-23-pr-feedback-loop.md, decision 10).
     if (this.loopTurns.delete(id)) this.pushUpdate(id);
-    return this.deliver(id, text, mode, undefined, false, replay, notice ? { notice } : {});
+    return this.deliver(id, text, mode, undefined, false, replay, { ...(notice ? { notice } : {}), ...(dropped ? { dropped } : {}) });
   }
 
   // False when the message waits for an agent slot (docs/specs/2026-10-21-machine-resource-profile.md,
@@ -4759,7 +4796,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     // runs behind a kept call — nor behind a kept step whose command runs: the message starts one.
     const how = (kept || this.kept.has(id)) && !this.turnRunning(row) ? "prompt" : mode;
     const parked = replay ?? (() => this.deliver(id, text, how === "prompt" && this.turnRunning(row) ? "follow_up" : how, images, fromOperator, undefined, sent));
-    return this.withSlot(row, () => this.deliverNow(row, text, how, images, fromOperator, sent), parked, { text, images, kermanych: !fromOperator });
+    return this.withSlot(row, () => this.deliverNow(row, text, how, images, fromOperator, sent), parked, { text, images, kermanych: !fromOperator, ...(opts.dropped ? { dropped: opts.dropped } : {}) });
   }
 
   private async deliverNow(

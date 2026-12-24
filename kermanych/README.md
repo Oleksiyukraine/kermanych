@@ -3460,7 +3460,9 @@ itself. You no longer carry the text and the report between sessions (spec:
   ran when you edited it. The message is sent when the author's turn is over; it wakes a session
   whose process has stopped. Results that come while the author works wait and go together. A
   stopped or failed author is not woken: it gets them after its next turn. A finished author keeps
-  them on its «Доручення» tab. Undelivered results survive a restart.
+  them on its «Доручення» tab. When every agent slot is taken, the message waits for one; the
+  results count as delivered only once the agent has them, so ■ on the waiting author or a failed
+  start loses nothing. Undelivered results survive a restart.
 - **Who can delegate.** Managed agent sessions and researches. Not an executor, «Посіпака», a
   scheduled run, «Синергія», «Перенесення фічі», «Ревізор», «Тестувальник», or a native session.
 - **Storage and routes.** Delegations are kept on this machine only (SQLite `delegations`,

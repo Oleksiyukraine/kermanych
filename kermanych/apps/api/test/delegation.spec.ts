@@ -8,17 +8,22 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setImmediate as turn } from "node:timers/promises";
 import type { HttpAdapterHost } from "@nestjs/core";
+import { Subject } from "rxjs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Task } from "@kermanych/cloud";
 import { DELEGATION_STOP_GRACE_MS, FEATURE_PORT_CARD_KIND, OPEN_DELEGATIONS_LIMIT, proposedDelegationId, unwrapKermanychMessage, type PrCheck, type RpcEvent, type Session } from "@kermanych/core";
 import type { AuthService } from "../src/auth/auth.service";
+import type { MachineResourcesService } from "../src/machine/machine-resources.service";
 import type { ModelsService } from "../src/models/models.service";
 import type { PreviewService } from "../src/preview/preview.service";
 import type { DeviceApi } from "../src/device/device.contract";
+import type { TerminalService } from "../src/terminal/terminal.service";
 import { WorktreeService } from "../src/worktree/worktree.service";
 
 type FakeChild = { prompts: string[]; emit: (e: RpcEvent) => void };
 const spawns: FakeChild[] = [];
+// The next omp does not start.
+let startFails = false;
 vi.mock("../src/runtime/agent-runtime", () => {
   class FakeRuntime {
     prompts: string[] = [];
@@ -28,7 +33,9 @@ vi.mock("../src/runtime/agent-runtime", () => {
       this.emit = cb;
     }
     onExit() {}
-    async start() {}
+    async start() {
+      if (startFails) throw new Error("omp did not start");
+    }
     isAlive() {
       return this.alive;
     }
@@ -80,6 +87,7 @@ vi.mock("@kermanych/cloud", () => ({
 
 import { BrowserMcpService } from "../src/browser/browser-mcp.service";
 import { DelegationService, readFiledCard } from "../src/delegation/delegation.service";
+import { NativeSessionService } from "../src/native/native-session.service";
 import { RegistryService } from "../src/registry/registry.service";
 import { SupervisorService } from "../src/supervisor/supervisor.service";
 import { stubSkills } from "./skills-stub";
@@ -88,10 +96,23 @@ const USER = "u1";
 const http = { httpAdapter: { getHttpServer: () => ({ address: () => ({ port: 4317 }) }) } } as unknown as HttpAdapterHost;
 type CallResult = { content: { text: string }[]; isError?: boolean };
 
+// The machine's agent slots; undefined: no limit.
+let slots: number | undefined;
+const resources = {
+  active: () => (slots === undefined ? null : { agents: slots, subagents: 2, background: false, testWorkers: 1, lowerPriority: false, watchdog: false, criticalAction: "kill" }),
+  ompOverlay: async () => undefined,
+  claudeEnv: () => undefined,
+  promptParagraph: () => undefined,
+  renice: () => {},
+  onChange: () => {},
+} as unknown as MachineResourcesService;
+
 let dir: string;
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "kmq-delegation-"));
   spawns.length = 0;
+  startFails = false;
+  slots = undefined;
   cards.clear();
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
@@ -122,7 +143,15 @@ function services(registry: RegistryService) {
   const auth = { current: () => ({ userId: USER, accessToken: "t" }), cloudClient: () => ({}) } as unknown as AuthService;
   const browser = new BrowserMcpService(registry, { urlOf: () => undefined } as unknown as PreviewService, {} as DeviceApi, http);
   const models = { validModel: async (m: string | undefined) => m, provider: async () => undefined } as unknown as ModelsService;
-  const sup = new SupervisorService(registry, worktree as unknown as WorktreeService, auth, stubSkills(), models, undefined, browser);
+  const terminal = {
+    events$: new Subject(),
+    openSession: vi.fn((o: { sessionId: string; projectId: string; cwd: string; file: string; args: string[] }) => ({ id: "t1", projectId: o.projectId, cwd: o.cwd, shell: o.file, pid: 1, createdAt: "", sessionId: o.sessionId })),
+    write: vi.fn(),
+    kill: vi.fn(),
+  };
+  const native = new NativeSessionService(registry, terminal as unknown as TerminalService, http, browser);
+  native.readClaudeHistory = async () => [];
+  const sup = new SupervisorService(registry, worktree as unknown as WorktreeService, auth, stubSkills(), models, native, browser, resources);
   const pulls = new Map<string, PrCheck>();
   vi.spyOn(sup, "prOutcome").mockImplementation(async (id) => pulls.get(id) ?? { state: "not_found" });
   const svc = new DelegationService(registry, sup, auth, browser);
@@ -130,7 +159,7 @@ function services(registry: RegistryService) {
     ((await browser.handle(sessionId, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } })) as { result: CallResult }).result;
   const tools = async (sessionId: string): Promise<string[]> =>
     ((await browser.handle(sessionId, { jsonrpc: "2.0", id: 1, method: "tools/list" })) as { result: { tools: { name: string }[] } }).result.tools.map((t) => t.name);
-  return { registry, sup, svc, pulls, call, tools };
+  return { registry, sup, svc, pulls, call, tools, native, terminal, worktree };
 }
 
 function make() {
@@ -257,6 +286,29 @@ describe("launching", () => {
     expect(s.model).toBe("sonnet");
     await vi.waitFor(() => expect(sent()).toHaveLength(1));
     expect(sent()[0]).toMatch(/^Fix src\/filter\.ts:12\.[\s\S]*session «Audit»[\s\S]*`report_delegation`/);
+  });
+
+  it("stays launchable when the launch fails, even if a pass came while it ran", async () => {
+    const h = make();
+    const f = finding(h, "filter");
+    const id = await propose(h, { findings: [f] });
+    cards.set("t1", { id: "t1", projectId: "be", title: "Fix the filter", description: "Fix it.", status: "backlog", createdBy: USER, worktree: true, model: "sonnet" } as Task);
+    h.svc.filed(id, { taskId: "t1", title: "Fix the filter", description: "Fix it.", projectIds: ["be"] });
+    h.worktree.addWorktree = async () => {
+      expect(h.registry.sessionOfTask("t1")).toBeDefined();
+      await settle(h);
+      throw new Error("git said no");
+    };
+    await expect(h.sup.createSessionFromTask("t1", USER)).rejects.toThrow("git said no");
+    await settle(h);
+    expect(h.svc.list(h.author)[0]!.status).toBe("filed");
+    expect(h.registry.getFinding(f)!.status).toBe("filed");
+    expect(sent()).toEqual([]);
+
+    // The second press works, and the card says so without waiting for the timer.
+    h.worktree.addWorktree = async () => undefined;
+    const s = await h.sup.createSessionFromTask("t1", USER);
+    await vi.waitFor(() => expect(h.svc.list(h.author)[0]).toMatchObject({ status: "running", executorId: s.id }));
   });
 
   it("records a repeated filing once and refuses another card", async () => {
@@ -434,6 +486,97 @@ describe("the result", () => {
     await settle(again);
     expect(sent()).toHaveLength(1);
     expect(sent()[0]).toContain("pull/5");
+  });
+
+  describe("when no agent slot is free", () => {
+    // The only slot is another agent's, whose turn runs; the author's message waits.
+    async function waiting() {
+      const h = make();
+      slots = 1;
+      const busy = h.registry.createSession({ projectId: "be", name: "Busy", task: "b", worktreePath: dir, branch: "b", status: "done" });
+      h.registry.updateSession(busy.id, { ompSessionFile: join(dir, "busy.jsonl") });
+      await h.sup.sendMessage(busy.id, "go", "prompt");
+      h.pulls.set(launch(h, await propose(h), { prOpened: true, status: "in_review" }), merged(5));
+      await settle(h);
+      expect(h.sup.mergedSession(h.author)!.slotWait).toBeDefined();
+      expect(sent()).toEqual(["go"]);
+      expect(h.svc.list(h.author)[0]).not.toHaveProperty("deliveredAt");
+      return h;
+    }
+    const results = () => sent().filter((p) => p.includes("pull/5"));
+
+    it("is delivered once the author gets one, and only then", async () => {
+      const h = await waiting();
+      await settle(h);
+      await h.sup.runNow(h.author);
+      await settle(h);
+      expect(results()).toHaveLength(1);
+      expect(h.svc.list(h.author)[0]).toHaveProperty("deliveredAt");
+    });
+
+    it("comes after the author's next turn when the operator stops the wait", async () => {
+      const h = await waiting();
+      await h.sup.stopSession(h.author);
+      slots = undefined;
+      await settle(h);
+      // Neither lost nor sent right back.
+      expect(results()).toEqual([]);
+      expect(h.sup.mergedSession(h.author)!.slotWait).toBeUndefined();
+      expect(h.svc.list(h.author)[0]).not.toHaveProperty("deliveredAt");
+
+      h.registry.updateSession(h.author, { status: "thinking" });
+      h.sup.refresh(h.author);
+      h.registry.updateSession(h.author, { status: "done" });
+      h.sup.refresh(h.author);
+      await vi.waitFor(() => expect(results()).toHaveLength(1));
+      expect(h.svc.list(h.author)[0]).toHaveProperty("deliveredAt");
+    });
+
+    it("is kept when the author's agent does not start", async () => {
+      const h = await waiting();
+      startFails = true;
+      await h.sup.runNow(h.author);
+      startFails = false;
+      expect(results()).toEqual([]);
+      expect(h.svc.list(h.author)[0]).not.toHaveProperty("deliveredAt");
+      slots = undefined;
+      h.registry.updateSession(h.author, { status: "done" });
+      await settle(h);
+      await vi.waitFor(() => expect(results()).toHaveLength(1));
+    });
+
+    it("is sent once, as Kermanych's, after a restart", async () => {
+      const h = await waiting();
+      expect(h.registry.getSession(h.author)!.pendingPrompt ?? "").toBe("");
+      slots = undefined;
+      const again = { ...services(new RegistryService(join(dir, "k.sqlite"))), author: h.author };
+      again.pulls.set(again.registry.listDelegations(h.author)[0]!.executorId!, merged(5));
+      await settle(again);
+      await settle(again);
+      expect(results()).toHaveLength(1);
+      expect(again.svc.list(h.author)[0]).toHaveProperty("deliveredAt");
+    });
+  });
+
+  // A native harness: the terms are in its prompt, and its last answer is read from its own file.
+  it.each(["claude-code", "codex"] as const)("quotes a native %s executor that reported nothing", async (harness) => {
+    const h = make();
+    const id = await propose(h);
+    cards.set("t1", { id: "t1", projectId: "be", title: "Fix the filter", description: "Fix it.", status: "backlog", createdBy: USER, worktree: true } as Task);
+    h.svc.filed(id, { taskId: "t1", title: "Fix the filter", description: "Fix it.", projectIds: ["be"] });
+    // The harness starts in the executor's tree.
+    h.worktree.addWorktree = async (_repo: string, at: string) => void mkdirSync(at, { recursive: true });
+    const s = await h.sup.createSessionFromTask("t1", USER, undefined, harness);
+    const prompt = h.terminal.openSession.mock.calls[0]![0].args.at(-1)!;
+    expect(prompt).toMatch(/^Fix it\.[\s\S]*session «Audit»[\s\S]*`report_delegation`/);
+    expect(await h.tools(s.id)).toContain("report_delegation");
+
+    const file = join(dir, "codex.jsonl");
+    writeFileSync(file, JSON.stringify({ type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "Filter fixed." }] } }));
+    h.native.readClaudeHistory = async () =>
+      [{ type: "assistant", uuid: "u", session_id: "s", parent_tool_use_id: null, message: { role: "assistant", content: [{ type: "text", text: "Filter fixed." }] } }] as never;
+    h.registry.updateSession(s.id, { ...(harness === "codex" ? { ompSessionFile: file } : { ompSessionId: "11111111-2222-3333-4444-555555555555" }) });
+    expect(await h.sup.lastReply(s.id)).toBe("Filter fixed.");
   });
 
   it("stays on the card of a finished author", async () => {
