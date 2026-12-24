@@ -105,12 +105,19 @@ export class ProjectsController {
       const res = await this.sup.projectPull(id);
       // Re-index the documentation after a successful pull, in the background: changed files
       // are re-embedded so a teammate's search reflects the new state. Fire-and-forget so the
-      // footer pull does not block on embedding; a failure (e.g. Voyage down) is logged and
-      // the operator can still trigger a manual reindex from the tab.
+      // footer pull does not block on embedding; what was not indexed is toasted, and the
+      // operator can still trigger a manual reindex from the tab.
       if (res.ok) {
-        void this.docIndex.reindex(id).catch((err: unknown) => {
-          this.log.warn(`post-pull docs reindex failed for ${id}: ${err instanceof Error ? err.message : String(err)}`);
-        });
+        void this.docIndex.reindex(id).then(
+          ({ failed }) => {
+            if (failed.length) this.sup.publish({ type: "docs_index_failed", projectId: id, failed });
+          },
+          (err: unknown) => {
+            const error = err instanceof Error ? err.message : String(err);
+            this.log.warn(`post-pull docs reindex failed for ${id}: ${error}`);
+            this.sup.publish({ type: "docs_index_failed", projectId: id, failed: [], error });
+          },
+        );
       }
       return res;
     } catch (err) {
@@ -151,8 +158,8 @@ export class ProjectsController {
   }
 
   // Manual "reindex everything" for the Проєктна документація tab: re-embeds every published
-  // doc file regardless of hash. Blocks until done so the tab can show the fresh state and
-  // surface an error (unbound project, Voyage unavailable) instead of failing silently.
+  // doc file regardless of hash. Blocks until done so the tab can show the fresh state, the
+  // files that failed, or an error (an unbound project) instead of failing silently.
   @Post(":id/docs/reindex")
   async docsReindex(@Param("id") id: string) {
     try {

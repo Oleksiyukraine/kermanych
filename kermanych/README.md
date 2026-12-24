@@ -1796,7 +1796,9 @@ by design) is compiled into the UI. The release workflow takes it from the repos
 **variable** `POSTHOG_PROJECT_KEY` (Settings → Secrets and variables → Actions → Variables). With no
 key — `pnpm dev`, a live preview, the tests, a release built without the variable — nothing is
 sent. To try it locally, put `VITE_POSTHOG_KEY` (and optionally `VITE_POSTHOG_HOST`, by default
-`https://us.i.posthog.com`) in `apps/ui/.env`, preferably for a separate PostHog project.
+`https://us.i.posthog.com`) in `apps/ui/.env`, preferably for a separate PostHog project. The values
+of `apps/ui/.env` stay in Kermanych's own build: the live previews and agents that `pnpm dev:app`
+starts do not inherit them. A variable exported in the shell that runs it is inherited as usual.
 
 **On by default, with a switch.** Налаштування → Застосунок → «Загальне» → «Надсилати статистику
 використання» turns it off on this machine (`localStorage` `kermanych.telemetry`).
@@ -4125,6 +4127,25 @@ per-kind rules:
 [`docs/specs/2026-09-30-documentation-settings.md`](../docs/specs/2026-09-30-documentation-settings.md),
 the finish sheet without documentation checkboxes:
 [`docs/specs/2026-10-05-finish-sheet-without-doc-checkboxes.md`](../docs/specs/2026-10-05-finish-sheet-without-doc-checkboxes.md).
+
+### Documentation index
+
+The assistant of the Менеджмент tab and the Slack answers search a cloud index of each project's
+documentation folders. It is updated after every Pull (only the files that changed) and in full by
+«Переіндексувати» on «Проєктна документація». The API splits the files into chunks; the Edge
+Function `docs-rag` embeds them with Voyage and writes them under the caller's own access.
+
+- A file is written over its old chunks in small statements, so a write that fails leaves the file
+  in the search, and the next index retries it.
+- A file that fails does not stop the others. Its name and the reason are shown under
+  «Переіндексувати», or in a toast after a Pull.
+- One project is indexed once at a time on a machine; a second run waits for the first.
+
+Merging a change to `supabase/functions/docs-rag` does not deploy it:
+
+```bash
+supabase functions deploy docs-rag --project-ref uqqdudlfizfwqfegfrlh
+```
 
 ### Offline behaviour
 
