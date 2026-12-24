@@ -429,7 +429,8 @@ selected workspace): <kbd>⌥⌘N</kbd> new task, <kbd>⇧⌘E</kbd> open in edi
 show the folder, <kbd>⌥⌘C</kbd> copy its path, <kbd>⇧⌘P</kbd> Pull, <kbd>⌘,</kbd> its settings
 («Основне»), plus the existing <kbd>Ctrl</kbd>+<kbd>`</kbd> terminal and <kbd>⌘B</kbd> files. With
 the menu open they act on that menu's row. On Linux ⌘ is <kbd>Ctrl</kbd> and ⌥ is <kbd>Alt</kbd>.
-They do nothing while you type in a field or while a dialog is open, and the full list is in
+They do nothing while you type in a field (an empty session composer does not count) or while a
+dialog is open, and the full list is in
 Settings → «Гарячі клавіші». In a browser tab Chrome keeps <kbd>⌥⌘C</kbd> for its DevTools.
 
 #### First run: the welcome screen
@@ -581,6 +582,12 @@ to bring back the sidebar at the width it had — full or the collapsed rail. Th
 kept per machine. Inside the integrated terminal <kbd>Ctrl</kbd>+<kbd>\</kbd> stays the
 shell's (SIGQUIT); <kbd>⌘</kbd>+<kbd>\</kbd> still works there.
 (Spec: `docs/specs/2026-10-29-agents-tab-and-focus-mode.md`.)
+
+**Opening a session puts the caret in its composer.** Pick one on «Агенти» or «Синергія» and
+type; if its log is still loading, the caret arrives once it has. A native session gets it in its
+terminal. A text field you are already in, or an open dialog, keeps the keyboard. While the
+composer is empty the ⌘ shortcuts still work, except ⌘⌫ (delete the agent): click outside the
+field first. (Spec: `docs/specs/2026-12-24-focus-composer-on-session-select.md`.)
 
 **The mark at the end of a sidebar row says whether the project needs you.** Only the
 most urgent state shows, and hovering the row lists all of them:

@@ -610,6 +610,7 @@
               :model-loading="pickOnScreen && modelPick.pending.value"
               :effort-loading="pickOnScreen && effortPick.pending.value"
               :composer-disabled="!transcriptLoaded"
+              :composer-focus="true"
               @stop="onStop"
               @send="onSend"
               @answer="onAnswer"
@@ -1304,6 +1305,7 @@ import { EXPAND_ALL_NONE, nextExpandAll, type ExpandAllCommand } from '../lib/ex
 import { sessionScopedProjectIds } from '../lib/scope';
 import { BUCKETS } from '../lib/buckets';
 import { terminalPath } from '../lib/screen-capture';
+import { isField, isTyping } from '../lib/typing';
 import { bucketOf, reviewCheckSummary, type Bucket } from '@kermanych/core';
 import { activeAgentCount, projectNodeId, sessionNodeId, workspaceNodeId } from '../lib/agentMap';
 import { changedDocsView, ownReports, unionInOrder } from '../lib/session-reports';
@@ -2581,8 +2583,8 @@ function menuStop(): void { menuOpen.value = false; void onStop(); }
 function menuDelete(): void { const s = selectedSession.value; menuOpen.value = false; if (s) void onDeleteAgent(s); }
 function menuDiscard(): void { const s = selectedSession.value; menuOpen.value = false; if (s) void onDiscardRow(s); }
 
-// The menu's shortcuts, live whenever a session is open: ⌘ (or Ctrl) + key. Never while the
-// operator is typing, and each is guarded by the same condition that renders its menu item —
+// The menu's shortcuts, live whenever a session is open: ⌘ (or Ctrl) + key. Never while the operator
+// is typing (lib/typing.ts), and each is guarded by the same condition that renders its menu item —
 // so a shortcut can't fire an action the header doesn't currently offer — and by the same
 // pending/busy check that disables the items, so a held ⌘⌫ cannot delete twice. Never while
 // the agent map covers the chat either: ⌘⌫ must not delete a session that is not on screen.
@@ -2594,8 +2596,7 @@ function onDetailShortcut(e: KeyboardEvent): void {
     return;
   }
   if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
-  const el = e.target as HTMLElement | null;
-  if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return;
+  if (isTyping(e.target)) return;
   const branchKind = s.kind === 'discussion' || s.kind === 'review';
   const blocked = sessionBlocked(s);
   switch (e.key.toLowerCase()) {
@@ -2622,6 +2623,8 @@ function onDetailShortcut(e: KeyboardEvent): void {
       }
       break;
     case 'backspace':
+      // In a text field ⌘⌫ clears the line; held on, it must not go on to delete the agent.
+      if (isField(e.target)) break;
       e.preventDefault();
       menuOpen.value = false;
       if (blocked) break;
@@ -3246,6 +3249,11 @@ function onRowClick(s: Session): void {
   if (s.kind === 'task') return;
   // The list always means «go to this agent», even to the one already selected under the map.
   mapOpen.value = false;
+  // Already open: no switch for the panel to answer, so the caret is put back here.
+  if (store.selectedSessionId === s.id) {
+    if (s.native) logTermRef.value?.focus();
+    else panelRef.value?.focusComposer();
+  }
   store.selectSession(s.id);
 }
 
