@@ -5,6 +5,78 @@ The release workflow publishes a version's section as its GitHub Release notes, 
 shows it as «What's new». Write each section for the people who use the app, in English.
 Name controls and features by their English UI names.
 
+## 1.8.0 — 2026-12-24
+
+### New
+
+- «Check before PR»: «Create PR», and a «Minion» run that reports ready, first have the
+  «Reviewer» agent check the changes. The agent fixes what it finds in one round, and the PR
+  gets the review. The check never holds a PR back: «Skip the check» is in the status line,
+  «Without the check» in the finish sheet, and the switch is in Settings → Git → «Check before
+  PR».
+- «Git accounts»: sign in to GitHub, gitlab.com or Bitbucket once on this machine, instead of
+  pasting a token into every project. Projects without a `GIT_TOKEN` work through the account.
+  A project's `GIT_TOKEN` still works and wins. The project wizard offers the sign-in and lists
+  the account's repositories.
+- Agent screenshots show as thumbnails under their step in «Log»; click one to open it full
+  size. Agents can also attach screenshots with captions to the pull request.
+- «Secrets locked»: values from the project's `.env`, the Git token, MCP keys and test account
+  passwords reach the AI provider only as placeholders. The session card shows a lock with the
+  count. Values that are already in the code, and weak passwords, stay visible, and the lock
+  says why.
+- «Document» in the task form picks documents from the workspace's projects, several per card.
+  A document another card already took is dimmed and named. «Task →» in a session also works
+  after the merge.
+- «@ File» has a «Computer» tab: reference any file or folder on this machine, or type or paste
+  a path.
+- «Feature port»: a new task mode. The agent studies a feature in one project and writes an
+  anonymised guide to building it in another. Each version gets an «Anonymity check» and can
+  become a task in any workspace.
+- «Schedule»: create and edit scheduled tasks with «+» in «Notification center» → «Schedule».
+  A scheduled task can run for several projects of one workspace in one session.
+- An open «Decision questionnaire» or «Step for a human» survives a restart or update of
+  Kermanych, with your unsent answers. The agent no longer asks again.
+- Kermanych's own instructions to the agent («Create PR», resumes after a restart and others)
+  fold to one line in «Log». «Show the instruction» opens the full text.
+- Usage statistics: Kermanych sends which features are used and where errors happen, to help us
+  improve it. It is on by default; turn it off in Settings → App → «General» → «Send usage
+  statistics».
+
+### Improvements
+
+- Faster and lighter on 16 GB Macs: less stutter while agents work, and idle agents and
+  chats stop after 15 minutes and start again with your next message. «Machine resources» has
+  new limits.
+- «Task type»: the task form picks the card's mode in one list instead of four checkboxes.
+- «Decision questionnaire» has «None of these», which takes you to the message box. A message
+  you write replaces the form.
+- The sidebar's MCP icon opens the project's MCP servers. The «Minion» mark shows on every
+  project and opens its settings.
+- «AI team» → «MCP servers» names a missing command (such as `uvx`) and how to install it.
+  «Check» now catches a rejected Supabase token, and says «Access keys not checked» when it
+  cannot test a server's keys.
+- Project settings offer «Connect a folder…» in every section that needs the project's folder.
+- The project wizard offers tokens of other projects in one searchable list, «Token from another
+  project».
+- «Choose your AI provider» lists the providers one under another and is easier to read.
+
+### Fixes
+
+- The English interface no longer shows Ukrainian text, starting with the «KCC» header.
+- «Continue» on a stopped session continues the agent. Before, it did nothing.
+- The task form no longer freezes the app for a few seconds when it opens.
+- «Pull» in the footer no longer fails on the first click.
+- When you write a message instead of answering a «Decision questionnaire», the agent answers in
+  text instead of with another form.
+- A Claude Code, omp or Codex session notices a PR the agent opened itself, and its card moves
+  to review instead of staying stopped.
+- After a restart, «Log» opens with your task as you typed it, without Kermanych's directives.
+- A scheduled run whose reply the AI provider cut off keeps the whole reply and its notes.
+- «Changes» no longer shows an error right after a restart, and the preview of a finished
+  session says «Session finished: nothing left to preview».
+- Deleting a «Testing» run also deletes its agent session from disk.
+- The update banner has a visible background again.
+
 ## 1.7.0 — 2026-12-15
 
 ### New
