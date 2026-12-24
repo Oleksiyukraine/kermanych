@@ -129,7 +129,11 @@ Settled with the operator.
     The new Edge Function `git-oauth` does two actions, `exchange` (code → tokens) and
     `refresh`, holding `BITBUCKET_GIT_CLIENT_ID` / `BITBUCKET_GIT_SECRET` in its own secrets;
     it runs under the caller's JWT (a signed-in Kermanych user), stores nothing and logs no
-    token, as `docs-rag` does. Desktop app only. Cost: Supabase includes 500K Edge Function
+    token, as `docs-rag` does. Neither the consent page's URL nor the exchange carries
+    `redirect_uri` (Bitbucket then uses the client's callback); sending it only in the exchange
+    is the likely cause of the `invalid_grant` on every sign-in seen on 2026-12-24. A refusal's
+    `error` and `error_description` are logged, the code or token cut out. Desktop app only.
+    Cost: Supabase includes 500K Edge Function
     invocations a month on Free and 2M on Pro (<https://supabase.com/pricing>); a refresh every
     2 hours of active work, ≈ 12 a day per member, is ≈ 4K a month for 10 members [estimate].
 15. **One credential resolver in the api.** `GitCredentialService.forRepo(project, repoPath)`
