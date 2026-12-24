@@ -75,3 +75,19 @@ index bae53dd9363b5ff63f9cf48ae42854ca4874eabe..09ef11ddba148b7bf3533483e81cbf30
          if (this.#killedPid === true) {
            this.#killedPid = false
          }
+diff --git a/lib/utils/env.js b/lib/utils/env.js
+index 4b4dd2d0ee44703bfda3afa74d78d35afeaba58b..02e06cf238974d637c1e87e15e30c245c2f9faf3 100644
+--- a/lib/utils/env.js
++++ b/lib/utils/env.js
+@@ -119,7 +119,10 @@ function getFileEnvResult ({
+     return {}
+   }
+ 
+-  const { parsed: rawFileEnv } = dotEnvExpand({ parsed: env })
++  // Expand against a copy of process.env, the way Vite's loadEnv does. By default dotenv-expand
++  // writes every variable of the env files into this process, and Electron with everything the
++  // api spawns from it (live previews, agents) inherits them.
++  const { parsed: rawFileEnv } = dotEnvExpand({ parsed: env, processEnv: { ...process.env } })
+ 
+   return {
+     fileEnv: getFileEnv(rawFileEnv),

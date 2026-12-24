@@ -14,7 +14,7 @@
 //     directly, so RLS is the isolation surface.
 import { Injectable, Logger } from "@nestjs/common";
 import { createHash } from "node:crypto";
-import { chunkMarkdown, isDocPath } from "@kermanych/core";
+import { chunkMarkdown, isDocPath, type DocIndexFailure } from "@kermanych/core";
 import {
   getDocIndexState,
   indexProjectDocs,
@@ -35,6 +35,8 @@ export type DocReindexResult = {
   unchangedFiles: number;
   chunkCount: number;
   embeddingModel: string;
+  // Files left out of this run. The next one retries every file whose index is not current.
+  failed: DocIndexFailure[];
 };
 
 // One Edge Function call carries at most this many chunks, so a large re-index is split into
@@ -44,6 +46,8 @@ const CHUNK_BATCH = 100;
 @Injectable()
 export class DocIndexService {
   private readonly log = new Logger(DocIndexService.name);
+  // The last queued run of each project, see reindex().
+  private readonly tail = new Map<string, Promise<unknown>>();
 
   constructor(
     private sup: SupervisorService,
@@ -55,7 +59,22 @@ export class DocIndexService {
   // Re-index a project's documentation. `full` re-embeds every file regardless of hash (the
   // manual "reindex everything" action); the default is incremental — only files whose hash
   // differs from the cloud state, plus deletions for files that vanished from the checkout.
-  async reindex(projectId: string, opts: { full?: boolean } = {}): Promise<DocReindexResult> {
+  //
+  // One run per project at a time: two at once write the same rows and wait on each other's
+  // locks until both time out. A later call waits rather than joining the running one, which may
+  // have read the checkout before the pull that asked for it.
+  reindex(projectId: string, opts: { full?: boolean } = {}): Promise<DocReindexResult> {
+    const go = () => this.run(projectId, opts);
+    const next = this.tail.get(projectId)?.then(go, go) ?? go();
+    this.tail.set(projectId, next);
+    const done = () => {
+      if (this.tail.get(projectId) === next) this.tail.delete(projectId);
+    };
+    next.then(done, done);
+    return next;
+  }
+
+  private async run(projectId: string, opts: { full?: boolean }): Promise<DocReindexResult> {
     const client = this.auth.cloudClient();
     const local = await this.collectLocalFiles(projectId);
     const state = await getDocIndexState(client, projectId);
@@ -81,6 +100,7 @@ export class DocIndexService {
     let deletedFiles = 0;
     let chunkCount = 0;
     let embeddingModel = "voyage-4-lite";
+    const failed: DocIndexFailure[] = [];
 
     // Deletes ride the first request so a re-index that only removed files still round-trips
     // once; then upserts are flushed in chunk-bounded batches.
@@ -89,14 +109,23 @@ export class DocIndexService {
     let batchChunks = 0;
     const flush = async () => {
       if (batch.length === 0 && pendingDeletes.length === 0) return;
-      const res = await indexProjectDocs(client, { projectId, upserts: batch, deletes: pendingDeletes });
-      indexedFiles += res.indexedFiles;
-      deletedFiles += res.deletedFiles;
-      chunkCount += res.chunkCount;
-      embeddingModel = res.embeddingModel;
+      const req = { projectId, upserts: batch, deletes: pendingDeletes };
       pendingDeletes = [];
       batch = [];
       batchChunks = 0;
+      try {
+        const res = await indexProjectDocs(client, req);
+        indexedFiles += res.indexedFiles;
+        deletedFiles += res.deletedFiles;
+        chunkCount += res.chunkCount;
+        embeddingModel = res.embeddingModel;
+        if (res.failed) failed.push(...res.failed);
+      } catch (err) {
+        // The request itself failed, so which of its files were written is unknown: all of them
+        // count as failed, and the batches after it still go.
+        const error = err instanceof Error ? err.message : String(err);
+        for (const f of [...req.upserts, ...req.deletes]) failed.push({ folder: f.folder, path: f.path, error });
+      }
     };
 
     for (const u of upserts) {
@@ -108,8 +137,9 @@ export class DocIndexService {
     }
     await flush();
 
+    for (const f of failed) this.log.warn(`docs reindex ${projectId}: ${f.folder}/${f.path} not indexed: ${f.error}`);
     this.log.debug(`docs reindex ${projectId}: +${indexedFiles} ~${unchangedFiles} -${deletedFiles} (${chunkCount} chunks)`);
-    return { indexedFiles, deletedFiles, unchangedFiles, chunkCount, embeddingModel };
+    return { indexedFiles, deletedFiles, unchangedFiles, chunkCount, embeddingModel, failed };
   }
 
   // Every indexable documentation file under the project's published folders, with content
