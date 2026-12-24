@@ -1,7 +1,7 @@
 // apps/api/src/worktree/worktree.service.ts
 import { Injectable } from "@nestjs/common";
 import { spawn } from "node:child_process";
-import { appendFile, mkdir, readdir, readFile, realpath, rm, rmdir, stat } from "node:fs/promises";
+import { appendFile, mkdir, readdir, readFile, realpath, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { addedFileDiff, splitDiff, type SplitDiff } from "./split-diff";
 import { isGitBranchName, worktreeDir, WORKTREE_FOLDERS, type CheckoutState, type GitProvider, type TreeEntry, type FileContent, type ReleaseCommit } from "@kermanych/core";
@@ -982,6 +982,29 @@ export class WorktreeService {
   // True while a merge waits for its commit (`MERGE_HEAD` exists), conflicted or not.
   async mergeInProgress(dir: string): Promise<boolean> {
     return (await git(dir, ["rev-parse", "-q", "--verify", "MERGE_HEAD"])).ok;
+  }
+
+  // Put a document into a tree that does not have it. A different version there is never
+  // overwritten: what to do about it is the caller's.
+  async placeDoc(dir: string, rel: string, content: string): Promise<"placed" | "same" | "differs"> {
+    const abs = join(dir, rel);
+    await mkdir(dirname(abs), { recursive: true });
+    try {
+      await writeFile(abs, content, { flag: "wx" });
+      return "placed";
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+      return (await readFile(abs, "utf8")) === content ? "same" : "differs";
+    }
+  }
+
+  // Commit these files and nothing else that is in the tree. `--no-verify`: a hook of the project
+  // is not worth holding a launch for a document.
+  async commitPaths(dir: string, paths: readonly string[], message: string): Promise<void> {
+    const add = await git(dir, [...LITERAL_PATHS, "add", "--", ...paths]);
+    if (!add.ok) throw new Error(`git add failed: ${add.out}`);
+    const r = await git(dir, [...LITERAL_PATHS, "commit", "--no-verify", "-m", message, "--", ...paths]);
+    if (!r.ok) throw new Error(`git commit failed: ${r.out}`);
   }
 
   // Commit the merge in progress with git's own message and the Kermanych co-author trailer.

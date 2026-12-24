@@ -818,6 +818,20 @@
               <dt class="agents__meta-label">{{ t('agents.session.branch') }}</dt>
               <dd class="agents__meta-value mono">{{ selectedSession.branch || '—' }}</dd>
             </div>
+            <!-- The session whose agent handed this task over
+                 (docs/specs/2026-12-24-agent-task-delegation.md, decision 6). -->
+            <div v-if="selectedSession.delegatedBy" class="agents__meta-row">
+              <dt class="agents__meta-label">{{ t('agents.session.delegatedBy') }}</dt>
+              <dd class="agents__meta-value">
+                <button
+                  v-if="delegationAuthor"
+                  type="button"
+                  class="agents__meta-copy"
+                  @click="openSession(delegationAuthor)"
+                >{{ delegationAuthor.name }} →</button>
+                <span v-else>{{ t('agents.session.delegatedByGone') }}</span>
+              </dd>
+            </div>
             <!-- The repositories of the task (docs/specs/2026-12-05-multi-repo-tasks.md, decisions
                  4 and 8): every one the session works in, and «Додати репозиторій» — another
                  project of the workspace bound on this machine — for an agent that can take one.
@@ -1139,6 +1153,12 @@
         <div v-if="detailTab === 'findings'" class="agents__tabpane agents__docs">
           <SessionFindings :session="selectedSession" />
         </div>
+        <!-- Доручення: every task the agent handed over, with its result. The log shows the same
+             cards at their calls, but a finished session's log is gone and `/compact` drops rows
+             (docs/specs/2026-12-24-agent-task-delegation.md, decision 3). -->
+        <div v-if="detailTab === 'delegations' && selectedSession.delegations" class="agents__tabpane agents__docs">
+          <SessionDelegations :session-id="selectedSession.id" />
+        </div>
         <!-- QA tab: the checklist lives on the linked cloud CARD, so it is read from the board
              store (not the transcript) and persists past this session's archive. A brand-new
              task has none until «Створити ПР» or the tester composes it — hence the empty state.
@@ -1298,6 +1318,7 @@ import type { Task } from '@kermanych/cloud';
 import { useOrchestrator } from 'stores/orchestrator';
 import { useRouter } from 'vue-router';
 import { useCukChat } from 'stores/cuk-chat';
+import { useOpenSession } from '../composables/useOpenSession';
 import { useProjects } from 'stores/projects';
 import { useBoard } from 'stores/board';
 import { useAuth } from 'stores/auth';
@@ -1330,6 +1351,7 @@ import KStatusDot from 'components/kit/KStatusDot.vue';
 import KTag from 'components/kit/KTag.vue';
 import KSessionCard from 'components/kit/KSessionCard.vue';
 import SessionFindings from 'components/agents/SessionFindings.vue';
+import SessionDelegations from 'components/agents/SessionDelegations.vue';
 import KAnalysisMark from 'components/kit/KAnalysisMark.vue';
 import KMarketerMark from 'components/kit/KMarketerMark.vue';
 import KInvestigationMark from 'components/kit/KInvestigationMark.vue';
@@ -2254,6 +2276,8 @@ const paneTab = computed<'browser' | 'device' | null>(() =>
 );
 // Beside the Лог instead of its own tab — see «Session browser beside the Лог» below.
 const paneSplit = computed(() => paneTab.value !== null && sessionBrowser.split);
+const openSession = useOpenSession();
+const delegationAuthor = computed(() => store.sessionById(selectedSession.value?.delegatedBy));
 const detailTabs = computed(() => {
   const tabs: { value: string; label: string; count?: number; live?: boolean; status?: 'busy' | 'ok' | 'error'; closeLabel?: string }[] = [
     { value: 'log', label: t('agents.tabs.log') },
@@ -2263,6 +2287,10 @@ const detailTabs = computed(() => {
     { value: 'docs', label: t('agents.tabs.docs'), ...(docsNotLoaded.value ? {} : { count: usedDocs.value.length + changedDocs.value.length }) },
     { value: 'findings', label: t('agents.tabs.findings'), count: selectedSession.value?.openFindings ?? 0 },
   ];
+  // Only once the agent handed a task over: most sessions never do. The count is of what waits
+  // for the operator.
+  const handed = selectedSession.value?.delegations;
+  if (handed) tabs.push({ value: 'delegations', label: t('agents.tabs.delegations'), count: handed.proposed });
   // Always present, like the other tabs — a missing tab reads as breakage. The pane shows the
   // checklist for a task-linked session and an empty state otherwise (it fills after «Створити
   // ПР»); the count is 0 until then. A «Розслідування» writes nothing, so it has no «Зміни»,
@@ -2311,6 +2339,7 @@ watch(
     const saved = id ? localStorage.getItem(`kermanych.agents.tab.${id}`) : null;
     detailTab.value =
       (!readOnlySession(store.sessionById(id)) && (saved === 'changes' || saved === 'docs' || saved === 'qa')) || saved === 'session' || saved === 'findings' ||
+      (saved === 'delegations' && !!store.sessionById(id)?.delegations) ||
       (saved === 'browser' && browserTab.value && !paneSplit.value) ||
       (saved === 'device' && deviceTab.value && !paneSplit.value)
         ? saved

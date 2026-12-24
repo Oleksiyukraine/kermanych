@@ -22,8 +22,9 @@ import type { DocChip } from './doc-task';
  * - `doc`: «Задача з документа». `synergy`: Синергія «Задача →».
  * - `finding`: a finding. `testRun`: a test run's problems.
  * - `portGuide`: «Створити задачу →» under a «Перенесення фічі» guide.
+ * - `delegation`: a «Доручення» — «Правити», or «Запустити» on its card without the form.
  */
-export type TaskEditorOrigin = 'agents' | 'board' | 'selection' | 'slip' | 'doc' | 'synergy' | 'finding' | 'testRun' | 'portGuide';
+export type TaskEditorOrigin = 'agents' | 'board' | 'selection' | 'slip' | 'doc' | 'synergy' | 'finding' | 'testRun' | 'portGuide' | 'delegation';
 
 /** The form, as typed. Blank strings mean «за замовчуванням» / «не призначено» / «не оцінено». */
 export type TaskFields = {
@@ -64,6 +65,9 @@ export type TaskFieldsSeed = {
   mode?: NewTaskMode | undefined;
   prefix?: BranchPrefix | undefined;
   baseBranch?: string | undefined;
+  /** Instead of the project's defaults; '' is «за замовчуванням», picked on purpose. */
+  model?: string | undefined;
+  effort?: ThinkingLevel | '' | undefined;
 };
 
 // Per origin: whether a new card's launch parameters start folded — the places the operator
@@ -81,6 +85,8 @@ const ORIGINS: Record<TaskEditorOrigin, { folded: boolean; own: boolean }> = {
   finding: { folded: true, own: false },
   testRun: { folded: true, own: false },
   portGuide: { folded: true, own: true },
+  // Open at once: which model runs the task is the choice a delegation is about.
+  delegation: { folded: false, own: true },
 };
 
 /** Whether the launch parameters start folded: a context flow's new card. Editing shows them all. */
@@ -129,8 +135,8 @@ export function newTaskFields(origin: TaskEditorOrigin, seed: TaskFieldsSeed, pr
     text: seed.text ?? '',
     repos: [...(seed.repos ?? [])],
     assigneeId: defaultAssignee(origin, userId),
-    model: project?.defaultModel ?? '',
-    effort: project?.defaultEffort ?? '',
+    model: seed.model ?? project?.defaultModel ?? '',
+    effort: seed.effort ?? project?.defaultEffort ?? '',
     prefix: seed.prefix ?? 'feature',
     branchSlug: '',
     baseBranch: seed.baseBranch ?? '',
@@ -332,7 +338,7 @@ export type TaskEditorLoaded = {
 /** The insert of a card filed without the form: the same start as the editor's, as it opens. */
 export function quickTaskInsert(
   origin: TaskEditorOrigin,
-  seed: TaskFieldsSeed & { assigneeId?: string | undefined; model?: string | undefined },
+  seed: TaskFieldsSeed & { assigneeId?: string | undefined },
   project: ProjectDefaults | undefined,
   userId: string,
   extra: TaskInsertExtra = {},
@@ -342,7 +348,6 @@ export function quickTaskInsert(
     {
       ...fields,
       ...(seed.assigneeId !== undefined ? { assigneeId: seed.assigneeId } : {}),
-      ...(seed.model ? { model: seed.model } : {}),
     },
     extra,
   );

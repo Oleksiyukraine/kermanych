@@ -5,6 +5,9 @@
     <!-- A «Перенесення фічі» guide handed over with `submit_port_guide` is the agent's answer, not
          a tool row (docs/specs/2026-12-15-feature-port-guide.md, decision 4). -->
     <PortGuideBlock v-if="entry.kind === 'tool' && portGuide" :entry="entry" :session-id="sessionId" :expand-all="expandAll" />
+    <!-- A task the agent hands over with `delegate_task` is a card to decide on
+         (docs/specs/2026-12-24-agent-task-delegation.md, decision 3). -->
+    <DelegationBlock v-else-if="entry.kind === 'tool' && entry.tool === DELEGATE_TOOL" :entry="entry" :session-id="sessionId" :expand-all="expandAll" />
     <KToolRow v-else-if="entry.kind === 'tool'" :entry="entry" :session-id="sessionId" :expand-all="expandAll" />
 
     <!-- assistant_text — Markdown-rendered prose, UI font -->
@@ -54,7 +57,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { TranscriptEntry } from '@kermanych/core';
+import { DELEGATE_TOOL, type TranscriptEntry } from '@kermanych/core';
 import { useOrchestrator } from 'stores/orchestrator';
 import { localizeNotice } from '../../lib/i18n-coded';
 import { logLinkTarget } from '../../lib/log-links';
@@ -66,6 +69,7 @@ import { tokens } from '../../lib/format';
 import KToolRow from './KToolRow.vue';
 import KImageThumb from './KImageThumb.vue';
 import PortGuideBlock from 'components/agents/PortGuideBlock.vue';
+import DelegationBlock from 'components/agents/DelegationBlock.vue';
 import { isPortGuideCall } from '../../lib/port-guide';
 
 // One transcript block. Tool rows delegate to KToolRow; `turn` entries are ledger

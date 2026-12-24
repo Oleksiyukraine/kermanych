@@ -285,7 +285,7 @@
               {{
                 t('analytics.unattended.summary', {
                   prs: shown.minion.pr,
-                  filed: shown.findings.byStatus.filed,
+                  filed: shown.findings.byStatus.filed + shown.findings.byStatus.resolved,
                   tested: shown.tester.tasks,
                 })
               }}

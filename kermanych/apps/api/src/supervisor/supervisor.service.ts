@@ -66,6 +66,9 @@ import {
   reduceStatus,
   ACTIVE_STATUSES,
   UNFINISHED_STATUSES,
+  delegationContract,
+  delegationDocumentsBlock,
+  mayDelegate,
   finalReply,
   limitStopOf,
   limitClock,
@@ -128,6 +131,8 @@ import {
   type SynergyStepsView,
   type BranchPrefix,
   type StatusState,
+  type DelegationDocument,
+  type HandedDocument,
   type Project,
   type ImageInput,
   type RpcEvent,
@@ -490,7 +495,8 @@ const DEEP_ANALYSIS_PROMOTE_ASK =
 // How a message is delivered (deliver / deliverNow). `voice`: said in a voice conversation.
 // `notice`: a row the log shows under the message. `kept`: the operator wrote instead of
 // answering a form or step the restart cut (docs/specs/2026-12-16-persist-decision-questionnaire.md).
-type DeliverOpts = { voice?: boolean; notice?: Notice; kept?: KeptCall };
+// `dropped`: see ParkedMessage.
+type DeliverOpts = { voice?: boolean; notice?: Notice; kept?: KeptCall; dropped?: () => void };
 
 // A form or step answered after it closed: the agent no longer waits on it.
 const questionnaireClosed = () => new CodedError("questionnaire_closed", "Ця анкета вже закрита: агент більше на неї не чекає.");
@@ -500,7 +506,9 @@ const humanStepClosed = () => new CodedError("human_step_closed", "Цей кро
 
 // A message parked with its call: what the log shows while it waits. `kermanych`: one of
 // Kermanych's own, folded like the row it becomes (docs/specs/2026-12-22-collapse-kermanych-instructions.md).
-type ParkedMessage = { text: string; images?: ImageInput[]; kermanych?: boolean };
+// `dropped`: the sender keeps the text itself and sends it again after a restart, so the row does
+// not hold it; called when the wait ends without the message being sent (a stop, a finish, a delete).
+type ParkedMessage = { text: string; images?: ImageInput[]; kermanych?: boolean; dropped?: () => void };
 
 // One agent waiting for a slot (docs/specs/2026-10-21-machine-resource-profile.md, decision 5).
 type SlotWaiter = {
@@ -513,6 +521,8 @@ type SlotWaiter = {
   // The texts it waits to send: the persisted `pending_prompt`. Images ride only in `jobs`
   // (memory): base64 does not belong in the registry, so after a restart the text goes alone.
   texts: string[];
+  // The `dropped` of the messages that have one.
+  dropped: (() => void)[];
   // What the log shows meanwhile (the messages, «чекає на слот»). Never in a Live's transcript:
   // appendEntry needs a Live, and the real rows are appended when the delivery runs.
   entries: TranscriptEntry[];
@@ -854,6 +864,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
   // and nothing new starts: a slot freed by a stopping child would otherwise launch the next
   // waiting session into an api that is going away, and that child would outlive it.
   private destroyed = false;
+
+  // The sessions whose card launch is under way (taskLaunching).
+  private taskLaunches = new Set<string>();
 
   constructor(
     private registry: RegistryService,
@@ -1379,6 +1392,12 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     return this.rowsInPlay().some((s) => s.taskId === taskId && UNFINISHED_STATUSES.includes(this.merge(s).status));
   }
 
+  // Send a session to the UI again: another service changed what its row counts (a delegation, a
+  // finding it resolved).
+  refresh(id: string): void {
+    this.pushUpdate(id);
+  }
+
   // An event of another service on the same stream the socket forwards (MinionService's state).
   publish(e: ServerEvent): void {
     this.events.next(e);
@@ -1473,13 +1492,14 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     cut = false,
   ): void {
     const first = !this.waiting.has(id);
-    const w = this.waiting.get(id) ?? { at, jobs: [], texts: [], entries: [], background, cut };
+    const w = this.waiting.get(id) ?? { at, jobs: [], texts: [], dropped: [], entries: [], background, cut };
     this.waiting.set(id, w);
     w.jobs.push(job);
     const added: TranscriptEntry[] = [];
     if (message) {
       // Only text is persisted: an image-only message has nothing a restart could replay.
-      if (message.text.trim()) w.texts.push(message.text);
+      if (message.dropped) w.dropped.push(message.dropped);
+      else if (message.text.trim()) w.texts.push(message.text);
       if (message.text.trim() || message.images?.length) added.push(this.userEntry(message.text, message.images, { kermanych: message.kermanych }));
     }
     if (first) {
@@ -1506,10 +1526,11 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
 
   // Take a session off the wait — it starts, stops or goes away: its pending message leaves the
   // row, and the client's log loses the «чекає на слот» rows (the real ones follow if it runs).
-  private unpark(id: string): SlotWaiter | undefined {
+  private unpark(id: string, runs = false): SlotWaiter | undefined {
     const w = this.waiting.get(id);
     if (!w) return undefined;
     this.waiting.delete(id);
+    if (!runs) for (const dropped of w.dropped) dropped();
     const s = this.registry.getSession(id);
     if (!s) return w;
     this.registry.setPendingPrompt(id, undefined);
@@ -1562,7 +1583,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
   // (the HTTP request that parked them returned long ago), so a failure is logged; the replayed
   // call itself already put its own error state on the session.
   private async runWaiter(id: string): Promise<void> {
-    const w = this.unpark(id);
+    const w = this.unpark(id, true);
     if (!w) return;
     this.slotHolds.set(id, (this.slotHolds.get(id) ?? 0) + 1);
     this.pushUpdate(id);
@@ -2436,6 +2457,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     if (minion) this.minionRuns.set(session.id, { phase: "work", starting: true });
     if (schedule) this.scheduleRuns.set(session.id, { scheduleId: schedule.id, starting: true });
     if (investigation) this.investigationServers.set(session.id, investigation.servers);
+    this.taskLaunches.add(session.id);
     try {
       const launched = await this.launch(session, project, {
         images,
@@ -2449,8 +2471,11 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
       if (scheduled) scheduled.starting = false;
       this.saveMinionRun(session.id);
       this.saveScheduleRun(session.id);
+      this.taskLaunches.delete(session.id);
+      this.pushUpdate(session.id);
       return launched;
     } catch (err) {
+      this.taskLaunches.delete(session.id);
       this.forgetMinionRun(session.id);
       this.forgetScheduleRun(session.id);
       this.browser?.revoke(session.id);
@@ -2809,14 +2834,21 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     const { images, fork, firstPrompt, staleFrom, staleRepos = [] } = opts;
     // A multi-repo session's agent starts in its session folder (decision 5).
     const cwd = this.sessionFolder(saved) ?? (worktree ? saved.worktreePath : project.localRepoPath);
+    const delegation = saved.taskId ? this.registry.delegationOfTask(saved.taskId) : undefined;
+    const documents = delegationDocumentsBlock(await this.handDocuments(saved, project, delegation?.documents ?? []));
+    // The executor of a «Доручення» learns whom it works for and how to report back
+    // (docs/specs/2026-12-24-agent-task-delegation.md, decision 7).
+    const author = delegation && this.registry.getSession(delegation.sessionId);
+    const contract = author ? delegationContract(author.name) : "";
 
     // A native session gets nothing of Kermanych's: no skills, triggers, system append or
     // directives — its harness starts in the worktree with the task text as its first prompt.
-    // The one exception is a deep-analysis card's wrapped prompt: it is part of the task the
-    // operator chose, not Kermanych's scaffolding.
+    // The exceptions are part of the task the operator chose, not Kermanych's scaffolding: a
+    // deep-analysis card's wrapped prompt, and a delegated task's documents and terms — its harness
+    // has `report_delegation` from the same MCP server as a managed child.
     if (saved.native) {
       try {
-        const opening = await this.openingPrompt(saved, firstPrompt, cwd);
+        const opening = [await this.openingPrompt(saved, firstPrompt, cwd), documents, contract].filter(Boolean).join("\n\n");
         // Decision 7: a failed setup's paragraph is the one more thing a native TUI receives.
         const failure = opening.trim() ? await this.setupFailureParagraph(id) : "";
         const prompt = failure ? `${failure}\n\n${opening}` : opening;
@@ -2904,7 +2936,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
         // A cross-repo session's opening names its repositories, their paths and roles (decision 6).
         // It and the directives go behind OPENING_ADDENDUM_NOTE, and so does the row's own text when
         // the opening differs from it, so a log rebuilt from omp's history shows the live row.
-        rpc.prompt(withOpeningAddendum(opening, [cross.block, directives].filter(Boolean).join("\n\n"), firstPrompt), images);
+        rpc.prompt(withOpeningAddendum(opening, [cross.block, documents, contract, directives].filter(Boolean).join("\n\n"), firstPrompt), images);
         // A minion run's time cap counts from this spawn to its first verdict (decision 9); a
         // scheduled run's from this spawn to its end.
         if (saved.minion) this.startMinionClock(id);
@@ -2925,6 +2957,36 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     }
     this.pushUpdate(id);
     return this.merge(this.registry.getSession(id) ?? saved);
+  }
+
+  // The documents of a «Доручення» go onto its executor's branch, each in the repository it is from
+  // (docs/specs/2026-12-24-agent-task-delegation.md, decision 13). Repeating it changes nothing: a
+  // launch replayed after a slot finds them in place. A document that cannot be placed goes into the
+  // prompt as text, so no failure here stops the launch; so do all of them for a session that only
+  // reads the checkout and has no branch.
+  private async handDocuments(s: Session, project: Project, documents: readonly DelegationDocument[]): Promise<HandedDocument[]> {
+    const out: HandedDocument[] = [];
+    const written = new Map<string, string[]>();
+    for (const doc of documents) {
+      let state: HandedDocument["state"] = "elsewhere";
+      if (!readsCheckoutOnly(s) && (doc.projectId === s.projectId || s.extraRepos?.some((r) => r.projectId === doc.projectId))) {
+        try {
+          const dir = this.sessionDir(s, project, doc.projectId);
+          const placed = await this.worktree.placeDoc(dir, doc.path, doc.content);
+          state = placed === "differs" ? "differs" : "placed";
+          if (placed === "placed") written.set(dir, [...(written.get(dir) ?? []), doc.path]);
+        } catch (err) {
+          console.warn(`[supervisor] ${doc.path} not placed for session ${s.id}: ${(err as Error).message}`);
+        }
+      }
+      out.push({ ...doc, state });
+    }
+    for (const [dir, paths] of written)
+      await this.worktree
+        .commitPaths(dir, paths, `docs: add the task document${paths.length > 1 ? "s" : ""}\n\nCo-Authored-By: ${KERMANYCH_COAUTHOR}`)
+        // Left uncommitted, they are still in the tree the agent commits from.
+        .catch((err: unknown) => console.warn(`[supervisor] task documents not committed for session ${s.id}: ${(err as Error).message}`));
+    return out;
   }
 
   // A launch replayed after waiting for a slot has nobody awaiting it, so a failure lands on the
@@ -3056,7 +3118,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     } catch (err) {
       console.warn(`[supervisor] no deep-analysis skill for ${session.id}: ${(err as Error).message}`);
     }
-    return deepAnalysisPrompt(task, { questionnaire: this.registry.getQuestionnaireSettings().enabled }) + block;
+    const delegate = mayDelegate(session) && !session.delegatedBy;
+    return deepAnalysisPrompt(task, { questionnaire: this.registry.getQuestionnaireSettings().enabled, delegate }) + block;
   }
 
   // Undo launch's git side effects: the worktree (or the in-place checkout) and the branch, in
@@ -4626,6 +4689,42 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     this.pushUpdate(id);
   }
 
+  // «Доручення» (docs/specs/2026-12-24-agent-task-delegation.md, decision 9): the results that waited
+  // for the author, as one message. DelegationService has checked that no turn of it runs. The
+  // message may wait for an agent slot, so what became of it comes through `settled`, once: `sent`
+  // when the agent has it, `failed` when it could not be given to the agent, `dropped` when the
+  // operator stopped or finished the author while it waited.
+  async sendDelegationResults(id: string, text: string, settled: (how: "sent" | "failed" | "dropped") => void): Promise<void> {
+    const send = async (): Promise<void> => {
+      let sent: boolean;
+      try {
+        sent = await this.sendAsKermanych(id, text, "prompt", send, undefined, () => settled("dropped"));
+      } catch (err) {
+        settled("failed");
+        throw err;
+      }
+      if (sent) settled("sent");
+    };
+    await send();
+  }
+
+  // The agent's last answer, from the live log or the harness's own file: what a session that
+  // reported nothing itself is quoted by. Works for a finished session too, whose log the UI no
+  // longer reads.
+  async lastReply(id: string): Promise<string | undefined> {
+    const s = this.registry.getSession(id);
+    if (s?.native) return this.native && finalReply((await this.native.transcript(s)).entries)?.text;
+    const live = this.map.get(id)?.transcript;
+    if (live?.length) return finalReply(live)?.text;
+    const messages = await this.fileMessages(s?.ompSessionFile);
+    return messages && finalReply(messagesToTranscript(messages, { skillSource: this.skillSource(id) }).entries)?.text;
+  }
+
+  // A card's launch has not succeeded or failed yet: a failure takes the session's row away again.
+  taskLaunching(id: string): boolean {
+    return this.taskLaunches.has(id);
+  }
+
   // Every session as the UI sees it (live status, slot wait, loopTurn), the whole history.
   mergedSessions(): Session[] {
     return this.registry.listSessions().map((s) => this.merge(s));
@@ -4761,12 +4860,13 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
   // flag on the session: a genuine operator message arriving while this send is still in
   // flight is treated as normal, because a trigger that silently does not fire is the failure
   // this feature exists to remove.
-  // `replay`: see deliver. `notice`: a row the log shows right above the message.
-  private async sendAsKermanych(id: string, text: string, mode: "prompt" | "follow_up" | "steer", replay?: () => Promise<unknown>, notice?: Notice): Promise<boolean> {
+  // `replay`: see deliver. `notice`: a row the log shows right above the message. `dropped`: see
+  // ParkedMessage.
+  private async sendAsKermanych(id: string, text: string, mode: "prompt" | "follow_up" | "steer", replay?: () => Promise<unknown>, notice?: Notice, dropped?: () => void): Promise<boolean> {
     // A turn Kermanych starts on its own (or on an operator's button) is not the PR loop's: its
     // settle notifies as usual (docs/specs/2026-11-23-pr-feedback-loop.md, decision 10).
     if (this.loopTurns.delete(id)) this.pushUpdate(id);
-    return this.deliver(id, text, mode, undefined, false, replay, notice ? { notice } : {});
+    return this.deliver(id, text, mode, undefined, false, replay, { ...(notice ? { notice } : {}), ...(dropped ? { dropped } : {}) });
   }
 
   // False when the message waits for an agent slot (docs/specs/2026-10-21-machine-resource-profile.md,
@@ -4804,7 +4904,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     // runs behind a kept call — nor behind a kept step whose command runs: the message starts one.
     const how = (kept || this.kept.has(id)) && !this.turnRunning(row) ? "prompt" : mode;
     const parked = replay ?? (() => this.deliver(id, text, how === "prompt" && this.turnRunning(row) ? "follow_up" : how, images, fromOperator, undefined, sent));
-    return this.withSlot(row, () => this.deliverNow(row, text, how, images, fromOperator, sent), parked, { text, images, kermanych: !fromOperator });
+    return this.withSlot(row, () => this.deliverNow(row, text, how, images, fromOperator, sent), parked, { text, images, kermanych: !fromOperator, ...(opts.dropped ? { dropped: opts.dropped } : {}) });
   }
 
   private async deliverNow(
@@ -7436,7 +7536,18 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
       (s.worktree && !s.worktreePath) || !g?.localRepoPath
     )
       return { state: "unsupported" };
-    const repos = this.prRepos(s);
+    return this.checkPulls(s, this.prRepos(s));
+  }
+
+  // How a session's pull requests stand, whatever state the session is in — a finished one's
+  // included, whose worktrees are gone and whose repositories are then read in their checkouts
+  // («Доручення», docs/specs/2026-12-24-agent-task-delegation.md, decision 8).
+  async prOutcome(id: string): Promise<PrCheck> {
+    const s = this.registry.getSession(id);
+    return s?.prOpened ? this.checkPulls(s, this.prRepos(s, { retired: true })) : { state: "unsupported" };
+  }
+
+  private async checkPulls(s: Session, repos: SessionPrRepo[]): Promise<PrCheck> {
     if (repos.length === 1) return this.repoPrCheck(s, repos[0]!);
     const pulls: RepoPull[] = [];
     const leftover = { dirty: false, unpushed: false };
@@ -7454,20 +7565,21 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
   }
 
   // The repositories a session's pull requests live in: its own, then every other one whose
-  // worktree is on disk (docs/specs/2026-12-05-multi-repo-tasks.md). Shared with «Петля після ПР».
-  prRepos(s: Session): SessionPrRepo[] {
+  // worktree is on disk (docs/specs/2026-12-05-multi-repo-tasks.md) — or, with `retired`, whose
+  // worktree the finished session gave back. Shared with «Петля після ПР».
+  prRepos(s: Session, opts: { retired?: boolean } = {}): SessionPrRepo[] {
     const g = this.registry.listProjects().find((p) => p.id === s.projectId);
     if (!g?.localRepoPath) return [];
     const apart = !!sessionFolderOf(s);
     return [
       { projectId: g.id, name: g.name, repoPath: g.localRepoPath, dir: s.worktreePath || g.localRepoPath, base: s.baseBranch || g.defaultBranch || "", ...(s.prUrl ? { prUrl: s.prUrl } : {}), linked: false, apart },
       ...this.linkedRepos(s)
-        .repos.filter((r) => r.repo.worktreePath)
+        .repos.filter((r) => r.repo.worktreePath || opts.retired)
         .map(({ repo, project }) => ({
           projectId: project.id,
           name: project.name,
           repoPath: project.localRepoPath,
-          dir: repo.worktreePath,
+          dir: repo.worktreePath || project.localRepoPath,
           base: repo.baseBranch || project.defaultBranch || "",
           ...(repo.prUrl ? { prUrl: repo.prUrl } : {}),
           linked: true,
@@ -7521,7 +7633,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
   // Whether a repository's branch carries anything its base lacks: commits, or uncommitted work.
   private async hasBranchWork(r: SessionPrRepo, branch: string): Promise<boolean> {
     if (r.base && (await this.worktree.aheadCount(r.repoPath, r.base, branch)) > 0) return true;
-    return this.worktree.hasUncommitted(r.dir);
+    // A finished session's repository is read in the operator's checkout: its changes are not the branch's.
+    return r.dir !== r.repoPath && this.worktree.hasUncommitted(r.dir);
   }
 
   // The host side of a pull request, shared by the merged-PR check, «Петля після ПР»

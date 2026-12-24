@@ -27,6 +27,8 @@
 // docs/specs/2026-11-06-skill-improvement-reflection.md). An agent session whose project's Git
 // provider is known also gets the pull-request tools (git-host/pr-tools.ts,
 // docs/specs/2026-12-07-git-providers.md, decision 3), served through the supervisor (usePrTools).
+// A session that may hand tasks over gets `delegate_task`, and one that runs a handed-over task
+// `report_delegation` (delegation/delegation-tools.ts, docs/specs/2026-12-24-agent-task-delegation.md).
 import { Inject, Injectable, Optional } from "@nestjs/common";
 import { HttpAdapterHost } from "@nestjs/core";
 import { randomBytes } from "node:crypto";
@@ -44,6 +46,7 @@ import { resolveLanguage } from "../runtime/resolve-language";
 import { callOutcomeTool, outcomeTool } from "../minion/outcome-tool";
 import { PR_TOOLS, PR_TOOL_NAMES, callPrTool, ghAuthToken, type PrToolsPort } from "../git-host/pr-tools";
 import { REVIEW_TOOL_NAMES, callReviewTool, isReviewerSession, reviewTools, type ReviewToolsPort } from "../review/review-tools";
+import { DELEGATION_TOOL_NAMES, type DelegationToolsPort } from "../delegation/delegation-tools";
 import { putShots, shotOf } from "../shots/shot-store";
 import { AuthService } from "../auth/auth.service";
 import { IMPROVE_SKILL_TOOL_NAME, callImproveSkillTool, improveSkillTool } from "../skills/improve-skill-tool";
@@ -795,6 +798,9 @@ export class BrowserMcpService {
   // decision 17); set by it at construction, like the PR tools. Unset (specs without it): the
   // tools are not listed.
   private reviewPort?: ReviewToolsPort;
+  // DelegationService's side of the «Доручення» tools (docs/specs/2026-12-24-agent-task-delegation.md);
+  // set by it at construction, like the PR tools. Unset: the tools are not listed.
+  private delegationPort?: DelegationToolsPort;
 
   constructor(
     private registry: RegistryService,
@@ -872,6 +878,11 @@ export class BrowserMcpService {
   /** Serve «Ревізор»'s report tools through `port`. */
   useReviewTools(port: ReviewToolsPort): void {
     this.reviewPort = port;
+  }
+
+  /** Serve `delegate_task` and `report_delegation` through `port`. */
+  useDelegationTools(port: DelegationToolsPort): void {
+    this.delegationPort = port;
   }
 
   /** Serve the pull-request tools through `port`; `ghToken` is the no-GIT_TOKEN fallback (a seam for specs). */
@@ -997,6 +1008,7 @@ export class BrowserMcpService {
           // A «Синергія» prototype gets the browser and the preview only (decision 7): findings
           // belong to the agent that implements it.
           ...(session?.synergy || testRun ? [] : findings),
+          ...(session ? (this.delegationPort?.tools(session, language) ?? []) : []),
           ...(session?.minion === true ? [outcomeTool(language)] : []),
           ...(session?.featurePort && this.portGuides ? [PORT_GUIDE_TOOL_DEF] : []),
           ...(tester && !testRun ? [QA_RESULT_TOOL_DEF, QA_CHECKLIST_TOOL_DEF] : []),
@@ -1014,6 +1026,7 @@ export class BrowserMcpService {
         // A «Тестування» run is listed neither the findings nor the QA tools: a call by name is refused.
         const testRunCaller = (FINDING_TOOL_NAMES.has(name) || TESTER_QA_TOOL_NAMES.has(name)) && !!caller?.testRun;
         const reviewPort = this.reviewPort;
+        const delegationPort = this.delegationPort;
         if (testRunCaller) run = Promise.reject(new Error(`${name} is not available in a «Тестування» run: record a problem with report_test_problem.`));
         // A «Ревізор» child is listed its report tools and the findings tools only: nothing else runs for it.
         else if (isReviewerSession(caller) && !REVIEW_TOOL_NAMES.has(name) && !FINDING_TOOL_NAMES.has(name))
@@ -1024,6 +1037,11 @@ export class BrowserMcpService {
             : Promise.reject(new Error(`${name} is not available: this api runs no reviews.`));
         else if (FINDING_TOOL_NAMES.has(name))
           run = Promise.resolve().then(() => this.callFinding(sessionId, name, args));
+        else if (DELEGATION_TOOL_NAMES.has(name))
+          run =
+            delegationPort && caller
+              ? Promise.resolve().then(() => delegationPort.call(caller, name, args))
+              : Promise.reject(new Error(`${name} is not available: ${caller ? "this api keeps no delegations" : "this session no longer exists"}.`));
         else if (name === PORT_GUIDE_TOOL_DEF.name) {
           const portGuides = this.portGuides;
           run = portGuides

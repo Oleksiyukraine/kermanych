@@ -197,11 +197,11 @@ describe('taskPatchFromFields', () => {
 
 // docs/specs/2026-12-08-unified-task-form.md, decisions 4 and 5.
 describe('where the editor opened', () => {
-  const origins: TaskEditorOrigin[] = ['agents', 'board', 'selection', 'slip', 'doc', 'synergy', 'finding', 'testRun', 'portGuide'];
+  const origins: TaskEditorOrigin[] = ['agents', 'board', 'selection', 'slip', 'doc', 'synergy', 'finding', 'testRun', 'portGuide', 'delegation'];
 
   it('starts a new card as mine from «Агенти», a selection or a slip, nobody\'s from anywhere else', () => {
     const mine = origins.filter((o) => defaultAssignee(o, ME) === ME);
-    expect(mine).toEqual(['agents', 'selection', 'slip', 'portGuide']);
+    expect(mine).toEqual(['agents', 'selection', 'slip', 'portGuide', 'delegation']);
     expect(origins.filter((o) => defaultAssignee(o, ME) === '')).toEqual(['board', 'doc', 'synergy', 'finding', 'testRun']);
   });
 

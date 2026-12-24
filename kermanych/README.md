@@ -737,7 +737,11 @@ prompt makes it study the code first, then interview you in waves — the indepe
 of one step together in one «Анкета рішень» (below), each with the options it sees and its
 recommended answer, the questions that depend on them in the next wave — until every decision is settled, write the
 task document (`docs/specs/YYYY-MM-DD-<topic>.md`, or wherever the project's documentation
-policy says), commit it, and wait for your explicit go-ahead before it writes any code. The
+policy says) and commit it. No code is written until you approve. By default the agent then
+proposes the implementation as a [«Доручення»](#delegated-tasks-доручення) with that document
+attached: you pick a cheaper model on the card, and «Запустити» is the approval. It offers to
+implement the task itself, and waits for your go-ahead, when the change is small, when the result
+is judged by eye, or when you ask for it; a native session always does, since it cannot delegate. The
 choice is «Глибокий аналіз» in the task form's «Тип задачі», and it is stored on the card
 (`tasks.deep_analysis`), so it survives «Створити»: launching the card later from «Задачі»,
 from «Дошка» or by a teammate still starts with the interview. Such cards and agents carry
@@ -2249,7 +2253,8 @@ instead. Switching a project away from Web stops its web previews and closes its
   second `omp --hook`. The endpoint is `POST /api/browser/mcp` on the local API with a
   per-session bearer; a session's calls run one at a time (dialog, console, network and the
   preview tools answer at once). The same server also carries the findings tools
-  `report_finding` and `list_findings` (see «Agent findings» below); a Back-end project's
+  `report_finding` and `list_findings` (see «Agent findings» below) and `delegate_task` or
+  `report_delegation` (see «Delegated tasks» below); a Back-end project's
   sessions get only those, a Mobile project's get the preview and device tools instead of the
   browser ones. An API started without the desktop app still hands the server out, but it lists
   no browser tools. Agent sessions of a project with a known git provider also get the pull
@@ -3410,6 +3415,9 @@ problems in its reply.
   by id when it is older than what is loaded.
 - **Відхилити** marks a finding dismissed. This cannot be undone, and the agent sees it in
   `list_findings`.
+- **Вирішено.** A finding closed by a delegated task («Delegated tasks» below) becomes `resolved`
+  when that task's pull requests are merged, and its row links to them. A finding you filed
+  yourself stays filed.
 - **Routes.** `GET /api/findings?projectIds=a,b&status=open|all` lists the findings of those
   projects (all of this machine's when `projectIds` is absent), newest first, with each finding's
   project, session name and branch, and `sessionOrigin` `minion` or `schedule` for an unattended
@@ -3421,6 +3429,62 @@ problems in its reply.
   An unknown session or finding answers 404, and a finding that is no longer open answers 400.
   If the card or issue is created but recording it fails, the finding stays open with the error
   shown in the dialog. The card or issue already exists then: check before filing again.
+
+### Delegated tasks («Доручення»)
+
+An agent that has worked a task out can hand it to another agent, and gets the result back by
+itself. You no longer carry the text and the report between sessions (spec:
+`docs/specs/2026-12-24-agent-task-delegation.md`).
+
+- **The proposal.** The agent calls `delegate_task` with a title, the whole task text, the
+  repositories of the workspace to work in (its own by default) and the open findings the task
+  closes. The proposal is a card in the conversation, at the call, and on the session's
+  **Доручення** tab, which appears with the first one. Nothing starts without your click. At most
+  5 proposals of a session wait at once.
+- **The documents.** The agent can attach up to 5 prose files (Markdown and the like, 100,000
+  characters each), such as the task document of a «Глибокий аналіз». The card lists them, and a
+  click shows the text. The executor gets them as they were when proposed: Kermanych commits them to
+  its branch at the launch («docs: add the task document»), so they merge with its pull request. When
+  the branch already has another version, the file is left alone and the approved text goes into the
+  executor's prompt; so does a document of a repository the executor does not work in.
+- **The model.** «Модель виконавця» and «Рівень роздумів» are on the card, so the research can run
+  on an expensive model and the work on a simpler one. The card offers what you last launched a
+  delegation on in that project on this machine, and before the first one the project's default.
+  It says so when no model is picked, and when the pick is the author's own model.
+- **Запустити** files an ordinary board card, assigned to you, and starts it. **Правити** opens the
+  task form with the same values; «Створити» there leaves a card you can start later, from the
+  delegation or from the board. **Відхилити** drops the proposal. The findings the task names become
+  filed with that card at once, which frees their place among the 20 open ones.
+- **The executor** is an ordinary session. Its «Сесія» tab links to the author («Доручив»), and the
+  card's description ends with the author's project, branch and session. It is told to report with
+  `report_delegation`: a summary, and every departure from the text. It cannot delegate further.
+- **The result.** Kermanych checks a launched task every 2 minutes and when its session changes:
+
+  | The card says | When | The findings |
+  |---|---|---|
+  | злито | every pull request of the task is merged and the executor's turn is over | resolved, with the PRs |
+  | ПР закрито без злиття | a pull request was closed without merging | open again |
+  | завершено без підтвердженого злиття | the session was finished and no merge could be confirmed | stay filed |
+  | зупинено | the executor was stopped or failed 2 minutes ago and nothing followed | stay filed |
+  | картку чи сесію видалено | the card or the session was deleted | open again |
+
+  If the executor works again after such an end, the task is «в роботі» again and its next end is a
+  new result. A turn cut by a restart of Kermanych is not a stop.
+- **The author gets one message** with every result that waits for it: the pull requests, the
+  executor's summary (its last reply when it reported nothing), the deviations, and the text as it
+  ran when you edited it. The message is sent when the author's turn is over; it wakes a session
+  whose process has stopped. Results that come while the author works wait and go together. A
+  stopped or failed author is not woken: it gets them after its next turn. A finished author keeps
+  them on its «Доручення» tab. When every agent slot is taken, the message waits for one; the
+  results count as delivered only once the agent has them, so ■ on the waiting author or a failed
+  start loses nothing. Undelivered results survive a restart.
+- **Who can delegate.** Managed agent sessions and researches. Not an executor, «Посіпака», a
+  scheduled run, «Синергія», «Перенесення фічі», «Ревізор», «Тестувальник», or a native session.
+- **Storage and routes.** Delegations are kept on this machine only (SQLite `delegations`,
+  `delegation_models`). `GET /api/sessions/:id/delegations` lists a session's;
+  `POST /api/delegations/:id/filed` with `{ taskId, title, description, projectIds, model?, effort? }`
+  records the card, and `POST /api/delegations/:id/reject` rejects. An unknown id answers 404, an
+  already decided proposal 400. The launch itself is `POST /api/sessions/from-task`.
 
 ### «Посіпака» (autonomous runs)
 

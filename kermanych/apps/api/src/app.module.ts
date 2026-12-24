@@ -75,6 +75,8 @@ import { ScheduleService } from "./schedules/schedule.service";
 import { AnalyticsController } from "./analytics/analytics.controller";
 import { AnalyticsService } from "./analytics/analytics.service";
 import { FindingsController } from "./findings/findings.controller";
+import { DelegationsController } from "./http/delegations.controller";
+import { DelegationService } from "./delegation/delegation.service";
 import { StartupGcService } from "./gc/startup-gc.service";
 import { GitSetupService } from "./git/git-setup.service";
 import { GitController } from "./http/git.controller";
@@ -91,9 +93,12 @@ import { TestingService } from "./testing/testing.service";
 import { TestRunRecorder } from "./testing/test-run-recorder";
 
 @Module({
-  controllers: [AuthController, ProjectsController, SessionsController, FsController, UsageController, CloudController, SkillsController, SkillImportController, McpController, McpSummaryController, ManagementController, ManagementMcpController, CukController, ModelsController, JiraController, LinearController, PlaneController, SlackController, AccountController, DocsController, NativeController, BrowserMcpController, MachineController, MinionController, TesterController, VoiceController, DeviceController, SchedulesController, AnalyticsController, FindingsController, GitController, GitAccountController, NailGameController, PrLoopController, ReviewCheckController, RemoteController, TestingController],
+  controllers: [AuthController, ProjectsController, SessionsController, FsController, UsageController, CloudController, SkillsController, SkillImportController, McpController, McpSummaryController, ManagementController, ManagementMcpController, CukController, ModelsController, JiraController, LinearController, PlaneController, SlackController, AccountController, DocsController, NativeController, BrowserMcpController, MachineController, MinionController, TesterController, VoiceController, DeviceController, SchedulesController, AnalyticsController, FindingsController, DelegationsController, GitController, GitAccountController, NailGameController, PrLoopController, ReviewCheckController, RemoteController, TestingController],
   providers: [
     RegistryService, WorktreeService, SupervisorService, PreviewService, EnvFileService, EventsGateway, McpService,
+    // «Доручення» (docs/specs/2026-12-24-agent-task-delegation.md): the tasks agents hand to each
+    // other. Depends on the supervisor; it knows nothing back.
+    DelegationService,
     // Worktree setup (docs/specs/2026-12-02-worktree-setup.md): the `setup` of a new worktree's
     // `.kermanych/worktree.json`, run before the agent's first prompt.
     WorktreeSetupService,
