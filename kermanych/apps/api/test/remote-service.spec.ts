@@ -358,6 +358,26 @@ describe("push (decision 4)", () => {
     expect(t.pushes).toHaveLength(n);
   });
 
+  it("pushes the turn once Kermanych could not start the PR its agent asked for", async () => {
+    const t = make();
+    const d = t.registry.addRemoteDevice("phone", "hash");
+    t.registry.setRemoteDevicePush(d.id, sub("https://push.example/1"));
+    t.rows.current = [session({ id: "a" })];
+    await turnOn(t);
+    setPresence(() => "away");
+    const settled = (over: Partial<Session>) => {
+      t.rows.current = [session({ id: "a", status: "done", ...over })];
+      t.events$.next({ type: "session_update", session: t.rows.current[0]! });
+    };
+    settled({ prPending: true });
+    settled({});
+    expect(t.pushes).toEqual([]);
+    const notice = { text: "x", code: "check_pr_ask_failed" as const, params: { reason: "r" } };
+    t.events$.next({ type: "pr_ask_failed", sessionId: "a", notice });
+    t.events$.next({ type: "pr_ask_failed", sessionId: "not-listed", notice });
+    expect(t.pushes.map((p) => p.payload)).toEqual([{ sessionId: "a", project: "Shop", title: "a", kind: "turn" }]);
+  });
+
   it("sends nothing while «Пульт» is off", async () => {
     const t = make();
     const d = t.registry.addRemoteDevice("phone", "hash");

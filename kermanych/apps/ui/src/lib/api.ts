@@ -8,6 +8,7 @@ import type {
   CukChatReply,
   DecisionAnswer,
   DirListing,
+  DocIndexFailure,
   EvidenceItem,
   ImageInput,
   ManagementChatAsk,
@@ -1457,7 +1458,7 @@ export const api = {
   // Edge Function to embed and write; blocks until done so the tab can refresh its state.
   reindexDocs: (
     id: string,
-  ): Promise<{ indexedFiles: number; deletedFiles: number; unchangedFiles: number; chunkCount: number; embeddingModel: string }> =>
+  ): Promise<{ indexedFiles: number; deletedFiles: number; unchangedFiles: number; chunkCount: number; embeddingModel: string; failed: DocIndexFailure[] }> =>
     post(`/projects/${id}/docs/reindex`, {}),
 
   // The three finish-sheet actions; the api refuses them while the documentation gate fails.

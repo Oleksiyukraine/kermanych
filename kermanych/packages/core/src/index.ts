@@ -951,6 +951,7 @@ export {
   reviewVerdictContract,
   reviewHandoffText,
   reviewRecheckPrompt,
+  reviewFirstText,
   reviewSection,
   reviewPrBlock,
   type ReviewSeverity,

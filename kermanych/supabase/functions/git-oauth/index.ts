@@ -10,17 +10,15 @@
 // SECURITY MODEL (do not weaken):
 //   - verify_jwt = true (config.toml): only a signed-in Kermanych user reaches this code, so the
 //     function is not an open token-exchange proxy for anyone who learns the client id.
-//   - It stores nothing and LOGS NO TOKEN, code or Bitbucket answer body: only the action and the
-//     status. The tokens go back to the caller's machine, which keeps them in its local registry.
+//   - It stores nothing and LOGS NO TOKEN or code: only the action, the status and, for a refusal,
+//     Bitbucket's OAuth `error` and `error_description` with the code or token we sent cut out. The
+//     tokens go back to the caller's machine, which keeps them in its local registry.
 //   - The secret lives in this function's own secrets (BITBUCKET_GIT_CLIENT_ID /
 //     BITBUCKET_GIT_SECRET, `supabase secrets set` on the hosted project, supabase/functions/.env
 //     locally) and never leaves it.
 import { CORS_HEADERS, jsonResponse } from "../_shared/cors.ts";
 
 const TOKEN_URL = "https://bitbucket.org/site/oauth2/access_token";
-// The desktop app's loopback (apps/ui/src-electron/oauth-loopback.ts), the only callback the
-// Bitbucket client lists.
-const REDIRECT_URI = "http://localhost:53170/callback";
 
 type Grant = { access_token?: string; refresh_token?: string; expires_in?: number; scope?: string; error?: string; error_description?: string };
 
@@ -35,8 +33,16 @@ async function bitbucket(params: Record<string, string>): Promise<Response> {
     signal: AbortSignal.timeout(15_000),
   });
   const grant = (await res.json().catch(() => ({}))) as Grant;
-  console.log(JSON.stringify({ action: params.grant_type, status: res.status }));
-  if (!res.ok || !grant.access_token) {
+  const refused = !res.ok || !grant.access_token;
+  const sent = params.code ?? params.refresh_token;
+  console.log(
+    JSON.stringify({
+      action: params.grant_type,
+      status: res.status,
+      ...(refused ? { error: grant.error, description: grant.error_description?.replaceAll(sent, "…") } : {}),
+    }),
+  );
+  if (refused) {
     // 400 `invalid_grant`: a spent or revoked refresh token, a stale code — the caller signs in again.
     return jsonResponse(res.status >= 500 ? 502 : 400, { error: grant.error ?? `bitbucket_${res.status}`, description: grant.error_description ?? "" });
   }
@@ -58,7 +64,9 @@ Deno.serve(async (req: Request): Promise<Response> => {
   }
   try {
     if (body.action === "exchange" && typeof body.code === "string" && body.code)
-      return await bitbucket({ grant_type: "authorization_code", code: body.code, redirect_uri: REDIRECT_URI });
+      // No `redirect_uri`: the consent page is opened without one (authorizeUrl in the api's
+      // git-account.service.ts), and the two requests must agree (RFC 6749 §4.1.3).
+      return await bitbucket({ grant_type: "authorization_code", code: body.code });
     if (body.action === "refresh" && typeof body.refreshToken === "string" && body.refreshToken)
       return await bitbucket({ grant_type: "refresh_token", refresh_token: body.refreshToken });
     return jsonResponse(400, { error: "unknown action" });

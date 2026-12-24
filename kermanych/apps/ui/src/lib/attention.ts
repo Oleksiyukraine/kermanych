@@ -140,14 +140,15 @@ export function yourTurnCount(a: Attention): number {
 // operator's turn: the loop announces what needs them on its own (stores/pr-loop.ts,
 // docs/specs/2026-11-23-pr-feedback-loop.md, decision 10). A question, a failure or a conflict
 // in that turn still is. Nor is a turn that ends `done` while «Перевірка перед ПР» runs: the agent
-// answered the findings, and «Ревізор» has the ball (docs/specs/2026-12-22-agent-team-workflow.md).
+// answered the findings, and «Ревізор» has the ball (docs/specs/2026-12-22-agent-team-workflow.md) —
+// or before it starts, when the agent asked for its PR and Kermanych goes on (`prPending`).
 export function isYourTurnEvent(
   prev: SessionStatus | undefined,
   s: Session,
   parent: (id: string) => Session | undefined,
 ): boolean {
   if (s.loopTurn && (s.status === 'in_review' || s.status === 'done')) return false;
-  if (s.status === 'done' && reviewCheckActive(s.check)) return false;
+  if (s.status === 'done' && (s.prPending || reviewCheckActive(s.check))) return false;
   // A «Тестування» run's agent settles on that page; its runs announce nothing here.
   return !s.testRun && shouldNotify(prev, s.status) && isTracked(s, parent);
 }

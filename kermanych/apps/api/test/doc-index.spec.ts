@@ -5,7 +5,7 @@
 // Edge Function round trip (which the cloud integration suite covers against a real stack).
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
-import type { DocIndexRequest, DocIndexState } from "@kermanych/cloud";
+import type { DocIndexRequest, DocIndexResult, DocIndexState } from "@kermanych/cloud";
 
 // vi.hoisted so these exist when the hoisted vi.mock factory runs (a plain const would be
 // referenced before initialization).
@@ -13,7 +13,7 @@ const { getDocIndexState, indexProjectDocs } = vi.hoisted(() => ({
   getDocIndexState:
     vi.fn<(client: unknown, projectId: string) => Promise<DocIndexState>>(),
   indexProjectDocs:
-    vi.fn<(client: unknown, req: DocIndexRequest) => Promise<{ indexedFiles: number; deletedFiles: number; chunkCount: number; embeddingModel: string }>>(),
+    vi.fn<(client: unknown, req: DocIndexRequest) => Promise<DocIndexResult>>(),
 }));
 
 vi.mock("@kermanych/cloud", () => ({ getDocIndexState, indexProjectDocs }));
@@ -134,5 +134,54 @@ describe("DocIndexService — file selection", () => {
     await makeService(vfs, ["docs"]).reindex("p1", { full: true });
     const req = indexProjectDocs.mock.calls[0]![1];
     expect(req.upserts.map((u) => u.path)).toEqual(["guide.md"]);
+  });
+});
+
+// Three files too large to share a request (CHUNK_BATCH chunks each): one request per file.
+const LARGE = Array.from({ length: 100 }, (_, i) => `# Section ${i}\nbody`).join("\n\n");
+
+describe("DocIndexService.reindex — failures", () => {
+  it("indexes the files after a request that failed, and names the ones that were not", async () => {
+    getDocIndexState.mockResolvedValue(state([]));
+    const ok = indexProjectDocs.getMockImplementation()!;
+    indexProjectDocs.mockImplementation((c, req) =>
+      req.upserts.some((u) => u.path === "a.md")
+        ? Promise.reject(new Error("canceling statement due to statement timeout"))
+        : ok(c, req),
+    );
+
+    const res = await makeService({ docs: { "a.md": LARGE, "b.md": LARGE, "c.md": LARGE } }, ["docs"]).reindex("p1");
+
+    expect(res.indexedFiles).toBe(2);
+    expect(res.failed).toEqual([
+      { folder: "docs", path: "a.md", error: "canceling statement due to statement timeout" },
+    ]);
+  });
+
+  it("passes on the files the function could not write", async () => {
+    getDocIndexState.mockResolvedValue(state([]));
+    const failed = [{ folder: "docs", path: "a.md", error: "timeout" }];
+    indexProjectDocs.mockResolvedValue({ indexedFiles: 1, deletedFiles: 0, chunkCount: 1, embeddingModel: "m", failed });
+
+    const res = await makeService({ docs: { "a.md": "# A", "b.md": "# B" } }, ["docs"]).reindex("p1");
+    expect(res).toMatchObject({ indexedFiles: 1, failed });
+  });
+});
+
+describe("DocIndexService.reindex — concurrent calls", () => {
+  it("runs one index of a project at a time, and a failed one does not block the next", async () => {
+    getDocIndexState.mockResolvedValue(state([]));
+    const svc = makeService({ docs: { "a.md": "# A\nbody" } }, ["docs"]);
+    const gate = Promise.withResolvers<DocIndexState>();
+    getDocIndexState.mockReturnValueOnce(gate.promise);
+
+    const first = svc.reindex("p1");
+    const second = svc.reindex("p1");
+    await new Promise((r) => setTimeout(r, 10));
+    expect(getDocIndexState).toHaveBeenCalledTimes(1);
+
+    gate.reject(new Error("cloud is down"));
+    await expect(first).rejects.toThrow("cloud is down");
+    await expect(second).resolves.toMatchObject({ indexedFiles: 1 });
   });
 });

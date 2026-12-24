@@ -18,7 +18,7 @@ test("seedDemo populates an empty registry across every status, both modes, and 
   expect(ids.size).toBe(2);
   expect(reg.listSessions().every((s) => ids.has(s.projectId))).toBe(true);
   const sessions = reg.listSessions();
-  expect(sessions.length).toBe(22);
+  expect(sessions.length).toBe(23);
   // «Доручення»: the author shows a waiting, a running and a merged one, its executors name it.
   const author = sessions.find((s) => s.delegations)!;
   expect(author.delegations).toEqual({ total: 3, proposed: 1 });

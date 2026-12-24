@@ -7,16 +7,23 @@
       <span>{{ t(`reviewCheck.state.${check.state}`) }}</span>
     </p>
     <p class="k-rcp__meta">
-      {{ t(`reviewCheck.trigger.${check.trigger}`) }} · {{ timeText
-      }}<template v-if="check.reason"> · {{ t(`reviewCheck.reason.${check.reason}`) }}</template>
+      {{ t(`reviewCheck.trigger.${check.trigger}`) }}<template v-if="check.reason !== 'pr_unchecked'"> · {{ timeText }}</template><template v-if="check.reason"> · {{ t(`reviewCheck.reason.${check.reason}`) }}</template>
     </p>
     <p v-if="check.detail" class="k-rcp__detail">{{ check.detail }}</p>
 
     <!-- The moves before the findings: the popover scrolls as a whole, and a long list must
          not push them out of sight. -->
-    <div v-if="reviewer || canSkip || (open.length && !active)" class="k-rcp__actions">
+    <div v-if="reviewer || canSkip || canRun || (open.length && !active)" class="k-rcp__actions">
       <KBtn v-if="reviewer" variant="ghost" @click="emit('openReviewer', reviewer)">{{ t('reviewCheck.openReviewer') }}</KBtn>
       <KBtn v-if="canSkip" variant="secondary" :loading="skipLoading" @click="emit('skip')">{{ t(check.trigger === 'pr' ? 'statusLine.action.checkSkip' : 'statusLine.action.checkStop') }}</KBtn>
+      <KBtn
+        v-if="canRun"
+        variant="secondary"
+        :loading="runLoading"
+        :disabled="busySession"
+        v-tip="busySession ? t('reviewCheck.runBusy') : ''"
+        @click="emit('run')"
+      >{{ t('reviewCheck.run') }}</KBtn>
       <KBtn
         v-if="open.length && !active"
         variant="secondary"
@@ -56,7 +63,8 @@
 // One check of a session's branch: how it stands, what started it and how long it took, every
 // finding with how it ended (the open blockers and majors first), and the operator's moves —
 // open the reviewer's conversation, skip or stop a running check, hand what stayed open to the
-// agent again. Presentational: every button emits, and the page runs the action.
+// agent again, run the review an open pull request went without. Presentational: every button
+// emits, and the page runs the action.
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { reviewCheckActive, unresolvedFindings, type ReviewCheck, type ReviewFinding, type Session } from '@kermanych/core';
@@ -76,10 +84,11 @@ const props = withDefaults(
     reviewer?: string | undefined;
     skipLoading?: boolean | undefined;
     handLoading?: boolean | undefined;
+    runLoading?: boolean | undefined;
   }>(),
-  { reviewer: undefined, skipLoading: false, handLoading: false },
+  { reviewer: undefined, skipLoading: false, handLoading: false, runLoading: false },
 );
-const emit = defineEmits<{ skip: []; hand: []; openReviewer: [sessionId: string] }>();
+const emit = defineEmits<{ skip: []; hand: []; run: []; openReviewer: [sessionId: string] }>();
 
 const { t } = useI18n();
 const now = useNow(1000);
@@ -89,6 +98,9 @@ const active = computed(() => reviewCheckActive(props.check));
 // Nobody skips a minion run's check (decision 13).
 const canSkip = computed(() => active.value && props.check.trigger !== 'minion');
 const busySession = computed(() => ACTIVE_STATUSES.includes(props.session.status));
+// The PR is open and nobody reviewed it (docs/specs/2026-12-24-self-opened-pr-review.md). Before a
+// PR «Створити ПР» checks again by itself.
+const canRun = computed(() => props.check.state === 'failed' && (!!props.session.prOpened || props.session.status === 'in_review'));
 const open = computed(() => unresolvedFindings(props.check.findings));
 const timeText = computed(() => {
   const c = props.check;

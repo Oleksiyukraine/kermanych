@@ -199,11 +199,11 @@ export function toRemoteSession(s: Session): RemoteSession {
  * The agent ended its turn and the next move is the operator's. Agents mostly ask in plain text
  * and end the turn rather than call the ask tool, so a settled `done` / `in_review` is where a
  * question usually lands. Not for the runs nobody drives — «Посіпака», «Розклад», «Тестувальник» —
- * nor for a turn «Петля після ПР» started.
+ * nor for a turn «Петля після ПР» started, nor for one Kermanych follows with the branch's check.
  */
 export function awaitsOperator(s: Session): boolean {
   if (s.status !== "done" && s.status !== "in_review") return false;
-  return !s.minion && !s.schedule && !s.tester && !s.loopTurn;
+  return !s.minion && !s.schedule && !s.tester && !s.loopTurn && !s.prPending;
 }
 
 /**

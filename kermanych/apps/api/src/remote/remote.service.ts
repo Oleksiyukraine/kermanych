@@ -458,6 +458,10 @@ export class RemoteService implements OnModuleInit, OnModuleDestroy {
       const kind = remotePushKind(prev, e.session);
       if (kind && this.feed.isListed(e.session.id)) void this.push(e.session, kind);
     }
+    if (e.type === "pr_ask_failed") {
+      const s = this.feed.current().find((x) => x.id === e.sessionId);
+      if (s) void this.push(s, "turn");
+    }
     if (e.type === "session_removed") this.lastStatus.delete(e.sessionId);
     if (e.type === "session_update" || e.type === "session_removed" || e.type === "project_update" || e.type === "project_removed") this.awake();
   }

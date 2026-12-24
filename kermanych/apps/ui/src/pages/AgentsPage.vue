@@ -553,6 +553,7 @@
           :check-reviewer="checkReviewer"
           @check-skip="onCheckSkip"
           @check-hand="onCheckHand"
+          @check-run="onReview(selectedSession)"
           @open-session="store.selectSession($event)"
         />
         <!-- Лог, and — with «Поруч із логом» on (stores/browser.ts `split`) — the session browser
@@ -3568,6 +3569,7 @@ const lineLoading = computed<StatusLineLoading>(() => {
     limitCancel: limitCancelAction.busy.value,
     checkSkip: checkSkipAction.busy.value,
     checkHand: checkHandAction.busy.value,
+    checkRun: reviewAction.busy.value,
   };
 });
 

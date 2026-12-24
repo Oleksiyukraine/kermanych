@@ -52,6 +52,7 @@ import {
   parseTaskActions,
   type TaskAction,
   agentById,
+  awaitsOperator,
   baseSyncBlock,
   gitPushBlock,
   openPrBlock,
@@ -273,6 +274,7 @@ import {
   applyReviewRecheck,
   changedDiffSections,
   reviewCheckActive,
+  reviewFirstText,
   reviewHandoffText,
   reviewPrBlock,
   reviewRecheckPrompt,
@@ -779,6 +781,14 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
   private checks = new Map<string, ReviewCheck>();
   private checkRuns = new Map<string, CheckRun>();
   private checkOf = new Map<string, string>();
+  // A pull request the agent opens by itself (docs/specs/2026-12-24-self-opened-pr-review.md).
+  // `prAsked`: the sessions whose agent called `open_pull_request` on an unchecked branch — the end
+  // of the turn goes on as «Створити ПР» (openAskedPr); `docsSent`: its one docs turn went out.
+  // `prTurns`: the sessions whose PR turn was sent, so the tool opens. Set before the send, unlike
+  // the Live's `prRequested`: the turn may call the tool before the send returns. Memory only: after
+  // a restart the tool asks for the check again, which an unchanged branch reuses.
+  private prAsked = new Map<string, { docsSent?: boolean }>();
+  private prTurns = new Set<string>();
   // «Посіпака» runs on this machine, by session id, and the results MinionService counts. The
   // supervisor never knows MinionService (it depends on this service, not the other way round).
   private minionRuns = new Map<string, MinionRun>();
@@ -1253,6 +1263,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     if (this.loopTurns.has(s.id)) merged.loopTurn = true;
     const check = this.checks.get(s.id);
     if (check) merged.check = check;
+    if (this.prAsked.has(s.id)) merged.prPending = true;
     // A session waiting for a slot reads `queued` (decision 5: no status of its own) and says
     // where it stands; the field is simply absent once it starts.
     return this.waiting.has(s.id) ? { ...merged, status: "queued", slotWait: this.slotWait(s.id) } : merged;
@@ -3533,6 +3544,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     try {
       if (run.then === "pr") await this.openPullRequest(doerId, check, checkEndNotice(check));
       else if (run.then === "minion") await this.afterMinionCheck(doerId, check);
+      // The operator's own ⚖ opens no PR — unless the agent asked for one while it answered.
+      else await this.openAskedPr(doerId);
     } catch (err) {
       console.warn(`[supervisor] nothing followed the check of session ${doerId}: ${(err as Error).message}`);
       this.checkNotice(doerId, { text: `після перевірки ПР не запущено: ${(err as Error).message}`, code: "check_pr_failed", params: { reason: (err as Error).message } }, "warn");
@@ -3546,6 +3559,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
   private async cancelCheck(id: string, reason: ReviewCheckReason): Promise<void> {
     const doerId = this.checkOf.get(id);
     const heldRun = doerId !== undefined && this.checkRuns.get(doerId)?.then === "minion";
+    // Nothing opens a PR behind the operator: the agent asks again when it is done.
+    this.prAsked.delete(doerId ?? id);
+    if (reason === "stopped") this.prTurns.delete(doerId ?? id);
     await this.endCheck(doerId ?? id, "cancelled", { reason });
     if (!heldRun) return;
     await this.endMinionRun(doerId);
@@ -3559,7 +3575,11 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     if (!run) throw new CodedError("check_not_running", "перевірка цієї сесії зараз не триває");
     if (run.then === "minion") throw new Error("a «Посіпака» run's check cannot be skipped");
     if (run.then === "pr") await this.endCheck(id, "skipped", { reason: "operator_skip" });
-    else await this.endCheck(id, "cancelled", { reason: "stopped" });
+    else {
+      // The agent may have asked for its pull request while it answered this ⚖: that ends too.
+      this.prAsked.delete(id);
+      await this.endCheck(id, "cancelled", { reason: "stopped" });
+    }
     return { ok: true };
   }
 
@@ -3574,6 +3594,91 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     const reviewer = check.reviewerSessionId ? this.registry.getSession(check.reviewerSessionId) : undefined;
     await this.sendAsKermanych(id, reviewHandoffText(reviewer?.name ?? "", open, { pr: false }), this.midTurn(id) ? "follow_up" : "prompt");
     return { ok: true };
+  }
+
+  // ── A pull request the agent opens by itself (docs/specs/2026-12-24-self-opened-pr-review.md) ──
+
+  // The PR turn Kermanych sent is what may open the pull request: the branch went through the check
+  // (or its skip, or its failure) on the way to it. A minion run's phase says it across a restart.
+  private prTurnSent(s: Session): boolean {
+    return this.prTurns.has(s.id) || (s.minion === true && this.minionRun(s.id)?.phase === "pr");
+  }
+
+  // `open_pull_request` is about to open one (PrToolsPort). Undefined: it may — the PR turn, a
+  // session that already has a PR, or a branch no check is due for (checkDue: the switch is off,
+  // only documents, native, already checked). Else the answer for the agent, and its call counts as
+  // «Створити ПР» once the turn ends (openAskedPr) — except on a way that leads to a PR turn by
+  // itself. A scheduled run is retired with its turn, so nothing could follow it. Never throws: a
+  // branch git cannot read does not hold its pull request back (decision 20 of the check's spec).
+  async prGate(id: string): Promise<string | undefined> {
+    const s = this.registry.getSession(id);
+    if (!s || s.prOpened || this.prTurnSent(s) || this.scheduleRuns.has(id)) return undefined;
+    if (!this.registry.getReviewCheckSettings(s.projectId).enabled) return undefined;
+    const minion = s.minion === true;
+    const phase = minion ? this.minionRun(id)?.phase : undefined;
+    const running = this.checkRuns.get(id);
+    if ((running && running.then !== "none") || phase === "review" || phase === "docs") return reviewFirstText({ underWay: true, minion });
+    if (!running) {
+      try {
+        if (!(await this.checkDue(s, this.boundProject(s.projectId))).input) return undefined;
+      } catch (err) {
+        console.warn(`[supervisor] no check before the pull request session ${id} opens itself: ${(err as Error).message}`);
+        return undefined;
+      }
+    }
+    // A turn stopped while git ran asks for nothing any more.
+    if (this.midTurn(id) && !this.prAsked.has(id)) {
+      this.prAsked.set(id, {});
+      this.checkNotice(id, { text: "агент просить відкрити ПР: після цього ходу Kermanych спершу перевірить гілку", code: "check_pr_asked" });
+      this.pushUpdate(id);
+    }
+    return reviewFirstText({ underWay: false, minion: phase === "work" });
+  }
+
+  // The turn whose agent asked for its pull request is over (onRpcEvent), or the operator's own ⚖
+  // it asked during (endCheck): on as «Створити ПР». Documentation the project requires and the
+  // branch lacks gets one turn first, like a minion run's; its end comes back here. A check still in
+  // flight comes back through endCheck. Never throws: what did not start is said in the log, and
+  // announced (`pr_ask_failed`) — the turn's end was not, and the session waits on the operator now.
+  private async openAskedPr(id: string): Promise<void> {
+    const ask = this.prAsked.get(id);
+    if (!ask || this.checkRuns.has(id) || this.midTurn(id)) return;
+    let failed: Notice | undefined;
+    try {
+      if (!ask.docsSent) {
+        ask.docsSent = true;
+        if ((await this.completeDocs(id)).sent) return;
+        // The operator stepped in meanwhile.
+        if (this.prAsked.get(id) !== ask) return;
+      }
+      await this.createPullRequest(id);
+    } catch (err) {
+      const reason = (err as Error).message;
+      console.warn(`[supervisor] the pull request session ${id} asked for was not started: ${reason}`);
+      failed = { text: `агент просив відкрити ПР, але його не запущено: ${reason}`, code: "check_pr_ask_failed", params: { reason } };
+      this.checkNotice(id, failed, "warn");
+    }
+    if (this.prAsked.get(id) === ask) this.prAsked.delete(id);
+    this.pushUpdate(id);
+    const s = failed && this.registry.getSession(id);
+    if (failed && s && awaitsOperator(this.merge(s))) this.events.next({ type: "pr_ask_failed", sessionId: id, notice: failed });
+  }
+
+  // A pull request was recorded outside the PR turn: when its branch was due a check, the
+  // «Перевірка» stage says there was none and offers ⚖. Also when git cannot say whether it was due.
+  private async markUnchecked(s: Session): Promise<void> {
+    let input: CheckInput | undefined;
+    let detail: string | undefined;
+    try {
+      input = (await this.checkDue(s, this.boundProject(s.projectId))).input;
+      if (!input) return;
+    } catch (err) {
+      detail = (err as Error).message.slice(0, REVIEW_TEXT_MAX);
+    }
+    if (this.checkRuns.has(s.id) || !this.registry.getSession(s.id)) return;
+    const at = new Date().toISOString();
+    this.saveCheck({ id: randomUUID(), sessionId: s.id, trigger: "pr", state: "failed", reason: "pr_unchecked", startedAt: at, endedAt: at, findings: [], ...(detail ? { detail } : {}), ...(input ? { fingerprint: input.fingerprint } : {}) });
+    this.checkNotice(s.id, { text: "ПР відкрито без перевірки", code: "check_pr_unchecked" }, "warn");
   }
 
   // The checks as the previous process left them. One it left in flight ended with it (decision
@@ -4228,6 +4333,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
           l.prRequested = false;
           l.prOpened = false;
           l.reviewPending = false;
+          this.prTurns.delete(id);
         }
         l.state = { status: settled };
         l.live.status = settled;
@@ -4236,6 +4342,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
         minionStep?.after();
         // «Перевірка перед ПР»: a reviewer's turn, or the turn that answered its findings.
         this.onCheckTurnEnd(id);
+        // …or the turn whose agent asked for its pull request before any check.
+        void this.openAskedPr(id);
         // A scheduled run ends with its turn: what it answered is the run's result.
         if (row?.schedule) this.onScheduleTurnEnd(id, l.transcript);
       }
@@ -5395,7 +5503,15 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     // A send parked for an agent slot replays this whole call later, so the flags below are armed
     // for the turn that call starts, not now on a child that is not running it. A check the
     // operator skipped mid-fix finds the agent's turn still running: the PR turn follows it.
-    if (!(await this.sendAsKermanych(id, prompt, this.midTurn(id) ? "follow_up" : "prompt", () => this.openPullRequest(id, check, notice), notice))) return { ok: true };
+    if (!s.native) this.prTurns.add(id);
+    // This turn is what the agent asked for, whoever started it: its end must not start another.
+    this.prAsked.delete(id);
+    try {
+      if (!(await this.sendAsKermanych(id, prompt, this.midTurn(id) ? "follow_up" : "prompt", () => this.openPullRequest(id, check, notice), notice))) return { ok: true };
+    } catch (err) {
+      this.prTurns.delete(id);
+      throw err;
+    }
     // After the send, never before: the flag must belong to the turn this call just started,
     // and `deliver` awaits a respawn for a dormant session — a stale `agent_end` arriving
     // during that await must not consume it. `deliver` ends in a synchronous `rpc.prompt`,
@@ -5516,8 +5632,10 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
   // way a URL in the transcript is, and replacing the repository's earlier URL — the host just
   // answered with this one. The regex capture of the turn then finds nothing new.
   recordPullRequest(sessionId: string, projectId: string, url: string): void {
+    const before = this.registry.getSession(sessionId);
     const written = this.storePrUrls(sessionId, this.map.get(sessionId), [{ owner: projectId, url }], true);
     if (written) this.pushUpdate(sessionId);
+    if (before && !before.prOpened && !this.prTurnSent(before)) void this.markUnchecked(before);
   }
 
   // «Знімки агента» (docs/specs/2026-12-18-agent-screenshots.md, decision 6): what publishing the
@@ -6269,6 +6387,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     }
     // A restart is the operator stepping in: the old child's exit is not the run failing.
     this.attendMinionRun(id, "idle");
+    // The turn it ends asks for no pull request any more, and is no PR turn.
+    this.prAsked.delete(id);
+    this.prTurns.delete(id);
     const l = this.map.get(id);
     if (l) {
       this.stopPoll(l);
@@ -7242,8 +7363,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
       this.endScheduleRun(id, { outcome: "failed", detail: "finished by the operator", byOperator: true });
       this.dropLimitPause(id);
       this.dropKept(id);
-      // A check in flight ends: its reviewer reads the worktree that is about to go.
-      await this.endCheck(id, "cancelled", { reason: "stopped" });
+      // A check in flight ends, and one the agent asked for does not start: the worktree a
+      // reviewer reads is about to go.
+      await this.cancelCheck(id, "stopped");
       // A «Тестувальник» run of this session stops before the worktree it tests in goes
       // (docs/specs/2026-11-04-qa-tester-agent.md, decision 13). closeMerged finishes through here.
       for (const t of this.registry.listActiveSessions().filter((x) => x.parentSessionId === id && x.tester === true && x.status !== "merged"))
@@ -8470,6 +8592,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     this.saveMinionRun(id);
     if (run.attended || run.verdict || !this.registry.getSession(id)) return;
     run.phase = "idle";
+    this.prAsked.delete(id);
     const l = this.map.get(id);
     if (l) {
       this.stopPoll(l);
@@ -8554,8 +8677,10 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
           ? { review: true, after: record({ outcome: "pr" }, run.capped ? "failure" : "success") }
           : { review: true, after: record({ outcome: "needs_decision", code: "no_pr", ...(verdict ? { reason: verdict.summary } : {}) }, "failure") };
       }
-      case "work":
-        if (verdict?.outcome === "ready") return hold(() => this.advanceMinion(id, run, verdict.summary));
+      case "work": {
+        // A run that asked for its pull request and reported nothing is as good as `ready`.
+        const asked = this.prAsked.delete(id);
+        if (verdict ? verdict.outcome === "ready" : asked) return hold(() => this.advanceMinion(id, run, verdict?.summary));
         if (verdict?.outcome === "not_needed") return hold(() => this.closeNotNeeded(id, run, verdict.summary));
         if (verdict) {
           run.phase = "idle";
@@ -8575,6 +8700,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
         if (run.attended) return { review: false, after: () => {} };
         run.phase = "idle";
         return { review: true, after: record({ outcome: "needs_decision", code: run.capped ? "time_cap" : "no_outcome" }, "failure") };
+      }
     }
   }
 
@@ -8807,6 +8933,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
         if (cause) live.live.errorCode = cause;
         this.registry.updateSession(sessionId, { status: "error" });
         this.pushUpdate(sessionId);
+        this.prAsked.delete(sessionId);
         // A minion run that dies is a failed run; a signed-out one also pauses the minion.
         this.onMinionDeath(sessionId, reason, signedOut);
         // A scheduled run that dies has ended, failed.
