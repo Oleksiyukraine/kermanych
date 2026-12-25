@@ -4427,8 +4427,8 @@ closes; a question in flight in a hidden panel, or one left when the window clos
 running, the character shows it is thinking, then wears a dot until you look at
 the answer. The circle can be switched off in Settings → «Загальне» if it fires by accident; it
 does not work over a session's browser page, which the app cannot see the mouse over. The
-character is yours to pick in the same pane, under «Персонаж ЦУК»: ten drawings, from the
-terminal bot (the default) to the original glossy drop, a cowboy, a Cossack and Darth Vader; the
+character is yours to pick in the same pane, under «Персонаж ЦУК»: five drawings — the chevron
+bot (the default), the logo, a spark, a cowboy and a Cossack; the
 choice is kept on this computer. (docs/specs/2026-11-03-assistant-mascot-choice.md) The character
 can also be dragged anywhere in the window: it stands there whole, keeps its place across restarts
 and window resizes (on this computer), and a drop near the left edge docks it back, peeking out at
