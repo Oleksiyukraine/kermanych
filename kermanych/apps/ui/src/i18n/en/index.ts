@@ -2094,15 +2094,10 @@ export const en: MessageSchema = {
       assistantMascotNote: 'The one peeking out of the window’s left edge — drag it anywhere, or back to the edge. Changes at once, on this computer only.',
       assistantMascots: {
         'bot-eyes': 'Chevron bot',
-        bot: 'Terminal bot',
-        drop: 'Drop',
         tile: 'Logo',
-        eyes: 'Big eyes',
-        captain: 'Captain',
         spark: 'Spark',
         cowboy: 'Cowboy',
         cossack: 'Cossack',
-        vader: 'Darth Vader',
       },
     },
     notifications: {
