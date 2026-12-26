@@ -310,7 +310,7 @@ import { useGitAccounts } from 'stores/git-accounts';
 import { api, ApiError, type GitAuth, type GitHostTarget } from '../../lib/api';
 import { track } from '../../lib/telemetry';
 import { PLATFORM_CHOICES } from '../../lib/settings';
-import { tokenChoices, type TokenSource } from '../../lib/token-sources';
+import { tokenChoices, tokenHostOf, type TokenSource } from '../../lib/token-sources';
 import { useAsyncAction, errorText } from '../../composables/useAsyncAction';
 import { useLoadPhase } from '../../composables/useLoadPhase';
 import KModal from 'components/kit/KModal.vue';
@@ -412,6 +412,8 @@ const providerName = computed(() => GIT_PROVIDER_NAMES[provider.value]);
 const serverHost = computed(
   () => server.value.trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '').toLowerCase() || GIT_PROVIDER_DEFAULT_HOST.gitlab,
 );
+// The host a token of this step is sent to.
+const tokenHost = computed(() => (provider.value === 'gitlab' ? serverHost.value : GIT_PROVIDER_DEFAULT_HOST[provider.value]));
 // The account only reaches the provider's default host: a self-managed GitLab keeps the token.
 const accountEligible = computed(() => provider.value !== 'gitlab' || serverHost.value === GIT_PROVIDER_DEFAULT_HOST.gitlab);
 const accountsPhase = useLoadPhase(() => git.accounts === undefined);
@@ -489,10 +491,20 @@ const { run: checkToken, busy: checkingToken } = useAsyncAction(
 // Undefined until read; a project whose `.env` cannot be read is simply not offered.
 const tokenSources = ref<TokenSource[] | undefined>(undefined);
 const sourcesPhase = useLoadPhase(() => tokenSources.value === undefined);
-const choices = computed(() => tokenChoices(tokenSources.value ?? [], provider.value));
+const choices = computed(() => tokenChoices(tokenSources.value ?? [], tokenHost.value));
 const choiceOptions = computed(() => choices.value.map((c) => ({ value: c.id, label: c.label })));
 // Read off the field, so editing the token by hand lets go of the picked project.
 const pickedChoice = computed(() => choices.value.find((c) => c.token === tokenValue.value)?.id ?? '');
+// A picked token does not follow the wizard to another host. Sync: step 2 lists the repositories
+// as soon as the host changes, and that call must not carry it.
+watch(
+  tokenHost,
+  (_host, was) => {
+    const left = tokenChoices(tokenSources.value ?? [], was).some((c) => c.token === tokenValue.value);
+    if (left && !pickedChoice.value) token.value = '';
+  },
+  { flush: 'sync' },
+);
 
 async function readTokenSources(): Promise<void> {
   const bound = store.projects.filter((p) => p.localRepoPath && p.id !== props.projectId);
@@ -502,7 +514,8 @@ async function readTokenSources(): Promise<void> {
       const value = env.entries.find((e) => e.key === 'GIT_TOKEN')?.value.trim();
       if (!value) return null;
       const cloud = projects.byId.get(p.id);
-      return { id: p.id, name: cloud?.name ?? p.name, token: value, provider: gitProviderOf(cloud?.gitProvider, cloud?.gitRemoteUrl) };
+      const remote = cloud?.gitRemoteUrl || (await api.gitInspect(p.localRepoPath)).origin;
+      return { id: p.id, name: cloud?.name ?? p.name, token: value, host: tokenHostOf(remote) };
     }),
   );
   tokenSources.value = read.flatMap((r) => (r.status === 'fulfilled' && r.value ? [r.value] : []));

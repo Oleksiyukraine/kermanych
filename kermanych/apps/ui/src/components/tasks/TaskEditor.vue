@@ -531,7 +531,7 @@ import {
 } from '../../lib/task-editor';
 import { useImageAttach } from '../../composables/useImageAttach';
 import { useDocChips } from '../../composables/useDocChips';
-import { forgetDocReferences, useHandoverDocs } from '../../composables/useHandoverDocs';
+import { useHandoverDocs } from '../../composables/useHandoverDocs';
 import { useFileMention } from '../../composables/useFileMention';
 import { useDictationField } from '../../composables/useDictationField';
 import { useTaskDetails } from '../../composables/useTaskDetails';
@@ -1375,8 +1375,6 @@ async function fileCard(launch: boolean): Promise<void> {
     openedAutoRun = autoRun.value && !deepAnalysis.value && !marketer.value && !investigation.value && !featurePort.value;
     if (fresh.length && (await board.addTaskImages(c.id, fresh.map(imageToFile)))) for (const img of fresh) onCard.add(img);
   }
-  // The saved card may name or take a document: the next «Документ» must count it as taken.
-  forgetDocReferences();
   if (afterOwed) {
     await req.after?.(c);
     await req.record?.({ kind: 'board', taskId: c.id });

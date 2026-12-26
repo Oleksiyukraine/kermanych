@@ -94,7 +94,7 @@ vi.mock("../src/rpc/rpc-session", () => {
 });
 
 // The cloud: scenarios and runs in memory, written the way the wrappers write them.
-const store = { scenarios: [] as TestScenario[], runs: new Map<string, TestRun>(), uploads: [] as string[], messages: [] as TestRunMessage[], replies: [] as unknown[], seq: 0 };
+const store = { scenarios: [] as TestScenario[], runs: new Map<string, TestRun>(), uploads: [] as string[], messages: [] as TestRunMessage[], replies: [] as unknown[], seq: 0, compared: [] as string[][], offline: false };
 vi.mock("@kermanych/cloud", () => ({
   listTestScenarios: async (_c: unknown, projectId: string) => store.scenarios.filter((s) => s.projectId === projectId),
   // Newest first, as the cloud lists them.
@@ -137,6 +137,12 @@ vi.mock("@kermanych/cloud", () => ({
     return structuredClone(next as TestRun);
   },
   getTestRun: async (_c: unknown, id: string) => store.runs.get(id),
+  // Every project is readable here; what RLS hides is packages/cloud's own test.
+  deletedTestRuns: async (_c: unknown, runs: { id: string }[]) => {
+    store.compared.push(runs.map((r) => r.id));
+    if (store.offline) throw new Error("fetch failed");
+    return runs.map((r) => r.id).filter((id) => !store.runs.has(id));
+  },
   uploadTestRunImage: async (_c: unknown, projectId: string, runId: string) => {
     const path = `${projectId}/${runId}/shot-${store.uploads.length + 1}.png`;
     store.uploads.push(path);
@@ -314,6 +320,8 @@ beforeEach(() => {
   store.uploads.length = 0;
   store.messages.length = 0;
   store.replies.length = 0;
+  store.compared.length = 0;
+  store.offline = false;
   draftAnswer = "";
   seedScenarios();
   root = mkdtempSync(join(tmpdir(), "kmq-testing-"));
@@ -646,6 +654,68 @@ describe("a deleted run", () => {
     expect(registry.listSessions().find((s) => s.id === b.session.id)?.status).toBe("merged");
     // A run another machine drove has no session here.
     await expect(testing.forgetRun("elsewhere")).resolves.toEqual({ ok: true });
+  });
+
+  // One finished run of this machine; `file` is its agent's omp conversation.
+  async function finishedRun(m: ReturnType<typeof make>, name: string) {
+    const run = await branchRun(m.testing);
+    await running(run.id);
+    const { session, rpc } = childOf(m.browser, m.registry, run.id);
+    const file = join(root, `${name}.jsonl`);
+    writeFileSync(file, "{}\n");
+    m.registry.updateSession(session.id, { ompSessionFile: file });
+    endTurn(rpc, "Done.");
+    await finished(run.id);
+    await until(() => m.registry.getSession(session.id)?.status, (s) => s === "merged");
+    await until(() => m.registry.listLocalTestRuns().length, (n) => n === 0);
+    return { id: run.id, sessionId: session.id, file };
+  }
+
+  it("on another machine is noticed by housekeeping here, in one query, and a run in progress is left alone", async () => {
+    const m = make();
+    const gone = await finishedRun(m, "gone");
+    const kept = await finishedRun(m, "kept");
+    const active = await branchRun(m.testing);
+    await running(active.id);
+    store.runs.delete(gone.id);
+    // Deleted under its own agent: the run's end takes care of it, not housekeeping.
+    const row = store.runs.get(active.id)!;
+    store.runs.delete(active.id);
+
+    await m.testing.housekeeping();
+    expect(m.registry.getSession(gone.sessionId)).toBeUndefined();
+    expect(existsSync(gone.file)).toBe(false);
+    expect(m.registry.getSession(kept.sessionId)?.status).toBe("merged");
+    expect(existsSync(kept.file)).toBe(true);
+    expect(m.registry.listSessions().some((s) => s.testRun === active.id)).toBe(true);
+    expect(store.compared).toEqual([[gone.id, kept.id]]);
+
+    store.runs.set(active.id, row);
+    await m.testing.stop(active.id);
+  });
+
+  it("is not assumed while the cloud cannot answer, and is looked for again once a token arrives", async () => {
+    const m = make();
+    const gone = await finishedRun(m, "gone");
+    store.runs.delete(gone.id);
+
+    const signedOut = vi.spyOn(auth, "current").mockReturnValue(undefined);
+    const before = tokenListeners.length;
+    m.testing.onModuleInit();
+    await m.testing.housekeeping();
+    expect(m.registry.getSession(gone.sessionId)?.status).toBe("merged");
+    expect(store.compared).toEqual([]);
+    signedOut.mockRestore();
+
+    store.offline = true;
+    await m.testing.housekeeping();
+    expect(m.registry.getSession(gone.sessionId)?.status).toBe("merged");
+
+    store.offline = false;
+    for (const cb of tokenListeners.slice(before)) cb();
+    await until(() => m.registry.getSession(gone.sessionId), (s) => !s);
+    expect(existsSync(gone.file)).toBe(false);
+    await m.testing.onModuleDestroy();
   });
 });
 

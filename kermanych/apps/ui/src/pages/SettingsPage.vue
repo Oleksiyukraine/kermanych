@@ -84,15 +84,18 @@
                lands here, and a project a teammate created needs it before anything else. -->
           <div class="set__group">
             <span class="set__label">{{ t('settings.project.localFolder') }}</span>
-            <div class="set__row set__row--center">
-              <span class="set__path mono" :class="{ 'set__path--empty': !boundPath }">
-                {{ boundPath || t('settings.project.notBound') }}
-              </span>
-              <KBtn :variant="isBound ? 'secondary' : 'primary'" :loading="binding" @click="chooseFolder()">
-                {{ isBound ? t('settings.project.choose') : t('settings.project.connect') }}
-              </KBtn>
-            </div>
-            <p class="set__note">{{ isBound ? t('settings.project.folderNote') : t('settings.project.connectHint') }}</p>
+            <KSkeleton v-if="folderPhase === 'skeleton'" variant="lines" :rows="2" />
+            <template v-else-if="folderPhase === 'ready'">
+              <div class="set__row set__row--center">
+                <span class="set__path mono" :class="{ 'set__path--empty': !boundPath }">
+                  {{ boundPath || t('settings.project.notBound') }}
+                </span>
+                <KBtn :variant="isBound ? 'secondary' : 'primary'" :loading="binding" @click="chooseFolder()">
+                  {{ isBound ? t('settings.project.choose') : t('settings.project.connect') }}
+                </KBtn>
+              </div>
+              <p class="set__note">{{ isBound ? t('settings.project.folderNote') : t('settings.project.connectHint') }}</p>
+            </template>
           </div>
 
           <div class="set__rule"></div>
@@ -1378,6 +1381,7 @@ import {
   envEdits,
   envKeysChange,
   envRequiredKeys,
+  folderState,
   parseLimitCount,
   parseOptionalLimit,
   PLATFORM_CHOICES,
@@ -1456,11 +1460,13 @@ const cloudRow = computed(() => (projectId.value ? projects.byId.get(projectId.v
 const projectName = computed(() => cloudRow.value?.name ?? localRow.value?.name ?? '');
 const boundPath = computed(() => localRow.value?.localRepoPath ?? '');
 const isBound = computed(() => !!localRow.value?.localRepoPath);
+const folder = computed(() => folderState(store.snapshotReceived, boundPath.value));
+const folderPhase = useLoadPhase(() => folder.value === 'loading');
 // The «not connected» notice: only where a field needs the folder, and only once the snapshot
 // has said so. «Основне» has the folder's own block instead.
 const FOLDER_SECTIONS: ReadonlySet<string> = new Set(['project-git', 'project-files', 'project-env']);
 const connectOffered = computed(
-  () => FOLDER_SECTIONS.has(section.value.key) && !!projectId.value && store.snapshotReceived && !isBound.value,
+  () => FOLDER_SECTIONS.has(section.value.key) && !!projectId.value && folder.value === 'unbound',
 );
 
 // The workspace in SCOPE. Set both by a workspace-row click and by selecting a
@@ -2130,8 +2136,9 @@ const pickerOpen = ref(false);
 // which can also clone it; it stays on this screen when done. Moving an already bound project
 // to another folder is just the folder picker.
 function chooseFolder(): void {
+  if (folder.value === 'loading') return;
   const id = projectId.value;
-  if (id && !isBound.value) {
+  if (id && folder.value === 'unbound') {
     onb.openWizard({ mode: 'connect', projectId: id, doneLabel: t('onboarding.wizard.done.toSettings'), onDone: () => {} });
     return;
   }

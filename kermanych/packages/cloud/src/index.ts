@@ -382,6 +382,7 @@ export {
   insertTestRun,
   updateTestRun,
   deleteTestRun,
+  deletedTestRuns,
   fileTestRunIssues,
   uploadTestRunImage,
   testRunImageUrls,

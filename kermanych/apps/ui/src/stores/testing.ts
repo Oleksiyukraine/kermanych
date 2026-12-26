@@ -218,12 +218,18 @@ export const useTesting = defineStore('testing', () => {
     await api.testingStopRun(id);
   }
 
-  async function deleteRun(run: Pick<TestRun, 'id' | 'projectId'>): Promise<void> {
+  /**
+   * The run is deleted once its cloud row is. `onDeleted` runs before it leaves the list: after
+   * that its screen is unmounted and can emit nothing. Its session on this machine goes next, best
+   * effort: the api's housekeeping removes what is left, as it does on another machine.
+   */
+  async function deleteRun(run: Pick<TestRun, 'id' | 'projectId'>, onDeleted?: () => void): Promise<void> {
     if (IS_PREVIEW) throw refused();
     await cloudDeleteRun(auth.client, run);
-    await api.testingForgetRun(run.id);
+    onDeleted?.();
     const list = runs.value[run.projectId];
     if (list) runs.value = { ...runs.value, [run.projectId]: list.filter((r) => r.id !== run.id) };
+    await api.testingForgetRun(run.id).catch((e: unknown) => console.warn(`[testing] the session of the deleted run ${run.id} stays for housekeeping: ${e instanceof Error ? e.message : String(e)}`));
   }
 
   /** Records where the run's problems (`refs`) went; a problem filed before keeps its first filing. */

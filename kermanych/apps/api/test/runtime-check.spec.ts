@@ -18,7 +18,7 @@ describe("RuntimeCheckService", () => {
 
   it("reports ok for an omp whose catalog answers", async () => {
     const svc = new RuntimeCheckService();
-    svc.ompProbe = async () => [{ id: "gpt-5", name: "gpt-5", provider: "openai", efforts: [] }];
+    svc.ompProbe = async () => ({ models: [{ id: "gpt-5", name: "gpt-5", provider: "openai", thinking: null }] });
 
     expect(await svc.check()).toEqual({ ok: true });
   });
@@ -36,9 +36,22 @@ describe("RuntimeCheckService", () => {
   // model, which means it holds no provider credentials — a signed-out omp.
   it("treats an empty omp catalog as a signed-out omp", async () => {
     const svc = new RuntimeCheckService();
-    svc.ompProbe = async () => [];
+    svc.ompProbe = async () => ({ models: [] });
 
     expect(await svc.check()).toEqual({ ok: false, code: "omp_not_authenticated" });
+  });
+
+  // An old omp answers in another shape: its owner may well be signed in, so `omp login` would be
+  // the wrong instruction.
+  it.each([
+    ["a bare list", [{ id: "gpt-5", provider: "openai" }]],
+    ["no list of models", { providers: { openai: ["gpt-5"] } }],
+    ["entries without a provider", { models: [{ id: "gpt-5" }, "claude"] }],
+  ])("does not read a catalog it cannot recognise as a signed-out omp: %s", async (_shape, answer) => {
+    const svc = new RuntimeCheckService();
+    svc.ompProbe = async () => answer as never;
+
+    expect(await svc.check()).toEqual({ ok: false, code: "omp_catalog_unreadable", reason: expect.stringContaining("omp update") });
   });
 
   it("does not let the probe hang forever", async () => {

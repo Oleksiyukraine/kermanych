@@ -6,6 +6,7 @@ import {
   envEdits,
   envKeysChange,
   envRequiredKeys,
+  folderState,
   setEnvValue,
   settingsScopeEntry,
   settingsSection,
@@ -267,5 +268,13 @@ describe('setEnvValue', () => {
   it('leaves the table alone when clearing a key it never held', () => {
     const rows = buildEnvRows(FILE, []);
     expect(setEnvValue(rows, 'GIT_TOKEN', '')).toEqual(rows);
+  });
+});
+
+describe('folderState', () => {
+  it('does not call a project unconnected before the local list has arrived', () => {
+    expect(folderState(false, '')).toBe('loading');
+    expect(folderState(true, '')).toBe('unbound');
+    expect(folderState(true, '/repo')).toBe('bound');
   });
 });

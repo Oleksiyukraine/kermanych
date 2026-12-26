@@ -238,7 +238,10 @@ Details settled while building, within the decisions above:
   it (`DELETE /testing/runs/:id/session`, called by the UI after the cloud row goes), when its
   testing copy is removed (by hand or by housekeeping), or with its tested session. Housekeeping
   also deletes a run session whose parent is neither a session nor a copy (a copy removed by an
-  older build). A run deleted from another machine keeps its session here until one of those.
+  older build), and the session of a finished run whose cloud row is gone: deleted from another
+  machine, or with its scenario. It asks the cloud at start (again when a token arrives, until one
+  read succeeds) and every 6 h, for all finished runs at once. A failed read deletes nothing, nor
+  does a missing run whose project the user cannot read.
 - **Screenshots** are taken by Kermanych, not saved as files: the agent passes `screenshot: true`
   and the api captures the run's page (or the device screen) and uploads it to `test-run-images`.
 - **The reference FK** is `deferrable initially deferred` rather than `restrict`: with `restrict`

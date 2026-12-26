@@ -1,7 +1,25 @@
-import { describe, expect, it } from 'vitest';
+// @vitest-environment happy-dom
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createPinia, setActivePinia } from 'pinia';
+import { createApp, defineComponent, h } from 'vue';
 import { TestScenarioCycleError, type TestRun, type TestScenario } from '@kermanych/core';
 import { TestScenarioInUseError } from '@kermanych/cloud';
 import { runNoteText, scenarioErrorText, upsertRun, upsertScenario, withFilings } from '../src/lib/test-runs';
+import { useTesting } from '../src/stores/testing';
+
+const cloudDelete = vi.fn<() => Promise<void>>();
+const forgetRun = vi.fn<() => Promise<void>>();
+let cloudRuns: TestRun[] = [];
+vi.mock('@kermanych/cloud', async (original) => ({
+  ...(await original<object>()),
+  listTestScenarios: async () => [],
+  listTestRuns: async () => cloudRuns,
+  deleteTestRun: () => cloudDelete(),
+}));
+vi.mock('../src/lib/api', () => ({ api: { testingForgetRun: () => forgetRun() } }));
+vi.mock('../src/lib/socket', () => ({ connectSocket: () => ({}) }));
+vi.mock('../src/stores/auth', () => ({ useAuth: () => ({ user: { id: 'u1' }, client: {}, ready: Promise.resolve() }) }));
+vi.mock('../src/boot/i18n', () => ({ globalTr: { t: (k: string) => k } }));
 
 // docs/specs/2026-12-02-testing-scenarios.md. What the operator would notice going wrong: a run
 // pushed by the socket landing out of order or twice in the history, a problem filed twice
@@ -119,5 +137,51 @@ describe('runNoteText', () => {
   it('shows any other error as it was stored', () => {
     expect(runNoteText(t, { target: branch, error: 'Kermanych restarted during the run' })).toBe('Kermanych restarted during the run');
     expect(runNoteText(t, { target: branch })).toBe('');
+  });
+});
+
+// The page shows a run while the store lists it, as TestingPage does with TestRunView: a run that
+// left the list has unmounted its screen, whose emit then reaches nobody.
+describe('deleteRun', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    cloudDelete.mockReset().mockResolvedValue();
+    forgetRun.mockReset().mockResolvedValue();
+    cloudRuns = [run(), run({ id: 'r2' })];
+  });
+
+  async function screen() {
+    const testing = useTesting();
+    await testing.load('p1');
+    const closed = vi.fn();
+    let remove = (): Promise<void> => Promise.resolve();
+    const RunScreen = defineComponent({
+      emits: ['deleted'],
+      setup(_props, { emit }) {
+        remove = () => testing.deleteRun(run(), () => emit('deleted'));
+        return () => h('p');
+      },
+    });
+    const app = createApp({ render: () => (testing.runs.p1?.some((r) => r.id === 'r1') ? h(RunScreen, { onDeleted: closed }) : null) });
+    app.mount(document.createElement('div'));
+    return { testing, closed, remove: () => remove() };
+  }
+
+  it('takes the run off the list and closes its screen even when its session here could not be removed', async () => {
+    const { testing, closed, remove } = await screen();
+    forgetRun.mockRejectedValue(new Error('api is restarting'));
+    await expect(remove()).resolves.toBeUndefined();
+    expect(testing.runs.p1?.map((r) => r.id)).toEqual(['r2']);
+    expect(closed).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the run and its screen when the cloud refused', async () => {
+    const { testing, closed, remove } = await screen();
+    cloudDelete.mockRejectedValue(new Error('permission denied'));
+    await expect(remove()).rejects.toThrow('permission denied');
+    expect(testing.runs.p1).toHaveLength(2);
+    expect(closed).not.toHaveBeenCalled();
+    expect(forgetRun).not.toHaveBeenCalled();
   });
 });

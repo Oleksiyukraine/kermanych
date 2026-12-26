@@ -366,8 +366,7 @@ const { run: remove, busy: deleting } = useAsyncAction(async () => {
     confirmLabel: t('testing.run.deleteConfirm'),
   });
   if (!ok) return;
-  await testing.deleteRun(props.run);
-  emit('deleted');
+  await testing.deleteRun(props.run, () => emit('deleted'));
 });
 
 // ── Right column ───────────────────────────────────────────────────────────

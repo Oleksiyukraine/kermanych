@@ -42,6 +42,16 @@ describe('omp check and the model catalog', () => {
     expect(store.models).toEqual([OPUS]);
   });
 
+  it('stops advising a sign-in once omp answers in a format it cannot read', async () => {
+    const omp = useOmpCheck();
+    checkAccountRuntime.mockResolvedValue({ ok: false, code: 'omp_not_authenticated' });
+    await omp.recheck();
+    checkAccountRuntime.mockResolvedValue({ ok: false, code: 'omp_catalog_unreadable', reason: 'run `omp update`' });
+    await omp.recheck();
+    expect(omp.code).toBeUndefined();
+    expect(omp.blocked).toBe(false);
+  });
+
   it('recovers from a catalog read that failed at start', async () => {
     const store = useOrchestrator();
     models.mockRejectedValueOnce(new Error('api is starting'));
