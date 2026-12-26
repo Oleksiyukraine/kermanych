@@ -42,6 +42,7 @@ import {
 } from "@kermanych/core";
 import { AuthService } from "../auth/auth.service";
 import { BrowserMcpService } from "../browser/browser-mcp.service";
+import { GitHostEtagCache } from "../git-host";
 import { RegistryService, type StoredDelegation } from "../registry/registry.service";
 import { SupervisorService } from "../supervisor/supervisor.service";
 import { delegateTool, delegationReportTool, type DelegationToolDef, type DelegationToolsPort } from "./delegation-tools";
@@ -85,6 +86,7 @@ export class DelegationService implements OnModuleInit, OnModuleDestroy, Delegat
   // What of a session's state matters here, as last seen: an agent's every tool call is a
   // `session_update`, and only a change of this is worth a pass.
   private seen = new Map<string, string>();
+  private etags = new GitHostEtagCache();
   // The clock; a test seam.
   now = (): number => Date.now();
 
@@ -336,7 +338,7 @@ export class DelegationService implements OnModuleInit, OnModuleDestroy, Delegat
     // another session does.
     if (!FOLLOWED.includes(d.status) && (!working || (d.status === "removed" && s?.id === d.executorId))) return;
 
-    const pull = s?.prOpened && !working ? await this.supervisor.prOutcome(s.id) : undefined;
+    const pull = s?.prOpened && !working ? await this.supervisor.prOutcome(s.id, this.etags) : undefined;
     const next = delegationNext(d, { session: s, cardGone: !!d.taskId && gone.has(d.taskId), pull: pull?.state, rested: this.rested(d.id, s) });
     if (next === d.status && s?.id === d.executorId) return;
     const result = DELEGATION_RESULTS.includes(next);
@@ -362,8 +364,9 @@ export class DelegationService implements OnModuleInit, OnModuleDestroy, Delegat
   private move(d: StoredDelegation, next: DelegationStatus, s: Session | undefined, pull: PrCheck | undefined, reply: string | undefined): void {
     const result = DELEGATION_RESULTS.includes(next);
     const { endedAt: _ended, deliveredAt, ...rest } = d;
-    // A stop the author heard about that turns into «finished» or «deleted» is no news; a merge is.
-    const known = deliveredAt && next !== "merged" && DELEGATION_RESULTS.includes(d.status) ? { deliveredAt } : {};
+    // A stop the author heard about that turns into «finished» or «deleted» is no news; how its pull
+    // request ended is.
+    const known = deliveredAt && next !== "merged" && next !== "closed" && DELEGATION_RESULTS.includes(d.status) ? { deliveredAt } : {};
     const pulls = pull?.pulls ?? (pull?.url && s ? [{ projectId: s.projectId, state: pull.state, url: pull.url, ...(pull.number ? { number: pull.number } : {}) }] : undefined);
     const at = new Date(this.now()).toISOString();
     if (result) this.restingSince.delete(d.id);

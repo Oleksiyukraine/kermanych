@@ -15,6 +15,7 @@ import { RegistryService } from "../src/registry/registry.service";
 import { WorktreeService } from "../src/worktree/worktree.service";
 import { SupervisorService } from "../src/supervisor/supervisor.service";
 import { EnvFileService } from "../src/env/env-file.service";
+import { GitHostEtagCache } from "../src/git-host";
 import { offlineAuth } from "./offline-auth";
 import { stubSkills } from "./skills-stub";
 import { stubModels } from "./models-stub";
@@ -419,7 +420,8 @@ describe("prCheck over every PR", () => {
     await sup.closeMerged(id);
     expect(reg.listSessions()[0]!.status).toBe("merged");
     // Finished, its worktrees are gone, and a «Доручення» still reads every pull request.
-    expect(await sup.prOutcome(id)).toMatchObject({ state: "merged", pulls: [{ projectId: FE, number: 1 }, { projectId: BE, number: 2 }] });
+    for (const r of [fe, be]) writeFileSync(join(r, ".env"), "GIT_TOKEN=ghp_secret\n");
+    expect(await sup.prOutcome(id, new GitHostEtagCache())).toMatchObject({ state: "merged", pulls: [{ projectId: FE, number: 1 }, { projectId: BE, number: 2 }] });
   });
 
   it("a repository with no PR and nothing on its branch does not hold the card", async () => {

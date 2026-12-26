@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { mkdirSync } from "node:fs";
 import { Subject } from "rxjs";
 import { FINDING_STATUSES, isDelegationStatus, type Delegation, type DelegationDocument, type DelegationReport, type RepoPull } from "@kermanych/core";
-import { REVIEW_CHECK_DEFAULTS, isReviewCheckReason, isReviewCheckState, isReviewCheckTrigger, readReviewFindings, reviewCounts, type AnalyticsCheckRow, type ReviewCheck, type ReviewCheckSettings } from "@kermanych/core";
+import { REVIEW_CHECK_DEFAULTS, isReviewCheckReason, isReviewCheckState, isReviewCheckTrigger, minorAnswerCounts, readReviewFindings, reviewCounts, type AnalyticsCheckRow, type ReviewCheck, type ReviewCheckSettings } from "@kermanych/core";
 import { isThinkingLevel, isNativeHarness, isAgentLanguage, isSkillImprovementLevel, DEFAULT_SKILL_IMPROVEMENT_LEVEL, isFindingKind, isGitProvider, isPlatform, parseFindingTarget, docsPolicy, combineReportWrites, readMinionResult, isMinionPauseCode, API_ERROR_CODES, clampMinionCap, MINION_CAP_DEFAULT, isDevicePlatform, ACTIVE_STATUSES, validateScheduleSpec, isScheduleRunReaction, SCHEDULE_RUNS_KEEP, SCHEDULE_SLIPS_KEEP, ACTIVITY_SPAN_KINDS, analyticsSessionClass, normalizePrLoopSettings, PR_LOOP_DEFAULTS, isRestartHold } from "@kermanych/core";
 import type { Locale, AgentFinding, LeakHit, PortGuideReview, PortGuideVersion, FindingBaseCheck, FindingBaseCommit, FindingSighting, ProjectFinding, DeviceChoice, DocsPolicy, FindingReport, FindingTarget, GitProvider, LimitPause, LimitPauseSettings, MinionPause, MinionResult, NativeSettings, Platform, Project, QuestionnaireSettings, ResourceDecision, RestartHold, RestartResumeSettings, SelfInstall, Session, SessionDevice, SessionRepo, SessionStatus, ThinkingLevel, Usage, AgentLanguage, SkillImprovementLevel, TaskReportsWrite, TesterSettings, ScheduledTask, ScheduleRun, ScheduleRunReason, ScheduleRunStatus, ScheduleRunTrigger, ScheduleSlip, ActivitySpanKind, ActivitySpanRow, AnalyticsFindingRow, AnalyticsImportState, AnalyticsInput, AnalyticsSessionClass, AnalyticsSessionRow, UsageHourRow, PrLoopSettings, RemotePushSubscription, TestRunStatus, WorktreeSetupRun } from "@kermanych/core";
 
@@ -2310,8 +2310,9 @@ export class RegistryService {
         .all(since, ...args) as { session_id: string; state: string; started_at: string; findings: string }[]
     ).flatMap((r): AnalyticsCheckRow[] => {
       if (!isReviewCheckState(r.state)) return [];
-      const { findings: by, fixed, disputeAccepted, unresolved } = reviewCounts(readReviewFindings(parseJson(r.findings)));
-      return [{ sessionId: r.session_id, state: r.state, startedAt: r.started_at, findings: by, fixed, disputeAccepted, unresolved }];
+      const list = readReviewFindings(parseJson(r.findings));
+      const { findings: by, fixed, disputeAccepted, unresolved } = reviewCounts(list);
+      return [{ sessionId: r.session_id, state: r.state, startedAt: r.started_at, findings: by, fixed, disputeAccepted, unresolved, minor: minorAnswerCounts(list) }];
     });
     return { usage, spans, sessions, findings, checks };
   }

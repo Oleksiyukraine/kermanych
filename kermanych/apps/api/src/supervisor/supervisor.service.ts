@@ -271,8 +271,11 @@ import { claimTaskForLaunch, createTask, deleteTask, findOpenTaskOfKind, getTask
 import {
   REVIEW_TEXT_MAX,
   REVIEW_TURN_CAP_MS,
+  applyMinorAnswers,
   applyReviewRecheck,
   changedDiffSections,
+  isLeftMinor,
+  leftMinorReport,
   reviewCheckActive,
   reviewFirstText,
   reviewHandoffText,
@@ -313,7 +316,9 @@ import { carriedSecrets, screenSecrets, secretsOverlay, writeSessionSecrets, typ
 import { EARLIER_FINDINGS_MAX, runMemoryBlock, scheduledRunPrompt } from "../schedules/schedule-prompt";
 import { findingBaseCheck } from "../findings/finding-base-check";
 import { EnvFileService } from "../env/env-file.service";
+import { mapLimit } from "../git/map-limit";
 import { createGitHost, hostFailure, type GitHost, type GitHostEtagCache, type HostPull } from "../git-host";
+import { ghAuthToken } from "../git-host/pr-tools";
 import { originCredentialEnv, scrubToken, type OriginCredential } from "../git/git-credentials";
 import { PreviewService } from "../preview/preview.service";
 import { PREVIEW_CONFIG_SKILL, previewConfigPrompt } from "../preview/preview-prompt";
@@ -462,20 +467,6 @@ const DIRTY_FILES_SHOWN = 5;
 // a multi-repo one), so a few keep the main process's event loop free between spawns while the
 // list still arrives in a second or two for hundreds of sessions.
 const HANDOVER_SESSIONS_AT_ONCE = 4;
-
-// `fn` over `items`, at most `limit` running at a time; the results in the order of `items`.
-async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
-  const out: R[] = new Array<R>(items.length);
-  let next = 0;
-  const worker = async (): Promise<void> => {
-    while (next < items.length) {
-      const i = next++;
-      out[i] = await fn(items[i]!);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
-  return out;
-}
 
 // `fn` called once per key, its promise shared by every later call with the same key.
 function oncePerKey<R>(fn: (key: string) => Promise<R>): (key: string) => Promise<R> {
@@ -784,11 +775,15 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
   // A pull request the agent opens by itself (docs/specs/2026-12-24-self-opened-pr-review.md).
   // `prAsked`: the sessions whose agent called `open_pull_request` on an unchecked branch — the end
   // of the turn goes on as «Створити ПР» (openAskedPr); `docsSent`: its one docs turn went out.
-  // `prTurns`: the sessions whose PR turn was sent, so the tool opens. Set before the send, unlike
+  // `prTurns`: the sessions whose PR turn was sent, so the tool opens, each with the fingerprint of
+  // the branch at the operator's first message since (undefined: none): an answer to a question of
+  // that turn still opens the PR, new work after it goes through the check. Set before the send, unlike
   // the Live's `prRequested`: the turn may call the tool before the send returns. Memory only: after
   // a restart the tool asks for the check again, which an unchanged branch reuses.
   private prAsked = new Map<string, { docsSent?: boolean }>();
-  private prTurns = new Set<string>();
+  private prTurns = new Map<string, string | undefined>();
+  // The machine's `gh` login; a test seam.
+  ghToken = ghAuthToken;
   // «Посіпака» runs on this machine, by session id, and the results MinionService counts. The
   // supervisor never knows MinionService (it depends on this service, not the other way round).
   private minionRuns = new Map<string, MinionRun>();
@@ -2934,9 +2929,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
         // A failed worktree setup goes first (docs/specs/2026-12-02-worktree-setup.md, decision 6).
         const opening = failure ? `${failure}\n\n${modelPrompt}` : modelPrompt;
         // A cross-repo session's opening names its repositories, their paths and roles (decision 6).
-        // It and the directives go behind OPENING_ADDENDUM_NOTE, and so does the row's own text when
-        // the opening differs from it, so a log rebuilt from omp's history shows the live row.
-        rpc.prompt(withOpeningAddendum(opening, [cross.block, documents, contract, directives].filter(Boolean).join("\n\n"), firstPrompt), images);
+        // It and the directives go behind OPENING_ADDENDUM_NOTE, and so does where the row's own text
+        // is when the opening differs from it, so a log rebuilt from omp's history shows the live row.
+        rpc.prompt(withOpeningAddendum(opening, [cross.block, documents, contract, directives].filter(Boolean).join("\n\n"), firstPrompt, id), images);
         // A minion run's time cap counts from this spawn to its first verdict (decision 9); a
         // scheduled run's from this spawn to its end.
         if (saved.minion) this.startMinionClock(id);
@@ -3219,9 +3214,10 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
   //
   // «Ревізор» checks a session's branch before its pull request opens: a FRESH omp child (no
   // --fork, so no shared context) with a read-only tool subset in the doer's worktree, seeded with
-  // the task and the branch diff, which reports through `report_review`. Its blocker and major
-  // findings go to the doer for one round (it fixes each or disputes it with evidence), the same
-  // reviewer checks exactly those (`report_recheck`), and the PR turn then carries the result into
+  // the task and the branch diff, which reports through `report_review`. Its findings go to the doer
+  // for one round: a blocker or major one it fixes or disputes with evidence, and the same reviewer
+  // checks exactly those (`report_recheck`); a minor one it fixes or leaves with a reason, and its
+  // word is taken (docs/specs/2026-12-26-minor-review-findings.md). The PR turn carries the result into
   // the description. The check never holds a pull request back: a reviewer that fails, a skip —
   // the PR turn goes out all the same. Only the operator stepping in (a message, a stop) ends it
   // with nothing after it.
@@ -3439,7 +3435,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     return {
       ok: true,
       next: seriousFindings(report.findings).length
-        ? "End your turn now. The agent that did the work gets the blocker and major findings, and you will then be asked to check its answers."
+        ? "End your turn now. The agent that did the work gets the findings, and you will then be asked to check its answers to the blocker and major ones."
         : "End your turn now.",
     };
   }
@@ -3462,14 +3458,14 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     const doerId = this.checkOf.get(id) ?? id;
     const run = this.checkRuns.get(doerId);
     if (!run) return;
-    const step = doerId !== id ? this.afterReviewerTurn(doerId, run) : run.check.state === "fixing" ? this.recheck(doerId, run) : undefined;
+    const step = doerId !== id ? this.afterReviewerTurn(doerId, run) : run.check.state === "fixing" ? this.afterFixTurn(doerId, run) : undefined;
     step?.catch((err: unknown) => this.endCheck(doerId, "failed", { reason: "reviewer_error", detail: (err as Error).message }));
   }
 
   // The reviewer's turn is over. No report: no review (decision 20). A recheck: the check is
-  // settled. A first verdict: with nothing serious the check has passed, else the blockers and
-  // majors go to the doer as Kermanych's message (decision 4), and its turn's end comes back
-  // through onCheckTurnEnd.
+  // settled. A first verdict: with no findings the check has passed, else they all go to the doer as
+  // Kermanych's message (decision 4), and its turn's end comes back through onCheckTurnEnd. With
+  // only minor ones the reviewer has nothing left to do, so it retires at once.
   private async afterReviewerTurn(doerId: string, run: CheckRun): Promise<void> {
     clearTimeout(run.timer);
     const reviewerId = run.check.reviewerSessionId;
@@ -3479,36 +3475,61 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     if (!run.reported) return this.endCheck(doerId, "failed", { reason: "no_verdict" });
     run.reported = false;
     if (run.check.state === "rechecking") return this.endCheck(doerId, settledCheckState(run.check.findings));
-    const serious = seriousFindings(run.check.findings);
-    if (!serious.length) return this.endCheck(doerId, "passed");
+    const { findings } = run.check;
+    if (!findings.length) return this.endCheck(doerId, "passed");
     run.check = { ...run.check, state: "fixing" };
     this.saveCheck(run.check);
     const reviewer = reviewerId ? this.registry.getSession(reviewerId) : undefined;
-    await this.sendAsKermanych(doerId, reviewHandoffText(reviewer?.name ?? "", serious, { pr: run.then !== "none" }), this.midTurn(doerId) ? "follow_up" : "prompt");
+    if (!seriousFindings(findings).length) {
+      await this.retireReviewer(run.check);
+      if (this.checkRuns.get(doerId) !== run) return;
+    }
+    await this.sendAsKermanych(doerId, reviewHandoffText(reviewer?.name ?? "", findings, { pr: run.then !== "none" }), this.midTurn(doerId) ? "follow_up" : "prompt");
   }
 
-  // The doer answered the findings: the same reviewer checks exactly those (decision 8), told the
-  // doer's last words of that turn and the files that moved since it read the diff.
-  private async recheck(doerId: string, run: CheckRun): Promise<void> {
+  // The doer answered the findings. Its word on the minor ones goes on the check. The serious ones
+  // go back to the reviewer; with none the check has passed, over the changes as the doer left them
+  // — else the next «Створити ПР» would review its own fixes again.
+  private async afterFixTurn(doerId: string, run: CheckRun): Promise<void> {
+    const said: string[] = [];
+    for (const e of (this.map.get(doerId)?.transcript ?? []).toReversed()) {
+      if (e.kind === "user_text") break;
+      if (e.kind === "assistant_text") said.push(e.text);
+    }
+    run.check = { ...run.check, findings: applyMinorAnswers(run.check.findings, said.toReversed().join("\n")) };
+    if (seriousFindings(run.check.findings).length) return this.recheck(doerId, run, said[0] ?? "");
+    try {
+      const s = this.registry.getSession(doerId);
+      if (s) run.check = { ...run.check, fingerprint: (await this.checkInput(s, this.boundProject(s.projectId))).fingerprint };
+    } catch (err) {
+      console.warn(`[supervisor] the changes of session ${doerId} could not be read after its fixes: ${(err as Error).message}`);
+    }
+    if (this.checkRuns.get(doerId) === run) await this.endCheck(doerId, "passed");
+  }
+
+  // The same reviewer checks the doer's answers to the serious findings (decision 8), told the
+  // doer's last words of that turn (`answer`) and the files that moved since it read the diff.
+  private async recheck(doerId: string, run: CheckRun, answer: string): Promise<void> {
     const s = this.registry.getSession(doerId);
     const reviewerId = run.check.reviewerSessionId;
     if (!s || !reviewerId) return this.endCheck(doerId, "failed", { reason: "reviewer_error" });
     const input = await this.checkInput(s, this.boundProject(s.projectId));
     if (this.checkRuns.get(doerId) !== run) return;
-    let answer = "";
-    for (const e of (this.map.get(doerId)?.transcript ?? []).toReversed()) {
-      if (e.kind === "user_text") break;
-      if (e.kind === "assistant_text") {
-        answer = e.text;
-        break;
-      }
-    }
     const prompt = reviewRecheckPrompt(seriousFindings(run.check.findings), answer, changedDiffSections(run.diff, input.diff));
     run.check = { ...run.check, state: "rechecking", fingerprint: input.fingerprint };
     run.diff = input.diff;
     this.saveCheck(run.check);
     await this.sendAsKermanych(reviewerId, prompt, "prompt");
     this.armCheckTimer(doerId, run);
+  }
+
+  // The reviewer's part is over: its child stops, and a pause on the plan's limit is not continued.
+  private async retireReviewer(check: ReviewCheck): Promise<void> {
+    const id = check.reviewerSessionId;
+    if (!id || !this.checkOf.delete(id)) return;
+    this.dropLimitPause(id);
+    if (this.registry.getSession(id))
+      await this.retireReviewChild(id).catch((err: unknown) => console.warn(`[supervisor] the reviewer of session ${check.sessionId} did not stop: ${(err as Error).message}`));
   }
 
   // A check ends. Its row says how, its reviewer retires (the conversation stays readable on its
@@ -3522,19 +3543,15 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     clearTimeout(run.timer);
     const check: ReviewCheck = {
       ...run.check,
+      // Ended before the doer's turn on the findings did: the minor ones got no answer.
+      ...(run.check.state === "fixing" ? { findings: applyMinorAnswers(run.check.findings, "") } : {}),
       state,
       endedAt: new Date().toISOString(),
       ...(why.reason ? { reason: why.reason } : {}),
       ...(why.detail ? { detail: why.detail.slice(0, REVIEW_TEXT_MAX) } : {}),
     };
     this.saveCheck(check);
-    if (check.reviewerSessionId) {
-      this.checkOf.delete(check.reviewerSessionId);
-      // A reviewer paused on the plan's limit is not continued once its check is over.
-      this.dropLimitPause(check.reviewerSessionId);
-      if (this.registry.getSession(check.reviewerSessionId))
-        await this.retireReviewChild(check.reviewerSessionId).catch((err: unknown) => console.warn(`[supervisor] the reviewer of session ${doerId} did not stop: ${(err as Error).message}`));
-    }
+    await this.retireReviewer(check);
     void this.queueTaskReport(doerId, this.map.get(doerId)?.transcript);
     // Before a pull request the line rides the PR turn (a session woken for it rebuilds its log
     // from omp's history, which would lose a row appended now); else it goes into the log as it is.
@@ -3563,18 +3580,21 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     this.prAsked.delete(doerId ?? id);
     if (reason === "stopped") this.prTurns.delete(doerId ?? id);
     await this.endCheck(doerId ?? id, "cancelled", { reason });
+    if (reason === "operator_message") await this.notePrTurnMessage(doerId ?? id);
     if (!heldRun) return;
     await this.endMinionRun(doerId);
     this.settleMinionRest(doerId, "in_review");
   }
 
   // «Пропустити» on a running check (decision 13): before a pull request, the PR turn goes out
-  // without it; the operator's own ⚖ just stops. Not a minion run's: nobody skips that one.
+  // without it; the operator's own ⚖ just stops. Not a minion run's: nobody skips that one. While
+  // the doer answers minor findings alone the review is done and has passed: skipping ends the wait.
   async skipCheck(id: string): Promise<{ ok: true }> {
     const run = this.checkRuns.get(id);
     if (!run) throw new CodedError("check_not_running", "перевірка цієї сесії зараз не триває");
     if (run.then === "minion") throw new Error("a «Посіпака» run's check cannot be skipped");
-    if (run.then === "pr") await this.endCheck(id, "skipped", { reason: "operator_skip" });
+    if (run.then === "pr" && run.check.state === "fixing" && !seriousFindings(run.check.findings).length) await this.endCheck(id, "passed");
+    else if (run.then === "pr") await this.endCheck(id, "skipped", { reason: "operator_skip" });
     else {
       // The agent may have asked for its pull request while it answered this ⚖: that ends too.
       this.prAsked.delete(id);
@@ -3596,12 +3616,50 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     return { ok: true };
   }
 
+  // «У Знахідки» on a minor finding the agent did not fix: it waits for the operator there, with a
+  // link to the session's pull requests. A second call answers with the same one.
+  fileCheckFinding(id: string, n: number): { findingId: string } {
+    const s = this.registry.getSession(id);
+    if (!s) throw new Error("session not found");
+    const check = this.checks.get(id);
+    const f = check && !reviewCheckActive(check) ? check.findings.find((x) => x.id === n) : undefined;
+    if (!check || !f || !isLeftMinor(f)) throw new Error("the check left no such minor finding");
+    if (f.findingId) return { findingId: f.findingId };
+    const prs = [s.prUrl, ...(s.extraRepos ?? []).map((r) => r.prUrl)].filter((url): url is string => !!url);
+    const findingId = this.registry.addFinding(id, leftMinorReport(f, prs, this.registry.getUiLocale())).id;
+    this.saveCheck({ ...check, findings: check.findings.map((x) => (x.id === n ? { ...x, findingId } : x)) });
+    return { findingId };
+  }
+
   // ── A pull request the agent opens by itself (docs/specs/2026-12-24-self-opened-pr-review.md) ──
 
   // The PR turn Kermanych sent is what may open the pull request: the branch went through the check
-  // (or its skip, or its failure) on the way to it. A minion run's phase says it across a restart.
-  private prTurnSent(s: Session): boolean {
-    return this.prTurns.has(s.id) || (s.minion === true && this.minionRun(s.id)?.phase === "pr");
+  // (or its skip, or its failure) on the way to it. Not once the branch changed after the operator
+  // wrote: that is new work nobody reviewed. A minion run's phase says it across a restart.
+  private async prTurnSent(s: Session): Promise<boolean> {
+    if (s.minion === true && this.minionRun(s.id)?.phase === "pr") return true;
+    if (!this.prTurns.has(s.id)) return false;
+    const at = this.prTurns.get(s.id);
+    if (at === undefined) return true;
+    try {
+      return (await this.checkInput(s, this.boundProject(s.projectId))).fingerprint === at;
+    } catch {
+      // checkDue meets the same failure, and says it.
+      return false;
+    }
+  }
+
+  // The operator writes to a session whose PR turn was sent: the branch as it stands now is what
+  // that turn may still open (prTurnSent). A branch git cannot read keeps no mark.
+  private async notePrTurnMessage(id: string): Promise<void> {
+    const s = this.registry.getSession(id);
+    if (!s || !this.prTurns.has(id) || this.prTurns.get(id) !== undefined) return;
+    try {
+      const { fingerprint } = await this.checkInput(s, this.boundProject(s.projectId));
+      if (this.prTurns.has(id)) this.prTurns.set(id, fingerprint);
+    } catch {
+      this.prTurns.delete(id);
+    }
   }
 
   // `open_pull_request` is about to open one (PrToolsPort). Undefined: it may — the PR turn, a
@@ -3612,7 +3670,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
   // branch git cannot read does not hold its pull request back (decision 20 of the check's spec).
   async prGate(id: string): Promise<string | undefined> {
     const s = this.registry.getSession(id);
-    if (!s || s.prOpened || this.prTurnSent(s) || this.scheduleRuns.has(id)) return undefined;
+    if (!s || s.prOpened || this.scheduleRuns.has(id) || (await this.prTurnSent(s))) return undefined;
     if (!this.registry.getReviewCheckSettings(s.projectId).enabled) return undefined;
     const minion = s.minion === true;
     const phase = minion ? this.minionRun(id)?.phase : undefined;
@@ -3687,7 +3745,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     this.checks = this.registry.latestChecks();
     for (const [id, check] of this.checks) {
       if (!reviewCheckActive(check)) continue;
-      const ended: ReviewCheck = { ...check, state: "failed", reason: "restart", endedAt: new Date().toISOString() };
+      const findings = check.state === "fixing" ? applyMinorAnswers(check.findings, "") : check.findings;
+      const ended: ReviewCheck = { ...check, findings, state: "failed", reason: "restart", endedAt: new Date().toISOString() };
       this.checks.set(id, ended);
       this.registry.saveCheck(ended);
       if (check.reviewerSessionId && this.registry.getSession(check.reviewerSessionId)) this.registry.updateSession(check.reviewerSessionId, { status: "merged" });
@@ -4029,11 +4088,17 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     this.events.next({ type: "transcript_append", sessionId: id, entry });
   }
 
+  // A session's log out of omp's history. An opening may name the session whose task its row shows
+  // (withOpeningAddendum): a fork's history names the session it was forked from.
+  private historyTranscript(id: string, messages: unknown[]) {
+    return messagesToTranscript(messages, { skillSource: this.skillSource(id), taskOf: (sessionId) => this.registry.getSession(sessionId)?.task });
+  }
+
   // Rebuild a transcript from omp's converted history and file the full tool output that
   // came with it, so a row opened after a reload can still expand through
   // GET /sessions/:id/tools/:callId instead of 410-ing.
   private rehydrate(l: Live, id: string, messages: unknown[]) {
-    const { entries, full, shots } = messagesToTranscript(messages, { skillSource: this.skillSource(id) });
+    const { entries, full, shots } = this.historyTranscript(id, messages);
     this.keepShots(id, shots);
     l.transcript = entries;
     for (const [callId, lines] of full) this.toolDetails.put(id, callId, lines);
@@ -5503,7 +5568,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     // A send parked for an agent slot replays this whole call later, so the flags below are armed
     // for the turn that call starts, not now on a child that is not running it. A check the
     // operator skipped mid-fix finds the agent's turn still running: the PR turn follows it.
-    if (!s.native) this.prTurns.add(id);
+    if (!s.native) this.prTurns.set(id, undefined);
     // This turn is what the agent asked for, whoever started it: its end must not start another.
     this.prAsked.delete(id);
     try {
@@ -5635,7 +5700,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     const before = this.registry.getSession(sessionId);
     const written = this.storePrUrls(sessionId, this.map.get(sessionId), [{ owner: projectId, url }], true);
     if (written) this.pushUpdate(sessionId);
-    if (before && !before.prOpened && !this.prTurnSent(before)) void this.markUnchecked(before);
+    if (before && !before.prOpened) void this.prTurnSent(before).then((sent) => (sent ? undefined : this.markUnchecked(before)));
   }
 
   // «Знімки агента» (docs/specs/2026-12-18-agent-screenshots.md, decision 6): what publishing the
@@ -7541,19 +7606,23 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
 
   // How a session's pull requests stand, whatever state the session is in — a finished one's
   // included, whose worktrees are gone and whose repositories are then read in their checkouts
-  // («Доручення», docs/specs/2026-12-24-agent-task-delegation.md, decision 8).
-  async prOutcome(id: string): Promise<PrCheck> {
+  // («Доручення», docs/specs/2026-12-24-agent-task-delegation.md, decision 8). Asked again and again
+  // while the pull request is open: through the caller's `etags`, and with a token — the machine's
+  // `gh` login when that is what the project's PRs are opened with — or not at all (`unsupported`),
+  // instead of spending the anonymous API limit.
+  async prOutcome(id: string, etags: GitHostEtagCache): Promise<PrCheck> {
     const s = this.registry.getSession(id);
-    return s?.prOpened ? this.checkPulls(s, this.prRepos(s, { retired: true })) : { state: "unsupported" };
+    return s?.prOpened ? this.checkPulls(s, this.prRepos(s, { retired: true }), etags) : { state: "unsupported" };
   }
 
-  private async checkPulls(s: Session, repos: SessionPrRepo[]): Promise<PrCheck> {
-    if (repos.length === 1) return this.repoPrCheck(s, repos[0]!);
+  // `etags`: set for a check that repeats by itself (prOutcome).
+  private async checkPulls(s: Session, repos: SessionPrRepo[], etags?: GitHostEtagCache): Promise<PrCheck> {
+    if (repos.length === 1) return this.repoPrCheck(s, repos[0]!, etags);
     const pulls: RepoPull[] = [];
     const leftover = { dirty: false, unpushed: false };
     let own: PrCheck | undefined;
     for (const r of repos) {
-      const c = await this.repoPrCheck(s, r);
+      const c = await this.repoPrCheck(s, r, etags);
       if (!r.linked) own = c;
       if ((c.state === "not_found" || c.state === "unsupported") && !r.prUrl && !(await this.hasBranchWork(r, s.branch))) continue;
       pulls.push({ projectId: r.projectId, state: c.state, ...(c.url ? { url: c.url } : {}), ...(c.number ? { number: c.number } : {}) });
@@ -7589,11 +7658,13 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
   }
 
   // One repository's merged-PR check (the single-repo answer, decision 4 above).
-  private async repoPrCheck(s: Session, r: SessionPrRepo): Promise<PrCheck> {
-    const src = await this.prSource(r);
+  private async repoPrCheck(s: Session, r: SessionPrRepo, etags?: GitHostEtagCache): Promise<PrCheck> {
+    let src = await this.prSource(r, etags);
+    if (etags && !src.token && src.provider === "github") src = await this.prSource(r, etags, await this.ghToken());
     const gh = src.host;
     if (!gh) return { state: "unsupported" };
     const provider = src.provider;
+    if (etags && !src.token) return { state: "unsupported", provider };
     const report = (p: HostPull, state: PrCheckState): PrCheck => ({ state, url: p.url, number: p.number, provider });
     const merged = async (p: HostPull): Promise<PrCheck> => ({ ...report(p, "merged"), leftover: await this.prLeftover(r.dir, s.branch, p.headSha) });
     try {
@@ -7639,13 +7710,13 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
 
   // The host side of a pull request, shared by the merged-PR check, «Петля після ПР»
   // (docs/specs/2026-11-23-pr-feedback-loop.md, decision 11) and the session's PR tools
-  // (docs/specs/2026-12-07-git-providers.md). `etags`: the loop's conditional-request cache
-  // (GitHub only).
-  async prSource(r: { prUrl?: string; repoPath: string; projectId: string }, etags?: GitHostEtagCache): Promise<PrSource> {
+  // (docs/specs/2026-12-07-git-providers.md). `etags`: the conditional-request cache of a check
+  // that repeats, the loop's or a delegation's (GitHub only). `fallback`: the token of a project with none.
+  async prSource(r: { prUrl?: string; repoPath: string; projectId: string }, etags?: GitHostEtagCache, fallback = ""): Promise<PrSource> {
     const override = this.registry.listProjects().find((p) => p.id === r.projectId)?.gitProvider;
     const origin = await this.worktree.originUrl(r.repoPath).catch(() => "");
     const provider = gitProviderOf(override, origin) ?? parsePullUrl(r.prUrl)?.provider;
-    const token = await this.gitToken(r.repoPath);
+    const token = (await this.gitToken(r.repoPath)) || fallback;
     if (!provider) return { token, stored: null, remote: null };
     const stored = parsePullUrl(r.prUrl, provider);
     const remote = parseRemote(origin, provider) ?? (stored ? { provider, host: stored.host, path: stored.path } : null);
@@ -7848,7 +7919,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     const messages = await this.fileMessages(s.ompSessionFile);
     // A child started while the file was read: its log is the current one.
     if (!messages || this.map.has(id)) return this.getTranscript(id);
-    const { entries, full, shots } = messagesToTranscript(messages, { skillSource: this.skillSource(id) });
+    const { entries, full, shots } = this.historyTranscript(id, messages);
     this.keepShots(id, shots);
     for (const [callId, lines] of full) this.toolDetails.put(id, callId, lines);
     // What a wake adds under the history (doResume), and the message a slot is awaited for.

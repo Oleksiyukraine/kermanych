@@ -344,6 +344,21 @@
                     <span class="mono">{{ shown.check.unresolved }}</span>
                   </li>
                 </ul>
+                <h4 class="an__counts-title mono">{{ t('analytics.check.minor') }}</h4>
+                <ul class="an__count-list">
+                  <li class="an__count">
+                    <span>{{ t('analytics.check.minorFixed') }}</span>
+                    <span class="mono">{{ shown.check.minor.fixed }}</span>
+                  </li>
+                  <li class="an__count">
+                    <span>{{ t('analytics.check.minorLeft') }}</span>
+                    <span class="mono">{{ shown.check.minor.left }}</span>
+                  </li>
+                  <li class="an__count">
+                    <span>{{ t('analytics.check.minorUnanswered') }}</span>
+                    <span class="mono">{{ shown.check.minor.unanswered }}</span>
+                  </li>
+                </ul>
               </div>
               <div class="an__counts">
                 <h3 class="an__counts-title mono">{{ t('analytics.check.cost') }}</h3>

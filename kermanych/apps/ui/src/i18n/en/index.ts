@@ -4148,7 +4148,15 @@ export const en: MessageSchema = {
       dispute_rejected: 'dispute rejected',
       open: 'no answer',
       listed: 'in the PR description only',
+      said_fixed: 'fixed, by the agent’s word',
+      said_left: 'left, by the agent’s word',
     },
+    leftBecause: 'Why it was left: {text}',
+    fixedHow: 'The agent’s answer: {text}',
+    file: 'To Findings',
+    fileTip: 'Keep this finding in “Findings”, where you decide whether it becomes a task',
+    filePrOpening: 'The PR is still being opened: the finding will link to it',
+    filed: '✓ In “Findings”',
     confidence: {
       high: 'high confidence',
       medium: 'medium confidence',
@@ -4193,7 +4201,7 @@ export const en: MessageSchema = {
       label: 'Check before PR',
       local: 'this machine only',
       enabled: 'The Reviewer checks the changes before every PR',
-      note: 'When you press “Create PR” or the Minion reports ready, Kermanych first runs the Reviewer — a separate agent with none of the doer’s memory, on the same model. The doer gets blockers and major findings at once: it fixes each or disputes it with evidence, one time; the Reviewer checks its answers, and the PR opens with a “## Review” section. The check never holds a PR back, and a branch with documents only is not checked. Measured at $2–12 and 4–16 minutes for a large PR, by the model.',
+      note: 'When you press “Create PR” or the Minion reports ready, Kermanych first runs the Reviewer — a separate agent with none of the doer’s memory, on the same model. The doer gets the findings at once, one time: it fixes blockers and major ones or disputes them with evidence, and the Reviewer checks its answers; minor ones it fixes or leaves with a reason, with no second check. Then the PR opens with a “## Review” section. The check never holds a PR back, and a branch with documents only is not checked. Measured at $2–12 and 4–16 minutes for a large PR, by the model.',
     },
   },
   kit: {
@@ -5359,6 +5367,10 @@ export const en: MessageSchema = {
       fixed: 'fixed',
       disputeAccepted: 'disputes accepted',
       unresolved: 'not closed',
+      minor: 'Minor, by the agent’s word',
+      minorFixed: 'fixed',
+      minorLeft: 'left',
+      minorUnanswered: 'no answer',
       cost: 'Reviewer cost',
       costShare: '{share} of the period’s spend',
       rework: 'PRs reworked afterwards',
@@ -5456,6 +5468,9 @@ export const en: MessageSchema = {
       'omp is not signed in on this machine — run “omp login” in a terminal, then try again',
     runtime_omp_binary_missing:
       'omp was not found on PATH — install omp and make sure the “omp” command resolves, then try again',
+    // The omp check only (never a session launch): omp answered in a format Kermanych does not know.
+    runtime_omp_catalog_unreadable:
+      'omp answered in a format Kermanych does not understand — it is probably out of date. Run “omp update” in a terminal',
     runtime_project_dir_missing:
       'the project folder does not exist on this machine — it was deleted or moved. Bind the folder again in the project settings, then try again',
     move_refusal: 'The cloud refused: a project can only move between workspaces you belong to',

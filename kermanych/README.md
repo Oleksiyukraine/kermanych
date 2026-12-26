@@ -113,8 +113,9 @@ three choices shows only when that read succeeded and no value is set; a failed 
 The gate runs an advisory omp check — `GET /account/runtime/check` — and the top-bar pill repeats
 it (see «Signed out»), because every choice uses omp for Kermanych's AI functions. It asks omp for
 the model catalog, which omp fills only from providers it holds credentials for, so an empty one
-means signed out. It reports either `{ ok: true }` or `{ ok: false, code }` where `code` names the
-fix (signed out vs binary missing). The check never blocks the choice: you may be about to run
+means signed out; an answer in a format Kermanych does not know means an outdated omp. It reports
+either `{ ok: true }` or `{ ok: false, code }` where `code` names the fix (signed out, binary
+missing, or `omp update`). The check never blocks the choice: you may be about to run
 `omp login`.
 
 If sessions refuse to start, that same code is what the error names. To see the raw reason
@@ -218,7 +219,8 @@ places:
 The model lists («Модель» in the task form, Settings → «Запуск задач», Синергія, the schedule
 and the testing settings) are empty while omp is missing, signed out or too old to answer
 `omp models --json`, which they come from. A line under the picker then names the cause, with
-«Перевірити ще раз»; when the cause is unknown, it suggests `omp update`. Once a check finds omp
+«Перевірити ще раз»; when the cause is unknown or omp answered in a format Kermanych does not know,
+it suggests `omp update`. Once a check finds omp
 working, the lists fill in without a restart.
 
 Native sessions (the harness's own TUI) show the CLI's own login screen in their terminal;
@@ -472,8 +474,9 @@ the cloud that this machine does not connect.
      `read:pipeline` (all `…:bitbucket`). App passwords no longer work.
 
    «Токен з іншого проєкту» is a searchable list that copies and checks the token of another project
-   connected on this machine. Projects that share one token are a single row, and projects known to
-   be on another provider are left out.
+   connected on this machine. Projects that share one token are a single row, and only projects on
+   the host chosen above are listed: a self-managed GitLab's token is never offered for gitlab.com.
+   Changing the host lets go of a picked token.
    «Перевірити» asks the provider whose token it is. «Пропустити» goes on without one: cloning a
    public repository or picking an existing folder works, but the agents cannot push or open pull
    requests until a token is set.
@@ -3133,11 +3136,18 @@ developer's machine. The direction is always task → session.
      `blocker`, `major` or `minor` with the file, what goes wrong, the evidence and its
      confidence. The server gives a reviewer these tools and the findings tools only — no
      browser, no preview, no PR tools. A turn that ends without the call counts as no review.
-   - **One round.** Blockers and majors go to the doer at once as Kermanych's message: it fixes
-     each or disputes it with evidence. Then the same reviewer checks exactly those findings
-     (`report_recheck`: fixed, not fixed, dispute accepted, dispute rejected), told the doer's
-     answer and the files that moved. Minor findings never go to the doer; they are only listed
-     in the PR.
+   - **One round.** All the findings go to the doer at once, in one message from Kermanych. A
+     blocker or a major one it fixes or disputes with evidence; a minor one it fixes when it is
+     about what the branch changes, or leaves with a one-line reason. Then the same reviewer
+     checks the answers to the blockers and majors (`report_recheck`: fixed, not fixed, dispute
+     accepted, dispute rejected), told the doer's answer and the files that moved. Nobody checks
+     the minor ones again: with minor findings alone the check has passed when that turn ends.
+     (Spec: `docs/specs/2026-12-26-minor-review-findings.md`.)
+   - **Minor findings.** Each ends as fixed, left (with the reason) or without an answer, by the
+     doer's own word, and is labelled so in the stage's details, in `## Review` and in
+     «Аналітика». One left or unanswered never makes the stage ✗ and never holds the PR. «У
+     Знахідки» beside it makes an open finding of it, with the doer's reason and a link to the PR;
+     pressing it again makes no second one.
    - **The PR opens either way.** After the check the PR turn goes out with a `## Review`
      section Kermanych wrote, which the agent puts into the description unchanged: what was
      found, what was fixed, and first of all what stayed open. A reviewer that crashes, gives
@@ -3151,15 +3161,18 @@ developer's machine. The direction is always task → session.
      pressed «Створити ПР» — the documentation gate (with one «Доповнити документацію» turn when
      something is missing), the review, the PR turn with `## Review` and the QA checklist. The log
      says so. Your message, ■ or «Зупинити перевірку» on your own ⚖ before that drops the request.
-     When the PR cannot be started (the documentation is still missing, say), you are notified as
-     at the end of any turn, and a toast and the log give the reason. A «Посіпака» run that does
+     When the PR cannot be started (the documentation is still missing, say), you are notified
+     as at the end of any turn, and a toast and the log give the reason. A PR turn that stopped to
+     ask you still opens its PR after your answer; when you give it new work instead, the changed
+     branch goes through the check first. A «Посіпака» run that does
      it without a verdict goes on as after `ready`. With the check off, a branch of documents only,
      changes already checked or a PR already open, the tool answers at once. (Spec:
      `docs/specs/2026-12-24-self-opened-pr-review.md`.)
    - **Skipping.** A branch that changes only documents and images is not checked. «Без
      перевірки» beside «Створити ПР» in the finish sheet opens the PR at once, and «Пропустити
      перевірку» in the status line does the same for a check already running; the skip is
-     written in the PR. The check is on for every project and switched off per project in
+     written in the PR. While the doer answers minor findings alone, the review is already done:
+     «Пропустити перевірку» then only ends the wait, and they stand as without an answer. The check is on for every project and switched off per project in
      Settings → project → Git → «Перевірка перед ПР» — on this machine only, like «Петля після
      ПР». Native sessions are not checked.
    - **What you see.** The «Перевірка» stage: a spinner while the reviewer or the doer works
@@ -3176,7 +3189,7 @@ developer's machine. The direction is always task → session.
      reuses that result instead of reviewing twice, and the finish sheet says so. A review has no ⤴: its findings reach the
      agent by themselves. `POST /sessions/:id/review` starts it; `POST /sessions/:id/pr` takes
      `{ skipCheck: true }`; `POST /sessions/:id/check/skip` and `/check/hand` are the status
-     line's two moves; `GET` / `PUT /projects/:id/review-check` is the switch (`{ enabled }`).
+     line's two moves; `POST /sessions/:id/check/findings/:n/file` is «У Знахідки»; `GET` / `PUT /projects/:id/review-check` is the switch (`{ enabled }`).
    - **Cost.** Measured on merged PRs of 1.5–7 thousand changed lines: 4–9 minutes and
      $1.7–3.3 a review on claude-opus-5-5, 12–16 minutes and $9–12 on claude-fable-5-2 (the
      spec has both runs and what each found). «Аналітика» shows what the checks of a period
@@ -3468,6 +3481,11 @@ itself. You no longer carry the text and the report between sessions (spec:
   | зупинено | the executor was stopped or failed 2 minutes ago and nothing followed | stay filed |
   | картку чи сесію видалено | the card or the session was deleted | open again |
 
+  The merge check needs the project's `GIT_TOKEN`, the connected Git account of its provider or, on
+  GitHub, this machine's `gh` login (an unchanged PR does not spend the API limit there); with none
+  the host is not asked, so
+  finishing the session ends the task as «завершено без підтвердженого злиття».
+
   If the executor works again after such an end, the task is «в роботі» again and its next end is a
   new result. A turn cut by a restart of Kermanych is not a stop.
 - **The author gets one message** with every result that waits for it: the pull requests, the
@@ -3516,7 +3534,7 @@ request with nobody watching.
   acceptance criteria and the project's checks, and ends with a verdict through the
   `report_outcome` tool of its `kermanych` MCP server:
   - `ready` (or a try to open the PR itself, with no verdict): «Ревізор» checks the branch first
-    («Перевірка перед ПР», above) and the run answers its blockers and majors once — nobody can
+    («Перевірка перед ПР», above) and the run answers its findings once — nobody can
     skip a minion's check. Then Kermanych completes
     the documentation once if the project requires it and it is
     missing, and runs «Створити ПР» as usual — the PR is opened with the project's
@@ -3802,7 +3820,8 @@ and has an agent walk one in the live app (spec: `docs/specs/2026-12-02-testing-
   cleanup }` → `{ changes, warnings }`), `POST /api/testing/runs/:id/messages` (`{ text, stepId? }`
   → `{ message, reply, run }`), `GET /api/testing/projects/:id/copies`,
   `DELETE /api/testing/copies/:id`, `DELETE /api/testing/runs/:id/session` (a deleted run's agent
-  session on this machine; none when another machine ran it); the socket event `test_run_update`.
+  session on this machine; when another machine ran it, that machine's housekeeping removes its
+  session, at start or within 6 h); the socket event `test_run_update`.
 
 ### Agents («ШІ-команда → Агенти»)
 
@@ -4289,7 +4308,8 @@ local SQLite only, nothing is sent to the cloud, and every signed-in user sees t
   same task count once). These are counts only: nothing is converted into «saved hours», because
   nothing records how long the same work would take by hand. «Перевірка перед ПР» — the period's
   checks (reviewed, skipped, not happened), their findings by severity and how the serious ones
-  ended (fixed, dispute accepted, not closed), what the reviewers' sessions cost and its share
+  ended (fixed, dispute accepted, not closed), the minor ones by the doer's word (fixed, left,
+  no answer), what the reviewers' sessions cost and its share
   of the period's spend, and how many PRs were worked on again after opening, with a check
   before them and without (spec: `docs/specs/2026-12-22-agent-team-workflow.md`).
 - **Where the figures come from.** A local ledger (`usage_hours`, `activity_spans`,

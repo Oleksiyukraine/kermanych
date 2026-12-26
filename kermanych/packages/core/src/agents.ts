@@ -11,6 +11,7 @@
 //   automation — no model involved at all, so no instruction to show
 
 import { GIT_PROVIDER_NAMES, type GitProvider } from "./git-provider";
+import { stripHelpers } from "./helpers";
 
 export type AgentKind = "session" | "procedure" | "automation";
 
@@ -61,7 +62,7 @@ export const DOC_MAINTAIN_DIRECTIVE =
 
 // The line between the opening the operator's «Лог» shows and what Kermanych appends behind it
 // for the model alone (SupervisorService.spawnLaunched): the cross-repo block, the co-author
-// trailer, the doc-maintain line, the row's own text. omp's history keeps only the text the model
+// trailer, the doc-maintain line, where the row's own text is. omp's history keeps only the text the model
 // received, so a log rebuilt after a wake or a restart (messagesToTranscript) cuts the opening
 // here and shows the same row as before. The line also tells the model where the operator's text ends.
 export const OPENING_ADDENDUM_NOTE = "[Kermanych directives] Added by Kermanych, the app that runs this session, not typed by the operator.";
@@ -69,33 +70,50 @@ export const OPENING_ADDENDUM_NOTE = "[Kermanych directives] Added by Kermanych,
 // The last part of the addendum when the model's opening is not the text the live row shows: an
 // agent's instruction around the card («Посіпака», «Глибокий аналіз», «Розслідування», …), an
 // expanded Хелпер, a failed setup's paragraph in front. None of them can be cut off at the end, so
-// this line says where the row's text is: a span of the opening when the opening holds it as it is
-// (the card inside an instruction), else the text itself behind the line (a Хелпер, «Налаштувати»).
+// this line says where the row's text is, never the text again: a span of the opening (the card
+// inside an instruction), with the Хелпери's own tokens in front of it when it began with them, or,
+// when the opening leaves the text out («Налаштувати»), the session whose stored task it is.
 const OPENING_ROW_NOTE =
   "[Kermanych log row] What the operator's log shows for this message, kept so Kermanych can rebuild the log; not an instruction.";
-const ROW_SPAN = /^ It is characters (\d+) to (\d+) of this message\.\s*$/;
+const ROW_SPAN = /^ It is (?:`([^`]*)` and then )?characters (\d+) to (\d+) of this message\.\s*$/;
+const ROW_TASK = /^ It is the task of session (\S+)\.\s*$/;
+
+/** Where `shown` is, for the row note of `opening`: see OPENING_ROW_NOTE. */
+function openingRow(opening: string, shown: string, sessionId: string): string {
+  const ask = stripHelpers(shown);
+  const from = opening.indexOf(ask);
+  if (from < 0) return `It is the task of session ${sessionId}.`;
+  const helpers = shown.slice(0, shown.length - ask.length);
+  return `It is ${helpers && `\`${helpers}\` and then `}characters ${from} to ${from + ask.length} of this message.`;
+}
 
 /**
  * `opening` with Kermanych's `addendum` behind the note, and where to find `shown` — the text the
- * live row shows — after it when that differs from `opening`; `opening` itself when there is neither.
+ * live row of session `sessionId` shows — after it when that differs from `opening`; `opening`
+ * itself when there is neither.
  */
-export function withOpeningAddendum(opening: string, addendum: string, shown = opening): string {
-  const from = shown === opening ? -1 : opening.indexOf(shown);
-  const row = shown === opening ? "" : from < 0 ? `${OPENING_ROW_NOTE}\n\n${shown}` : `${OPENING_ROW_NOTE} It is characters ${from} to ${from + shown.length} of this message.`;
+export function withOpeningAddendum(opening: string, addendum: string, shown: string, sessionId: string): string {
+  const row = shown === opening ? "" : `${OPENING_ROW_NOTE} ${openingRow(opening, shown, sessionId)}`;
   const tail = [addendum, row].filter(Boolean).join("\n\n");
   return tail ? `${opening}\n\n${OPENING_ADDENDUM_NOTE}\n\n${tail}` : opening;
 }
 
-/** The row `withOpeningAddendum` was given for `text`, else `text` without its addendum; any other text unchanged. */
-export function stripOpeningAddendum(text: string): string {
+/**
+ * The row `withOpeningAddendum` was given for `text`, else `text` without its addendum; any other
+ * text unchanged. `taskOf`: the stored task of a session, for a row that is one.
+ */
+export function stripOpeningAddendum(text: string, taskOf?: (sessionId: string) => string | undefined): string {
   const at = text.lastIndexOf(`\n\n${OPENING_ADDENDUM_NOTE}\n\n`);
   if (at < 0) return text;
   const row = text.indexOf(OPENING_ROW_NOTE, at);
   if (row < 0) return text.slice(0, at);
   const rest = text.slice(row + OPENING_ROW_NOTE.length);
+  // Histories written before 2026-12-26 may carry the row's text itself behind the line.
   if (rest.startsWith("\n\n")) return rest.slice(2);
   const span = ROW_SPAN.exec(rest);
-  return span ? text.slice(Number(span[1]), Number(span[2])) : text.slice(0, at);
+  if (span) return (span[1] ?? "") + text.slice(Number(span[2]), Number(span[3]));
+  const session = ROW_TASK.exec(rest)?.[1];
+  return (session && taskOf?.(session)) || text.slice(0, at);
 }
 
 const REVIEW = [

@@ -210,14 +210,13 @@ describe("«Створити ПР» checks the branch first", () => {
     // Its tools: the two reports and the findings — no browser, no preview, no PR tools.
     expect((await h.tools(row.id)).sort()).toEqual(["list_findings", "report_finding", "report_recheck", "report_review"]);
 
-    const reported = await reviewerTurn(h, "report_review", { verdict: "approve", findings: [minor] });
+    const reported = await reviewerTurn(h, "report_review", { verdict: "approve", findings: [] });
     expect(reported.isError).toBeFalsy();
 
     await vi.waitFor(() => expect(doer()?.prompts).toHaveLength(1));
     const pr = doer()!.prompts[0]!;
     expect(pr).toMatch(/open_pull_request/);
     expect(pr).toContain("## Review\n\nChecked by Kermanych's reviewer agent before this pull request: no blocker or major finding.");
-    expect(pr).toContain("A duplicated helper");
     expect(checkOf(h.sup, id)).toMatchObject({ state: "passed", verdict: "approve" });
     // The log says how the check ended, with the PR turn it rides — also in a session woken for it.
     const log = h.sup.getTranscript(id);
@@ -229,30 +228,32 @@ describe("«Створити ПР» checks the branch first", () => {
     expect(reviewerRow(h.registry).status).toBe("merged");
   });
 
-  it("hands blockers and majors to the doer for one round, has the same reviewer check them, and lists what stayed open first", async () => {
+  it("hands every finding to the doer for one round, has the same reviewer check the serious ones, and lists what stayed open first", async () => {
     const h = make();
     const id = seed(h.registry);
     await h.sup.createPullRequest(id);
 
     await reviewerTurn(h, "report_review", { verdict: "needs_changes", findings: [blocker, major, minor] });
 
-    // The doer gets the serious findings — not the minor one — and no PR turn yet.
+    // The doer gets all the findings in one message, and no PR turn yet.
     await vi.waitFor(() => expect(doer()?.prompts).toHaveLength(1));
     const handoff = doer()!.prompts[0]!;
     expect(handoff).toContain("The button calls the wrong route");
     expect(handoff).toContain("One process per row");
-    expect(handoff).not.toContain("A duplicated helper");
+    expect(handoff).toContain("A duplicated helper");
     expect(handoff).not.toMatch(/open_pull_request/);
     expect(checkOf(h.sup, id)?.state).toBe("fixing");
     expect(reviewer().alive).toBe(true);
 
     // The doer fixes one and disputes the other; the tree moved.
     h.worktree.diff.mockResolvedValue(FIXED_DIFF);
-    turn(doer()!, "1 fixed in src/a.ts. 2 disputed: the list is capped at ten rows.");
+    turn(doer()!, "1. fixed — src/a.ts:1\n2. disputed — the list is capped at ten rows.\n3. left — src/d.ts is another team's.");
 
     await vi.waitFor(() => expect(reviewer().prompts).toHaveLength(2));
     const recheck = reviewer().prompts[1]!;
-    expect(recheck).toContain("2 disputed: the list is capped at ten rows.");
+    expect(recheck).toContain("2. disputed — the list is capped at ten rows.");
+    // The reviewer is not asked about the minor one.
+    expect(recheck).not.toContain("3. [minor]");
     expect(recheck).toContain("src/a.ts");
     expect(recheck).toContain("`report_recheck`");
     expect(checkOf(h.sup, id)?.state).toBe("rechecking");
@@ -275,13 +276,79 @@ describe("«Створити ПР» checks the branch first", () => {
     const check = checkOf(h.sup, id)!;
     expect(check.state).toBe("unresolved");
     expect(check.findings.map((f) => f.resolution)).toEqual(["fixed", "dispute_rejected", undefined]);
+    expect(check.findings[2]).toMatchObject({ answer: "left", answerNote: "src/d.ts is another team's." });
+    expect(pr).toContain("A duplicated helper Agent: src/d.ts is another team's.");
     // The second reviewer turn ran in the same child: one reviewer for the whole check.
     expect(spawns.filter((c) => Array.isArray(c.opts.tools))).toHaveLength(1);
     // What the next start reads back, and what «Аналітика» counts.
     expect(h.registry.latestChecks().get(id)).toEqual(check);
     expect(h.registry.analyticsRows(["p1"], "2000-01-01T00:00:00.000Z", new Date().toISOString()).checks).toEqual([
-      { sessionId: id, state: "unresolved", startedAt: check.startedAt, findings: { blocker: 1, major: 1, minor: 1 }, fixed: 1, disputeAccepted: 0, unresolved: 1 },
+      { sessionId: id, state: "unresolved", startedAt: check.startedAt, findings: { blocker: 1, major: 1, minor: 1 }, fixed: 1, disputeAccepted: 0, unresolved: 1, minor: { fixed: 0, left: 1, unanswered: 0 } },
     ]);
+  });
+
+  // docs/specs/2026-12-26-minor-review-findings.md
+  it("gives the doer one turn on minor findings alone, then opens the PR with no recheck", async () => {
+    const h = make();
+    const id = seed(h.registry);
+    await h.sup.createPullRequest(id);
+    await reviewerTurn(h, "report_review", { verdict: "approve", findings: [minor, { ...minor, title: "A stale comment" }, { ...minor, title: "A missing test" }] });
+
+    await vi.waitFor(() => expect(doer()?.prompts).toHaveLength(1));
+    expect(doer()!.prompts[0]).toContain("A stale comment");
+    expect(doer()!.prompts[0]).not.toMatch(/open_pull_request/);
+    expect(checkOf(h.sup, id)?.state).toBe("fixing");
+    // Nothing is left for the reviewer: it does not wait through the turn.
+    expect(reviewer().alive).toBe(false);
+
+    h.worktree.diff.mockResolvedValue(FIXED_DIFF);
+    turn(doer()!, "1. fixed — src/c.ts:3\n2. left — wrong, the comment is right");
+
+    await vi.waitFor(() => expect(doer()!.prompts).toHaveLength(2));
+    expect(reviewer().prompts).toHaveLength(1);
+    expect(checkOf(h.sup, id)).toMatchObject({ state: "passed", verdict: "approve" });
+    expect(checkOf(h.sup, id)!.findings.map((f) => [f.answer, f.resolution])).toEqual([["fixed", undefined], ["left", undefined], ["unanswered", undefined]]);
+    const pr = doer()!.prompts[1]!;
+    expect(pr).toMatch(/open_pull_request/);
+    expect(pr).toContain("A stale comment Agent: wrong, the comment is right");
+    expect(pr).toContain("fixed according to the agent (not checked again)");
+  });
+
+  it("after the operator's own ⚖ the turn on minor findings opens nothing, and «Створити ПР» does not review those fixes again", async () => {
+    const h = make();
+    const id = seed(h.registry);
+    await h.sup.reviewSession(id);
+    await reviewerTurn(h, "report_review", { verdict: "approve", findings: [minor] });
+    await vi.waitFor(() => expect(doer()?.prompts).toHaveLength(1));
+    h.worktree.diff.mockResolvedValue(FIXED_DIFF);
+    turn(doer()!, "1. fixed — src/c.ts:3");
+    await vi.waitFor(() => expect(checkOf(h.sup, id)?.state).toBe("passed"));
+    await tick();
+    expect(doer()!.prompts).toHaveLength(1);
+
+    await h.sup.createPullRequest(id);
+    expect(doer()!.prompts).toHaveLength(2);
+    expect(doer()!.prompts[1]).toMatch(/open_pull_request/);
+    expect(spawns.filter((c) => Array.isArray(c.opts.tools))).toHaveLength(1);
+  });
+
+  it("«Пропустити» during the turn on minor findings ends the wait: the review stands, with no answers", async () => {
+    const h = make();
+    const id = seed(h.registry);
+    await h.sup.createPullRequest(id);
+    await reviewerTurn(h, "report_review", { verdict: "approve", findings: [minor] });
+    await vi.waitFor(() => expect(doer()?.prompts).toHaveLength(1));
+    doer()!.emit({ type: "agent_start" } as RpcEvent);
+
+    await h.sup.skipCheck(id);
+
+    expect(checkOf(h.sup, id)).toMatchObject({ state: "passed", findings: [{ answer: "unanswered" }] });
+    expect(doer()!.prompts).toHaveLength(2);
+    expect(doer()!.prompts[1]).toContain("**Minor, no answer from the agent**");
+    // The end of the turn it cut short starts nothing more.
+    end(doer()!);
+    await tick();
+    expect(doer()!.prompts).toHaveLength(2);
   });
 
   it("goes straight to the PR turn for a branch that changes only documents, or with the project's switch off", async () => {
@@ -686,6 +753,38 @@ describe("a pull request the agent opens by itself", () => {
     expect(child.prompts).toHaveLength(2);
   });
 
+  it("a PR turn that stopped to ask opens its PR after the operator's answer, but new work goes through the check", async () => {
+    for (const how of ["answer", "new work"] as const) {
+      spawns.length = 0;
+      const h = make();
+      const host = hostOf(h);
+      const id = seed(h.registry);
+      await h.sup.createPullRequest(id, { skipCheck: true });
+      const child = doer()!;
+      // The PR turn merged the base, which moved the diff, and ended with a question.
+      h.worktree.diff.mockResolvedValue(FIXED_DIFF);
+      turn(child, "The push was refused. Is the token right?");
+      await tick();
+      await h.sup.sendMessage(id, how === "answer" ? "Yes, go on" : "Add an export button first", "prompt");
+      child.emit({ type: "agent_start" } as RpcEvent);
+      if (how === "new work") h.worktree.diff.mockResolvedValue(DIFF.replace("42", "44"));
+      // A second message does not make the new work a part of the old PR turn.
+      await h.sup.sendMessage(id, "and open the PR", "steer");
+
+      const answer = (await askPr(h, id)).content[0]!.text;
+      if (how === "answer") {
+        expect(answer).toBe(PR);
+        await tick();
+        expect(checkOf(h.sup, id)).toMatchObject({ state: "skipped" });
+      } else {
+        expect(answer).toMatch(/^Not opened yet/);
+        expect(host.open).not.toHaveBeenCalled();
+        end(child);
+        await vi.waitFor(() => expect(checkOf(h.sup, id)).toMatchObject({ state: "reviewing" }));
+      }
+    }
+  });
+
   it("a pull request found open on an unchecked branch marks «Перевірка», and ⚖ then reviews it", async () => {
     const h = make();
     const host = hostOf(h);
@@ -732,6 +831,32 @@ describe("the reviewer's tools", () => {
     const id = seed(h.registry);
     await h.sup.reviewSession(id);
     await expect(h.sup.mergeDiscussion(reviewerRow(h.registry).id, "Verdict: needs changes")).rejects.toThrow(/not merged/);
+  });
+
+  it("«У Знахідки» keeps a minor finding the agent left, once, with a link to the PR", async () => {
+    const h = make();
+    const id = seed(h.registry);
+    await h.sup.createPullRequest(id);
+    await reviewerTurn(h, "report_review", { verdict: "approve", findings: [minor, { ...minor, title: "A stale comment" }] });
+    await vi.waitFor(() => expect(doer()?.prompts).toHaveLength(1));
+    expect(() => h.sup.fileCheckFinding(id, 1)).toThrow();
+    turn(doer()!, "1. left — src/d.ts is another team's\n2. fixed — src/c.ts:1");
+    await vi.waitFor(() => expect(doer()!.prompts).toHaveLength(2));
+    h.registry.updateSession(id, { prOpened: true, prUrl: PR });
+
+    const first = h.sup.fileCheckFinding(id, 1);
+    expect(h.sup.fileCheckFinding(id, 1)).toEqual(first);
+    const [filed, ...more] = h.registry.listFindings(id);
+    expect(more).toEqual([]);
+    expect(filed).toMatchObject({ id: first.findingId, status: "open", title: "A duplicated helper" });
+    expect(filed!.context).toContain(PR);
+    expect(filed!.context).toContain("src/d.ts is another team's");
+    // The next start knows it too.
+    expect(h.registry.latestChecks().get(id)!.findings[0]!.findingId).toBe(first.findingId);
+    expect(viewOf(h, id).openFindings).toBe(1);
+    // One the agent fixed, and one that does not exist, are not for «Знахідки».
+    expect(() => h.sup.fileCheckFinding(id, 2)).toThrow();
+    expect(() => h.sup.fileCheckFinding(id, 9)).toThrow();
   });
 
   it("«Передати незакрите виконавцю» sends what a settled check left open, as an ordinary turn", async () => {

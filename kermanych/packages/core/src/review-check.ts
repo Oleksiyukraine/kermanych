@@ -1,11 +1,14 @@
 // «Перевірка перед ПР» (docs/specs/2026-12-22-agent-team-workflow.md): Kermanych runs «Ревізор» on
-// a session's branch before its pull request opens, hands the serious findings to the agent that
-// did the work for one round of fixes, and has the same reviewer check those fixes. This module is
+// a session's branch before its pull request opens, hands the findings to the agent that did the
+// work for one round of fixes, and has the same reviewer check the fixes of the serious ones. The
+// agent's word on a minor one is taken as it is (docs/specs/2026-12-26-minor-review-findings.md). This module is
 // the contract between the api (the pipeline, the MCP tools, the PR prompt), the UI (the status
 // line's «Перевірка» stage, the finish sheet, «Аналітика») and the model (the appended contract and
 // the texts of the two hand-overs). The reviewer's editable instruction lives in agents.ts.
 
 import { isDocImagePath, isDocPath } from "./docs";
+import { FINDING_TITLE_MAX, type FindingReport } from "./findings";
+import type { Locale } from "./i18n-codes";
 import { agentLanguageEnglishName, type AgentLanguage } from "./language";
 import { PR_TOOL_OPEN } from "./agents";
 import { MINION_OUTCOME_TOOL } from "./minion";
@@ -30,6 +33,9 @@ export type ReviewVerdict = (typeof REVIEW_VERDICTS)[number];
 /** What the reviewer says of a handed-over finding once the agent has answered (decision 8). */
 export const REVIEW_RESOLUTIONS = ["fixed", "not_fixed", "dispute_accepted", "dispute_rejected"] as const;
 export type ReviewResolution = (typeof REVIEW_RESOLUTIONS)[number];
+/** What the agent that did the work said of a minor finding; `unanswered`: its turn ended without a word on it. */
+export const REVIEW_MINOR_ANSWERS = ["fixed", "left", "unanswered"] as const;
+export type ReviewMinorAnswer = (typeof REVIEW_MINOR_ANSWERS)[number];
 
 export type ReviewFinding = {
   /** 1-based, in the order of the report: what the hand-over and the recheck name it by. */
@@ -49,6 +55,12 @@ export type ReviewFinding = {
   resolution?: ReviewResolution;
   /** The reviewer's note beside the resolution. */
   note?: string;
+  /** On a minor finding the agent was handed: its own word, which nobody checked. */
+  answer?: ReviewMinorAnswer;
+  /** What the agent changed, or why it left the finding. */
+  answerNote?: string;
+  /** The «Знахідка» the operator made of a minor finding that was not fixed. */
+  findingId?: string;
 };
 
 export type ReviewReport = { verdict: ReviewVerdict; findings: ReviewFinding[]; notChecked?: string };
@@ -59,8 +71,8 @@ export const REVIEW_CHECK_TRIGGERS = ["pr", "manual", "minion"] as const;
 export type ReviewCheckTrigger = (typeof REVIEW_CHECK_TRIGGERS)[number];
 
 /**
- * `reviewing`: the reviewer's first turn. `fixing`: the agent answers the serious findings.
- * `rechecking`: the reviewer checks those answers. `passed`: no blocker or major finding is left
+ * `reviewing`: the reviewer's first turn. `fixing`: the agent answers the findings. `rechecking`:
+ * the reviewer checks its answers to the serious ones. `passed`: no blocker or major finding is left
  * open. `unresolved`: one is. `skipped`: the operator opened the PR without it. `failed`: the
  * review did not happen. `cancelled`: the operator wrote to the agent or stopped it meanwhile.
  */
@@ -114,9 +126,14 @@ export function reviewCheckActive(c: Pick<ReviewCheck, "state"> | undefined): bo
   return c?.state === "reviewing" || c?.state === "fixing" || c?.state === "rechecking";
 }
 
-/** The findings that go to the agent: blockers and majors (decision 4). */
+/** The findings the reviewer checks again after the agent's answer: blockers and majors (decision 4). */
 export function seriousFindings(findings: readonly ReviewFinding[]): ReviewFinding[] {
   return findings.filter((f) => f.severity !== "minor");
+}
+
+/** Whether the operator can make a «Знахідка» of it: a minor finding nobody says is fixed. */
+export function isLeftMinor(f: ReviewFinding): boolean {
+  return f.severity === "minor" && f.answer !== "fixed";
 }
 
 /** The serious findings still open: neither fixed nor disputed with evidence the reviewer accepted. */
@@ -222,6 +239,65 @@ export function applyReviewRecheck(findings: readonly ReviewFinding[], results: 
   });
 }
 
+// One line of the agent's answer: `2. fixed — …`, with the list marks and emphasis a model may put
+// around it. `disputed` is the serious findings' word; on a minor one it means it was left.
+const ANSWER_LINE = /^[\s>*_`#-]*(\d+)[.):]?[\s*_`]+(?:\[\w+\][\s*_`]*)?(fixed|left|disputed)(?![\p{L}\p{N}])[\s*_`]*[—–:.-]*\s*(.*)$/iu;
+
+/**
+ * The minor findings with what the agent said of each in its turn. The last line about a finding
+ * counts; one with no line is `unanswered`. An answer already recorded stays.
+ */
+export function applyMinorAnswers(findings: readonly ReviewFinding[], said: string): ReviewFinding[] {
+  const by = new Map<number, Pick<ReviewFinding, "answer" | "answerNote">>();
+  for (const line of said.split("\n")) {
+    const m = ANSWER_LINE.exec(line);
+    if (!m) continue;
+    let answerNote = m[3]!.replace(/[\s*]+$/, "").slice(0, REVIEW_TEXT_MAX);
+    // The whole line in backticks, as the form is shown: only its closing one is left here.
+    if (answerNote.endsWith("`") && answerNote.split("`").length % 2 === 0) answerNote = answerNote.slice(0, -1);
+    by.set(Number(m[1]), { answer: m[2]!.toLowerCase() === "fixed" ? "fixed" : "left", ...(answerNote ? { answerNote } : {}) });
+  }
+  return findings.map((f) => (f.severity !== "minor" || f.answer ? f : { ...f, ...(by.get(f.id) ?? { answer: "unanswered" as const }) }));
+}
+
+/** How the minor findings the agent was handed ended, by its own word. */
+export function minorAnswerCounts(findings: readonly ReviewFinding[]): Record<ReviewMinorAnswer, number> {
+  const by: Record<ReviewMinorAnswer, number> = { fixed: 0, left: 0, unanswered: 0 };
+  for (const f of findings) if (f.answer) by[f.answer]++;
+  return by;
+}
+
+// The operator's reading, so in the interface language, like the names of sessions.
+const LEFT_MINOR: Record<Locale, { left: string; unanswered: string; pr: string; done: (where: string) => string }> = {
+  uk: {
+    left: "Виконавець лишив це зауваження «Ревізора»",
+    unanswered: "«Ревізор» назвав це перед ПР, а виконавець не виправив.",
+    pr: "ПР",
+    done: (at) => `Дефект у \`${at}\` виправлено або закрито з письмовою причиною`,
+  },
+  en: {
+    left: "The agent left this finding of the Reviewer",
+    unanswered: "The Reviewer named this before the PR, and the agent did not fix it.",
+    pr: "PR",
+    done: (at) => `The defect in \`${at}\` is fixed, or closed with a written reason`,
+  },
+};
+
+/** A minor finding that was not fixed → the «Знахідка» the operator makes of it, with the session's pull requests. */
+export function leftMinorReport(f: ReviewFinding, prs: readonly string[], locale: Locale): FindingReport {
+  const w = LEFT_MINOR[locale];
+  const line = f.title.replace(/\s+/g, " ");
+  const cut = line.length > FINDING_TITLE_MAX;
+  const why = f.answer === "left" ? `${w.left}${f.answerNote ? `: ${f.answerNote}` : "."}` : w.unanswered;
+  return {
+    title: cut ? `${line.slice(0, FINDING_TITLE_MAX - 1).replace(/\s+\S*$/, "")}…` : line,
+    kind: isDocPath(f.path) ? "docs" : "bug",
+    context: [...(cut ? [f.title] : []), f.why, why, ...prs.map((url) => `${w.pr}: ${url}`)].join("\n\n"),
+    evidence: [where(f), f.evidence],
+    acceptanceCriteria: [w.done(where(f))],
+  };
+}
+
 // ── a stored value back ──────────────────────────────────────────────────────────
 // `session_checks.findings` and the card's `session_report.check` are JSON a client of any version
 // may have written, so a value is checked rather than cast.
@@ -246,6 +322,9 @@ export function readReviewFindings(raw: unknown): ReviewFinding[] {
         confidence: isOneOf(REVIEW_CONFIDENCES, v.confidence) ? v.confidence : "medium",
         ...(isOneOf(REVIEW_RESOLUTIONS, v.resolution) ? { resolution: v.resolution } : {}),
         ...(typeof v.note === "string" && v.note ? { note: v.note } : {}),
+        ...(isOneOf(REVIEW_MINOR_ANSWERS, v.answer) ? { answer: v.answer } : {}),
+        ...(typeof v.answerNote === "string" && v.answerNote ? { answerNote: v.answerNote } : {}),
+        ...(typeof v.findingId === "string" && v.findingId ? { findingId: v.findingId } : {}),
       },
     ];
   });
@@ -375,8 +454,8 @@ export function reviewVerdictContract(language: AgentLanguage | undefined): stri
     "- No style advice, no praise, nothing you did not verify. `approve` means no blocker and no major finding is left; ",
     "`needs_changes` means at least one is. No findings at all is a valid result.\n",
     "- Blocker and major findings go straight to the agent that did the work: it fixes each one or disputes it with ",
-    "evidence, and you are then asked to check exactly those. Minor findings are only listed in the pull request, so ",
-    "do not raise a minor one to get it fixed.\n",
+    "evidence, and you are then asked to check exactly those. Minor findings go to it too: it fixes each or leaves it ",
+    "with a reason, and nobody checks that again. Raise a minor one only when it is worth a change on this branch.\n",
     "- A problem you notice outside this branch's changes is not a finding of this review: report it with ",
     "`report_finding`.\n",
     `- Write \`title\`, \`why\`, \`evidence\` and \`notChecked\` in ${lang}; code, identifiers, file paths and commands stay as they are.`,
@@ -384,24 +463,32 @@ export function reviewVerdictContract(language: AgentLanguage | undefined): stri
 }
 
 /**
- * The message the agent that did the work gets: every blocker and major finding, to fix or to
- * dispute with evidence (decision 4). `pr`: the pull request follows once the reviewer has
- * checked the answers; a manual review opens none (decision 16).
+ * The message the agent that did the work gets: the findings, a blocker or major one to fix or to
+ * dispute with evidence (decision 4), a minor one to fix or to leave with a reason. `pr`: the pull
+ * request follows — once the reviewer has checked the answers to the serious ones, or right after
+ * this turn when there are none; a manual review opens none (decision 16).
  */
 export function reviewHandoffText(reviewerName: string, findings: readonly ReviewFinding[], opts: { pr: boolean }): string {
-  const serious = seriousFindings(findings);
-  const n = serious.length;
+  const serious = seriousFindings(findings).length;
+  const minor = findings.length - serious;
+  const counts = [...(serious ? [`${serious} serious`] : []), ...(minor ? [`${minor} minor`] : [])].join(" and ");
   return [
-    `[${reviewerName}]: an independent reviewer audited this branch${opts.pr ? " before its pull request" : ""} and reported ${n} serious finding${n === 1 ? "" : "s"}. `,
-    "For each one, either fix it on this branch or, when the finding is wrong, dispute it with evidence: a `path:line`, a test, ",
-    "a command's output. Do not argue without evidence, and change nothing the list does not name.\n\n",
+    `[${reviewerName}]: an independent reviewer audited this branch${opts.pr ? " before its pull request" : ""} and reported ${counts} finding${findings.length === 1 ? "" : "s"}. `,
     serious
+      ? `For each ${minor ? "blocker or major " : ""}one, either fix it on this branch or, when the finding is wrong, dispute it with evidence: a \`path:line\`, a test, a command's output. Do not argue without evidence. `
+      : "",
+    minor
+      ? `For each ${serious ? "minor " : ""}one, fix it when it is about what this branch changes. Leave it, with the reason in one line, when it is wrong or when the fix would be bigger than the task itself. `
+      : "",
+    "Change nothing the list does not name.\n\n",
+    findings
       .map((f) => [`${f.id}. [${f.severity}] ${where(f)} — ${f.title}`, `   Why: ${f.why}`, `   Evidence: ${f.evidence}`, `   Confidence: ${f.confidence}`].join("\n"))
       .join("\n"),
     "\n\nRun the project's checks for what you change and commit as usual. ",
-    opts.pr ? "Do not push and do not open the pull request: Kermanych does that once the reviewer has checked your answers. " : "",
-    "End your turn with one line per finding, so the reviewer can check it:\n",
-    "`<number>. fixed — <what you changed, path:line>` or `<number>. disputed — <the evidence>`.",
+    opts.pr ? `Do not push and do not open the pull request: Kermanych does that ${serious ? "once the reviewer has checked your answers" : "after this turn"}. ` : "",
+    "End your turn with one line per finding, in exactly this form — Kermanych reads it, so keep the number and the English word whatever language you write in:\n",
+    ["`<number>. fixed — <what you changed, path:line>`", ...(serious ? ["`<number>. disputed — <the evidence>`"] : []), ...(minor ? [`\`<number>. left — <the reason>\`${serious ? " (minor only)" : ""}`] : [])].join(" or "),
+    ".",
   ].join("");
 }
 
@@ -462,23 +549,36 @@ function sectionLine(f: ReviewFinding, withNote: boolean): string {
   return `- [${f.severity}] \`${where(f)}\` — ${f.title}${note}`;
 }
 
+// The minor findings by what the agent said of them: its word, which the headings say.
+function minorGroups(findings: readonly ReviewFinding[]): string[] {
+  const group = (title: string, answer: ReviewMinorAnswer | undefined): string[] => {
+    const list = findings.filter((f) => f.severity === "minor" && f.answer === answer);
+    return list.length ? [`**${title}**\n${list.map((f) => sectionLine(f, false) + (f.answerNote ? ` Agent: ${f.answerNote}` : "")).join("\n")}`] : [];
+  };
+  return [
+    ...group("Minor, left by the agent", "left"),
+    ...group("Minor, no answer from the agent", "unanswered"),
+    ...group("Minor, fixed according to the agent (not checked again)", "fixed"),
+    ...group("Minor, not handed to the agent", undefined),
+  ];
+}
+
 /**
  * The `## Review` section of the pull request (decision 23): what «Ревізор» found and how each
- * serious finding ended, the ones still open first. "" for a check that has not ended or was
- * cancelled.
+ * finding ended, the serious ones still open first and the minor ones last, by the agent's word.
+ * "" for a check that has not ended or was cancelled.
  */
 export function reviewSection(c: ReviewCheck): string {
   const head = "## Review\n\n";
   if (c.state === "skipped" || c.state === "failed") {
     const why = NO_REVIEW[c.reason ?? (c.state === "skipped" ? "operator_skip" : "reviewer_error")];
     const serious = seriousFindings(c.findings);
-    if (!serious.length) return `${head}${why}`;
     // The review reported, and its recheck did not happen: the findings are still the reviewer's.
-    return `${head}${why} Its findings were not checked again after the agent's answer:\n\n${serious.map((f) => sectionLine(f, false)).join("\n")}`;
+    const unchecked = serious.length ? ` Its findings were not checked again after the agent's answer:\n\n${serious.map((f) => sectionLine(f, false)).join("\n")}` : "";
+    return [`${head}${why}${unchecked}`, ...minorGroups(c.findings)].join("\n\n");
   }
   if (c.state !== "passed" && c.state !== "unresolved") return "";
   const serious = seriousFindings(c.findings);
-  const minor = c.findings.filter((f) => f.severity === "minor");
   const open = unresolvedFindings(c.findings);
   const fixed = serious.filter((f) => f.resolution === "fixed");
   const accepted = serious.filter((f) => f.resolution === "dispute_accepted");
@@ -490,8 +590,7 @@ export function reviewSection(c: ReviewCheck): string {
   if (open.length) groups.push(`**Not closed**\n${open.map((f) => sectionLine(f, true)).join("\n")}`);
   if (fixed.length) groups.push(`**Fixed**\n${fixed.map((f) => sectionLine(f, false)).join("\n")}`);
   if (accepted.length) groups.push(`**Disputed by the agent, accepted by the reviewer**\n${accepted.map((f) => sectionLine(f, true)).join("\n")}`);
-  if (minor.length) groups.push(`**Minor, not handed to the agent**\n${minor.map((f) => sectionLine(f, false)).join("\n")}`);
-  return [head + summary, ...groups].join("\n\n");
+  return [head + summary, ...groups, ...minorGroups(c.findings)].join("\n\n");
 }
 
 /**

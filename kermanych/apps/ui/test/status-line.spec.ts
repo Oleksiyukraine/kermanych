@@ -320,7 +320,7 @@ describe('«Перевірка»', () => {
   it('the agent answering the findings runs «Агент», and «Перевірка» counts what it answers', () => {
     const s = session({ status: 'tool', currentTool: 'edit', lastEventAt: NOW - 1_000, check: check({ state: 'fixing', findings: [finding(1, 'blocker'), finding(2, 'major'), finding(3, 'minor')] }) });
     expect(shape(s)).toEqual({ states: 'task:done agent:running check:running pr:todo ci:todo review:todo merge:todo', current: 'agent' });
-    expect(stageOf(s)?.note).toEqual([{ key: 'statusLine.note.checkFixing', params: { n: 2 } }]);
+    expect(stageOf(s)?.note).toEqual([{ key: 'statusLine.note.checkFixing', params: { n: 3 } }]);
   });
 
   it('ends ✓ with nothing serious left open, ✗ with some or with no review at all, grey when it was skipped', () => {

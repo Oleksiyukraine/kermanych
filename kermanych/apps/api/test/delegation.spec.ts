@@ -625,6 +625,38 @@ describe("the result", () => {
     expect(h.registry.getFinding(f)!.status).toBe("resolved");
   });
 
+  it("is a closed pull request also after the author heard of the stop, but finishing a stopped task is no news", async () => {
+    const h = make();
+    let now = Date.now();
+    h.svc.now = () => now;
+    const closed = launch(h, await propose(h, { title: "Closed" }), { prOpened: true, status: "stopped" });
+    const finished = launch(h, await propose(h, { title: "Finished" }), { status: "stopped" });
+    h.pulls.set(closed, { state: "open", number: 8, url: "https://github.com/o/r/pull/8" });
+    await settle(h);
+    now += DELEGATION_STOP_GRACE_MS;
+    await settle(h);
+    expect(h.svc.list(h.author).map((d) => d.status)).toEqual(["stopped", "stopped"]);
+    expect(sent()).toHaveLength(1);
+
+    h.registry.updateSession(h.author, { status: "done" });
+    h.registry.updateSession(finished, { status: "merged" });
+    await settle(h);
+    expect(h.svc.list(h.author)[1]!.status).toBe("finished");
+    expect(sent()).toHaveLength(1);
+
+    h.pulls.set(closed, { state: "closed", number: 8, url: "https://github.com/o/r/pull/8" });
+    await settle(h);
+    expect(sent()).toHaveLength(2);
+    expect(sent()[1]).toContain("NOT merged");
+    expect(sent()[1]).not.toContain("Finished");
+
+    // Finishing the session after that says nothing new.
+    h.registry.updateSession(h.author, { status: "done" });
+    h.registry.updateSession(closed, { status: "merged" });
+    await settle(h);
+    expect(sent()).toHaveLength(2);
+  });
+
   it("is a stop that lasts, a deleted session, and a deleted card", async () => {
     const h = make();
     let now = Date.now();

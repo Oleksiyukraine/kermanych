@@ -41,6 +41,7 @@
           <span class="k-rcp__res" :class="`k-rcp__res--${f.tone}`">{{ t(`reviewCheck.resolution.${f.status}`) }}</span>
         </p>
         <p class="k-rcp__title">{{ f.title }}</p>
+        <p v-if="f.answerNote" class="k-rcp__meta">{{ t(f.answer === 'left' ? 'reviewCheck.leftBecause' : 'reviewCheck.fixedHow', { text: f.answerNote }) }}</p>
         <details class="k-rcp__more">
           <summary>{{ t(`reviewCheck.confidence.${f.confidence}`) }}</summary>
           <p class="k-rcp__label mono">{{ t('reviewCheck.why') }}</p>
@@ -52,6 +53,16 @@
             <p class="k-rcp__text">{{ f.note }}</p>
           </template>
         </details>
+        <p v-if="f.findingId" class="k-rcp__meta">{{ t('reviewCheck.filed') }}</p>
+        <div v-else-if="!active && isLeftMinor(f)" class="k-rcp__actions">
+          <KBtn
+            variant="ghost"
+            :loading="fileLoading?.includes(f.id)"
+            :disabled="prOpening"
+            v-tip="t(prOpening ? 'reviewCheck.filePrOpening' : 'reviewCheck.fileTip')"
+            @click="emit('file', f.id)"
+          >{{ t('reviewCheck.file') }}</KBtn>
+        </div>
       </li>
     </ul>
     <p v-else-if="check.verdict" class="k-rcp__meta">{{ t('reviewCheck.none') }}</p>
@@ -61,13 +72,14 @@
 
 <script setup lang="ts">
 // One check of a session's branch: how it stands, what started it and how long it took, every
-// finding with how it ended (the open blockers and majors first), and the operator's moves —
-// open the reviewer's conversation, skip or stop a running check, hand what stayed open to the
-// agent again, run the review an open pull request went without. Presentational: every button
+// finding with how it ended (the open blockers and majors first; a minor one by the agent's word,
+// said as such), and the operator's moves — open the reviewer's conversation, skip or stop a
+// running check, hand what stayed open to the agent again, run the review an open pull request went
+// without, keep a minor finding that was not fixed in «Знахідки». Presentational: every button
 // emits, and the page runs the action.
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { reviewCheckActive, unresolvedFindings, type ReviewCheck, type ReviewFinding, type Session } from '@kermanych/core';
+import { isLeftMinor, reviewCheckActive, unresolvedFindings, type ReviewCheck, type ReviewFinding, type Session } from '@kermanych/core';
 // Directly from core's status module, like KStatusLine (see lib/attention.ts).
 import { ACTIVE_STATUSES } from '@kermanych/core/status';
 import KBtn from './KBtn.vue';
@@ -85,10 +97,12 @@ const props = withDefaults(
     skipLoading?: boolean | undefined;
     handLoading?: boolean | undefined;
     runLoading?: boolean | undefined;
+    /** The findings whose «У Знахідки» runs. */
+    fileLoading?: readonly number[] | undefined;
   }>(),
-  { reviewer: undefined, skipLoading: false, handLoading: false, runLoading: false },
+  { reviewer: undefined, skipLoading: false, handLoading: false, runLoading: false, fileLoading: undefined },
 );
-const emit = defineEmits<{ skip: []; hand: []; run: []; openReviewer: [sessionId: string] }>();
+const emit = defineEmits<{ skip: []; hand: []; run: []; file: [finding: number]; openReviewer: [sessionId: string] }>();
 
 const { t } = useI18n();
 const now = useNow(1000);
@@ -101,6 +115,8 @@ const busySession = computed(() => ACTIVE_STATUSES.includes(props.session.status
 // The PR is open and nobody reviewed it (docs/specs/2026-12-24-self-opened-pr-review.md). Before a
 // PR «Створити ПР» checks again by itself.
 const canRun = computed(() => props.check.state === 'failed' && (!!props.session.prOpened || props.session.status === 'in_review'));
+// The «Знахідка» links the pull request, so it waits for the turn that is opening it.
+const prOpening = computed(() => busySession.value && !props.session.prOpened && props.check.trigger !== 'manual');
 const open = computed(() => unresolvedFindings(props.check.findings));
 const timeText = computed(() => {
   const c = props.check;
@@ -108,12 +124,17 @@ const timeText = computed(() => {
   return t(active.value ? 'reviewCheck.running' : 'reviewCheck.took', { time });
 });
 
-type Row = ReviewFinding & { status: NonNullable<ReviewFinding['resolution']> | 'open' | 'listed'; tone: 'ok' | 'bad' | 'none' };
-// How a finding stands: a minor one is only listed in the PR; a serious one says what the
-// recheck found, or «без відповіді» until there is one. Open ones first, then by severity.
+type Row = ReviewFinding & { status: NonNullable<ReviewFinding['resolution']> | 'open' | 'listed' | 'said_fixed' | 'said_left'; tone: 'ok' | 'bad' | 'none' };
+// How a finding stands: a serious one says what the recheck found, or «без відповіді» until there
+// is one. A minor one says what the agent said — never in the green of a fix the reviewer saw — and
+// one of a check from before minor findings went to the agent is only listed in the PR.
 function row(f: ReviewFinding): Row {
-  const status = f.severity === 'minor' ? 'listed' : (f.resolution ?? 'open');
-  const tone = status === 'fixed' || status === 'dispute_accepted' ? 'ok' : status === 'listed' ? 'none' : status === 'open' && active.value ? 'none' : 'bad';
+  if (f.severity === 'minor') {
+    const said = f.answer === 'fixed' ? 'said_fixed' : f.answer === 'left' ? 'said_left' : f.answer || active.value ? 'open' : 'listed';
+    return { ...f, status: said, tone: 'none' };
+  }
+  const status = f.resolution ?? 'open';
+  const tone = status === 'fixed' || status === 'dispute_accepted' ? 'ok' : status === 'open' && active.value ? 'none' : 'bad';
   return { ...f, status, tone };
 }
 const rows = computed(() => {
