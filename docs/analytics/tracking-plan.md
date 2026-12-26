@@ -52,6 +52,8 @@ Bitbucket і бачить порожній застосунок, доки не �
 
 ### 4. Використання фіч
 
+Воронка порад: `advice_shown` → `advice_action` (`action`), з розбивкою за `code`.
+
 Тренд `feature_used` з розбивкою за `feature` (унікальні користувачі за тиждень) поруч із `$pageview`
 за `screen`. Фіча, яку бачать (`$pageview` її екрана), але не використовують — проблема зрозумілості;
 фіча без переглядів — проблема видимості. Також `session_started` за `runtime` і `role`,
@@ -103,10 +105,26 @@ Bitbucket і бачить порожній застосунок, доки не �
 | `integration_connected` | `pages/ManagementIntegrationsPage.vue` (`*ConnectFinish`) | `integration` (`jira`/`linear`/`plane`/`slack`) | 4 |
 | `feedback_sent` | `stores/feedback.ts` (`send`) | `kind`, `images`, `screen` | 5 |
 | `feature_used` | див. нижче | `feature` + свої | 4 |
+| `advice_shown` | `stores/notification-center.ts` (`toastAdvice`, тост «Поради» показано) | `kind` (`setup`), `code` | 4 |
+| `advice_action` | `stores/advice.ts` (`act`), `components/assistant/SetupAdviceView.vue` | `kind`, `code`, `action` (див. нижче) | 4 |
 | `api_request_failed` | `lib/api.ts` (`send`), не частіше раза на хвилину для того самого ключа | `method`, `path` (шаблон, `:id`), `status` (0 — api недосяжний), `error_code` | 5 |
 | `error_shown` | `stores/orchestrator.ts` (`notify`, `kind = error`), не частіше раза на хвилину | `message` (очищений, ≤200 символів), `screen` | 5 |
 | `$exception` | PostHog (вікно) і `boot/telemetry.ts` (`app.config.errorHandler`) | стек без імені користувача в шляхах | 5 |
 | `$autocapture`, `$rageclick`, `$dead_click` | PostHog | текст і атрибути елементів замасковано | 5 |
+
+### `advice_action`
+
+«Поради» (`docs/specs/2026-12-25-cuk-setup-and-feature-advice.md`). `code` — `setup` для картки
+налаштування проєкту або ключ пункту переліку (`worktree`, `mcp`, `testAccounts`, …; `SETUP_ITEMS` у
+`packages/core/src/advice.ts`). Проєкт не передається.
+
+| `action` | `code` | Що сталося |
+|---|---|---|
+| `view` | `setup` | «Переглянути» в тості |
+| `open` | `setup` | клік по картці, відкрито перелік |
+| `open` | ключ пункту | кнопка пункту, відкрито його екран |
+| `later` / `dismiss` | `setup` | «Пізніше» / «Не цікаво» на картці |
+| `mute_item` | ключ пункту | «Не цікаво» на пункті переліку |
 
 ### `task_created.via`
 

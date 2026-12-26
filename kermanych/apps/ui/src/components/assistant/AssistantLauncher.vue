@@ -147,8 +147,8 @@
             </div>
             <!-- One notification opened from the column or its toast: over the curtain and the
                  stage, which keep their conversations and drafts underneath. A skill
-                 improvement, a schedule slip's details, a scheduled task, or a version of
-                 the changelog — one at a time. -->
+                 improvement, a schedule slip's details, a scheduled task, a version of the
+                 changelog, or a project's setup list — one at a time. -->
             <SkillImprovementView
               v-if="notifications.openId"
               :id="notifications.openId"
@@ -181,6 +181,13 @@
               v-else-if="notifications.openVersion"
               :version="notifications.openVersion"
               :key="`version:${notifications.openVersion}`"
+              class="asst-ovl__entry"
+              @close="closeEntry"
+            />
+            <SetupAdviceView
+              v-else-if="notifications.openSetupProjectId"
+              :project-id="notifications.openSetupProjectId"
+              :key="`setup:${notifications.openSetupProjectId}`"
               class="asst-ovl__entry"
               @close="closeEntry"
             />
@@ -226,6 +233,7 @@ import ScheduleSlipView from './ScheduleSlipView.vue';
 import ScheduleTaskView from './ScheduleTaskView.vue';
 import ScheduleTaskForm from './ScheduleTaskForm.vue';
 import ChangelogEntryView from './ChangelogEntryView.vue';
+import SetupAdviceView from './SetupAdviceView.vue';
 import { useCircleGesture } from '../../composables/useCircleGesture';
 import { useAsyncAction } from '../../composables/useAsyncAction';
 
@@ -240,7 +248,7 @@ const research = useResearch();
 
 cuk.bindRouter(useRouter());
 // The column follows the signed-in user from app start, not from the first opening: a change an
-// agent makes, or a schedule slip, must raise its toast even if the window was never opened.
+// agent makes, a schedule slip or a «Порада» must raise its toast even if the window was never opened.
 notifications.start();
 
 const workspaceId = computed(() => orchestrator.selectedWorkspaceId);

@@ -419,9 +419,11 @@ way in.
 - **Project:** «Нова задача» (the task form with this repository), «Відкрити в редакторі»
   (`$KERMANYCH_EDITOR`, else `code`), «Показати в Finder» on macOS / «Відкрити теку» on Linux,
   «Копіювати шлях до теки», «Pull», «Термінал», «Файли», «Перемістити у воркспейс…» (the same
-  move as dragging the row), then each settings section, and «Видалити проєкт…», which opens
-  «Небезпечна зона». A project not connected on this machine offers «Підключити теку…» instead
-  of the folder actions; one whose cloud project is gone offers neither a new task nor a move.
+  move as dragging the row), «Стан налаштування» (how fully the project is set up, see
+  [«Поради»](#поради--finishing-a-projects-setup)), then each settings section, and «Видалити
+  проєкт…», which opens «Небезпечна зона». A project not connected on this machine offers
+  «Підключити теку…» instead of the folder actions; one whose cloud project is gone offers neither
+  a new task, nor a move, nor the setup status.
 - **Workspace:** «Нова задача у воркспейсі», «Новий проєкт…», «Основне», «Учасники» and
   «Видалити воркспейс…» («Небезпечна зона»).
 
@@ -4339,7 +4341,9 @@ and says when an assistant is thinking, has answered, or there are new notificat
   («запусти агента» means the selected project). Switching workspace does not end the
   conversation; it lives until the app restarts, and «×» starts a new one.
 - **What it does.** Answers about the state («хто чекає на мою відповідь?», «що впало?», «що на
-  дошці?»); opens a tab, a Менеджмент section or any settings pane; selects a workspace or a
+  дошці?», «що доналаштувати в цьому проєкті?»); opens a tab, a section of «ШІ-команда» or
+  Менеджмент, the «Посіпака» page, the selected project's testing settings or any settings pane;
+  selects a workspace or a
   project; opens a session; files a card into the backlog or launches an agent on a task (plain or
   «Глибокий аналіз», with the project's defaults and your provider's launch mode); sends a message to an
   agent; stops, resumes, restarts, archives or unarchives a session; starts or stops its preview;
@@ -4375,7 +4379,7 @@ and says when an assistant is thinking, has answered, or there are new notificat
 - **«Центр сповіщень» is the left column.** Built like the notepad — a clipboard with the
   notifications as slips on it, newest on top, a second tab, «Розклад» (below), and a third,
   «Оновлення», with the changelog of Kermanych. Besides
-  scheduled reminders and runs and the updates of Kermanych (below), it lists changes agents made to your
+  scheduled reminders and runs, «Поради» and the updates of Kermanych (below), it lists changes agents made to your
   skills (see «Agents improve your skills» above). A new one also raises a toast in the bottom-right
   corner, «Я вдосконалив навичку X: …», with «Переглянути», on every machine where your Kermanych
   is open; the character wears its dot until you look. Opening an entry shows over the console the
@@ -4445,6 +4449,46 @@ and window resizes (on this computer), and a drop near the left edge docks it ba
 that height. In the right half of the window it turns round to look left, into the app. A short
 press still opens the window.
 (docs/specs/2026-12-11-draggable-assistant-mascot.md)
+
+### «Поради» — finishing a project's setup
+
+Once a day Kermanych checks how fully the projects on this machine are set up and now and then
+suggests finishing one (spec: `docs/specs/2026-12-25-cuk-setup-and-feature-advice.md`). The check is
+rules over local state, the git host and the cloud; it calls no model and spends nothing.
+
+- **The card.** «Налаштування · <проєкт>» in «Центр сповіщень»: «налаштовано на N з M» and what is
+  missing, with a toast inside the app. There is no Dock bounce and no system notification; a card
+  raised while the window has no focus shows its toast when you come back to it. «Пізніше» hides the
+  card for 14 days, «Не цікаво» ends the cards of that project.
+- **The list.** A click on the card, or **⋮ → «Стан налаштування»** on the project in the sidebar,
+  opens it over the console, read fresh each time. Each missing item has a button that selects the
+  project and opens the screen that finishes it, and «Не цікаво», which takes the item out of the
+  count for this project («Повернути» brings it back).
+  - **Обов'язкове:** the folder on this machine; access to git (`GIT_TOKEN` or a signed-in Git
+    account).
+  - **Рекомендоване:** a worktree `setup`; a live preview and test accounts (Web and Mobile projects
+    only); MCP servers; the documentation policy.
+  - **За потреби,** outside the count: «Посіпака», a tracker, Slack, the project's skills and
+    triggers, «Пульт». A tracker or Slack nobody has connected is shown to the workspace owner only;
+    a member sees the tracker when just their own token is missing.
+
+  `.kermanych/worktree.json` and `.kermanych/preview.json` are read from the commit a new worktree
+  would start from, not from your checkout. What cannot be read — the git host or the cloud does not
+  answer — says «не вдалося перевірити» and is not counted as missing.
+- **How often.** The first check runs 2 minutes after the start, the next ones when the last is 24
+  hours old; a restart does not repeat it. At most one card a day over all projects and one in 7 days
+  for a project, for projects connected here with a session in the last 30 days or with none yet.
+  A card whose items are finished disappears at the next check or when you open its list.
+- **The switch.** Settings → Застосунок → «Сповіщення» → «Пропонувати доналаштувати проєкти», on by
+  default. Off removes the cards and stops new ones; «Стан налаштування» keeps working.
+- **ЦУК knows it too.** Ask «що доналаштувати в цьому проєкті?» and it names what is missing and opens
+  the screen.
+
+Everything here is kept per signed-in user in this machine's SQLite (`advice`, `advice_state`,
+`advice_settings`) and is never synced. Routes: `GET /api/advice`, `POST /api/advice/seen`,
+`POST /api/advice/:id/later` and `/dismiss`, `GET /api/advice/setup` (the last check) and
+`/setup/:projectId` (read now), `POST` / `DELETE /api/advice/setup/:projectId/items/:key/mute`,
+`GET` / `PUT /api/advice/settings`; the socket event `advice_update` carries the whole list.
 
 ### «Розклад» — reminders and agent runs on a schedule
 

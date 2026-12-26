@@ -15,6 +15,7 @@ import type {
   CukProjectRow,
   CukScheduleRow,
   CukSessionRow,
+  CukSetupRow,
   CukWorkspaceRow,
   SessionStatus,
 } from "@kermanych/core";
@@ -38,6 +39,8 @@ const MAX_PLACES = 80;
 // than fifty tasks names the one they mean, and an unknown skill is refused at creation anyway.
 const MAX_SCHEDULES = 50;
 const MAX_SKILLS = 100;
+// More than the setup list has items («Поради», core SETUP_ITEMS).
+const MAX_SETUP_ITEMS = 20;
 const MAX_NAME = 200;
 const MAX_REF = 40;
 
@@ -136,6 +139,17 @@ function scheduleRow(x: Record<string, unknown>): CukScheduleRow | undefined {
   };
 }
 
+function setupRow(x: Record<string, unknown>): CukSetupRow | undefined {
+  const project = text(x.project);
+  if (!project) return undefined;
+  const missing = rows(x.missing, MAX_SETUP_ITEMS, (m) => {
+    const label = text(m.label);
+    const place = text(m.place, 80);
+    return label ? { label, ...(place ? { place } : {}), ...(m.optional === true ? { optional: true as const } : {}) } : undefined;
+  }).rows;
+  return { project, done: count(x.done), total: count(x.total), checkedAt: text(x.checkedAt, 40), missing };
+}
+
 function cukContext(v: unknown): CukContext {
   const x = v as Record<string, unknown>;
   const sessions = rows(x.sessions, MAX_SESSIONS, sessionRow);
@@ -163,6 +177,7 @@ function cukContext(v: unknown): CukContext {
     now: text(x.now, 40) || formatZonedWall(new Date(), timeZone, true),
     schedules: rows(x.schedules, MAX_SCHEDULES, scheduleRow).rows,
     skills: Array.isArray(x.skills) ? [...new Set(x.skills.slice(0, MAX_SKILLS).map((s) => text(s)).filter(Boolean))] : [],
+    setup: rows(x.setup, MAX_PROJECTS, setupRow).rows,
   };
 }
 

@@ -14,6 +14,7 @@ import type { FindingKind } from "./findings";
 import type { GitCloneState } from "./git-setup";
 import type { QaChecklist } from "./task-actions";
 import type { ScheduledTask, ScheduleRun, ScheduleSlip } from "./schedules";
+import type { Advice } from "./advice";
 import type { PrLoopState } from "./pr-loop";
 import type { RemoteState } from "./remote";
 import type { SelfInstall, WorktreeSetupRun } from "./worktree-setup";
@@ -528,6 +529,9 @@ export type ServerEvent =
   | { type: "schedules_update"; tasks: ScheduledTask[] }
   | { type: "schedule_slip"; slip: ScheduleSlip }
   | { type: "schedule_run_update"; run: ScheduleRun }
+  // «Поради» (docs/specs/2026-12-25-cuk-setup-and-feature-advice.md): the whole list of cards after
+  // any change.
+  | { type: "advice_update"; advice: Advice[] }
   // A project-wizard clone job (docs/specs/2026-11-18-first-run-and-project-wizard.md): every
   // progress step and the final phase. `POST /api/git/clone` answers with the first state.
   | { type: "git_clone"; state: GitCloneState }

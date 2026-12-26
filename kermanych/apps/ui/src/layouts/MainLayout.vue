@@ -685,6 +685,7 @@ import { useMcpSummary } from 'stores/mcp-summary';
 import { useRemote } from 'stores/remote';
 import { usePrLoop } from 'stores/pr-loop';
 import { useAssistantOverlay } from 'stores/assistant-overlay';
+import { useNotificationCenter } from 'stores/notification-center';
 import { IS_PREVIEW } from '../lib/preview';
 import { api } from '../lib/api';
 import { track, trackFeature } from '../lib/telemetry';
@@ -789,6 +790,7 @@ const projectDocs = useProjectDocs();
 const onb = useOnboarding();
 const feedback = useFeedback();
 const taskEditor = useTaskEditor();
+const notifications = useNotificationCenter();
 const nailGame = useNailGame();
 // Its lobby is joined with the shell, so the dot shows while the game is closed.
 const lounge = useLounge();
@@ -1982,6 +1984,9 @@ function runRowItem(m: RowMenuTarget, id: string): void {
       break;
     case 'connect':
       onb.openWizard({ mode: 'connect', projectId: m.id });
+      break;
+    case 'setup':
+      notifications.openSetup(m.id);
       break;
   }
 }

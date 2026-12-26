@@ -187,6 +187,18 @@ export type CukScheduleRow = {
   enabled: boolean;
 };
 
+// How fully one project is set up, by the last check («Поради»,
+// docs/specs/2026-12-25-cuk-setup-and-feature-advice.md, decision 11). `place`: the `places` id whose
+// screen finishes the item, for the project selected at the top; absent when no place does.
+// `optional`: an item of «За потреби», outside `done` / `total`.
+export type CukSetupRow = {
+  project: string;
+  done: number;
+  total: number;
+  checkedAt: string;
+  missing: { label: string; place?: string; optional?: true }[];
+};
+
 export type CukContext = {
   // The place the operator is on now (a `places` id, or the route name).
   view: string;
@@ -212,6 +224,8 @@ export type CukContext = {
   // Skill names a scheduled agent task may use: the library and the selected project's
   // repository skills. A name outside it is refused when the task is created.
   skills: string[];
+  // The projects Kermanych has checked; one it has not is absent.
+  setup: CukSetupRow[];
 };
 
 export type CukChatAsk = {
