@@ -464,7 +464,8 @@ the cloud that this machine does not connect.
    `GIT_TOKEN`, with a link to create one and the permissions it needs:
    - **GitHub:** a fine-grained token (Contents and Pull requests read/write, Metadata read; for
      the PR feedback loop also Actions and Commit statuses read — GitHub offers fine-grained
-     tokens no «Checks» permission);
+     tokens no «Checks» permission). A fine-grained token does not reach a repository on someone
+     else's personal account where you are a collaborator: use a classic token with scope `repo`;
    - **GitLab:** a personal, project or group access token with scope `api` (creating a merge
      request needs it), role Developer or higher;
    - **Bitbucket:** an Atlassian API token with scopes `read:user`, `read:workspace`,
@@ -488,7 +489,10 @@ the cloud that this machine does not connect.
    remote's `HEAD`). A path that exists and is not empty is refused.
 4. **Створення.** Clone → project in the cloud → connect the folder → `GIT_TOKEN` into its
    `.env` (nothing is written on an account: the project works through it). A failed clone leaves nothing in the cloud; a credentials refusal offers the token
-   step again. A failed cloud write keeps the clone, and «Спробувати ще раз» does not clone
+   step again. When GitHub refuses a repository to the connected account, the wizard says that
+   Kermanych Git is probably not installed for it, names the owner who has to install it, gives the
+   install link to open or copy, and offers «Спробувати ще раз» or «Вставити токен». In create mode
+   an https URL typed on step 2 is checked there and gets the same explanation. A failed cloud write keeps the clone, and «Спробувати ще раз» does not clone
    again. «Скасувати» during the clone stops git and deletes only the folder the wizard created.
 
 **Connect mode** is the same wizard for a project that already exists: the token, then «Склонувати»
@@ -2468,7 +2472,9 @@ before.
     and shows a code to enter there (GitHub's device flow): no secret is involved anywhere. The
     App reaches only repositories where it is installed: an organisation's admin installs it once
     (all or selected repositories) at <https://github.com/apps/kermanych-git>; a member who is not
-    an admin sends the admin a request from the same page. Its token lives 8 hours, the refresh
+    an admin sends the admin a request from the same page. On a repository of a personal account
+    only that account's owner can install it: a collaborator signs in fine but gets a 403 («Write
+    access to repository not granted») until the owner does. Its token lives 8 hours, the refresh
     token 6 months. Permissions: Contents, Pull requests and Workflows read/write; Checks, Actions,
     Commit statuses and Metadata read.
   - **gitlab.com** — the application «Kermanych» (scope `api`), through the desktop app's loopback
