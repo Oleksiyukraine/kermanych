@@ -45,7 +45,8 @@ worktrees, the RPC bridge — is shared.
   no session reads; so are `$TMPDIR/kermanych-native/mcp-<id>.json` files of deleted sessions and
   the session-browser partitions of deleted projects; and the services agents started through
   omp's daemon (the `bash` tool's named services, `omp ps --all`) are stopped when they were
-  started in a worktree Kermanych made that is no longer on disk.
+  started in a worktree Kermanych made that is no longer on disk. What an interrupted deletion left
+  in `~/.kermanych/trash/` is deleted in the background.
 - **A removed worktree** (finishing, deleting or retiring a session, and every sweep above) first
   runs the tree's own `teardown`, if its `.kermanych/worktree.json` has one (see
   [Worktree setup](#worktree-setup-підготовка-worktree)), and takes
@@ -53,7 +54,10 @@ worktrees, the RPC bridge — is shared.
   under that tree is stopped with `omp ps stop <id>` before the tree is deleted. These services
   outlive the agent by design and are in no agent's process group, so nothing else would stop
   them. Services the operator's own omp started from another directory, and in-place sessions'
-  ones (their directory is the project's own checkout), are left alone.
+  ones (their directory is the project's own checkout), are left alone. The tree itself is moved to
+  `~/.kermanych/trash/` and deleted there by a background `rm`, so «Завершити» does not wait for its
+  `node_modules`; a repository on another volume than the home folder has its tree deleted in place,
+  and there the removal waits.
 - **Opening a session reads its log without waking omp.** A session with no running `omp` child —
   finished, stopped, after a restart — shows its history from omp's own session file (the
   current branch of the conversation, its compacted part included); no child starts for it. The
