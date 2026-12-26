@@ -8,6 +8,7 @@ import { RegistryService } from "../registry/registry.service";
 import { WorktreeService } from "../worktree/worktree.service";
 import { sessionLayout } from "../worktree/session-folder";
 import { ompServices } from "../runtime/omp-services";
+import { worktreeTrash } from "../worktree/worktree-trash";
 import { shotsRoot } from "../shots/shot-store";
 
 export type StartupGcOptions = {
@@ -78,6 +79,7 @@ export class StartupGcService implements OnModuleInit {
   // take that tree for an orphan. The legacy conversations follow the legacy trees, whose
   // removal makes theirs orphans too.
   async run(): Promise<void> {
+    await this.step("emptying the worktree trash", async () => worktreeTrash()?.sweep());
     await this.step("adopting worktrees of interrupted launches", () => this.adopt());
     await this.step("sweeping project worktrees", () => this.sweepProjects());
     await this.step(`sweeping ${this.opts.legacyRoot}`, () => this.sweepLegacy());
