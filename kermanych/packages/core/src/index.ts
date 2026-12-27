@@ -504,7 +504,6 @@ export {
   FINDING_KINDS,
   FINDING_STATUSES,
   FINDING_TITLE_MAX,
-  OPEN_FINDINGS_LIMIT,
   FINDING_JIRA_LABEL,
   isFindingKind,
   validateFindingReport,

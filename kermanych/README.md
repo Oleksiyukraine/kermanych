@@ -3402,9 +3402,9 @@ instruction, so every runtime gets the same rules, native sessions included. Dis
 review branches have no such tools.
 
 **Nothing is filed without you.** Findings are kept only on this machine (SQLite
-`session_findings`) and are deleted with their session and with their project. A session holds
-at most 20 open findings. Past that, the tool refuses and tells the agent to mention further
-problems in its reply.
+`session_findings`) and are deleted with their session and with their project. There is no limit
+on how many a session reports: an audit of an old project hands over every problem it confirmed,
+each as its own finding (spec: `docs/specs/2026-12-27-no-findings-limit.md`).
 
 - **Where.** The board's **Знахідки** tab (next to «Задачі», «Jira», «Linear» and «Plane») lists
   the findings of every session of the scope the sidebar selects — a workspace, a project, or all
@@ -3497,7 +3497,7 @@ itself. You no longer carry the text and the report between sessions (spec:
 - **Запустити** files an ordinary board card, assigned to you, and starts it. **Правити** opens the
   task form with the same values; «Створити» there leaves a card you can start later, from the
   delegation or from the board. **Відхилити** drops the proposal. The findings the task names become
-  filed with that card at once, which frees their place among the 20 open ones.
+  filed with that card at once.
 - **The executor** is an ordinary session. Its «Сесія» tab links to the author («Доручив»), and the
   card's description ends with the author's project, branch and session. It is told to report with
   `report_delegation`: a summary, and every departure from the text. It cannot delegate further.

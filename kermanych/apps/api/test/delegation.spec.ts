@@ -262,13 +262,13 @@ describe("proposing", () => {
 });
 
 describe("launching", () => {
-  it("links the card, remembers the model for the project and files the findings, freeing their slots", async () => {
+  it("links the card, remembers the model for the project and files the findings", async () => {
     const h = make();
     const f = finding(h, "filter");
     const executor = launch(h, await propose(h, { findings: [f] }));
     expect(h.registry.getSession(executor)!.delegatedBy).toBe(h.author);
     expect(h.registry.getFinding(f)).toMatchObject({ status: "filed", target: { kind: "board" } });
-    expect(h.registry.countOpenFindings(h.author)).toBe(0);
+    expect(h.registry.getSession(h.author)).not.toHaveProperty("openFindings");
     await settle(h);
     expect(h.svc.list(h.author)).toMatchObject([{ status: "running", executorId: executor, model: "sonnet", effort: "low" }]);
     // The next proposal in the project offers the operator's last choice, not the project's default.
