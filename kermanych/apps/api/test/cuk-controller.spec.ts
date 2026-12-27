@@ -235,6 +235,14 @@ describe("CukController", () => {
     ]);
   });
 
+  it("rebuilds the tip rows, dropping what has no words", async () => {
+    const { ctl, seen } = make();
+    const context = body().context as object;
+    const advice = [{ code: "remote", text: " Агенти чекали ", place: "settings:app-remote", extra: 1 }, { code: "native", text: "Спробуйте" }, { code: "minion" }];
+    await ctl.ask(body({ context: { ...context, advice } }), REQ);
+    expect(seen.ask!.context.advice).toEqual([{ code: "remote", text: "Агенти чекали", place: "settings:app-remote" }, { code: "native", text: "Спробуйте" }]);
+  });
+
   it("gives a digest without a clock this machine's zone and time", async () => {
     const { ctl, seen } = make();
     await ctl.ask(body(), REQ);

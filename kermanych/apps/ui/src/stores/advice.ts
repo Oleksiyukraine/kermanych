@@ -110,7 +110,7 @@ export const useAdvice = defineStore('advice', () => {
     drop(advice.id);
   }
 
-  /** «Не цікаво» on the card: no more of it for this project. */
+  /** «Не цікаво» on the card: no more of it for this project, or no more of this tip. */
   async function dismiss(advice: Advice): Promise<void> {
     await api.dismissAdvice(advice.id);
     act(advice, 'dismiss');

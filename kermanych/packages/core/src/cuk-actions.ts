@@ -199,6 +199,10 @@ export type CukSetupRow = {
   missing: { label: string; place?: string; optional?: true }[];
 };
 
+// One open feature tip («Поради», decision 11): its words as the card shows them, and the `places` id
+// its button opens.
+export type CukTipRow = { code: string; text: string; place?: string };
+
 export type CukContext = {
   // The place the operator is on now (a `places` id, or the route name).
   view: string;
@@ -226,6 +230,8 @@ export type CukContext = {
   skills: string[];
   // The projects Kermanych has checked; one it has not is absent.
   setup: CukSetupRow[];
+  // The open feature tips, newest first.
+  advice: CukTipRow[];
 };
 
 export type CukChatAsk = {

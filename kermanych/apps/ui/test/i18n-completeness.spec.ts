@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { NOTICE_CODES, API_ERROR_CODES, MANAGEMENT_REJECTION_CODES, SETUP_ITEMS, STE_RULES } from '@kermanych/core';
+import { NOTICE_CODES, API_ERROR_CODES, FEATURE_TIPS, MANAGEMENT_REJECTION_CODES, SETUP_ITEMS, STE_RULES } from '@kermanych/core';
 import { SCHEDULE_RUN_REASONS } from '../src/lib/schedules';
 import { SIGN_IN_QUOTES } from '../src/lib/sign-in-loader';
 import { uk } from '../src/i18n/uk';
@@ -100,5 +100,16 @@ describe('i18n completeness', () => {
     const items: Record<string, Record<string, string>> = locale.cuk.setup.items;
     expect(Object.keys(items).sort()).toEqual(SETUP_ITEMS.map((i) => i.key).sort());
     for (const words of Object.values(items)) expect(Object.keys(words).sort()).toEqual(['action', 'done', 'label', 'lacks', 'why']);
+  });
+
+  // …and every feature tip: one with a reason says its number in each plural form, an introduction has none.
+  it.each([['uk', uk, 3], ['en', en, 2]] as const)('%s words every feature tip', (_l, locale, forms) => {
+    const tips: Record<string, { signal?: string; text: string }> = locale.cuk.advice.tips;
+    expect(Object.keys(tips).sort()).toEqual(FEATURE_TIPS.map((x) => x.code).sort());
+    for (const { code, kind } of FEATURE_TIPS) {
+      const { signal, text } = tips[code]!;
+      expect(text).toBeTruthy();
+      expect(signal?.split(' | ').filter((form) => form.includes('{n}')).length).toBe(kind === 'reason' ? forms : undefined);
+    }
   });
 });

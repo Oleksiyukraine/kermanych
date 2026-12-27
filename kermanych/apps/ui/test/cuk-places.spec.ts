@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { SETUP_ITEMS } from '@kermanych/core';
-import { cukPlaces, setupItemPlace } from '../src/lib/cuk-places';
+import { FEATURE_TIPS, SETUP_ITEMS } from '@kermanych/core';
+import { cukPlaces, featureTipPlace, setupItemPlace } from '../src/lib/cuk-places';
 
 const t = (key: string) => key;
 
@@ -13,8 +13,14 @@ describe('the places ЦУК navigates to', () => {
     expect(homeless).toEqual(['folder']);
   });
 
+  // The api raises a tip whatever is selected, so its button cannot depend on a project.
+  it('has a place for every feature tip, with no project selected too', () => {
+    const ids = new Set(cukPlaces(t, { manager: false }).map((p) => p.id));
+    expect(FEATURE_TIPS.filter(({ code }) => !ids.has(featureTipPlace(code))).map((x) => x.code)).toEqual([]);
+  });
+
   it('opens the per-project screens on the project, and offers no testing settings without one', () => {
-    const to = (projectId?: string) => new Map(cukPlaces(t, { manager: true, projectId }).map((p) => [p.id, p.to]));
+    const to = (projectId?: string) => new Map(cukPlaces(t, { manager: true, projectId }).map((p) => [p.id, 'to' in p ? p.to : p.inside]));
     const own = to('p1');
     expect(own.get('testing:settings')).toEqual({ name: 'testing', query: { settings: 'p1' } });
     expect(own.get('ai-team:mcp')).toEqual({ name: 'ai-team', params: { section: 'mcp' }, query: { scope: 'project' } });

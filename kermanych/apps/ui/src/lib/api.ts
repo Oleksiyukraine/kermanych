@@ -1058,7 +1058,11 @@ export const api = {
 
   adviceSettings: (): Promise<AdviceSettings> => get<AdviceSettings>('/advice/settings'),
 
-  setAdviceSettings: (s: AdviceSettings): Promise<AdviceSettings> => put<AdviceSettings>('/advice/settings', s),
+  // Changes only the switches it names.
+  setAdviceSettings: (s: Partial<AdviceSettings>): Promise<AdviceSettings> => put<AdviceSettings>('/advice/settings', s),
+
+  // The local counter the feature tips rest on (lib/telemetry.ts `onFeatureUse`).
+  featureUsed: (feature: string, client: 'desktop' | 'web'): Promise<{ ok: true }> => post<{ ok: true }>('/advice/features/used', { feature, client }),
 
   // «Тестування»: runs are started and stopped by this machine's api (it drives the agent and
   // the testing copy); the cloud row answers at once and `test_run_update` follows every change.

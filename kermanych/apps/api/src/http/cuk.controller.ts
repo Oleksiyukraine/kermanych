@@ -16,6 +16,7 @@ import type {
   CukScheduleRow,
   CukSessionRow,
   CukSetupRow,
+  CukTipRow,
   CukWorkspaceRow,
   SessionStatus,
 } from "@kermanych/core";
@@ -41,6 +42,9 @@ const MAX_SCHEDULES = 50;
 const MAX_SKILLS = 100;
 // More than the setup list has items («Поради», core SETUP_ITEMS).
 const MAX_SETUP_ITEMS = 20;
+// More than the tips' catalogue holds (core FEATURE_TIPS).
+const MAX_TIPS = 20;
+const MAX_TIP_TEXT = 600;
 const MAX_NAME = 200;
 const MAX_REF = 40;
 
@@ -150,6 +154,13 @@ function setupRow(x: Record<string, unknown>): CukSetupRow | undefined {
   return { project, done: count(x.done), total: count(x.total), checkedAt: text(x.checkedAt, 40), missing };
 }
 
+function tipRow(x: Record<string, unknown>): CukTipRow | undefined {
+  const code = text(x.code, 40);
+  const words = text(x.text, MAX_TIP_TEXT);
+  const place = text(x.place, 80);
+  return code && words ? { code, text: words, ...(place ? { place } : {}) } : undefined;
+}
+
 function cukContext(v: unknown): CukContext {
   const x = v as Record<string, unknown>;
   const sessions = rows(x.sessions, MAX_SESSIONS, sessionRow);
@@ -178,6 +189,7 @@ function cukContext(v: unknown): CukContext {
     schedules: rows(x.schedules, MAX_SCHEDULES, scheduleRow).rows,
     skills: Array.isArray(x.skills) ? [...new Set(x.skills.slice(0, MAX_SKILLS).map((s) => text(s)).filter(Boolean))] : [],
     setup: rows(x.setup, MAX_PROJECTS, setupRow).rows,
+    advice: rows(x.advice, MAX_TIPS, tipRow).rows,
   };
 }
 
