@@ -9,7 +9,8 @@
   `docs/analytics/tracking-plan.md`. No cloud migration.
 - **Status:** decisions agreed with the operator in the deep-analysis interview (two forms,
   2026-12-24 and 2026-12-25). Task 1 implemented on `feature/add-project-setup-advice` (2026-12-26),
-  see «Task 1: what was built». Task 2 not started.
+  see «Task 1: what was built». Task 2 not started; «Task 2: additions» holds what the merged code
+  and the operator's answer of 2026-12-27 add to it.
 - **Mockup:** `docs/design/2026-12-25-cuk-advice/setup-card-and-view@1280.png` (on the branch
   `feature/extend-tsuk-setup-and-usage-hints` only): the yellow frames (①) are the chosen shape; the blue cards (②) are the rejected one.
 
@@ -91,7 +92,7 @@ Settled with the operator unless marked otherwise.
    | Group | Item (`key`) | Applies to | Done when | The button opens |
    |---|---|---|---|---|
    | Обов'язкове | Тека на цій машині (`folder`) | every project | the project is bound and the folder exists | the project wizard in connect mode |
-   | Обов'язкове | Доступ до git (`git`) | bound | `GitCredentials.source(project)` is a token, or an account that is signed in | Settings → Проєкт → «Git Налаштування» |
+   | Обов'язкове | Доступ до git (`git`) | bound | `GitCredentials.source(project)` is a token, or an account that is signed in and that the host says can see the repository (amended 2026-12-27) | Settings → Проєкт → «Git Налаштування» |
    | Рекомендоване | Підготовка worktree (`worktree`) | bound | `.kermanych/worktree.json` on the fork ref parses and has `setup` | Settings → Проєкт → «Файли сесії» (its «Налаштувати» launches the agent) |
    | Рекомендоване | Живе прев'ю (`preview`) | platform Web or Mobile | `.kermanych/preview.json` on the same ref passes `parsePreviewConfig` | «Агенти» with the project selected; the text says: a session's «Прев'ю» row → «Доручити агенту» |
    | Рекомендоване | MCP-сервери (`mcp`) | bound | `McpService.summary()` lists at least one server | «ШІ-команда» → «MCP-сервери», project scope |
@@ -162,7 +163,7 @@ Settled with the operator unless marked otherwise.
      «Тестування»); introductions only (a tip would not say why now).
 10. **Tips start at once after the update; there is no warm-up and no backfill.** The counter
     starts empty, so a feature without session history (voice, terminal, session browser, screen
-    capture, «Дослідження», skill import) counts as never used on the first day. The operator
+    capture, the live preview, skill import) counts as never used on the first day. The operator
     chose this knowingly.
     - *Rejected:* two weeks of collecting before the first counter-based tip (my
       recommendation); filling the counter once from `localStorage` traces.
@@ -212,8 +213,8 @@ Settled with the operator unless marked otherwise.
 - **A preview build** (`KERMANYCH_PREVIEW`) has no cloud: cloud-backed items are `unknown`.
 - **Product analytics.** Two events join the tracking plan: `advice_shown` (`kind`, `code`) and
   `advice_action` (`kind`, `code`, `action`: `view` / `open` / `later` / `dismiss` /
-  `mute_item`). Task 2 adds the `Feature` values the counter needs and does not have
-  (`research_message`, and others the call sites show missing).
+  `mute_item`). The counter needs no new `Feature` value: «Дослідження» is read from the sessions
+  (`kind = 'chat'`), and every other counted feature already has one.
 
 ## Implementation
 
@@ -316,7 +317,7 @@ for what follows.
   the rest of the state is per signed-in user.
 - **A git account the host did not answer about is `unknown`.** A signed-in account the host says
   cannot see the repository (`reachable: false`) is still `done`: decision 5 asks only that the
-  account is signed in. The operator may want to reconsider this.
+  account is signed in. Reconsidered on 2026-12-27: see «Task 2: additions».
 - **A project whose workspace does not list the signed-in user is not checked and gets no card.** The
   local registry can hold projects of another account of the same machine.
 - **A card stays when an item it names cannot be read at the next check.** «Gone» needs an answer, not a
@@ -344,3 +345,69 @@ for what follows.
   and light themes; ЦУК answered «Що доналаштувати в цьому проєкті?» and opened the first item's screen.
 - **Not verified live:** the tracker, Slack and the project's skills and triggers, because a preview has
   no cloud (covered by the api tests against a fake cloud); the desktop build.
+
+## Task 2: additions (2026-12-27)
+
+Written after task 1 merged (PR #475), from the merged code and one answer of the operator.
+
+### Decided by the operator
+
+- **A signed-in git account that cannot see the repository is `missing`.** Today `gitItem`
+  (`packages/core/src/advice.ts`) returns `done` for `reachable: false`. It becomes `missing` with
+  the reason `no_access` and the note `@login`; the row says the account does not see the
+  repository, and its button opens the same place, Settings → Проєкт → «Git Налаштування».
+  `reachable: undefined` stays `unknown`.
+  - *Rejected:* leaving it green (a session with such access cannot push or open a pull request).
+
+### Settled without a question
+
+- **Where each tip's facts come from.** «30 days» is the window of every count below.
+
+  | Tip | Read from |
+  |---|---|
+  | `worktree-setup` | `sessions.self_install`, per project; the project's `worktree` item is not `done` |
+  | `minion` | the cloud's backlog cards of the bound projects; `minion_projects` |
+  | `tester` | `sessions.pr_opened` in Web and Mobile projects; `sessions.tester` |
+  | `live-preview` | the project's `preview` item is `done`; its sessions; the counter (`live_preview`, `device_preview`) |
+  | `deep-analysis` | `sessions.task_id`; `sessions.deep_analysis` |
+  | `remote` | `activity_spans` of kind `waiting` longer than 30 minutes; `remote_settings.enabled` |
+  | `dictation` | the counter: `prompt_sent`, `voice_dictation` |
+  | `findings` | `session_findings` with the status `open` |
+  | `schedule` | the sessions; the `schedules` table |
+  | «Синергія» | `sessions.synergy` |
+  | «Тестування» | `sessions.test_run`, `test_runs_local` |
+  | «Дослідження» | `sessions.kind = 'chat'` |
+  | «Розслідування», «Маркетолог» | `sessions.investigation`, `sessions.marketer` |
+  | native sessions | `sessions.native` |
+  | «Знімок у сесію», the terminal, the session browser, skill import | the counter: `screen_capture`, `terminal`, `session_browser`, `skill_imported` |
+
+- **A fact that cannot be read raises no tip** (the cloud does not answer for `minion`), as with
+  the setup items.
+- **Desktop-only tips.** The api does not know whether its client is the desktop app. The counter
+  call carries the client (`desktop` / `web`), and «Знімок у сесію» is due only when a desktop
+  client reported in the last 30 days.
+- **A tip's project.** `worktree-setup` and `live-preview` name one project (the one with the
+  highest count) and carry its `projectId`, so the feed's scope filter and the button use it. The
+  other tips are for the machine.
+- **One card per check.** A check raises a setup card when one is due, otherwise a feature tip,
+  so one check never raises two toasts.
+- **The button.** Each tip opens a `cukPlaces()` id (`lib/cuk-places.ts`). A feature with no place
+  of its own (the terminal, the session browser, «Знімок у сесію», native sessions) opens «Агенти»,
+  and the tip's text says where the control is.
+- **The card.** Head «Порада», the text with the tip's number, one button named after the place,
+  «Пізніше» and «Не цікаво». It has no view over the console.
+- **State.** `advice_state` rows with the scope `feature:<code>` (raised, snoozed, dismissed), as
+  the executor of task 1 suggested; `advice_settings` gains the second column through
+  `ALTER TABLE`; `AdviceSettings` becomes `{ setup, feature }`.
+- **ЦУК.** `CukContext` gains the open tips as rows (code, the words' parameters, the place), and
+  the prompt gains their lines beside the setup lines.
+
+### What task 1 left to extend
+
+- `packages/core/src/advice.ts`: `FeatureAdvice` is declared and never created; `dueAdvice`
+  returns only `{ kind: "setup" }`; `AdviceState` has no feature part.
+- `apps/api/src/advice/advice.service.ts`: `check()`, `later`, `dismiss` and `card()` handle the
+  setup kind only.
+- `apps/ui`: `AdviceCard.vue`, `CukNotifications.vue` (line 112) and `toastAdvice` in
+  `stores/notification-center.ts` (line 260) render and announce `kind === 'setup'` only; the
+  switch lives in `SettingsPage.vue` (the `advicePhase` block of «Сповіщення»).
