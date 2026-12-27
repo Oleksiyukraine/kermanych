@@ -140,8 +140,6 @@ export const en: MessageSchema = {
       notBound: 'not bound',
       notifyWorkspaceCreated: 'Workspace “{name}” created',
       notifyProjectCreated: 'Project “{name}” created in the cloud',
-      settingsProject: 'Project settings “{name}”',
-      settingsWorkspace: 'Workspace settings “{name}”',
       settingsApp: 'App settings',
       accountsAvg: '{count} accounts, on average',
       resetsIn: ' — resets in {time}',
@@ -237,7 +235,7 @@ export const en: MessageSchema = {
     errors: {
       project_not_found: 'The project is not on this machine.',
       project_not_bound: 'The project is not bound to a folder — the terminal opens in it.',
-      cwd_missing: 'The project folder is gone from disk. Bind it again in settings.',
+      cwd_missing: 'The project folder is gone from disk. Bind it again in the project settings.',
       spawn_failed: 'Could not start the shell',
       terminal_not_found: 'This terminal has already exited.',
       unreachable: 'The local API is not answering — the terminal is unavailable.',
@@ -754,7 +752,7 @@ export const en: MessageSchema = {
       envTip: 'This session’s environment variables (.env): e.g. the back end the preview talks to.',
       envAria: 'Session environment variables',
       envClose: 'Close variables',
-      envWorktree: 'The .env of this session’s working folder. New sessions take their values from the project’s .env (Settings → Project → “Environment variables”).',
+      envWorktree: 'The .env of this session’s working folder. New sessions take their values from the project’s .env (Project settings → “Environment variables”).',
       envInPlace: 'This session works right in the project folder: changes go to the project’s .env and every new session.',
       envLocal: 'A variable also set in .env.local is taken from there: Next.js and Vite prefer .env.local.',
       envSave: 'Save',
@@ -1546,7 +1544,7 @@ export const en: MessageSchema = {
     // and Kermanych's AI functions run on omp whatever the choice, so an omp check sits below.
     provider: {
       title: 'Choose your AI provider',
-      blurb: 'The provider decides which mode tasks and chats launch in when you do not pick one. You can change it later: Settings → App → AI provider.',
+      blurb: 'The provider decides which mode tasks and chats launch in when you do not pick one. You can change it later: Settings → AI provider.',
       omp: 'omp',
       ompHint: 'Kermanych mode: Kermanych drives the session — skills, documentation, Reviewer, branches, voice.',
       claude: 'claude',
@@ -1648,7 +1646,7 @@ export const en: MessageSchema = {
             invite: {
               title: 'Invite a member',
               body: 'Roles govern rights in Kermanych. Repository access stays on the git host’s side.',
-              hint: '⚙ → Workspace → Members',
+              hint: 'the workspace’s ⋮ → Settings → Members',
               cta: 'Members',
               time: '1 min',
             },
@@ -2317,20 +2315,25 @@ export const en: MessageSchema = {
     },
     rail: {
       categoriesAria: 'Settings sections: {scope}',
-      projectScope: 'Applies only to “{name}”',
-      noProject: 'No project selected',
-      workspaceScope: 'Applies to every project in workspace “{name}”',
-      noWorkspace: 'No workspace selected',
-      appScope: 'Applies to this machine, outside any account or project',
+      projectScope: 'Applies to this project only.',
+      workspaceScope: 'Applies to every project in this workspace.',
+      appScope: 'Applies to all of Kermanych, not to one project.',
+      elsewhere: 'A project’s or a workspace’s settings are in the sidebar: ⋮ on its row → “Settings”.',
+    },
+    // The modal with a project's or a workspace's settings (components/settings/SettingsDialog.vue).
+    dialog: {
+      project: 'Project settings “{name}”',
+      workspace: 'Workspace settings “{name}”',
+      close: 'Close settings',
+      // Asked for the selected one's while nothing of that kind is selected.
+      pick: {
+        project: 'Pick a project in the switcher at the top to configure it.',
+        workspace: 'Pick a workspace in the switcher at the top to configure it.',
+      },
     },
     head: {
       saved: 'saved',
       unsaved: 'unsaved',
-    },
-    blank: {
-      eyebrow: 'KERMANYCH',
-      project: 'Pick a project in the switcher at the top to configure it.',
-      workspace: 'Pick a workspace or project in the switcher at the top.',
     },
     project: {
       name: 'Project name',
@@ -2562,7 +2565,7 @@ export const en: MessageSchema = {
           reveal: 'Show the project folder in the file manager',
           copyPath: 'Copy the project folder path',
           pull: 'Pull the project',
-          settings: 'Project or workspace settings → “Basics”',
+          settings: 'Settings of the selected project or workspace',
         },
         focusMode: 'Focus mode: hide / show the sidebar',
         saveSettings: 'Save settings',
@@ -2579,7 +2582,7 @@ export const en: MessageSchema = {
         divider: 'divider',
         navBars: 'navigation bars',
         tables: 'tables',
-        thisScreen: 'this screen',
+        settings: 'settings',
         everywhere: 'everywhere',
         anyApp: 'any app',
         selectedRow: 'selected sidebar row',
@@ -3252,7 +3255,7 @@ export const en: MessageSchema = {
       testingSettings: 'Accounts, sign-in page, notes and model are on «Testing» →',
       testingSettingsLink: 'Testing settings',
       reviewCheck: 'Whether the Reviewer checks every branch of this project before its PR is this machine’s switch:',
-      reviewCheckLink: 'Settings → Git → Check before PR',
+      reviewCheckLink: 'Project settings → Git → Check before PR',
       overridden: 'rewritten',
       skillCount: '{n} skill | {n} skills',
       loadFailed: 'Could not read the agent settings: {error}',
@@ -4045,7 +4048,7 @@ export const en: MessageSchema = {
   },
   prLoop: {
     unavailable: {
-      unsupported_host: 'loop unavailable: the project’s git provider is unknown — set it in settings → Git',
+      unsupported_host: 'loop unavailable: the git provider is unknown — set it in the project settings → Git',
       no_token: 'loop unavailable: no GIT_TOKEN and no Git account',
       no_access: 'loop unavailable: the token has no access to the repository',
       rate_limited: 'loop waiting: {host} rate limit reached',
@@ -4456,8 +4459,7 @@ export const en: MessageSchema = {
       // The row's «⋮» (docs/specs/2026-12-12-sidebar-item-menu.md): its tip, name and the menu's.
       menu: 'Actions for “{name}”',
     },
-    // The sidebar row menu's items (lib/row-menu.ts); the settings items reuse
-    // `settings.categories.*.label`.
+    // The sidebar row menu's items (lib/row-menu.ts).
     rowMenu: {
       newTask: 'New task',
       newWorkspaceTask: 'New task in workspace',
@@ -5548,7 +5550,7 @@ export const en: MessageSchema = {
     repo_already_added: 'The repository “{project}” is already in this task.',
     repo_branch_taken:
       'The repository “{project}” already has the branch {branch} — delete it, or add the repository to another task.',
-    voice_key_missing: 'No OpenAI key: Settings → App → “Voice”.',
+    voice_key_missing: 'No OpenAI key: Settings → “Voice”.',
     voice_key_invalid: 'OpenAI refused the key — check it in Settings → “Voice”.',
     voice_no_access: 'This OpenAI key has no access to {model}.',
     voice_quota: 'OpenAI: the key’s rate limit or quota is exceeded.',

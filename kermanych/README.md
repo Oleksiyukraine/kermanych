@@ -111,7 +111,7 @@ itself keeps «no `native` = managed».
 The value lives in `profiles.agent_runtime` (no migration; a stored `claude-code` now means
 native claude by default) and is read and written by the UI directly. An onboarding gate with the
 three choices shows only when that read succeeded and no value is set; a failed read means
-«Керманич» and no gate. Change it later in Settings → Застосунок → «ШІ-провайдер». Spec:
+«Керманич» and no gate. Change it later in Settings → «ШІ-провайдер». Spec:
 `docs/specs/2026-11-05-remove-managed-claude-code.md`.
 
 The gate runs an advisory omp check — `GET /account/runtime/check` — and the top-bar pill repeats
@@ -166,7 +166,7 @@ Nothing is limited until you agree. A popup shows the detected machine and the p
 first start, after the hardware changes, and after «Визначити заново»: «Застосувати» turns the
 limits on, «Налаштувати» opens the section with the profile as an unsaved draft, «Не зараз»
 keeps today's behaviour and does not ask again until the hardware changes. Everything lives in
-Settings → Застосунок → «Ресурси машини», stored on this machine only (SQLite
+Settings → «Ресурси машини», stored on this machine only (SQLite
 `machine_resources`), never in the cloud account.
 
 With the limits on:
@@ -220,7 +220,7 @@ places:
   the pill, so it clears on its own once you have logged in. ЦУК and the Менеджмент chat show
   a blocking note with the fix (install omp / `omp login`) while omp is missing or signed out.
 
-The model lists («Модель» in the task form, Settings → «Запуск задач», Синергія, the schedule
+The model lists («Модель» in the task form, the project settings → «Запуск задач», Синергія, the schedule
 and the testing settings) are empty while omp is missing, signed out or too old to answer
 `omp models --json`, which they come from. A line under the picker then names the cause, with
 «Перевірити ще раз»; when the cause is unknown or omp answered in a format Kermanych does not know,
@@ -245,7 +245,7 @@ session's turn no longer settles at «готово» (spec: `docs/specs/2026-12-
   from where you stopped.» — the sessions in the order they paused, each through the agent slots
   like any message. The pause survives a restart of the app.
 - **At most 3 times in a row** without you. The fourth limit stop in a row waits for you, and so
-  does every stop while Settings → Застосунок → ШІ-провайдер → «Пауза на ліміті» is off (on by
+  does every stop while Settings → ШІ-провайдер → «Пауза на ліміті» is off (on by
   default, this machine only). Any message you write, or «Продовжити зараз», starts the count over.
   «Скасувати автопродовження» keeps the pause without its timer; ■ ends it.
 - **Unattended work.** A «Посіпака» run that pauses is not a failed run and its 2-hour cap stands
@@ -279,7 +279,7 @@ those turns go on by themselves (spec: `docs/specs/2026-12-05-resume-agents-afte
   для людини» card is not continued: the form or the card is shown again, and your answer goes on
   with the turn (spec: `docs/specs/2026-12-16-persist-decision-questionnaire.md`).
 - **At most 3 times in a row** without you. The fourth cut in a row is not continued, and nothing
-  is while Settings → Застосунок → ШІ-провайдер → «Продовжити після перезапуску» is off (on by
+  is while Settings → ШІ-провайдер → «Продовжити після перезапуску» is off (on by
   default, this machine only, read when the app starts). Such a session rests «зупинено», never
   «готово», and its log says why when you open it; your next message or «Продовжити» on the
   status line goes on from there. A turn that ends by itself, any message you write, or
@@ -306,7 +306,7 @@ those turns go on by themselves (spec: `docs/specs/2026-12-05-resume-agents-afte
 ### Agent communication language
 
 The language the agent talks back in is a per-user choice too: «Мова спілкування агента» in
-Settings → Застосунок → «ШІ-провайдер». It is stored on the cloud profile
+Settings → «ШІ-провайдер». It is stored on the cloud profile
 (`profiles.agent_language`) and cached by the local API; `KERMANYCH_LANGUAGE` (any of the
 codes, e.g. `uk` or `en-ste-80`) is a dev override. Unset means no preference: the agent keeps
 its own default. The choice reaches every managed spawn — agents, chats, discussions, reviews,
@@ -422,24 +422,42 @@ way in.
   (`$KERMANYCH_EDITOR`, else `code`), «Показати в Finder» on macOS / «Відкрити теку» on Linux,
   «Копіювати шлях до теки», «Pull», «Термінал», «Файли», «Перемістити у воркспейс…» (the same
   move as dragging the row), «Стан налаштування» (how fully the project is set up, see
-  [«Поради»](#поради--finishing-a-projects-setup)), then each settings section, and «Видалити
-  проєкт…», which opens «Небезпечна зона». A project not connected on this machine offers
+  [«Поради»](#поради--finishing-a-projects-setup)), «Налаштування» (every section of the project's
+  settings, see [below](#three-kinds-of-settings)), and «Видалити проєкт…», which opens the same
+  settings on «Небезпечна зона». A project not connected on this machine offers
   «Підключити теку…» instead of the folder actions; one whose cloud project is gone offers neither
   a new task, nor a move, nor the setup status.
-- **Workspace:** «Нова задача у воркспейсі», «Новий проєкт…», «Основне», «Учасники» and
+- **Workspace:** «Нова задача у воркспейсі», «Новий проєкт…», «Налаштування» and
   «Видалити воркспейс…» («Небезпечна зона»).
 
-Settings, «Термінал» and «Файли» work on the selected row, so they select it first; every other
+«Термінал» and «Файли» work on the selected project, so they select it first; every other
 item leaves the selection as it is.
 
 The keys shown right of an item work without the menu too, on the selected project (or the
 selected workspace): <kbd>⌥⌘N</kbd> new task, <kbd>⇧⌘E</kbd> open in editor, <kbd>⌥⌘R</kbd>
-show the folder, <kbd>⌥⌘C</kbd> copy its path, <kbd>⇧⌘P</kbd> Pull, <kbd>⌘,</kbd> its settings
-(«Основне»), plus the existing <kbd>Ctrl</kbd>+<kbd>`</kbd> terminal and <kbd>⌘B</kbd> files. With
+show the folder, <kbd>⌥⌘C</kbd> copy its path, <kbd>⇧⌘P</kbd> Pull, <kbd>⌘,</kbd> its settings,
+plus the existing <kbd>Ctrl</kbd>+<kbd>`</kbd> terminal and <kbd>⌘B</kbd> files. With
 the menu open they act on that menu's row. On Linux ⌘ is <kbd>Ctrl</kbd> and ⌥ is <kbd>Alt</kbd>.
 They do nothing while you type in a field (an empty session composer does not count) or while a
 dialog is open, and the full list is in
 Settings → «Гарячі клавіші». In a browser tab Chrome keeps <kbd>⌥⌘C</kbd> for its DevTools.
+
+#### Three kinds of settings
+
+Each kind has its own place (spec: `docs/specs/2026-12-27-settings-scopes-modal.md`):
+
+| Settings of | Where | Sections |
+|---|---|---|
+| the app | the ⚙ gear in the header, always | «Загальне», «Сповіщення», «Пульт», «Гарячі клавіші», «ШІ-провайдер», «Голос», «Ресурси машини», «Акаунт», «Git-акаунти» |
+| a project | **⋮ → «Налаштування»** on its sidebar row | «Основне», «Git Налаштування», «Файли сесії», «Запуск задач», «Змінні середовища», «Небезпечна зона» |
+| a workspace | **⋮ → «Налаштування»** on its sidebar row | «Основне», «Учасники», «Небезпечна зона» |
+
+In this document «Settings → …» is the app's; a project's and a workspace's are named as such.
+The app's settings are a screen. A project's and a workspace's open in a modal over the current
+screen, for the row they were opened from, whatever is selected. <kbd>⌘,</kbd> opens those of the
+selected project, else of the selected workspace, and the folder path in the footer those of the
+selected project; with the sidebar hidden (focus mode) these two are the way in. Closing the modal
+with unsaved edits asks first.
 
 #### First run: the welcome screen
 
@@ -515,7 +533,7 @@ wherever a project not connected on this machine is first needed: the welcome sc
 Re-binding a connected project to another folder keeps the plain folder picker.
 
 **The token stays in the project's `.env`** — the file every agent reads it from. When git does
-not ignore that file, writing `GIT_TOKEN` (from the wizard or from Settings) appends it to the
+not ignore that file, writing `GIT_TOKEN` (from the wizard or the project settings) appends it to the
 repository's `.git/info/exclude`, a local rule that is never committed, so an agent cannot
 commit the token.
 
@@ -530,7 +548,7 @@ line or the clone's `origin`; the username it pairs with is the provider's (`x-a
 
 **The git provider belongs to the project** (spec: `docs/specs/2026-12-07-git-providers.md`). It
 is read from the project's remote — `github.com`, a host starting with `gitlab.`, `bitbucket.org` —
-and Settings → project → «Git» → «Git-провайдер» sets it for a host whose name says nothing (a
+and the project settings → «Git» → «Git-провайдер» sets it for a host whose name says nothing (a
 self-managed GitLab at `git.company.com`). The choice is the team's, stored on the project. Pull
 requests, the merged-PR check, the PR feedback loop and «Виправити» on a PR conflict work the same
 on all three; without a known provider they are unavailable and say so.
@@ -1544,7 +1562,7 @@ result you have not opened yet — the sidebar marks without «працює». A
 not counted. A result leaves the number once you open the agent; a failure stays until the agent
 is restarted, archived or deleted. When another agent's turn comes while you are in another app, the icon
 bounces once, and it bounces for a memory warning and a «Посіпака» pause too. A click on the icon
-brings the window back, also when it was minimised. **Налаштування → Застосунок → Сповіщення**
+brings the window back, also when it was minimised. **Налаштування → Сповіщення**
 switches the number and the bounce («Число на іконці», «Підстрибувати»), per machine.
 
 Pop-up notifications (an agent's turn, a memory warning, a «Посіпака» pause, while the window is
@@ -1647,7 +1665,7 @@ the update stays as an entry in ЦУК's «Центр сповіщень» (see 
 to reread later. The column's «Оновлення» tab lists this build's changelog, newest version on
 top: each version as a slip with its heading, its first note and its date, the running one marked
 «ця версія»; clicking a slip opens that version's full notes over the console, the way a
-notification opens. Settings → Застосунок → «Загальне» shows the version and
+notification opens. Settings → «Загальне» shows the version and
 opens the whole changelog. On Linux
 only the AppImage updates itself. A dev run (`pnpm dev:app`) and the browser build never check.
 
@@ -1749,8 +1767,8 @@ compiler) unless pnpm already left a build there.
 ## Feedback («Надіслати відгук»)
 
 Spec: `docs/specs/2026-11-13-feedback-form.md`. The speech-balloon icon in the header, beside the
-settings gear, opens the form. So does **Надіслати відгук** in Налаштування → Застосунок →
-«Загальне», beside «Що нового». A report has a kind («Помилка», «Ідея», «Інше»), a text of up to
+settings gear, opens the form. So does **Надіслати відгук** in Налаштування → «Загальне», beside
+«Що нового». A report has a kind («Помилка», «Ідея», «Інше»), a text of up to
 5000 characters and up to 3 screenshots (paste ⌘V, drag-and-drop or «Додати знімок», 10 MB each).
 The form also sends the app version, `desktop` or `web`, the user agent, the UI language and the
 name of the screen it was opened from (a route name, never ids), and says so under the text. The
@@ -1817,7 +1835,7 @@ sent. To try it locally, put `VITE_POSTHOG_KEY` (and optionally `VITE_POSTHOG_HO
 of `apps/ui/.env` stay in Kermanych's own build: the live previews and agents that `pnpm dev:app`
 starts do not inherit them. A variable exported in the shell that runs it is inherited as usual.
 
-**On by default, with a switch.** Налаштування → Застосунок → «Загальне» → «Надсилати статистику
+**On by default, with a switch.** Налаштування → «Загальне» → «Надсилати статистику
 використання» turns it off on this machine (`localStorage` `kermanych.telemetry`).
 
 **What is sent.** A person is the Supabase user id, with `sign_in_provider` and `agent_provider`;
@@ -1946,7 +1964,7 @@ team's cloud. macOS and Linux computers, iPhone and Android phones.
   section runs `pkexec tailscale set --operator=$USER` (the system asks for your password once);
   without `pkexec`, run `sudo tailscale set --operator=$USER` yourself.
 
-**Turning it on.** Налаштування → Застосунок → «Пульт» → «Увімкнути пульт». Kermanych checks the
+**Turning it on.** Налаштування → «Пульт» → «Увімкнути пульт». Kermanych checks the
 points above and says what is missing, then runs `tailscale serve` on its own HTTPS port of the
 tailnet (8443, or the next free one up to 8453 if another service of yours holds it; the port is
 kept for good, because the installed web app is bound to its address). Turning «Пульт» off, or
@@ -2077,7 +2095,7 @@ reply, see [Voice dictation](#voice-dictation-диктування) — free, lo
 - **Interrupting.** Start speaking and GPT-Live goes quiet at once: the window mutes its voice
   and drops the rest of a retelling (sent to GPT-Live a part at a time for that reason); you are
   heard again 0.8 s after you stop.
-- **The key.** Settings → Застосунок → «Голос»: your own OpenAI API key, stored in this machine's
+- **The key.** Settings → «Голос»: your own OpenAI API key, stored in this machine's
   SQLite (`voice_keys`) like the Jira/Linear tokens — never in the cloud, never in the window;
   the local api exchanges the window's WebRTC offer with OpenAI (`POST /api/voice/session`).
   `OPENAI_API_KEY` in the api's environment wins over the stored key. «Перевірити» proves the key
@@ -2130,7 +2148,7 @@ replaced the OpenAI-based `docs/specs/2026-11-03-voice-dictation.md`).
   environment overrides it, and `KERMANYCH_WHISPER_SERVER` points at another `whisper-server`
   (otherwise the bundled one, then `kermanych/.whisper-build/bin/whisper-server` that
   `apps/ui/scripts/build-whisper-server.sh` builds for a dev run, then `PATH`).
-- **The model** is downloaded on demand: Settings → Застосунок → «Голос» → «Локальне
+- **The model** is downloaded on demand: Settings → «Голос» → «Локальне
   розпізнавання», or the button the first dictation offers (874 MB for Whisper, 670 MB for
   Parakeet). It lands in `~/.kermanych/models/`, is checked against its sha256, resumes after a
   broken download, and «Видалити модель» removes it. It is loaded (~1 GB of RAM) when 🎤 is
@@ -2361,8 +2379,8 @@ their ports, ▶ / ◼, ↻ (restart), **Змінні**, **Логи** and, while
   `preview_start`. Once it runs, the page opens it; a restart keeps the page's path on the new
   port, so `/settings` stays `/settings`. **Логи** opens a panel under the page with one tab per
   step (the last 2 000 lines each); after a failure it opens by itself on the failed step.
-- **Змінні** opens the same panel on the session directory's `.env`, in the table of Settings →
-  Проєкт → «Змінні середовища» (spec: `docs/specs/2026-11-04-session-env-and-tester-preview-gate.md`).
+- **Змінні** opens the same panel on the session directory's `.env`, in the table of the project
+  settings → «Змінні середовища» (spec: `docs/specs/2026-11-04-session-env-and-tester-preview-gate.md`).
   This is how a session picks its back end: the front end's own variable (`NEXT_PUBLIC_API_URL`,
   `VITE_API_BASE`, …) set for this worktree only. A new session starts from the project's `.env`,
   which Kermanych copies into its worktree; an in-place session edits the project's `.env` itself.
@@ -2473,7 +2491,7 @@ once on this machine, and every project of that provider without a `GIT_TOKEN` w
 account (spec: `docs/specs/2026-12-22-git-account-sign-in.md`). `GIT_TOKEN` keeps working exactly as
 before.
 
-- **Where.** Налаштування → Застосунок → «Git-акаунти»: one row per provider — «Увійти»,
+- **Where.** Налаштування → «Git-акаунти»: one row per provider — «Увійти»,
   «Підключено як @login · Відключити», or «Потрібно увійти знову» when the host stopped accepting
   the account's refresh token. The project wizard's first step offers the same sign-in.
 - **How each one signs in.**
@@ -2642,7 +2660,7 @@ the agent starts, and clean it up before it is removed (spec:
   a finished scheduled run, the startup cleanup, and a failed launch's rollback. A teardown that
   fails or runs out of time is logged by the api (`[worktree] teardown of … failed`) and the
   tree is removed anyway.
-- **Per project: Settings → Проєкт → «Файли сесії»** (spec:
+- **Per project: the project settings → «Файли сесії»** (spec:
   `docs/specs/2026-12-03-project-worktree-setup.md`). The «Підготовка worktree» block shows the
   file as a new worktree would get it: read with `git show` from the ref a launch forks from
   (`origin/<default branch>` after the same bounded fetch, or the local branch when it already
@@ -3053,7 +3071,7 @@ developer's machine. The direction is always task → session.
    «Передати» for you to pass by hand. Comments and CI results already there when the loop first
    sees a PR are not sent. After 3 rounds in a row without you the loop pauses and notifies you;
    writing to the session, passing feedback by hand or «Продовжити петлю» resets the count.
-   Settings → project → «Git» → «Петля після ПР» sets, on this machine only, the mode («авто»,
+   The project settings → «Git» → «Петля після ПР» set, on this machine only, the mode («авто»,
    the default, or «вручну», where nothing is sent until you press «Передати агенту») and the
    round limit (1–10). A loop round does not notify you when it settles on «На ревʼю»; you are
    notified when the loop pauses, the PR is ready to merge (CI green, approved, no conflicts),
@@ -3185,7 +3203,7 @@ developer's machine. The direction is always task → session.
      перевірку» in the status line does the same for a check already running; the skip is
      written in the PR. While the doer answers minor findings alone, the review is already done:
      «Пропустити перевірку» then only ends the wait, and they stand as without an answer. The check is on for every project and switched off per project in
-     Settings → project → Git → «Перевірка перед ПР» — on this machine only, like «Петля після
+     the project settings → Git → «Перевірка перед ПР» — on this machine only, like «Петля після
      ПР». Native sessions are not checked.
    - **What you see.** The «Перевірка» stage: a spinner while the reviewer or the doer works
      on it, ✓ when no blocker or major is left open, ✗ when some are or when the review did
@@ -4499,7 +4517,7 @@ rules over local state, the git host and the cloud; it calls no model and spends
   hours old; a restart does not repeat it. At most one card a day over all projects and one in 7 days
   for a project, for projects connected here with a session in the last 30 days or with none yet.
   A card whose items are finished disappears at the next check or when you open its list.
-- **The switch.** Settings → Застосунок → «Сповіщення» → «Пропонувати доналаштувати проєкти», on by
+- **The switch.** Settings → «Сповіщення» → «Пропонувати доналаштувати проєкти», on by
   default. Off removes the cards and stops new ones; «Стан налаштування» keeps working.
 - **ЦУК knows it too.** Ask «що доналаштувати в цьому проєкті?» and it names what is missing and opens
   the screen.
@@ -4878,7 +4896,7 @@ The Risk Registry belongs to the workspace owner and its managers. A member with
 The Менеджмент chat does not show them the register either: their turns carry no risks, and a
 risk action the assistant emits anyway (file, edit, delete, export) is refused with «The risk
 register is open to the workspace owner and managers only». The owner changes a member's
-role in Settings → Members.
+role in the workspace settings → «Учасники».
 
 The database enforces the same rule: `workspace_risks` and `workspace_risk_events` are read
 and written only by the owner or a manager (`can_access_workspace_risks`); deleting a risk

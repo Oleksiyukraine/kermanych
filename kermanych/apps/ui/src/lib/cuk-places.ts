@@ -1,16 +1,21 @@
 // apps/ui/src/lib/cuk-places.ts
 // The places ЦУК's `navigate` may go to (docs/specs/2026-11-04-cuk-control-console.md): the tabs,
-// the Менеджмент sections the operator may open, every settings pane, and the screens that finish a
+// the Менеджмент sections the operator may open, every settings section, and the screens that finish a
 // project's setup (docs/specs/2026-12-25-cuk-setup-and-feature-advice.md, decision 11). The prompt is
 // shown `id — label`; the executor resolves the id against this same list, so the model cannot
 // route anywhere else.
 import type { RouteLocationRaw } from 'vue-router';
 import { MANAGEMENT_DEFAULT_SECTION, MANAGEMENT_SECTIONS, MINION_AGENT_ID, type CukPlace, type SetupItemKey } from '@kermanych/core';
 import { AI_TEAM_SECTIONS } from './ai-team';
-import { SETTINGS_CATEGORIES } from './settings';
+import { SETTINGS_CATEGORIES, type SettingsDialogScope } from './settings';
 import { testingSettingsRoute } from './tester';
 
-export type Place = CukPlace & { to: RouteLocationRaw };
+/**
+ * A screen, or a section of the modal with a project's or a workspace's settings
+ * (stores/settings-dialog.ts). Whose settings is the opener's to say: ЦУК opens the selection's,
+ * the setup list its own project's.
+ */
+export type Place = CukPlace & ({ to: RouteLocationRaw } | { settings: { scope: SettingsDialogScope; section: string } });
 
 type T = (key: string) => string;
 
@@ -49,7 +54,9 @@ export function cukPlaces(t: T, { manager, projectId }: { manager: boolean; proj
   const settings: Place[] = SETTINGS_CATEGORIES.map((c) => ({
     id: `settings:${c.key}`,
     label: `${t('cuk.places.settings')} › ${t(`settings.scope.${c.scope}`)} › ${t(`settings.categories.${c.key}.label`)}`,
-    to: { name: 'settings', params: { section: c.key } },
+    ...(c.scope === 'app'
+      ? { to: { name: 'settings', params: { section: c.key } } }
+      : { settings: { scope: c.scope, section: c.key } }),
   }));
   return [...tabs, ...testing, ...aiTeam, minion, ...sections, ...settings];
 }

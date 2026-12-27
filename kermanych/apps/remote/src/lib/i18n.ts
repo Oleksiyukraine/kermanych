@@ -13,7 +13,7 @@ const uk = {
   // Pairing (spec → Pairing and devices)
   "pair.title": "Підключіть телефон",
   "pair.where":
-    "На комп'ютері відкрийте Kermanych → Налаштування → Застосунок → «Пульт» і натисніть «Підключити телефон». Під QR-кодом — 6 цифр.",
+    "На комп'ютері відкрийте Kermanych → Налаштування → «Пульт» і натисніть «Підключити телефон». Під QR-кодом — 6 цифр.",
   "pair.codeLabel": "Код із комп'ютера",
   "pair.submit": "Підключити",
   "pair.pairing": "Підключаю телефон…",
@@ -161,7 +161,7 @@ export type TextKey = keyof typeof uk;
 const en: Record<TextKey, string> = {
   "pair.title": "Connect your phone",
   "pair.where":
-    "On the computer open Kermanych → Settings → App → «Remote» and press «Connect a phone». The 6 digits are under the QR code.",
+    "On the computer open Kermanych → Settings → «Remote» and press «Connect a phone». The 6 digits are under the QR code.",
   "pair.codeLabel": "Code from the computer",
   "pair.submit": "Connect",
   "pair.pairing": "Connecting the phone…",

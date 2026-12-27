@@ -4,7 +4,7 @@ import { relay } from "../management/coded-error";
 import { RemoteService } from "../remote/remote.service";
 
 // «Пульт» on this computer (docs/specs/2026-11-24-mobile-remote-control.md, decisions 5-7, 10):
-// «Налаштування → Застосунок → Пульт» and the bottom-bar mark read and change it here, behind the
+// «Налаштування → Пульт» and the bottom-bar mark read and change it here, behind the
 // same bearer as every route of the main api. The phone never reaches these: it talks to the
 // RemoteServer (remote/remote-server.ts), a separate listener with its own whitelist. Machine-local
 // like «Посіпака»: a phone pairs with THIS computer.

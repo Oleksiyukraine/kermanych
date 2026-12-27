@@ -66,6 +66,7 @@ import { useAssistantOverlay } from 'stores/assistant-overlay';
 import { useOnboarding } from 'stores/onboarding';
 import { useOrchestrator } from 'stores/orchestrator';
 import { useProjects } from 'stores/projects';
+import { useSettingsDialog } from 'stores/settings-dialog';
 import { errorText, useAsyncAction, useKeyedAction } from '../../composables/useAsyncAction';
 import { useLoadPhase } from '../../composables/useLoadPhase';
 import { setupItemAction, setupItemLine } from '../../lib/advice';
@@ -87,6 +88,7 @@ const local = useOrchestrator();
 const projects = useProjects();
 const overlay = useAssistantOverlay();
 const onboarding = useOnboarding();
+const settingsDialog = useSettingsDialog();
 const headingId = useId();
 const backEl = ref<HTMLButtonElement | null>(null);
 
@@ -117,12 +119,14 @@ const mute = useKeyedAction(async (key: string, muted: boolean) => {
   if (muted) track('advice_action', { kind: 'setup', code: key, action: 'mute_item' });
 });
 
-// Every screen but the wizard reads the project from the header's selection, so it is selected
-// first. ЦТ steps aside for the screen, as after ЦУК's own `navigate`.
+// The wizard and the settings modal take the project's id; every other screen reads the project from
+// the header's selection, so it is selected first. ЦТ steps aside, as after ЦУК's own `navigate`.
 const open = useKeyedAction(async (key: string) => {
   if (!isSetupItemKey(key)) return;
   track('advice_action', { kind: 'setup', code: key, action: 'open' });
-  if (key === 'folder') onboarding.openWizard({ mode: 'connect', projectId: props.projectId });
+  const place = cukPlaces(t, { manager: false, projectId: props.projectId }).find((p) => p.id === setupItemPlace(key));
+  if (!place) onboarding.openWizard({ mode: 'connect', projectId: props.projectId });
+  else if ('settings' in place) await settingsDialog.open({ ...place.settings, id: props.projectId });
   else {
     if (local.selectedProjectId !== props.projectId) {
       local.selectProject(props.projectId);
@@ -130,8 +134,7 @@ const open = useKeyedAction(async (key: string) => {
       // that, or its `replace` cancels this one.
       await nextTick();
     }
-    const place = cukPlaces(t, { manager: false, projectId: props.projectId }).find((p) => p.id === setupItemPlace(key));
-    if (place) await router.push(place.to);
+    await router.push(place.to);
   }
   overlay.close();
 });

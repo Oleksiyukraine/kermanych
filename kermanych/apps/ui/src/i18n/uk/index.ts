@@ -151,8 +151,6 @@ export const uk = {
       notBound: 'не прив’язано',
       notifyWorkspaceCreated: 'Воркспейс «{name}» створено',
       notifyProjectCreated: 'Проєкт «{name}» створено у хмарі',
-      settingsProject: 'Налаштування проєкту «{name}»',
-      settingsWorkspace: 'Налаштування воркспейсу «{name}»',
       settingsApp: 'Налаштування застосунку',
       accountsAvg: '{count} акаунти, у середньому',
       resetsIn: ' — оновиться за {time}',
@@ -247,7 +245,7 @@ export const uk = {
     errors: {
       project_not_found: 'Проєкт не знайдено на цьому комп’ютері.',
       project_not_bound: 'Проєкт не прив’язаний до теки — термінал відкривається в ній.',
-      cwd_missing: 'Теки проєкту більше немає на диску. Прив’яжіть її знову в налаштуваннях.',
+      cwd_missing: 'Теки проєкту більше немає на диску. Прив’яжіть її знову в налаштуваннях проєкту.',
       spawn_failed: 'Не вдалося запустити оболонку',
       terminal_not_found: 'Цей термінал уже завершився.',
       unreachable: 'Локальний API не відповідає — термінал недоступний.',
@@ -768,7 +766,7 @@ export const uk = {
       envTip: 'Змінні середовища (.env) цієї сесії: наприклад, адреса бекенду, з яким працює превʼю.',
       envAria: 'Змінні середовища сесії',
       envClose: 'Закрити змінні',
-      envWorktree: 'Файл .env робочої теки цієї сесії. Нові сесії беруть значення з .env проєкту (Налаштування → Проєкт → «Змінні середовища»).',
+      envWorktree: 'Файл .env робочої теки цієї сесії. Нові сесії беруть значення з .env проєкту (Налаштування проєкту → «Змінні середовища»).',
       envInPlace: 'Сесія працює прямо в теці проєкту: зміни підуть у .env проєкту й у всі нові сесії.',
       envLocal: 'Змінна, задана ще й у .env.local, береться звідти: Next.js і Vite надають перевагу .env.local.',
       envSave: 'Зберегти',
@@ -1561,7 +1559,7 @@ export const uk = {
     // Керманича працюють через omp за будь-якого вибору, тому під варіантами — перевірка omp.
     provider: {
       title: 'Оберіть ШІ-провайдера',
-      blurb: 'Провайдер визначає, у якому режимі запускаються задачі й чати, коли режим не вибрано вручну. Змінити його можна згодом: Налаштування → Застосунок → ШІ-провайдер.',
+      blurb: 'Провайдер визначає, у якому режимі запускаються задачі й чати, коли режим не вибрано вручну. Змінити його можна згодом: Налаштування → ШІ-провайдер.',
       omp: 'omp',
       ompHint: 'Режим «Керманич»: сесію веде Керманич — навички, документація, Ревізор, гілки, голос.',
       claude: 'claude',
@@ -1663,7 +1661,7 @@ export const uk = {
             invite: {
               title: 'Запросити учасника',
               body: 'Ролі керують правами в Керманичі. Доступ до репозиторію лишається на боці git-хостингу.',
-              hint: '⚙ → Воркспейс → Учасники',
+              hint: '⋮ воркспейсу → Налаштування → Учасники',
               cta: 'Учасники',
               time: '1 хв',
             },
@@ -2339,20 +2337,25 @@ export const uk = {
     },
     rail: {
       categoriesAria: 'Розділи налаштувань: {scope}',
-      projectScope: 'Діє тільки для «{name}»',
-      noProject: 'Проєкт не вибрано',
-      workspaceScope: 'Діє для всіх проєктів воркспейсу «{name}»',
-      noWorkspace: 'Воркспейс не вибрано',
-      appScope: 'Діє для цієї машини, поза акаунтом і проєктами',
+      projectScope: 'Діє лише для цього проєкту.',
+      workspaceScope: 'Діє для всіх проєктів цього воркспейсу.',
+      appScope: 'Діє для всього Керманича, а не для окремого проєкту.',
+      elsewhere: 'Налаштування проєкту чи воркспейсу — у бічній панелі: ⋮ на його рядку → «Налаштування».',
+    },
+    // The modal with a project's or a workspace's settings (components/settings/SettingsDialog.vue).
+    dialog: {
+      project: 'Налаштування проєкту «{name}»',
+      workspace: 'Налаштування воркспейсу «{name}»',
+      close: 'Закрити налаштування',
+      // Asked for the selected one's while nothing of that kind is selected.
+      pick: {
+        project: 'Виберіть проєкт у перемикачі вгорі, щоб налаштувати його.',
+        workspace: 'Виберіть воркспейс у перемикачі вгорі, щоб налаштувати його.',
+      },
     },
     head: {
       saved: 'збережено',
       unsaved: 'не збережено',
-    },
-    blank: {
-      eyebrow: 'КЕРМАНИЧ',
-      project: 'Виберіть проєкт у перемикачі вгорі, щоб налаштувати його.',
-      workspace: 'Виберіть воркспейс або проєкт у перемикачі вгорі.',
     },
     project: {
       name: 'Назва проєкту',
@@ -2584,7 +2587,7 @@ export const uk = {
           reveal: 'Показати теку проєкту у файловому менеджері',
           copyPath: 'Копіювати шлях до теки проєкту',
           pull: 'Pull проєкту',
-          settings: 'Налаштування проєкту чи воркспейса → «Основне»',
+          settings: 'Налаштування вибраного проєкту чи воркспейсу',
         },
         focusMode: 'Режим фокусу: сховати / показати бічну панель',
         saveSettings: 'Зберегти налаштування',
@@ -2601,7 +2604,7 @@ export const uk = {
         divider: 'розділювач',
         navBars: 'смуги навігації',
         tables: 'таблиці',
-        thisScreen: 'цей екран',
+        settings: 'налаштування',
         everywhere: 'усюди',
         anyApp: 'будь-яка програма',
         selectedRow: 'вибраний рядок бічної панелі',
@@ -3277,7 +3280,7 @@ export const uk = {
       testingSettings: 'Акаунти, сторінка входу, нотатки й модель — у «Тестування» →',
       testingSettingsLink: 'Налаштування тестування',
       reviewCheck: 'Чи перевіряє Ревізор кожну гілку цього проєкту перед ПР — перемикач цієї машини:',
-      reviewCheckLink: 'Налаштування → Git → Перевірка перед ПР',
+      reviewCheckLink: 'Налаштування проєкту → Git → Перевірка перед ПР',
       overridden: 'переписано',
       skillCount: '{n} навичка | {n} навички | {n} навичок',
       loadFailed: 'Не вдалося прочитати налаштування агентів: {error}',
@@ -4071,10 +4074,10 @@ export const uk = {
     },
   },
   // «Петля після ПР» (docs/specs/2026-11-23-pr-feedback-loop.md): the CI / Ревʼю details of the
-  // status line, its notifications and its switch in Налаштування → проєкт → Git.
+  // status line, its notifications and its switch in Налаштування проєкту → Git.
   prLoop: {
     unavailable: {
-      unsupported_host: 'петля недоступна: невідомий git-провайдер проєкту — вкажіть його в налаштуваннях → Git',
+      unsupported_host: 'петля недоступна: невідомий git-провайдер — вкажіть його в налаштуваннях проєкту → Git',
       no_token: 'петля недоступна: немає ні GIT_TOKEN, ні Git-акаунта',
       no_access: 'петля недоступна: токен не має доступу до репозиторію',
       rate_limited: 'петля чекає: вичерпано ліміт запитів {host}',
@@ -4150,7 +4153,7 @@ export const uk = {
   },
   // «Перевірка перед ПР» (docs/specs/2026-12-22-agent-team-workflow.md): the «Перевірка» stage's
   // details, the finish sheet's lines, the card's line, its notification and its switch in
-  // Налаштування → проєкт → Git.
+  // Налаштування проєкту → Git.
   reviewCheck: {
     trigger: {
       pr: 'перед ПР',
@@ -4485,8 +4488,7 @@ export const uk = {
       // The row's «⋮» (docs/specs/2026-12-12-sidebar-item-menu.md): its tip, name and the menu's.
       menu: 'Дії з «{name}»',
     },
-    // The sidebar row menu's items (lib/row-menu.ts); the settings items reuse
-    // `settings.categories.*.label`.
+    // The sidebar row menu's items (lib/row-menu.ts).
     rowMenu: {
       newTask: 'Нова задача',
       newWorkspaceTask: 'Нова задача у воркспейсі',
@@ -5578,7 +5580,7 @@ export const uk = {
     repo_already_added: 'Репозиторій «{project}» уже є в цій задачі.',
     repo_branch_taken:
       'У репозиторії «{project}» вже є гілка {branch} — видаліть її або додайте репозиторій до іншої задачі.',
-    voice_key_missing: 'Ключ OpenAI не задано: Налаштування → Застосунок → «Голос».',
+    voice_key_missing: 'Ключ OpenAI не задано: Налаштування → «Голос».',
     voice_key_invalid: 'OpenAI не прийняв ключ — перевірте його в Налаштування → «Голос».',
     voice_no_access: 'Цей ключ OpenAI не має доступу до {model}.',
     voice_quota: 'OpenAI: перевищено ліміт запитів або квоту ключа.',

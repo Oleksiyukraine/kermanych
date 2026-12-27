@@ -5,16 +5,8 @@ const t = (key: string) => key;
 const ids = (entries: RowMenuEntry[]) => entries.flatMap((e) => (e.kind === 'item' ? [e.id] : []));
 const base: ProjectMenuContext = { state: 'bound', hasFolder: true, canMove: true, mac: false, pulling: false };
 
-const PROJECT_SETTINGS = [
-  'settings:project-basics',
-  'settings:project-git',
-  'settings:project-files',
-  'settings:project-defaults',
-  'settings:project-env',
-];
-
 describe('projectMenu', () => {
-  it('offers the folder actions, the move, every settings section and delete for a connected project', () => {
+  it('offers the folder actions, the move, one settings item and delete for a connected project', () => {
     expect(ids(projectMenu(base, t))).toEqual([
       'newTask',
       'editor',
@@ -25,8 +17,8 @@ describe('projectMenu', () => {
       'files',
       'move',
       'setup',
-      ...PROJECT_SETTINGS,
-      'settings:project-danger',
+      'settings',
+      'delete',
     ]);
   });
 
@@ -61,21 +53,15 @@ describe('projectMenu', () => {
     expect(label(false)).toMatchObject({ label: 'kit.rowMenu.reveal' });
   });
 
-  it('marks delete as danger and has it open «Небезпечна зона»', () => {
+  it('puts delete last, in the danger colour', () => {
     const last = projectMenu(base, t).at(-1);
-    expect(last).toMatchObject({ kind: 'item', id: 'settings:project-danger', danger: true, label: 'kit.rowMenu.deleteProject' });
+    expect(last).toMatchObject({ kind: 'item', id: 'delete', danger: true, label: 'kit.rowMenu.deleteProject' });
   });
 });
 
 describe('workspaceMenu', () => {
-  it('offers a task, a project, its settings sections and delete', () => {
-    expect(ids(workspaceMenu(t))).toEqual([
-      'newTask',
-      'newProject',
-      'settings:workspace-basics',
-      'settings:workspace-members',
-      'settings:workspace-danger',
-    ]);
+  it('offers a task, a project, its settings and delete', () => {
+    expect(ids(workspaceMenu(t))).toEqual(['newTask', 'newProject', 'settings', 'delete']);
   });
 });
 
@@ -106,8 +92,8 @@ describe('row menu shortcuts', () => {
     const entries = projectMenu(base, t);
     expect(shortcutItem(key('KeyE', { meta: true, shift: true }), entries)).toBe('editor');
     expect(shortcutItem(key('KeyR', { ctrl: true, alt: true }), entries)).toBe('reveal');
-    expect(shortcutItem(key('Comma', { meta: true }), entries)).toBe('settings:project-basics');
-    expect(shortcutItem(key('Comma', { meta: true }), workspaceMenu(t))).toBe('settings:workspace-basics');
+    expect(shortcutItem(key('Comma', { meta: true }), entries)).toBe('settings');
+    expect(shortcutItem(key('Comma', { meta: true }), workspaceMenu(t))).toBe('settings');
   });
 
   it('needs the exact modifiers: ⌘E is the session editor, not this one', () => {

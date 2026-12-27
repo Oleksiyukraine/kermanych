@@ -125,6 +125,8 @@ import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRouter } from 'vue-router';
 import { ONBOARDING_GROUPS, useOnboarding, type OnboardingCard } from 'stores/onboarding';
+import { useOrchestrator } from 'stores/orchestrator';
+import { useSettingsDialog } from 'stores/settings-dialog';
 import KModal from 'components/kit/KModal.vue';
 import KBtn from 'components/kit/KBtn.vue';
 
@@ -133,6 +135,8 @@ import KBtn from 'components/kit/KBtn.vue';
 // and turns a card's button into a routed navigation. Connecting code to the machine is the
 // project wizard's job, so no card here opens a setup act of its own.
 const onb = useOnboarding();
+const store = useOrchestrator();
+const settingsDialog = useSettingsDialog();
 const { t } = useI18n();
 const router = useRouter();
 
@@ -174,7 +178,7 @@ const groups = computed(() =>
       return {
         key: c.key,
         kind: c.kind,
-        route: c.route,
+        go: c.go,
         done: onb.isDone(c),
         title: t(`${ck}.title`),
         body: t(`${ck}.body`),
@@ -214,11 +218,17 @@ const help = computed(() =>
   })),
 );
 
-function runCard(card: Pick<OnboardingCard, 'kind' | 'route' | 'key'>): void {
+async function runCard(card: Pick<OnboardingCard, 'kind' | 'go' | 'key'>): Promise<void> {
+  onb.hide();
+  if ('workspaceSettings' in card.go) {
+    // Nothing selected names no workspace to invite into: say so rather than guess one.
+    if (!(await settingsDialog.openSelected('workspace', card.go.workspaceSettings))) {
+      store.notify(t('settings.dialog.pick.workspace'));
+      return;
+    }
+  } else void router.push(card.go);
   // Seeing the surface is the whole point of an ack card, so opening it ticks it.
   if (card.kind === 'ack') onb.markAck(card.key);
-  onb.hide();
-  void router.push(card.route);
 }
 
 function primary(): void {

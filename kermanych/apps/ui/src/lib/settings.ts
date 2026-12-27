@@ -1,16 +1,18 @@
 // apps/ui/src/lib/settings.ts
-// The Налаштування screen's registry and its pure logic.
+// The settings registry and its pure logic.
 //
-// ONE table (`SETTINGS_CATEGORIES`) drives four things: the scope switcher's
-// contents, the category rail, the pane heading and the URL segment. Adding a
-// category is one row here; the page's `v-if` for it is the only other edit.
+// ONE table (`SETTINGS_CATEGORIES`) drives the category rail, the pane heading and the
+// section's address (the URL segment of the app screen, the modal's section). Adding a
+// category is one row here; the `v-if` for it in its panel is the only other edit.
 // This mirrors lib/management.ts, which does the same for the Менеджмент tab.
 //
 // The three scopes are NOT cosmetic. They are the three places settings actually
-// live in this product, and the design's two-way Проєкт/Застосунок switch would
-// have had to lie about one of them: team membership hangs off the WORKSPACE (one
-// invitation opens every project in the group — see the workspaces migration), so
-// listing «Учасники» under a project would name the wrong owner of that data.
+// live in this product: team membership hangs off the WORKSPACE (one invitation opens
+// every project in the group — see the workspaces migration), so listing «Учасники»
+// under a project would name the wrong owner of that data. They never share a surface:
+// the app's settings are a screen (pages/SettingsPage.vue, the header gear), a project's
+// and a workspace's open in a modal from their sidebar row
+// (components/settings/SettingsDialog.vue, docs/specs/2026-12-27-settings-scopes-modal.md).
 //
 // Everything registered below is backed by real data. Most rows carry a read and a
 // write; «Гарячі клавіші» is a reference pane over something the application hard-codes,
@@ -28,9 +30,11 @@ import { EXPLORATORY_TESTER_AGENT_ID, INVESTIGATOR_AGENT_ID, MARKETER_AGENT_ID, 
 import type { AiAgentSkill, TriggerSource } from '@kermanych/cloud';
 
 export type SettingsScope = 'project' | 'workspace' | 'app';
+/** The scopes that open in the modal. */
+export type SettingsDialogScope = Exclude<SettingsScope, 'app'>;
 
 export interface SettingsCategory {
-  /** URL segment under /settings AND the rail's nav value. */
+  /** The section's address (for the app scope, the URL segment under /settings) AND the rail's nav value. */
   key: string;
   scope: SettingsScope;
   /** Irreversible actions. Renders in the danger colour, sorts last. */
@@ -40,8 +44,6 @@ export interface SettingsCategory {
 // The rail label, its second line and the pane subtitle are NOT stored here: the
 // registry is pure structure, and every visible string is a key derived from `key`
 // (`settings.categories.<key>.{label,sub,blurb}`) resolved at the callsite via t().
-
-export const SETTINGS_SCOPES: readonly SettingsScope[] = ['project', 'workspace', 'app'];
 
 export const SETTINGS_CATEGORIES: readonly SettingsCategory[] = [
   { key: 'project-basics', scope: 'project' },
@@ -66,28 +68,25 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategory[] = [
   { key: 'app-git', scope: 'app' },
 ];
 
-/** Where a bare /settings lands. */
-export const SETTINGS_DEFAULT_SECTION = 'project-basics';
+export function settingsCategories(scope: SettingsScope): readonly SettingsCategory[] {
+  return SETTINGS_CATEGORIES.filter((c) => c.scope === scope);
+}
 
 /**
- * The category a URL segment names, or the default. A stale bookmark and a typo
- * are the same case: land on something rather than render an empty pane.
+ * The category a key names WITHIN a scope, or the scope's first. A stale bookmark, a typo and
+ * another scope's key (an old `/settings/project-git`) are the same case: land on something
+ * rather than render an empty pane.
  */
-export function settingsSection(key: unknown): SettingsCategory {
-  const found = typeof key === 'string' ? SETTINGS_CATEGORIES.find((c) => c.key === key) : undefined;
-  // The default is a member of the table, so the non-null assertion cannot be
-  // wrong without the table itself being broken.
-  return found ?? SETTINGS_CATEGORIES.find((c) => c.key === SETTINGS_DEFAULT_SECTION)!;
-}
-
-/** The scope switcher's landing category — the first row of that scope. */
-export function settingsScopeEntry(scope: SettingsScope): SettingsCategory {
-  return SETTINGS_CATEGORIES.find((c) => c.scope === scope) ?? settingsSection(undefined);
+export function settingsSection(scope: SettingsScope, key: unknown): SettingsCategory {
+  const own = settingsCategories(scope);
+  // Every scope has rows, so the non-null assertion cannot be wrong without the table itself
+  // being broken.
+  return own.find((c) => c.key === key) ?? own[0]!;
 }
 
 /**
- * The project platform picker's choices, shared by the «Новий проєкт» modal and Settings →
- * Проєкт → «Основне» (docs/specs/2026-11-03-session-browser-preview.md, decision 9). `''` is
+ * The project platform picker's choices, shared by the «Новий проєкт» modal and the project's
+ * settings → «Основне» (docs/specs/2026-11-03-session-browser-preview.md, decision 9). `''` is
  * «Не визначено» (NULL in the cloud), listed last and the default for a new project.
  */
 export const PLATFORM_CHOICES: readonly { value: Platform | ''; labelKey: string }[] = [

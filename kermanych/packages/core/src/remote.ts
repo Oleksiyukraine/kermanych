@@ -2,7 +2,7 @@
 // this computer's agents through the operator's Tailscale tailnet.
 //
 // This module is what three parties agree on: the api (apps/api/src/remote), the desktop ui's
-// «Налаштування → Застосунок → Пульт» section and bottom-bar mark (apps/ui), and the phone client
+// «Налаштування → Пульт» section and bottom-bar mark (apps/ui), and the phone client
 // (apps/remote). Pure: no clock, no storage, no Tailscale shapes.
 
 import type { RpcExtensionUIRequest, RpcExtensionUIResponse, Session, SessionStatus, ToolDetail, ToolStat, TranscriptEntry } from "./types";

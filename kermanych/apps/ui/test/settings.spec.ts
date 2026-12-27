@@ -8,37 +8,36 @@ import {
   envRequiredKeys,
   folderState,
   setEnvValue,
-  settingsScopeEntry,
   settingsSection,
   SETTINGS_CATEGORIES,
-  SETTINGS_DEFAULT_SECTION,
   type EnvRow,
 } from '../src/lib/settings';
 
-// The pure half of the Налаштування screen. Everything asserted here is a
-// contract the pane cannot restate: which category a URL resolves to, when the
+// The pure half of the settings. Everything asserted here is a
+// contract the panes cannot restate: which category a key resolves to, when the
 // save bar lights up, and — the load-bearing one — exactly what a PUT
 // /projects/:id/env carries after the operator has edited the table.
 
 describe('settingsSection', () => {
-  it('resolves a known key', () => {
-    expect(settingsSection('workspace-members').key).toBe('workspace-members');
+  it('resolves a known key of its scope', () => {
+    expect(settingsSection('workspace', 'workspace-members').key).toBe('workspace-members');
   });
 
   // A stale bookmark, a hand-typed URL and a bare /settings are the same case:
   // land on something rather than render an empty pane.
-  it('falls back to the default for missing, unknown and non-string keys', () => {
-    for (const bad of [undefined, null, '', 'nope', 42, ['project-basics']]) {
-      expect(settingsSection(bad).key).toBe(SETTINGS_DEFAULT_SECTION);
+  it('falls back to the scope’s first category for missing, unknown and non-string keys', () => {
+    for (const bad of [undefined, null, '', 'nope', 42, ['app-voice']]) {
+      expect(settingsSection('app', bad).key).toBe('app-general');
+      expect(settingsSection('project', bad).key).toBe('project-basics');
+      expect(settingsSection('workspace', bad).key).toBe('workspace-basics');
     }
   });
-});
 
-describe('settingsScopeEntry', () => {
-  it('lands on the first category of the scope', () => {
-    expect(settingsScopeEntry('project').key).toBe('project-basics');
-    expect(settingsScopeEntry('workspace').key).toBe('workspace-basics');
-    expect(settingsScopeEntry('app').key).toBe('app-general');
+  // The app screen used to hold all three scopes, and the last visited address is restored on
+  // start: an old one must open the app's settings, not a project section with no project.
+  it('never answers with another scope’s category', () => {
+    expect(settingsSection('app', 'project-git').key).toBe('app-general');
+    expect(settingsSection('project', 'workspace-danger').key).toBe('project-basics');
   });
 });
 
@@ -58,41 +57,20 @@ describe('SETTINGS_CATEGORIES', () => {
     expect(scopes).toEqual(firstSeen.flatMap((s) => scopes.filter((x) => x === s)));
   });
 
-  // «ШІ-команда» used to be three rows here (project-agents / project-triggers /
-  // project-skills). It is its own top-nav screen now (lib/ai-team.ts, pages/AiTeamPage.vue),
-  // so the settings registry must not carry them any more — a stale bookmark for one lands on
-  // the default like any other typo.
-  it('no longer carries the AI-team rows, which moved to their own screen', () => {
+  // «ШІ-команда» and Хелпери used to be rows here. They are a top-nav screen of their own now
+  // (lib/ai-team.ts, pages/AiTeamPage.vue), and the agent catalogue is per-project data, so the
+  // settings registry must not carry them any more.
+  it('no longer carries the rows that moved to the AI-team screen', () => {
     const keys = SETTINGS_CATEGORIES.map((c) => c.key);
-    for (const gone of ['project-agents', 'project-triggers', 'project-skills']) {
+    for (const gone of ['project-agents', 'project-triggers', 'project-skills', 'app-agents', 'app-helpers']) {
       expect(keys).not.toContain(gone);
-      expect(settingsSection(gone).key).toBe(SETTINGS_DEFAULT_SECTION);
     }
-  });
-
-  // The agent catalogue used to be an APP pane over `AGENTS`, on the grounds that the
-  // registry is a compile-time constant. An agent's instruction and its skills are now
-  // per-project cloud rows, so there is nothing app-wide left to show and no app-scoped
-  // row to reach: the whole section is gone, not merely relabelled.
-  it('has no app-scoped agents section', () => {
-    expect(SETTINGS_CATEGORIES.some((c) => c.key === 'app-agents')).toBe(false);
-    // A stale /settings/app-agents bookmark is a typo like any other: it lands on the default.
-    expect(settingsSection('app-agents').key).toBe(SETTINGS_DEFAULT_SECTION);
-  });
-
-  // Хелпери left the app scope for the «ШІ-команда» screen (its own read-only Довідка row).
-  // A stale /settings/app-helpers bookmark is a typo like any other: it lands on the default.
-  it('no longer carries the helper catalogue — it moved to the AI-team screen', () => {
-    expect(SETTINGS_CATEGORIES.some((c) => c.key === 'app-helpers')).toBe(false);
-    expect(settingsSection('app-helpers').key).toBe(SETTINGS_DEFAULT_SECTION);
   });
 
   // The default launch model is per-project cloud config, written through the same projects
   // patch as branches and conventions, so the pane lives at the project scope.
   it('carries the launch defaults at the project scope', () => {
-    const defaults = settingsSection('project-defaults');
-    expect(defaults.key).toBe('project-defaults');
-    expect(defaults.scope).toBe('project');
+    expect(settingsSection('project', 'project-defaults').key).toBe('project-defaults');
   });
 });
 

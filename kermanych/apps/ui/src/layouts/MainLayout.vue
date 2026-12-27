@@ -245,16 +245,14 @@
         <!-- «Надіслати відгук» (docs/specs/2026-11-13-feedback-form.md): always on screen, so a
              bug can be reported from the screen it happened on. -->
         <KIconButton :title="t('feedback.open')" :active="feedback.open" @click="feedback.show()"><KIcon name="feedback" /></KIconButton>
-        <!-- ONE gear, into pages/SettingsPage.vue. It used to be three controls —
-             a workspace ⚙, a project ⚙ and a `$` for the `.env` — each opening its
-             own modal; the settings screen holds all three behind a scope switcher,
-             so the cluster no longer has to grow a button per scope. The target
-             follows the sidebar selection, which is the scope the operator is
-             already looking at. -->
+        <!-- The gear is ALWAYS the app's own settings (pages/SettingsPage.vue), whatever is
+             selected. A project's and a workspace's open from their sidebar row, in a modal
+             (docs/specs/2026-12-27-settings-scopes-modal.md): one icon that led to three places
+             was the thing new users got lost in. -->
         <KIconButton
           :active="route.name === 'settings'"
-          :title="settingsHint"
-          @click="openSettings"
+          :title="t('common.nav.settingsApp')"
+          @click="goSettings('app-general')"
         >⚙</KIconButton>
         <!-- Theme toggle. Stays in the shell rather than moving into the settings
              screen with the rest of the app scope: it is a one-click answer to
@@ -417,18 +415,16 @@
         @click="refreshGitNow()"
       ><span class="k-glyph" :class="{ 'shell__foot-spin': refreshing || fetchingGit }" aria-hidden="true">↻</span></button>
       <span class="shell__foot-spacer"></span>
-      <!-- The path is a STATUS read-out that doubles as the way to change it. It
-           used to open the directory picker straight from here, which put the
-           binding in two places once the settings screen grew its own; the picker
-           lives with the rest of the project's «Основне» now, and this jumps
-           there. -->
+      <!-- The path is a STATUS read-out that doubles as the way to change it: the picker lives
+           with the rest of the project's «Основне», and this opens it. With the sidebar hidden
+           it is also the project's settings within reach of the mouse. -->
       <button
         v-if="store.selectedProjectId"
         type="button"
         class="shell__foot-btn shell__foot-folder"
         v-tip="isBound ? t('common.nav.changeInSettings', { label: contextLabel }) : BIND_HINT"
         :aria-label="isBound ? t('common.nav.changeFolder') : t('common.nav.bindFolder')"
-        @click="goSettings('project-basics')"
+        @click="settingsDialog.openSelected('project')"
       >
         <span class="shell__foot-folder-path mono">{{ contextLabel }}</span>
       </button>
@@ -505,7 +501,7 @@
         />
         <!-- What the project ships (docs/specs/2026-11-03-session-browser-preview.md, decision
              9): back-end and mobile get no session browser and no preview. Defaults to
-             «Не визначено»; Settings → Проєкт → «Основне» changes it later. -->
+             «Не визначено»; the project's settings → «Основне» change it later. -->
         <KSelect
           v-model="createPlatform"
           :label="t('settings.project.platform')"
@@ -590,10 +586,14 @@
          (design/onboarding.html). Every card routes to its surface on its own. -->
     <OnboardingChecklist />
 
+    <!-- A project's or a workspace's settings over the current screen, opened through
+         stores/settings-dialog.ts. -->
+    <SettingsDialog />
+
     <!-- PROJECT WIZARD — hosted once and opened through the onboarding store: the sidebar's
-         «+», the welcome screen, the board's first «Запустити» and Settings' binding of an
-         unbound project (docs/specs/2026-11-18-first-run-and-project-wizard.md). Keyed by the
-         open, so each one starts from step 1. -->
+         «+», the welcome screen, the board's first «Запустити» and the project settings' binding
+         of an unbound project (docs/specs/2026-11-18-first-run-and-project-wizard.md). Keyed by
+         the open, so each one starts from step 1. -->
     <ProjectWizard
       v-if="onb.wizard"
       :key="onb.wizardSeq"
@@ -709,7 +709,7 @@ import { useOmpCheck } from '../stores/omp-check';
 import KRailItem, { type RailProject } from 'components/kit/KRailItem.vue';
 import KWorkspaceRow from 'components/kit/KWorkspaceRow.vue';
 import KRowMenu from 'components/kit/KRowMenu.vue';
-import { IS_MAC, MOVE_PREFIX, SETTINGS_PREFIX, moveMenu, projectMenu, shortcutItem, workspaceMenu, type RowMenuEntry, type RowMenuRequest } from '../lib/row-menu';
+import { IS_MAC, MOVE_PREFIX, moveMenu, projectMenu, shortcutItem, workspaceMenu, type RowMenuEntry, type RowMenuRequest } from '../lib/row-menu';
 import { overlayOnScreen } from '../composables/useOverlayOpen';
 import { isTyping } from '../lib/typing';
 import KTopNav from 'components/kit/KTopNav.vue';
@@ -743,6 +743,8 @@ import JiraMergePrompt from 'components/jira/JiraMergePrompt.vue';
 import LinearMergePrompt from 'components/linear/LinearMergePrompt.vue';
 import PlaneMergePrompt from 'components/plane/PlaneMergePrompt.vue';
 import AssistantLauncher from 'components/assistant/AssistantLauncher.vue';
+import SettingsDialog from 'components/settings/SettingsDialog.vue';
+import { useSettingsDialog } from 'stores/settings-dialog';
 import OnboardingChecklist from 'components/onboarding/OnboardingChecklist.vue';
 import ProjectWizard from 'components/onboarding/ProjectWizard.vue';
 import { useOnboarding } from 'stores/onboarding';
@@ -790,6 +792,7 @@ const projectDocs = useProjectDocs();
 const onb = useOnboarding();
 const feedback = useFeedback();
 const taskEditor = useTaskEditor();
+const settingsDialog = useSettingsDialog();
 const notifications = useNotificationCenter();
 const nailGame = useNailGame();
 // Its lobby is joined with the shell, so the dot shows while the game is closed.
@@ -1576,8 +1579,8 @@ const isBound = computed(() => !!selectedProject.value?.localRepoPath);
 // every disabled affordance, so the copy cannot drift.
 const BIND_HINT = computed(() => t('common.nav.bindHint'));
 
-// The picker, its three refusals and the write itself moved to
-// pages/SettingsPage.vue with the rest of the project's «Основне»: the footer
+// The picker, its three refusals and the write itself live in
+// components/settings/ProjectSettings.vue with the rest of the project's «Основне»: the footer
 // path below is a read-out that links there.
 
 // The folder is the one the file dock browses (useFileSource): an agent's worktree while one is
@@ -1845,25 +1848,9 @@ const { run: submitCreate, busy: createProjectBusy } = useAsyncAction(
   { onError: (e) => (createError.value = errorText(e)) },
 );
 
-// SETTINGS ENTRY. Five modals used to live in this layout — the workspace's name,
-// colour and team, the project's config, its `.env`, the project delete and the
-// sign-out. They are one screen now (pages/SettingsPage.vue), so the shell keeps
-// only the ways IN: the header gear, the footer's folder path and the account
-// tile.
-//
-// The workspace in SCOPE, which the gear falls back to. Set both by a
-// workspace-row click and by selecting a project (orchestrator.selectProject
-// resolves the group), so it is there whenever anything in the tree is selected.
-// Undefined for a workspace the cloud list no longer holds — access revoked
-// mid-session — and the gear then lands on the app scope rather than on a group
-// we cannot name.
-const scopedWorkspace = computed(() =>
-  store.selectedWorkspaceId ? projects.workspaceById.get(store.selectedWorkspaceId) : undefined,
-);
-
-// Guarded so a second click on the gear — or on the folder path while already on
-// «Основне» — is not a fresh navigation onto the same record, which would remount
-// the pane and drop an unsaved draft.
+// The app settings' ways in: the header gear, the account tile, «Пульт» in the footer. Guarded so
+// a second click is not a fresh navigation onto the same record, which would remount the pane and
+// drop an unsaved draft.
 function goSettings(section: string): void {
   if (route.name === 'settings' && route.params.section === section) return;
   void router.push({ name: 'settings', params: { section } });
@@ -1922,16 +1909,6 @@ function closeRowMenu(refocus: boolean): void {
   if (refocus) back?.focus();
 }
 
-// Settings, «Термінал» and «Файли» work on the SELECTED row, so they select it first; every other
-// item runs on the row's own id and leaves the selection alone (decision 8).
-function selectForMenu(m: RowMenuTarget): void {
-  if (m.kind === 'project') {
-    if (store.selectedProjectId !== m.id) selectProject(m.id);
-  } else if (store.selectedWorkspaceId !== m.id || store.selectedProjectId) {
-    selectWorkspace(m.id);
-  }
-}
-
 function onRowMenuSelect(id: string): void {
   const m = rowMenu.value;
   if (!m) return;
@@ -1945,9 +1922,10 @@ function onRowMenuSelect(id: string): void {
 }
 
 function runRowItem(m: RowMenuTarget, id: string): void {
-  if (id.startsWith(SETTINGS_PREFIX)) {
-    selectForMenu(m);
-    goSettings(id.slice(SETTINGS_PREFIX.length));
+  // Every section of the row's settings, over the current screen; «Видалити…» opens the same modal
+  // on «Небезпечна зона».
+  if (id === 'settings' || id === 'delete') {
+    void settingsDialog.open({ scope: m.kind, id: m.id, ...(id === 'delete' ? { section: `${m.kind}-danger` } : {}) });
     return;
   }
   if (m.kind === 'workspace') {
@@ -1960,6 +1938,8 @@ function runRowItem(m: RowMenuTarget, id: string): void {
     if (canDropProject(m.id, target, projects.projects)) void moving.run(m.id, target);
     return;
   }
+  // «Термінал» and «Файли» show the SELECTED project, so they select it first; every other item
+  // runs on the row's own id and leaves the selection alone (decision 8).
   switch (id) {
     case 'newTask':
       taskEditor.openTaskEditor({ origin: 'agents', seed: { repos: [m.id], mode: 'task' }, workspaceId: store.projectWorkspace[m.id] });
@@ -1975,11 +1955,11 @@ function runRowItem(m: RowMenuTarget, id: string): void {
       void pulling.run(m.id);
       break;
     case 'terminal':
-      selectForMenu(m);
+      if (store.selectedProjectId !== m.id) selectProject(m.id);
       showTerminal();
       break;
     case 'files':
-      selectForMenu(m);
+      if (store.selectedProjectId !== m.id) selectProject(m.id);
       if (!store.fileManagerVisible) store.toggleFileManager(store.fileManagerSide);
       break;
     case 'connect':
@@ -2013,7 +1993,8 @@ const selectedRowTarget = computed<RowMenuTarget | undefined>(() => {
     const p = tiles.find((x) => x.id === pid);
     return p ? { kind: 'project', id: p.id, label: p.name, state: p.state } : undefined;
   }
-  const ws = scopedWorkspace.value;
+  // Missing for a workspace the cloud list no longer holds — access revoked mid-session.
+  const ws = store.selectedWorkspaceId ? projects.workspaceById.get(store.selectedWorkspaceId) : undefined;
   return ws ? { kind: 'workspace', id: ws.id, label: ws.name } : undefined;
 });
 
@@ -2029,31 +2010,6 @@ function onRowHotkey(e: KeyboardEvent): void {
 }
 onMounted(() => window.addEventListener('keydown', onRowHotkey));
 onBeforeUnmount(() => window.removeEventListener('keydown', onRowHotkey));
-
-// The gear opens the scope the operator is ALREADY looking at: a project if one is
-// selected, otherwise its group, otherwise the machine. The scope switcher inside
-// the screen covers the rest, which is why the header needs one gear where it used
-// to carry two plus a `$`.
-function openSettings(): void {
-  goSettings(
-    store.selectedProjectId
-      ? 'project-basics'
-      : scopedWorkspace.value
-        ? 'workspace-basics'
-        : 'app-general',
-  );
-}
-
-// The gear's tooltip AND its accessible name, one string so they cannot drift:
-// KIconButton routes `title` into both `v-tip` and `aria-label`, so this is the
-// whole accessible name of an otherwise wordless ⚙. It names the scope it opens,
-// which keeps that name inside the accessible name (WCAG 2.5.3, Label in Name) —
-// what a voice-control user needs to ask for it.
-const settingsHint = computed(() => {
-  if (store.selectedProjectId) return t('common.nav.settingsProject', { name: selectedName.value });
-  const ws = scopedWorkspace.value;
-  return ws ? t('common.nav.settingsWorkspace', { name: ws.name }) : t('common.nav.settingsApp');
-});
 
 // ACCOUNT — the rail tile and the sign-out modal name the same person: the GitHub handle
 // first (that is what the board prints beside a task), the display name next, and a short

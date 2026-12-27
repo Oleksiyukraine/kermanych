@@ -57,12 +57,12 @@ const routes: RouteRecordRaw[] = [
       { path: 'synergy', name: 'synergy', component: () => import('pages/SynergyPage.vue'), meta: { public: false } },
       // «Тестування» (docs/specs/2026-12-02-testing-scenarios.md; design docs/design/2026-12-02-testing).
       { path: 'testing', name: 'testing', component: () => import('pages/TestingPage.vue'), meta: { public: false } },
-      // Налаштування is ONE record with the category in a param, not a nested
-      // shell like Менеджмент below: all eleven categories share a single
-      // component, because the save bar and the draft they queue into are one
-      // piece of state. `:section?` keeps a bare /settings resolvable, and
-      // `settingsSection()` (lib/settings.ts) maps an unknown or missing segment
-      // onto the default rather than rendering an empty pane.
+      // The app's settings are ONE record with the category in a param, not a nested
+      // shell like Менеджмент below: every category shares a single component.
+      // `:section?` keeps a bare /settings resolvable, and `settingsSection()`
+      // (lib/settings.ts) maps an unknown or missing segment onto the first one rather
+      // than rendering an empty pane. A project's and a workspace's settings have no
+      // address: they are a modal (stores/settings-dialog.ts).
       {
         path: 'settings/:section?',
         name: 'settings',

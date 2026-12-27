@@ -64,6 +64,7 @@ import { useHomeTodo } from './home-todo';
 import { useOrchestrator } from './orchestrator';
 import { useProjects } from './projects';
 import { useSchedules } from './schedules';
+import { useSettingsDialog } from './settings-dialog';
 
 export type CukCardState = 'pending' | 'running' | 'done' | 'cancelled';
 
@@ -117,6 +118,7 @@ export const useCukChat = defineStore('cuk-chat', () => {
   const homeTodo = useHomeTodo();
   const auth = useAuth();
   const overlay = useAssistantOverlay();
+  const settingsDialog = useSettingsDialog();
   const schedules = useSchedules();
 
   const entries = ref<CukEntry[]>([]);
@@ -467,7 +469,15 @@ export const useCukChat = defineStore('cuk-chat', () => {
         result('warn', globalTr.t('cuk.result.placeMissing', { place: action.place }));
         return;
       }
-      await go(place.to);
+      if ('to' in place) await go(place.to);
+      else {
+        const { scope, section } = place.settings;
+        if (!(await settingsDialog.openSelected(scope, section))) {
+          result('warn', globalTr.t(`settings.dialog.pick.${scope}`));
+          return;
+        }
+        overlay.close();
+      }
       result('info', globalTr.t('cuk.result.navigated', { place: place.label }));
       return;
     }

@@ -29,8 +29,8 @@ export interface OnboardingCard {
   // `auto` reads done off real state and cannot be toggled by hand; `ack` is a persisted
   // "I've seen it" tick the operator owns.
   kind: 'auto' | 'ack';
-  // Where the card's button goes.
-  route: OnboardingRoute;
+  // Where the card's button goes: a screen, or a section of the selected workspace's settings.
+  go: OnboardingRoute | { workspaceSettings: string };
 }
 
 export interface OnboardingGroup {
@@ -48,27 +48,27 @@ export const ONBOARDING_GROUPS: readonly OnboardingGroup[] = [
     key: 'run',
     required: true,
     cards: [
-      { key: 'task', kind: 'auto', route: { name: 'agents' } },
-      { key: 'watch', kind: 'ack', route: { name: 'agents' } },
-      { key: 'diff', kind: 'ack', route: { name: 'agents' } },
-      { key: 'accept', kind: 'ack', route: { name: 'agents' } },
+      { key: 'task', kind: 'auto', go: { name: 'agents' } },
+      { key: 'watch', kind: 'ack', go: { name: 'agents' } },
+      { key: 'diff', kind: 'ack', go: { name: 'agents' } },
+      { key: 'accept', kind: 'ack', go: { name: 'agents' } },
     ],
   },
   {
     key: 'teach',
     required: false,
     cards: [
-      { key: 'skill', kind: 'ack', route: { name: 'ai-team', params: { section: 'skills' } } },
-      { key: 'trigger', kind: 'ack', route: { name: 'ai-team', params: { section: 'triggers' } } },
-      { key: 'helper', kind: 'ack', route: { name: 'ai-team', params: { section: 'helpers' } } },
+      { key: 'skill', kind: 'ack', go: { name: 'ai-team', params: { section: 'skills' } } },
+      { key: 'trigger', kind: 'ack', go: { name: 'ai-team', params: { section: 'triggers' } } },
+      { key: 'helper', kind: 'ack', go: { name: 'ai-team', params: { section: 'helpers' } } },
     ],
   },
   {
     key: 'team',
     required: false,
     cards: [
-      { key: 'invite', kind: 'ack', route: { name: 'settings', params: { section: 'workspace-members' } } },
-      { key: 'jira', kind: 'ack', route: { name: 'management-integrations' } },
+      { key: 'invite', kind: 'ack', go: { workspaceSettings: 'workspace-members' } },
+      { key: 'jira', kind: 'ack', go: { name: 'management-integrations' } },
     ],
   },
 ];

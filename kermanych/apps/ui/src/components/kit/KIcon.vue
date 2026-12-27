@@ -70,6 +70,7 @@ export type KIconName =
   | 'info'
   | 'moreVertical'
   | 'folder'
+  | 'sliders'
   | 'sparkles'
   | 'lock';
 </script>
@@ -309,6 +310,10 @@ const ICONS: Record<KIconName, readonly string[]> = {
   moreVertical: ['M11 12a1 1 0 1 0 2 0a1 1 0 1 0-2 0', 'M11 5a1 1 0 1 0 2 0a1 1 0 1 0-2 0', 'M11 19a1 1 0 1 0 2 0a1 1 0 1 0-2 0'],
   // «Показати теку» in the same menu — Lucide's folder.
   folder: ['M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z'],
+  // «Налаштування» of a project or a workspace in the same menu — Lucide's sliders-horizontal, and
+  // not a gear on purpose: the gear is the app's own settings, always
+  // (docs/specs/2026-12-27-settings-scopes-modal.md).
+  sliders: ['M10 5H3', 'M12 19H3', 'M14 3v4', 'M16 17v4', 'M21 12h-9', 'M21 19h-5', 'M21 5h-7', 'M8 10v4', 'M8 12H3'],
   // ШІ-підказка «Пульта» — Lucide's sparkles: «ask the AI» without starting a session, which is
   // what KAiMark's «ШІ» badge promises (docs/specs/2026-12-14-remote-ai-hint.md, decision 1).
   sparkles: [

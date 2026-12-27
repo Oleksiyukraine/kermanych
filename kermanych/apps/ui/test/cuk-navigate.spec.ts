@@ -4,6 +4,7 @@ import { createPinia, setActivePinia } from 'pinia';
 import type { RouteLocationRaw, Router } from 'vue-router';
 import type { CukAction } from '@kermanych/core';
 import { useCukChat } from '../src/stores/cuk-chat';
+import { useSettingsDialog } from '../src/stores/settings-dialog';
 
 const rows = [
   { id: 'a', name: 'Alpha', workspaceId: 'w' },
@@ -24,7 +25,7 @@ const local = reactive({
 let actions: CukAction[] = [];
 
 vi.mock('../src/boot/i18n', () => ({ globalTr: { t: (k: string) => k } }));
-vi.mock('../src/lib/telemetry', () => ({ trackFeature: () => undefined }));
+vi.mock('../src/lib/telemetry', () => ({ trackFeature: () => undefined, trackModalScreen: () => () => undefined }));
 vi.mock('../src/lib/preview', () => ({ IS_PREVIEW: true }));
 vi.mock('../src/lib/api', () => ({
   api: {
@@ -74,6 +75,18 @@ describe('ЦУК navigates after its own scope change', () => {
     await answer({ kind: 'scope.select', project: 'Beta' }, { kind: 'navigate', place: 'testing:settings' });
     expect(local.selectedProjectId).toBe('b');
     expect(pushed).toEqual([{ name: 'testing', query: { settings: 'b' } }]);
+  });
+
+  it('opens the settings modal of the project it has just selected, over the current screen', async () => {
+    await answer({ kind: 'scope.select', project: 'Beta' }, { kind: 'navigate', place: 'settings:project-git' });
+    expect(useSettingsDialog().target).toEqual({ scope: 'project', id: 'b', section: 'project-git' });
+    expect(pushed).toEqual([]);
+  });
+
+  it('asks to pick a project when a workspace is selected and a project’s settings are asked for', async () => {
+    const lines = await answer({ kind: 'scope.select', workspace: 'Work' }, { kind: 'navigate', place: 'settings:project-git' });
+    expect(useSettingsDialog().target).toBeUndefined();
+    expect(lines).toContain('warn settings.dialog.pick.project');
   });
 
   it('says the place is missing when the new scope has none, instead of opening the old project’s', async () => {

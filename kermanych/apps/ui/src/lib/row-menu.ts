@@ -4,7 +4,6 @@
 // down in test/row-menu.spec.ts rather than by clicking through the states. MainLayout owns
 // what each id does; KRowMenu only draws the list.
 import type { KIconName } from '../components/kit/KIcon.vue';
-import { SETTINGS_CATEGORIES, type SettingsScope } from './settings';
 import type { AnchorRect } from './menu';
 
 // What a row hands up when its menu is asked for: where to pin it, the «⋮» that opened it (none
@@ -40,7 +39,7 @@ export interface RowShortcut {
 export const IS_MAC = typeof navigator !== 'undefined' && /Mac/.test(navigator.platform);
 
 // By item id; the same id means the same thing in the project and the workspace menu («Нова
-// задача», the first settings section). Terminal and files are the app's existing bindings.
+// задача», «Налаштування»). Terminal and files are the app's existing bindings.
 export const ROW_SHORTCUTS: Readonly<Record<string, RowShortcut>> = {
   newTask: { code: 'KeyN', key: 'N', alt: true },
   editor: { code: 'KeyE', key: 'E', shift: true },
@@ -49,8 +48,7 @@ export const ROW_SHORTCUTS: Readonly<Record<string, RowShortcut>> = {
   pull: { code: 'KeyP', key: 'P', shift: true },
   terminal: { code: 'Backquote', key: '`', ctrl: true },
   files: { code: 'KeyB', key: 'B' },
-  'settings:project-basics': { code: 'Comma', key: ',' },
-  'settings:workspace-basics': { code: 'Comma', key: ',' },
+  settings: { code: 'Comma', key: ',' },
 };
 
 // «⌥⌘N» on a Mac, «Ctrl+Alt+N» elsewhere — the way each platform writes its own menus.
@@ -99,28 +97,18 @@ export type RowMenuEntry =
 
 type T = (key: string, named?: Record<string, unknown>) => string;
 
-/** A settings item's id: the section key it opens. */
-export const SETTINGS_PREFIX = 'settings:';
 /** «Перемістити у воркспейс…» list: one id per target workspace. */
 export const MOVE_PREFIX = 'moveTo:';
 
-function settingsEntries(scope: Exclude<SettingsScope, 'app'>, deleteLabel: string, t: T): RowMenuEntry[] {
-  const sections = SETTINGS_CATEGORIES.filter((c) => c.scope === scope);
-  const danger = sections.find((c) => c.danger);
+// The foot of both menus. One item for every setting of the row: the modal it opens lists the
+// sections (docs/specs/2026-12-27-settings-scopes-modal.md). Deleting stays in that modal's
+// «Небезпечна зона» with its owner check and confirmation (decision 7): this item only opens it.
+function settingsEntries(deleteLabel: string, t: T): RowMenuEntry[] {
   return [
     { kind: 'separator' },
-    { kind: 'heading', label: t('kit.rowMenu.settings') },
-    ...sections
-      .filter((c) => !c.danger)
-      .map((c): RowMenuEntry => ({ kind: 'item', id: SETTINGS_PREFIX + c.key, label: t(`settings.categories.${c.key}.label`) })),
-    // Deleting stays in «Небезпечна зона» with its owner check and confirmation (decision 7):
-    // this item only opens it.
-    ...(danger
-      ? ([
-          { kind: 'separator' },
-          { kind: 'item', id: SETTINGS_PREFIX + danger.key, label: deleteLabel, glyph: '✕', danger: true },
-        ] satisfies RowMenuEntry[])
-      : []),
+    { kind: 'item', id: 'settings', label: t('kit.rowMenu.settings'), icon: 'sliders' },
+    { kind: 'separator' },
+    { kind: 'item', id: 'delete', label: deleteLabel, glyph: '✕', danger: true },
   ];
 }
 
@@ -162,14 +150,14 @@ export function projectMenu(ctx: ProjectMenuContext, t: T): RowMenuEntry[] {
   }
   // How fully the project is set up (docs/specs/2026-12-25-cuk-setup-and-feature-advice.md, decision 6).
   if (ctx.state !== 'orphan') entries.push({ kind: 'item', id: 'setup', label: t('kit.rowMenu.setup'), glyph: '✓' });
-  return [...entries, ...settingsEntries('project', t('kit.rowMenu.deleteProject'), t)];
+  return [...entries, ...settingsEntries(t('kit.rowMenu.deleteProject'), t)];
 }
 
 export function workspaceMenu(t: T): RowMenuEntry[] {
   return [
     { kind: 'item', id: 'newTask', label: t('kit.rowMenu.newWorkspaceTask'), icon: 'plus' },
     { kind: 'item', id: 'newProject', label: t('kit.rowMenu.newProject'), icon: 'folder' },
-    ...settingsEntries('workspace', t('kit.rowMenu.deleteWorkspace'), t),
+    ...settingsEntries(t('kit.rowMenu.deleteWorkspace'), t),
   ];
 }
 

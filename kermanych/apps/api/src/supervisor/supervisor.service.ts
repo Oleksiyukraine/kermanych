@@ -7317,7 +7317,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     if (recordSelfInstall(this.registry, s, [{ command, at, nth }])) this.pushUpdate(id);
   }
 
-  // Settings → Проєкт → «Файли сесії» (docs/specs/2026-12-03-project-worktree-setup.md, decision 4):
+  // Project settings → «Файли сесії» (docs/specs/2026-12-03-project-worktree-setup.md, decision 4):
   // `.kermanych/worktree.json` as a new worktree would get it — read from the ref a launch forks
   // from, after the same bounded fetch — with the preview's `setup` beside it and the open setup
   // card. A cloud that does not answer leaves the card unknown, never the file.
@@ -7362,8 +7362,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
       projectId,
       title: en ? "Set up worktree preparation" : "Налаштувати підготовку worktree",
       description: en
-        ? "Write `.kermanych/worktree.json`: the command that prepares every new worktree of the project (dependencies, code generation) before the agent's first prompt. The PR holds only this file and the documentation the project's documentation policy requires. Started from Settings → Project → Session files."
-        : "Записати `.kermanych/worktree.json`: команду, яка готує кожен новий worktree проєкту (залежності, генерація) до першого промпту агента. PR — лише з цим файлом і документацією, якої вимагає політика документації проєкту. Запущено з Налаштування → Проєкт → «Файли сесії».",
+        ? "Write `.kermanych/worktree.json`: the command that prepares every new worktree of the project (dependencies, code generation) before the agent's first prompt. The PR holds only this file and the documentation the project's documentation policy requires. Started from Project settings → Session files."
+        : "Записати `.kermanych/worktree.json`: команду, яка готує кожен новий worktree проєкту (залежності, генерація) до першого промпту агента. PR — лише з цим файлом і документацією, якої вимагає політика документації проєкту. Запущено з Налаштування проєкту → «Файли сесії».",
       kind: WORKTREE_SETUP_CARD_KIND,
       prefix: "chore",
       branchSlug: WORKTREE_SETUP_BRANCH_SLUG,

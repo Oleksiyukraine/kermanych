@@ -75,7 +75,7 @@ Bitbucket і бачить порожній застосунок, доки не �
 
 | Подія | Де надсилається | Властивості | Воронка |
 |---|---|---|---|
-| `$pageview` | `router/index.ts` (`afterEach`) | `screen`, `section` | 4 |
+| `$pageview` | `router/index.ts` (`afterEach`); `stores/settings-dialog.ts` (модалка налаштувань проєкту чи воркспейсу — `screen = settings`, `section = project-…` / `workspace-…`, як коли це був екран) | `screen`, `section` | 4 |
 | `sign_in_started` | `pages/LoginPage.vue` (`signIn`) | `provider` | 1 |
 | `sign_in_failed` | `pages/LoginPage.vue` (`signIn`, catch) | `provider`, `error` (очищений текст) | 1, 5 |
 | `sign_in_completed` | `router/index.ts` (watcher `auth.user`; повернення OAuth у веб-збірці) | `provider` | 1, 2 |

@@ -82,6 +82,9 @@ the header, then the right settings section, or the right button in the footer.
    «+» did), group «Налаштування»: Основне, Учасники, then «Видалити воркспейс…» (danger,
    opens «Небезпечна зона»).
    Rejected: collapse/expand-all items.
+   *Superseded for the settings, here and in decisions 4, 6 and 8, by
+   `2026-12-27-settings-scopes-modal.md`: one «Налаштування» item that opens a modal for the row,
+   without selecting it.*
 6. **Settings links: each section is its own item** under a «Налаштування» heading in the
    menu. Rejected: one «Налаштування» item; a «Налаштування ›» submenu.
 7. **Delete items only lead to «Небезпечна зона»**; no new delete logic, no second
