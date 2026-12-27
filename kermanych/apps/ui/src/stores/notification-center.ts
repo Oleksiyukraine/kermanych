@@ -9,8 +9,8 @@
 // - this machine's schedule slips (stores/schedules.ts): a reminder fired, an agent run ended, a
 //   run skipped or failed. Each that arrives gets a toast, a Dock bounce and, while the window is
 //   unfocused, a system notification;
-// - this machine's «Поради» (stores/advice.ts): a project's setup is not finished. Not urgent, so only
-//   a toast, held back until the window has focus
+// - this machine's «Поради» (stores/advice.ts): a project's setup is not finished, or a feature stays
+//   unused. Not urgent, so only a toast, held back until the window has focus
 //   (docs/specs/2026-12-25-cuk-setup-and-feature-advice.md, decisions 1 and 2).
 // The column's head also switches to «Розклад», the task list, and «Оновлення», this build's
 // changelog (docs/specs/2026-11-16-changelog-tab.md); what the column opens over the
@@ -60,7 +60,7 @@ import { useSchedules } from './schedules';
 import { IS_PREVIEW } from '../lib/preview';
 import { globalTr } from '../boot/i18n';
 import { bounceDock } from '../lib/dock';
-import { setupAdviceText } from '../lib/advice';
+import { adviceText } from '../lib/advice';
 import { reasonText } from '../lib/schedules';
 import { track } from '../lib/telemetry';
 import { feedInScope, isUnseen, mergeFeed, type NotificationItem } from '../lib/notification-feed';
@@ -257,10 +257,9 @@ export const useNotificationCenter = defineStore('notification-center', () => {
   }
 
   function toastAdvice(a: Advice): void {
-    if (a.kind !== 'setup') return;
     const project = projects.projects.find((p) => p.id === a.projectId)?.name ?? ui.projects.find((p) => p.id === a.projectId)?.name ?? '';
     track('advice_shown', { kind: a.kind, code: a.code });
-    ui.notify(setupAdviceText(globalTr.t.bind(globalTr), a, project), 'info', TOAST_MS, {
+    ui.notify(adviceText(globalTr.t.bind(globalTr), a, project), 'info', TOAST_MS, {
       label: globalTr.t('cuk.notifications.view'),
       run: () => {
         advice.act(a, 'view');

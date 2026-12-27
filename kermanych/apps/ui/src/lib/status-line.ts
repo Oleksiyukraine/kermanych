@@ -85,6 +85,8 @@ export type StatusLineLoading = {
   checkHand?: boolean;
   /** «Запустити Ревізора» in the panel of a check that did not happen. */
   checkRun?: boolean;
+  /** The minor findings whose «У Знахідки» runs, by number. */
+  checkFile?: readonly number[];
 };
 
 /**
@@ -320,7 +322,7 @@ export function checkStage(c: ReviewCheck): Stage {
     case 'reviewing':
       return stage('running', k('statusLine.note.checkReviewing'));
     case 'fixing':
-      return stage('running', k('statusLine.note.checkFixing', { n: serious }));
+      return stage('running', k('statusLine.note.checkFixing', { n: c.findings.length }));
     case 'rechecking':
       return stage('running', k('statusLine.note.checkRechecking', { n: serious }));
     case 'passed':

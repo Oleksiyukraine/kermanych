@@ -109,7 +109,7 @@
                 <span class="nc__summary">{{ t('cuk.notifications.update.summary', { from: item.update.from }) }}</span>
               </button>
               <ScheduleSlipCard v-else-if="item.kind === 'schedule-slip'" :slip="item.slip" />
-              <AdviceCard v-else-if="item.advice.kind === 'setup'" :advice="item.advice" />
+              <AdviceCard v-else :advice="item.advice" />
             </li>
           </ul>
         </template>

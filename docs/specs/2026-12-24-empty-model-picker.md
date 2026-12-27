@@ -29,7 +29,8 @@ and what it answered to `omp models --json` were not recorded.
   share one process, and the UI asks only on connect, on a passed check or when the schedule form
   or the nail game opens.
 - A line under the picker names the cause and offers «Перевірити ще раз». An unknown cause suggests
-  `omp update`, then `omp models`; it does not claim a sign-out. Rejected: a minimum omp version
+  `omp update`, then `omp models`; it does not claim a sign-out. An answer with no recognisable
+  model that is not `{"models":[]}` counts as unknown too (`omp_catalog_unreadable`). Rejected: a minimum omp version
   check, because the first version that works is not known.
 
 ## Changes

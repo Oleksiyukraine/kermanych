@@ -9,8 +9,9 @@
   `docs/analytics/tracking-plan.md`. No cloud migration.
 - **Status:** decisions agreed with the operator in the deep-analysis interview (two forms,
   2026-12-24 and 2026-12-25). Task 1 implemented on `feature/add-project-setup-advice` (2026-12-26),
-  see «Task 1: what was built». Task 2 not started; «Task 2: additions» holds what the merged code
-  and the operator's answer of 2026-12-27 add to it.
+  see «Task 1: what was built». Task 2 implemented on `feature/feature-usage-advice` (2026-12-27), see
+  «Task 2: what was built»; «Task 2: additions» holds what the merged code and the operator's answer
+  of 2026-12-27 added to it.
 - **Mockup:** `docs/design/2026-12-25-cuk-advice/setup-card-and-view@1280.png` (on the branch
   `feature/extend-tsuk-setup-and-usage-hints` only): the yellow frames (①) are the chosen shape; the blue cards (②) are the rejected one.
 
@@ -163,7 +164,7 @@ Settled with the operator unless marked otherwise.
      «Тестування»); introductions only (a tip would not say why now).
 10. **Tips start at once after the update; there is no warm-up and no backfill.** The counter
     starts empty, so a feature without session history (voice, terminal, session browser, screen
-    capture, the live preview, skill import) counts as never used on the first day. The operator
+    capture, «Дослідження», skill import) counts as never used on the first day. The operator
     chose this knowingly.
     - *Rejected:* two weeks of collecting before the first counter-based tip (my
       recommendation); filling the counter once from `localStorage` traces.
@@ -213,8 +214,8 @@ Settled with the operator unless marked otherwise.
 - **A preview build** (`KERMANYCH_PREVIEW`) has no cloud: cloud-backed items are `unknown`.
 - **Product analytics.** Two events join the tracking plan: `advice_shown` (`kind`, `code`) and
   `advice_action` (`kind`, `code`, `action`: `view` / `open` / `later` / `dismiss` /
-  `mute_item`). The counter needs no new `Feature` value: «Дослідження» is read from the sessions
-  (`kind = 'chat'`), and every other counted feature already has one.
+  `mute_item`). Task 2 adds the `Feature` values the counter needs and does not have
+  (`research_message`, and others the call sites show missing).
 
 ## Implementation
 
@@ -411,3 +412,64 @@ Written after task 1 merged (PR #475), from the merged code and one answer of th
 - `apps/ui`: `AdviceCard.vue`, `CukNotifications.vue` (line 112) and `toastAdvice` in
   `stores/notification-center.ts` (line 260) render and announce `kind === 'setup'` only; the
   switch lives in `SettingsPage.vue` (the `advicePhase` block of «Сповіщення»).
+
+## Task 2: what was built (2026-12-27)
+
+Decisions 8–10, 13 (the second switch) and «Task 2: additions», as written above except for what
+follows. The catalogue is `FEATURE_TIPS` in `packages/core/src/advice.ts`; `featureTips(facts)` answers
+for every tip `due`, `off` or `unknown`, and `dueAdvice` picks the one card of the check.
+
+### Different from the text above
+
+- **The backlog and the open findings are counted as they are now,** not as of the last 30 days: the
+  number in the card is then the one the screen behind its button shows. The findings are those of every
+  project here, so that button (and ЦУК's `navigate` to `board:findings`) clears the header's selection:
+  the inbox lists the selected scope only. Findings of another account's projects on this machine are
+  not in the number.
+- **An introduction needs a feature never used here,** as decision 9 says, not only unused for 30 days.
+  «Never» is what the sessions table and the 400 days of the counter still know.
+- **A session in the counts is an agent's own** (`kind = 'agent'`): forks, reviews and chats are not. A
+  tip leaves out the projects of a workspace the signed-in user is not in, as the setup check does.
+- **A `worktree` item the operator took out of the count raises no `worktree-setup` tip:** they already
+  answered it.
+- **«Пізніше» on an introduction brings it back once after 14 days.** «Shown once» is for one left alone.
+- **A live tip is kept true:** each check updates its number and project without marking it new. The card
+  goes at once when the counter hears its feature, or when the open setup list finds the worktree setup
+  done; for a feature known from the sessions, at the next daily check.
+- **The desktop client is a row of `feature_use`,** `client:desktop`, so the table keeps its four columns.
+  The route refuses it as a feature's name.
+- **`PUT /advice/settings` takes only the switches it changes,** so two flipped at once cannot undo each
+  other.
+- **ЦУК gets a tip's words, not their parameters:** the texts are the ui's i18n keys, which the api does
+  not have.
+- **New places, no new action:** `board:findings`, `ai-team:tester`, and two inside the central terminal
+  itself, `terminal:schedule` and `terminal:research`. «Дослідження» therefore has a place of its own. The
+  board opens «Знахідки» from `?view=findings`. The setup list, the tip's button and ЦУК's `navigate` open
+  a place through one function, `lib/open-place.ts`.
+- **`countBacklogCards` in `packages/cloud`** is one count query without rows; no migration.
+
+### Known limit
+
+One check raises one card and the setup comes first. With seven or more projects in use that lack
+something and whose cards are left unanswered, a setup card is due every day, so no feature tip is ever
+raised. «Не цікаво» on a card, or the first switch, makes room.
+
+### Verified
+
+- `packages/core/test/advice.spec.ts`: every tip with a reason at its threshold and just under it, in use
+  and used before; unknown facts; the desktop rule and the Web rule; the priority, 3 days, one card a
+  check, 30 days, «Пізніше», «Не цікаво»; `gitItem` for `reachable: false`.
+- `apps/api/test/advice.spec.ts`: the counter by day and user and its 400 days; seven of the nine tips from
+  recorded rows at the threshold and under it, `live-preview` from a real repository and `dictation` from
+  the counter; removal by the counter, by a session and by the setup list; an unreachable cloud; both
+  switches; the column added to an old database; the routes' refusals.
+- `packages/cloud/test/tasks.spec.ts`: the count query. The whole `apps/ui` suite, with new tests for the
+  local counter without a key and with the switch off, the feed and the new count, the toast, the places
+  and both locales' tip texts, ЦУК's rows. Typecheck of `apps/api` and `apps/ui`.
+- Live preview: after 64 counted messages the first check raised the `dictation` card and its toast;
+  «Переглянути» led to it; the button of each of the 19 tips opened its place; «Пізніше» and «Не цікаво»;
+  the second switch removed the cards; ЦУК named the open tips on «що порадиш спробувати?» and opened the
+  first one's screen; dark and light themes, both locales. All cards but `dictation` were written into the
+  preview's database for this.
+- **Not verified live:** the desktop build («Знімок у сесію» and the `desktop` client), the backlog count
+  against the real cloud (a preview has none), and the `no_access` row.

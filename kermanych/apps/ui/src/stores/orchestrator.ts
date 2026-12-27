@@ -1041,6 +1041,9 @@ export const useOrchestrator = defineStore('orchestrator', () => {
   function handCheckFindings(id: string) {
     return api.handCheckFindings(id);
   }
+  function fileCheckFinding(id: string, finding: number) {
+    return api.fileCheckFinding(id, finding);
+  }
 
   function commitChanges(id: string) {
     return api.commitChanges(id);
@@ -1224,6 +1227,7 @@ export const useOrchestrator = defineStore('orchestrator', () => {
     createPr,
     skipCheck,
     handCheckFindings,
+    fileCheckFinding,
     commitChanges,
     completeDocs,
     writeDoc,

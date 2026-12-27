@@ -13,6 +13,16 @@ import { dropLoneSessionSecrets } from "../secrets/session-secrets";
 
 export type ChangedFile = { path: string; added: number; removed: number };
 
+// A branch's work at one moment (workMark): the commit it stood at and its changes against the
+// fork point `from`, uncommitted ones included. `base` is the branch its pull request targets.
+export type WorkMark = { dir: string; base: string; from: string; head: string; patch: string };
+
+// A diff with its files' patches in a fixed order: a new file moves from the end of diff() to its
+// alphabetical place once it is committed, and that commit changes nothing a reader would see.
+export function orderedPatches(diff: string): string {
+  return diff.split(/^(?=diff --git )/m).sort().join("");
+}
+
 // What a single-branch fetch from `origin` came to. `absent`: origin has no such branch.
 // `skipped`: nothing was asked — no `origin` remote, or a name git would not take as a branch.
 export type BranchFetch = "fetched" | "absent" | "failed" | "skipped";
@@ -797,6 +807,31 @@ export class WorktreeService {
       if (patch.out) parts.push(patch.out);
     }
     return parts.join("");
+  }
+
+  // Remember the branch's work as it stands, for hasNewWork. `from` is its fork point.
+  async workMark(dir: string, base: string, from: string): Promise<WorkMark> {
+    // The head first: a commit made while the diff is read then holds what the diff shows.
+    const head = await this.revParse(dir, "HEAD");
+    if (!head) throw new Error(`no commit is checked out in ${dir}`);
+    const fork = await git(dir, ["merge-base", head, from || "HEAD"]);
+    const at = (fork.ok && fork.out.trim()) || head;
+    return { dir, base, from: at, head, patch: orderedPatches(await this.diff(dir, at)) };
+  }
+
+  // Whether the branch got commits of its own since `mark`. Bringing the base in is none, however
+  // its conflicts were resolved: a merge commit and the base's own commits do not count. Neither is
+  // committing what the tree already held at the mark. A branch git cannot read counts as changed.
+  async hasNewWork(mark: WorkMark): Promise<boolean> {
+    const { dir, base, from, head, patch } = mark;
+    const refs = isGitBranchName(base) ? [`refs/heads/${base}`, `refs/remotes/origin/${base}`] : [];
+    const known = await Promise.all(refs.map((ref) => this.refExists(dir, ref)));
+    const own = await gitStdout(dir, ["rev-list", "--topo-order", "--no-merges", "HEAD", `^${head}`, ...refs.filter((_, i) => known[i]).map((ref) => `^${ref}`)]);
+    if (!own.ok) return true;
+    const last = own.out.trim().split("\n")[0];
+    if (!last) return false;
+    const now = await git(dir, ["diff", from, last]);
+    return !now.ok || orderedPatches(now.out) !== patch;
   }
 
   // Create a branch and switch to it in `dir` (in-place mode: no separate worktree).

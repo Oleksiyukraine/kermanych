@@ -22,6 +22,13 @@ function str(v: unknown): string | undefined {
   return typeof v === "string" && v.trim() !== "" ? v.trim() : undefined;
 }
 
+// `{"models":[]}`: omp's own way to say it holds no provider credentials. Any other answer that
+// maps to no model is a format this build does not know.
+export function isEmptyOmpCatalog(raw: unknown): boolean {
+  const models = (raw as Raw | null)?.models;
+  return Array.isArray(models) && models.length === 0;
+}
+
 export function mapOmpModels(raw: unknown): ModelOption[] {
   const models = Array.isArray((raw as Raw | null)?.models) ? ((raw as Raw).models as RawModel[]) : [];
   const options: ModelOption[] = [];

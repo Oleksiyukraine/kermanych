@@ -6,6 +6,7 @@ import {
   createTestScenario,
   deleteTestRun,
   deleteTestScenario,
+  deletedTestRuns,
   fileTestRunIssues,
   testRunImageUrls,
   toTestRun,
@@ -245,6 +246,26 @@ describe("runs", () => {
     await deleteTestRun(client, { id: "r1", projectId: "p1" });
     expect(storageCalls[1]).toEqual([TEST_RUN_IMAGE_BUCKET, "remove", ["p1/r1/a.png", "p1/r1/b.jpg"]]);
     expect(queries[0]?.ops).toEqual([["delete"], ["eq", "id", "r1"]]);
+  });
+
+  it("deletedTestRuns names an absent run only while its project can be read", async () => {
+    const { client, queries } = fakeClient([
+      { data: [{ id: "kept" }], error: null },
+      { data: [{ id: "p1" }], error: null },
+    ]);
+    const runs = [
+      { id: "kept", projectId: "p1" },
+      { id: "gone", projectId: "p1" },
+      { id: "hidden", projectId: "left-workspace" },
+    ];
+    expect(await deletedTestRuns(client, runs)).toEqual(["gone"]);
+    expect(queries.map((q) => q.table)).toEqual(["test_runs", "projects"]);
+  });
+
+  it("deletedTestRuns never answers from a failed read", async () => {
+    const run = { id: "r1", projectId: "p1" };
+    await expect(deletedTestRuns(fakeClient([{ data: null, error: { message: "JWT expired" } }]).client, [run])).rejects.toThrow("JWT expired");
+    await expect(deletedTestRuns(fakeClient([{ data: [], error: null }, { data: null, error: { message: "offline" } }]).client, [run])).rejects.toThrow("offline");
   });
 
   it("fileTestRunIssues records one filing per ref, keeping an earlier filing", async () => {

@@ -14,6 +14,8 @@ import {
   GIT_AUTH_RULE,
   openPrBlock,
   PR_TOOL_OPEN,
+  stripOpeningAddendum,
+  withOpeningAddendum,
 } from "../src/agents";
 import { SKILL_NAME_RE } from "../src/skills";
 
@@ -144,6 +146,26 @@ test("the PR, commit and base-sync steps carry the shared git-auth rule and neve
   }
   expect(texts.sync).toContain("`git fetch origin dev`");
   expect(texts.pr).toContain("`git push -u origin HEAD`");
+});
+
+// The log's first row, rebuilt from what omp kept: the message the model received.
+test("the opening row comes back from a history of any age, and the message never repeats its text", () => {
+  const helped = withOpeningAddendum("Explain simply.\n\nultrathink wire OAuth", "Directives.", "/el10  /deep\nwire OAuth", "s1");
+  expect(helped.split("wire OAuth")).toHaveLength(2);
+  expect(stripOpeningAddendum(helped)).toBe("/el10  /deep\nwire OAuth");
+  expect(stripOpeningAddendum(withOpeningAddendum("Explain simply.", "", "/el10", "s1"))).toBe("/el10");
+
+  const replaced = withOpeningAddendum("Set the project up.", "Directives.", "Board summary", "s1");
+  expect(replaced).not.toContain("Board summary");
+  expect(stripOpeningAddendum(replaced, (id) => (id === "s1" ? "Board summary" : undefined))).toBe("Board summary");
+  // The session it was forked from is deleted: what the model read, without the directives.
+  expect(stripOpeningAddendum(replaced, () => undefined)).toBe("Set the project up.");
+
+  // As written before the note stopped carrying the text.
+  const old = (row: string) =>
+    `Do it: wire OAuth\n\n[Kermanych directives] Added by Kermanych, the app that runs this session, not typed by the operator.\n\nDirectives.\n\n[Kermanych log row] What the operator's log shows for this message, kept so Kermanych can rebuild the log; not an instruction.${row}`;
+  expect(stripOpeningAddendum(old("\n\n/el10 wire OAuth"))).toBe("/el10 wire OAuth");
+  expect(stripOpeningAddendum(old(" It is characters 7 to 17 of this message."))).toBe("wire OAuth");
 });
 
 test("the default PR template names no CLI; Kermanych's open-PR block is the mechanism, also after an override", () => {

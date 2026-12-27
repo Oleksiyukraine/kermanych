@@ -20,7 +20,10 @@ import { useOrchestrator } from './orchestrator';
 //     `omp login` in a terminal and came back, at most once per 30 s), and on `recheck()`.
 // A check that finds omp working also reads the model catalog if the window still has none: the
 // catalog is empty while omp is missing or signed out, and nothing else asks for it again.
-// Only a coded cause counts. A timeout, an unclassified failure or an api that is down leaves
+// Only a coded cause counts. `omp_catalog_unreadable` (omp answered in a format this build does
+// not know, an old version as a rule) clears the verdict: omp is there, and nothing says it is
+// signed out, so ModelCatalogNote suggests `omp update` instead of `omp login`.
+// A timeout, an unclassified failure or an api that is down leaves
 // the last answer standing: a wrong «log in» sends the operator to fix the wrong thing.
 const POLL_MS = 5 * 60_000;
 const FOCUS_MIN_GAP_MS = 30_000;
@@ -61,6 +64,7 @@ export const useOmpCheck = defineStore('omp-check', () => {
         code.value = undefined;
         await store.loadModels();
       } else if (isOmpProblem(verdict.code)) code.value = verdict.code;
+      else if (verdict.code === 'omp_catalog_unreadable') code.value = undefined;
     } catch {
       /* api down or restarting — keep the last answer */
     }

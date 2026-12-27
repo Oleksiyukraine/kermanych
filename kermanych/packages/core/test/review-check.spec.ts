@@ -1,8 +1,11 @@
 import { describe, expect, test } from "vitest";
 import {
+  applyMinorAnswers,
   applyReviewRecheck,
   changedDiffSections,
+  leftMinorReport,
   readReviewCheckSummary,
+  readReviewFindings,
   reviewCheckSummary,
   reviewHandoffText,
   reviewPrBlock,
@@ -15,6 +18,7 @@ import {
   type ReviewCheck,
   type ReviewFinding,
 } from "../src/review-check";
+import { validateFindingReport } from "../src/findings";
 
 const finding = (id: number, severity: ReviewFinding["severity"], over: Partial<ReviewFinding> = {}): ReviewFinding => ({
   id,
@@ -128,12 +132,66 @@ describe("changedDiffSections", () => {
 });
 
 describe("reviewHandoffText", () => {
-  test("hands over the serious findings only, and holds the pull request for a PR check", () => {
-    const text = reviewHandoffText("ревізія: X", [finding(1, "blocker"), finding(2, "minor")], { pr: true });
-    expect(text).toContain("1. [blocker] src/f1.ts:10 — defect 1");
-    expect(text).not.toContain("defect 2");
-    expect(text).toContain("do not open the pull request");
-    expect(reviewHandoffText("ревізія: X", [finding(1, "major")], { pr: false })).not.toContain("pull request");
+  test("asks to fix or dispute a serious finding, to fix or leave a minor one, and holds the pull request for a PR check", () => {
+    const both = reviewHandoffText("ревізія: X", [finding(1, "blocker"), finding(2, "minor")], { pr: true });
+    expect(both).toContain("1. [blocker] src/f1.ts:10 — defect 1");
+    expect(both).toContain("2. [minor] src/f2.ts:20 — defect 2");
+    expect(both).toMatch(/disputed — [^]*left — /);
+    expect(both).toContain("do not open the pull request: Kermanych does that once the reviewer has checked");
+
+    const minor = reviewHandoffText("ревізія: X", [finding(1, "minor")], { pr: true });
+    expect(minor).not.toContain("dispute");
+    expect(minor).toContain("do not open the pull request: Kermanych does that after this turn");
+    const serious = reviewHandoffText("ревізія: X", [finding(1, "major")], { pr: false });
+    expect(serious).not.toContain("pull request");
+    expect(serious).not.toContain("left —");
+  });
+});
+
+describe("applyMinorAnswers", () => {
+  const minors = (...ids: number[]) => ids.map((id) => finding(id, "minor"));
+  const read = (said: string, ...ids: number[]) => applyMinorAnswers(minors(...ids), said).map((f) => [f.id, f.answer, f.answerNote]);
+
+  test("reads each finding's line, however the list is marked up", () => {
+    expect(read("Готово.\n1. fixed — src/f1.ts:10, `x` перейменовано\n- **2. left** — більше за задачу\n`3. fixed — see `src/a.ts``\n4) [minor] Left: хибне.", 1, 2, 3, 4)).toEqual([
+      [1, "fixed", "src/f1.ts:10, `x` перейменовано"],
+      [2, "left", "більше за задачу"],
+      [3, "fixed", "see `src/a.ts`"],
+      [4, "left", "хибне."],
+    ]);
+  });
+
+  test("the last word counts, a dispute leaves the finding, and silence is no answer", () => {
+    expect(read("1. fixed — first try\n2. disputed — the list is capped\n1. left — reverted, too large\n12. fixedish — no", 1, 2, 12)).toEqual([
+      [1, "left", "reverted, too large"],
+      [2, "left", "the list is capped"],
+      [12, "unanswered", undefined],
+    ]);
+  });
+
+  test("never answers for a serious finding, and keeps an answer already recorded", () => {
+    const [serious, minor] = applyMinorAnswers([finding(1, "major"), finding(2, "minor", { answer: "left", answerNote: "why" })], "1. fixed — a\n2. fixed — b");
+    expect(serious).toEqual(finding(1, "major"));
+    expect(minor).toMatchObject({ answer: "left", answerNote: "why" });
+  });
+
+  test("an answer and its «Знахідка» survive the stored row", () => {
+    const list = [finding(1, "minor", { answer: "left", answerNote: "why", findingId: "f-1" }), finding(2, "minor", { answer: "unanswered" })];
+    expect(readReviewFindings(JSON.parse(JSON.stringify(list)))).toEqual(list);
+  });
+});
+
+describe("leftMinorReport", () => {
+  test("makes a finding the store accepts, with the reason and the pull requests in it", () => {
+    const title = `${"довгий опис дефекту ".repeat(9)}кінець`;
+    const r = leftMinorReport(finding(3, "minor", { title, answer: "left", answerNote: "більше за задачу" }), ["https://github.com/o/r/pull/7"], "uk");
+    expect(validateFindingReport(r)).toEqual({ ok: true, report: r });
+    expect(r.context).toContain(title);
+    expect(r.context).toContain("більше за задачу");
+    expect(r.context).toContain("https://github.com/o/r/pull/7");
+    expect(r.evidence[0]).toBe("src/f3.ts:30");
+    expect(r.kind).toBe("bug");
+    expect(leftMinorReport(finding(1, "minor", { path: "docs/specs/a.md" }), [], "en").kind).toBe("docs");
   });
 });
 
@@ -147,16 +205,19 @@ describe("reviewSection", () => {
           finding(1, "major", { resolution: "fixed", note: "gone" }),
           finding(2, "blocker", { resolution: "not_fixed", note: "still spawns per row" }),
           finding(3, "major", { resolution: "dispute_accepted", note: "the test covers it" }),
-          finding(4, "minor"),
+          finding(4, "minor", { answer: "fixed", answerNote: "src/f4.ts:41" }),
+          finding(5, "minor", { answer: "left", answerNote: "bigger than the task" }),
+          finding(6, "minor", { answer: "unanswered" }),
         ],
       }),
     );
     expect(section.startsWith("## Review\n\n")).toBe(true);
     expect(section).toContain("3 serious findings — 1 fixed, 1 disputed and accepted, 1 not closed.");
-    const order = ["**Not closed**", "**Fixed**", "**Disputed by the agent, accepted by the reviewer**", "**Minor, not handed to the agent**"].map((h) => section.indexOf(h));
+    const order = ["**Not closed**", "**Fixed**", "**Disputed by the agent, accepted by the reviewer**", "**Minor, left by the agent**", "**Minor, no answer from the agent**", "**Minor, fixed according to the agent (not checked again)**"].map((h) => section.indexOf(h));
     expect(order).toEqual([...order].sort((x, y) => x - y));
     expect(order.every((i) => i > 0)).toBe(true);
     expect(section).toContain("- [blocker] `src/f2.ts:20` — defect 2 Reviewer: still spawns per row");
+    expect(section).toContain("- [minor] `src/f5.ts:50` — defect 5 Agent: bigger than the task");
   });
 
   test("a clean review says so in one line", () => {
@@ -165,7 +226,8 @@ describe("reviewSection", () => {
 
   test("a skipped or failed check says why, and a failed recheck keeps the findings", () => {
     expect(reviewSection(check({ state: "skipped", reason: "operator_skip" }))).toContain("skipped by the operator");
-    const failed = reviewSection(check({ state: "failed", reason: "timeout", findings: [finding(1, "major")] }));
+    const failed = reviewSection(check({ state: "failed", reason: "timeout", findings: [finding(1, "major"), finding(2, "minor", { answer: "left", answerNote: "wrong" })] }));
+    expect(failed).toContain("defect 2 Agent: wrong");
     expect(failed).toContain("gave no verdict in time");
     expect(failed).toContain("- [major] `src/f1.ts:10` — defect 1");
   });

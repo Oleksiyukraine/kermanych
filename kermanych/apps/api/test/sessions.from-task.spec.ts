@@ -607,6 +607,8 @@ describe("createSessionFromTask", () => {
     const entries = sup.getTranscript(session.id);
     expect(entries.find((e) => e.kind === "user_text")).toMatchObject({ text: "/el10 wire GitHub OAuth" });
     expect(entries.find((e) => e.kind === "notice")).toMatchObject({ code: "helper_added_instruction" });
+    // The model reads the task once.
+    expect(text.split("wire GitHub OAuth")).toHaveLength(2);
     // After a wake or a restart the row keeps the slash too, not the expanded instruction.
     const rebuilt = messagesToTranscript([{ role: "user", content: [{ type: "text", text }] }]).entries[0];
     expect(rebuilt).toMatchObject({ kind: "user_text", text: "/el10 wire GitHub OAuth" });

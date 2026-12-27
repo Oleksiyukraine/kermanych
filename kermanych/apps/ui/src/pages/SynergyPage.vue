@@ -442,10 +442,12 @@ const session = computed(() => sessions.value.find((s) => s.id === sessionId.val
 useHeldTranscript(() => session.value?.id);
 // 🎤 here is local dictation only (docs/specs/2026-11-14-local-voice-dictation.md, decision 1):
 // the result is on screen, no spoken answer is needed.
-const panelEl = ref<(ComponentPublicInstance & { restoreDraft: (text: string, images: readonly ImageInput[]) => void; dictationHost: ComposerDictationHost }) | null>(null);
+const panelEl = ref<(ComponentPublicInstance & { restoreDraft: (text: string, images: readonly ImageInput[]) => void; dictationHost: ComposerDictationHost; focusComposer: () => void }) | null>(null);
 const voicePanel = useVoicePanel(() => session.value, { live: false, composer: () => panelEl.value?.dictationHost });
 
 function select(id: string): void {
+  // Already open: no switch for the panel to answer, so the caret is put back here.
+  if (session.value?.id === id) panelEl.value?.focusComposer();
   sessionId.value = id;
   if (store.selectedProjectId) remember(store.selectedProjectId, id);
   if (route.query.session !== id) void router.replace({ query: { ...route.query, session: id } });

@@ -43,6 +43,23 @@ describe('telemetry gate', () => {
     expect(ph.identify).not.toHaveBeenCalled();
   });
 
+  // The feature tips rest on it (docs/specs/2026-12-25-cuk-setup-and-feature-advice.md, decision 8).
+  it('counts a used feature and a sent message on this machine, whatever the switch and the key', async () => {
+    for (const key of [undefined, 'phc_test']) {
+      const t = await load(key);
+      const counted: string[] = [];
+      t.onFeatureUse((f) => counted.push(f));
+      t.initTelemetry(CTX);
+      t.setTelemetryEnabled(false);
+      t.trackFeature('terminal');
+      t.trackPrompt(undefined, { mode: 'prompt' });
+      t.track('task_created');
+      expect(counted).toEqual(['terminal', 'prompt_sent']);
+      t.setTelemetryEnabled(true);
+    }
+    expect(ph.capture).not.toHaveBeenCalled();
+  });
+
   it('starts with masked autocapture and no recording, and identifies by id only', async () => {
     const t = await load('phc_test');
     t.identifyUser('user-1', { sign_in_provider: 'github' });

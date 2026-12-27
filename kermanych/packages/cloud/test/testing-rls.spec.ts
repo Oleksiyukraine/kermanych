@@ -13,6 +13,7 @@ import {
   createTestScenario,
   deleteTestRun,
   deleteTestScenario,
+  deletedTestRuns,
   fileTestRunIssues,
   getTestRun,
   insertTestRun,
@@ -122,6 +123,8 @@ describe.skipIf(!URL || !ANON || !SERVICE)("«Тестування» — RLS and
     expect(await listTestScenarios(outsider.client, projectId)).toEqual([]);
     expect(await listTestRuns(outsider.client, projectId)).toEqual([]);
     expect(await getTestRun(outsider.client, run.id)).toBeUndefined();
+    // Not readable is not deleted.
+    expect(await deletedTestRuns(outsider.client, [run])).toEqual([]);
     const filings = await outsider.client.from("test_run_filings").select("ref").eq("run_id", run.id);
     expect(filings.data).toEqual([]);
     const refs = await outsider.client.from("test_scenario_refs").select("ref_id");

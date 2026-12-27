@@ -3,7 +3,8 @@
 //
 // Kermanych's headless AI functions and «Керманич» sessions all run on omp. This asks omp a
 // question it can only answer if it is installed AND authenticated — its model catalog, which
-// lists only providers it holds credentials for, so an empty one IS a signed-out omp — and
+// lists only providers it holds credentials for, so an empty one IS a signed-out omp; one in a
+// format this build cannot read is another omp version's, whoever is signed in — and
 // reports the cause in the same vocabulary a failed launch uses, so the UI has one set of
 // messages for "you cannot start" and "you just stopped". The UI also polls it to keep the
 // top bar's «AI login required» pill current.
@@ -11,8 +12,7 @@
 // Deliberately NOT ModelsService.list(): that never rejects (it degrades to `[]` so a picker
 // always renders), which is exactly the swallowing this check exists to undo.
 import { Injectable, Logger } from "@nestjs/common";
-import type { ModelOption } from "@kermanych/core";
-import { mapOmpModels } from "../models/omp-models";
+import { isEmptyOmpCatalog, mapOmpModels } from "../models/omp-models";
 import { AuthFailure, authFailureCode } from "./auth-failure";
 
 // A probe spawns a child and asks it one question. The real failures answer in milliseconds;
@@ -25,20 +25,23 @@ export type RuntimeCheck = { ok: true } | { ok: false; code?: string; reason?: s
 export class RuntimeCheckService {
   private readonly log = new Logger(RuntimeCheckService.name);
 
-  // A seam, so the tests never spawn a real child. It must REJECT on failure — the rejection
+  // A seam, so the tests never spawn a real child: omp's parsed answer. It must REJECT on failure — the rejection
   // carries the cause this service classifies: an AuthFailure's code, or its message. `signal`
   // aborts when the probe runs out of time, and the real probe kills its child on it: the UI
   // asks every few minutes, so a wedged `omp models` left running would add one process a call.
-  ompProbe: (signal: AbortSignal) => Promise<ModelOption[]> = async (signal) => mapOmpModels(await readOmpCatalog(signal));
+  ompProbe: (signal: AbortSignal) => Promise<unknown> = readOmpCatalog;
   probeTimeoutMs = PROBE_TIMEOUT_MS;
 
   async check(): Promise<RuntimeCheck> {
     const abort = new AbortController();
     try {
-      const models = await this.withTimeout(this.ompProbe(abort.signal), abort);
+      const catalog = await this.withTimeout(this.ompProbe(abort.signal), abort);
+      if (mapOmpModels(catalog).length) return { ok: true };
       // An empty catalog means no provider credentials at all — signed out.
-      if (models.length === 0) return { ok: false, code: "omp_not_authenticated" };
-      return { ok: true };
+      if (isEmptyOmpCatalog(catalog)) return { ok: false, code: "omp_not_authenticated" };
+      const reason = "omp answered `omp models --json` in a format Kermanych does not know: run `omp update`";
+      this.log.warn(`runtime check failed for omp: ${reason}`);
+      return { ok: false, code: "omp_catalog_unreadable", reason };
     } catch (err) {
       const reason = (err as Error).message ?? "omp did not answer";
       this.log.warn(`runtime check failed for omp: ${reason}`);

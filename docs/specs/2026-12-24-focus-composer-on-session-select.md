@@ -39,7 +39,7 @@ session the operator types at once, without a click in the field.
 ## Changes
 
 - `apps/ui/src/components/kit/KPanel.vue`: `composerFocus`, `focusOpened()`; `focusComposer` is exposed.
-- `apps/ui/src/pages/AgentsPage.vue`, `SynergyPage.vue`: pass the prop; «Агенти» handles decision 3.
+- `apps/ui/src/pages/AgentsPage.vue`, `SynergyPage.vue`: pass the prop and handle decision 3.
 - `apps/ui/src/lib/typing.ts` (new): `isField`, `isTyping`; used by the three shortcut handlers.
 
 ## Verification

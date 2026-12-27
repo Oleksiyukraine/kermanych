@@ -1,9 +1,10 @@
 // apps/api/src/advice/advice.service.ts
 // «Поради» on this machine (docs/specs/2026-12-25-cuk-setup-and-feature-advice.md): the daily check of
-// how fully each project is set up, the cards it raises in «Центр сповіщень», and the fresh list the
-// setup view shows. The rules are core's (advice.ts); this gathers the facts — one project at a
-// time, each through the service that owns it — and keeps what was said and answered in the
-// registry. A fact that cannot be read is left out, and core reads it as `unknown`, never missing.
+// how fully each project is set up and which features stay unused, the cards it raises in «Центр
+// сповіщень», the fresh list the setup view shows, and the local counter of feature use. The rules
+// are core's (advice.ts); this gathers the facts — one project at a time, each through the service
+// that owns it — and keeps what was said and answered in the registry. A fact that cannot be read is
+// left out, and core reads it as `unknown`: never missing, and never a reason for a tip.
 //
 // Dependency direction: AdviceService → { RegistryService, SupervisorService (its socket stream
 // only), AuthService, WorktreeService, GitCredentialService, McpService }. Nothing depends back.
@@ -17,6 +18,11 @@ import {
   ADVICE_TICK_MS,
   adviceActive,
   dueAdvice,
+  FEATURE_LONG_WAIT_MS,
+  FEATURE_TIPS,
+  FEATURE_USE_KEEP_MS,
+  FEATURE_WINDOW_MS,
+  featureTips,
   parsePreviewConfig,
   PREVIEW_CONFIG_PATH,
   setupItems,
@@ -25,16 +31,22 @@ import {
   WORKTREE_CONFIG_PATH,
   type Advice,
   type AdviceSettings,
+  type FeatureAdvice,
+  type FeatureFacts,
+  type FeatureProjectFacts,
+  type FeatureTip,
+  type FeatureTipCode,
   type McpSummary,
   type Project,
   type ProjectSetup,
+  type Session,
   type SetupAdvice,
   type SetupCandidate,
   type SetupFacts,
   type SetupItem,
   type SetupItemKey,
 } from "@kermanych/core";
-import { getLinearIntegration, getSlackIntegration, listAiSkills, listAiTriggers, listJiraIntegrations, listMembers, listPlaneIntegrations } from "@kermanych/cloud";
+import { countBacklogCards, getLinearIntegration, getSlackIntegration, listAiSkills, listAiTriggers, listJiraIntegrations, listMembers, listPlaneIntegrations } from "@kermanych/cloud";
 import { PREVIEW_USER } from "../auth/auth.guard";
 import { AuthService } from "../auth/auth.service";
 import { GitCredentialService } from "../git-account/git-credential.service";
@@ -48,6 +60,27 @@ import { WorktreeService } from "../worktree/worktree.service";
 // A cloud or git host call that has not answered in this long has failed: a request a sleep cut can
 // hang for good, and the daily check would wait for it forever.
 const READ_TIMEOUT_MS = 20_000;
+
+// The counter's row that says a desktop client reported that day: the api cannot see which client it
+// serves, and the screen capture exists in the desktop app only. No feature can have this name
+// (AdviceController checks it).
+const DESKTOP_CLIENT = "client:desktop";
+
+// The tips whose feature leaves its trace in the sessions.
+const USED_IN_SESSION: Partial<Record<FeatureTipCode, (s: Session) => boolean>> = {
+  minion: (s) => !!s.minion,
+  tester: (s) => !!s.tester,
+  "deep-analysis": (s) => !!s.deepAnalysis,
+  schedule: (s) => !!s.schedule,
+  synergy: (s) => !!s.synergy,
+  testing: (s) => !!s.testRun,
+  research: (s) => s.kind === "chat",
+  investigation: (s) => !!s.investigation,
+  marketer: (s) => !!s.marketer,
+  native: (s) => !!s.native,
+};
+
+const utcDay = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
 
 export class AdviceNotFound extends Error {
   constructor(what: "advice" | "project") {
@@ -127,14 +160,23 @@ export class AdviceService implements OnModuleInit, OnModuleDestroy {
   private async check(userId: string): Promise<void> {
     const now = Date.now();
     const shared: Shared = { workspaces: new Map() };
-    const activity = this.activity();
+    const projects = this.registry.listProjects().filter((p) => p.localRepoPath);
+    const sessions = this.registry.listSessions();
+    const activity = latestActivity(sessions);
+    const backlog = await this.backlog(userId, projects);
+    const setups = new Map<string, ProjectSetup>();
+    const foreign = new Set<string>();
     const cards = new Map(this.setupCards(userId).map((c) => [c.projectId, c]));
     const checked: SetupCandidate[] = [];
-    for (const project of this.registry.listProjects()) {
+    for (const project of projects) {
       const activityAt = activity.get(project.id);
-      if (!project.localRepoPath || (!cards.has(project.id) && !adviceActive(activityAt, now))) continue;
-      if ((await this.workspaceFacts(project, userId, shared))?.foreign) continue;
+      if (!cards.has(project.id) && !adviceActive(activityAt, now)) continue;
+      if ((await this.workspaceFacts(project, userId, shared))?.foreign) {
+        foreign.add(project.id);
+        continue;
+      }
       const setup = await this.readSetup(project, userId, shared);
+      setups.set(project.id, setup);
       this.settle(userId, setup);
       const { raisedAt, snoozedUntil, dismissed } = this.registry.getSetupState(userId, project.id);
       checked.push({ projectId: project.id, missing: setupMissing(setup.items).length, activityAt, raisedAt, snoozedUntil, dismissed });
@@ -147,8 +189,35 @@ export class AdviceService implements OnModuleInit, OnModuleDestroy {
       .flatMap((s) => s.raisedAt ?? [])
       .sort()
       .at(-1);
-    const due = dueAdvice({ settings: this.registry.getAdviceSettings(userId), ...(raisedAt ? { raisedAt } : {}), setup: checked }, now);
-    if (due) this.raise(userId, due.projectId, new Date(now).toISOString());
+    const mine = <T>(of: (x: T) => string) => (x: T) => !foreign.has(of(x));
+    const tips = featureTips(
+      this.featureFacts(userId, now, {
+        projects: projects.filter(mine((p) => p.id)),
+        sessions: sessions.filter(mine((s) => s.projectId)),
+        setups,
+        foreign,
+        backlog,
+      }),
+    );
+    this.settleTips(userId, tips);
+    const states = this.registry.featureTipStates(userId);
+    const tipRaisedAt = Object.values(states)
+      .flatMap((s) => s.raisedAt ?? [])
+      .sort()
+      .at(-1);
+    const due = dueAdvice(
+      {
+        settings: this.registry.getAdviceSettings(userId),
+        ...(raisedAt ? { raisedAt } : {}),
+        setup: checked,
+        feature: { ...(tipRaisedAt ? { raisedAt: tipRaisedAt } : {}), tips, states },
+      },
+      now,
+    );
+    const at = new Date(now).toISOString();
+    if (due?.kind === "setup") this.raise(userId, due.projectId, at);
+    else if (due) this.raiseTip(userId, due.tip, at);
+    this.registry.pruneFeatureUse(utcDay(now - FEATURE_USE_KEEP_MS));
     this.registry.setAdviceCheckedAt(userId, new Date(now).toISOString());
     this.changed(userId);
   }
@@ -162,10 +231,30 @@ export class AdviceService implements OnModuleInit, OnModuleDestroy {
     this.registry.patchSetupState(userId, projectId, { raisedAt: at });
   }
 
+  private raiseTip(userId: string, tip: FeatureTip, at: string): void {
+    const id = this.tipCards(userId).find((c) => c.code === tip.code)?.id ?? randomUUID();
+    this.registry.putAdvice(userId, { id, ...tipCard(tip), at, seen: false });
+    this.registry.patchFeatureTipState(userId, tip.code, { raisedAt: at });
+  }
+
+  // The live tips against what is true now: a new number or project, or gone with the reason or once
+  // the feature is used. What could not be read takes no card away.
+  private settleTips(userId: string, tips: readonly FeatureTip[]): void {
+    for (const card of this.tipCards(userId)) {
+      const tip = tips.find((t) => t.code === card.code);
+      if (tip?.state === "due") this.registry.putAdvice(userId, { id: card.id, ...tipCard(tip), at: card.at, seen: card.seen });
+      else if (tip?.state !== "unknown") this.registry.deleteAdvice(userId, card.id);
+    }
+  }
+
   // Keep a fresh answer, and the project's card true to it: its numbers, or gone when nothing it
   // named is missing any more. An item that could not be read now does not take the card away.
   private settle(userId: string, setup: ProjectSetup): void {
     this.registry.patchSetupState(userId, setup.projectId, { setup });
+    // The tip about this project's worktree setup is answered by the same item.
+    const worktree = setup.items.find((i) => i.key === "worktree");
+    if (worktree?.muted || worktree?.state === "done")
+      for (const tip of this.tipCards(userId)) if (tip.code === "worktree-setup" && tip.projectId === setup.projectId) this.registry.deleteAdvice(userId, tip.id);
     const card = this.setupCards(userId).find((c) => c.projectId === setup.projectId);
     if (!card) return;
     const params = cardParams(setup);
@@ -185,15 +274,18 @@ export class AdviceService implements OnModuleInit, OnModuleDestroy {
   }
 
   later(userId: string, id: string): void {
-    const card = this.card(userId, id);
-    this.registry.patchSetupState(userId, card.projectId, { snoozedUntil: new Date(Date.now() + ADVICE_SNOOZE_MS).toISOString() });
-    this.registry.deleteAdvice(userId, id);
-    this.changed(userId);
+    this.answer(userId, id, { snoozedUntil: new Date(Date.now() + ADVICE_SNOOZE_MS).toISOString() });
   }
 
   dismiss(userId: string, id: string): void {
-    const card = this.card(userId, id);
-    this.registry.patchSetupState(userId, card.projectId, { dismissed: true });
+    this.answer(userId, id, { dismissed: true });
+  }
+
+  private answer(userId: string, id: string, answer: { snoozedUntil: string } | { dismissed: true }): void {
+    const card = this.registry.listAdvice(userId).find((c) => c.id === id);
+    if (!card) throw new AdviceNotFound("advice");
+    if (card.kind === "setup") this.registry.patchSetupState(userId, card.projectId, answer);
+    else this.registry.patchFeatureTipState(userId, card.code, answer);
     this.registry.deleteAdvice(userId, id);
     this.changed(userId);
   }
@@ -202,12 +294,85 @@ export class AdviceService implements OnModuleInit, OnModuleDestroy {
     return this.registry.getAdviceSettings(userId);
   }
 
-  // Decision 13: an off switch also removes the cards in the feed. The check goes on for ЦУК.
-  setSettings(userId: string, settings: AdviceSettings): AdviceSettings {
+  // Decision 13: an off switch also removes its cards from the feed. The check goes on for ЦУК.
+  setSettings(userId: string, patch: Partial<AdviceSettings>): AdviceSettings {
+    const settings = { ...this.registry.getAdviceSettings(userId), ...patch };
     this.registry.setAdviceSettings(userId, settings);
-    if (!settings.setup) for (const card of this.setupCards(userId)) this.registry.deleteAdvice(userId, card.id);
+    for (const card of this.registry.listAdvice(userId)) if (!settings[card.kind]) this.registry.deleteAdvice(userId, card.id);
     this.changed(userId);
-    return this.registry.getAdviceSettings(userId);
+    return settings;
+  }
+
+  // ── The local counter (decision 8) ─────────────────────────────────────────
+
+  // The ui used a feature. Its tip has done its work.
+  used(userId: string, feature: string, client: "desktop" | "web"): void {
+    const today = utcDay(Date.now());
+    this.registry.countFeatureUse(userId, feature, today);
+    if (client === "desktop") this.registry.countFeatureUse(userId, DESKTOP_CLIENT, today);
+    const codes = FEATURE_TIPS.filter((t) => (t.uses as readonly string[]).includes(feature)).map((t) => t.code);
+    const done = codes.length ? this.tipCards(userId).filter((c) => codes.includes(c.code)) : [];
+    if (!done.length) return;
+    for (const card of done) this.registry.deleteAdvice(userId, card.id);
+    this.changed(userId);
+  }
+
+  // Everything the tips rest on but the backlog is on this machine.
+  private featureFacts(
+    userId: string,
+    now: number,
+    read: { projects: readonly Project[]; sessions: readonly Session[]; setups: ReadonlyMap<string, ProjectSetup>; foreign: ReadonlySet<string>; backlog: number | undefined },
+  ): FeatureFacts {
+    const since = new Date(now - FEATURE_WINDOW_MS).toISOString();
+    const lately = read.sessions.filter((s) => s.createdAt >= since);
+    const projects = read.projects.map((p): FeatureProjectFacts => {
+      const item = (key: SetupItemKey) => read.setups.get(p.id)?.items.find((i) => i.key === key);
+      const agents = read.sessions.filter((s) => s.projectId === p.id && s.kind === "agent");
+      const recent = agents.filter((s) => s.createdAt >= since);
+      return {
+        projectId: p.id,
+        platform: p.platform,
+        sessions: recent.length,
+        taskSessions: recent.filter((s) => s.taskId).length,
+        // Rows from before the date was kept fall back to when the session began.
+        pullRequests: agents.filter((s) => s.prOpened && (s.prOpenedAt ?? s.createdAt) >= since).length,
+        selfInstalls: recent.filter((s) => s.selfInstall).length,
+        worktree: item("worktree"),
+        preview: item("preview"),
+      };
+    });
+    const counted = this.registry.featureUse(userId, since.slice(0, 10));
+    const testRuns = this.registry.listLocalTestRuns().some((r) => !read.foreign.has(r.projectId));
+    const used: FeatureFacts["used"] = {};
+    for (const { code, uses } of FEATURE_TIPS) {
+      const inSession = USED_IN_SESSION[code];
+      if (uses.some((u) => counted.get(u)) || (inSession && lately.some(inSession))) used[code] = "lately";
+      else if (uses.some((u) => counted.has(u)) || (inSession && read.sessions.some(inSession)) || (code === "testing" && testRuns)) used[code] = "before";
+    }
+    const own = (counts: ReadonlyMap<string, number>): number => [...counts].reduce((n, [id, c]) => (read.foreign.has(id) ? n : n + c), 0);
+    return {
+      projects,
+      backlog: read.backlog,
+      minion: this.minionActive(read.projects),
+      longWaits: own(this.registry.longWaits(since, new Date(now).toISOString(), FEATURE_LONG_WAIT_MS)),
+      remote: this.registry.getRemoteSettings().enabled,
+      prompts: counted.get("prompt_sent") ?? 0,
+      openFindings: own(this.registry.openFindingsByProject()),
+      scheduled: this.registry.listSchedules().length > 0,
+      desktop: !!counted.get(DESKTOP_CLIENT),
+      used,
+    };
+  }
+
+  // The one count that lives in the cloud, asked only when the «Посіпака» tip could need it.
+  private backlog(userId: string, projects: readonly Project[]): Promise<number | undefined> {
+    if (!this.registry.getAdviceSettings(userId).feature || this.minionActive(projects)) return Promise.resolve(undefined);
+    return attempt("the backlog", async () => countBacklogCards(this.auth.cloudClient(), projects.map((p) => p.id)));
+  }
+
+  private minionActive(projects: readonly Project[]): boolean {
+    const active = this.registry.listMinionProjects();
+    return projects.some((p) => active.includes(p.id));
   }
 
   // ── The setup list ─────────────────────────────────────────────────────────
@@ -344,24 +509,12 @@ export class AdviceService implements OnModuleInit, OnModuleDestroy {
 
   // ── Helpers ────────────────────────────────────────────────────────────────
 
-  // Each project's latest session activity.
-  private activity(): Map<string, string> {
-    const out = new Map<string, string>();
-    for (const s of this.registry.listSessions()) {
-      const at = s.lastActivityAt ?? s.createdAt;
-      if (at > (out.get(s.projectId) ?? "")) out.set(s.projectId, at);
-    }
-    return out;
-  }
-
   private setupCards(userId: string): SetupAdvice[] {
     return this.registry.listAdvice(userId).filter((a) => a.kind === "setup");
   }
 
-  private card(userId: string, id: string): SetupAdvice {
-    const card = this.setupCards(userId).find((c) => c.id === id);
-    if (!card) throw new AdviceNotFound("advice");
-    return card;
+  private tipCards(userId: string): FeatureAdvice[] {
+    return this.registry.listAdvice(userId).filter((a) => a.kind === "feature");
   }
 
   private project(id: string): Project {
@@ -379,6 +532,20 @@ export class AdviceService implements OnModuleInit, OnModuleDestroy {
   private changed(userId: string): void {
     if (userId === this.signedIn()) this.supervisor.publish({ type: "advice_update", advice: this.list(userId) });
   }
+}
+
+// Each project's latest session activity.
+function latestActivity(sessions: readonly Session[]): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const s of sessions) {
+    const at = s.lastActivityAt ?? s.createdAt;
+    if (at > (out.get(s.projectId) ?? "")) out.set(s.projectId, at);
+  }
+  return out;
+}
+
+function tipCard({ code, projectId, params }: FeatureTip): Omit<FeatureAdvice, "id" | "at" | "seen"> {
+  return { kind: "feature", code, ...(projectId ? { projectId } : {}), params };
 }
 
 function cardParams(setup: ProjectSetup): SetupAdvice["params"] {

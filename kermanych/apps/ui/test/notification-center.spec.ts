@@ -419,6 +419,18 @@ describe('notification center', () => {
       expect(store.unread).toBe(1);
     });
 
+    it('a feature tip toasts its reason with its number, and «Переглянути» leads to it', async () => {
+      const store = await started([]);
+      advice.list = [{ id: 't1', kind: 'feature', code: 'dictation', params: { n: 64 }, at: '2026-12-26T10:00:00Z', seen: false }];
+      adviceListener!(advice.list[0]!);
+      expect(notify).toHaveBeenCalledTimes(1);
+      expect(notify.mock.calls[0]![0]).toMatch(/cuk\.advice\.tips\.dictation\.signal.*"n":64.*cuk\.advice\.tips\.dictation\.text/);
+      expect(bounceDock).not.toHaveBeenCalled();
+      notify.mock.calls[0]![3].run();
+      expect(show).toHaveBeenCalled();
+      expect(store.tab).toBe('feed');
+    });
+
     it('a card raised while the window has no focus toasts once, when it gets it — unless it was answered', async () => {
       await started([]);
       focus.mockReturnValue(false);

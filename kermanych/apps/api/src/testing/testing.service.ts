@@ -70,6 +70,7 @@ import {
   type ThinkingLevel,
 } from "@kermanych/core";
 import {
+  deletedTestRuns,
   downloadTestRunImage,
   getTestRun,
   insertTestRun,
@@ -196,6 +197,10 @@ export class TestingService implements OnModuleInit, OnModuleDestroy {
   private timer?: NodeJS.Timeout;
   private recovering?: Promise<void>;
   private sweeping?: Promise<void>;
+  // The comparisons of the finished runs here with the cloud, one at a time, and whether one has
+  // succeeded since the start.
+  private comparing: Promise<void> = Promise.resolve();
+  private compared = false;
 
   constructor(
     private registry: RegistryService,
@@ -215,6 +220,10 @@ export class TestingService implements OnModuleInit, OnModuleDestroy {
     // The runs an earlier api left active end once the cloud can be written (decision: restart).
     if (this.auth.current()) void this.recoverRestart();
     else this.auth.onToken(() => void this.recoverRestart());
+    // Housekeeping at the start may find nobody signed in, or yesterday's expired token.
+    this.auth.onToken(() => {
+      if (!this.compared) void this.forgetDeletedRuns();
+    });
     void this.housekeeping();
     this.timer = setInterval(() => void this.housekeeping(), HOUSEKEEPING_MS);
     this.timer.unref();
@@ -570,6 +579,25 @@ export class TestingService implements OnModuleInit, OnModuleDestroy {
     return { ok: true };
   }
 
+  // The runs deleted from the history on another machine, or with their scenario: their sessions
+  // here go as forgetRun's do. Only a finished run is asked about, and only the cloud's answer
+  // counts: signed out or on a failed read every session stays until the next try.
+  private forgetDeletedRuns(): Promise<void> {
+    this.comparing = this.comparing.then(async () => {
+      if (!this.auth.current()) return;
+      const open = new Set([...this.runs.keys(), ...this.registry.listLocalTestRuns().map((r) => r.runId)]);
+      const finished = this.registry.listSessions().flatMap((s) => (s.testRun && s.status === "merged" && !open.has(s.testRun) ? [{ id: s.testRun, projectId: s.projectId }] : []));
+      try {
+        const deleted = finished.length ? await deletedTestRuns(this.auth.cloudClient(), finished) : [];
+        this.compared = true;
+        for (const id of deleted) await this.forgetRun(id).catch((err: unknown) => console.warn(`[testing] removing the session of the deleted run ${id} failed: ${errText(err)}`));
+      } catch (err) {
+        console.warn(`[testing] looking for deleted runs failed: ${errText(err)}`);
+      }
+    });
+    return this.comparing;
+  }
+
   // The sessions of the runs made on it first (the run log has nothing to read once the tree is
   // gone, and nothing else ever removes them), then its preview and device (they run in the
   // tree), then the tree, then the row.
@@ -585,7 +613,7 @@ export class TestingService implements OnModuleInit, OnModuleDestroy {
   /**
    * At api start and every 6 h: a copy no run used for TESTING_COPY_IDLE_DAYS, or whose branch is
    * gone on origin, is removed. A busy copy is left alone. Then the run sessions whose copy was
-   * removed before removeCopy took them along go too.
+   * removed before removeCopy took them along go too, and those of the runs deleted elsewhere.
    */
   housekeeping(now = Date.now()): Promise<void> {
     this.sweeping ??= (async () => {
@@ -607,6 +635,7 @@ export class TestingService implements OnModuleInit, OnModuleDestroy {
         if (!s.testRun || !s.parentSessionId || this.registry.getSession(s.parentSessionId) || this.registry.getTestingCopy(s.parentSessionId)) continue;
         await this.supervisor.deleteSession(s.id).catch((err: unknown) => console.warn(`[testing] removing the session of run ${s.testRun} failed: ${errText(err)}`));
       }
+      await this.forgetDeletedRuns();
     })().finally(() => (this.sweeping = undefined));
     return this.sweeping;
   }

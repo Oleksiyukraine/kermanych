@@ -20,7 +20,9 @@ The screenshot came without a comment; these readings of it are open to correcti
    scrolling list of rows like step 2's repositories — it still takes a third of the window for a
    secondary way in.
 2. **One row per token, not per project**, naming every project that holds it.
-3. **A project known to be on another provider is left out**; one whose provider is unknown stays.
+3. **Only projects on the host the wizard will use are listed**, since picking sends the token there
+   at once. The host comes from the project's remote, else from its folder's `origin`; a project with
+   neither is left out. When the host changes, the list follows and a picked token is dropped.
 4. **Picking checks the token at once**, as the buttons did. The list shows what the field holds,
    so editing the token by hand clears the pick.
 5. **A rule separates the token from the account sign-in**, and the result of «Перевірити» shows
@@ -28,7 +30,7 @@ The screenshot came without a comment; these readings of it are open to correcti
 
 ## Changes
 
-- `apps/ui/src/lib/token-sources.ts` (new): `tokenChoices(sources, provider)`.
+- `apps/ui/src/lib/token-sources.ts` (new): `tokenChoices(sources, host)`.
 - `apps/ui/src/components/onboarding/ProjectWizard.vue`: the list, the order and the rule.
 - `apps/ui/src/i18n/{uk,en}/index.ts`: `onboarding.wizard.token.reuse` reworded, `reusePick` added.
 

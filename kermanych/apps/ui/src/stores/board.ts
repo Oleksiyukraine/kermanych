@@ -28,6 +28,7 @@ import { useProjects } from './projects';
 import { useOrchestrator } from './orchestrator';
 import { installReconcile, type ReconcileOptions } from '../lib/reconcile';
 import { assignmentRefusalText } from '../lib/cloud-errors';
+import { deletedCards, forgetDocReferences } from '../lib/doc-references';
 import { useDelayedTrue } from '../composables/useDelayedTrue';
 import { IS_PREVIEW } from '../lib/preview';
 import { track } from '../lib/telemetry';
@@ -493,6 +494,7 @@ export const useBoard = defineStore('board', () => {
         createdBy: userId,
       });
       upsertFull(created);
+      forgetDocReferences();
       track('task_created', {
         via,
         kind: input.kind ?? 'task',
@@ -528,6 +530,8 @@ export const useBoard = defineStore('board', () => {
     upsert(applyPatch(before, patch));
     try {
       upsertFull(await cloudPatchTask(auth.client, id, patch));
+      // Only what `listDocReferences` answers with; an assignment costs no new read.
+      if (patch.description !== undefined || patch.title !== undefined || patch.projectId !== undefined) forgetDocReferences();
       return true;
     } catch (e) {
       // The cloud refused — an RLS policy or tasks_guard(). Put the row back exactly as it
@@ -578,6 +582,7 @@ export const useBoard = defineStore('board', () => {
     apply([], [id]);
     try {
       await cloudDeleteTask(auth.client, id);
+      deletedCards.add(id);
       return true;
     } catch (e) {
       upsert(before);
