@@ -169,7 +169,7 @@ export class MinionService implements OnModuleInit, OnModuleDestroy {
     if (!check.ok) {
       if (check.code?.endsWith("_not_authenticated")) this.pause({ code: "signed_out", at: new Date().toISOString(), detail: check.code });
       else {
-        this.pollError = check.code ?? check.reason ?? "the agent runtime is not usable";
+        this.pollError = check.reason ?? check.code ?? "the agent runtime is not usable";
         this.emit();
       }
       return;

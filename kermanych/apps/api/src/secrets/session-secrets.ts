@@ -11,6 +11,7 @@ import { randomUUID } from "node:crypto";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { parseEnv } from "../env/env-text";
 import { excludeFromGit } from "../git/git-exclude";
+import { mapLimit } from "../git/map-limit";
 import { runGit } from "../git/run-git";
 import { staticOverlay } from "../runtime/static-overlay";
 
@@ -115,16 +116,18 @@ async function inRepoCode(repo: SecretRepo, value: string): Promise<boolean> {
   return (await runGit(repo.dir, ["grep", "-q", "-I", "-F", "-f", "-", "--", ".", ...exclude], { input: value, timeoutMs: 10_000 })).ok;
 }
 
+// Values looked for at once, one `git grep` each: a research chat reads every checkout of the
+// workspace, so values × repositories is hundreds of greps over whole trees.
+const GREPS_AT_ONCE = 8;
+
 // The distinct values omp should hide, and those left out with the reason. Never throws.
 export async function screenSecrets(all: readonly SessionSecret[], repos: readonly SecretRepo[]): Promise<{ hidden: SessionSecret[]; skipped: SkippedSecret[] }> {
   const distinct = distinctSecrets(all);
-  const reasons = await Promise.all(
-    distinct.map(async (s): Promise<SkippedSecret["reason"] | undefined> => {
-      if (s.value.length <= WEAK_SECRET_MAX_LENGTH && WEAK_SECRET_RE.test(s.value)) return "weak";
-      const found = await Promise.all(repos.map((r) => inRepoCode(r, s.value)));
-      return found.includes(true) ? "in-code" : undefined;
-    }),
-  );
+  const reasons = await mapLimit(distinct, GREPS_AT_ONCE, async (s): Promise<SkippedSecret["reason"] | undefined> => {
+    if (s.value.length <= WEAK_SECRET_MAX_LENGTH && WEAK_SECRET_RE.test(s.value)) return "weak";
+    for (const r of repos) if (await inRepoCode(r, s.value)) return "in-code";
+    return undefined;
+  });
   const hidden: SessionSecret[] = [];
   const skipped: SkippedSecret[] = [];
   distinct.forEach((s, i) => {

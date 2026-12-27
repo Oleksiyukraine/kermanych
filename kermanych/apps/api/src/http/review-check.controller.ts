@@ -1,10 +1,10 @@
-import { BadRequestException, Body, Controller, Get, NotFoundException, Param, Post, Put } from "@nestjs/common";
+import { BadRequestException, Body, Controller, Get, NotFoundException, Param, ParseIntPipe, Post, Put } from "@nestjs/common";
 import type { ReviewCheckSettings } from "@kermanych/core";
 import { RegistryService } from "../registry/registry.service";
 import { SupervisorService } from "../supervisor/supervisor.service";
 import { sessionFailure } from "./session-failure";
 
-// «Перевірка перед ПР» (docs/specs/2026-12-22-agent-team-workflow.md): the operator's two moves on
+// «Перевірка перед ПР» (docs/specs/2026-12-22-agent-team-workflow.md): the operator's moves on
 // a session's check, and the per-project switch — machine local, like «Петля після ПР»'s. The
 // check itself starts with «Створити ПР» (`POST /sessions/:id/pr`) or ⚖ (`POST /sessions/:id/review`).
 @Controller()
@@ -29,6 +29,16 @@ export class ReviewCheckController {
   async hand(@Param("id") id: string): Promise<{ ok: true }> {
     try {
       return await this.sup.handCheckFindings(id);
+    } catch (err) {
+      throw sessionFailure(err);
+    }
+  }
+
+  // «У Знахідки» on a minor finding the agent did not fix. Idempotent: the same «Знахідка» again.
+  @Post("sessions/:id/check/findings/:n/file")
+  fileFinding(@Param("id") id: string, @Param("n", ParseIntPipe) n: number): { findingId: string } {
+    try {
+      return this.sup.fileCheckFinding(id, n);
     } catch (err) {
       throw sessionFailure(err);
     }

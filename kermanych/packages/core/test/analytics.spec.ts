@@ -381,6 +381,7 @@ describe("analyticsReport — «Перевірка перед ПР»", () => {
     fixed: 0,
     disputeAccepted: 0,
     unresolved: 0,
+    minor: { fixed: 0, left: 0, unanswered: 0 },
     ...over,
   });
 
@@ -388,9 +389,9 @@ describe("analyticsReport — «Перевірка перед ПР»", () => {
     const r = analyticsReport(
       input({
         checks: [
-          counts({ findings: { blocker: 1, major: 2, minor: 3 }, fixed: 2, disputeAccepted: 1 }),
-          counts({ sessionId: "open", state: "unresolved", findings: { blocker: 1, major: 0, minor: 0 }, unresolved: 1 }),
-          counts({ sessionId: "skip", state: "skipped", findings: { blocker: 9, major: 9, minor: 9 } }),
+          counts({ findings: { blocker: 1, major: 2, minor: 3 }, fixed: 2, disputeAccepted: 1, minor: { fixed: 2, left: 1, unanswered: 0 } }),
+          counts({ sessionId: "open", state: "unresolved", findings: { blocker: 1, major: 0, minor: 2 }, unresolved: 1, minor: { fixed: 1, left: 0, unanswered: 1 } }),
+          counts({ sessionId: "skip", state: "skipped", findings: { blocker: 9, major: 9, minor: 9 }, minor: { fixed: 0, left: 0, unanswered: 9 } }),
           counts({ sessionId: "fail", state: "failed" }),
           counts({ sessionId: "gone", state: "cancelled" }),
           counts({ sessionId: "live", state: "reviewing" }),
@@ -403,10 +404,11 @@ describe("analyticsReport — «Перевірка перед ПР»", () => {
       skipped: 1,
       failed: 1,
       cancelled: 1,
-      findings: { blocker: 2, major: 2, minor: 3 },
+      findings: { blocker: 2, major: 2, minor: 5 },
       fixed: 2,
       disputeAccepted: 1,
       unresolved: 1,
+      minor: { fixed: 3, left: 1, unanswered: 1 },
     });
   });
 

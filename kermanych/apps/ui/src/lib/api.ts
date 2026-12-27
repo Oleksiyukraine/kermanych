@@ -1504,6 +1504,9 @@ export const api = {
   skipCheck: (id: string): Promise<{ ok: boolean }> => post<{ ok: boolean }>(`/sessions/${id}/check/skip`, {}),
 
   handCheckFindings: (id: string): Promise<{ ok: boolean }> => post<{ ok: boolean }>(`/sessions/${id}/check/hand`, {}),
+  // «У Знахідки» on a minor finding the agent did not fix; the same call twice makes one «Знахідка».
+  fileCheckFinding: (id: string, finding: number): Promise<{ findingId: string }> =>
+    post<{ findingId: string }>(`/sessions/${id}/check/findings/${finding}/file`, {}),
 
   reviewCheckSettings: (projectId: string): Promise<ReviewCheckSettings> =>
     get<ReviewCheckSettings>(`/projects/${projectId}/review-check`),

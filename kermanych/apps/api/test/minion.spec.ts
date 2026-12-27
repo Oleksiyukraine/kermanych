@@ -673,11 +673,20 @@ describe("the run protocol", () => {
     const reviewer = spawns.find((x) => Array.isArray(x.opts.tools))!.child;
     const reviewerId = registry.listSessions().find((x) => x.kind === "review")!.id;
     reviewer.emit({ type: "agent_start" } as RpcEvent);
-    await browser.handle(reviewerId, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "report_review", arguments: { verdict: "approve", findings: [] } } });
+    await browser.handle(reviewerId, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "report_review", arguments: { verdict: "approve", findings: [{ severity: "minor", path: "src/login.ts", title: "A stale comment", why: "It misleads.", evidence: "src/login.ts:1", confidence: "high" }] } } });
     reviewer.emit({ type: "agent_end" } as RpcEvent);
 
+    // A minor finding gets the run's one turn, held between turns when it ends, and no recheck.
+    await vi.waitFor(() => expect(child.prompts.at(-1)).toContain("A stale comment"));
+    turn(
+      child,
+      { type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "1. fixed — src/login.ts:1" } } as unknown as RpcEvent,
+      { type: "message_end", message: { role: "assistant" } } as unknown as RpcEvent,
+    );
+    expect(row(s!.id).status).toBe("queued");
     await vi.waitFor(() => expect(child.prompts.at(-1)).toMatch(/open_pull_request/));
-    expect(row(s!.id).check).toMatchObject({ state: "passed" });
+    expect(reviewer.prompts).toHaveLength(1);
+    expect(row(s!.id).check).toMatchObject({ state: "passed", findings: [{ answer: "fixed" }] });
     await flush();
     turn(child, ...prReply);
     await vi.waitFor(() => expect(row(s!.id).minionResult).toEqual({ outcome: "pr" }));

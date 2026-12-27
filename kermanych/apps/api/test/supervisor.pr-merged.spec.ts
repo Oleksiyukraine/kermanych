@@ -14,6 +14,7 @@ import { RegistryService } from "../src/registry/registry.service";
 import { WorktreeService } from "../src/worktree/worktree.service";
 import { SupervisorService } from "../src/supervisor/supervisor.service";
 import { EnvFileService } from "../src/env/env-file.service";
+import { GitHostEtagCache } from "../src/git-host";
 import { offlineAuth } from "./offline-auth";
 import { stubSkills } from "./skills-stub";
 
@@ -268,14 +269,47 @@ describe("prCheck: which sessions are checked", () => {
 describe("prOutcome", () => {
   it("reads the pull request of a finished session, whose worktree is gone", async () => {
     const { id } = await seed({ prUrl: "https://github.com/o/r/pull/7", status: "merged", worktreePath: "" });
+    write(repo, ".env", "GIT_TOKEN=ghp_secret\n");
     github((u) => (isPull(u, 7) ? { json: pull(7, { merged: true }) } : { status: 500 }));
-    expect(await sup.prOutcome(id)).toMatchObject({ state: "merged", number: 7, url: "https://github.com/o/r/pull/7" });
+    expect(await sup.prOutcome(id, new GitHostEtagCache())).toMatchObject({ state: "merged", number: 7, url: "https://github.com/o/r/pull/7" });
   });
 
   it("asks nobody about a session that opened none", async () => {
     const { id } = await seed({ prOpened: false });
     github(() => ({ status: 500 }));
-    expect(await sup.prOutcome(id)).toEqual({ state: "unsupported" });
+    expect(await sup.prOutcome(id, new GitHostEtagCache())).toEqual({ state: "unsupported" });
+    expect(calls).toHaveLength(0);
+  });
+
+  // Asked every two minutes for as long as the pull request is open.
+  it("asks again with the last answer's ETag, which costs nothing of the API limit", async () => {
+    const { id } = await seed({ prUrl: "https://github.com/o/r/pull/7" });
+    write(repo, ".env", "GIT_TOKEN=ghp_secret\n");
+    const etags = new GitHostEtagCache();
+    github((u) => ({ json: isPull(u, 7) ? pull(7) : [], headers: { etag: `"${u.pathname}"` } }));
+    expect(await sup.prOutcome(id, etags)).toMatchObject({ state: "open", number: 7 });
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
+      calls.push({ url, headers: { ...(init.headers as Record<string, string>) } });
+      return new Response(null, { status: 304 });
+    });
+    calls = [];
+    expect(await sup.prOutcome(id, etags)).toMatchObject({ state: "open", number: 7 });
+    expect(calls.map((c) => c.headers["If-None-Match"])).toEqual(['"/repos/o/r/pulls/7"', '"/repos/o/r/pulls"']);
+  });
+
+  it("asks with the machine's `gh` login when the project has no token", async () => {
+    const { id } = await seed({ prUrl: "https://github.com/o/r/pull/7" });
+    sup.ghToken = async () => "gho_login";
+    github((u) => (isPull(u, 7) ? { json: pull(7, { merged: true }) } : { status: 500 }));
+    expect(await sup.prOutcome(id, new GitHostEtagCache())).toMatchObject({ state: "merged", number: 7 });
+    expect(calls[0]!.headers["Authorization"]).toContain("gho_login");
+  });
+
+  it("does not poll the host with neither a token nor a `gh` login", async () => {
+    const { id } = await seed({ prUrl: "https://github.com/o/r/pull/7" });
+    sup.ghToken = async () => "";
+    github(() => ({ json: pull(7) }));
+    expect(await sup.prOutcome(id, new GitHostEtagCache())).toEqual({ state: "unsupported", provider: "github" });
     expect(calls).toHaveLength(0);
   });
 });

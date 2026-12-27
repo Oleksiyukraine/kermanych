@@ -184,9 +184,11 @@
           :skip-loading="busy.checkSkip"
           :hand-loading="busy.checkHand"
           :run-loading="busy.checkRun"
+          :file-loading="busy.checkFile"
           @skip="emit('checkSkip')"
           @hand="emit('checkHand')"
           @run="emit('checkRun')"
+          @file="emit('checkFile', $event)"
           @open-reviewer="onOpenReviewer"
         />
       </div>
@@ -345,6 +347,8 @@ const emit = defineEmits<{
   checkHand: [];
   /** An open PR whose review did not happen: «Запустити Ревізора». */
   checkRun: [];
+  /** «У Знахідки» on a minor finding the agent did not fix: its number. */
+  checkFile: [finding: number];
   /** «Відкрити сесію Ревізора» in the check's panel. */
   openSession: [sessionId: string];
 }>();

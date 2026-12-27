@@ -23,6 +23,40 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(repo, { recursive: true, force: true }));
 
+test("hasNewWork: committing what was there and merging the base are not new work, a commit after them is", async () => {
+  const write = (name: string, text: string) => writeFileSync(join(repo, name), text);
+  git(repo, "checkout", "-q", "-b", "feature/x");
+  write("file.txt", "mine\n");
+  git(repo, "commit", "-aqm", "mine");
+  git(repo, "checkout", "-q", "dev");
+  write("file.txt", "theirs\n");
+  write("other.txt", "theirs\n");
+  git(repo, "add", "-A");
+  git(repo, "commit", "-qm", "theirs");
+  git(repo, "checkout", "-q", "feature/x");
+  // Work not committed yet, a new file included.
+  write("a-new.txt", "new\n");
+  const before = await wt.workMark(repo, "dev", await wt.forkPoint(repo, "dev"));
+  expect(await wt.hasNewWork(before)).toBe(false);
+
+  git(repo, "add", "-A");
+  git(repo, "commit", "-qm", "the rest");
+  expect(await wt.hasNewWork(before)).toBe(false);
+
+  expect(() => execFileSync("git", ["merge", "-q", "dev"], { cwd: repo, stdio: "ignore" })).toThrow();
+  const conflicted = await wt.workMark(repo, "dev", await wt.forkPoint(repo, "dev"));
+  write("file.txt", "both\n");
+  git(repo, "commit", "-aqm", "merge dev");
+  expect(await wt.hasNewWork(before)).toBe(false);
+  expect(await wt.hasNewWork(conflicted)).toBe(false);
+
+  write("button.txt", "export\n");
+  git(repo, "add", "-A");
+  git(repo, "commit", "-qm", "an export button");
+  expect(await wt.hasNewWork(before)).toBe(true);
+  expect(await wt.hasNewWork(conflicted)).toBe(true);
+});
+
 test("createBranchHere creates and switches to the branch in place", async () => {
   await wt.createBranchHere(repo, "feature/x");
   expect(git(repo, "branch", "--show-current").trim()).toBe("feature/x");

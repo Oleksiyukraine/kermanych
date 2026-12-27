@@ -7,7 +7,7 @@
 
 import { FINDING_KINDS, FINDING_STATUSES, type FindingKind, type FindingStatus } from "./findings";
 import { MINION_OUTCOMES, type MinionOutcome } from "./minion";
-import { REVIEW_SEVERITIES, type ReviewCheckState, type ReviewSeverity } from "./review-check";
+import { REVIEW_MINOR_ANSWERS, REVIEW_SEVERITIES, type ReviewCheckState, type ReviewMinorAnswer, type ReviewSeverity } from "./review-check";
 import { wallMs, zonedInstant } from "./schedules";
 import type { Session, SessionStatus } from "./types";
 
@@ -148,6 +148,8 @@ export type AnalyticsCheckRow = {
   fixed: number;
   disputeAccepted: number;
   unresolved: number;
+  /** Minor findings by what the agent said of them. */
+  minor: Record<ReviewMinorAnswer, number>;
 };
 
 /** Decision 6: the one-time history import. */
@@ -295,7 +297,8 @@ export type AnalyticsReport = {
   /**
    * «Перевірка перед ПР» (docs/specs/2026-12-22-agent-team-workflow.md, decision 24), over the
    * checks started in the period. `reviewed`: the ones «Ревізор» finished (`passed` or
-   * `unresolved`); the findings and how the serious ones ended are counted over those. `cost` is
+   * `unresolved`); the findings, how the serious ones ended and what the agent said of the minor
+   * ones (`minor`: its word, nobody checked it) are counted over those. `cost` is
    * the known spend of the reviewers' sessions in the period and `costShare` its part of the
    * period's whole known spend. `prs`: the period's pull requests by whether a finished check
    * came before them, and how many of each kind the agent still worked on afterwards.
@@ -309,6 +312,7 @@ export type AnalyticsReport = {
     fixed: number;
     disputeAccepted: number;
     unresolved: number;
+    minor: Record<ReviewMinorAnswer, number>;
     cost: number;
     costShare: number | null;
     prs: { checked: number; checkedReworked: number; unchecked: number; uncheckedReworked: number };
@@ -762,6 +766,7 @@ export function analyticsReport(input: AnalyticsInput): AnalyticsReport {
       fixed: sum(reviewed, (c) => c.fixed),
       disputeAccepted: sum(reviewed, (c) => c.disputeAccepted),
       unresolved: sum(reviewed, (c) => c.unresolved),
+      minor: Object.fromEntries(REVIEW_MINOR_ANSWERS.map((k) => [k, sum(reviewed, (c) => c.minor[k])])) as Record<ReviewMinorAnswer, number>,
       cost: checkCost,
       costShare: periodCost > 0 ? checkCost / periodCost : null,
       prs: checkPrs,

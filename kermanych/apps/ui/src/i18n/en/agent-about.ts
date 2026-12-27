@@ -12,7 +12,7 @@ export const agentAbout: typeof uk = {
       task: 'The card name, plus its description when it differs from the name.',
     },
     adds: 'A requirement to report a verdict at the end: ready, not needed or needs a decision. For cards from a Finding, a line about the finding type. Also the rules on commit co-authorship and keeping docs up to date.',
-    ends: 'Ready: the Reviewer checks the changes first, and the Minion answers its blockers and major findings once; then Kermanych opens the PR itself and the session moves to In review. If the Reviewer left a blocker open, the PR still opens and the card waits for you marked “needs a decision” — that is not a failure. Not needed: the card closes. Needs a decision or failed: the session waits for you with the reason. After two failures in a row the Minion pauses.',
+    ends: 'Ready: the Reviewer checks the changes first, and the Minion answers its findings once; then Kermanych opens the PR itself and the session moves to In review. If the Reviewer left a blocker open, the PR still opens and the card waits for you marked “needs a decision” — that is not a failure. Not needed: the card closes. Needs a decision or failed: the session waits for you with the reason. After two failures in a row the Minion pauses.',
   },
   marketer: {
     tagline: 'Analyses how people use the product, or sets tracking up',
@@ -88,7 +88,7 @@ export const agentAbout: typeof uk = {
     tagline: 'Checks a session’s changes with fresh eyes before the PR and hands its findings back to the doer',
     when: 'By itself, every time you press “Create PR”, the agent sets out to open the PR itself, or the Minion reports ready: the check first, then the PR. Switched off per project in Settings → project → Git → Check before PR (this machine only). By hand: the “⚖ Reviewer” item in the session menu on the Agents page (⌘D), when the agent is idle and there are changes; no PR opens after that check. A trigger can also run it. A branch that changes only documents is not checked.',
     steps:
-      'Computes the branch changes against the base, including uncommitted and new files.\nOpens a separate session with none of the doer’s memory, in the same worktree, with read-only tools, on the doer’s model and effort.\nSends it the task, the branches and the changes.\nThe Reviewer reads the code, changes nothing and asks nothing; it reports its verdict and findings with the `report_review` tool.\nKermanych hands blockers and major findings to the doer at once: it fixes each or disputes it with evidence, one time.\nThe same Reviewer checks exactly those findings (`report_recheck`): fixed, not fixed, dispute accepted or rejected.',
+      'Computes the branch changes against the base, including uncommitted and new files.\nOpens a separate session with none of the doer’s memory, in the same worktree, with read-only tools, on the doer’s model and effort.\nSends it the task, the branches and the changes.\nThe Reviewer reads the code, changes nothing and asks nothing; it reports its verdict and findings with the `report_review` tool.\nKermanych hands the findings to the doer at once, one time: a blocker or a major one it fixes or disputes with evidence, a minor one it fixes or leaves with a reason.\nThe same Reviewer checks the answers to blockers and major findings (`report_recheck`): fixed, not fixed, dispute accepted or rejected. Nobody checks the minor ones again.',
     inputs: {
       task: 'The task of the session under review.',
       base: 'The session’s base branch.',
@@ -96,7 +96,7 @@ export const agentAbout: typeof uk = {
       diff: 'The branch changes against the base, including uncommitted ones.',
     },
     adds: 'How to report: the verdict and findings only with the `report_review` tool, ten at most, each with its file, consequence, evidence and confidence; nobody answers questions; problems outside the branch’s changes go to `report_finding`. It applies even when the instruction was edited.',
-    ends: 'The “Check” stage in the session’s status line: ✓ when no serious finding is left, ✗ when some are; a click lists every finding with its state and opens the Reviewer’s session. Before a PR the result goes into the PR description as a “## Review” section, open findings first. The check never holds a PR back: if the Reviewer crashed, gave no verdict or ran past 30 minutes, the PR opens with a note. Your message to the doer, or ■, cancels the check; “Skip” opens the PR without it. Minor findings are not handed to the doer; they are only listed in the PR description.',
+    ends: 'The “Check” stage in the session’s status line: ✓ when no serious finding is left, ✗ when some are; a click lists every finding with its state and opens the Reviewer’s session. Before a PR the result goes into the PR description as a “## Review” section, open findings first. The check never holds a PR back: if the Reviewer crashed, gave no verdict or ran past 30 minutes, the PR opens with a note. Your message to the doer, or ■, cancels the check; “Skip” opens the PR without it. The state of a minor finding is the doer’s word and is labelled so; one that was left can be kept with “To Findings”.',
   },
   tester: {
     tagline: 'Walks the card’s QA checklist in the live browser or on the device and gives each item a verdict',

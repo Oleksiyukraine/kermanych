@@ -23,10 +23,10 @@ import KFileTree from 'components/kit/KFileTree.vue';
 import KFileView from 'components/kit/KFileView.vue';
 import { useFileTreeKeys } from '../composables/useFileTreeKeys';
 import { useFullscreenPopover } from '../composables/useFullscreenPopover';
+import { useDocReindex } from '../composables/useDocReindex';
 import { useAuth } from 'stores/auth';
 import { getDocIndexState, type DocIndexState } from '@kermanych/cloud';
 import { api } from '../lib/api';
-import { docIndexFailureText } from '../lib/doc-index';
 import { describeDocLink, parseDocLinkUrl, type DocLinkProvider } from '../lib/doc-links';
 import { IS_PREVIEW } from '../lib/preview';
 import KModal from 'components/kit/KModal.vue';
@@ -81,8 +81,6 @@ const indexState = ref<DocIndexState | null>(null);
 // skeleton, never «not indexed yet»; a reply for a project the operator already left is dropped.
 const indexStateFor = ref('');
 let indexSeq = 0;
-const reindexing = ref(false);
-const reindexMsg = ref<{ level: 'ok' | 'error'; text: string } | null>(null);
 
 async function loadIndexState(id: string): Promise<void> {
   const seq = ++indexSeq;
@@ -91,7 +89,6 @@ async function loadIndexState(id: string): Promise<void> {
     indexState.value = null;
     indexStateFor.value = '';
   }
-  reindexMsg.value = null;
   if (!id) return;
   let state: DocIndexState | null;
   try {
@@ -108,28 +105,11 @@ async function loadIndexState(id: string): Promise<void> {
 watch(selectedId, (id) => void loadIndexState(id), { immediate: true });
 const indexPhase = useLoadPhase(() => indexStateFor.value !== selectedId.value);
 
-// Manual "reindex everything": the api walks the bound checkout and re-embeds every published
-// doc file. Blocks (with a spinner) so the freshly-built state and any error are visible.
-async function reindex(): Promise<void> {
-  const id = selectedId.value;
-  if (!id || reindexing.value) return;
-  reindexing.value = true;
-  reindexMsg.value = null;
-  try {
-    const res = await api.reindexDocs(id);
-    // First, because it clears the message.
-    await loadIndexState(id);
-    const ok = t('docsPage.reindexOk', { files: res.indexedFiles, chunks: res.chunkCount });
-    reindexMsg.value = res.failed.length
-      ? { level: 'error', text: `${ok}. ${docIndexFailureText(res.failed, (k, named) => t(k, named ?? {}), 20)}` }
-      : { level: 'ok', text: ok };
-    docs.refreshIfActive(id);
-  } catch (e) {
-    reindexMsg.value = { level: 'error', text: t('docsPage.reindexFail', { error: e instanceof Error ? e.message : String(e) }) };
-  } finally {
-    reindexing.value = false;
-  }
-}
+const { run: reindex, busy: reindexing, result: reindexMsg } = useDocReindex(selectedId, t, async (id) => {
+  docs.refreshIfActive(id);
+  // Another project's line stays: the operator reads this one's on the way back.
+  if (id === selectedId.value) await loadIndexState(id);
+});
 
 // ── Repository tree + viewer ─────────────────────────────────────────────────
 

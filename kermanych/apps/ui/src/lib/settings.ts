@@ -576,3 +576,13 @@ export function remotePairingLeft(expiresAt: string, now: number): string | unde
   const s = Math.ceil(ms / 1000);
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
+
+/**
+ * What «Локальна тека цієї машини» knows about a project's folder. Before the first local snapshot
+ * a missing path means «not read», never «not connected».
+ */
+export type FolderState = 'loading' | 'bound' | 'unbound';
+export function folderState(snapshotReceived: boolean, boundPath: string): FolderState {
+  if (!snapshotReceived) return 'loading';
+  return boundPath ? 'bound' : 'unbound';
+}

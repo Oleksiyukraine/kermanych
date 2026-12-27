@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { execFile, execFileSync } from "node:child_process";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -7,6 +7,22 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { carriedSecrets, distinctSecrets, dotenvSecrets, dropLoneSessionSecrets, screenSecrets, SECRETS_FILE_MARK, writeSessionSecrets } from "../src/secrets/session-secrets";
 import { originCredentialEnv } from "../src/git/git-credentials";
+
+// The real git, counted: how many run now, the most that ran at once, and all of them.
+const gits = vi.hoisted(() => ({ now: 0, peak: 0, total: 0 }));
+vi.mock("../src/git/run-git", async (original) => {
+  const real = await original<typeof import("../src/git/run-git")>();
+  const runGit: typeof real.runGit = async (...args) => {
+    gits.total++;
+    gits.peak = Math.max(gits.peak, ++gits.now);
+    try {
+      return await real.runGit(...args);
+    } finally {
+      gits.now--;
+    }
+  };
+  return { ...real, runGit };
+});
 
 // «Секрети під замком» (docs/specs/2026-12-16-session-secrets.md): what Kermanych put within the
 // agent's reach goes to omp's `.omp/secrets.yml`, and git authenticates per `origin` from the
@@ -115,6 +131,19 @@ describe("what is left unhidden", () => {
     } finally {
       rmSync(other, { recursive: true, force: true });
     }
+  });
+
+  // PR 457: a research chat on a workspace of several projects started hundreds of greps at once.
+  test("many values over many repositories run a few greps at a time, none past the first match", async () => {
+    const secrets = Array.from({ length: 10 }, (_, i) => ({ label: `KEY_${i}`, value: `secret-value-number-${i}` }));
+    writeFileSync(join(dir, "app.ts"), `const leaked = "${secrets[3]!.value}";\n`);
+    commit(dir);
+    Object.assign(gits, { now: 0, peak: 0, total: 0 });
+    const { hidden, skipped } = await screenSecrets(secrets, [dir, dir, dir, dir].map((d) => ({ dir: d, carryFiles: [".env"] })));
+    expect(gits.peak).toBeLessThanOrEqual(8);
+    expect(gits.total).toBe(9 * 4 + 1);
+    expect(hidden.map((s) => s.label)).toEqual(secrets.filter((_, i) => i !== 3).map((s) => s.label));
+    expect(skipped).toEqual([{ label: "KEY_3", reason: "in-code" }]);
   });
 
   test("a folder git cannot grep hides everything that is not weak", async () => {

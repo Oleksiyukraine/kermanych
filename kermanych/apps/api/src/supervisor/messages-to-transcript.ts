@@ -39,7 +39,8 @@ export type Rehydrated = { entries: TranscriptEntry[]; full: Map<string, ToolLin
 // predates those ids — a real assistant message issues two to four parallel calls, so the
 // id is what keeps each row's own stat, count and clamped detail. Reasoning parts
 // ({ type:"thinking" }) map to assistant_thinking and render as a collapsed block.
-export function messagesToTranscript(messages: unknown[], opts?: { skillSource?: SkillSource }): Rehydrated {
+// `taskOf`: a session's task, for an opening whose row is that task (stripOpeningAddendum).
+export function messagesToTranscript(messages: unknown[], opts?: { skillSource?: SkillSource; taskOf?: (sessionId: string) => string | undefined }): Rehydrated {
   const entries: TranscriptEntry[] = [];
   const full = new Map<string, ToolLine[]>();
   const shots = new Map<string, ShotBytes>();
@@ -72,7 +73,7 @@ export function messagesToTranscript(messages: unknown[], opts?: { skillSource?:
       // behind it for the model (withOpeningAddendum).
       if (text.trim() || images.length)
         entries.push({
-          kind: "user_text", id: `h${++seq}`, at, text: spoken ?? instruction ?? stripOpeningAddendum(text),
+          kind: "user_text", id: `h${++seq}`, at, text: spoken ?? instruction ?? stripOpeningAddendum(text, opts?.taskOf),
           ...(images.length ? { images } : {}),
           ...(spoken !== null ? { via: "voice" as const } : {}),
           ...(instruction !== null ? { from: "kermanych" as const } : {}),

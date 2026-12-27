@@ -26,7 +26,7 @@ the repository.
 3. **The same wizard, no second flow.** An unconnected project's button reads «Підключити теку…», as
    in the sidebar menu and the task form. A connected one keeps «Обрати…» and the plain folder picker.
 4. **The notice waits for the first snapshot** (`snapshotReceived`), so it never flashes on a
-   connected project while the list loads.
+   connected project while the list loads. The folder block in «Основне» shows a skeleton until then.
 
 ## Changes
 

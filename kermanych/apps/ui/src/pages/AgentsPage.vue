@@ -554,6 +554,7 @@
           @check-skip="onCheckSkip"
           @check-hand="onCheckHand"
           @check-run="onReview(selectedSession)"
+          @check-file="onCheckFile"
           @open-session="store.selectSession($event)"
         />
         <!-- Лог, and — with «Поруч із логом» on (stores/browser.ts `split`) — the session browser
@@ -3570,14 +3571,21 @@ const lineLoading = computed<StatusLineLoading>(() => {
     checkSkip: checkSkipAction.busy.value,
     checkHand: checkHandAction.busy.value,
     checkRun: reviewAction.busy.value,
+    checkFile: s ? (s.check?.findings ?? []).filter((f) => checkFileAction.busyFor(`${s.id}:${f.id}`)).map((f) => f.id) : [],
   };
 });
 
 // ── «Перевірка перед ПР» (docs/specs/2026-12-22-agent-team-workflow.md) ──────────────────
 // «Пропустити перевірку» / «Зупинити перевірку» end a running check (before a pull request the PR
-// turn then goes out); «Передати незакрите виконавцю» sends what a settled one left open.
+// turn then goes out); «Передати незакрите виконавцю» sends what a settled one left open;
+// «У Знахідки» keeps a minor one the agent did not fix (docs/specs/2026-12-26-minor-review-findings.md).
 const checkSkipAction = useAsyncAction((s: Session) => store.skipCheck(s.id));
 const checkHandAction = useAsyncAction((s: Session) => store.handCheckFindings(s.id));
+const checkFileAction = useKeyedAction((_key: string, id: string, finding: number) => store.fileCheckFinding(id, finding));
+async function onCheckFile(finding: number): Promise<void> {
+  const s = selectedSession.value;
+  if (s) await checkFileAction.run(`${s.id}:${finding}`, s.id, finding);
+}
 async function onCheckSkip(): Promise<void> {
   const s = selectedSession.value;
   if (s) await checkSkipAction.run(s);

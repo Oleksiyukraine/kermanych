@@ -52,7 +52,7 @@ export function reviewTools(language: AgentLanguage | undefined) {
       description:
         "Report the result of this review: your verdict and the defects you verified in the code. Nobody reads your prose: this call is the only way Kermanych learns the result. " +
         "`approve`: no blocker and no major finding. `needs_changes`: at least one. " +
-        "Blocker and major findings go at once to the agent that did the work, which fixes each or disputes it with evidence; you are then asked to check exactly those. Minor findings are only listed in the pull request. " +
+        "Blocker and major findings go at once to the agent that did the work, which fixes each or disputes it with evidence; you are then asked to check exactly those. Minor findings go to it too, to fix or to leave with a reason, and nobody checks that again. " +
         `Report at most ${REVIEW_FINDINGS_MAX} findings, the most severe first, and only what you opened the code for and confirmed: no style advice, nothing speculative. ` +
         "Call it once, as the last action of your turn, then end the turn. A turn that ends without it counts as no review.",
       inputSchema: {

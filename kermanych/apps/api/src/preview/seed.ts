@@ -133,7 +133,8 @@ export function seedDemo(registry: RegistryService): void {
         findings: [
           { id: 1, severity: "blocker", path: "src/theme/toggle.ts", line: 24, title: "Перемикач теми не зберігає вибір: після перезавантаження тема знову світла", why: "Користувач щоразу перемикає тему заново — вимога «памʼятати вибір» не виконана.", evidence: "src/theme/toggle.ts:24 пише в `sessionStorage`, а src/theme/boot.ts:9 читає з `localStorage`.", confidence: "high", resolution: "not_fixed", note: "src/theme/toggle.ts:24 і далі пише в `sessionStorage`." },
           { id: 2, severity: "major", path: "src/charts/palette.ts", line: 3, title: "Графіки в темній темі малюються чорним по чорному", why: "На дашборді в темній темі не видно жодної лінії.", evidence: "src/charts/palette.ts:3 — сталі кольори, src/charts/line.tsx:41 не читає тему.", confidence: "medium", resolution: "fixed", note: "src/charts/palette.ts:3 тепер бере кольори з токенів теми." },
-          { id: 3, severity: "minor", path: "src/theme/toggle.ts", line: 12, title: "Зайвий `console.log` у перемикачі теми", why: "Шум у консолі на кожен клік.", evidence: "src/theme/toggle.ts:12", confidence: "high" },
+          { id: 3, severity: "minor", path: "src/theme/toggle.ts", line: 12, title: "Зайвий `console.log` у перемикачі теми", why: "Шум у консолі на кожен клік.", evidence: "src/theme/toggle.ts:12", confidence: "high", answer: "fixed", answerNote: "прибрано з src/theme/toggle.ts:12" },
+          { id: 4, severity: "minor", path: "src/theme/boot.ts", line: 9, title: "Тема застосовується після першого кадру, тож сторінка блимає світлим", why: "На кожному завантаженні в темній темі видно білий спалах.", evidence: "src/theme/boot.ts:9 викликається після монтування застосунку.", confidence: "medium", answer: "left", answerNote: "потрібен скрипт у index.html — це більше за саму задачу." },
         ],
       },
     },

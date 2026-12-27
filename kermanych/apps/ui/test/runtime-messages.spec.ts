@@ -12,12 +12,13 @@ const CODES = ['omp_not_authenticated', 'omp_binary_missing'] as const;
 const LOCALES: ReadonlyArray<readonly [string, MessageSchema]> = [['uk', uk], ['en', en]];
 
 describe('runtime failure messages resolve', () => {
-  it.each(CODES)('errors.runtime_%s names a fix in both locales', (code) => {
+  // The check alone finds an omp whose catalogue it cannot read; no launch fails with it.
+  it.each([...CODES, 'omp_catalog_unreadable'] as const)('errors.runtime_%s names a fix in both locales', (code) => {
     for (const [name, loc] of LOCALES) {
       const msg = loc.errors[`runtime_${code}`];
       expect(msg, `${name}: runtime_${code}`).toBeTruthy();
       // Every one of these must tell the operator a command to run — that is the whole point.
-      expect(msg, `${name}: runtime_${code} names no command`).toMatch(/login|pnpm install|PATH/);
+      expect(msg, `${name}: runtime_${code} names no command`).toMatch(/login|omp update|pnpm install|PATH/);
     }
   });
 

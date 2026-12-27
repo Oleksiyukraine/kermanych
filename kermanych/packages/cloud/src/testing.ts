@@ -241,6 +241,33 @@ export async function getTestRun(client: SupabaseClient, id: string): Promise<Te
   return data ? toTestRun(data as unknown as RunRow) : undefined;
 }
 
+// Ids ride the query string, as in tasks.ts: a request stays well under the gateway's URL limit.
+const BY_ID_CHUNK = 100;
+
+/**
+ * The ids among `runs` whose cloud row is deleted. A run the caller may not read is just as absent
+ * from the answer as a deleted one, so absence counts only for a run whose project the caller can
+ * read: `test_runs_select_member` and `projects_select_member` both ask for the same workspace
+ * membership. The projects are read last: a membership lost in between hides them too. Any failed
+ * read throws.
+ */
+export async function deletedTestRuns(client: SupabaseClient, runs: readonly Pick<TestRun, "id" | "projectId">[]): Promise<string[]> {
+  const found = await idsIn(client, "test_runs", runs.map((r) => r.id));
+  const absent = runs.filter((r) => !found.has(r.id));
+  const readable = await idsIn(client, "projects", [...new Set(absent.map((r) => r.projectId))]);
+  return absent.filter((r) => readable.has(r.projectId)).map((r) => r.id);
+}
+
+async function idsIn(client: SupabaseClient, table: "test_runs" | "projects", ids: readonly string[]): Promise<Set<string>> {
+  const found = new Set<string>();
+  for (let i = 0; i < ids.length; i += BY_ID_CHUNK) {
+    const { data, error } = await client.from(table).select("id").in("id", ids.slice(i, i + BY_ID_CHUNK));
+    if (error) throw new Error(error.message);
+    for (const r of data as { id: string }[]) found.add(r.id);
+  }
+  return found;
+}
+
 export async function insertTestRun(
   client: SupabaseClient,
   run: {
