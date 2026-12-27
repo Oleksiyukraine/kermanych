@@ -3,8 +3,8 @@
        window's left column, built like the notepad on the right — a physical object drawn from
        theme tokens. A clipboard: a board with a clip at its head and the notifications as slips
        held on it, newest on top. Its head switches between «Сповіщення» — skill improvements,
-       this machine's schedule slips and the updates of Kermanych this machine received, in one
-       feed — «Розклад», the scheduled tasks (docs/specs/2026-11-06-scheduled-tasks.md,
+       this machine's schedule slips, its «Поради» (docs/specs/2026-12-25-cuk-setup-and-feature-
+       advice.md) and the updates of Kermanych this machine received, in one feed — «Розклад», the scheduled tasks (docs/specs/2026-11-06-scheduled-tasks.md,
        decision 6; docs/specs/2026-10-12-desktop-releases-and-updates.md, decision 12), and
        «Оновлення», this build's changelog (docs/specs/2026-11-16-changelog-tab.md). -->
   <aside class="nc" :aria-label="t('cuk.notifications.title')">
@@ -62,12 +62,15 @@
           <p v-if="schedules.loadError && !schedules.slips" class="nc__blank nc__blank--gap" role="alert">
             {{ t('cuk.schedule.loadFailed', { error: schedules.loadError }) }}
           </p>
+          <p v-if="advice.loadError && !advice.list" class="nc__blank nc__blank--gap" role="alert">
+            {{ t('cuk.advice.loadFailed', { error: advice.loadError }) }}
+          </p>
           <p v-if="!store.feed.length && store.phase !== 'error'" class="nc__blank">{{ t('cuk.notifications.empty') }}</p>
           <p v-else-if="!store.visibleFeed.length && store.phase !== 'error'" class="nc__blank">{{ t('cuk.notifications.scope.empty') }}</p>
           <ul v-else class="nc__list">
             <li
               v-for="item in store.visibleFeed"
-              :key="item.kind === 'skill-improvement' ? item.entry.id : item.kind === 'app-update' ? item.update.id : `slip:${item.slip.id}`"
+              :key="itemKey(item)"
             >
               <button
                 v-if="item.kind === 'skill-improvement'"
@@ -105,7 +108,8 @@
                 </span>
                 <span class="nc__summary">{{ t('cuk.notifications.update.summary', { from: item.update.from }) }}</span>
               </button>
-              <ScheduleSlipCard v-else :slip="item.slip" />
+              <ScheduleSlipCard v-else-if="item.kind === 'schedule-slip'" :slip="item.slip" />
+              <AdviceCard v-else-if="item.advice.kind === 'setup'" :advice="item.advice" />
             </li>
           </ul>
         </template>
@@ -166,12 +170,13 @@
 <script setup lang="ts">
 // Reads stores/notification-center.ts, which follows the signed-in user for the life of the app,
 // and stores/schedules.ts; this component only paints them. An improvement's slip opens the entry
-// view over the console, a schedule slip its details, a «Розклад» row the task's view, an
+// view over the console, a schedule slip its details, an advice card the project's setup list, a «Розклад» row the task's view, an
 // «Оновлення» row the version's notes (the launcher renders them).
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { changelogSummary, type SkillImprovementEntry } from '@kermanych/core';
 import { useNotificationCenter } from 'stores/notification-center';
+import { useAdvice } from 'stores/advice';
 import { useSchedules } from 'stores/schedules';
 import { APP_VERSION, useAppUpdate } from 'stores/app-update';
 import { useProjects } from 'stores/projects';
@@ -180,26 +185,33 @@ import { useAsyncAction } from '../../composables/useAsyncAction';
 import { useLoadPhase } from '../../composables/useLoadPhase';
 import { useNow } from '../../composables/useNow';
 import { relativeTime, renderTime } from '../../lib/time';
+import { itemKey } from '../../lib/notification-feed';
 import { tasksInWorkspace } from '../../lib/schedules';
 import { sessionScopedProjectIds } from '../../lib/scope';
 import KBtn from 'components/kit/KBtn.vue';
 import KSkeleton from 'components/kit/KSkeleton.vue';
 import KToggle from 'components/kit/KToggle.vue';
+import AdviceCard from './AdviceCard.vue';
 import ScheduleRow from './ScheduleRow.vue';
 import ScheduleSlipCard from './ScheduleSlipCard.vue';
 
 const { t } = useI18n();
 const store = useNotificationCenter();
 const schedules = useSchedules();
+const advice = useAdvice();
 const appUpdate = useAppUpdate();
 const projects = useProjects();
 const local = useOrchestrator();
 const now = useNow(60_000);
 
-// The feed waits for both sources: a cloud read in flight, or slips the local api has not
-// answered yet (unless that read failed — the cloud rows then show with the error above them).
+// The feed waits for every source: a cloud read in flight, or slips and advice the local api has not
+// answered yet (unless that read failed — the other rows then show with the error above them).
 const feedPhase = useLoadPhase(
-  () => store.phase === 'loading' || store.phase === 'idle' || (!schedules.slips && !schedules.loadError),
+  () =>
+    store.phase === 'loading' ||
+    store.phase === 'idle' ||
+    (!schedules.slips && !schedules.loadError) ||
+    (!advice.list && !advice.loadError),
 );
 const schedulePhase = useLoadPhase(() => !schedules.tasks && !schedules.loadError);
 

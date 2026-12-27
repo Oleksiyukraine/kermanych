@@ -2,7 +2,8 @@
 // The text ЦУК («Центр управління Керманича») is handed each turn: the contract on the first
 // one, the state digest the browser sent on every one, then the operator's words. Spec:
 // docs/specs/2026-11-04-cuk-control-console.md (decisions 3, 4, 5, 11); the schedule verbs and
-// their context rows: docs/specs/2026-11-06-scheduled-tasks.md (decisions 2, 3, 7, 9).
+// their context rows: docs/specs/2026-11-06-scheduled-tasks.md (decisions 2, 3, 7, 9); the setup rows:
+// docs/specs/2026-12-25-cuk-setup-and-feature-advice.md (decision 11).
 //
 // Ukrainian like management-prompt.ts, and for its reason: the body is the tested contract,
 // and only the «answer in X» line follows the operator's UI locale.
@@ -12,6 +13,7 @@ import {
   type CukContext,
   type CukScheduleRow,
   type CukSessionRow,
+  type CukSetupRow,
   type Locale,
 } from "@kermanych/core";
 import { homeTodoLines, localeDirective } from "../management/management-prompt";
@@ -82,7 +84,8 @@ function contract(locale: Locale | undefined): string {
     "(д) незворотне — не твоє: видалити сесію, завершити (finish), створити PR, змерджити, видалити картку, ризики, реліз-ноти, Jira. На таке прохання скажи, що це не твоя дія, віддай navigate туди, де є відповідна кнопка, і назви цю кнопку;",
     "(е) на питання про стан («хто чекає на мою відповідь?», «що впало?», «що на дошці?») відповідай з контексту, прозою, коротко; «чекає» — це позначка waiting. Якщо список обрізано (є «ще N»), скажи це чесно. Оператору називай сесії їхніми назвами й проєктом, а статуси — людськими словами («чекає на вашу відповідь», «працює», «впала з помилкою», «завершена»); `ref` і сирі статуси — лише для блоків дій;",
     "(є) ніколи не викликай інтерактивний інструмент або запит, який чекає відповіді в інтерфейсі: за цим маршрутом немає де на нього відповісти. Будь-яке уточнення — прозою;",
-    `(ж) ${localeDirective(locale)}`,
+    "(ж) на питання «що доналаштувати?» відповідай із переліку «Налаштування проєктів»: назви, чого бракує, спершу без позначки «за потреби», і віддай navigate до місця пункту (перше, якщо оператор не назвав, з чого почати). Живе прев'ю налаштовують не на самому екрані «Агенти», а в сесії проєкту: рядок «Прев'ю» → «Доручити агенту» — скажи це. Місця налаштувань проєкту відкриваються для проєкту, вибраного вгорі: для іншого спершу віддай scope.select. Пункт без місця відкривається з меню проєкту в бічній панелі: ⋮ → «Стан налаштування». Проєкту немає в переліку — скажи, що Керманич його ще не перевіряв, і назви те саме меню;",
+    `(з) ${localeDirective(locale)}`,
   ].join("\n");
 }
 
@@ -93,6 +96,11 @@ function sessionLine(s: CukSessionRow): string {
 
 function scheduleLine(s: CukScheduleRow): string {
   return `- ${s.ref} · «${s.name}» · ${s.type} · ${s.projects.length ? s.projects.join(" + ") : "особиста"} · ${s.when} · ${s.next ?? "—"} · ${s.enabled ? "увімкнена" : "на паузі"}`;
+}
+
+function setupLine(s: CukSetupRow): string {
+  const missing = s.missing.map((m) => `${m.label}${m.optional ? " (за потреби)" : ""} → ${m.place ?? "без місця"}`);
+  return `- ${s.project} · ${s.done} з ${s.total} · перевірено ${s.checkedAt} · ${missing.length ? `бракує: ${missing.join("; ")}` : "нічого не бракує"}`;
 }
 
 function contextBlock(c: CukContext, today: string): string {
@@ -130,6 +138,8 @@ function contextBlock(c: CukContext, today: string): string {
     ...(c.schedules.length ? c.schedules.map(scheduleLine) : ["- жодної"]),
     `Навички для задач агента (${c.skills.length}):`,
     c.skills.length ? c.skills.map((s) => `- ${s}`).join("\n") : "- жодної",
+    `Налаштування проєктів (${c.setup.length}) — проєкт · скільки налаштовано · коли перевірено · чого бракує → місце для navigate:`,
+    ...(c.setup.length ? c.setup.map(setupLine) : ["- ще не перевірено"]),
   ].join("\n");
 }
 

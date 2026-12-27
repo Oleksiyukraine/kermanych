@@ -1,0 +1,31 @@
+import { describe, expect, it } from 'vitest';
+import { SETUP_ITEMS } from '@kermanych/core';
+import { cukPlaces, setupItemPlace } from '../src/lib/cuk-places';
+
+const t = (key: string) => key;
+
+describe('the places ЦУК navigates to', () => {
+  // docs/specs/2026-12-25-cuk-setup-and-feature-advice.md, decisions 5 and 11: the setup list's button and
+  // ЦУК's `navigate` lead to the same screen; only the folder has none (the project wizard).
+  it('has a screen for every setup item of a selected project, for a developer too', () => {
+    const ids = new Set(cukPlaces(t, { manager: false, projectId: 'p1' }).map((p) => p.id));
+    const homeless = SETUP_ITEMS.filter(({ key }) => !ids.has(setupItemPlace(key) ?? '')).map((i) => i.key);
+    expect(homeless).toEqual(['folder']);
+  });
+
+  it('opens the per-project screens on the project, and offers no testing settings without one', () => {
+    const to = (projectId?: string) => new Map(cukPlaces(t, { manager: true, projectId }).map((p) => [p.id, p.to]));
+    const own = to('p1');
+    expect(own.get('testing:settings')).toEqual({ name: 'testing', query: { settings: 'p1' } });
+    expect(own.get('ai-team:mcp')).toEqual({ name: 'ai-team', params: { section: 'mcp' }, query: { scope: 'project' } });
+    expect(own.get('ai-team:minion')).toMatchObject({ params: { section: 'agents', item: 'minion' }, query: { scope: 'project' } });
+    const none = to();
+    expect(none.has('testing:settings')).toBe(false);
+    expect(none.get('ai-team:mcp')).toEqual({ name: 'ai-team', params: { section: 'mcp' } });
+  });
+
+  it('names every place once', () => {
+    const ids = cukPlaces(t, { manager: true, projectId: 'p1' }).map((p) => p.id);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+});

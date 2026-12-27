@@ -1,8 +1,10 @@
+// @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { nextTick, reactive } from 'vue';
 import { createPinia, setActivePinia } from 'pinia';
 import type { SkillImprovementChange } from '@kermanych/cloud';
-import type { ScheduleSlip, SkillImprovement, SkillImprovementEntry } from '@kermanych/core';
+import type { Advice, ScheduleSlip, SkillImprovement, SkillImprovementEntry } from '@kermanych/core';
+import { itemKey, type NotificationItem } from '../src/lib/notification-feed';
 import { useNotificationCenter } from '../src/stores/notification-center';
 
 // ЦУК's «Центр сповіщень» (docs/specs/2026-11-04-skill-self-improvement.md). What a consumer would
@@ -48,7 +50,7 @@ const notify = vi.fn();
 const selection = reactive<{ selectedWorkspaceId?: string | undefined; selectedProjectId?: string | undefined; projectWorkspace: Record<string, string> }>({
   projectWorkspace: {},
 });
-vi.mock('../src/stores/orchestrator', () => ({ useOrchestrator: () => Object.assign(selection, { notify }) }));
+vi.mock('../src/stores/orchestrator', () => ({ useOrchestrator: () => Object.assign(selection, { notify, projects: [] }) }));
 const projectList = reactive<{ projects: { id: string; workspaceId: string }[]; listRead: boolean }>({ projects: [], listRead: true });
 vi.mock('../src/stores/projects', () => ({ useProjects: () => projectList }));
 const show = vi.fn();
@@ -78,6 +80,30 @@ vi.mock('../src/stores/schedules', () => ({
       markSlipsSeen: (ids: readonly string[]) => markSlipsSeen(ids),
     }),
 }));
+
+// This machine's «Поради» (stores/advice.ts).
+let adviceListener: ((a: Advice) => void) | undefined;
+const markAdviceSeen = vi.fn<(ids: readonly string[]) => Promise<void>>();
+const act = vi.fn();
+const advice = reactive<{ list: Advice[] | undefined }>({ list: [] });
+vi.mock('../src/stores/advice', () => ({
+  useAdvice: () =>
+    Object.assign(advice, {
+      start: () => undefined,
+      onAdvice: (fn: (a: Advice) => void) => {
+        adviceListener = fn;
+        return () => undefined;
+      },
+      markSeen: (ids: readonly string[]) => markAdviceSeen(ids),
+      act,
+    }),
+}));
+
+const ITEM_ID = (i: NotificationItem): string => itemKey(i).replace(/^slip:/, '');
+
+function setupCard(id: string, over: Partial<Extract<Advice, { kind: 'setup' }>> = {}): Advice {
+  return { id, kind: 'setup', code: 'setup', projectId: 'p1', params: { done: 5, total: 7, missing: ['mcp'] }, at: '2026-12-26T10:00:00Z', seen: false, ...over };
+}
 
 function slip(id: string, at: string, over: Partial<ScheduleSlip> = {}): ScheduleSlip {
   return { id, kind: 'reminder', scheduleId: 'sch1', scheduleName: 'Вітаміни', at, text: 'Випити вітаміни', late: false, seen: false, ...over };
@@ -133,6 +159,9 @@ describe('notification center', () => {
     auth.user = { id: 'u1' };
     schedules.slips = [];
     slipListener = undefined;
+    advice.list = [];
+    adviceListener = undefined;
+    markAdviceSeen.mockResolvedValue();
     selection.selectedWorkspaceId = undefined;
     selection.selectedProjectId = undefined;
     projectList.projects = [];
@@ -290,7 +319,7 @@ describe('notification center', () => {
     it('merge into the feed by time and count as new until seen', async () => {
       schedules.slips = [slip('s2', '2026-11-04T10:00:05Z'), slip('s1', '2026-11-04T09:00:00Z', { seen: true })];
       const store = await started([entry('i3'), entry('i1', { seenAt: '2026-11-04T11:00:00Z' })]);
-      expect(store.feed.map((i) => (i.kind === 'skill-improvement' ? i.entry.id : i.kind === 'schedule-slip' ? i.slip.id : i.update.id))).toEqual(['s2', 'i3', 'i1', 's1']);
+      expect(store.feed.map((i) => ITEM_ID(i))).toEqual(['s2', 'i3', 'i1', 's1']);
       expect(store.unread).toBe(2);
     });
 
@@ -341,7 +370,7 @@ describe('notification center', () => {
         slip('s3', '2026-11-04T10:00:02Z'),
       ];
       const store = await started([entry('i1', { projectId: 'p3' })]);
-      const ids = () => store.visibleFeed.map((i) => (i.kind === 'skill-improvement' ? i.entry.id : i.kind === 'schedule-slip' ? i.slip.id : i.update.id));
+      const ids = () => store.visibleFeed.map((i) => ITEM_ID(i));
       expect(ids()).toEqual(['s1', 's3']);
       expect(store.outOfScope).toBe(2);
       // The dot and the count still hear every project.
@@ -363,6 +392,58 @@ describe('notification center', () => {
       store.viewSlip(slip('r2', '2026-11-04T12:00:00Z', { projectId: 'p9' }));
       expect(store.showAll).toBe(true);
       expect(store.tab).toBe('feed');
+    });
+  });
+
+  // docs/specs/2026-12-25-cuk-setup-and-feature-advice.md, decisions 1, 2 and 6.
+  describe('advice', () => {
+    const focus = vi.spyOn(document, 'hasFocus');
+    beforeEach(() => focus.mockReturnValue(true));
+
+    it('a raised card toasts without the Dock; «Переглянути» leads to it in the feed, on «Усі» when the scope hides it', async () => {
+      const store = await started([]);
+      advice.list = [setupCard('a1', { projectId: 'p9' })];
+      projectList.projects = [{ id: 'p1', workspaceId: 'w1' }];
+      selection.selectedWorkspaceId = 'w1';
+      selection.selectedProjectId = 'p1';
+      store.tab = 'schedule';
+      adviceListener!(advice.list[0]!);
+      expect(notify).toHaveBeenCalledTimes(1);
+      expect(bounceDock).not.toHaveBeenCalled();
+      expect(notify.mock.calls[0]![0]).toContain('cuk.setup.items.mcp.lacks');
+      notify.mock.calls[0]![3].run();
+      expect(show).toHaveBeenCalled();
+      expect(store.tab).toBe('feed');
+      expect(store.showAll).toBe(true);
+      expect(store.viewOpen).toBe(false);
+      expect(store.unread).toBe(1);
+    });
+
+    it('a card raised while the window has no focus toasts once, when it gets it — unless it was answered', async () => {
+      await started([]);
+      focus.mockReturnValue(false);
+      advice.list = [setupCard('a1'), setupCard('a2', { projectId: 'p2' })];
+      for (const a of advice.list) adviceListener!(a);
+      expect(notify).not.toHaveBeenCalled();
+      advice.list = [setupCard('a1')];
+      focus.mockReturnValue(true);
+      window.dispatchEvent(new Event('focus'));
+      expect(notify).toHaveBeenCalledTimes(1);
+      window.dispatchEvent(new Event('focus'));
+      expect(notify).toHaveBeenCalledTimes(1);
+    });
+
+    it('the setup list opens alone over the console and marks its card seen', async () => {
+      const store = await started([]);
+      advice.list = [setupCard('a1'), setupCard('a2', { projectId: 'p2' })];
+      store.openChangelog('1.0.0');
+      store.openSetup('p1');
+      expect(store.openVersion).toBeUndefined();
+      expect(store.openSetupProjectId).toBe('p1');
+      expect(store.viewOpen).toBe(true);
+      expect(markAdviceSeen).toHaveBeenCalledWith(['a1']);
+      store.openForm();
+      expect(store.openSetupProjectId).toBeUndefined();
     });
   });
 });

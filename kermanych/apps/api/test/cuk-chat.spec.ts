@@ -84,6 +84,15 @@ const context: CukContext = {
     { ref: "5e6f7a8b", name: "Огляд", type: "agent", projects: ["Альфа FE", "Альфа BE"], when: "щопонеділка о 09:00", enabled: false },
   ],
   skills: ["weekly-report"],
+  setup: [
+    {
+      project: "Альфа",
+      done: 5,
+      total: 7,
+      checkedAt: "2026-11-06T08:00",
+      missing: [{ label: "MCP-сервери", place: "ai-team:mcp" }, { label: "Тека на цій машині" }, { label: "Slack", place: "management-integrations", optional: true }],
+    },
+  ],
 };
 
 function ask(text: string, over: Partial<CukChatAsk> = {}): CukChatAsk {
@@ -144,6 +153,9 @@ describe("CukChatService", () => {
       expect(s.text).toContain("- 1a2b3c4d · «Вітаміни» · reminder · особиста · щодня о 19:00 · 2026-11-06T19:00 · увімкнена");
       expect(s.text).toContain("- 5e6f7a8b · «Огляд» · agent · Альфа FE + Альфа BE · щопонеділка о 09:00 · — · на паузі");
       expect(s.text).toContain("- weekly-report");
+      expect(s.text).toContain(
+        "- Альфа · 5 з 7 · перевірено 2026-11-06T08:00 · бракує: MCP-сервери → ai-team:mcp; Тека на цій машині → без місця; Slack (за потреби) → management-integrations",
+      );
     }
   });
 

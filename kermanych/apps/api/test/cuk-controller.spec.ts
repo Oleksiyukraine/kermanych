@@ -215,6 +215,26 @@ describe("CukController", () => {
     expect(c.skills.length).toBeLessThanOrEqual(100);
   });
 
+  it("rebuilds the setup rows, dropping what has no name", async () => {
+    const { ctl, seen } = make();
+    const context = body().context as object;
+    await ctl.ask(
+      body({
+        context: {
+          ...context,
+          setup: [
+            { project: "Альфа", done: 5, total: 7, checkedAt: "2026-12-26T08:00", missing: [{ label: "MCP", place: "ai-team:mcp", extra: 1 }, { label: "" }, { label: "Slack", optional: true }] },
+            { project: " ", done: 1, total: 1, missing: [] },
+          ],
+        },
+      }),
+      REQ,
+    );
+    expect(seen.ask!.context.setup).toEqual([
+      { project: "Альфа", done: 5, total: 7, checkedAt: "2026-12-26T08:00", missing: [{ label: "MCP", place: "ai-team:mcp" }, { label: "Slack", optional: true }] },
+    ]);
+  });
+
   it("gives a digest without a clock this machine's zone and time", async () => {
     const { ctl, seen } = make();
     await ctl.ask(body(), REQ);
