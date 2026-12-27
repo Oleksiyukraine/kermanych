@@ -4504,9 +4504,9 @@ project's setup when one is due, otherwise a feature tip.
   raised while the window has no focus shows its toast when you come back to it. «Пізніше» hides the
   card for 14 days, «Не цікаво» ends the cards of that project.
 - **The list.** A click on the card, or **⋮ → «Стан налаштування»** on the project in the sidebar,
-  opens it over the console, read fresh each time. Each missing item has a button that selects the
-  project and opens the screen that finishes it, and «Не цікаво», which takes the item out of the
-  count for this project («Повернути» brings it back).
+  opens it over the console, read fresh each time. Each missing item has a button that opens this
+  project's settings or the screen that finishes it (a screen selects the project first), and «Не
+  цікаво», which takes the item out of the count for this project («Повернути» brings it back).
   - **Обов'язкове:** the folder on this machine; access to git (`GIT_TOKEN`, or a signed-in Git
     account that can see the repository; one that cannot is missing, and the row names it).
   - **Рекомендоване:** a worktree `setup`; a live preview and test accounts (Web and Mobile projects
