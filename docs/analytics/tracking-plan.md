@@ -105,8 +105,8 @@ Bitbucket і бачить порожній застосунок, доки не �
 | `integration_connected` | `pages/ManagementIntegrationsPage.vue` (`*ConnectFinish`) | `integration` (`jira`/`linear`/`plane`/`slack`) | 4 |
 | `feedback_sent` | `stores/feedback.ts` (`send`) | `kind`, `images`, `screen` | 5 |
 | `feature_used` | див. нижче | `feature` + свої | 4 |
-| `advice_shown` | `stores/notification-center.ts` (`toastAdvice`, тост «Поради» показано) | `kind` (`setup`), `code` | 4 |
-| `advice_action` | `stores/advice.ts` (`act`), `components/assistant/SetupAdviceView.vue` | `kind`, `code`, `action` (див. нижче) | 4 |
+| `advice_shown` | `stores/notification-center.ts` (`toastAdvice`, тост «Поради» показано) | `kind` (`setup`/`feature`), `code` (`setup` або код поради, див. нижче) | 4 |
+| `advice_action` | `stores/advice.ts` (`act`), `components/assistant/SetupAdviceView.vue` | `kind` (`setup`/`feature`), `code`, `action` (див. нижче) | 4 |
 | `api_request_failed` | `lib/api.ts` (`send`), не частіше раза на хвилину для того самого ключа | `method`, `path` (шаблон, `:id`), `status` (0 — api недосяжний), `error_code` | 5 |
 | `error_shown` | `stores/orchestrator.ts` (`notify`, `kind = error`), не частіше раза на хвилину | `message` (очищений, ≤200 символів), `screen` | 5 |
 | `$exception` | PostHog (вікно) і `boot/telemetry.ts` (`app.config.errorHandler`) | стек без імені користувача в шляхах | 5 |
@@ -114,16 +114,25 @@ Bitbucket і бачить порожній застосунок, доки не �
 
 ### `advice_action`
 
-«Поради» (`docs/specs/2026-12-25-cuk-setup-and-feature-advice.md`). `code` — `setup` для картки
-налаштування проєкту або ключ пункту переліку (`worktree`, `mcp`, `testAccounts`, …; `SETUP_ITEMS` у
-`packages/core/src/advice.ts`). Проєкт не передається.
+«Поради» (`docs/specs/2026-12-25-cuk-setup-and-feature-advice.md`). При `kind = setup` `code` — `setup` для
+картки налаштування проєкту або ключ пункту переліку (`worktree`, `mcp`, `testAccounts`, …;
+`SETUP_ITEMS` у `packages/core/src/advice.ts`). При `kind = feature` `code` — код поради (`FEATURE_TIPS`
+там само):
+
+- з приводом: `worktree-setup`, `minion`, `tester`, `live-preview`, `deep-analysis`, `remote`, `dictation`,
+  `findings`, `schedule`;
+- знайомства: `synergy`, `testing`, `research`, `investigation`, `marketer`, `screen-capture`, `terminal`,
+  `session-browser`, `native`, `skill-import`.
+
+Проєкт і число з тексту поради не передаються.
 
 | `action` | `code` | Що сталося |
 |---|---|---|
-| `view` | `setup` | «Переглянути» в тості |
+| `view` | `setup` або код поради | «Переглянути» в тості |
 | `open` | `setup` | клік по картці, відкрито перелік |
 | `open` | ключ пункту | кнопка пункту, відкрито його екран |
-| `later` / `dismiss` | `setup` | «Пізніше» / «Не цікаво» на картці |
+| `open` | код поради | кнопка поради, відкрито її місце |
+| `later` / `dismiss` | `setup` або код поради | «Пізніше» / «Не цікаво» на картці |
 | `mute_item` | ключ пункту | «Не цікаво» на пункті переліку |
 
 ### `task_created.via`
@@ -151,6 +160,10 @@ Bitbucket і бачить порожній застосунок, доки не �
 Події до 2026-12-23 мають з форми лише `via = form`, без місця; це тільки dev-збірка.
 
 ### `feature_used.feature`
+
+Ті самі виклики `trackFeature`, а також `prompt_sent`, рахує ще й локальний лічильник порад (таблиця
+`feature_use` на машині користувача). Він не залежить від перемикача статистики й від ключа PostHog, і
+назовні з нього нічого не йде.
 
 | `feature` | Де | Додаткові властивості |
 |---|---|---|

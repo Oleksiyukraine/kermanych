@@ -2,9 +2,16 @@ import { describe, expect, it } from "vitest";
 import {
   ADVICE_SNOOZE_MS,
   dueAdvice,
+  FEATURE_TIPS,
+  featureTips,
   setupItems,
   setupMissing,
   setupScore,
+  type AdviceState,
+  type FeatureFacts,
+  type FeatureProjectFacts,
+  type FeatureTip,
+  type FeatureTipCode,
   type SetupCandidate,
   type SetupFacts,
   type SetupItemKey,
@@ -74,6 +81,12 @@ describe("the setup list", () => {
     expect(stateOf({ git: { ...account, reachable: true } }, "git").state).toBe("done");
   });
 
+  it("a signed-in git account the repository is closed to is missing, and says whose it is", () => {
+    const git = { kind: "account", provider: "github", login: "me", state: "ok", reachable: false } as const;
+    expect(stateOf({ git }, "git")).toMatchObject({ state: "missing", reason: "no_access", note: "@me" });
+    expect(setupMissing(setupItems({ ...full, git }))).toEqual(["git"]);
+  });
+
   it("asks for a preview and test accounts on Web and Mobile only", () => {
     for (const platform of ["web", "mobile"] as const) {
       expect(stateOf({ platform, testAccounts: 0 }, "testAccounts").state).toBe("missing");
@@ -124,7 +137,11 @@ describe("the cadence", () => {
   const now = Date.parse("2026-12-26T10:00:00.000Z");
   const ago = (ms: number) => new Date(now - ms).toISOString();
   const p = (projectId: string, over: Partial<SetupCandidate> = {}): SetupCandidate => ({ projectId, missing: 2, activityAt: ago(DAY), ...over });
-  const due = (setup: SetupCandidate[], raisedAt?: string, on = true) => dueAdvice({ settings: { setup: on }, ...(raisedAt ? { raisedAt } : {}), setup }, now)?.projectId;
+  const none: AdviceState["feature"] = { tips: [], states: {} };
+  const due = (setup: SetupCandidate[], raisedAt?: string, on = true) => {
+    const raise = dueAdvice({ settings: { setup: on, feature: true }, ...(raisedAt ? { raisedAt } : {}), setup, feature: none }, now);
+    return raise?.kind === "setup" ? raise.projectId : undefined;
+  };
 
   it("raises the project worked on last; one with no session yet comes after", () => {
     expect(due([p("old", { activityAt: ago(5 * DAY) }), p("none", { activityAt: undefined }), p("fresh")])).toBe("fresh");
@@ -151,5 +168,127 @@ describe("the cadence", () => {
     const answered = (msAgo: number) => p("a", { raisedAt: ago(20 * DAY), snoozedUntil: new Date(now - msAgo + ADVICE_SNOOZE_MS).toISOString() });
     expect(due([answered(14 * DAY - 1)])).toBeUndefined();
     expect(due([answered(14 * DAY)])).toBe("a");
+  });
+
+  describe("of the feature tips", () => {
+    const tip = (code: FeatureTipCode, over: Partial<FeatureTip> = {}): FeatureTip => ({ code, state: "due", params: {}, ...over });
+    const dueTip = (feature: Partial<AdviceState["feature"]>, over: Partial<AdviceState> = {}) => {
+      const raise = dueAdvice({ settings: { setup: true, feature: true }, setup: [], feature: { ...none, ...feature }, ...over }, now);
+      return raise?.kind === "feature" ? raise.tip.code : raise?.projectId;
+    };
+
+    it("one card a check: the setup first when it is due, otherwise a tip", () => {
+      const tips = [tip("minion")];
+      expect(dueTip({ tips }, { setup: [p("a")] })).toBe("a");
+      // The day's setup card was already raised, or none is wanted.
+      expect(dueTip({ tips }, { setup: [p("a")], raisedAt: ago(DAY - 1) })).toBe("minion");
+      expect(dueTip({ tips }, { setup: [p("a")], settings: { setup: false, feature: true } })).toBe("minion");
+      expect(dueTip({ tips }, { settings: { setup: true, feature: false } })).toBeUndefined();
+    });
+
+    it("at most one tip in three days", () => {
+      expect(dueTip({ tips: [tip("minion")], raisedAt: ago(3 * DAY - 1) })).toBeUndefined();
+      expect(dueTip({ tips: [tip("minion")], raisedAt: ago(3 * DAY) })).toBe("minion");
+    });
+
+    it("one with a reason comes first, an introduction when none is due now", () => {
+      const tips = [tip("synergy"), tip("remote", { state: "unknown" }), tip("findings"), tip("schedule", { state: "off" })];
+      expect(dueTip({ tips })).toBe("findings");
+      expect(dueTip({ tips, raisedAt: ago(4 * DAY), states: { findings: { raisedAt: ago(4 * DAY) } } })).toBe("synergy");
+      expect(dueTip({ tips: [tip("remote", { state: "unknown" }), tip("terminal", { state: "off" })] })).toBeUndefined();
+    });
+
+    it("left alone, one with a reason comes back after thirty days and an introduction never", () => {
+      const shown = (code: FeatureTipCode, ms: number) => dueTip({ tips: [tip(code)], states: { [code]: { raisedAt: ago(ms) } } });
+      expect(shown("minion", 30 * DAY - 1)).toBeUndefined();
+      expect(shown("minion", 30 * DAY)).toBe("minion");
+      expect(shown("synergy", 390 * DAY)).toBeUndefined();
+    });
+
+    it("«Пізніше» holds either kind for fourteen days, once; «Не цікаво» ends it", () => {
+      for (const code of ["minion", "synergy"] as const) {
+        const answered = (msAgo: number, over = {}) =>
+          dueTip({ tips: [tip(code)], states: { [code]: { raisedAt: ago(20 * DAY), snoozedUntil: new Date(now - msAgo + ADVICE_SNOOZE_MS).toISOString(), ...over } } });
+        expect(answered(14 * DAY - 1)).toBeUndefined();
+        expect(answered(14 * DAY)).toBe(code);
+        // Shown again after the snooze ended, and left alone this time.
+        expect(answered(18 * DAY, { raisedAt: ago(3 * DAY) })).toBeUndefined();
+        expect(answered(14 * DAY, { dismissed: true })).toBeUndefined();
+      }
+    });
+  });
+});
+
+describe("the feature tips", () => {
+  const project = (over: Partial<FeatureProjectFacts> = {}): FeatureProjectFacts => ({
+    projectId: "p1",
+    platform: "backend",
+    sessions: 0,
+    taskSessions: 0,
+    pullRequests: 0,
+    selfInstalls: 0,
+    worktree: { state: "missing", muted: false },
+    preview: { state: "missing" },
+    ...over,
+  });
+  // Nothing happened, and nothing was ever used.
+  const quiet: FeatureFacts = { projects: [], backlog: 0, minion: false, longWaits: 0, remote: false, prompts: 0, openFindings: 0, scheduled: false, desktop: false, used: {} };
+  const tipOf = (code: FeatureTipCode, facts: Partial<FeatureFacts>) => featureTips({ ...quiet, ...facts }).find((t) => t.code === code)!;
+  const REASONS = FEATURE_TIPS.filter((t) => t.kind === "reason").map((t) => t.code);
+  const done = { state: "done" } as const;
+
+  it("raises no tip with a reason on a quiet machine", () => {
+    expect(featureTips(quiet).filter((t) => REASONS.includes(t.code as (typeof REASONS)[number])).map((t) => t.state)).toEqual(REASONS.map(() => "off"));
+  });
+
+  it.each<[FeatureTipCode, number, (n: number) => Partial<FeatureFacts>, string?]>([
+    ["worktree-setup", 3, (selfInstalls) => ({ projects: [project({ selfInstalls })] }), "p1"],
+    ["minion", 5, (backlog) => ({ backlog })],
+    ["tester", 5, (n) => ({ projects: [project({ platform: "web", pullRequests: n - 1 }), project({ projectId: "p2", platform: "mobile", pullRequests: 1 })] })],
+    ["live-preview", 3, (sessions) => ({ projects: [project({ platform: "web", sessions, preview: done })] }), "p1"],
+    ["deep-analysis", 10, (taskSessions) => ({ projects: [project({ taskSessions })] })],
+    ["remote", 10, (longWaits) => ({ longWaits })],
+    ["dictation", 50, (prompts) => ({ prompts })],
+    ["findings", 10, (openFindings) => ({ openFindings })],
+    ["schedule", 20, (sessions) => ({ projects: [project({ sessions })] })],
+  ])("%s is due from %i on, with its number, and not while the feature is in use", (code, need, facts, projectId) => {
+    expect(tipOf(code, facts(need - 1)).state).toBe("off");
+    expect(tipOf(code, facts(need))).toEqual({ code, state: "due", params: { n: need }, ...(projectId ? { projectId } : {}) });
+    expect(tipOf(code, { ...facts(need), used: { [code]: "lately" } }).state).toBe("off");
+    expect(tipOf(code, { ...facts(need), used: { [code]: "before" } }).state).toBe("due");
+  });
+
+  it("is off where the need is already met", () => {
+    const busy = { selfInstalls: 9, sessions: 30, pullRequests: 9 };
+    expect(tipOf("worktree-setup", { projects: [project({ ...busy, worktree: { ...done, muted: false } })] }).state).toBe("off");
+    expect(tipOf("worktree-setup", { projects: [project({ ...busy, worktree: { state: "missing", muted: true } })] }).state).toBe("off");
+    expect(tipOf("live-preview", { projects: [project({ ...busy, platform: "web" }), project({ ...busy, preview: done })] }).state).toBe("off");
+    expect(tipOf("tester", { projects: [project(busy)] }).state).toBe("off");
+    expect(tipOf("minion", { backlog: 9, minion: true }).state).toBe("off");
+    expect(tipOf("remote", { longWaits: 99, remote: true }).state).toBe("off");
+    expect(tipOf("schedule", { projects: [project(busy)], scheduled: true }).state).toBe("off");
+  });
+
+  it("names the project with the highest count", () => {
+    const projects = [project({ selfInstalls: 4 }), project({ projectId: "p2", selfInstalls: 7 }), project({ projectId: "p3", selfInstalls: 9, worktree: { ...done, muted: false } })];
+    expect(tipOf("worktree-setup", { projects })).toMatchObject({ projectId: "p2", params: { n: 7 } });
+  });
+
+  it("a fact that could not be read is unknown, not a reason", () => {
+    expect(tipOf("minion", { backlog: undefined }).state).toBe("unknown");
+    for (const read of [undefined, { state: "unknown", muted: false }] as const) {
+      expect(tipOf("worktree-setup", { projects: [project({ selfInstalls: 3, worktree: read })] }).state).toBe("unknown");
+      expect(tipOf("live-preview", { projects: [project({ platform: "web", sessions: 3, preview: read })] }).state).toBe("unknown");
+      // Too few to matter, whatever the file says.
+      expect(tipOf("worktree-setup", { projects: [project({ selfInstalls: 2, worktree: read })] }).state).toBe("off");
+    }
+  });
+
+  it("introduces what was never used: the capture to a desktop user, the browser in a Web project", () => {
+    const state = (code: FeatureTipCode, facts: Partial<FeatureFacts> = {}) => tipOf(code, facts).state;
+    expect(tipOf("synergy", {})).toEqual({ code: "synergy", state: "due", params: {} });
+    expect(state("synergy", { used: { synergy: "before" } })).toBe("off");
+    expect([state("screen-capture"), state("screen-capture", { desktop: true })]).toEqual(["off", "due"]);
+    expect([state("session-browser", { projects: [project({ platform: "mobile" })] }), state("session-browser", { projects: [project({ platform: "web" })] })]).toEqual(["off", "due"]);
   });
 });

@@ -188,6 +188,7 @@ export {
   setQaChecklistIfEmpty,
   claimTaskForLaunch,
   releaseLaunchClaim,
+  countBacklogCards,
   listMinionCandidates,
   claimMinionTask,
   pushTaskStatus,

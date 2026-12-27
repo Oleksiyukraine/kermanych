@@ -45,8 +45,9 @@ export type SetupItem = {
   // «Не цікаво» on the item: out of the count for this project.
   muted: boolean;
   // Why it is missing, where that changes what the row says and its button does: the repository's
-  // file does not parse, or the tracker is connected and only this machine's token is absent.
-  reason?: "invalid" | "no_token";
+  // file does not parse, the tracker is connected and only this machine's token is absent, or the
+  // signed-in git account does not see the repository.
+  reason?: "invalid" | "no_token" | "no_access";
   // What was found, in no language: a path, a command, a login, a parse error.
   note?: string;
 };
@@ -89,7 +90,9 @@ function gitItem(git: GitCredentialSource | undefined): Found {
   if (git.kind === "token") return { state: "done", note: "GIT_TOKEN" };
   if (git.kind === "none" || git.state !== "ok") return { state: "missing" };
   // Signed in, but the host did not answer whether the account works for the repository.
-  return git.reachable === undefined ? { state: "unknown" } : { state: "done", note: `@${git.login}` };
+  if (git.reachable === undefined) return { state: "unknown" };
+  const note = `@${git.login}`;
+  return git.reachable ? { state: "done", note } : { state: "missing", reason: "no_access", note };
 }
 
 function worktreeItem(config: ProjectWorktreeConfig | undefined): Found {
@@ -178,19 +181,184 @@ export type SetupAdvice = AdviceRecord & {
   params: { done: number; total: number; missing: SetupItemKey[] };
 };
 
-// Decisions 8–10, the next task: nothing raises one yet.
 export type FeatureAdvice = AdviceRecord & {
   kind: "feature";
-  code: string;
+  code: FeatureTipCode;
+  // The project the tip is about; absent when it is about the machine.
   projectId?: string;
-  params: Record<string, string | number>;
+  params: FeatureTipParams;
 };
 
 /** One card of «Центр сповіщень»: one live record per project and per tip. */
 export type Advice = SetupAdvice | FeatureAdvice;
 
 /** The switches in Settings → «Сповіщення» (decision 13). */
-export type AdviceSettings = { setup: boolean };
+export type AdviceSettings = { setup: boolean; feature: boolean };
+
+// ── The feature tips (decisions 8–10) ───────────────────────────────────────
+
+// Every tip, in the order they are offered. `reason`: a signal says the feature is needed now;
+// `intro`: the feature was never used on this machine, and it is introduced once. `uses`: the names
+// in the local counter (`feature_use`) that mean the feature was used; a feature without one leaves
+// its trace in the sessions only.
+export const FEATURE_TIPS = [
+  { code: "worktree-setup", kind: "reason", uses: [] },
+  { code: "minion", kind: "reason", uses: [] },
+  { code: "tester", kind: "reason", uses: ["qa_run"] },
+  { code: "live-preview", kind: "reason", uses: ["live_preview", "device_preview"] },
+  { code: "deep-analysis", kind: "reason", uses: [] },
+  { code: "remote", kind: "reason", uses: ["remote_control"] },
+  { code: "dictation", kind: "reason", uses: ["voice_dictation"] },
+  { code: "findings", kind: "reason", uses: ["finding_filed", "finding_dismissed"] },
+  { code: "schedule", kind: "reason", uses: ["schedule_run_now"] },
+  { code: "synergy", kind: "intro", uses: [] },
+  { code: "testing", kind: "intro", uses: ["testing_run", "testing_exploration"] },
+  { code: "research", kind: "intro", uses: [] },
+  { code: "investigation", kind: "intro", uses: [] },
+  { code: "marketer", kind: "intro", uses: [] },
+  { code: "screen-capture", kind: "intro", uses: ["screen_capture"] },
+  { code: "terminal", kind: "intro", uses: ["terminal"] },
+  { code: "session-browser", kind: "intro", uses: ["session_browser"] },
+  { code: "native", kind: "intro", uses: [] },
+  { code: "skill-import", kind: "intro", uses: ["skill_imported"] },
+] as const satisfies readonly { code: string; kind: "reason" | "intro"; uses: readonly string[] }[];
+
+export type FeatureTipCode = (typeof FEATURE_TIPS)[number]["code"];
+
+const KIND_OF = Object.fromEntries(FEATURE_TIPS.map((t) => [t.code, t.kind])) as Record<FeatureTipCode, "reason" | "intro">;
+
+/** The number a tip with a reason carries in its text; an introduction has none. */
+export type FeatureTipParams = { n?: number };
+
+/** The window of the counts, and of «not used lately». */
+export const FEATURE_WINDOW_MS = 30 * 24 * 60 * 60_000;
+/** The operator waited on longer than this counts for «Пульт». */
+export const FEATURE_LONG_WAIT_MS = 30 * 60_000;
+/** How long the local counter is kept. */
+export const FEATURE_USE_KEEP_MS = 400 * 24 * 60 * 60_000;
+
+/** What a tip with a reason needs at least. */
+const NEEDS = {
+  selfInstalls: 3,
+  backlog: 5,
+  uiPullRequests: 5,
+  previewSessions: 3,
+  taskSessions: 10,
+  longWaits: 10,
+  prompts: 50,
+  openFindings: 10,
+  sessions: 20,
+} as const;
+
+// One project bound on this machine. The counts are over FEATURE_WINDOW_MS; a session here is an
+// agent's own, not a fork, a review or a chat.
+export type FeatureProjectFacts = {
+  projectId: string;
+  platform?: Platform;
+  sessions: number;
+  // Sessions launched from a card.
+  taskSessions: number;
+  // Sessions that opened a pull request.
+  pullRequests: number;
+  // Sessions whose agent installed the dependencies itself.
+  selfInstalls: number;
+  // The setup items the last check found; absent when it did not read the project.
+  worktree?: Pick<SetupItem, "state" | "muted">;
+  preview?: Pick<SetupItem, "state">;
+};
+
+// What the api counted. An absent field could not be read, and raises no tip.
+export type FeatureFacts = {
+  projects: readonly FeatureProjectFacts[];
+  // Cards waiting in the backlog of those projects, now.
+  backlog?: number;
+  // «Посіпака» is active in one of them.
+  minion: boolean;
+  // Agents that waited for the operator longer than FEATURE_LONG_WAIT_MS.
+  longWaits: number;
+  // «Пульт» is on.
+  remote: boolean;
+  // Messages sent to agents.
+  prompts: number;
+  // Findings waiting for a decision, now.
+  openFindings: number;
+  // A scheduled task exists.
+  scheduled: boolean;
+  // A desktop client reported within the window.
+  desktop: boolean;
+  // When each tip's feature was used last: within the window, or before it. Absent: never.
+  used: Partial<Record<FeatureTipCode, "lately" | "before">>;
+};
+
+// `due`: the tip is true now. `off`: it is not, or its feature is in use. `unknown`: a fact it needs
+// could not be read, so nothing is raised and a live card is left alone.
+export type FeatureTip = { code: FeatureTipCode; state: "due" | "off" | "unknown"; projectId?: string; params: FeatureTipParams };
+
+type Verdict = Omit<FeatureTip, "code" | "params"> & { n?: number };
+
+const atLeast = (n: number, need: number, also = true): Verdict => (also && n >= need ? { state: "due", n } : { state: "off" });
+
+const sum = (facts: FeatureFacts, count: (p: FeatureProjectFacts) => number): number => facts.projects.reduce((n, p) => n + count(p), 0);
+
+const isUi = (p: FeatureProjectFacts): boolean => p.platform === "web" || p.platform === "mobile";
+
+// The project with the highest count among those the tip is true for.
+function perProject(projects: readonly FeatureProjectFacts[], count: (p: FeatureProjectFacts) => number, need: number, holds: (p: FeatureProjectFacts) => boolean | undefined): Verdict {
+  const enough = projects.filter((p) => count(p) >= need).sort((a, b) => count(b) - count(a));
+  const top = enough.find((p) => holds(p));
+  if (top) return { state: "due", projectId: top.projectId, n: count(top) };
+  return { state: enough.some((p) => holds(p) === undefined) ? "unknown" : "off" };
+}
+
+// Only a `missing` setup is a gap: one the operator took out of the count stays their answer.
+function lacksWorktreeSetup({ worktree }: FeatureProjectFacts): boolean | undefined {
+  if (!worktree || (worktree.state === "unknown" && !worktree.muted)) return undefined;
+  return worktree.state === "missing" && !worktree.muted;
+}
+
+function hasPreview({ preview }: FeatureProjectFacts): boolean | undefined {
+  return !preview || preview.state === "unknown" ? undefined : preview.state === "done";
+}
+
+function tipVerdict(code: FeatureTipCode, facts: FeatureFacts): Verdict {
+  switch (code) {
+    case "worktree-setup":
+      return perProject(facts.projects, (p) => p.selfInstalls, NEEDS.selfInstalls, lacksWorktreeSetup);
+    case "minion":
+      if (facts.minion) return { state: "off" };
+      return facts.backlog === undefined ? { state: "unknown" } : atLeast(facts.backlog, NEEDS.backlog);
+    case "tester":
+      return atLeast(sum(facts, (p) => (isUi(p) ? p.pullRequests : 0)), NEEDS.uiPullRequests);
+    case "live-preview":
+      return perProject(facts.projects.filter(isUi), (p) => p.sessions, NEEDS.previewSessions, hasPreview);
+    case "deep-analysis":
+      return atLeast(sum(facts, (p) => p.taskSessions), NEEDS.taskSessions);
+    case "remote":
+      return atLeast(facts.longWaits, NEEDS.longWaits, !facts.remote);
+    case "dictation":
+      return atLeast(facts.prompts, NEEDS.prompts);
+    case "findings":
+      return atLeast(facts.openFindings, NEEDS.openFindings);
+    case "schedule":
+      return atLeast(sum(facts, (p) => p.sessions), NEEDS.sessions, !facts.scheduled);
+    case "screen-capture":
+      return { state: facts.desktop ? "due" : "off" };
+    case "session-browser":
+      return { state: facts.projects.some((p) => p.platform === "web") ? "due" : "off" };
+    default:
+      return { state: "due" };
+  }
+}
+
+/** Every tip of the catalogue, in its order, with whether it is true now (decision 9). */
+export function featureTips(facts: FeatureFacts): FeatureTip[] {
+  return FEATURE_TIPS.map(({ code, kind }): FeatureTip => {
+    const used = facts.used[code];
+    if (used === "lately" || (used && kind === "intro")) return { code, state: "off", params: {} };
+    const { n, ...verdict } = tipVerdict(code, facts);
+    return { code, ...verdict, params: n === undefined ? {} : { n } };
+  });
+}
 
 // ── The cadence (decision 4) ────────────────────────────────────────────────
 
@@ -206,6 +374,10 @@ export const ADVICE_CHECK_EVERY_MS = DAY_MS;
 export const ADVICE_SETUP_RAISE_MS = DAY_MS;
 /** …and for one project in this long. */
 export const ADVICE_SETUP_PROJECT_MS = 7 * DAY_MS;
+/** At most one feature tip is raised in this long, over all tips… */
+export const ADVICE_TIP_RAISE_MS = 3 * DAY_MS;
+/** …and one with a reason that was left alone comes back after this long. */
+export const ADVICE_TIP_RETURN_MS = 30 * DAY_MS;
 /** «Пізніше» hides the card for this long. */
 export const ADVICE_SNOOZE_MS = 14 * DAY_MS;
 /** A project whose latest session is older gets no card. */
@@ -225,8 +397,16 @@ export type SetupCandidate = {
   dismissed?: boolean;
 };
 
-// `raisedAt`: the latest setup card of any project, including one that is no candidate now.
-export type AdviceState = { settings: AdviceSettings; raisedAt?: string; setup: SetupCandidate[] };
+// What was said about one tip and answered to it.
+export type FeatureTipState = { raisedAt?: string; snoozedUntil?: string; dismissed?: boolean };
+
+// `raisedAt`: the latest card of the kind, including a setup card of a project that is no candidate now.
+export type AdviceState = {
+  settings: AdviceSettings;
+  raisedAt?: string;
+  setup: readonly SetupCandidate[];
+  feature: { raisedAt?: string; tips: readonly FeatureTip[]; states: Partial<Record<FeatureTipCode, FeatureTipState>> };
+};
 
 const elapsed = (at: string | undefined, now: number, ms: number): boolean => !at || now - Date.parse(at) >= ms;
 
@@ -235,8 +415,7 @@ export function adviceActive(activityAt: string | undefined, now: number): boole
   return !activityAt || now - Date.parse(activityAt) <= ADVICE_ACTIVE_MS;
 }
 
-/** The card to raise now, if any: the project worked on last among those that are due. */
-export function dueAdvice(state: AdviceState, now: number): { kind: "setup"; projectId: string } | undefined {
+function dueSetup(state: AdviceState, now: number): string | undefined {
   if (!state.settings.setup || !elapsed(state.raisedAt, now, ADVICE_SETUP_RAISE_MS)) return undefined;
   const due = state.setup.filter(
     (c) =>
@@ -247,6 +426,33 @@ export function dueAdvice(state: AdviceState, now: number): { kind: "setup"; pro
       (!c.snoozedUntil || Date.parse(c.snoozedUntil) <= now),
   );
   if (!due.length) return undefined;
-  const latest = due.reduce((a, b) => ((b.activityAt ?? "") > (a.activityAt ?? "") ? b : a));
-  return { kind: "setup", projectId: latest.projectId };
+  return due.reduce((a, b) => ((b.activityAt ?? "") > (a.activityAt ?? "") ? b : a)).projectId;
+}
+
+// Whether what was already said about a tip lets it be said now. «Пізніше» answers the showing
+// before it: the tip, an introduction too, comes back when it ends. Left alone, one with a reason
+// comes back after ADVICE_TIP_RETURN_MS and an introduction never does.
+function tipMayShow(kind: "reason" | "intro", { raisedAt, snoozedUntil, dismissed }: FeatureTipState, now: number): boolean {
+  if (dismissed) return false;
+  if (!raisedAt) return true;
+  if (snoozedUntil && snoozedUntil > raisedAt) return Date.parse(snoozedUntil) <= now;
+  return kind === "reason" && elapsed(raisedAt, now, ADVICE_TIP_RETURN_MS);
+}
+
+function dueTip({ settings, feature }: AdviceState, now: number): FeatureTip | undefined {
+  if (!settings.feature || !elapsed(feature.raisedAt, now, ADVICE_TIP_RAISE_MS)) return undefined;
+  const first = (kind: "reason" | "intro"): FeatureTip | undefined =>
+    feature.tips.find((tip) => tip.state === "due" && KIND_OF[tip.code] === kind && tipMayShow(kind, feature.states[tip.code] ?? {}, now));
+  return first("reason") ?? first("intro");
+}
+
+/**
+ * The one card to raise now, if any: the setup of the project worked on last among those that are
+ * due, otherwise a feature tip — one with a reason, or else an introduction.
+ */
+export function dueAdvice(state: AdviceState, now: number): { kind: "setup"; projectId: string } | { kind: "feature"; tip: FeatureTip } | undefined {
+  const projectId = dueSetup(state, now);
+  if (projectId) return { kind: "setup", projectId };
+  const tip = dueTip(state, now);
+  return tip && { kind: "feature", tip };
 }

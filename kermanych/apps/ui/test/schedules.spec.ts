@@ -156,6 +156,15 @@ describe('notification feed', () => {
     expect(feed.filter(isUnseen).map(itemKey)).toEqual(['u1', 'slip:s1', 'i1', 'advice:a1']);
   });
 
+  it('a feature tip joins the feed and the new count like any card; one about no project shows in every scope', () => {
+    const tip = (id: string, at: string, projectId?: string): Advice => ({ id, kind: 'feature', code: 'live-preview', ...(projectId ? { projectId } : {}), params: { n: 3 }, at, seen: false });
+    const feed = mergeFeed([], [slip('s1', '2026-11-06T09:00:00Z', true)], [], [tip('t1', '2026-11-06T08:00:00Z'), tip('t2', '2026-11-06T10:00:00Z', 'p1')]);
+    expect(feed.map(itemKey)).toEqual(['advice:t2', 'slip:s1', 'advice:t1']);
+    expect(feed.filter(isUnseen)).toHaveLength(2);
+    expect(feedInScope(feed, ['p9']).map(itemKey)).toContain('advice:t1');
+    expect(feedInScope(feed, ['p9']).map(itemKey)).not.toContain('advice:t2');
+  });
+
   it('a card belongs to its project\'s scope', () => {
     const feed = mergeFeed([], [], [], [card('a1', '2026-11-06T06:00:00Z')]);
     expect(feedInScope(feed, ['p1'])).toHaveLength(1);
