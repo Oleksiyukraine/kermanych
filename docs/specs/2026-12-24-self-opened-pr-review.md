@@ -38,8 +38,8 @@ repository and are not part of this task.
    yet» inside it: no loop. The base merge of that turn changes the diff, so the check's fingerprint
    cannot serve as the mark. It lasts until the session settles on review, or is stopped or
    restarted: a PR turn interrupted by a question still opens its PR. Changed 2026-12-26: from the
-   operator's first message after that turn was sent the mark holds only for the branch as it stood
-   then, so an answer opens the PR and new work goes through the check
+   operator's first message after that turn was sent the mark holds until the branch gets commits of
+   its own (a base merge is not one), so an answer opens the PR and new work goes through the check
    (`docs/specs/2026-12-26-minor-review-findings.md`, decision 10). One mark covers every
    repository of the session. A minion run's phase `pr` counts as the mark, also after a restart.
 5. **Missing documentation gets one turn**, as in a minion run: nobody pressed a button, so a refusal

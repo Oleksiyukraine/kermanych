@@ -3163,8 +3163,8 @@ developer's machine. The direction is always task → session.
      says so. Your message, ■ or «Зупинити перевірку» on your own ⚖ before that drops the request.
      When the PR cannot be started (the documentation is still missing, say), you are notified
      as at the end of any turn, and a toast and the log give the reason. A PR turn that stopped to
-     ask you still opens its PR after your answer; when you give it new work instead, the changed
-     branch goes through the check first. A «Посіпака» run that does
+     ask you (about a conflict with the base, say) still opens its PR after your answer; when the
+     branch gets new commits besides the base merge, it goes through the check first. A «Посіпака» run that does
      it without a verdict goes on as after `ready`. With the check off, a branch of documents only,
      changes already checked or a PR already open, the tool answers at once. (Spec:
      `docs/specs/2026-12-24-self-opened-pr-review.md`.)

@@ -4,11 +4,15 @@
 // tool calls, the one round the doer gets, the `## Review` block the PR turn carries — and every
 // way the check ends without holding the pull request back. Real in-memory registry, the real MCP
 // service for the reviewer's tools, and a fake runtime the test drives through each turn.
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { setImmediate as tick } from "node:timers/promises";
 import type { HttpAdapterHost } from "@nestjs/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { REVIEW_TURN_CAP_MS, unwrapKermanychMessage, type ReviewCheck, type RpcEvent } from "@kermanych/core";
-import type { WorktreeService } from "../src/worktree/worktree.service";
+import { WorktreeService } from "../src/worktree/worktree.service";
 import type { ModelsService } from "../src/models/models.service";
 import type { PreviewService } from "../src/preview/preview.service";
 import type { DeviceApi } from "../src/device/device.contract";
@@ -22,6 +26,8 @@ type FakeChild = {
   exit: (code: number | null, reason: string, cause?: string) => void;
 };
 const spawns: FakeChild[] = [];
+// Set: a child's start waits for it, and a child stopped meanwhile fails its start, as omp's does.
+let startGate: Promise<void> | undefined;
 vi.mock("../src/runtime/agent-runtime", () => {
   class FakeRuntime {
     prompts: string[] = [];
@@ -35,7 +41,13 @@ vi.mock("../src/runtime/agent-runtime", () => {
     onExit(cb: (code: number | null, reason: string, cause?: string) => void) {
       this.exit = cb;
     }
-    async start() {}
+    private failStart: (e: Error) => void = () => {};
+    async start() {
+      if (!startGate) return;
+      const { promise, reject } = Promise.withResolvers<never>();
+      this.failStart = reject;
+      await Promise.race([startGate, promise]);
+    }
     isAlive() {
       return this.alive;
     }
@@ -63,6 +75,7 @@ vi.mock("../src/runtime/agent-runtime", () => {
     }
     async stop() {
       this.alive = false;
+      this.failStart(new Error("omp child exited"));
       this.exit(0, "stopped");
     }
   }
@@ -181,6 +194,7 @@ const viewOf = (h: ReturnType<typeof make>, id: string) => h.sup.snapshot().sess
 
 beforeEach(() => {
   spawns.length = 0;
+  startGate = undefined;
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -424,6 +438,44 @@ describe("a check never holds the pull request back", () => {
     await vi.waitFor(() => expect(doer()?.prompts).toHaveLength(1));
     expect(doer()!.prompts[0]).toMatch(/open_pull_request/);
     await expect(h.sup.skipCheck(id)).rejects.toMatchObject({ code: "check_not_running" });
+  });
+
+  it("a check skipped or cancelled while its reviewer starts leaves no reviewer at work", async () => {
+    for (const [how, when] of [["skip", "before the process"], ["skip", "process starting"], ["message", "process starting"]] as const) {
+      spawns.length = 0;
+      const gate = Promise.withResolvers<void>();
+      const h = make();
+      const id = seed(h.registry);
+      startGate = gate.promise;
+      const reviewing = Promise.withResolvers<void>();
+      const save = h.registry.saveCheck.bind(h.registry);
+      vi.spyOn(h.registry, "saveCheck").mockImplementation((c) => {
+        save(c);
+        reviewing.resolve();
+      });
+      const outcome = h.sup.createPullRequest(id).then(() => "ok", (e: Error) => e.message);
+      await reviewing.promise;
+      if (when === "process starting") await vi.waitFor(() => expect(reviewer()).toBeDefined());
+      else expect(reviewer()).toBeUndefined();
+      const child = reviewer();
+      startGate = undefined;
+
+      if (how === "skip") await h.sup.skipCheck(id);
+      else await h.sup.sendMessage(id, "wait, one more thing", "prompt");
+      expect(await outcome).toBe("ok");
+      gate.resolve();
+      await tick();
+
+      if (child) expect(child).toMatchObject({ alive: false, prompts: [] });
+      else expect(reviewer()).toBeUndefined();
+      expect(reviewerRow(h.registry)).toBeUndefined();
+      const check = checkOf(h.sup, id)!;
+      expect(check.state).toBe(how === "skip" ? "skipped" : "cancelled");
+      expect(check.reviewerSessionId).toBeUndefined();
+      // One turn for the agent: the PR turn after a skip, the operator's own message after a cancel.
+      expect(doer()!.prompts).toHaveLength(1);
+      expect(/open_pull_request/.test(doer()!.prompts[0]!)).toBe(how === "skip");
+    }
   });
 
   it("a reviewer that ends its turn without a verdict, dies, or runs past the cap leaves the PR to open with a note", async () => {
@@ -753,26 +805,55 @@ describe("a pull request the agent opens by itself", () => {
     expect(child.prompts).toHaveLength(2);
   });
 
-  it("a PR turn that stopped to ask opens its PR after the operator's answer, but new work goes through the check", async () => {
-    for (const how of ["answer", "new work"] as const) {
-      spawns.length = 0;
+  // Over a real repository: the PR turn's own base merge moves the branch, and stops on a conflict.
+  it.each([
+    ["answers its question about the merge conflict", false],
+    ["writes before it merged the base", false],
+    ["answers, then gives new work", true],
+  ])("a PR turn opens its PR after the operator %s — a check first: %s", async (how, checked) => {
+    const repo = mkdtempSync(join(tmpdir(), "kmq-pr-turn-"));
+    const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: repo, stdio: "ignore" });
+    const commit = (text: string, name = "a.ts") => {
+      writeFileSync(join(repo, name), text);
+      git("add", "-A");
+      git("commit", "-qm", name);
+    };
+    try {
+      git("-c", "init.defaultBranch=dev", "init", "-q");
+      commit("base\n");
+      git("checkout", "-qb", "feature/aaa");
+      commit("mine\n");
+      git("checkout", "-q", "dev");
+      commit("theirs\n");
+      git("checkout", "-q", "feature/aaa");
+
       const h = make();
       const host = hostOf(h);
+      const real = new WorktreeService();
+      for (const m of ["forkPoint", "changedFiles", "diff", "workMark", "hasNewWork"] as const) (h.worktree as Record<string, unknown>)[m] = real[m].bind(real);
       const id = seed(h.registry);
+      h.registry.updateSession(id, { worktreePath: repo });
       await h.sup.createPullRequest(id, { skipCheck: true });
       const child = doer()!;
-      // The PR turn merged the base, which moved the diff, and ended with a question.
-      h.worktree.diff.mockResolvedValue(FIXED_DIFF);
-      turn(child, "The push was refused. Is the token right?");
-      await tick();
-      await h.sup.sendMessage(id, how === "answer" ? "Yes, go on" : "Add an export button first", "prompt");
       child.emit({ type: "agent_start" } as RpcEvent);
-      if (how === "new work") h.worktree.diff.mockResolvedValue(DIFF.replace("42", "44"));
-      // A second message does not make the new work a part of the old PR turn.
-      await h.sup.sendMessage(id, "and open the PR", "steer");
+      if (how.startsWith("writes")) await h.sup.sendMessage(id, "The reviewer is Olia", "steer");
+      expect(() => git("merge", "-q", "dev")).toThrow();
+      if (how.startsWith("answers")) {
+        end(child);
+        await tick();
+        await h.sup.sendMessage(id, "Take our side", "prompt");
+        child.emit({ type: "agent_start" } as RpcEvent);
+      }
+      commit("mine\n");
+      if (checked) {
+        // A later message does not make the new work a part of the old PR turn.
+        await h.sup.sendMessage(id, "Add an export button", "steer");
+        commit("export\n", "button.ts");
+        await h.sup.sendMessage(id, "and open the PR", "steer");
+      }
 
       const answer = (await askPr(h, id)).content[0]!.text;
-      if (how === "answer") {
+      if (!checked) {
         expect(answer).toBe(PR);
         await tick();
         expect(checkOf(h.sup, id)).toMatchObject({ state: "skipped" });
@@ -780,8 +861,12 @@ describe("a pull request the agent opens by itself", () => {
         expect(answer).toMatch(/^Not opened yet/);
         expect(host.open).not.toHaveBeenCalled();
         end(child);
-        await vi.waitFor(() => expect(checkOf(h.sup, id)).toMatchObject({ state: "reviewing" }));
+        // Its reviewer is up too, so it does not start inside the next test.
+        await vi.waitFor(() => expect(reviewer()?.prompts).toHaveLength(1));
+        expect(checkOf(h.sup, id)).toMatchObject({ state: "reviewing" });
       }
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
     }
   });
 
