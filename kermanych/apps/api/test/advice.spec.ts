@@ -364,14 +364,18 @@ describe("the feature tips", () => {
     expect(codes(svc)).toEqual(["synergy", "dictation"]);
   });
 
-  it("gives the check to the setup card when one is due", async () => {
+  it("gives the check to a tip when its three days have passed, and to the setup card between", async () => {
     registry.setAdviceSettings(USER, { setup: true, feature: true });
     const svc = service();
-    await svc.tick();
-    expect(svc.list(USER).map((a) => a.kind)).toEqual(["setup"]);
+    const kinds = async () => (await svc.tick(), svc.list(USER).map((a) => a.kind));
+    expect(await kinds()).toEqual(["feature"]);
     later(DAY);
-    await svc.tick();
-    expect(svc.list(USER).map((a) => a.kind)).toEqual(["feature", "setup"]);
+    expect(await kinds()).toEqual(["setup", "feature"]);
+    // The same project is not due again for a week, so the second day between two tips is empty.
+    later(DAY);
+    expect(await kinds()).toEqual(["setup", "feature"]);
+    later(DAY);
+    expect(await kinds()).toEqual(["feature", "setup", "feature"]);
   });
 
   it.each<[FeatureTipCode, number, () => void]>([
