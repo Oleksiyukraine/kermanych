@@ -62,7 +62,9 @@ Two places grow with the number of findings and stay as they are:
 - **API:** `findings/findings-tools.ts` — the refusal removed, the description as in decision 2.
   `registry.service.ts` — `countOpenFindings` removed, nothing else read it. The counter the UI
   shows is `Session.openFindings`, unchanged.
-- **Docs:** README; a «Superseded in part» line in the 2026-10-13 spec.
+- **Docs:** README; a «Superseded in part» line in the three specs that name the limit:
+  `2026-10-13-agent-findings.md`, `2026-12-08-findings-inbox.md`,
+  `2026-12-24-agent-task-delegation.md`.
 
 ## Verification
 
