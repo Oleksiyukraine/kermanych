@@ -124,7 +124,12 @@ const open = useKeyedAction(async (key: string) => {
   track('advice_action', { kind: 'setup', code: key, action: 'open' });
   if (key === 'folder') onboarding.openWizard({ mode: 'connect', projectId: props.projectId });
   else {
-    if (local.selectedProjectId !== props.projectId) local.selectProject(props.projectId);
+    if (local.selectedProjectId !== props.projectId) {
+      local.selectProject(props.projectId);
+      // «Тестування» under the window clears its address for the new project; navigate after
+      // that, or its `replace` cancels this one.
+      await nextTick();
+    }
     const place = cukPlaces(t, { manager: false, projectId: props.projectId }).find((p) => p.id === setupItemPlace(key));
     if (place) await router.push(place.to);
   }

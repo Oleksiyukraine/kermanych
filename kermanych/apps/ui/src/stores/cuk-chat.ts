@@ -459,9 +459,10 @@ export const useCukChat = defineStore('cuk-chat', () => {
   }
 
   // The actions that run at once (decision 4). Never throws.
-  async function runNow(action: CukAction, list: Place[]): Promise<void> {
+  async function runNow(action: CukAction): Promise<void> {
     if (action.kind === 'navigate') {
-      const place = list.find((p) => p.id === action.place);
+      // Read now: a `scope.select` before it in the same answer changes the project a place opens on.
+      const place = places().find((p) => p.id === action.place);
       if (!place) {
         result('warn', globalTr.t('cuk.result.placeMissing', { place: action.place }));
         return;
@@ -656,7 +657,7 @@ export const useCukChat = defineStore('cuk-chat', () => {
       // one after the other. A stopped turn carries none.
       for (const action of reply.actions) {
         if (cukNeedsConfirm(action, scheduleKindOf)) push({ kind: 'card', id: entryId(), at: Date.now(), action, state: 'pending' });
-        else await runNow(action, list);
+        else await runNow(action);
       }
     } catch (e) {
       answer.fail();
