@@ -562,6 +562,20 @@ export async function listMinionCandidates(
   return (data as TaskRow[]).map(toTask);
 }
 
+// How many cards wait in the backlog of these projects, as the board shows them: a count alone, no
+// rows («Поради», docs/specs/2026-12-25-cuk-setup-and-feature-advice.md, decision 9).
+export async function countBacklogCards(client: SupabaseClient, projectIds: string[]): Promise<number> {
+  if (projectIds.length === 0) return 0;
+  const { count, error } = await client
+    .from("tasks")
+    .select("id", { count: "exact", head: true })
+    .in("project_id", projectIds)
+    .eq("status", "backlog")
+    .eq("hidden", false);
+  if (error) throw new Error(error.message);
+  return count ?? 0;
+}
+
 // The minion's claim: claimTaskForLaunch's UPDATE, guarded by the whole candidate predicate again,
 // so a card its author switched off, edited into a deep analysis or handed to someone else between
 // the listing and the claim is not taken.

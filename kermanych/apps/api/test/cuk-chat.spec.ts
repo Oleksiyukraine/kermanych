@@ -93,6 +93,7 @@ const context: CukContext = {
       missing: [{ label: "MCP-сервери", place: "ai-team:mcp" }, { label: "Тека на цій машині" }, { label: "Slack", place: "management-integrations", optional: true }],
     },
   ],
+  advice: [{ code: "dictation", text: "За місяць ви написали агентам 64 повідомлення.", place: "settings:app-voice" }],
 };
 
 function ask(text: string, over: Partial<CukChatAsk> = {}): CukChatAsk {
@@ -156,6 +157,7 @@ describe("CukChatService", () => {
       expect(s.text).toContain(
         "- Альфа · 5 з 7 · перевірено 2026-11-06T08:00 · бракує: MCP-сервери → ai-team:mcp; Тека на цій машині → без місця; Slack (за потреби) → management-integrations",
       );
+      expect(s.text).toContain("- dictation · За місяць ви написали агентам 64 повідомлення. → settings:app-voice");
     }
   });
 

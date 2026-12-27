@@ -8,7 +8,7 @@ import { mkdirSync } from "node:fs";
 import { Subject } from "rxjs";
 import { FINDING_STATUSES, isDelegationStatus, type Delegation, type DelegationDocument, type DelegationReport, type RepoPull } from "@kermanych/core";
 import { REVIEW_CHECK_DEFAULTS, isReviewCheckReason, isReviewCheckState, isReviewCheckTrigger, minorAnswerCounts, readReviewFindings, reviewCounts, type AnalyticsCheckRow, type ReviewCheck, type ReviewCheckSettings } from "@kermanych/core";
-import { ADVICE_KEEP, isSetupItemKey, type Advice, type AdviceSettings, type ProjectSetup, type SetupItemKey } from "@kermanych/core";
+import { ADVICE_KEEP, isSetupItemKey, type Advice, type AdviceSettings, type FeatureTipCode, type FeatureTipState, type ProjectSetup, type SetupItemKey } from "@kermanych/core";
 import { isThinkingLevel, isNativeHarness, isAgentLanguage, isSkillImprovementLevel, DEFAULT_SKILL_IMPROVEMENT_LEVEL, isFindingKind, isGitProvider, isPlatform, parseFindingTarget, docsPolicy, combineReportWrites, readMinionResult, isMinionPauseCode, API_ERROR_CODES, clampMinionCap, MINION_CAP_DEFAULT, isDevicePlatform, ACTIVE_STATUSES, validateScheduleSpec, isScheduleRunReaction, SCHEDULE_RUNS_KEEP, SCHEDULE_SLIPS_KEEP, ACTIVITY_SPAN_KINDS, analyticsSessionClass, normalizePrLoopSettings, PR_LOOP_DEFAULTS, isRestartHold } from "@kermanych/core";
 import type { Locale, AgentFinding, LeakHit, PortGuideReview, PortGuideVersion, FindingBaseCheck, FindingBaseCommit, FindingSighting, ProjectFinding, DeviceChoice, DocsPolicy, FindingReport, FindingTarget, GitProvider, LimitPause, LimitPauseSettings, MinionPause, MinionResult, NativeSettings, Platform, Project, QuestionnaireSettings, ResourceDecision, RestartHold, RestartResumeSettings, SelfInstall, Session, SessionDevice, SessionRepo, SessionStatus, ThinkingLevel, Usage, AgentLanguage, SkillImprovementLevel, TaskReportsWrite, TesterSettings, ScheduledTask, ScheduleRun, ScheduleRunReason, ScheduleRunStatus, ScheduleRunTrigger, ScheduleSlip, ActivitySpanKind, ActivitySpanRow, AnalyticsFindingRow, AnalyticsImportState, AnalyticsInput, AnalyticsSessionClass, AnalyticsSessionRow, UsageHourRow, PrLoopSettings, RemotePushSubscription, TestRunStatus, WorktreeSetupRun } from "@kermanych/core";
 
@@ -43,8 +43,9 @@ export type SetupStateRow = {
 };
 type SetupStateDbRow = { scope: string; raised_at: string | null; snoozed_until: string | null; dismissed: number; muted_items: string; setup: string | null };
 
-// `advice_state.scope`: a project's row, or the user's own ('').
+// `advice_state.scope`: a project's row, a feature tip's, or the user's own ('').
 const SETUP_SCOPE = "setup:";
+const TIP_SCOPE = "feature:";
 
 function readSetupState(r: SetupStateDbRow): SetupStateRow {
   const muted = parseJson(r.muted_items);
@@ -1369,9 +1370,10 @@ export class RegistryService {
     );
     // «Поради» (docs/specs/2026-12-25-cuk-setup-and-feature-advice.md): machine-local and per
     // signed-in user, never synced. `advice` holds the cards of «Центр сповіщень», one live per
-    // project (`params` is JSON). `advice_state`: the row with scope '' is the user's last daily
+    // project and per tip (`params` is JSON). `advice_state`: the row with scope '' is the user's last daily
     // check, `setup:<project>` what is remembered of one project — `setup` is the last check's JSON
-    // ProjectSetup, `muted_items` a JSON list of item keys. No `advice_settings` row reads as on.
+    // ProjectSetup, `muted_items` a JSON list of item keys — and `feature:<code>` what is remembered
+    // of one feature tip. No `advice_settings` row reads as on.
     this.db.exec(
       `CREATE TABLE IF NOT EXISTS advice (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, kind TEXT NOT NULL, code TEXT NOT NULL, project_id TEXT, params TEXT NOT NULL, at TEXT NOT NULL, seen INTEGER NOT NULL DEFAULT 0)`,
     );
@@ -1379,6 +1381,16 @@ export class RegistryService {
       `CREATE TABLE IF NOT EXISTS advice_state (user_id TEXT NOT NULL, scope TEXT NOT NULL, checked_at TEXT, raised_at TEXT, snoozed_until TEXT, dismissed INTEGER NOT NULL DEFAULT 0, muted_items TEXT NOT NULL DEFAULT '[]', setup TEXT, PRIMARY KEY (user_id, scope))`,
     );
     this.db.exec(`CREATE TABLE IF NOT EXISTS advice_settings (user_id TEXT PRIMARY KEY, setup INTEGER NOT NULL DEFAULT 1)`);
+    try {
+      this.db.exec(`ALTER TABLE advice_settings ADD COLUMN feature INTEGER NOT NULL DEFAULT 1`);
+    } catch {
+      /* column already exists */
+    }
+    // How often each feature was used on each UTC day (decision 8): counted by the ui where it sends
+    // `feature_used` to the product analytics, but whatever that switch says, and never sent anywhere.
+    this.db.exec(
+      `CREATE TABLE IF NOT EXISTS feature_use (user_id TEXT NOT NULL, feature TEXT NOT NULL, day TEXT NOT NULL, count INTEGER NOT NULL, PRIMARY KEY (user_id, feature, day))`,
+    );
     // Additive: memory between runs (docs/specs/2026-11-23-scheduled-task-run-memory.md). A run's
     // notes and the operator's reaction; when the task's prompt last changed (backfilled from its
     // creation) and when its notes were cleared.
@@ -3454,11 +3466,69 @@ export class RegistryService {
   }
 
   getAdviceSettings(userId: string): AdviceSettings {
-    const row = this.db.prepare(`SELECT setup FROM advice_settings WHERE user_id = ?`).get(userId) as { setup: number } | undefined;
-    return { setup: row?.setup !== 0 };
+    const row = this.db.prepare(`SELECT setup, feature FROM advice_settings WHERE user_id = ?`).get(userId) as { setup: number; feature: number } | undefined;
+    return { setup: row?.setup !== 0, feature: row?.feature !== 0 };
   }
 
   setAdviceSettings(userId: string, s: AdviceSettings): void {
-    this.db.prepare(`INSERT OR REPLACE INTO advice_settings (user_id, setup) VALUES (?,?)`).run(userId, s.setup ? 1 : 0);
+    this.db.prepare(`INSERT OR REPLACE INTO advice_settings (user_id, setup, feature) VALUES (?,?,?)`).run(userId, s.setup ? 1 : 0, s.feature ? 1 : 0);
+  }
+
+  // What was said about each feature tip and answered to it; a tip never raised is absent.
+  featureTipStates(userId: string): Partial<Record<FeatureTipCode, FeatureTipState>> {
+    const rows = this.db
+      .prepare(`SELECT scope, raised_at, snoozed_until, dismissed FROM advice_state WHERE user_id = ? AND scope LIKE '${TIP_SCOPE}%'`)
+      .all(userId) as Pick<SetupStateDbRow, "scope" | "raised_at" | "snoozed_until" | "dismissed">[];
+    return Object.fromEntries(
+      rows.map((r) => [
+        r.scope.slice(TIP_SCOPE.length),
+        { ...(r.raised_at ? { raisedAt: r.raised_at } : {}), ...(r.snoozed_until ? { snoozedUntil: r.snoozed_until } : {}), dismissed: r.dismissed === 1 },
+      ]),
+    );
+  }
+
+  patchFeatureTipState(userId: string, code: FeatureTipCode, patch: FeatureTipState): void {
+    const next = { ...this.featureTipStates(userId)[code], ...patch };
+    this.db
+      .prepare(`INSERT OR REPLACE INTO advice_state (user_id, scope, raised_at, snoozed_until, dismissed) VALUES (?,?,?,?,?)`)
+      .run(userId, TIP_SCOPE + code, next.raisedAt ?? null, next.snoozedUntil ?? null, next.dismissed ? 1 : 0);
+  }
+
+  // `day`: a UTC day, `2026-12-27`.
+  countFeatureUse(userId: string, feature: string, day: string): void {
+    this.db
+      .prepare(`INSERT INTO feature_use (user_id, feature, day, count) VALUES (?,?,?,1) ON CONFLICT(user_id, feature, day) DO UPDATE SET count = count + 1`)
+      .run(userId, feature, day);
+  }
+
+  // Every feature the user ever used here, with how often since `day`: 0 means only before it.
+  featureUse(userId: string, day: string): Map<string, number> {
+    const rows = this.db
+      .prepare(`SELECT feature, SUM(CASE WHEN day >= ? THEN count ELSE 0 END) AS n FROM feature_use WHERE user_id = ? GROUP BY feature`)
+      .all(day, userId) as { feature: string; n: number }[];
+    return new Map(rows.map((r) => [r.feature, r.n]));
+  }
+
+  pruneFeatureUse(before: string): void {
+    this.db.prepare(`DELETE FROM feature_use WHERE day < ?`).run(before);
+  }
+
+  // Per project: how many times since `since` an agent waited for the operator longer than `ms`. A
+  // wait still open lasts until `now`.
+  longWaits(since: string, now: string, ms: number): Map<string, number> {
+    const rows = this.db
+      .prepare(
+        `SELECT project_id, COUNT(*) AS n FROM activity_spans WHERE kind = 'waiting' AND started_at >= ? AND strftime('%s', COALESCE(ended_at, ?)) - strftime('%s', started_at) > ? GROUP BY project_id`,
+      )
+      .all(since, now, ms / 1000) as { project_id: string; n: number }[];
+    return new Map(rows.map((r) => [r.project_id, r.n]));
+  }
+
+  // Per project: the findings waiting for a decision, as the inbox lists them.
+  openFindingsByProject(): Map<string, number> {
+    const rows = this.db
+      .prepare(`SELECT s.project_id, COUNT(*) AS n FROM session_findings f JOIN sessions s ON s.id = f.session_id WHERE f.status = 'open' GROUP BY s.project_id`)
+      .all() as { project_id: string; n: number }[];
+    return new Map(rows.map((r) => [r.project_id, r.n]));
   }
 }

@@ -9,6 +9,7 @@ import {
   forceStopTask,
   getTask,
   listDocReferences,
+  countBacklogCards,
   listMinionCandidates,
   listTaskPage,
   listTasksByIds,
@@ -686,6 +687,21 @@ describe("minion candidates and claim", () => {
 
     const lost = fakeClient({ data: null, error: null });
     await expect(claimMinionTask(lost.client, "t1", "u1")).resolves.toBeUndefined();
+  });
+});
+
+describe("countBacklogCards", () => {
+  it("counts the projects' visible backlog without reading a row, and asks nothing for no project", async () => {
+    const { client, queries } = fakeClient({ data: null, count: 7, error: null });
+    expect(await countBacklogCards(client, ["p1", "p2"])).toBe(7);
+    expect(queries[0]!.ops).toEqual([
+      ["select", "id", { count: "exact", head: true }],
+      ["in", "project_id", ["p1", "p2"]],
+      ["eq", "status", "backlog"],
+      ["eq", "hidden", false],
+    ]);
+    expect(await countBacklogCards(client, [])).toBe(0);
+    expect(queries).toHaveLength(1);
   });
 });
 

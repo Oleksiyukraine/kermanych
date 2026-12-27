@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { reactive } from 'vue';
 import { createPinia, setActivePinia } from 'pinia';
 import type { RouteLocationRaw, Router } from 'vue-router';
-import type { CukAction } from '@kermanych/core';
+import type { CukAction, CukChatAsk } from '@kermanych/core';
 import { useCukChat } from '../src/stores/cuk-chat';
 import { useSettingsDialog } from '../src/stores/settings-dialog';
 
@@ -17,12 +17,15 @@ const local = reactive({
   selectedWorkspaceId: 'w' as string | undefined,
   selectedProjectId: 'a' as string | undefined,
   selectProject: (id: string) => void (local.selectedProjectId = id),
-  selectWorkspace: (id: string) => {
+  selectWorkspace: (id?: string) => {
     local.selectedWorkspaceId = id;
     local.selectedProjectId = undefined;
   },
 });
 let actions: CukAction[] = [];
+let asked: CukChatAsk | undefined;
+const center = { tab: 'feed', close: () => undefined };
+const overlay = { panel: 'cuk', open: true, show: () => void (overlay.open = true), close: () => void (overlay.open = false) };
 
 vi.mock('../src/boot/i18n', () => ({ globalTr: { t: (k: string) => k } }));
 vi.mock('../src/lib/telemetry', () => ({ trackFeature: () => undefined, trackModalScreen: () => () => undefined }));
@@ -32,7 +35,7 @@ vi.mock('../src/lib/api', () => ({
     adviceSetups: () => Promise.resolve({ setups: [] }),
     adviceSetup: () => Promise.reject(new Error('offline')),
     projectSkills: () => Promise.resolve({ view: [], repo: {} }),
-    cukChat: () => Promise.resolve({ text: 'ok', actions, rejected: [], notices: [] }),
+    cukChat: (ask: CukChatAsk) => Promise.resolve(void (asked = ask)).then(() => ({ text: 'ok', actions, rejected: [], notices: [] })),
   },
 }));
 vi.mock('../src/stores/orchestrator', () => ({ useOrchestrator: () => local }));
@@ -50,7 +53,11 @@ vi.mock('../src/stores/projects', () => ({
 vi.mock('../src/stores/board', () => ({ useBoard: () => ({ loaded: true, tasks: [] }) }));
 vi.mock('../src/stores/home-todo', () => ({ useHomeTodo: () => ({ listFor: () => [] }) }));
 vi.mock('../src/stores/auth', () => ({ useAuth: () => ({ user: { id: 'u' } }) }));
-vi.mock('../src/stores/assistant-overlay', () => ({ useAssistantOverlay: () => ({ close: () => undefined }) }));
+vi.mock('../src/stores/assistant-overlay', () => ({ useAssistantOverlay: () => overlay }));
+vi.mock('../src/stores/notification-center', () => ({ useNotificationCenter: () => center }));
+vi.mock('../src/stores/advice', () => ({
+  useAdvice: () => ({ list: [{ id: 't1', kind: 'feature', code: 'findings', params: { n: 12 }, at: '2026-12-26T10:00:00Z', seen: false }] }),
+}));
 vi.mock('../src/stores/schedules', () => ({ useSchedules: () => ({ tasks: [] }) }));
 
 describe('ЦУК navigates after its own scope change', () => {
@@ -93,5 +100,19 @@ describe('ЦУК navigates after its own scope change', () => {
     const lines = await answer({ kind: 'scope.select', workspace: 'Work' }, { kind: 'navigate', place: 'testing:settings' });
     expect(pushed).toEqual([]);
     expect(lines).toContain('warn cuk.result.placeMissing');
+  });
+
+  // docs/specs/2026-12-25-cuk-setup-and-feature-advice.md, decision 11.
+  it('tells ЦУК the open feature tips with their places, and opens the one inside its own window there', async () => {
+    await answer({ kind: 'navigate', place: 'board:findings' });
+    expect(asked!.context.advice).toEqual([{ code: 'findings', text: 'cuk.advice.tips.findings.signal cuk.advice.tips.findings.text', place: 'board:findings' }]);
+    expect(pushed).toEqual([{ name: 'board', query: { view: 'findings' } }]);
+    // The tip counts every project's findings, so the inbox must not stay narrowed to the selected one.
+    expect([local.selectedProjectId, local.selectedWorkspaceId]).toEqual([undefined, undefined]);
+    expect(overlay.open).toBe(false);
+    overlay.open = true;
+    await answer({ kind: 'navigate', place: 'terminal:schedule' });
+    expect(pushed).toHaveLength(1);
+    expect([center.tab, overlay.open]).toEqual(['schedule', true]);
   });
 });

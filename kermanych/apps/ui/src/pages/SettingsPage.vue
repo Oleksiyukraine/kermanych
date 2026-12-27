@@ -113,7 +113,7 @@
       </template>
       <p v-else class="set__note">{{ t('settings.notifications.desktopOnly') }}</p>
       <!-- «Поради» (docs/specs/2026-12-25-cuk-setup-and-feature-advice.md, decision 13): the toast is
-           the app's own, so the web build has the switch too. Kept by the api (advice_settings). -->
+           the app's own, so the web build has the switches too. Kept by the api (advice_settings). -->
       <div class="set__group">
         <KSkeleton v-if="advicePhase === 'skeleton'" variant="line" width="60%" />
         <p v-else-if="adviceError" class="set__note" role="alert">{{ adviceError }}</p>
@@ -125,6 +125,17 @@
           @update:model-value="setupAdvicePick.set"
         />
         <p class="set__note">{{ t('settings.notifications.setupAdviceNote') }}</p>
+      </div>
+      <div class="set__group">
+        <KSkeleton v-if="advicePhase === 'skeleton'" variant="line" width="60%" />
+        <KCheckbox
+          v-else-if="advicePhase === 'ready' && !adviceError"
+          :model-value="featureAdvicePick.value"
+          :loading="featureAdvicePick.pending"
+          :label="t('settings.notifications.featureAdvice')"
+          @update:model-value="featureAdvicePick.set"
+        />
+        <p class="set__note">{{ t('settings.notifications.featureAdviceNote') }}</p>
       </div>
     </div>
 
@@ -812,19 +823,22 @@ watch(
   { immediate: true },
 );
 
-// «Пропонувати доналаштувати проєкти» on this machine (api advice_settings,
+// «Пропонувати доналаштувати проєкти» and «Радити можливості Керманича» on this machine (api advice_settings,
 // docs/specs/2026-12-25-cuk-setup-and-feature-advice.md, decision 13), read on entering «Сповіщення».
 const adviceSettings = ref<AdviceSettings | null>(null);
 const adviceError = ref('');
 const advicePhase = useLoadPhase(() => adviceSettings.value === null && !adviceError.value);
-const setupAdvicePick = reactive(
-  useOptimisticValue<boolean>(
-    () => adviceSettings.value?.setup ?? true,
-    async (next) => {
-      adviceSettings.value = await api.setAdviceSettings({ setup: next });
-    },
-  ),
-);
+const advicePick = (kind: keyof AdviceSettings) =>
+  reactive(
+    useOptimisticValue<boolean>(
+      () => adviceSettings.value?.[kind] ?? true,
+      async (next) => {
+        adviceSettings.value = await api.setAdviceSettings({ [kind]: next });
+      },
+    ),
+  );
+const setupAdvicePick = advicePick('setup');
+const featureAdvicePick = advicePick('feature');
 watch(
   () => section.value.key,
   async (key) => {

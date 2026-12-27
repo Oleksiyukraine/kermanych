@@ -422,9 +422,9 @@ way in.
   (`$KERMANYCH_EDITOR`, else `code`), «Показати в Finder» on macOS / «Відкрити теку» on Linux,
   «Копіювати шлях до теки», «Pull», «Термінал», «Файли», «Перемістити у воркспейс…» (the same
   move as dragging the row), «Стан налаштування» (how fully the project is set up, see
-  [«Поради»](#поради--finishing-a-projects-setup)), «Налаштування» (every section of the project's
-  settings, see [below](#three-kinds-of-settings)), and «Видалити проєкт…», which opens the same
-  settings on «Небезпечна зона». A project not connected on this machine offers
+  [«Поради»](#поради--finishing-a-projects-setup-and-features-you-do-not-use)), «Налаштування» (every
+  section of the project's settings, see [below](#three-kinds-of-settings)), and «Видалити проєкт…»,
+  which opens the same settings on «Небезпечна зона». A project not connected on this machine offers
   «Підключити теку…» instead of the folder actions; one whose cloud project is gone offers neither
   a new task, nor a move, nor the setup status.
 - **Workspace:** «Нова задача у воркспейсі», «Новий проєкт…», «Налаштування» and
@@ -4379,8 +4379,9 @@ and says when an assistant is thinking, has answered, or there are new notificat
   («запусти агента» means the selected project). Switching workspace does not end the
   conversation; it lives until the app restarts, and «×» starts a new one.
 - **What it does.** Answers about the state («хто чекає на мою відповідь?», «що впало?», «що на
-  дошці?», «що доналаштувати в цьому проєкті?»); opens a tab, a section of «ШІ-команда» or
-  Менеджмент, the «Посіпака» page, the selected project's testing settings or any settings pane;
+  дошці?», «що доналаштувати в цьому проєкті?», «що порадиш спробувати?»); opens a tab, the findings
+  of every project on «Дошка» (this clears the selection above), a section of «ШІ-команда» or Менеджмент, the «Посіпака» or «Тестувальник» page, the
+  selected project's testing settings, any settings pane, or «Розклад» and «Дослідження» in ЦТ itself;
   selects a workspace or a
   project; opens a session; files a card into the backlog or launches an agent on a task (plain or
   «Глибокий аналіз», with the project's defaults and your provider's launch mode); sends a message to an
@@ -4488,11 +4489,15 @@ that height. In the right half of the window it turns round to look left, into t
 press still opens the window.
 (docs/specs/2026-12-11-draggable-assistant-mascot.md)
 
-### «Поради» — finishing a project's setup
+### «Поради» — finishing a project's setup, and features you do not use
 
-Once a day Kermanych checks how fully the projects on this machine are set up and now and then
-suggests finishing one (spec: `docs/specs/2026-12-25-cuk-setup-and-feature-advice.md`). The check is
-rules over local state, the git host and the cloud; it calls no model and spends nothing.
+Once a day Kermanych checks how fully the projects on this machine are set up and which of its
+features you do not use, and now and then suggests one (spec:
+`docs/specs/2026-12-25-cuk-setup-and-feature-advice.md`). The check is rules over local state, the git
+host and the cloud; it calls no model and spends nothing. One check raises one card at most: a
+project's setup when one is due, otherwise a feature tip.
+
+#### A project's setup
 
 - **The card.** «Налаштування · <проєкт>» in «Центр сповіщень»: «налаштовано на N з M» and what is
   missing, with a toast inside the app. There is no Dock bounce and no system notification; a card
@@ -4502,8 +4507,8 @@ rules over local state, the git host and the cloud; it calls no model and spends
   opens it over the console, read fresh each time. Each missing item has a button that selects the
   project and opens the screen that finishes it, and «Не цікаво», which takes the item out of the
   count for this project («Повернути» brings it back).
-  - **Обов'язкове:** the folder on this machine; access to git (`GIT_TOKEN` or a signed-in Git
-    account).
+  - **Обов'язкове:** the folder on this machine; access to git (`GIT_TOKEN`, or a signed-in Git
+    account that can see the repository; one that cannot is missing, and the row names it).
   - **Рекомендоване:** a worktree `setup`; a live preview and test accounts (Web and Mobile projects
     only); MCP servers; the documentation policy.
   - **За потреби,** outside the count: «Посіпака», a tracker, Slack, the project's skills and
@@ -4517,16 +4522,46 @@ rules over local state, the git host and the cloud; it calls no model and spends
   hours old; a restart does not repeat it. At most one card a day over all projects and one in 7 days
   for a project, for projects connected here with a session in the last 30 days or with none yet.
   A card whose items are finished disappears at the next check or when you open its list.
-- **The switch.** Settings → «Сповіщення» → «Пропонувати доналаштувати проєкти», on by
-  default. Off removes the cards and stops new ones; «Стан налаштування» keeps working.
 - **ЦУК knows it too.** Ask «що доналаштувати в цьому проєкті?» and it names what is missing and opens
   the screen.
 
+#### Unused features
+
+A card «Порада» says what a feature does and why now, with one button to its place, «Пізніше» (14
+days) and «Не цікаво» (for good). The toast is the setup card's. At most one tip in 3 days, and only
+for a feature not used in the last 30.
+
+- **With a reason, first.** Over the last 30 days: 3+ sessions of a project without a worktree `setup`
+  installed the dependencies themselves; 5+ cards wait in the backlog and «Посіпака» is active nowhere;
+  5+ sessions of Web or Mobile projects opened a pull request without «Тестувальник»; a Web or Mobile
+  project has a live preview and 3+ sessions, and none was started; 10+ sessions came from a task, none
+  with «Глибокий аналіз»; agents waited for you longer than half an hour 10+ times with «Пульт» off;
+  50+ messages to agents, none dictated; 10+ findings wait for a decision; 20+ sessions and nothing in
+  «Розклад». One left alone may come back after 30 days while its reason holds.
+- **Introductions,** when no reason is due: «Синергія», «Тестування», «Дослідження», «Розслідування»,
+  «Маркетолог», «Знімок у сесію» (desktop app only), the terminal, the session browser, native
+  sessions, skill import. Each is shown once, and only if the feature was never used on this machine.
+- **It goes by itself** once the feature is used or the reason is gone. A fact that cannot be read —
+  the cloud does not answer — raises nothing.
+- **The counter is local.** Kermanych counts which feature was used on which day in this machine's
+  SQLite (`feature_use`, kept 400 days) and sends it nowhere. It counts whether or not «Надсилати
+  статистику використання» is on. It starts empty, so the first tips can name a feature you already
+  know. The rest is read from the sessions, findings and schedule already on this machine; only the
+  backlog's size is asked of the cloud.
+- **ЦУК** answers «що порадиш спробувати?» from the open tips and opens the place.
+
+#### The switches
+
+Settings → «Сповіщення»: «Пропонувати доналаштувати проєкти» and «Радити можливості
+Керманича», both on by default. Off removes the cards of that kind and stops new ones; «Стан
+налаштування» keeps working.
+
 Everything here is kept per signed-in user in this machine's SQLite (`advice`, `advice_state`,
-`advice_settings`) and is never synced. Routes: `GET /api/advice`, `POST /api/advice/seen`,
+`advice_settings`, `feature_use`) and is never synced. Routes: `GET /api/advice`, `POST /api/advice/seen`,
 `POST /api/advice/:id/later` and `/dismiss`, `GET /api/advice/setup` (the last check) and
 `/setup/:projectId` (read now), `POST` / `DELETE /api/advice/setup/:projectId/items/:key/mute`,
-`GET` / `PUT /api/advice/settings`; the socket event `advice_update` carries the whole list.
+`GET` / `PUT /api/advice/settings` (`{ setup?, feature? }`, only what changes),
+`POST /api/advice/features/used` (`{ feature, client: "desktop" | "web" }`); the socket event `advice_update` carries the whole list.
 
 ### «Розклад» — reminders and agent runs on a schedule
 

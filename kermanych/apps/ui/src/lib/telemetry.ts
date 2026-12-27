@@ -99,6 +99,8 @@ type Context = { appVersion: string; client: 'desktop' | 'web'; uiLanguage: stri
 
 let started = false;
 let context: Context | undefined;
+// The local counter of «Поради» (docs/specs/2026-12-25-cuk-setup-and-feature-advice.md, decision 8).
+let countLocally: ((feature: Feature | 'prompt_sent') => void) | undefined;
 // The signed-in person, kept while telemetry is off so turning it on later identifies them.
 let person: { id: string; props: Properties } | undefined;
 let identifiedId: string | undefined;
@@ -109,6 +111,14 @@ let screenPath = '/';
 export function initTelemetry(ctx: Context): void {
   context = ctx;
   if (telemetryOn.value) start();
+}
+
+/**
+ * Who counts a used feature on this machine (boot/telemetry.ts). Not analytics: it hears every use,
+ * whatever the switch and the build's key say, and nothing of it leaves the machine.
+ */
+export function onFeatureUse(count: (feature: Feature | 'prompt_sent') => void): void {
+  countLocally = count;
 }
 
 /** Applies the switch in Налаштування. */
@@ -171,8 +181,9 @@ export function track(event: TelemetryEvent, props: Properties = {}): void {
   if (live()) posthog.capture(event, props);
 }
 
-/** `feature_used`: one event for every feature, so adoption is one breakdown by `feature`. */
+/** `feature_used`: one event for every feature, so adoption is one breakdown by `feature`. Counted locally too. */
 export function trackFeature(feature: Feature, props: Properties = {}): void {
+  countLocally?.(feature);
   track('feature_used', { ...props, feature });
 }
 
@@ -259,8 +270,9 @@ export function trackSession(before: Session | undefined, after: Session): void 
   for (const [event, props] of sessionEvents(before, after)) track(event, props);
 }
 
-/** A message sent to an agent session from Kermanych's composer (never its text). */
+/** A message sent to an agent session from Kermanych's composer (never its text). Counted locally too. */
 export function trackPrompt(s: Session | undefined, props: Properties): void {
+  countLocally?.('prompt_sent');
   track('prompt_sent', { ...(s ? sessionProps(s) : {}), ...props });
 }
 

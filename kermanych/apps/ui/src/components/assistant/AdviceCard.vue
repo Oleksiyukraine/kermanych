@@ -1,20 +1,31 @@
 <template>
-  <!-- A «Порада» on «Центр сповіщень»'s board (docs/specs/2026-12-25-cuk-setup-and-feature-advice.md,
-       decision 6): how fully a project is set up. Like a schedule slip (ScheduleSlipCard): the card
-       opens its list over the console (SetupAdviceView); the answers under it are their own controls. -->
+  <!-- A card of «Поради» on «Центр сповіщень»'s board (docs/specs/2026-12-25-cuk-setup-and-feature-advice.md).
+       How fully a project is set up (decision 6): like a schedule slip (ScheduleSlipCard), the card
+       opens its list over the console (SetupAdviceView). An unused feature (decision 9): the text
+       says it all, and one button named after the place opens it. The answers are their own controls. -->
   <article class="adc" :class="{ 'adc--new': !advice.seen, 'adc--open': open }" :aria-label="heading">
-    <button class="adc__main" type="button" :aria-current="open || undefined" @click="openList">
+    <component :is="setupOf ? 'button' : 'div'" class="adc__main" v-bind="setupOf ? { type: 'button', 'aria-current': open || undefined, onClick: openList } : {}">
       <span class="adc__top">
         <span class="adc__name mono">{{ heading }}</span>
         <span class="adc__when mono">{{ renderTime(t, relativeTime(advice.at, now)) }}</span>
       </span>
-      <span class="adc__text">{{ setupAdviceText(t, advice, project) }}</span>
-    </button>
+      <span class="adc__text">{{ adviceText(t, advice, project) }}</span>
+    </component>
+    <!-- A row of its own: beside the answers it leaves the 300 px column no room for them. -->
+    <div v-if="place" class="adc__actions">
+      <KBtn :loading="openTip.busy.value" :title="place.label" @click="openTip.run()">{{ placeName(place) }}</KBtn>
+    </div>
     <div class="adc__actions">
       <KBtn variant="ghost" :loading="later.busy.value" :disabled="dismiss.busy.value" :title="t('cuk.advice.laterTip')" @click="later.run()">
         {{ t('cuk.advice.later') }}
       </KBtn>
-      <KBtn variant="ghost" :loading="dismiss.busy.value" :disabled="later.busy.value" :title="t('cuk.advice.dismissTip')" @click="dismiss.run()">
+      <KBtn
+        variant="ghost"
+        :loading="dismiss.busy.value"
+        :disabled="later.busy.value"
+        :title="t(setupOf ? 'cuk.advice.dismissTip' : 'cuk.advice.dismissTipTip')"
+        @click="dismiss.run()"
+      >
         {{ t('cuk.advice.dismiss') }}
       </KBtn>
     </div>
@@ -23,37 +34,59 @@
 
 <script setup lang="ts">
 import { computed } from 'vue';
+import { useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
-import type { SetupAdvice } from '@kermanych/core';
+import type { Advice } from '@kermanych/core';
 import { useAdvice } from 'stores/advice';
 import { useNotificationCenter } from 'stores/notification-center';
 import { useOrchestrator } from 'stores/orchestrator';
 import { useProjects } from 'stores/projects';
 import { useAsyncAction } from '../../composables/useAsyncAction';
 import { useNow } from '../../composables/useNow';
-import { setupAdviceText } from '../../lib/advice';
+import { adviceText } from '../../lib/advice';
+import { cukPlaces, featureTipPlace, placeName } from '../../lib/cuk-places';
+import { openPlace } from '../../lib/open-place';
 import { relativeTime, renderTime } from '../../lib/time';
 import KBtn from 'components/kit/KBtn.vue';
 
-const props = defineProps<{ advice: SetupAdvice }>();
+const props = defineProps<{ advice: Advice }>();
 
 const { t } = useI18n();
+const router = useRouter();
 const nc = useNotificationCenter();
 const store = useAdvice();
 const projects = useProjects();
 const local = useOrchestrator();
 const now = useNow(60_000);
 
-const project = computed(
-  () => projects.byId.get(props.advice.projectId)?.name ?? local.projects.find((p) => p.id === props.advice.projectId)?.name ?? '',
-);
-const heading = computed(() => t('cuk.advice.setupHead', { project: project.value }));
-const open = computed(() => nc.openSetupProjectId === props.advice.projectId);
+// The project whose setup the card is about; undefined for a feature tip.
+const setupOf = computed(() => (props.advice.kind === 'setup' ? props.advice.projectId : undefined));
+const project = computed(() => {
+  const id = props.advice.projectId;
+  return id ? (projects.byId.get(id)?.name ?? local.projects.find((p) => p.id === id)?.name ?? '') : '';
+});
+const heading = computed(() => (setupOf.value ? t('cuk.advice.setupHead', { project: project.value }) : t('cuk.advice.tipHead')));
+const open = computed(() => !!setupOf.value && nc.openSetupProjectId === setupOf.value);
 
 function openList(): void {
+  if (!setupOf.value) return;
   store.act(props.advice, 'open');
-  nc.openSetup(props.advice.projectId);
+  nc.openSetup(setupOf.value);
 }
+
+const place = computed(() => {
+  const { advice } = props;
+  if (advice.kind !== 'feature') return undefined;
+  const id = featureTipPlace(advice.code);
+  return cukPlaces(t, { manager: false, projectId: advice.projectId ?? local.selectedProjectId }).find((p) => p.id === id);
+});
+const openTip = useAsyncAction(async () => {
+  if (!place.value) return;
+  store.act(props.advice, 'open');
+  // Seen is a mark, not an action the operator waits for: a failed write leaves it new.
+  void store.markSeen([props.advice.id]).catch(() => undefined);
+  await openPlace(place.value, router, props.advice.projectId);
+});
 
 const later = useAsyncAction(() => store.later(props.advice));
 const dismiss = useAsyncAction(() => store.dismiss(props.advice));
@@ -100,7 +133,6 @@ const dismiss = useAsyncAction(() => store.dismiss(props.advice));
   color: inherit;
   font: inherit;
   text-align: left;
-  cursor: pointer;
 
   &:hover .adc__name,
   &:focus-visible .adc__name {
@@ -111,6 +143,10 @@ const dismiss = useAsyncAction(() => store.dismiss(props.advice));
     outline: none;
     box-shadow: var(--k-glow-focus);
   }
+}
+
+button.adc__main {
+  cursor: pointer;
 }
 
 .adc__top {

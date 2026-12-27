@@ -66,12 +66,12 @@ import { useAssistantOverlay } from 'stores/assistant-overlay';
 import { useOnboarding } from 'stores/onboarding';
 import { useOrchestrator } from 'stores/orchestrator';
 import { useProjects } from 'stores/projects';
-import { useSettingsDialog } from 'stores/settings-dialog';
 import { errorText, useAsyncAction, useKeyedAction } from '../../composables/useAsyncAction';
 import { useLoadPhase } from '../../composables/useLoadPhase';
 import { setupItemAction, setupItemLine } from '../../lib/advice';
 import { api } from '../../lib/api';
 import { cukPlaces, setupItemPlace } from '../../lib/cuk-places';
+import { openPlace } from '../../lib/open-place';
 import { track } from '../../lib/telemetry';
 import KBtn from 'components/kit/KBtn.vue';
 import KSkeleton from 'components/kit/KSkeleton.vue';
@@ -88,7 +88,6 @@ const local = useOrchestrator();
 const projects = useProjects();
 const overlay = useAssistantOverlay();
 const onboarding = useOnboarding();
-const settingsDialog = useSettingsDialog();
 const headingId = useId();
 const backEl = ref<HTMLButtonElement | null>(null);
 
@@ -119,24 +118,17 @@ const mute = useKeyedAction(async (key: string, muted: boolean) => {
   if (muted) track('advice_action', { kind: 'setup', code: key, action: 'mute_item' });
 });
 
-// The wizard and the settings modal take the project's id; every other screen reads the project from
-// the header's selection, so it is selected first. ЦТ steps aside, as after ЦУК's own `navigate`.
+// ЦТ steps aside for the wizard too, as `openPlace` does for a screen.
 const open = useKeyedAction(async (key: string) => {
   if (!isSetupItemKey(key)) return;
   track('advice_action', { kind: 'setup', code: key, action: 'open' });
-  const place = cukPlaces(t, { manager: false, projectId: props.projectId }).find((p) => p.id === setupItemPlace(key));
-  if (!place) onboarding.openWizard({ mode: 'connect', projectId: props.projectId });
-  else if ('settings' in place) await settingsDialog.open({ ...place.settings, id: props.projectId });
-  else {
-    if (local.selectedProjectId !== props.projectId) {
-      local.selectProject(props.projectId);
-      // «Тестування» under the window clears its address for the new project; navigate after
-      // that, or its `replace` cancels this one.
-      await nextTick();
-    }
-    await router.push(place.to);
+  if (key === 'folder') {
+    onboarding.openWizard({ mode: 'connect', projectId: props.projectId });
+    overlay.close();
+    return;
   }
-  overlay.close();
+  const place = cukPlaces(t, { manager: false, projectId: props.projectId }).find((p) => p.id === setupItemPlace(key));
+  if (place) await openPlace(place, router, props.projectId);
 });
 </script>
 

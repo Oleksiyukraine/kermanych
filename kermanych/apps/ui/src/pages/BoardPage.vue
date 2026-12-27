@@ -987,6 +987,16 @@ watch(
   },
   { immediate: true },
 );
+// A link to «Знахідки» (`?view=findings`: a feature tip, ЦУК's `navigate`) picks the tab as a click does.
+watch(
+  () => route.query.view,
+  (view) => {
+    if (view !== 'findings') return;
+    void router.replace({ query: { ...route.query, view: undefined } });
+    setBoardView('findings');
+  },
+  { immediate: true },
+);
 </script>
 
 <style scoped lang="scss">

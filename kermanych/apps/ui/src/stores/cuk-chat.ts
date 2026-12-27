@@ -33,6 +33,7 @@ import {
   type CukSessionVerb,
   type CukSetupRow,
   type CukTaskAction,
+  type CukTipRow,
   type ScheduleDraft,
   type ScheduleKind,
   type SchedulePatch,
@@ -55,8 +56,11 @@ import { quickTaskInsert } from '../lib/task-editor';
 import { IS_PREVIEW } from '../lib/preview';
 import { formatFiring, machineTimeZone, scheduleUndo } from '../lib/schedules';
 import { cukBoardRows, cukScheduleRows, cukSessionRows, findSessionByRef } from '../lib/cuk-digest';
-import { cukPlaces, setupItemPlace, type Place } from '../lib/cuk-places';
+import { adviceText } from '../lib/advice';
+import { cukPlaces, featureTipPlace, setupItemPlace, type Place } from '../lib/cuk-places';
+import { openPlace } from '../lib/open-place';
 import { findProjectByName } from './management-actions';
+import { useAdvice } from './advice';
 import { useAssistantOverlay } from './assistant-overlay';
 import { useAuth } from './auth';
 import { useBoard } from './board';
@@ -64,7 +68,6 @@ import { useHomeTodo } from './home-todo';
 import { useOrchestrator } from './orchestrator';
 import { useProjects } from './projects';
 import { useSchedules } from './schedules';
-import { useSettingsDialog } from './settings-dialog';
 
 export type CukCardState = 'pending' | 'running' | 'done' | 'cancelled';
 
@@ -118,8 +121,8 @@ export const useCukChat = defineStore('cuk-chat', () => {
   const homeTodo = useHomeTodo();
   const auth = useAuth();
   const overlay = useAssistantOverlay();
-  const settingsDialog = useSettingsDialog();
   const schedules = useSchedules();
+  const advice = useAdvice();
 
   const entries = ref<CukEntry[]>([]);
   const busy = ref(false);
@@ -236,6 +239,16 @@ export const useCukChat = defineStore('cuk-chat', () => {
     });
   }
 
+  // The feature tips open in «Центр сповіщень», worded as their cards are.
+  function tipRows(list: Place[]): CukTipRow[] {
+    return (advice.list ?? []).flatMap((a) => {
+      if (a.kind !== 'feature') return [];
+      const place = featureTipPlace(a.code);
+      const text = adviceText(globalTr.t.bind(globalTr), a, a.projectId ? projectName(a.projectId) : '');
+      return [{ code: a.code, text, ...(list.some((p) => p.id === place) ? { place } : {}) }];
+    });
+  }
+
   async function context(list: Place[]): Promise<CukChatAsk['context']> {
     // The board is read once per app run by whoever opens it first; a console asked «що на
     // дошці» before anybody did reads it here. The schedule list likewise, if the socket's
@@ -282,6 +295,7 @@ export const useCukChat = defineStore('cuk-chat', () => {
       schedules: cukScheduleRows(schedules.tasks ?? [], projectName),
       skills,
       setup,
+      advice: tipRows(list),
     };
   }
 
@@ -469,14 +483,10 @@ export const useCukChat = defineStore('cuk-chat', () => {
         result('warn', globalTr.t('cuk.result.placeMissing', { place: action.place }));
         return;
       }
-      if ('to' in place) await go(place.to);
-      else {
-        const { scope, section } = place.settings;
-        if (!(await settingsDialog.openSelected(scope, section))) {
-          result('warn', globalTr.t(`settings.dialog.pick.${scope}`));
-          return;
-        }
-        overlay.close();
+      const opened = await openPlace(place, router);
+      if (!opened && 'settings' in place) {
+        result('warn', globalTr.t(`settings.dialog.pick.${place.settings.scope}`));
+        return;
       }
       result('info', globalTr.t('cuk.result.navigated', { place: place.label }));
       return;

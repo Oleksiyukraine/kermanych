@@ -2118,6 +2118,8 @@ export const en: MessageSchema = {
       popupsAllowed: 'macOS shows them as its own settings say: System Settings → Notifications.',
       setupAdvice: 'Suggest finishing project setup',
       setupAdviceNote: 'Once a day Kermanych checks what the projects on this machine still lack, and now and then reminds you with a card in the Notification center. The list is always in the project’s menu: ⋮ → “Setup status”.',
+      featureAdvice: 'Suggest Kermanych features',
+      featureAdviceNote: 'At most once in three days Kermanych suggests, with a card in the Notification center, a feature you do not use. What you use is counted on this machine only and sent nowhere; the statistics switch does not affect it.',
       desktopOnly: 'The Dock icon and notifications exist only in the Mac app. In a browser, the sidebar marks show which agents wait for you.',
     },
     // «Settings → Remote» and the bottom-bar mark (docs/specs/2026-11-24-mobile-remote-control.md).
@@ -5864,6 +5866,7 @@ export const en: MessageSchema = {
     launcherUnread: 'CT: the assistant has answered',
     launcherNotifications: 'CT: new notifications — {n}',
     places: {
+      allFindings: 'Findings of all projects',
       settings: 'Settings',
     },
     notes: {
@@ -5985,6 +5988,57 @@ export const en: MessageSchema = {
       dismiss: 'Not interested',
       dismissTip: 'Stop suggesting this for the project. The list stays in the project’s menu: ⋮ → “Setup status”',
       loadFailed: 'Could not read the suggestions: {error}',
+      tipHead: 'Tip',
+      dismissTipTip: 'Do not show this tip again',
+      // A tip with a reason says `signal` first, with its number, then `text`; an introduction has only `text`.
+      tips: {
+        'worktree-setup': {
+          signal: 'This month {n} session in “{project}” installed the dependencies itself. | This month {n} sessions in “{project}” installed the dependencies themselves.',
+          text: 'Set up the worktree, and everything is ready before the agent starts.',
+        },
+        minion: {
+          signal: '{n} card is waiting in the backlog. | {n} cards are waiting in the backlog.',
+          text: 'The Minion takes your cards from the backlog, does them without you and opens a pull request.',
+        },
+        tester: {
+          signal: 'This month {n} web or mobile session opened a pull request, and the Tester did not run. | This month {n} web or mobile sessions opened a pull request, and the Tester did not run.',
+          text: 'It walks the card’s checklist in its own browser and gives every item a verdict.',
+        },
+        'live-preview': {
+          signal: '“{project}” has a live preview set up, and {n} session this month. | “{project}” has a live preview set up, and {n} sessions this month.',
+          text: 'Start it from the session’s “Preview” row and look at the changes before they are merged.',
+        },
+        'deep-analysis': {
+          signal: 'This month {n} session started from a task, none with “Deep analysis”. | This month {n} sessions started from a task, none with “Deep analysis”.',
+          text: 'With it the agent asks you first and writes the decisions down; code comes once you approve. Turn it on in “New task”.',
+        },
+        remote: {
+          signal: 'This month agents waited for you longer than half an hour {n} time. | This month agents waited for you longer than half an hour {n} times.',
+          text: 'With the Remote their questions come to your phone, and you can answer from there.',
+        },
+        dictation: {
+          signal: 'This month you wrote {n} message to agents. | This month you wrote {n} messages to agents.',
+          text: 'You can dictate them: speech is recognised on this computer.',
+        },
+        findings: {
+          signal: '{n} finding of the agents is waiting for your decision. | {n} findings of the agents are waiting for your decision.',
+          text: 'Go through them on the Board: file them as tasks or dismiss them.',
+        },
+        schedule: {
+          signal: 'Your projects had {n} session this month, and the Schedule is empty. | Your projects had {n} sessions this month, and the Schedule is empty.',
+          text: 'A regular report, review or reminder can start by itself: press “+” in the Schedule or ask KCC.',
+        },
+        synergy: { text: 'Try Synergy: you and the agent quickly build a prototype of a screen, and hand a good one over to be implemented.' },
+        testing: { text: 'Try Testing: describe a scenario, and the agent walks it in the app and shows what is broken.' },
+        research: { text: 'Try Research here, in the central terminal: it answers questions about your projects’ code and changes nothing.' },
+        investigation: { text: 'Try an Investigation: the agent finds out from the data and the code what happened to a record or in an incident. It is in the ▾ menu beside “New task”.' },
+        marketer: { text: 'Try the Marketer: it analyses how people use your product, or sets the tracking up. It is in the ▾ menu beside “New task”.' },
+        'screen-capture': { text: 'Try the screen capture: select an area of the screen in any app, and the shot lands in the agent’s message field. The shortcut and the gesture are in Settings → App → “General”.' },
+        terminal: { text: 'Try the project terminal: press Ctrl+`, and it opens in the selected project’s folder.' },
+        'session-browser': { text: 'Try the session browser: the “Browser” tab of an open session shows the page to you and to the agent, and you can simply point at an element.' },
+        native: { text: 'Try a native session: the agent works in its own terminal of Claude Code, codex or omp, and Kermanych watches it. Pick the mode when you start a “New task”.' },
+        'skill-import': { text: 'Try importing skills: the ones already on this machine can join the library with the “Import from disk…” button.' },
+      },
     },
     setup: {
       title: 'Setup of “{project}” · {done} of {total}',
@@ -6004,6 +6058,7 @@ export const en: MessageSchema = {
       unknown: 'could not be checked',
       muted: 'not counted for this project',
       invalid: 'the file in the repository has an error: {error}',
+      noAccess: 'the account {login} cannot see this repository: sessions cannot push or open pull requests',
       noToken: 'the tracker is connected, but this machine has no token of yours',
       addToken: 'Add a token',
       muteTip: 'Do not count this item for the project',

@@ -2,7 +2,7 @@
 // The text ЦУК («Центр управління Керманича») is handed each turn: the contract on the first
 // one, the state digest the browser sent on every one, then the operator's words. Spec:
 // docs/specs/2026-11-04-cuk-control-console.md (decisions 3, 4, 5, 11); the schedule verbs and
-// their context rows: docs/specs/2026-11-06-scheduled-tasks.md (decisions 2, 3, 7, 9); the setup rows:
+// their context rows: docs/specs/2026-11-06-scheduled-tasks.md (decisions 2, 3, 7, 9); the setup and tip rows:
 // docs/specs/2026-12-25-cuk-setup-and-feature-advice.md (decision 11).
 //
 // Ukrainian like management-prompt.ts, and for its reason: the body is the tested contract,
@@ -14,6 +14,7 @@ import {
   type CukScheduleRow,
   type CukSessionRow,
   type CukSetupRow,
+  type CukTipRow,
   type Locale,
 } from "@kermanych/core";
 import { homeTodoLines, localeDirective } from "../management/management-prompt";
@@ -85,7 +86,8 @@ function contract(locale: Locale | undefined): string {
     "(е) на питання про стан («хто чекає на мою відповідь?», «що впало?», «що на дошці?») відповідай з контексту, прозою, коротко; «чекає» — це позначка waiting. Якщо список обрізано (є «ще N»), скажи це чесно. Оператору називай сесії їхніми назвами й проєктом, а статуси — людськими словами («чекає на вашу відповідь», «працює», «впала з помилкою», «завершена»); `ref` і сирі статуси — лише для блоків дій;",
     "(є) ніколи не викликай інтерактивний інструмент або запит, який чекає відповіді в інтерфейсі: за цим маршрутом немає де на нього відповісти. Будь-яке уточнення — прозою;",
     "(ж) на питання «що доналаштувати?» відповідай із переліку «Налаштування проєктів»: назви, чого бракує, спершу без позначки «за потреби», і віддай navigate до місця пункту (перше, якщо оператор не назвав, з чого почати). Живе прев'ю налаштовують не на самому екрані «Агенти», а в сесії проєкту: рядок «Прев'ю» → «Доручити агенту» — скажи це. Місця налаштувань проєкту відкриваються для проєкту, вибраного вгорі: для іншого спершу віддай scope.select. Пункт без місця відкривається з меню проєкту в бічній панелі: ⋮ → «Стан налаштування». Проєкту немає в переліку — скажи, що Керманич його ще не перевіряв, і назви те саме меню;",
-    `(з) ${localeDirective(locale)}`,
+    "(з) на питання «що порадиш спробувати?», «якими можливостями я не користуюсь?» відповідай з переліку «Поради»: назви відкриті поради своїми словами разом із їхнім числом і віддай navigate до місця першої (або тієї, яку оператор назвав). Не вигадуй порад, яких там немає; якщо перелік порожній — скажи, що зараз порад немає;",
+    `(и) ${localeDirective(locale)}`,
   ].join("\n");
 }
 
@@ -101,6 +103,10 @@ function scheduleLine(s: CukScheduleRow): string {
 function setupLine(s: CukSetupRow): string {
   const missing = s.missing.map((m) => `${m.label}${m.optional ? " (за потреби)" : ""} → ${m.place ?? "без місця"}`);
   return `- ${s.project} · ${s.done} з ${s.total} · перевірено ${s.checkedAt} · ${missing.length ? `бракує: ${missing.join("; ")}` : "нічого не бракує"}`;
+}
+
+function tipLine(a: CukTipRow): string {
+  return `- ${a.code} · ${a.text} → ${a.place ?? "без місця"}`;
 }
 
 function contextBlock(c: CukContext, today: string): string {
@@ -140,6 +146,8 @@ function contextBlock(c: CukContext, today: string): string {
     c.skills.length ? c.skills.map((s) => `- ${s}`).join("\n") : "- жодної",
     `Налаштування проєктів (${c.setup.length}) — проєкт · скільки налаштовано · коли перевірено · чого бракує → місце для navigate:`,
     ...(c.setup.length ? c.setup.map(setupLine) : ["- ще не перевірено"]),
+    `Поради (${c.advice.length}) — код · можливість, якою оператор не користується, і чому вона доречна → місце для navigate:`,
+    ...(c.advice.length ? c.advice.map(tipLine) : ["- жодної"]),
   ].join("\n");
 }
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { SETUP_ITEMS } from '@kermanych/core';
-import { cukPlaces, setupItemPlace } from '../src/lib/cuk-places';
+import { FEATURE_TIPS, SETUP_ITEMS } from '@kermanych/core';
+import { cukPlaces, featureTipPlace, setupItemPlace } from '../src/lib/cuk-places';
 
 const t = (key: string) => key;
 
@@ -11,6 +11,12 @@ describe('the places ЦУК navigates to', () => {
     const ids = new Set(cukPlaces(t, { manager: false, projectId: 'p1' }).map((p) => p.id));
     const homeless = SETUP_ITEMS.filter(({ key }) => !ids.has(setupItemPlace(key) ?? '')).map((i) => i.key);
     expect(homeless).toEqual(['folder']);
+  });
+
+  // The api raises a tip whatever is selected, so its button cannot depend on a project.
+  it('has a place for every feature tip, with no project selected too', () => {
+    const ids = new Set(cukPlaces(t, { manager: false }).map((p) => p.id));
+    expect(FEATURE_TIPS.filter(({ code }) => !ids.has(featureTipPlace(code))).map((x) => x.code)).toEqual([]);
   });
 
   it('opens the per-project screens on the project, and offers no testing settings without one', () => {
