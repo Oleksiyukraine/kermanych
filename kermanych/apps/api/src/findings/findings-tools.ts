@@ -14,7 +14,6 @@
 import {
   FINDING_KINDS,
   FINDING_TITLE_MAX,
-  OPEN_FINDINGS_LIMIT,
   agentLanguageEnglishName,
   findingMatches,
   findingSeenBy,
@@ -65,7 +64,8 @@ export function findingTools(language: AgentLanguage | undefined) {
         "Call list_findings first: it lists the findings of every session of this project, and you do not report anything already there, including dismissed findings. " +
         "If the project already has a finding like yours, the call is refused and names it: call again with the same fields plus `duplicateOf` when it is the same problem (your evidence joins it), or plus `distinct: true` when it is not. " +
         `Write every field in ${name}; code, identifiers, file paths and commands stay as they are. ` +
-        `Nothing is filed until the operator decides; at most ${OPEN_FINDINGS_LIMIT} findings of a session can wait at once.`,
+        "Nothing is filed until the operator decides. " +
+        "There is no limit on how many findings wait: each problem is its own finding, so do not merge different problems or leave a confirmed one out to keep the number down.",
       inputSchema: {
         type: "object",
         properties: {
@@ -152,12 +152,6 @@ export function callFindingTool(
       `Added your evidence to finding ${same.id} (${findingLine(same)}); ${seen} sessions have seen it now. No new finding was recorded. Continue your current task.`,
     );
   }
-
-  if (registry.countOpenFindings(sessionId) >= OPEN_FINDINGS_LIMIT)
-    return text(
-      `Not recorded: ${OPEN_FINDINGS_LIMIT} findings of this session already wait for the operator. Stop reporting; mention any further problem to the operator in your reply instead.`,
-      true,
-    );
 
   if (distinct !== true) {
     const like = similarFindings(v.report, registry.listProjectFindings([projectId], "all"), SIMILAR_NAMED);

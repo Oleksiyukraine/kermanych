@@ -18,9 +18,6 @@ export type FindingStatus = (typeof FINDING_STATUSES)[number];
 
 // The kanban card's title limit the Менеджмент tickets keep too.
 export const FINDING_TITLE_MAX = 120;
-// A runaway agent stops here: report_finding refuses once a session holds this many open
-// findings, and tells the agent to mention it to the operator instead.
-export const OPEN_FINDINGS_LIMIT = 20;
 // Every Jira issue or Plane work item filed from a finding carries this label, plus the finding's kind.
 export const FINDING_JIRA_LABEL = "kermanych-finding";
 

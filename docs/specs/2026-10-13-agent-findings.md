@@ -1,5 +1,7 @@
 # «Знахідки»: agents report side findings, the operator files them as tasks
 
+> Superseded in part by docs/specs/2026-12-27-no-findings-limit.md: a session has no limit on open findings (decision 7).
+
 - **Date:** 2026-10-13
 - **Scope:** `packages/core` (finding shape, description renderer), `apps/api` (registry table,
   session MCP server, routes), `apps/ui` (session «Знахідки» tab, filing dialog), README.

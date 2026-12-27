@@ -2487,13 +2487,6 @@ export class RegistryService {
     this.db.prepare(`UPDATE session_findings SET base_check = ? WHERE id = ?`).run(JSON.stringify(check), id);
   }
 
-  countOpenFindings(sessionId: string): number {
-    const row = this.db
-      .prepare(`SELECT COUNT(*) as n FROM session_findings WHERE session_id = ? AND status = 'open'`)
-      .get(sessionId) as { n: number };
-    return row.n;
-  }
-
   // The operator's decision on an open finding. Only `open` moves: a filed finding already
   // points at its card or issue, and a dismissed one stays dismissed (no undo in this change).
   // A filed finding needs its target; a dismissed one carries none.

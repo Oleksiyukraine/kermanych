@@ -1,5 +1,7 @@
 # «Скринька знахідок»: every finding of a project in one list, one finding per problem
 
+> Superseded in part by docs/specs/2026-12-27-no-findings-limit.md: a session has no limit on open findings, so there are no slots to use (decision 4).
+
 - **Date:** 2026-12-08
 - **Scope:** `packages/core` (finding shape, similarity, base-check line), `apps/api` (registry,
   findings tools, `GET /findings`, minion launch), `apps/ui` (board tab, inbox, session tab), README.

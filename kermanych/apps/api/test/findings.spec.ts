@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { HttpAdapterHost } from "@nestjs/core";
 import { describe, expect, it } from "vitest";
-import { OPEN_FINDINGS_LIMIT, type ServerEvent } from "@kermanych/core";
+import type { ServerEvent } from "@kermanych/core";
 import { RegistryService } from "../src/registry/registry.service";
 import type { PreviewService } from "../src/preview/preview.service";
 import type { ModelsService } from "../src/models/models.service";
@@ -73,14 +73,16 @@ describe("report_finding / list_findings", () => {
     expect(updates()).toEqual([]);
   });
 
-  it("stops at the open limit; a decided finding frees a slot", async () => {
-    const { registry, s, call } = make();
-    for (let i = 0; i < OPEN_FINDINGS_LIMIT; i++) await call("report_finding", { ...report, title: `Finding ${i}`, distinct: true });
-    const refused = await call("report_finding", { ...report, title: "One too many", distinct: true });
-    expect(refused.isError).toBe(true);
-    expect(refused.content[0]!.text).toMatch(/already wait for the operator/);
-    registry.resolveFinding(s.id, registry.listFindings(s.id)[0]!.id, { status: "dismissed" });
-    expect((await call("report_finding", { ...report, title: "Now it fits", distinct: true })).isError).toBeUndefined();
+  it("records and lists every problem, however many already wait, and still refuses a repeat", async () => {
+    const { registry, s, call, updates } = make();
+    const titles = Array.from({ length: 60 }, (_, i) => `Finding ${i}`);
+    for (const title of titles) expect((await call("report_finding", { ...report, title, distinct: true })).isError).toBeUndefined();
+    expect(updates().at(-1)).toMatchObject({ id: s.id, openFindings: 60 });
+    const listed = (await call("list_findings")).content[0]!.text;
+    for (const title of titles) expect(listed).toContain(`(bug) ${title}  id=`);
+    // What stops an agent that repeats itself: the same report again is not a new finding.
+    expect((await call("report_finding", { ...report, title: "Finding 7" })).isError).toBe(true);
+    expect(registry.listFindings(s.id)).toHaveLength(60);
   });
 
   it("lists every state with the filed target", async () => {
