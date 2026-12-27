@@ -4,6 +4,7 @@
     :title="title"
     width="min(1040px, 92vw)"
     flush
+    no-route-dismiss
     :persistent="dialog.busy"
     @update:model-value="(open: boolean) => { if (!open) void dialog.close(); }"
   >
@@ -18,9 +19,9 @@
 
 <script setup lang="ts">
 // Hosts stores/settings-dialog.ts: a project's or a workspace's settings over the current screen
-// (docs/specs/2026-12-27-settings-scopes-modal.md). A route change under it closes it (QDialog),
-// through the same question about unsaved edits as Esc and ✕.
+// (docs/specs/2026-12-27-settings-scopes-modal.md).
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
+import { useRoute } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import { useOrchestrator } from 'stores/orchestrator';
 import { useProjects } from 'stores/projects';
@@ -58,6 +59,19 @@ watch(
     else if (was !== undefined && before?.id === target.id && !dialog.busy) dialog.drop();
   },
   { immediate: true },
+);
+
+// Going to another SCREEN closes it, through the same question about unsaved edits as Esc and ✕.
+// Not a change of the address alone: the screen under it rewrites its own query or section when the
+// selection changes («Тестування» picks the new project's scenario, Менеджмент leaves a section the
+// role may not see), and ЦУК selects a project right before it opens that project's settings.
+// `matched[1]` is the screen's record under MainLayout, whatever its section.
+const route = useRoute();
+watch(
+  () => route.matched[1],
+  () => {
+    if (dialog.target) void dialog.close();
+  },
 );
 
 onBeforeUnmount(() => dialog.drop());

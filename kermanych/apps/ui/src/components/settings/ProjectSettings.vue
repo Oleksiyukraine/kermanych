@@ -142,7 +142,7 @@
         </template>
         <p class="set__note">
           {{ t('settings.docs.templatesBefore') }}
-          <a href="#" class="set__docs-link" @click.prevent="leaveTo({ name: 'ai-team', params: { section: 'skills' } })">{{ t('settings.docs.templatesLink') }}</a>{{ t('settings.docs.templatesAfter') }}
+          <a href="#" class="set__docs-link" @click.prevent="openSkills()">{{ t('settings.docs.templatesLink') }}</a>{{ t('settings.docs.templatesAfter') }}
         </p>
       </section>
 
@@ -516,7 +516,7 @@
 //
 // `projectId` is the project the modal was opened for, not the selected one, and never changes
 // under this component: SettingsDialog keys it by the opening, so nothing here handles a switch.
-import { computed, reactive, ref, watch } from 'vue';
+import { computed, nextTick, reactive, ref, watch } from 'vue';
 import { useRouter, type RouteLocationRaw } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import {
@@ -601,6 +601,20 @@ watch(
 // has agreed to lose what is not saved.
 async function leaveTo(to: RouteLocationRaw): Promise<void> {
   if (await dialog.close()) await router.push(to);
+}
+
+// «ШІ-команда» shows the project selected at the top, which need not be the one configured here:
+// it is selected first, or the templates would be overridden in another project. `scope=project`
+// because that page keeps its scope as local state and may have been left at another one.
+async function openSkills(): Promise<void> {
+  if (!(await dialog.close())) return;
+  if (store.selectedProjectId !== props.projectId) {
+    store.selectProject(props.projectId);
+    // «Тестування» under the modal clears its address for the new project; navigate after that,
+    // or its `replace` cancels this one.
+    await nextTick();
+  }
+  await router.push({ name: 'ai-team', params: { section: 'skills' }, query: { scope: 'project' } });
 }
 
 // The LOCAL row carries this machine's binding; the CLOUD project is the source

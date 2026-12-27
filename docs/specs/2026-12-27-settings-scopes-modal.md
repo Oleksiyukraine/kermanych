@@ -42,6 +42,11 @@ New users do not tell project, workspace and app settings apart. The operator as
    projects and workspaces only, and the different shape helps to tell them apart.
 6. **Unsaved edits hold the modal**: Esc, a click outside, ✕, a link that leads away and opening
    other settings all ask «Відкинути зміни?» first. While a write runs the modal cannot be closed.
+   Going to another screen closes it the same way; the screen under it changing its own address
+   does not. «Тестування» rewrites its query when the selected project changes, and ЦУК selects a
+   project right before it opens that project's settings.
+   A link to a screen that shows the selected project («ШІ-команда → Навички») selects the modal's
+   project first.
 7. **The modal is opened through a store** (`stores/settings-dialog.ts`), like the task form and the
    project wizard, not through the URL. An old `/settings/project-…` address (a bookmark, the last
    screen restored after an update) opens the app settings.
@@ -59,6 +64,8 @@ New users do not tell project, workspace and app settings apart. The operator as
 - `apps/ui/src/pages/SettingsPage.vue`: app sections only.
 - `apps/ui/src/lib/settings.ts`: `settingsSection(scope, key)` resolves a key inside one scope.
 - `apps/ui/src/lib/row-menu.ts`: items `settings` and `delete`; `KIcon` `sliders`.
+- `apps/ui/src/components/kit/KModal.vue`: `noRouteDismiss`, so that this modal decides itself which
+  route change closes it.
 - `apps/ui/src/layouts/MainLayout.vue`: the gear, the footer's path and the row menu.
 - `apps/ui/src/lib/cuk-places.ts`, `stores/cuk-chat.ts`, `SetupAdviceView.vue`,
   `stores/onboarding.ts`, `OnboardingChecklist.vue`, `AiAgentPage.vue`: open the modal where they
@@ -81,7 +88,12 @@ New users do not tell project, workspace and app settings apart. The operator as
   - Every section but «Запуск задач» was opened. A `GIT_TOKEN` typed in «Git Налаштування» was
     written to the project's `.env`; a refused write showed the reason and kept the modal.
   - With unsaved edits Esc, ✕ and the link to «ШІ-команда → Навички» asked first; «Скасувати» kept
-    the text. A route change closed a clean modal.
+    the text. Going to another screen closed a clean modal.
+  - With «Тестування» under it, selecting another project and opening its settings at once, as ЦУК
+    does: the page replaced its query (`scenario=sa` → `scenario=sb`) and the modal stayed. The
+    scenarios were put into the page's store by hand.
+  - The «ШІ-команда → Навички» link of a project that was not selected, and with nothing selected,
+    opened that project's skills, also when the page had been left at «Користувач».
   - The folder picker and the project wizard open over the modal, and Esc closes only them.
   - At 1024×620 only the columns scroll.
 - Live preview, the ways in: the gear opened «Загальне» with a project selected; ⌘, and the footer's
