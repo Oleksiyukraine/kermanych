@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { ScheduleSlip, ScheduledTask, SkillImprovementEntry } from '@kermanych/core';
+import type { Advice, ScheduleSlip, ScheduledTask, SkillImprovementEntry } from '@kermanych/core';
 import { scheduleFormDraft, scheduleFormOf, scheduleFormPatch, scheduleFormReady, scheduleUndo, tasksInWorkspace } from '../src/lib/schedules';
-import { isUnseen, mergeFeed, type NotificationItem } from '../src/lib/notification-feed';
+import { feedInScope, isUnseen, itemKey, mergeFeed } from '../src/lib/notification-feed';
 import type { AppUpdateEntry } from '../src/stores/app-update';
 import { cukScheduleRows } from '../src/lib/cuk-digest';
 
@@ -126,25 +126,40 @@ describe('notification feed', () => {
     createdAt,
     ...(seenAt ? { seenAt } : {}),
   });
-  const idOf = (i: NotificationItem): string =>
-    i.kind === 'skill-improvement' ? i.entry.id : i.kind === 'app-update' ? i.update.id : i.slip.id;
+  const card = (id: string, at: string, seen = false): Advice => ({
+    id,
+    kind: 'setup',
+    code: 'setup',
+    projectId: 'p1',
+    params: { done: 5, total: 7, missing: ['mcp', 'testAccounts'] },
+    at,
+    seen,
+  });
 
   it('merges every source newest first, whatever the timestamp form', () => {
     const feed = mergeFeed(
       [improvement('i2', '2026-11-06T12:00:00Z'), improvement('i1', '2026-11-06T08:00:00Z')],
       [slip('s2', '2026-11-06T14:30:00.000+02:00'), slip('s1', '2026-11-06T09:00:00.000Z')],
       [update('u1', '2026-11-06T10:00:00.000Z')],
+      [card('a1', '2026-11-06T11:00:00.000Z')],
     );
-    expect(feed.map(idOf)).toEqual(['s2', 'i2', 'u1', 's1', 'i1']);
+    expect(feed.map(itemKey)).toEqual(['slip:s2', 'i2', 'advice:a1', 'u1', 'slip:s1', 'i1']);
   });
 
-  it('counts an improvement or an update without seenAt and a slip not seen as new', () => {
+  it('counts an improvement or an update without seenAt and a slip or a card not seen as new', () => {
     const feed = mergeFeed(
       [improvement('i1', '2026-11-06T08:00:00Z'), improvement('i2', '2026-11-06T09:00:00Z', '2026-11-06T10:00:00Z')],
       [slip('s1', '2026-11-06T09:00:00Z'), slip('s2', '2026-11-06T10:00:00Z', true)],
       [update('u1', '2026-11-06T11:00:00Z'), update('u2', '2026-11-06T07:00:00Z', '2026-11-06T07:30:00Z')],
+      [card('a1', '2026-11-06T06:00:00Z'), card('a2', '2026-11-06T12:00:00Z', true)],
     );
-    expect(feed.filter(isUnseen).map(idOf)).toEqual(['u1', 's1', 'i1']);
+    expect(feed.filter(isUnseen).map(itemKey)).toEqual(['u1', 'slip:s1', 'i1', 'advice:a1']);
+  });
+
+  it('a card belongs to its project\'s scope', () => {
+    const feed = mergeFeed([], [], [], [card('a1', '2026-11-06T06:00:00Z')]);
+    expect(feedInScope(feed, ['p1'])).toHaveLength(1);
+    expect(feedInScope(feed, ['p2'])).toEqual([]);
   });
 });
 

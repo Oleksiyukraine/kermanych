@@ -14,6 +14,7 @@ import { setPowerSource, type PowerSource } from "./schedules/wake-gate";
 import { setUiProof, uiProofFor } from "./auth/ui-proof";
 import { ChildLedger, setChildLedger } from "./runtime/child-ledger";
 import { OmpServices, setOmpServices } from "./runtime/omp-services";
+import { setWorktreeTrash, WorktreeTrash } from "./worktree/worktree-trash";
 
 export type {
   BrowserActionResult,
@@ -63,6 +64,8 @@ export async function bootstrap(
   // A removed worktree takes the services its agents started through omp's daemon with it, and
   // the startup sweep stops those of trees that are already gone (runtime/omp-services.ts).
   setOmpServices(new OmpServices());
+  // A removed worktree is moved aside and deleted in the background (worktree/worktree-trash.ts).
+  setWorktreeTrash(new WorktreeTrash());
   // Images ride message/create payloads as base64 (omp caps each at 20 MiB),
   // so lift the body limit well past Express's 100 KB default.
   const app = await NestFactory.create<NestExpressApplication>(AppModule, { bodyParser: false });

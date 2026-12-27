@@ -158,7 +158,8 @@ Settled with the operator.
     their equivalents).
 19. **Errors in words.** A refresh the host refuses marks the account «Потрібно увійти знову»
     and the tools say so; a repository the GitHub App cannot see says «Kermanych не встановлено
-    в <org>» with the install link, instead of «Repository not found».
+    в <org>» with the install link, instead of «Repository not found». The project wizard says the
+    same about a refused clone or URL check (`2026-12-26-wizard-github-app-access.md`).
 
 ### Out of scope
 

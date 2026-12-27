@@ -8,6 +8,7 @@ import { isGitBranchName, worktreeDir, WORKTREE_FOLDERS, type CheckoutState, typ
 import { credentialEnv } from "../git/git-credentials";
 import { ompServices, within } from "../runtime/omp-services";
 import { runWorktreeTeardown } from "./worktree-config";
+import { worktreeTrash } from "./worktree-trash";
 import { dropLoneSessionSecrets } from "../secrets/session-secrets";
 
 export type ChangedFile = { path: string; added: number; removed: number };
@@ -346,6 +347,8 @@ export class WorktreeService {
   // registration whose tree is gone. Never a main checkout: its `.git` is a directory, where a
   // linked worktree's is a file and a leftover has none. Best effort, like the git call: it never
   // throws, and a tree that cannot be deleted surfaces as git's own error at the next add.
+  // The tree is moved to the trash and deleted there after this returns (worktree-trash.ts); where
+  // it cannot be moved, git deletes it in place.
   // The services the tree's agents started through omp's daemon go first: they outlive the agent,
   // and would keep their ports and run the removed branch's code (runtime/omp-services.ts).
   // Before anything goes, the tree's own `teardown` runs (docs/specs/2026-12-02-worktree-setup.md,
@@ -357,9 +360,11 @@ export class WorktreeService {
     if (failed) console.warn(`[worktree] teardown of ${wtDir} failed, removing it anyway: ${failed}`);
     const roots = [resolve(wtDir), await realpath(wtDir).catch(() => resolve(wtDir))];
     await ompServices()?.stopWhere((dir) => roots.some((root) => within(resolve(dir), root)), "its worktree is being removed");
-    await git(repoDir, ["worktree", "remove", "--force", wtDir]);
     const dotGit = await stat(join(wtDir, ".git")).catch(() => undefined);
-    if (!dotGit?.isDirectory()) await rm(wtDir, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
+    if (!dotGit?.isDirectory() && !(await worktreeTrash()?.take(wtDir))) {
+      await git(repoDir, ["worktree", "remove", "--force", wtDir]);
+      await rm(wtDir, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
+    }
     await git(repoDir, ["worktree", "prune"]);
     await this.dropEmptyParents(wtDir);
   }

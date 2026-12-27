@@ -6,7 +6,8 @@
   settings pane, i18n `uk` / `en`, `kermanych/README.md`. No api, core or cloud change.
 - **Status:** agreed with the operator in the session chat (2026-11-03); implemented on this branch.
   Extended 2026-11-04 on `feature/add-cowboy-cossack-vader-avatars`: three more characters at the
-  operator's request (decision 6).
+  operator's request (decision 6). Cut to five on 2026-12-25 on
+  `feature/find-unused-character-avatars` (decision 7).
 
 ## Goal
 
@@ -27,25 +28,19 @@ each person choose: every drawn variant plus the new one, picked in Settings.
 
 ## Decisions
 
-1. **Ten characters, one component.** `AssistantMascot.vue` takes `variant`:
-   - `bot-eyes` «Бот із шевронами» — the terminal bot with the drop's eyes (new; the default);
-   - `bot` «Термінал-бот» — monitor head, block-cursor eyes, accent mouth, antenna light;
-   - `drop` «Крапля» — the character that shipped first;
+1. **Five characters (ten until decision 7), one component.** `AssistantMascot.vue` takes `variant`:
+   - `bot-eyes` «Бот із шевронами» — monitor head, the logo's chevrons as pupils (the default);
    - `tile` «Логотип» — the logo tile, its chevron a winking eye;
-   - `eyes` «Великі очі» — a flat squircle with big eyes and an accent cursor mouth;
-   - `captain` «Капітан» — a round head in a peaked cap with the chevron as its badge;
    - `spark` «Іскра» — the character in the accent colour, dark face;
    - `cowboy` «Ковбой» — a round head under a wide-brimmed brown hat, an accent neckerchief;
-   - `cossack` «Козак» — a shaven head with an accent оселедець and a drooping white moustache;
-   - `vader` «Дарт Вейдер» — a glossy black helmet turned right, dark lenses, an accent grille.
+   - `cossack` «Козак» — a shaven head with an accent оселедець and a drooping white moustache.
 
    All keep the same motion vocabulary: eyes blink; while a turn runs the body breathes, the
    pupils read and the mouth blinks like a cursor (the bot's antenna light flickers, the tile's
    chevron nudges forward); `prefers-reduced-motion` stills them. Faces sit in the right half,
    because the launcher hides the left 46 %.
-   Rejected: one file per character (ten copies of the same motion CSS).
-2. **Default `bot-eyes`.** It is the operator's pick of this round; the first character stays
-   one click away as «Крапля».
+   Rejected: one file per character (a copy of the same motion CSS in each).
+2. **Default `bot-eyes`.** It is the operator's pick of this round.
 3. **Stored on this machine** (`kermanych.assistant.mascot`), like the theme and the gesture
    switch; an unknown stored value reads as the default. Rejected: an account setting (a screen
    preference, not data the team shares).
@@ -58,12 +53,15 @@ each person choose: every drawn variant plus the new one, picked in Settings.
    `ASSISTANT_MASCOTS`, so the default and every stored choice stay as they were. The cowboy's
    hat and the Cossack's moustache are outlined, like the captain's crown, so they hold in the
    light theme; the helmet keeps the dark characters' faint white rim.
+7. **Cut to five (2026-12-25).** The operator removed `bot`, `drop`, `eyes`, `captain` and
+   `vader` by eye; the choice is not in the product analytics, so there was no usage data to go
+   by. Whoever had one of them stored gets the default `bot-eyes` (decision 3), without a notice.
 
 ## Changes
 
 - `stores/assistant-overlay.ts`: `ASSISTANT_MASCOTS`, `AssistantMascotId`, persisted
   `assistantMascot`.
-- `components/assistant/AssistantMascot.vue`: `variant` prop, ten drawings, per-instance ids.
+- `components/assistant/AssistantMascot.vue`: `variant` prop, five drawings, per-instance ids.
 - `components/assistant/AssistantLauncher.vue`: passes `assistantMascot`.
 - `pages/SettingsPage.vue`: «Персонаж асистента» picker in «Загальне».
 - i18n `uk` / `en`: `settings.appGeneral.assistantMascot*`.
@@ -80,6 +78,10 @@ each person choose: every drawn variant plus the new one, picked in Settings.
 - Decision 6 (2026-11-04): `pnpm typecheck` clean; the two i18n specs: 13 passed. Live preview:
   «Загальне» lists ten tiles; «Ковбой», «Козак», «Дарт Вейдер» drawn at 200 px on the dark and
   a light canvas; picking «Козак» writes `cossack`, swaps the launcher and survives a reload.
+- Decision 7 (2026-12-25): `pnpm typecheck` clean; `i18n-completeness`, `i18n-compile`,
+  `runtime-messages` and `mascot-spot` specs: 26 passed. Live preview, dark theme: «Загальне»
+  lists five tiles; a stored `vader` reads as `bot-eyes`; picking «Козак» writes `cossack` and
+  swaps the launcher.
 - Not exercised: the Electron build (no Electron-specific code changed).
 
 ## Documentation impact

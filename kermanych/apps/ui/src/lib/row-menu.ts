@@ -160,6 +160,8 @@ export function projectMenu(ctx: ProjectMenuContext, t: T): RowMenuEntry[] {
   if (ctx.state !== 'orphan' && ctx.canMove) {
     entries.push({ kind: 'item', id: 'move', label: t('kit.rowMenu.move'), glyph: '⇄', drill: true });
   }
+  // How fully the project is set up (docs/specs/2026-12-25-cuk-setup-and-feature-advice.md, decision 6).
+  if (ctx.state !== 'orphan') entries.push({ kind: 'item', id: 'setup', label: t('kit.rowMenu.setup'), glyph: '✓' });
   return [...entries, ...settingsEntries('project', t('kit.rowMenu.deleteProject'), t)];
 }
 

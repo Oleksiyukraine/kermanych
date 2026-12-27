@@ -8,9 +8,10 @@
   context, the local feature counter, i18n `uk` / `en`), `kermanych/README.md`,
   `docs/analytics/tracking-plan.md`. No cloud migration.
 - **Status:** decisions agreed with the operator in the deep-analysis interview (two forms,
-  2026-12-24 and 2026-12-25). Not implemented.
-- **Mockup:** `docs/design/2026-12-25-cuk-advice/setup-card-and-view@1280.png`: the yellow frames
-  (①) are the chosen shape; the blue cards (②) are the rejected one.
+  2026-12-24 and 2026-12-25). Task 1 implemented on `feature/add-project-setup-advice` (2026-12-26),
+  see «Task 1: what was built». Task 2 not started.
+- **Mockup:** `docs/design/2026-12-25-cuk-advice/setup-card-and-view@1280.png` (on the branch
+  `feature/extend-tsuk-setup-and-usage-hints` only): the yellow frames (①) are the chosen shape; the blue cards (②) are the rejected one.
 
 ## Goal
 
@@ -297,3 +298,49 @@ Two tasks, each leaving the product working:
   the groups, the cadence, the switches, the menu item, that the counter is local); the sidebar
   row menu list gains «Стан налаштування»; the ЦУК paragraph lists the new places.
 - `docs/analytics/tracking-plan.md`: the two events and the new `Feature` values.
+
+## Task 1: what was built (2026-12-26)
+
+Decisions 1–7, 11–13 (the first switch) and «Settled without a question», as written above except
+for what follows.
+
+### Different from the text above
+
+- **A fifth item state, `blocked`.** «Після підключення» needs a state of its own: `na` rows are not
+  listed and `unknown` says «не вдалося перевірити». Without the folder every other listed item is
+  `blocked`, so the count is «0 з 1».
+- **`SetupItem` also carries `reason` and `note`.** `reason` (`invalid`, `no_token`) changes the row's
+  words and button; `note` is what was found (the path, the `setup` command, the login, the
+  servers' names), as the mockup shows on done rows.
+- **`advice_settings` is per user**, not one row per machine like the neighbouring settings, because
+  the rest of the state is per signed-in user.
+- **A git account the host did not answer about is `unknown`.** A signed-in account the host says
+  cannot see the repository (`reachable: false`) is still `done`: decision 5 asks only that the
+  account is signed in. The operator may want to reconsider this.
+- **A project whose workspace does not list the signed-in user is not checked and gets no card.** The
+  local registry can hold projects of another account of the same machine.
+- **A card stays when an item it names cannot be read at the next check.** «Gone» needs an answer, not a
+  failure.
+- **ЦУК reads the selected project's setup at once when no check has reached it yet**, one time; the
+  other projects come from the last check.
+- **ЦУК's places moved to `lib/cuk-places.ts`**, beside the map from a setup item to its place, so the
+  list's buttons and `navigate` cannot lead to different screens.
+- **The analytics `action`:** `view` is «Переглянути» in the toast, `open` is the card (`code: setup`) or
+  an item's button (`code` = the item key). «Повернути» sends nothing.
+
+### Verified
+
+- `packages/core/test/advice.spec.ts`: every item's state per platform and role, the count, the cadence.
+- `apps/api/test/advice.spec.ts`, against a temporary repository with an `origin`: both files read from
+  the fork ref and not from the checkout; an unreachable origin, host and cloud; no second check
+  within 24 hours after a restart; one card a day and one in 7 days per project; «Пізніше», «Не
+  цікаво», the item mute, the switch; a finished item removes the card.
+- `apps/ui`: the whole suite, with new tests for the feed, the toast held until focus, the store, the
+  places and both locales' item texts. Typecheck of `apps/api` and `apps/ui`.
+- Live preview, with a project bound to a temporary repository: the first check at 2 minutes raised the
+  card and the toast; «Переглянути» opened ЦТ on it; six item buttons (preview, MCP, test accounts,
+  documentation policy, «Посіпака», «Пульт») opened their screens with the project selected; the mute
+  and «Повернути»; «Пізніше» and «Не цікаво»; the project menu item; the switch in the web build; the dark
+  and light themes; ЦУК answered «Що доналаштувати в цьому проєкті?» and opened the first item's screen.
+- **Not verified live:** the tracker, Slack and the project's skills and triggers, because a preview has
+  no cloud (covered by the api tests against a fake cloud); the desktop build.

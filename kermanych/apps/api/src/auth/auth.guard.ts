@@ -8,6 +8,9 @@ type GuardedRequest = {
   user?: { id: string };
 };
 
+// Who a preview api's requests come from (see canActivate).
+export const PREVIEW_USER = "preview";
+
 // The token of an `Authorization: Bearer <token>` header, if any. Shared with
 // POST /api/auth/session, where the current bearer proves the caller is the ui.
 export function bearerToken(headers: Record<string, string | string[] | undefined>): string | undefined {
@@ -41,7 +44,7 @@ export class SupabaseAuthGuard implements CanActivate {
     // api — standalone or hosted in Electron — never sets the variable. The ui half of the
     // switch is apps/ui/src/lib/preview.ts.
     if (process.env.KERMANYCH_PREVIEW === "1") {
-      req.user = { id: "preview" };
+      req.user = { id: PREVIEW_USER };
       return true;
     }
 

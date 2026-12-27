@@ -24,6 +24,7 @@ describe('projectMenu', () => {
       'terminal',
       'files',
       'move',
+      'setup',
       ...PROJECT_SETTINGS,
       'settings:project-danger',
     ]);
@@ -32,6 +33,7 @@ describe('projectMenu', () => {
   it('offers «Підключити теку…» instead of the folder actions when this machine has no folder', () => {
     const got = ids(projectMenu({ ...base, state: 'unbound', hasFolder: false }, t));
     expect(got).toContain('connect');
+    expect(got).toContain('setup');
   });
 
   it('starts nothing new on an orphan: no new task, no move, but its folder stays usable', () => {
@@ -39,6 +41,7 @@ describe('projectMenu', () => {
     expect(got).not.toContain('newTask');
     expect(got).not.toContain('move');
     expect(got).not.toContain('connect');
+    expect(got).not.toContain('setup');
     expect(got).toContain('editor');
   });
 

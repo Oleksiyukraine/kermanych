@@ -27,15 +27,10 @@ export const assistantGestureOn: Ref<boolean> = persisted(
  */
 export const ASSISTANT_MASCOTS = [
   'bot-eyes',
-  'bot',
-  'drop',
   'tile',
-  'eyes',
-  'captain',
   'spark',
   'cowboy',
   'cossack',
-  'vader',
 ] as const;
 export type AssistantMascotId = (typeof ASSISTANT_MASCOTS)[number];
 

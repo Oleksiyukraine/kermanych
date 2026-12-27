@@ -45,7 +45,8 @@ worktrees, the RPC bridge — is shared.
   no session reads; so are `$TMPDIR/kermanych-native/mcp-<id>.json` files of deleted sessions and
   the session-browser partitions of deleted projects; and the services agents started through
   omp's daemon (the `bash` tool's named services, `omp ps --all`) are stopped when they were
-  started in a worktree Kermanych made that is no longer on disk.
+  started in a worktree Kermanych made that is no longer on disk. What an interrupted deletion left
+  in `~/.kermanych/trash/` is deleted in the background.
 - **A removed worktree** (finishing, deleting or retiring a session, and every sweep above) first
   runs the tree's own `teardown`, if its `.kermanych/worktree.json` has one (see
   [Worktree setup](#worktree-setup-підготовка-worktree)), and takes
@@ -53,7 +54,10 @@ worktrees, the RPC bridge — is shared.
   under that tree is stopped with `omp ps stop <id>` before the tree is deleted. These services
   outlive the agent by design and are in no agent's process group, so nothing else would stop
   them. Services the operator's own omp started from another directory, and in-place sessions'
-  ones (their directory is the project's own checkout), are left alone.
+  ones (their directory is the project's own checkout), are left alone. The tree itself is moved to
+  `~/.kermanych/trash/` and deleted there by a background `rm`, so «Завершити» does not wait for its
+  `node_modules`; a repository on another volume than the home folder has its tree deleted in place,
+  and there the removal waits.
 - **Opening a session reads its log without waking omp.** A session with no running `omp` child —
   finished, stopped, after a restart — shows its history from omp's own session file (the
   current branch of the conversation, its compacted part included); no child starts for it. The
@@ -415,9 +419,11 @@ way in.
 - **Project:** «Нова задача» (the task form with this repository), «Відкрити в редакторі»
   (`$KERMANYCH_EDITOR`, else `code`), «Показати в Finder» on macOS / «Відкрити теку» on Linux,
   «Копіювати шлях до теки», «Pull», «Термінал», «Файли», «Перемістити у воркспейс…» (the same
-  move as dragging the row), then each settings section, and «Видалити проєкт…», which opens
-  «Небезпечна зона». A project not connected on this machine offers «Підключити теку…» instead
-  of the folder actions; one whose cloud project is gone offers neither a new task nor a move.
+  move as dragging the row), «Стан налаштування» (how fully the project is set up, see
+  [«Поради»](#поради--finishing-a-projects-setup)), then each settings section, and «Видалити
+  проєкт…», which opens «Небезпечна зона». A project not connected on this machine offers
+  «Підключити теку…» instead of the folder actions; one whose cloud project is gone offers neither
+  a new task, nor a move, nor the setup status.
 - **Workspace:** «Нова задача у воркспейсі», «Новий проєкт…», «Основне», «Учасники» and
   «Видалити воркспейс…» («Небезпечна зона»).
 
@@ -464,7 +470,8 @@ the cloud that this machine does not connect.
    `GIT_TOKEN`, with a link to create one and the permissions it needs:
    - **GitHub:** a fine-grained token (Contents and Pull requests read/write, Metadata read; for
      the PR feedback loop also Actions and Commit statuses read — GitHub offers fine-grained
-     tokens no «Checks» permission);
+     tokens no «Checks» permission). A fine-grained token does not reach a repository on someone
+     else's personal account where you are a collaborator: use a classic token with scope `repo`;
    - **GitLab:** a personal, project or group access token with scope `api` (creating a merge
      request needs it), role Developer or higher;
    - **Bitbucket:** an Atlassian API token with scopes `read:user`, `read:workspace`,
@@ -488,7 +495,10 @@ the cloud that this machine does not connect.
    remote's `HEAD`). A path that exists and is not empty is refused.
 4. **Створення.** Clone → project in the cloud → connect the folder → `GIT_TOKEN` into its
    `.env` (nothing is written on an account: the project works through it). A failed clone leaves nothing in the cloud; a credentials refusal offers the token
-   step again. A failed cloud write keeps the clone, and «Спробувати ще раз» does not clone
+   step again. When GitHub refuses a repository to the connected account, the wizard says that
+   Kermanych Git is probably not installed for it, names the owner who has to install it, gives the
+   install link to open or copy, and offers «Спробувати ще раз» or «Вставити токен». In create mode
+   an https URL typed on step 2 is checked there and gets the same explanation. A failed cloud write keeps the clone, and «Спробувати ще раз» does not clone
    again. «Скасувати» during the clone stops git and deletes only the folder the wizard created.
 
 **Connect mode** is the same wizard for a project that already exists: the token, then «Склонувати»
@@ -2468,7 +2478,9 @@ before.
     and shows a code to enter there (GitHub's device flow): no secret is involved anywhere. The
     App reaches only repositories where it is installed: an organisation's admin installs it once
     (all or selected repositories) at <https://github.com/apps/kermanych-git>; a member who is not
-    an admin sends the admin a request from the same page. Its token lives 8 hours, the refresh
+    an admin sends the admin a request from the same page. On a repository of a personal account
+    only that account's owner can install it: a collaborator signs in fine but gets a 403 («Write
+    access to repository not granted») until the owner does. Its token lives 8 hours, the refresh
     token 6 months. Permissions: Contents, Pull requests and Workflows read/write; Checks, Actions,
     Commit statuses and Metadata read.
   - **gitlab.com** — the application «Kermanych» (scope `api`), through the desktop app's loopback
@@ -4329,7 +4341,9 @@ and says when an assistant is thinking, has answered, or there are new notificat
   («запусти агента» means the selected project). Switching workspace does not end the
   conversation; it lives until the app restarts, and «×» starts a new one.
 - **What it does.** Answers about the state («хто чекає на мою відповідь?», «що впало?», «що на
-  дошці?»); opens a tab, a Менеджмент section or any settings pane; selects a workspace or a
+  дошці?», «що доналаштувати в цьому проєкті?»); opens a tab, a section of «ШІ-команда» or
+  Менеджмент, the «Посіпака» page, the selected project's testing settings or any settings pane;
+  selects a workspace or a
   project; opens a session; files a card into the backlog or launches an agent on a task (plain or
   «Глибокий аналіз», with the project's defaults and your provider's launch mode); sends a message to an
   agent; stops, resumes, restarts, archives or unarchives a session; starts or stops its preview;
@@ -4365,7 +4379,7 @@ and says when an assistant is thinking, has answered, or there are new notificat
 - **«Центр сповіщень» is the left column.** Built like the notepad — a clipboard with the
   notifications as slips on it, newest on top, a second tab, «Розклад» (below), and a third,
   «Оновлення», with the changelog of Kermanych. Besides
-  scheduled reminders and runs and the updates of Kermanych (below), it lists changes agents made to your
+  scheduled reminders and runs, «Поради» and the updates of Kermanych (below), it lists changes agents made to your
   skills (see «Agents improve your skills» above). A new one also raises a toast in the bottom-right
   corner, «Я вдосконалив навичку X: …», with «Переглянути», on every machine where your Kermanych
   is open; the character wears its dot until you look. Opening an entry shows over the console the
@@ -4427,14 +4441,54 @@ closes; a question in flight in a hidden panel, or one left when the window clos
 running, the character shows it is thinking, then wears a dot until you look at
 the answer. The circle can be switched off in Settings → «Загальне» if it fires by accident; it
 does not work over a session's browser page, which the app cannot see the mouse over. The
-character is yours to pick in the same pane, under «Персонаж ЦУК»: ten drawings, from the
-terminal bot (the default) to the original glossy drop, a cowboy, a Cossack and Darth Vader; the
+character is yours to pick in the same pane, under «Персонаж ЦУК»: five drawings — the chevron
+bot (the default), the logo, a spark, a cowboy and a Cossack; the
 choice is kept on this computer. (docs/specs/2026-11-03-assistant-mascot-choice.md) The character
 can also be dragged anywhere in the window: it stands there whole, keeps its place across restarts
 and window resizes (on this computer), and a drop near the left edge docks it back, peeking out at
 that height. In the right half of the window it turns round to look left, into the app. A short
 press still opens the window.
 (docs/specs/2026-12-11-draggable-assistant-mascot.md)
+
+### «Поради» — finishing a project's setup
+
+Once a day Kermanych checks how fully the projects on this machine are set up and now and then
+suggests finishing one (spec: `docs/specs/2026-12-25-cuk-setup-and-feature-advice.md`). The check is
+rules over local state, the git host and the cloud; it calls no model and spends nothing.
+
+- **The card.** «Налаштування · <проєкт>» in «Центр сповіщень»: «налаштовано на N з M» and what is
+  missing, with a toast inside the app. There is no Dock bounce and no system notification; a card
+  raised while the window has no focus shows its toast when you come back to it. «Пізніше» hides the
+  card for 14 days, «Не цікаво» ends the cards of that project.
+- **The list.** A click on the card, or **⋮ → «Стан налаштування»** on the project in the sidebar,
+  opens it over the console, read fresh each time. Each missing item has a button that selects the
+  project and opens the screen that finishes it, and «Не цікаво», which takes the item out of the
+  count for this project («Повернути» brings it back).
+  - **Обов'язкове:** the folder on this machine; access to git (`GIT_TOKEN` or a signed-in Git
+    account).
+  - **Рекомендоване:** a worktree `setup`; a live preview and test accounts (Web and Mobile projects
+    only); MCP servers; the documentation policy.
+  - **За потреби,** outside the count: «Посіпака», a tracker, Slack, the project's skills and
+    triggers, «Пульт». A tracker or Slack nobody has connected is shown to the workspace owner only;
+    a member sees the tracker when just their own token is missing.
+
+  `.kermanych/worktree.json` and `.kermanych/preview.json` are read from the commit a new worktree
+  would start from, not from your checkout. What cannot be read — the git host or the cloud does not
+  answer — says «не вдалося перевірити» and is not counted as missing.
+- **How often.** The first check runs 2 minutes after the start, the next ones when the last is 24
+  hours old; a restart does not repeat it. At most one card a day over all projects and one in 7 days
+  for a project, for projects connected here with a session in the last 30 days or with none yet.
+  A card whose items are finished disappears at the next check or when you open its list.
+- **The switch.** Settings → Застосунок → «Сповіщення» → «Пропонувати доналаштувати проєкти», on by
+  default. Off removes the cards and stops new ones; «Стан налаштування» keeps working.
+- **ЦУК knows it too.** Ask «що доналаштувати в цьому проєкті?» and it names what is missing and opens
+  the screen.
+
+Everything here is kept per signed-in user in this machine's SQLite (`advice`, `advice_state`,
+`advice_settings`) and is never synced. Routes: `GET /api/advice`, `POST /api/advice/seen`,
+`POST /api/advice/:id/later` and `/dismiss`, `GET /api/advice/setup` (the last check) and
+`/setup/:projectId` (read now), `POST` / `DELETE /api/advice/setup/:projectId/items/:key/mute`,
+`GET` / `PUT /api/advice/settings`; the socket event `advice_update` carries the whole list.
 
 ### «Розклад» — reminders and agent runs on a schedule
 

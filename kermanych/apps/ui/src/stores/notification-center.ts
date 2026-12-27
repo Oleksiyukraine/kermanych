@@ -1,6 +1,6 @@
 // apps/ui/src/stores/notification-center.ts
 // ЦУК's «Центр сповіщень» (docs/specs/2026-11-04-skill-self-improvement.md, decision 6): what the
-// operator should hear about, in the avatar window's left column. Two sources, one feed by time
+// operator should hear about, in the avatar window's left column. Several sources, one feed by time
 // (docs/specs/2026-11-06-scheduled-tasks.md, decision 6):
 // - a skill an agent improved in the operator's personal layer, read from the cloud
 //   (`skill_improvements`) once after sign-in and kept current by a Realtime binding on the
@@ -8,7 +8,10 @@
 //   arrives here too, with its toast;
 // - this machine's schedule slips (stores/schedules.ts): a reminder fired, an agent run ended, a
 //   run skipped or failed. Each that arrives gets a toast, a Dock bounce and, while the window is
-//   unfocused, a system notification.
+//   unfocused, a system notification;
+// - this machine's «Поради» (stores/advice.ts): a project's setup is not finished. Not urgent, so only
+//   a toast, held back until the window has focus
+//   (docs/specs/2026-12-25-cuk-setup-and-feature-advice.md, decisions 1 and 2).
 // The column's head also switches to «Розклад», the task list, and «Оновлення», this build's
 // changelog (docs/specs/2026-11-16-changelog-tab.md); what the column opens over the
 // console (an improvement, a slip's full answer, a task) is held here, one at a time.
@@ -41,6 +44,7 @@ import {
   copyOrigin,
   rollbackPlan,
   shareTarget,
+  type Advice,
   type ScheduleSlip,
   type SkillImprovement,
   type SkillImprovementEntry,
@@ -51,11 +55,14 @@ import {
 import { useAuth } from './auth';
 import { useOrchestrator } from './orchestrator';
 import { useAssistantOverlay } from './assistant-overlay';
+import { useAdvice } from './advice';
 import { useSchedules } from './schedules';
 import { IS_PREVIEW } from '../lib/preview';
 import { globalTr } from '../boot/i18n';
 import { bounceDock } from '../lib/dock';
+import { setupAdviceText } from '../lib/advice';
 import { reasonText } from '../lib/schedules';
+import { track } from '../lib/telemetry';
 import { feedInScope, isUnseen, mergeFeed, type NotificationItem } from '../lib/notification-feed';
 import { sessionScopedProjectIds } from '../lib/scope';
 import { useProjects } from './projects';
@@ -100,6 +107,7 @@ export const useNotificationCenter = defineStore('notification-center', () => {
   const ui = useOrchestrator();
   const overlay = useAssistantOverlay();
   const schedules = useSchedules();
+  const advice = useAdvice();
   const appUpdate = useAppUpdate();
   const projects = useProjects();
 
@@ -119,14 +127,19 @@ export const useNotificationCenter = defineStore('notification-center', () => {
   // The scheduled-task form over the console (docs/specs/2026-12-22-schedule-projects-and-form.md,
   // decision 4): `{}` creates a task, `{ id }` edits that one.
   const form = ref<{ id?: string } | undefined>(undefined);
-  const viewOpen = computed(() => !!(openId.value || openSlipId.value || openTaskId.value || openVersion.value || form.value));
+  // The project whose setup list is open («Поради», decision 6).
+  const openSetupProjectId = ref<string | undefined>(undefined);
+  const viewOpen = computed(
+    () => !!(openId.value || openSlipId.value || openTaskId.value || openVersion.value || form.value || openSetupProjectId.value),
+  );
   // Which tab the column's head shows.
   const tab = ref<NotificationTab>('feed');
   // Opened entries, by id. A record's text never changes; its state is patched from Realtime.
   const details = ref<Record<string, SkillImprovementDetail>>({});
 
-  // The one feed: cloud improvements, local slips and local app updates by time (lib/notification-feed.ts).
-  const feed = computed(() => mergeFeed(items.value.map((i) => i.entry), schedules.slips ?? [], appUpdate.updates));
+  // The one feed: cloud improvements, and this machine's slips, app updates and advice, by time
+  // (lib/notification-feed.ts).
+  const feed = computed(() => mergeFeed(items.value.map((i) => i.entry), schedules.slips ?? [], appUpdate.updates, advice.list ?? []));
   const unread = computed(() => feed.value.filter(isUnseen).length);
 
   // The column shows the header's scope by default: the selected project, or the selected
@@ -214,11 +227,46 @@ export const useNotificationCenter = defineStore('notification-center', () => {
       openSlip(slip.id);
       return;
     }
+    showFeed(slip.projectId);
+  }
+
+  // The window on the feed, with «Усі» on when the scope would hide an item of `projectId`.
+  function showFeed(projectId: string | undefined): void {
     close();
     const ids = scopeIds.value;
-    if (ids && slip.projectId && !ids.includes(slip.projectId)) showAll.value = true;
+    if (ids && projectId && !ids.includes(projectId)) showAll.value = true;
     tab.value = 'feed';
     overlay.show();
+  }
+
+  // A card raised while nobody looks at the window waits for the focus: its toast would be gone
+  // by then, and a tip is no reason for the Dock or a system notification.
+  const waiting = new Set<string>();
+  const watched = (): boolean => document.hasFocus() && !document.hidden;
+
+  function announceAdvice(a: Advice): void {
+    if (watched()) toastAdvice(a);
+    else waiting.add(a.id);
+  }
+
+  function announceWaiting(): void {
+    if (!watched()) return;
+    // One answered or gone in the meantime is no news.
+    for (const a of advice.list ?? []) if (waiting.has(a.id) && !a.seen) toastAdvice(a);
+    waiting.clear();
+  }
+
+  function toastAdvice(a: Advice): void {
+    if (a.kind !== 'setup') return;
+    const project = projects.projects.find((p) => p.id === a.projectId)?.name ?? ui.projects.find((p) => p.id === a.projectId)?.name ?? '';
+    track('advice_shown', { kind: a.kind, code: a.code });
+    ui.notify(setupAdviceText(globalTr.t.bind(globalTr), a, project), 'info', TOAST_MS, {
+      label: globalTr.t('cuk.notifications.view'),
+      run: () => {
+        advice.act(a, 'view');
+        showFeed(a.projectId);
+      },
+    });
   }
 
   // A Realtime change. An INSERT is news: it joins the column and raises the toast. An UPDATE is
@@ -304,6 +352,10 @@ export const useNotificationCenter = defineStore('notification-center', () => {
     );
     schedules.start();
     schedules.onSlip(announceSlip);
+    advice.start();
+    advice.onAdvice(announceAdvice);
+    window.addEventListener('focus', announceWaiting);
+    document.addEventListener('visibilitychange', announceWaiting);
   }
 
   /** Read the list again after a failed read («Спробувати ще»). */
@@ -334,7 +386,11 @@ export const useNotificationCenter = defineStore('notification-center', () => {
   async function markAllSeen(): Promise<void> {
     appUpdate.markUpdatesSeen(appUpdate.updates.map((u) => u.id));
     const slips = (schedules.slips ?? []).filter((s) => !s.seen).map((s) => s.id);
-    await Promise.all([markSeen(items.value.map((i) => i.entry.id)), schedules.markSlipsSeen(slips)]);
+    await Promise.all([
+      markSeen(items.value.map((i) => i.entry.id)),
+      schedules.markSlipsSeen(slips),
+      advice.markSeen((advice.list ?? []).map((a) => a.id)),
+    ]);
   }
 
   /** Open the window on one entry — the toast's «Переглянути» and a click in the column. */
@@ -375,7 +431,17 @@ export const useNotificationCenter = defineStore('notification-center', () => {
     overlay.show();
   }
 
+  /** Open a project's setup list over the console: a click on its card, or the project's menu. */
+  function openSetup(projectId: string): void {
+    close();
+    openSetupProjectId.value = projectId;
+    overlay.show();
+    const cards = (advice.list ?? []).filter((a) => a.kind === 'setup' && a.projectId === projectId);
+    void advice.markSeen(cards.map((a) => a.id)).catch(() => undefined);
+  }
+
   function close(): void {
+    openSetupProjectId.value = undefined;
     openId.value = undefined;
     openSlipId.value = undefined;
     openTaskId.value = undefined;
@@ -489,6 +555,8 @@ export const useNotificationCenter = defineStore('notification-center', () => {
     form,
     openForm,
     openVersion,
+    openSetupProjectId,
+    openSetup,
     viewOpen,
     details,
     unread,
