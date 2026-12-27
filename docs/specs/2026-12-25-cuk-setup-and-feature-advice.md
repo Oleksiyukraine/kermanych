@@ -422,7 +422,10 @@ for every tip `due`, `off` or `unknown`, and `dueAdvice` picks the one card of t
 ### Different from the text above
 
 - **The backlog and the open findings are counted as they are now,** not as of the last 30 days: the
-  number in the card is then the one the screen behind its button shows.
+  number in the card is then the one the screen behind its button shows. The findings are those of every
+  project here, so that button (and ЦУК's `navigate` to `board:findings`) clears the header's selection:
+  the inbox lists the selected scope only. Findings of another account's projects on this machine are
+  not in the number.
 - **An introduction needs a feature never used here,** as decision 9 says, not only unused for 30 days.
   «Never» is what the sessions table and the 400 days of the counter still know.
 - **A session in the counts is an agent's own** (`kind = 'agent'`): forks, reviews and chats are not. A

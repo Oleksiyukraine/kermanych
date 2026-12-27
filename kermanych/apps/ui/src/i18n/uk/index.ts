@@ -5901,6 +5901,7 @@ export const uk = {
     launcherUnread: 'ЦТ: асистент відповів',
     launcherNotifications: 'ЦТ: нові сповіщення — {n}',
     places: {
+      allFindings: 'Знахідки всіх проєктів',
       settings: 'Налаштування',
     },
     notes: {

@@ -5864,6 +5864,7 @@ export const en: MessageSchema = {
     launcherUnread: 'CT: the assistant has answered',
     launcherNotifications: 'CT: new notifications — {n}',
     places: {
+      allFindings: 'Findings of all projects',
       settings: 'Settings',
     },
     notes: {

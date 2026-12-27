@@ -25,6 +25,10 @@ export async function openPlace(place: Place, router: Router | undefined, projec
     // «Тестування» under the window clears its address for the new project; navigate after that, or
     // its `replace` cancels this one.
     await nextTick();
+  } else if (place.everyProject && (local.selectedProjectId || local.selectedWorkspaceId)) {
+    local.selectWorkspace();
+    // An open «Дошка» first shows the tab remembered for the new scope; the address picks its own after.
+    await nextTick();
   }
   await router?.push(place.to);
   // The operator asked to SEE the place: the window steps aside for it. ⌘K brings it back.

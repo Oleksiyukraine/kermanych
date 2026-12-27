@@ -19,8 +19,12 @@ import { AI_TEAM_SECTIONS } from './ai-team';
 import { SETTINGS_CATEGORIES } from './settings';
 import { testingSettingsRoute } from './tester';
 
-/** `inside`: a part of the central terminal's own window; any other place is a screen. Opened by lib/open-place.ts. */
-export type Place = CukPlace & ({ to: RouteLocationRaw } | { inside: 'schedule' | 'research' });
+/**
+ * `inside`: a part of the central terminal's own window; any other place is a screen. `everyProject`:
+ * the screen is about the whole machine, so the header's selection is cleared for it. Opened by
+ * lib/open-place.ts.
+ */
+export type Place = CukPlace & ({ to: RouteLocationRaw; everyProject?: true } | { inside: 'schedule' | 'research' });
 
 type T = (key: string) => string;
 
@@ -39,10 +43,12 @@ export function cukPlaces(t: T, { manager, projectId }: { manager: boolean; proj
     { id: 'terminal:schedule', label: `${t('cuk.terminal.name')} › ${t('cuk.notifications.tabs.schedule')}`, inside: 'schedule' },
     { id: 'terminal:research', label: `${t('cuk.terminal.name')} › ${t('cuk.terminal.tabs.research')}`, inside: 'research' },
   ];
+  // The tip counts the findings of every project here, and the inbox lists the selected scope's only.
   const findings: Place = {
     id: 'board:findings',
-    label: `${t('common.nav.viewBoard')} › ${t('board.viewSwitch.findings')}`,
+    label: `${t('common.nav.viewBoard')} › ${t('cuk.places.allFindings')}`,
     to: { name: 'board', query: { view: 'findings' } },
+    everyProject: true,
   };
   const testing: Place[] = projectId
     ? [{ id: 'testing:settings', label: `${t('common.nav.viewTesting')} › ${t('testing.settings.title')}`, to: testingSettingsRoute(projectId) }]

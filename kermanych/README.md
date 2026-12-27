@@ -4361,8 +4361,8 @@ and says when an assistant is thinking, has answered, or there are new notificat
   («запусти агента» means the selected project). Switching workspace does not end the
   conversation; it lives until the app restarts, and «×» starts a new one.
 - **What it does.** Answers about the state («хто чекає на мою відповідь?», «що впало?», «що на
-  дошці?», «що доналаштувати в цьому проєкті?», «що порадиш спробувати?»); opens a tab, «Дошка» →
-  «Знахідки», a section of «ШІ-команда» or Менеджмент, the «Посіпака» or «Тестувальник» page, the
+  дошці?», «що доналаштувати в цьому проєкті?», «що порадиш спробувати?»); opens a tab, the findings
+  of every project on «Дошка» (this clears the selection above), a section of «ШІ-команда» or Менеджмент, the «Посіпака» or «Тестувальник» page, the
   selected project's testing settings, any settings pane, or «Розклад» and «Дослідження» in ЦТ itself;
   selects a workspace or a
   project; opens a session; files a card into the backlog or launches an agent on a task (plain or

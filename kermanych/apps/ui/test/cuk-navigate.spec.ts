@@ -16,7 +16,7 @@ const local = reactive({
   selectedWorkspaceId: 'w' as string | undefined,
   selectedProjectId: 'a' as string | undefined,
   selectProject: (id: string) => void (local.selectedProjectId = id),
-  selectWorkspace: (id: string) => {
+  selectWorkspace: (id?: string) => {
     local.selectedWorkspaceId = id;
     local.selectedProjectId = undefined;
   },
@@ -94,6 +94,8 @@ describe('ЦУК navigates after its own scope change', () => {
     await answer({ kind: 'navigate', place: 'board:findings' });
     expect(asked!.context.advice).toEqual([{ code: 'findings', text: 'cuk.advice.tips.findings.signal cuk.advice.tips.findings.text', place: 'board:findings' }]);
     expect(pushed).toEqual([{ name: 'board', query: { view: 'findings' } }]);
+    // The tip counts every project's findings, so the inbox must not stay narrowed to the selected one.
+    expect([local.selectedProjectId, local.selectedWorkspaceId]).toEqual([undefined, undefined]);
     expect(overlay.open).toBe(false);
     overlay.open = true;
     await answer({ kind: 'navigate', place: 'terminal:schedule' });
