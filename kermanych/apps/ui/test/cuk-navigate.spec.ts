@@ -5,6 +5,8 @@ import type { RouteLocationRaw, Router } from 'vue-router';
 import type { CukAction, CukChatAsk } from '@kermanych/core';
 import { useCukChat } from '../src/stores/cuk-chat';
 import { useSettingsDialog } from '../src/stores/settings-dialog';
+import { cukPlaces, featureTipPlace } from '../src/lib/cuk-places';
+import { openPlace } from '../src/lib/open-place';
 
 const rows = [
   { id: 'a', name: 'Alpha', workspaceId: 'w' },
@@ -88,6 +90,15 @@ describe('ЦУК navigates after its own scope change', () => {
     await answer({ kind: 'scope.select', project: 'Beta' }, { kind: 'navigate', place: 'settings:project-git' });
     expect(useSettingsDialog().target).toEqual({ scope: 'project', id: 'b', section: 'project-git' });
     expect(pushed).toEqual([]);
+  });
+
+  // The worktree tip counts one project's sessions: its button must not open the selected project's files.
+  it('opens a tip’s settings for the tip’s own project and leaves the selection alone', async () => {
+    const place = cukPlaces((k) => k, { manager: false, projectId: 'b' }).find((p) => p.id === featureTipPlace('worktree-setup'))!;
+    overlay.open = true;
+    expect(await openPlace(place, undefined, 'b')).toBe(true);
+    expect(useSettingsDialog().target).toEqual({ scope: 'project', id: 'b', section: 'project-files' });
+    expect([local.selectedProjectId, overlay.open]).toEqual(['a', false]);
   });
 
   it('asks to pick a project when a workspace is selected and a project’s settings are asked for', async () => {

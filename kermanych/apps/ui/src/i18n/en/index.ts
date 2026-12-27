@@ -6033,7 +6033,7 @@ export const en: MessageSchema = {
         research: { text: 'Try Research here, in the central terminal: it answers questions about your projects’ code and changes nothing.' },
         investigation: { text: 'Try an Investigation: the agent finds out from the data and the code what happened to a record or in an incident. It is in the ▾ menu beside “New task”.' },
         marketer: { text: 'Try the Marketer: it analyses how people use your product, or sets the tracking up. It is in the ▾ menu beside “New task”.' },
-        'screen-capture': { text: 'Try the screen capture: select an area of the screen in any app, and the shot lands in the agent’s message field. The shortcut and the gesture are in Settings → App → “General”.' },
+        'screen-capture': { text: 'Try the screen capture: select an area of the screen in any app, and the shot lands in the agent’s message field. The shortcut and the gesture are in Settings → “General”.' },
         terminal: { text: 'Try the project terminal: press Ctrl+`, and it opens in the selected project’s folder.' },
         'session-browser': { text: 'Try the session browser: the “Browser” tab of an open session shows the page to you and to the agent, and you can simply point at an element.' },
         native: { text: 'Try a native session: the agent works in its own terminal of Claude Code, codex or omp, and Kermanych watches it. Pick the mode when you start a “New task”.' },
