@@ -737,6 +737,20 @@
             </div>
           </template>
           <p v-else class="set__note">{{ t('settings.notifications.desktopOnly') }}</p>
+          <!-- «Поради» (docs/specs/2026-12-25-cuk-setup-and-feature-advice.md, decision 13): the toast is
+               the app's own, so the web build has the switch too. Kept by the api (advice_settings). -->
+          <div class="set__group">
+            <KSkeleton v-if="advicePhase === 'skeleton'" variant="line" width="60%" />
+            <p v-else-if="adviceError" class="set__note" role="alert">{{ adviceError }}</p>
+            <KCheckbox
+              v-else-if="advicePhase === 'ready'"
+              :model-value="setupAdvicePick.value"
+              :loading="setupAdvicePick.pending"
+              :label="t('settings.notifications.setupAdvice')"
+              @update:model-value="setupAdvicePick.set"
+            />
+            <p class="set__note">{{ t('settings.notifications.setupAdviceNote') }}</p>
+          </div>
         </div>
 
         <!-- ── APP · ПУЛЬТ ──────────────────────────────────────────────────── -->
@@ -1323,7 +1337,7 @@ import { useI18n } from 'vue-i18n';
 import { confirmAction } from '../lib/confirm';
 import { localizeError } from '../lib/i18n-coded';
 import { IS_MAC, ROW_SHORTCUTS, shortcutLabel } from '../lib/row-menu';
-import type { EnvFileView, GitCredentialSource, ThinkingLevel, AgentLanguage, DocsPolicyKey, DocsRule, LimitPauseSettings, MachineResources, NativeSettings, Platform, PrLoopSettings, ProjectWorktreeSetup, ProjectWorktreeSetupCard, QuestionnaireSettings, RestartResumeSettings, ReviewCheckSettings, SessionStatus, SkillImprovementLevel } from '@kermanych/core';
+import type { AdviceSettings, EnvFileView, GitCredentialSource, ThinkingLevel, AgentLanguage, DocsPolicyKey, DocsRule, LimitPauseSettings, MachineResources, NativeSettings, Platform, PrLoopSettings, ProjectWorktreeSetup, ProjectWorktreeSetupCard, QuestionnaireSettings, RestartResumeSettings, ReviewCheckSettings, SessionStatus, SkillImprovementLevel } from '@kermanych/core';
 import {
   AGENT_LANGUAGES,
   AGENT_LANGUAGE_LABELS,
@@ -2312,6 +2326,33 @@ watch(
       questionnaireSettings.value = await api.questionnaireSettings();
     } catch (e) {
       questionnaireError.value = errorText(e);
+    }
+  },
+  { immediate: true },
+);
+
+// «Пропонувати доналаштувати проєкти» on this machine (api advice_settings,
+// docs/specs/2026-12-25-cuk-setup-and-feature-advice.md, decision 13), read on entering «Сповіщення».
+const adviceSettings = ref<AdviceSettings | null>(null);
+const adviceError = ref('');
+const advicePhase = useLoadPhase(() => adviceSettings.value === null && !adviceError.value);
+const setupAdvicePick = reactive(
+  useOptimisticValue<boolean>(
+    () => adviceSettings.value?.setup ?? true,
+    async (next) => {
+      adviceSettings.value = await api.setAdviceSettings({ setup: next });
+    },
+  ),
+);
+watch(
+  () => section.value.key,
+  async (key) => {
+    if (key !== 'app-notifications') return;
+    adviceError.value = '';
+    try {
+      adviceSettings.value = await api.adviceSettings();
+    } catch (e) {
+      adviceError.value = errorText(e);
     }
   },
   { immediate: true },

@@ -176,7 +176,13 @@
           <p v-else-if="inspectError" class="wiz__error" role="alert">{{ inspectError }}</p>
         </template>
 
-        <p v-if="repoError" class="wiz__error" role="alert">{{ repoError }}</p>
+        <template v-if="repoError">
+          <template v-if="repoRefusedByApp">
+            <GitAppNoAccess :repo="repoRefusedByApp" :login="connectedAccount?.login ?? ''" />
+            <pre class="wiz__output mono">{{ repoError }}</pre>
+          </template>
+          <p v-else class="wiz__error" role="alert">{{ repoError }}</p>
+        </template>
       </section>
 
       <!-- ── 3 · КУДИ І ЯК ────────────────────────────────────────────────── -->
@@ -233,7 +239,8 @@
         </div>
 
         <template v-if="failure">
-          <p class="wiz__error" role="alert">{{ failure.message }}</p>
+          <GitAppNoAccess v-if="failure.app" :repo="failure.app" :login="connectedAccount?.login ?? ''" />
+          <p v-else class="wiz__error" role="alert">{{ failure.message }}</p>
           <pre v-if="failure.output" class="wiz__output mono">{{ failure.output }}</pre>
         </template>
 
@@ -270,8 +277,11 @@
       <template v-else-if="failure">
         <KBtn variant="ghost" @click="close()">{{ t('onboarding.wizard.close') }}</KBtn>
         <KBtn v-if="failure.stage === 'clone'" variant="ghost" @click="step = 'place'">{{ t('onboarding.wizard.back') }}</KBtn>
-        <KBtn v-if="failure.authFailed" variant="primary" @click="step = 'token'">{{ t('onboarding.wizard.create.toToken') }}</KBtn>
-        <KBtn v-else variant="primary" :loading="creating" @click="runCreation()">{{ t('onboarding.wizard.create.retry') }}</KBtn>
+        <KBtn v-if="failure.authFailed" :variant="failure.app ? 'ghost' : 'primary'" @click="toToken()">
+          {{ useAccount ? t('onboarding.wizard.create.useToken') : t('onboarding.wizard.create.toToken') }}
+        </KBtn>
+        <!-- The App can be installed while this is open: the same clone then goes through. -->
+        <KBtn v-if="!failure.authFailed || failure.app" variant="primary" :loading="creating" @click="runCreation()">{{ t('onboarding.wizard.create.retry') }}</KBtn>
       </template>
       <template v-else-if="finished">
         <KBtn variant="ghost" @click="close()">{{ t('onboarding.wizard.close') }}</KBtn>
@@ -302,7 +312,7 @@ import {
   repoDirName,
   sameRemote,
 } from '@kermanych/core';
-import type { GitCloneState, GitInspect, GitProvider, GitRepo } from '@kermanych/core';
+import type { GitCloneState, GitInspect, GitProvider, GitRepo, RepoRef } from '@kermanych/core';
 import { GITHUB_APP_INSTALL_URL } from '@kermanych/cloud';
 import { useOrchestrator } from 'stores/orchestrator';
 import { useProjects } from 'stores/projects';
@@ -324,6 +334,7 @@ import KSpinner from 'components/kit/KSpinner.vue';
 import KColorPicker from 'components/kit/KColorPicker.vue';
 import KDirPicker from 'components/kit/KDirPicker.vue';
 import GitSignIn from 'components/settings/GitSignIn.vue';
+import GitAppNoAccess from './GitAppNoAccess.vue';
 
 // The project wizard (docs/specs/2026-11-18-first-run-and-project-wizard.md, decisions 3, 6, 7):
 // git access → repository → where and how → creation. `create` makes a new cloud project in
@@ -531,6 +542,13 @@ function skipToken(): void {
   toRepo();
 }
 
+// Back to step 1 after a refused clone. A connected account hides the token field, and the token
+// is the other way in, so it opens.
+function toToken(): void {
+  if (useAccount.value) tokenOpen.value = true;
+  step.value = 'token';
+}
+
 // The first arrival at step 2 picks its tab; later arrivals (back from a refused clone) keep
 // the one the operator chose.
 let sourceChosen = false;
@@ -556,6 +574,8 @@ function pickSource(value: string): void {
   if (tab) source.value = tab.value;
 }
 const repoError = ref('');
+// Set with `repoError` when GitHub refused the repository to the account (appRepo).
+const repoRefusedByApp = ref<RepoRef | null>(null);
 watch(source, () => (repoError.value = ''));
 
 // The host's repositories the token can read, read once per token and host.
@@ -645,6 +665,19 @@ const cloneUrl = computed(() => {
   return '';
 });
 
+// The github.com repository git reads with the account's token, which reaches only what Kermanych's
+// App is installed on. null when it reads with anything else: a pasted token, an ssh URL.
+const appRepo = computed(() => {
+  if (!useAccount.value || provider.value !== 'github' || !/^https?:\/\//i.test(cloneUrl.value)) return null;
+  const repo = parseRemote(cloneUrl.value);
+  return repo?.provider === 'github' ? repo : null;
+});
+// GitHub knows the account but keeps this repository from it: a 403, or «not found» for a private
+// one. `Authentication failed` is a token GitHub no longer takes, and the App is not the reason.
+function refusedByApp(output: string): RepoRef | null {
+  return /returned error: 403\b|Repository not found/i.test(output) ? appRepo.value : null;
+}
+
 const canLeaveRepo = computed(() =>
   source.value === 'local' ? !!inspected.value?.isRepo : !!cloneUrl.value,
 );
@@ -656,6 +689,7 @@ const { run: leaveRepo, busy: leavingRepo } = useAsyncAction(
   async () => {
     if (!canLeaveRepo.value) return;
     repoError.value = '';
+    repoRefusedByApp.value = null;
     const identity = source.value === 'local' ? `local:${localPath.value}` : `clone:${cloneUrl.value}`;
     if (identity !== prefilledFor) {
       if (source.value === 'local') {
@@ -677,7 +711,12 @@ const { run: leaveRepo, busy: leavingRepo } = useAsyncAction(
     }
     step.value = 'place';
   },
-  { onError: (e) => (repoError.value = refusal(e)) },
+  {
+    onError: (e) => {
+      repoRefusedByApp.value = e instanceof ApiError ? refusedByApp(e.serverMessage) : null;
+      repoError.value = refusal(e);
+    },
+  },
 );
 
 // ── 3 · Where and how ───────────────────────────────────────────────────────
@@ -774,7 +813,8 @@ const createdId = ref('');
 const cloudPatched = ref(false);
 const finished = ref(false);
 let current: StageKey | null = null;
-const failure = ref<{ stage: StageKey; message: string; output: string; authFailed: boolean } | null>(null);
+// `app`: the repository GitHub refused to the account (appRepo), else null.
+const failure = ref<{ stage: StageKey; message: string; output: string; authFailed: boolean; app: RepoRef | null } | null>(null);
 
 const repoPath = computed(() => (cloning.value ? clonedPath.value : inspected.value?.path ?? ''));
 const resultProjectId = computed(() => (props.mode === 'create' ? createdId.value : props.projectId ?? ''));
@@ -919,14 +959,17 @@ const { run: runCreation, busy: creating } = useAsyncAction(
             s.phase === 'cancelled'
               ? t('onboarding.wizard.create.cancelled')
               : s.authFailed
-                ? t('onboarding.wizard.create.authFailed')
+                ? useAccount.value
+                  ? t('onboarding.wizard.create.accountRefused', { login: connectedAccount.value?.login ?? '' })
+                  : t('onboarding.wizard.create.authFailed')
                 : t('onboarding.wizard.create.cloneFailed'),
           output: s.phase === 'failed' ? s.error ?? '' : '',
           authFailed: s.authFailed,
+          app: refusedByApp(s.error ?? ''),
         };
         return;
       }
-      failure.value = { stage, message: refusal(e), output: '', authFailed: false };
+      failure.value = { stage, message: refusal(e), output: '', authFailed: false, app: null };
     },
   },
 );

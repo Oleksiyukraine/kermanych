@@ -8,6 +8,7 @@ import { mkdirSync } from "node:fs";
 import { Subject } from "rxjs";
 import { FINDING_STATUSES, isDelegationStatus, type Delegation, type DelegationDocument, type DelegationReport, type RepoPull } from "@kermanych/core";
 import { REVIEW_CHECK_DEFAULTS, isReviewCheckReason, isReviewCheckState, isReviewCheckTrigger, minorAnswerCounts, readReviewFindings, reviewCounts, type AnalyticsCheckRow, type ReviewCheck, type ReviewCheckSettings } from "@kermanych/core";
+import { ADVICE_KEEP, isSetupItemKey, type Advice, type AdviceSettings, type ProjectSetup, type SetupItemKey } from "@kermanych/core";
 import { isThinkingLevel, isNativeHarness, isAgentLanguage, isSkillImprovementLevel, DEFAULT_SKILL_IMPROVEMENT_LEVEL, isFindingKind, isGitProvider, isPlatform, parseFindingTarget, docsPolicy, combineReportWrites, readMinionResult, isMinionPauseCode, API_ERROR_CODES, clampMinionCap, MINION_CAP_DEFAULT, isDevicePlatform, ACTIVE_STATUSES, validateScheduleSpec, isScheduleRunReaction, SCHEDULE_RUNS_KEEP, SCHEDULE_SLIPS_KEEP, ACTIVITY_SPAN_KINDS, analyticsSessionClass, normalizePrLoopSettings, PR_LOOP_DEFAULTS, isRestartHold } from "@kermanych/core";
 import type { Locale, AgentFinding, LeakHit, PortGuideReview, PortGuideVersion, FindingBaseCheck, FindingBaseCommit, FindingSighting, ProjectFinding, DeviceChoice, DocsPolicy, FindingReport, FindingTarget, GitProvider, LimitPause, LimitPauseSettings, MinionPause, MinionResult, NativeSettings, Platform, Project, QuestionnaireSettings, ResourceDecision, RestartHold, RestartResumeSettings, SelfInstall, Session, SessionDevice, SessionRepo, SessionStatus, ThinkingLevel, Usage, AgentLanguage, SkillImprovementLevel, TaskReportsWrite, TesterSettings, ScheduledTask, ScheduleRun, ScheduleRunReason, ScheduleRunStatus, ScheduleRunTrigger, ScheduleSlip, ActivitySpanKind, ActivitySpanRow, AnalyticsFindingRow, AnalyticsImportState, AnalyticsInput, AnalyticsSessionClass, AnalyticsSessionRow, UsageHourRow, PrLoopSettings, RemotePushSubscription, TestRunStatus, WorktreeSetupRun } from "@kermanych/core";
 
@@ -27,6 +28,35 @@ type CheckDbRow = {
   detail: string | null;
   fingerprint: string | null;
 };
+
+// What «Поради» remembers about one project for one user
+// (docs/specs/2026-12-25-cuk-setup-and-feature-advice.md, decisions 4 and 6).
+export type SetupStateRow = {
+  projectId: string;
+  raisedAt?: string;
+  snoozedUntil?: string;
+  // «Не цікаво» on the card: the project gets no more of them.
+  dismissed: boolean;
+  mutedItems: SetupItemKey[];
+  // The last check's answer.
+  setup?: ProjectSetup;
+};
+type SetupStateDbRow = { scope: string; raised_at: string | null; snoozed_until: string | null; dismissed: number; muted_items: string; setup: string | null };
+
+// `advice_state.scope`: a project's row, or the user's own ('').
+const SETUP_SCOPE = "setup:";
+
+function readSetupState(r: SetupStateDbRow): SetupStateRow {
+  const muted = parseJson(r.muted_items);
+  return {
+    projectId: r.scope.slice(SETUP_SCOPE.length),
+    ...(r.raised_at ? { raisedAt: r.raised_at } : {}),
+    ...(r.snoozed_until ? { snoozedUntil: r.snoozed_until } : {}),
+    dismissed: r.dismissed === 1,
+    mutedItems: Array.isArray(muted) ? muted.filter(isSetupItemKey) : [],
+    ...(r.setup ? { setup: JSON.parse(r.setup) as ProjectSetup } : {}),
+  };
+}
 
 // A stored JSON column as a value to check, or undefined when it does not parse.
 function parseJson(raw: string): unknown {
@@ -1337,6 +1367,18 @@ export class RegistryService {
     this.db.exec(
       `CREATE TABLE IF NOT EXISTS schedule_slips (id TEXT PRIMARY KEY, kind TEXT NOT NULL, schedule_id TEXT NOT NULL, schedule_name TEXT NOT NULL, at TEXT NOT NULL, scheduled_for TEXT, text TEXT NOT NULL, body TEXT, run_id TEXT, session_id TEXT, project_id TEXT, status TEXT, reason TEXT, late INTEGER NOT NULL DEFAULT 0, seen INTEGER NOT NULL DEFAULT 0, snoozed_until TEXT)`,
     );
+    // «Поради» (docs/specs/2026-12-25-cuk-setup-and-feature-advice.md): machine-local and per
+    // signed-in user, never synced. `advice` holds the cards of «Центр сповіщень», one live per
+    // project (`params` is JSON). `advice_state`: the row with scope '' is the user's last daily
+    // check, `setup:<project>` what is remembered of one project — `setup` is the last check's JSON
+    // ProjectSetup, `muted_items` a JSON list of item keys. No `advice_settings` row reads as on.
+    this.db.exec(
+      `CREATE TABLE IF NOT EXISTS advice (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, kind TEXT NOT NULL, code TEXT NOT NULL, project_id TEXT, params TEXT NOT NULL, at TEXT NOT NULL, seen INTEGER NOT NULL DEFAULT 0)`,
+    );
+    this.db.exec(
+      `CREATE TABLE IF NOT EXISTS advice_state (user_id TEXT NOT NULL, scope TEXT NOT NULL, checked_at TEXT, raised_at TEXT, snoozed_until TEXT, dismissed INTEGER NOT NULL DEFAULT 0, muted_items TEXT NOT NULL DEFAULT '[]', setup TEXT, PRIMARY KEY (user_id, scope))`,
+    );
+    this.db.exec(`CREATE TABLE IF NOT EXISTS advice_settings (user_id TEXT PRIMARY KEY, setup INTEGER NOT NULL DEFAULT 1)`);
     // Additive: memory between runs (docs/specs/2026-11-23-scheduled-task-run-memory.md). A run's
     // notes and the operator's reaction; when the task's prompt last changed (backfilled from its
     // creation) and when its notes were cleared.
@@ -1781,6 +1823,8 @@ export class RegistryService {
     this.db.prepare(`DELETE FROM tester_accounts WHERE project_id = ?`).run(id);
     this.db.prepare(`DELETE FROM testing_copies WHERE project_id = ?`).run(id);
     this.db.prepare(`DELETE FROM test_runs_local WHERE project_id = ?`).run(id);
+    this.db.prepare(`DELETE FROM advice WHERE project_id = ?`).run(id);
+    this.db.prepare(`DELETE FROM advice_state WHERE scope = ?`).run(SETUP_SCOPE + id);
     this.db.prepare(`DELETE FROM projects WHERE id = ?`).run(id);
   }
 
@@ -3330,5 +3374,91 @@ export class RegistryService {
   dueSnoozedScheduleSlips(now: string): ScheduleSlip[] {
     const rows = this.db.prepare(`SELECT ${SLIP_COLUMNS} FROM schedule_slips WHERE snoozed_until IS NOT NULL AND snoozed_until <= ? ORDER BY snoozed_until`).all(now) as SlipDbRow[];
     return rows.map(readSlipRow);
+  }
+
+  // ── «Поради» (docs/specs/2026-12-25-cuk-setup-and-feature-advice.md) ─────────────────────────
+
+  // Newest first.
+  listAdvice(userId: string): Advice[] {
+    const rows = this.db.prepare(`SELECT id, kind, code, project_id, params, at, seen FROM advice WHERE user_id = ? ORDER BY at DESC, rowid DESC`).all(userId) as {
+      id: string;
+      kind: string;
+      code: string;
+      project_id: string | null;
+      params: string;
+      at: string;
+      seen: number;
+    }[];
+    return rows.map(
+      (r) =>
+        ({ id: r.id, kind: r.kind, code: r.code, ...(r.project_id ? { projectId: r.project_id } : {}), params: parseJson(r.params), at: r.at, seen: r.seen === 1 }) as Advice,
+    );
+  }
+
+  // A new or changed card, then retention: the user's newest ADVICE_KEEP.
+  putAdvice(userId: string, a: Advice): void {
+    this.db
+      .prepare(`INSERT OR REPLACE INTO advice (id, user_id, kind, code, project_id, params, at, seen) VALUES (?,?,?,?,?,?,?,?)`)
+      .run(a.id, userId, a.kind, a.code, a.projectId ?? null, JSON.stringify(a.params), a.at, a.seen ? 1 : 0);
+    this.db
+      .prepare(`DELETE FROM advice WHERE user_id = ? AND id NOT IN (SELECT id FROM advice WHERE user_id = ? ORDER BY at DESC, rowid DESC LIMIT ?)`)
+      .run(userId, userId, ADVICE_KEEP);
+  }
+
+  deleteAdvice(userId: string, id: string): void {
+    this.db.prepare(`DELETE FROM advice WHERE user_id = ? AND id = ?`).run(userId, id);
+  }
+
+  markAdviceSeen(userId: string, ids: readonly string[]): void {
+    const mark = this.db.prepare(`UPDATE advice SET seen = 1 WHERE user_id = ? AND id = ?`);
+    this.db.transaction(() => ids.forEach((id) => mark.run(userId, id)))();
+  }
+
+  adviceCheckedAt(userId: string): string | undefined {
+    const row = this.db.prepare(`SELECT checked_at FROM advice_state WHERE user_id = ? AND scope = ''`).get(userId) as { checked_at: string | null } | undefined;
+    return row?.checked_at ?? undefined;
+  }
+
+  setAdviceCheckedAt(userId: string, at: string): void {
+    this.db.prepare(`INSERT INTO advice_state (user_id, scope, checked_at) VALUES (?,'',?) ON CONFLICT(user_id, scope) DO UPDATE SET checked_at = excluded.checked_at`).run(userId, at);
+  }
+
+  listSetupStates(userId: string): SetupStateRow[] {
+    const rows = this.db
+      .prepare(`SELECT scope, raised_at, snoozed_until, dismissed, muted_items, setup FROM advice_state WHERE user_id = ? AND scope LIKE '${SETUP_SCOPE}%'`)
+      .all(userId) as SetupStateDbRow[];
+    return rows.map(readSetupState);
+  }
+
+  // No row yet reads as a project nothing was ever said about.
+  getSetupState(userId: string, projectId: string): SetupStateRow {
+    const row = this.db
+      .prepare(`SELECT scope, raised_at, snoozed_until, dismissed, muted_items, setup FROM advice_state WHERE user_id = ? AND scope = ?`)
+      .get(userId, SETUP_SCOPE + projectId) as SetupStateDbRow | undefined;
+    return row ? readSetupState(row) : { projectId, dismissed: false, mutedItems: [] };
+  }
+
+  patchSetupState(userId: string, projectId: string, patch: Partial<Omit<SetupStateRow, "projectId">>): void {
+    const next = { ...this.getSetupState(userId, projectId), ...patch };
+    this.db
+      .prepare(`INSERT OR REPLACE INTO advice_state (user_id, scope, raised_at, snoozed_until, dismissed, muted_items, setup) VALUES (?,?,?,?,?,?,?)`)
+      .run(
+        userId,
+        SETUP_SCOPE + projectId,
+        next.raisedAt ?? null,
+        next.snoozedUntil ?? null,
+        next.dismissed ? 1 : 0,
+        JSON.stringify(next.mutedItems),
+        next.setup ? JSON.stringify(next.setup) : null,
+      );
+  }
+
+  getAdviceSettings(userId: string): AdviceSettings {
+    const row = this.db.prepare(`SELECT setup FROM advice_settings WHERE user_id = ?`).get(userId) as { setup: number } | undefined;
+    return { setup: row?.setup !== 0 };
+  }
+
+  setAdviceSettings(userId: string, s: AdviceSettings): void {
+    this.db.prepare(`INSERT OR REPLACE INTO advice_settings (user_id, setup) VALUES (?,?)`).run(userId, s.setup ? 1 : 0);
   }
 }

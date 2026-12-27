@@ -64,6 +64,8 @@ export type TelemetryEvent =
   | 'integration_connected'
   | 'feedback_sent'
   | 'feature_used'
+  | 'advice_shown'
+  | 'advice_action'
   | 'api_request_failed'
   | 'error_shown';
 

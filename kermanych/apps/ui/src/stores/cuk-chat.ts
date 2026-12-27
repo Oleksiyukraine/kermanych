@@ -21,18 +21,17 @@ import type { RouteLocationRaw, Router } from 'vue-router';
 import {
   CUK_SESSION_VERBS,
   DEFAULT_SKILLS,
-  MANAGEMENT_DEFAULT_SECTION,
-  MANAGEMENT_SECTIONS,
   cukNeedsConfirm,
   describeSchedule,
   formatZonedWall,
+  setupCounts,
   resolveWhen,
   taskNameFromText,
   type CukAction,
   type CukChatAsk,
-  type CukPlace,
   type CukScheduleAction,
   type CukSessionVerb,
+  type CukSetupRow,
   type CukTaskAction,
   type ScheduleDraft,
   type ScheduleKind,
@@ -50,13 +49,13 @@ import { api } from '../lib/api';
 import { StreamedAnswer, type AssistantTurnEntry } from '../lib/streamed-answer';
 import { handleOf } from '../lib/members';
 import { todoPlainText } from '../lib/home-todo';
-import { SETTINGS_CATEGORIES } from '../lib/settings';
 import { nextMode } from '../lib/message-mode';
 import { defaultLaunchMode, nativeRuntimeFor } from '../lib/native-session';
 import { quickTaskInsert } from '../lib/task-editor';
 import { IS_PREVIEW } from '../lib/preview';
 import { formatFiring, machineTimeZone, scheduleUndo } from '../lib/schedules';
 import { cukBoardRows, cukScheduleRows, cukSessionRows, findSessionByRef } from '../lib/cuk-digest';
+import { cukPlaces, setupItemPlace, type Place } from '../lib/cuk-places';
 import { findProjectByName } from './management-actions';
 import { useAssistantOverlay } from './assistant-overlay';
 import { useAuth } from './auth';
@@ -102,10 +101,6 @@ function isScheduleAction(a: CukAction): a is CukScheduleAction {
 // The skill names a turn carries are read from the cloud and the local api; a conversation of
 // several turns in one scope reads them once a few minutes.
 const SKILLS_TTL_MS = 5 * 60_000;
-
-// A place `navigate` may go to, with where it goes. The prompt is shown `id — label`; the
-// executor resolves the id against this same list, so the model cannot route anywhere else.
-type Place = CukPlace & { to: RouteLocationRaw };
 
 function entryId(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -163,30 +158,9 @@ export const useCukChat = defineStore('cuk-chat', () => {
   }
 
   // ── Places ──────────────────────────────────────────────────────────────────
-  // The tabs, the Менеджмент sections the operator may open, every settings pane.
   function places(): Place[] {
-    const t = globalTr.t.bind(globalTr);
     const ws = store.selectedWorkspaceId;
-    const manager = ws ? projects.canManageWorkspace(ws) : false;
-    const tabs: Place[] = [
-      { id: 'agents', label: t('common.nav.viewAgents'), to: { name: 'agents' } },
-      { id: 'board', label: t('common.nav.viewBoard'), to: { name: 'board' } },
-      { id: 'synergy', label: t('common.nav.viewSynergy'), to: { name: 'synergy' } },
-      { id: 'ai-team', label: t('common.nav.viewAiTeam'), to: { name: 'ai-team' } },
-      { id: 'management', label: t('common.nav.viewManagement'), to: { name: MANAGEMENT_DEFAULT_SECTION } },
-      { id: 'analytics', label: t('common.nav.viewAnalytics'), to: { name: 'analytics' } },
-    ];
-    const sections: Place[] = MANAGEMENT_SECTIONS.filter((s) => !s.managersOnly || manager).map((s) => ({
-      id: s.name,
-      label: `${t('common.nav.viewManagement')} › ${s.label}`,
-      to: { name: s.name },
-    }));
-    const settings: Place[] = SETTINGS_CATEGORIES.map((c) => ({
-      id: `settings:${c.key}`,
-      label: `${t('cuk.places.settings')} › ${t(`settings.scope.${c.scope}`)} › ${t(`settings.categories.${c.key}.label`)}`,
-      to: { name: 'settings', params: { section: c.key } },
-    }));
-    return [...tabs, ...sections, ...settings];
+    return cukPlaces(globalTr.t.bind(globalTr), { manager: ws ? projects.canManageWorkspace(ws) : false, projectId: store.selectedProjectId });
   }
 
   // ── Context ─────────────────────────────────────────────────────────────────
@@ -234,12 +208,40 @@ export const useCukChat = defineStore('cuk-chat', () => {
     return list;
   }
 
+  // How fully the projects are set up, by the last check («Поради», decision 11). The selected
+  // project is read now when no check has reached it yet, so «в цьому проєкті» always has an answer.
+  // What cannot be read is left out: the prompt then says the project was not checked.
+  async function setupRows(list: Place[], timeZone: string): Promise<CukSetupRow[]> {
+    const pid = store.selectedProjectId;
+    const known = await api.adviceSetups().then((r) => r.setups, () => []);
+    const fresh = pid && !known.some((s) => s.projectId === pid) ? await api.adviceSetup(pid).catch(() => undefined) : undefined;
+    const t = globalTr.t.bind(globalTr);
+    return [...known, ...(fresh ? [fresh] : [])].flatMap((s) => {
+      const project = projectName(s.projectId);
+      if (!project) return [];
+      const missing = s.items
+        .filter((i) => i.state === 'missing' && !i.muted)
+        .map((i) => {
+          const id = setupItemPlace(i.key);
+          return {
+            label: t(`cuk.setup.items.${i.key}.label`),
+            // `testing:settings` exists for a selected project only.
+            ...(id && list.some((p) => p.id === id) ? { place: id } : {}),
+            ...(setupCounts(i) ? {} : { optional: true as const }),
+          };
+        });
+      return [{ project, done: s.done, total: s.total, checkedAt: formatZonedWall(new Date(s.checkedAt), timeZone), missing }];
+    });
+  }
+
   async function context(list: Place[]): Promise<CukChatAsk['context']> {
     // The board is read once per app run by whoever opens it first; a console asked «що на
     // дошці» before anybody did reads it here. The schedule list likewise, if the socket's
     // first read has not answered yet.
-    const [skills] = await Promise.all([
+    const timeZone = machineTimeZone();
+    const [skills, setup] = await Promise.all([
       skillNames(),
+      setupRows(list, timeZone),
       board.loaded ? undefined : board.load(),
       schedules.tasks ? undefined : schedules.load(),
     ]);
@@ -252,7 +254,6 @@ export const useCukChat = defineStore('cuk-chat', () => {
     const scoped = ws ? board.tasks.filter((t) => projects.byId.get(t.projectId)?.workspaceId === ws) : board.tasks;
     const cards = cukBoardRows(scoped, projectName, assigneeName);
     const local = new Map(store.projects.map((p) => [p.id, p]));
-    const timeZone = machineTimeZone();
     return {
       view: String(router?.currentRoute.value.name ?? ''),
       ...(ws ? { workspace: projects.workspaceById.get(ws)?.name ?? '' } : {}),
@@ -278,6 +279,7 @@ export const useCukChat = defineStore('cuk-chat', () => {
       timeZone,
       schedules: cukScheduleRows(schedules.tasks ?? [], projectName),
       skills,
+      setup,
     };
   }
 
@@ -457,9 +459,10 @@ export const useCukChat = defineStore('cuk-chat', () => {
   }
 
   // The actions that run at once (decision 4). Never throws.
-  async function runNow(action: CukAction, list: Place[]): Promise<void> {
+  async function runNow(action: CukAction): Promise<void> {
     if (action.kind === 'navigate') {
-      const place = list.find((p) => p.id === action.place);
+      // Read now: a `scope.select` before it in the same answer changes the project a place opens on.
+      const place = places().find((p) => p.id === action.place);
       if (!place) {
         result('warn', globalTr.t('cuk.result.placeMissing', { place: action.place }));
         return;
@@ -654,7 +657,7 @@ export const useCukChat = defineStore('cuk-chat', () => {
       // one after the other. A stopped turn carries none.
       for (const action of reply.actions) {
         if (cukNeedsConfirm(action, scheduleKindOf)) push({ kind: 'card', id: entryId(), at: Date.now(), action, state: 'pending' });
-        else await runNow(action, list);
+        else await runNow(action);
       }
     } catch (e) {
       answer.fail();

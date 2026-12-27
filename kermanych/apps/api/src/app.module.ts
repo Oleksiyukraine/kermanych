@@ -72,6 +72,8 @@ import { DeviceController } from "./http/device.controller";
 import { DeviceGateway } from "./ws/device.gateway";
 import { SchedulesController } from "./http/schedules.controller";
 import { ScheduleService } from "./schedules/schedule.service";
+import { AdviceController } from "./http/advice.controller";
+import { AdviceService } from "./advice/advice.service";
 import { AnalyticsController } from "./analytics/analytics.controller";
 import { AnalyticsService } from "./analytics/analytics.service";
 import { FindingsController } from "./findings/findings.controller";
@@ -93,7 +95,7 @@ import { TestingService } from "./testing/testing.service";
 import { TestRunRecorder } from "./testing/test-run-recorder";
 
 @Module({
-  controllers: [AuthController, ProjectsController, SessionsController, FsController, UsageController, CloudController, SkillsController, SkillImportController, McpController, McpSummaryController, ManagementController, ManagementMcpController, CukController, ModelsController, JiraController, LinearController, PlaneController, SlackController, AccountController, DocsController, NativeController, BrowserMcpController, MachineController, MinionController, TesterController, VoiceController, DeviceController, SchedulesController, AnalyticsController, FindingsController, DelegationsController, GitController, GitAccountController, NailGameController, PrLoopController, ReviewCheckController, RemoteController, TestingController],
+  controllers: [AuthController, ProjectsController, SessionsController, FsController, UsageController, CloudController, SkillsController, SkillImportController, McpController, McpSummaryController, ManagementController, ManagementMcpController, CukController, ModelsController, JiraController, LinearController, PlaneController, SlackController, AccountController, DocsController, NativeController, BrowserMcpController, MachineController, MinionController, TesterController, VoiceController, DeviceController, SchedulesController, AdviceController, AnalyticsController, FindingsController, DelegationsController, GitController, GitAccountController, NailGameController, PrLoopController, ReviewCheckController, RemoteController, TestingController],
   providers: [
     RegistryService, WorktreeService, SupervisorService, PreviewService, EnvFileService, EventsGateway, McpService,
     // «Доручення» (docs/specs/2026-12-24-agent-task-delegation.md): the tasks agents hand to each
@@ -215,6 +217,10 @@ import { TestRunRecorder } from "./testing/test-run-recorder";
     // (launchScheduled, scheduleRunEnd$), a run without a project on its own chat pool. The
     // supervisor never knows it; its events ride the supervisor's `events$` to the socket.
     ScheduleService,
+    // «Поради» (docs/specs/2026-12-25-cuk-setup-and-feature-advice.md): the daily check of how fully
+    // each project is set up, and its cards in «Центр сповіщень». Reads through the git credential,
+    // MCP and worktree services; its `advice_update` rides the supervisor's `events$`.
+    AdviceService,
     // «Петля після ПР» (docs/specs/2026-11-23-pr-feedback-loop.md): the poll of the watched
     // sessions' pull requests and the rounds it hands to their agents (supervisor.sendLoopFeedback,
     // operatorPrompt$). The supervisor never knows it; its `pr_loop_update` rides `events$`.

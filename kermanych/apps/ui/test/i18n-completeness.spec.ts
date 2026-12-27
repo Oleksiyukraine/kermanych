@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { NOTICE_CODES, API_ERROR_CODES, MANAGEMENT_REJECTION_CODES, STE_RULES } from '@kermanych/core';
+import { NOTICE_CODES, API_ERROR_CODES, MANAGEMENT_REJECTION_CODES, SETUP_ITEMS, STE_RULES } from '@kermanych/core';
 import { SCHEDULE_RUN_REASONS } from '../src/lib/schedules';
 import { SIGN_IN_QUOTES } from '../src/lib/sign-in-loader';
 import { uk } from '../src/i18n/uk';
@@ -92,5 +92,13 @@ describe('i18n completeness', () => {
     ['en', en],
   ] as const)('the sign-in quotes in %s are exactly SIGN_IN_QUOTES', (_name, locale) => {
     expect(Object.keys(locale.common.login.quotes).sort()).toEqual([...SIGN_IN_QUOTES].sort());
+  });
+
+  // «Поради»: every item of core's setup list is worded in full, so a new one cannot reach the card,
+  // the list or ЦУК's context as a raw key.
+  it.each([['uk', uk], ['en', en]] as const)('%s words every setup item', (_l, locale) => {
+    const items: Record<string, Record<string, string>> = locale.cuk.setup.items;
+    expect(Object.keys(items).sort()).toEqual(SETUP_ITEMS.map((i) => i.key).sort());
+    for (const words of Object.values(items)) expect(Object.keys(words).sort()).toEqual(['action', 'done', 'label', 'lacks', 'why']);
   });
 });

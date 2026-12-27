@@ -1,6 +1,8 @@
 // apps/ui/src/lib/api.ts
 // Typed REST helpers against the Kermanych API (NestJS, global prefix "api").
 import type {
+  Advice,
+  AdviceSettings,
   AnalyticsPeriod,
   AnalyticsReport,
   AssistantStreamFrame,
@@ -14,6 +16,8 @@ import type {
   ManagementChatAsk,
   ManagementChatReply,
   Project,
+  ProjectSetup,
+  SetupItemKey,
   EnvFileView,
   Session,
   ReleaseNotesAsk,
@@ -1030,6 +1034,31 @@ export const api = {
 
   // «Видалити сповіщення»: the slip only; its run stays in the task's history.
   deleteScheduleSlip: (id: string): Promise<void> => del(`/schedules/slips/${encodeURIComponent(id)}`),
+
+  // «Поради» (docs/specs/2026-12-25-cuk-setup-and-feature-advice.md): this machine's cards, newest
+  // first. The list also arrives whole with every `advice_update`.
+  advice: (): Promise<{ advice: Advice[] }> => get<{ advice: Advice[] }>('/advice'),
+
+  markAdviceSeen: (ids: readonly string[]): Promise<{ ok: true }> => post<{ ok: true }>('/advice/seen', { ids }),
+
+  adviceLater: (id: string): Promise<{ ok: true }> => post<{ ok: true }>(`/advice/${encodeURIComponent(id)}/later`, {}),
+
+  dismissAdvice: (id: string): Promise<{ ok: true }> => post<{ ok: true }>(`/advice/${encodeURIComponent(id)}/dismiss`, {}),
+
+  // The last check's answers; one project's, read now (it may fetch the base branch).
+  adviceSetups: (): Promise<{ setups: ProjectSetup[] }> => get<{ setups: ProjectSetup[] }>('/advice/setup'),
+
+  adviceSetup: (projectId: string): Promise<ProjectSetup> => get<ProjectSetup>(`/advice/setup/${encodeURIComponent(projectId)}`),
+
+  // «Не цікаво» on an item, and «Повернути»; both answer with the project's new count.
+  muteSetupItem: (projectId: string, key: SetupItemKey, muted: boolean): Promise<ProjectSetup> => {
+    const path = `/advice/setup/${encodeURIComponent(projectId)}/items/${key}/mute`;
+    return muted ? post<ProjectSetup>(path, {}) : delJson<ProjectSetup>(path);
+  },
+
+  adviceSettings: (): Promise<AdviceSettings> => get<AdviceSettings>('/advice/settings'),
+
+  setAdviceSettings: (s: AdviceSettings): Promise<AdviceSettings> => put<AdviceSettings>('/advice/settings', s),
 
   // «Тестування»: runs are started and stopped by this machine's api (it drives the agent and
   // the testing copy); the cloud row answers at once and `test_run_update` follows every change.

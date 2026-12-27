@@ -131,7 +131,7 @@ const logEl = ref<HTMLElement | null>(null);
 // before it means anything.
 type CukTemplate = { key: string; text: string; label: string; fill: boolean };
 const TEMPLATE_GROUPS: { key: string; items: { key: string; fill?: boolean }[] }[] = [
-  { key: 'state', items: [{ key: 'waiting' }, { key: 'failed' }, { key: 'running' }, { key: 'board' }] },
+  { key: 'state', items: [{ key: 'waiting' }, { key: 'failed' }, { key: 'running' }, { key: 'board' }, { key: 'setup' }] },
   {
     key: 'agents',
     items: [{ key: 'launch', fill: true }, { key: 'deepAnalysis', fill: true }, { key: 'backlog', fill: true }, { key: 'message', fill: true }],
