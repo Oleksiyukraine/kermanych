@@ -6,7 +6,7 @@
 //
 // Off unless the build carries VITE_POSTHOG_KEY (the release workflow sets it), so `pnpm dev`,
 // a preview and the tests send nothing. On a configured build it is on until the operator turns
-// it off in Налаштування → Застосунок → «Загальне» (`telemetryOn`, device-local).
+// it off in Налаштування → «Загальне» (`telemetryOn`, device-local).
 //
 // What never leaves the machine: names, emails, GitHub handles, task or message texts, file
 // paths, branch names, URLs. A person is the Supabase user id; screens are route names; failed
@@ -219,6 +219,19 @@ export function setUiLanguage(uiLanguage: string): void {
 export function trackScreen(name: string, section?: string): void {
   screenPath = section ? `/${name}/${section}` : `/${name}`;
   if (live()) posthog.capture('$pageview', { screen: name, ...(section ? { section } : {}) });
+}
+
+/**
+ * A modal that is a screen of its own (a project's settings): the same `$pageview`, and errors shown
+ * in it name it. Returns what gives the path back to the screen under it, for when it closes.
+ */
+export function trackModalScreen(name: string, section?: string): () => void {
+  const under = screenPath;
+  trackScreen(name, section);
+  const own = screenPath;
+  return () => {
+    if (screenPath === own) screenPath = under;
+  };
 }
 
 // The session flags that say what a session was started for, first match wins.

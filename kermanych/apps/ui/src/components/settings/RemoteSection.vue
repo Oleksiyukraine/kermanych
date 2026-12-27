@@ -181,7 +181,7 @@
 </template>
 
 <script setup lang="ts">
-// Налаштування → Застосунок → «Пульт» (docs/specs/2026-11-24-mobile-remote-control.md,
+// Налаштування → «Пульт» (docs/specs/2026-11-24-mobile-remote-control.md,
 // decisions 5, 6, 7 and 10): the switch, the Tailscale prerequisites with what to do about each,
 // pairing a phone with a one-time QR and the list of paired phones. Everything is this
 // machine's (stores/remote, fed by the api's `remote_update`), applied on click with no save bar,

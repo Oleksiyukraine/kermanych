@@ -4,6 +4,9 @@ import { createPinia, setActivePinia } from 'pinia';
 import type { RouteLocationRaw, Router } from 'vue-router';
 import type { CukAction, CukChatAsk } from '@kermanych/core';
 import { useCukChat } from '../src/stores/cuk-chat';
+import { useSettingsDialog } from '../src/stores/settings-dialog';
+import { cukPlaces, featureTipPlace } from '../src/lib/cuk-places';
+import { openPlace } from '../src/lib/open-place';
 
 const rows = [
   { id: 'a', name: 'Alpha', workspaceId: 'w' },
@@ -27,7 +30,7 @@ const center = { tab: 'feed', close: () => undefined };
 const overlay = { panel: 'cuk', open: true, show: () => void (overlay.open = true), close: () => void (overlay.open = false) };
 
 vi.mock('../src/boot/i18n', () => ({ globalTr: { t: (k: string) => k } }));
-vi.mock('../src/lib/telemetry', () => ({ trackFeature: () => undefined }));
+vi.mock('../src/lib/telemetry', () => ({ trackFeature: () => undefined, trackModalScreen: () => () => undefined }));
 vi.mock('../src/lib/preview', () => ({ IS_PREVIEW: true }));
 vi.mock('../src/lib/api', () => ({
   api: {
@@ -81,6 +84,27 @@ describe('ЦУК navigates after its own scope change', () => {
     await answer({ kind: 'scope.select', project: 'Beta' }, { kind: 'navigate', place: 'testing:settings' });
     expect(local.selectedProjectId).toBe('b');
     expect(pushed).toEqual([{ name: 'testing', query: { settings: 'b' } }]);
+  });
+
+  it('opens the settings modal of the project it has just selected, over the current screen', async () => {
+    await answer({ kind: 'scope.select', project: 'Beta' }, { kind: 'navigate', place: 'settings:project-git' });
+    expect(useSettingsDialog().target).toEqual({ scope: 'project', id: 'b', section: 'project-git' });
+    expect(pushed).toEqual([]);
+  });
+
+  // The worktree tip counts one project's sessions: its button must not open the selected project's files.
+  it('opens a tip’s settings for the tip’s own project and leaves the selection alone', async () => {
+    const place = cukPlaces((k) => k, { manager: false, projectId: 'b' }).find((p) => p.id === featureTipPlace('worktree-setup'))!;
+    overlay.open = true;
+    expect(await openPlace(place, undefined, 'b')).toBe(true);
+    expect(useSettingsDialog().target).toEqual({ scope: 'project', id: 'b', section: 'project-files' });
+    expect([local.selectedProjectId, overlay.open]).toEqual(['a', false]);
+  });
+
+  it('asks to pick a project when a workspace is selected and a project’s settings are asked for', async () => {
+    const lines = await answer({ kind: 'scope.select', workspace: 'Work' }, { kind: 'navigate', place: 'settings:project-git' });
+    expect(useSettingsDialog().target).toBeUndefined();
+    expect(lines).toContain('warn settings.dialog.pick.project');
   });
 
   it('says the place is missing when the new scope has none, instead of opening the old project’s', async () => {

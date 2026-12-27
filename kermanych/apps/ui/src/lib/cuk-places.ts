@@ -1,6 +1,6 @@
 // apps/ui/src/lib/cuk-places.ts
 // The places ЦУК's `navigate` may go to (docs/specs/2026-11-04-cuk-control-console.md): the tabs,
-// the Менеджмент sections the operator may open, every settings pane, and the screens that finish a
+// the Менеджмент sections the operator may open, every settings section, and the screens that finish a
 // project's setup or show an unused feature (docs/specs/2026-12-25-cuk-setup-and-feature-advice.md,
 // decision 11) — two of them panels of the window ЦУК itself is in. The prompt is
 // shown `id — label`; the executor resolves the id against this same list, so the model cannot
@@ -16,15 +16,21 @@ import {
   type SetupItemKey,
 } from '@kermanych/core';
 import { AI_TEAM_SECTIONS } from './ai-team';
-import { SETTINGS_CATEGORIES } from './settings';
+import { SETTINGS_CATEGORIES, type SettingsDialogScope } from './settings';
 import { testingSettingsRoute } from './tester';
 
 /**
- * `inside`: a part of the central terminal's own window; any other place is a screen. `everyProject`:
- * the screen is about the whole machine, so the header's selection is cleared for it. Opened by
- * lib/open-place.ts.
+ * `inside`: a part of the central terminal's own window. `settings`: a section of the modal with a
+ * project's or a workspace's settings (stores/settings-dialog.ts); whose, the opener says. Any other
+ * place is a screen. `everyProject`: the screen is about the whole machine, so the header's selection
+ * is cleared for it. Opened by lib/open-place.ts.
  */
-export type Place = CukPlace & ({ to: RouteLocationRaw; everyProject?: true } | { inside: 'schedule' | 'research' });
+export type Place = CukPlace &
+  (
+    | { to: RouteLocationRaw; everyProject?: true }
+    | { inside: 'schedule' | 'research' }
+    | { settings: { scope: SettingsDialogScope; section: string } }
+  );
 
 type T = (key: string) => string;
 
@@ -74,7 +80,9 @@ export function cukPlaces(t: T, { manager, projectId }: { manager: boolean; proj
   const settings: Place[] = SETTINGS_CATEGORIES.map((c) => ({
     id: `settings:${c.key}`,
     label: `${t('cuk.places.settings')} › ${t(`settings.scope.${c.scope}`)} › ${t(`settings.categories.${c.key}.label`)}`,
-    to: { name: 'settings', params: { section: c.key } },
+    ...(c.scope === 'app'
+      ? { to: { name: 'settings', params: { section: c.key } } }
+      : { settings: { scope: c.scope, section: c.key } }),
   }));
   return [...tabs, findings, ...terminal, ...testing, ...aiTeam, ...agents, ...sections, ...settings];
 }

@@ -3,7 +3,7 @@
 // this computer's agents through the operator's Tailscale tailnet. This service owns all of it on
 // the api side:
 //   - RemoteState — the switch, the Tailscale checks, the serve phase, the paired phones — read by
-//     «Налаштування → Застосунок → Пульт» and the bottom-bar mark (decision 7) through
+//     «Налаштування → Пульт» and the bottom-bar mark (decision 7) through
 //     RemoteController and every change published as `remote_update` on supervisor.events$;
 //   - the lifecycle (decision 6): on → find the CLI, check the tailnet, start the RemoteServer on
 //     127.0.0.1, `tailscale serve` our own HTTPS port to it; off → the rule removed, the server

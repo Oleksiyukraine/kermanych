@@ -82,7 +82,7 @@ export class VoiceService {
 
   private requireKey(userId: string): string {
     const key = this.env.OPENAI_API_KEY?.trim() || this.registry.getVoiceKey(userId);
-    if (!key) throw new CodedError("voice_key_missing", "Ключ OpenAI не задано: Налаштування → Застосунок → «Голос».");
+    if (!key) throw new CodedError("voice_key_missing", "Ключ OpenAI не задано: Налаштування → «Голос».");
     return key;
   }
 

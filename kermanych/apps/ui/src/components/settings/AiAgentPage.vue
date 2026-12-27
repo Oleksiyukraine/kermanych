@@ -53,7 +53,7 @@
          switch in the project's Git settings (docs/specs/2026-12-22-agent-team-workflow.md, decision 14). -->
     <p v-if="def.id === 'review' && owner.scope === 'project'" class="agp__note">
       {{ t('aiTeam.agents.reviewCheck') }}
-      <RouterLink :to="{ name: 'settings', params: { section: 'project-git' } }">{{ t('aiTeam.agents.reviewCheckLink') }}</RouterLink>
+      <a href="#" @click.prevent="settingsDialog.open({ scope: 'project', id: owner.id, section: 'project-git' })">{{ t('aiTeam.agents.reviewCheckLink') }}</a>
     </p>
     <!-- «Маркетолог» in a project: the analytics its agents can read
          (docs/specs/2026-12-02-marketer-agent.md, decision 16). -->
@@ -87,11 +87,13 @@ import AiAgentEditor from './AiAgentEditor.vue';
 import AiAgentReadonly from './AiAgentReadonly.vue';
 import MinionMachineBlock from './MinionMachineBlock.vue';
 import MarketerAnalyticsBlock from './MarketerAnalyticsBlock.vue';
+import { useSettingsDialog } from 'stores/settings-dialog';
 import { testingSettingsRoute } from '../../lib/tester';
 
 const props = defineProps<{ def: AgentDef; owner: AiOwner; workspaceId: string | undefined; workspaceName: string | undefined }>();
 const emit = defineEmits<{ 'open-workspace': [] }>();
 const { t } = useI18n();
+const settingsDialog = useSettingsDialog();
 
 // The agents that sign in with the project's test accounts.
 const TESTING_AGENTS: readonly string[] = [TESTER_AGENT_ID, SCENARIO_TESTER_AGENT_ID, EXPLORATORY_TESTER_AGENT_ID];

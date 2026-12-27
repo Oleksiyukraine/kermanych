@@ -1,0 +1,205 @@
+// The form vocabulary of the settings sections, shared by the app screen (pages/SettingsPage.vue)
+// and the modal's panels (ProjectSettings, WorkspaceSettings): each pulls it in with
+// `<style scoped src>`, so it stays scoped to them. What only one of them draws lives in that file.
+
+// One measure for every settings form. Wider for the sections that are
+// tables (env, members) — a key/value grid squeezed into a reading measure wraps
+// its values.
+.set__form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--k-sp-5);
+  max-width: 620px;
+}
+
+.set__form--wide {
+  max-width: 860px;
+}
+
+.set__group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+// Matches KField's own label, so a hand-built group and a kit control read as one
+// column of fields.
+.set__label {
+  font-family: var(--k-font-ui);
+  font-size: var(--k-fs-base);
+  color: var(--k-text);
+}
+
+.set__note {
+  margin: 0;
+  font-size: var(--k-fs-sm);
+  line-height: 1.5;
+  color: var(--k-faint);
+}
+
+.set__link {
+  color: var(--k-accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.set__error {
+  margin: 0;
+  font-size: var(--k-fs-sm);
+  line-height: 1.5;
+  color: var(--k-accent);
+}
+
+.set__rule {
+  height: var(--k-rule-thin);
+  background: var(--k-line);
+}
+
+.set__row {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--k-sp-2);
+}
+
+// A tag beside a button (Загальне → Версія): centred, not bottom-aligned like field rows.
+.set__row--center {
+  align-items: center;
+}
+
+.set__grow {
+  flex: 1;
+  min-width: 0;
+}
+
+// A locked KColorPicker: it has no `disabled` prop, and this greys it out and
+// takes its clicks the same way a disabled KField reads (hence the matching
+// opacity).
+.set__locked {
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+// ── TABLES (members, keymap) ────────────────────────────────────────────────
+.set__table {
+  border: var(--k-rule-thin) solid var(--k-line);
+  border-radius: var(--k-r);
+  overflow: hidden;
+}
+
+.set__member,
+.set__keyrow {
+  display: flex;
+  align-items: center;
+  gap: var(--k-sp-3);
+  padding: 10px var(--k-sp-3);
+
+  & + & {
+    border-top: var(--k-rule-thin) solid var(--k-line);
+  }
+}
+
+.set__avatar {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border: var(--k-rule-thin) solid var(--k-line);
+  border-radius: var(--k-r-sm);
+  object-fit: cover;
+}
+
+.set__avatar--blank {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--k-fs-xs);
+  color: var(--k-faint);
+  background: var(--k-surface);
+}
+
+.set__empty {
+  padding: var(--k-sp-3);
+  font-size: var(--k-fs-sm);
+  color: var(--k-faint);
+}
+
+// ── SEGMENTED (theme) ───────────────────────────────────────────────────────
+.set__seg {
+  display: flex;
+  gap: 2px;
+  width: max-content;
+  padding: 3px;
+  background: var(--k-surface);
+  border: var(--k-rule-thin) solid var(--k-line);
+  border-radius: var(--k-r);
+}
+
+.set__seg-btn {
+  font-family: var(--k-font-ui);
+  font-size: var(--k-fs-base);
+  font-weight: var(--k-fw-medium);
+  color: var(--k-muted);
+  background: transparent;
+  border: 0;
+  border-radius: var(--k-r-sm);
+  padding: 6px 14px;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+
+  &:hover {
+    color: var(--k-text);
+  }
+
+  &:focus-visible {
+    outline: 1px solid var(--k-accent);
+    outline-offset: 1px;
+  }
+}
+
+.set__seg-btn--on {
+  color: var(--k-text);
+  background: var(--k-surface2);
+  font-weight: var(--k-fw-semibold);
+}
+
+.set__seg-btn:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+// ── DANGER ROWS ─────────────────────────────────────────────────────────────
+.set__danger {
+  display: flex;
+  align-items: center;
+  gap: var(--k-sp-4);
+  border: var(--k-rule-thin) solid var(--k-line);
+  border-radius: var(--k-r);
+  padding: var(--k-sp-3) var(--k-sp-4);
+}
+
+.set__danger-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.set__danger-title {
+  font-size: var(--k-fs-base);
+  font-weight: var(--k-fw-medium);
+  color: var(--k-text);
+}
+
+// The accent frame is the warning. A filled accent button here would compete with
+// the save bar's primary, which is the one action on this screen that is safe.
+.set__danger-btn {
+  flex: none;
+  color: var(--k-accent);
+  border: var(--k-rule-thin) solid color-mix(in srgb, var(--k-accent) 45%, transparent);
+}
+
+.set__modal {
+  display: flex;
+  flex-direction: column;
+  gap: var(--k-sp-3);
+}

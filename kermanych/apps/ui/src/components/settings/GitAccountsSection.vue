@@ -33,7 +33,7 @@
 </template>
 
 <script setup lang="ts">
-// Налаштування → Застосунок → «Git-акаунти» (docs/specs/2026-12-22-git-account-sign-in.md,
+// Налаштування → «Git-акаунти» (docs/specs/2026-12-22-git-account-sign-in.md,
 // decisions 11 and 18): one row per provider, this machine's sign-in. Applies on click, no save bar.
 import { onMounted } from 'vue';
 import { useI18n } from 'vue-i18n';

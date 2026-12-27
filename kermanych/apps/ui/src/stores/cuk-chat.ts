@@ -483,7 +483,11 @@ export const useCukChat = defineStore('cuk-chat', () => {
         result('warn', globalTr.t('cuk.result.placeMissing', { place: action.place }));
         return;
       }
-      await openPlace(place, router);
+      const opened = await openPlace(place, router);
+      if (!opened && 'settings' in place) {
+        result('warn', globalTr.t(`settings.dialog.pick.${place.settings.scope}`));
+        return;
+      }
       result('info', globalTr.t('cuk.result.navigated', { place: place.label }));
       return;
     }

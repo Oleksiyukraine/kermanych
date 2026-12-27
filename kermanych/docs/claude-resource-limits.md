@@ -17,7 +17,7 @@ apply everywhere claude runs: your terminal, your IDE, and Kermanych's native `c
 sessions and chats (Kermanych's own «Керманич» mode runs omp, not claude). A native session is
 the plain `claude` CLI, so it reads the same settings files as a claude you start yourself.
 
-Kermanych also has its own limits (Settings → Застосунок → «Ресурси машини», see the README):
+Kermanych also has its own limits (Settings → «Ресурси машини», see the README):
 once you apply them, it passes `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` and
 `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS` to its native claude sessions and runs them at nice 10. The `env`
 block in your `settings.json` still wins over what Kermanych passes.

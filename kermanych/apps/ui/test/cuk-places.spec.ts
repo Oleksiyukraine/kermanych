@@ -20,7 +20,7 @@ describe('the places ЦУК navigates to', () => {
   });
 
   it('opens the per-project screens on the project, and offers no testing settings without one', () => {
-    const to = (projectId?: string) => new Map(cukPlaces(t, { manager: true, projectId }).map((p) => [p.id, 'to' in p ? p.to : p.inside]));
+    const to = (projectId?: string) => new Map(cukPlaces(t, { manager: true, projectId }).map((p) => [p.id, 'to' in p ? p.to : undefined]));
     const own = to('p1');
     expect(own.get('testing:settings')).toEqual({ name: 'testing', query: { settings: 'p1' } });
     expect(own.get('ai-team:mcp')).toEqual({ name: 'ai-team', params: { section: 'mcp' }, query: { scope: 'project' } });
@@ -28,6 +28,14 @@ describe('the places ЦУК navigates to', () => {
     const none = to();
     expect(none.has('testing:settings')).toBe(false);
     expect(none.get('ai-team:mcp')).toEqual({ name: 'ai-team', params: { section: 'mcp' } });
+  });
+
+  // docs/specs/2026-12-27-settings-scopes-modal.md: a project's and a workspace's settings have no address.
+  it('routes to the app settings only; a project’s and a workspace’s open in the modal', () => {
+    const places = cukPlaces(t, { manager: true, projectId: 'p1' }).filter((p) => p.id.startsWith('settings:'));
+    expect(places.filter((p) => 'to' in p).every((p) => p.id.startsWith('settings:app-'))).toBe(true);
+    expect(places.find((p) => p.id === 'settings:project-git')).toMatchObject({ settings: { scope: 'project', section: 'project-git' } });
+    expect(places.find((p) => p.id === 'settings:workspace-members')).toMatchObject({ settings: { scope: 'workspace', section: 'workspace-members' } });
   });
 
   it('names every place once', () => {

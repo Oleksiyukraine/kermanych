@@ -2,6 +2,7 @@
   <q-dialog
     :model-value="modelValue"
     :persistent="persistent"
+    :no-route-dismiss="noRouteDismiss"
     @update:model-value="(v: boolean) => emit('update:modelValue', v)"
   >
     <div class="k-modal" :class="{ 'k-modal--flush': flush }" :style="width ? { width } : undefined">
@@ -27,7 +28,17 @@ import { QDialog } from 'quasar';
 // The only shadowed layer in the system. QDialog supplies the overlay/backdrop
 // mechanics; the panel itself is styled with tokens (1px border, 2px rule under
 // the title, 1px rule above the controls).
-defineProps<{ modelValue: boolean; title: string; persistent?: boolean; width?: string; flush?: boolean }>();
+//
+// `noRouteDismiss`: QDialog closes on ANY change of the address, the query included. A modal opened
+// over a screen that rewrites its own query turns that off and decides for itself.
+defineProps<{
+  modelValue: boolean;
+  title: string;
+  persistent?: boolean;
+  width?: string;
+  flush?: boolean;
+  noRouteDismiss?: boolean;
+}>();
 const emit = defineEmits<{ 'update:modelValue': [value: boolean] }>();
 </script>
 
