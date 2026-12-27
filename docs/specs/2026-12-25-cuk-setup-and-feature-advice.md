@@ -13,8 +13,8 @@
   «Task 2: what was built»; «Task 2: additions» holds what the merged code and the operator's answer
   of 2026-12-27 added to it. The order of the two kinds in one check was changed after task 2, on
   this branch: see «After task 2».
-- **Mockup:** `docs/design/2026-12-25-cuk-advice/setup-card-and-view@1280.png` (on the branch
-  `feature/extend-tsuk-setup-and-usage-hints` only): the yellow frames (①) are the chosen shape; the blue cards (②) are the rejected one.
+- **Mockup:** `docs/design/2026-12-25-cuk-advice/setup-card-and-view@1280.png`: the yellow frames
+  (①) are the chosen shape; the blue cards (②) are the rejected one.
 
 ## Goal
 
