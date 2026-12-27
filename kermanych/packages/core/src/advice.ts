@@ -447,12 +447,14 @@ function dueTip({ settings, feature }: AdviceState, now: number): FeatureTip | u
 }
 
 /**
- * The one card to raise now, if any: the setup of the project worked on last among those that are
- * due, otherwise a feature tip — one with a reason, or else an introduction.
+ * The one card to raise now, if any: a feature tip when its three days have passed — one with a
+ * reason, or else an introduction — otherwise the setup of the project worked on last among those
+ * that are due. The tip goes first because the setup can be due every day (seven projects that lack
+ * something are enough), and would then never leave a check to a tip.
  */
 export function dueAdvice(state: AdviceState, now: number): { kind: "setup"; projectId: string } | { kind: "feature"; tip: FeatureTip } | undefined {
-  const projectId = dueSetup(state, now);
-  if (projectId) return { kind: "setup", projectId };
   const tip = dueTip(state, now);
-  return tip && { kind: "feature", tip };
+  if (tip) return { kind: "feature", tip };
+  const projectId = dueSetup(state, now);
+  return projectId ? { kind: "setup", projectId } : undefined;
 }

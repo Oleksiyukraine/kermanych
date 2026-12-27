@@ -177,9 +177,13 @@ describe("the cadence", () => {
       return raise?.kind === "feature" ? raise.tip.code : raise?.projectId;
     };
 
-    it("one card a check: the setup first when it is due, otherwise a tip", () => {
+    it("one card a check: a tip when its three days have passed, otherwise the setup", () => {
       const tips = [tip("minion")];
-      expect(dueTip({ tips }, { setup: [p("a")] })).toBe("a");
+      expect(dueTip({ tips }, { setup: [p("a")] })).toBe("minion");
+      // The tip's three days have not passed, or no tip is wanted or due: the check is the setup's.
+      expect(dueTip({ tips, raisedAt: ago(3 * DAY - 1) }, { setup: [p("a")] })).toBe("a");
+      expect(dueTip({ tips }, { setup: [p("a")], settings: { setup: true, feature: false } })).toBe("a");
+      expect(dueTip({ tips: [tip("minion", { state: "off" })] }, { setup: [p("a")] })).toBe("a");
       // The day's setup card was already raised, or none is wanted.
       expect(dueTip({ tips }, { setup: [p("a")], raisedAt: ago(DAY - 1) })).toBe("minion");
       expect(dueTip({ tips }, { setup: [p("a")], settings: { setup: false, feature: true } })).toBe("minion");

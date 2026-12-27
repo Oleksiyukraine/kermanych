@@ -11,9 +11,10 @@
   2026-12-24 and 2026-12-25). Task 1 implemented on `feature/add-project-setup-advice` (2026-12-26),
   see «Task 1: what was built». Task 2 implemented on `feature/feature-usage-advice` (2026-12-27), see
   «Task 2: what was built»; «Task 2: additions» holds what the merged code and the operator's answer
-  of 2026-12-27 added to it.
-- **Mockup:** `docs/design/2026-12-25-cuk-advice/setup-card-and-view@1280.png` (on the branch
-  `feature/extend-tsuk-setup-and-usage-hints` only): the yellow frames (①) are the chosen shape; the blue cards (②) are the rejected one.
+  of 2026-12-27 added to it. The order of the two kinds in one check was changed after task 2, on
+  this branch: see «After task 2».
+- **Mockup:** `docs/design/2026-12-25-cuk-advice/setup-card-and-view@1280.png`: the yellow frames
+  (①) are the chosen shape; the blue cards (②) are the rejected one.
 
 ## Goal
 
@@ -164,7 +165,7 @@ Settled with the operator unless marked otherwise.
      «Тестування»); introductions only (a tip would not say why now).
 10. **Tips start at once after the update; there is no warm-up and no backfill.** The counter
     starts empty, so a feature without session history (voice, terminal, session browser, screen
-    capture, «Дослідження», skill import) counts as never used on the first day. The operator
+    capture, the live preview, skill import) counts as never used on the first day. The operator
     chose this knowingly.
     - *Rejected:* two weeks of collecting before the first counter-based tip (my
       recommendation); filling the counter once from `localStorage` traces.
@@ -214,8 +215,8 @@ Settled with the operator unless marked otherwise.
 - **A preview build** (`KERMANYCH_PREVIEW`) has no cloud: cloud-backed items are `unknown`.
 - **Product analytics.** Two events join the tracking plan: `advice_shown` (`kind`, `code`) and
   `advice_action` (`kind`, `code`, `action`: `view` / `open` / `later` / `dismiss` /
-  `mute_item`). Task 2 adds the `Feature` values the counter needs and does not have
-  (`research_message`, and others the call sites show missing).
+  `mute_item`). The counter needs no new `Feature` value: «Дослідження» is read from the sessions
+  (`kind = 'chat'`), and every other counted feature already has one.
 
 ## Implementation
 
@@ -391,7 +392,7 @@ Written after task 1 merged (PR #475), from the merged code and one answer of th
   highest count) and carry its `projectId`, so the feed's scope filter and the button use it. The
   other tips are for the machine.
 - **One card per check.** A check raises a setup card when one is due, otherwise a feature tip,
-  so one check never raises two toasts.
+  so one check never raises two toasts. The order was reversed after task 2: see «After task 2».
 - **The button.** Each tip opens a `cukPlaces()` id (`lib/cuk-places.ts`). A feature with no place
   of its own (the terminal, the session browser, «Знімок у сесію», native sessions) opens «Агенти»,
   and the tip's text says where the control is.
@@ -452,7 +453,8 @@ for every tip `due`, `off` or `unknown`, and `dueAdvice` picks the one card of t
 
 One check raises one card and the setup comes first. With seven or more projects in use that lack
 something and whose cards are left unanswered, a setup card is due every day, so no feature tip is ever
-raised. «Не цікаво» on a card, or the first switch, makes room.
+raised. «Не цікаво» on a card, or the first switch, makes room. Removed after task 2: see «After
+task 2».
 
 ### Verified
 
@@ -473,3 +475,22 @@ raised. «Не цікаво» on a card, or the first switch, makes room.
   preview's database for this.
 - **Not verified live:** the desktop build («Знімок у сесію» and the `desktop` client), the backlog count
   against the real cloud (a preview has none), and the `no_access` row.
+
+## After task 2 (2026-12-27)
+
+Changed on `feature/extend-tsuk-setup-and-usage-hints`, after both tasks merged.
+
+- **In one check a feature tip goes before the setup card** (decided by the operator). `dueAdvice`
+  asks for the tip first: when its 3 days have passed and one is due, the check raises it;
+  otherwise the check is the setup's. One check still raises one card and one toast.
+  - Why: with «setup first», seven or more projects in use that lack something keep a setup card
+    due every day, so a feature tip was never raised. The operator's machine has 9 candidate
+    projects (8 bound with a session in the last 30 days, one with none).
+  - What it costs: on a machine where both are always due, setup cards come two days in three
+    instead of daily, and the first card after the update is a feature tip, the setup card
+    follows the next day.
+  - *Rejected:* each kind on its own clock (two cards and two toasts on some days); leaving the
+    setup first.
+- Two edits of «Task 2: additions» that the merge of task 2 dropped are back: decision 10 names
+  the live preview, not «Дослідження», among the features without history, and the analytics note
+  says the counter needs no new `Feature` value.

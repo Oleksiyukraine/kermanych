@@ -4477,7 +4477,8 @@ Once a day Kermanych checks how fully the projects on this machine are set up an
 features you do not use, and now and then suggests one (spec:
 `docs/specs/2026-12-25-cuk-setup-and-feature-advice.md`). The check is rules over local state, the git
 host and the cloud; it calls no model and spends nothing. One check raises one card at most: a
-project's setup when one is due, otherwise a feature tip.
+feature tip when its 3 days have passed, otherwise a project's setup. The tip goes first so that a
+machine with many unfinished projects, where a setup card is due every day, still gets tips.
 
 #### A project's setup
 
