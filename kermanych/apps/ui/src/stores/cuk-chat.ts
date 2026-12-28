@@ -59,6 +59,7 @@ import { cukBoardRows, cukScheduleRows, cukSessionRows, findSessionByRef } from 
 import { adviceText } from '../lib/advice';
 import { cukPlaces, featureTipPlace, setupItemPlace, type Place } from '../lib/cuk-places';
 import { openPlace } from '../lib/open-place';
+import { switchProject } from '../lib/switch-project';
 import { findProjectByName } from './management-actions';
 import { useAdvice } from './advice';
 import { useAssistantOverlay } from './assistant-overlay';
@@ -498,7 +499,7 @@ export const useCukChat = defineStore('cuk-chat', () => {
           result('warn', globalTr.t('cuk.result.projectMissing', { project: action.project }));
           return;
         }
-        store.selectProject(p.id);
+        switchProject(p.id);
         result('info', globalTr.t('cuk.result.selectedProject', { project: p.name }));
         return;
       }
