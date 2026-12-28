@@ -10,7 +10,8 @@ import { isTracked, reviewCheckActive, type Session, type SessionStatus } from '
 import { shouldNotify } from '@kermanych/core/status';
 // `isTracked` (which sessions are work the operator tracks) is core's (packages/core/src/buckets.ts):
 // the phone of «Пульт» lists exactly the sessions these marks count.
-import { sessionOwner, sessionRepoIds } from './task-repos';
+import { agentsOrder } from './agents-board';
+import { listedUnder, sessionOwner, sessionRepoIds } from './task-repos';
 
 // How many of the project's sessions sit in each state that deserves a mark.
 //   input   — blocked on an interactive question to the operator (`waiting_input`)
@@ -151,6 +152,35 @@ export function isYourTurnEvent(
   if (s.status === 'done' && (s.prPending || reviewCheckActive(s.check))) return false;
   // A «Тестування» run's agent settles on that page; its runs announce nothing here.
   return !s.testRun && shouldNotify(prev, s.status) && isTracked(s, parent);
+}
+
+// Which session a switch to a project opens. Unlike the mark's order, a failure and an unread
+// result come before a working agent: that one needs nothing from the operator yet.
+const PICK_ORDER: readonly (keyof Attention)[] = ['input', 'error', 'result', 'running'];
+
+// The session of the project that needs the operator most, among those «Агенти» lists under it.
+// Equals — and sessions that need nothing — go by the list's own order, so the pick is the topmost
+// such card; a project's only session is therefore always the pick. `undefined`: the list is empty.
+export function neediestSession(
+  sessions: readonly Session[],
+  projectId: string,
+  parent: (id: string) => Session | undefined,
+  unseen: (s: Session) => boolean,
+): Session | undefined {
+  const listed = sessions.filter(
+    (s) => isTracked(s, parent) && listedUnder(sessionRepoIds(sessionOwner(s, parent)), projectId),
+  );
+  let best: Session | undefined;
+  let bestRank = Infinity;
+  for (const s of agentsOrder(listed)) {
+    const state = stateOf(s, unseen);
+    const rank = state ? PICK_ORDER.indexOf(state) : PICK_ORDER.length;
+    if (rank < bestRank) {
+      best = s;
+      bestRank = rank;
+    }
+  }
+  return best;
 }
 
 // The header switcher's mark: everything that needs the operator in the projects they are

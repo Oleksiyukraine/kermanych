@@ -605,6 +605,15 @@ sits one still (never pulsing) mark summed over every project **outside** the cu
 scope, so an agent asking a question in another project shows even when the sidebar is
 hidden. The app version moved from the header to Settings → «Загальне».
 
+**Switching to another project opens the session that needs you most.** This holds for the
+sidebar, the header switcher and ЦУК («перемкни на проєкт…»). The order: a question to you, a
+failure or a merge conflict, a result you have not read, a working agent, then the rest; equals go
+by the «Агенти» list, from the top. A project's only session therefore always opens. Archived and
+merged agents, backlog cards, «Синергія» prototypes and tasks of several repositories do not count,
+because the project's «Агенти» tab does not list them. The tab you are on («Завершені», «Задачі»)
+stays. A click on the project already selected closes the open session. (Spec:
+`docs/specs/2026-12-28-project-switch-opens-session.md`.)
+
 **Focus mode hides the sidebar.** The ⛶ button between «Керманич» and the switcher, or
 <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>\</kbd> anywhere (also while typing in the composer;
 matched by the physical key, so the Ukrainian layout works), slides the left sidebar off

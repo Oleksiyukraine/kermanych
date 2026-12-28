@@ -1799,8 +1799,9 @@ const visibleItems = computed(() =>
 
 // Back to the top whenever the list itself changes meaning: a narrowed list shown from its
 // middle hides its best matches above the fold, and a bucket switch that kept the old scroll
-// offset would open the new list somewhere in its past.
-watch([query, () => store.selectedBucket], () => {
+// offset would open the new list somewhere in its past. A project switch opens the session that
+// needs the operator most, and a card that waits for them stands at the top.
+watch([query, () => store.selectedBucket, () => store.selectedProjectId], () => {
   if (boardEl.value) boardEl.value.scrollTop = 0;
 });
 

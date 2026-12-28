@@ -694,6 +694,7 @@ import { isPlatform, MANAGEMENT_DEFAULT_SECTION, MINION_AGENT_ID } from '@kerman
 import { canDropProject, sessionScopedProjectIds } from '../lib/scope';
 import { PLATFORM_CHOICES } from '../lib/settings';
 import { attentionViews, attentionOutside, describeAttention, levelOf, sumAttention, yourTurnCount, NO_ATTENTION, reuseAttention, type Attention, type AttentionViews } from '../lib/attention';
+import { switchProject } from '../lib/switch-project';
 import { dockBadgeOn } from '../lib/dock';
 import { theme, toggleTheme } from '../lib/theme';
 import type { KTheme } from '@kermanych/tokens';
@@ -1002,8 +1003,9 @@ watch(
 // /agents from any non-project-scoped view, which meant the team board threw the operator
 // out the moment they touched the tree; both the board and Агенти read the scope, so there
 // is nothing left for a navigation to fix.
+// A switch to another project also opens the session that needs the operator most.
 function selectProject(id: string): void {
-  store.selectProject(id);
+  switchProject(id);
 }
 function selectWorkspace(id: string): void {
   store.selectWorkspace(id);

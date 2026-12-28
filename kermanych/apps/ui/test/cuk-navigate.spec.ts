@@ -19,6 +19,7 @@ const local = reactive({
   selectedWorkspaceId: 'w' as string | undefined,
   selectedProjectId: 'a' as string | undefined,
   selectProject: (id: string) => void (local.selectedProjectId = id),
+  selectSession: () => undefined,
   selectWorkspace: (id?: string) => {
     local.selectedWorkspaceId = id;
     local.selectedProjectId = undefined;
@@ -41,6 +42,7 @@ vi.mock('../src/lib/api', () => ({
   },
 }));
 vi.mock('../src/stores/orchestrator', () => ({ useOrchestrator: () => local }));
+vi.mock('../src/stores/seen', () => ({ useSeen: () => ({ isUnseen: () => false }) }));
 vi.mock('../src/stores/projects', () => ({
   useProjects: () => ({
     projects: rows,
