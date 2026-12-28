@@ -397,6 +397,9 @@ export const uk = {
       // listed under the workspace only. The row above the list (and on Дошка under «Проєкти»).
       sharedHint: 'Спільні задачі з іншими репозиторіями: {n} — у воркспейсі →',
       sharedTip: 'Задача на кілька репозиторіїв — одна сесія для всіх, тому її видно лише у воркспейсі',
+      // The author of the delegated tasks below, when its own card is not in the list.
+      authorTip: 'Задачі нижче доручила ця сесія. Її картки немає в цьому списку — натисніть, щоб відкрити',
+      authorAria: 'Відкрити сесію, що доручила задачі нижче: {name}',
     },
     bucket: {
       agents: 'Агенти',
@@ -413,6 +416,7 @@ export const uk = {
     detail: {
       openParent: 'Відкрити батьківського агента',
       openParentAria: 'Відкрити батьківського агента: {name}',
+      openAuthor: 'Відкрити сесію, що доручила цю задачу: {name}',
       close: 'Закрити',
       blank: 'Виберіть сесію зі списку.',
       logEmpty: 'Журнал порожній.',

@@ -1,12 +1,13 @@
 // apps/ui/src/lib/agentMap.ts
 // «Карта агентів» (spec docs/specs/2026-10-22-agent-map.md): every agent on this machine as
-// one top-down tree — workspace → project → session → fork → subagent → nested subagent.
+// one top-down tree — workspace → project → session → fork or delegated task → subagent →
+// nested subagent.
 // The decisions (what is on the map, what starts folded, where each node sits) live here as
 // pure functions, because apps/ui has no component tests (see lib/scope.ts:1-3); AgentMap.vue
 // only hands the result to Vue Flow.
 import { ACTIVE_STATUSES, bucketOf, type Bucket, type Session, type SubagentNode } from '@kermanych/core';
 import { readBucket } from './buckets';
-import { byNewestLaunch } from './agents-board';
+import { byNewestLaunch, hostOf } from './agents-board';
 
 // The chips above the map: the «Агенти» tabs minus «Задачі» — a backlog card has no agent
 // behind it. Same rule as the tabs (bucketOf), so a fork follows its parent's bucket.
@@ -51,7 +52,8 @@ export type MapInput = {
 type Base = { id: string; children: TreeNode[] };
 export type WorkspaceNode = Base & { kind: 'workspace'; workspace: MapWorkspace | null; active: number };
 export type ProjectNode = Base & { kind: 'project'; projectId: string; name: string; color: string | undefined; active: number };
-export type SessionNode = Base & { kind: 'session'; session: Session };
+// `away`: the project of an executor drawn under an author from another one.
+export type SessionNode = Base & { kind: 'session'; session: Session; away?: string };
 export type SubagentTreeNode = Base & { kind: 'subagent'; sessionId: string; subagent: SubagentNode };
 export type TreeNode = WorkspaceNode | ProjectNode | SessionNode | SubagentTreeNode;
 export type NodeKind = TreeNode['kind'];
@@ -120,14 +122,18 @@ export function buildAgentTree(input: MapInput): WorkspaceNode[] {
   for (const s of shown) {
     sessionNodes.set(s.id, { kind: 'session', id: sessionNodeId(s.id), session: s, children: [] });
   }
-  // Forks first (newest first, as `shown`), then the subagents the session itself spawned.
+  const projectNames = new Map(input.projects.map((p) => [p.id, p.name]));
+  // Forks and the tasks the session delegated first (newest first, as `shown`), then the subagents
+  // it spawned itself.
   const projectRoots = new Map<string, SessionNode[]>();
   for (const s of shown) {
     const node = sessionNodes.get(s.id)!;
-    const p = s.parentSessionId;
-    // A fork whose parent is not on the map (a chat, or filtered out) stands on its own.
-    if (p && p !== s.id && shownIds.has(p)) sessionNodes.get(p)!.children.push(node);
-    else {
+    const p = hostOf(s);
+    // One whose parent or author is not on the map (a chat, or filtered out) stands on its own.
+    if (p && p !== s.id && shownIds.has(p)) {
+      if (s.delegatedBy && byId.get(p)!.projectId !== s.projectId) node.away = projectNames.get(s.projectId) ?? input.unknownProject;
+      sessionNodes.get(p)!.children.push(node);
+    } else {
       const list = projectRoots.get(s.projectId) ?? [];
       list.push(node);
       projectRoots.set(s.projectId, list);
@@ -137,7 +143,6 @@ export function buildAgentTree(input: MapInput): WorkspaceNode[] {
     node.children.push(...subagentChildren(node.session.id, input.subagents[node.session.id] ?? []));
   }
 
-  const projectNames = new Map(input.projects.map((p) => [p.id, p.name]));
   const workspaceById = new Map(input.workspaces.map((w) => [w.id, w]));
   const byWorkspace = new Map<string | null, ProjectNode[]>();
   for (const [projectId, children] of projectRoots) {

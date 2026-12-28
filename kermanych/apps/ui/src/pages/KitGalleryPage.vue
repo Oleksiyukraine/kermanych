@@ -448,12 +448,12 @@
           :usage="{ input: 9800, output: 4100, cacheRead: 480000, cacheWrite: 27000, cost: 1.41 }"
         />
         <KSessionCard
-          fork branch="" :title="t('kit.gallery.sessionCard.forkTitle')" :time="t('kit.gallery.sessionCard.forkTime')" status="thinking"
+          :depth="1" branch="" :title="t('kit.gallery.sessionCard.forkTitle')" :time="t('kit.gallery.sessionCard.forkTime')" status="thinking"
           :status-line="t('kit.gallery.sessionCard.forkStatus')" model="haiku"
           :usage="{ input: 410, output: 180, cacheRead: 6200, cacheWrite: 0, cost: 0.004 }"
         />
         <KSessionCard
-          fork branch="" :title="t('kit.gallery.sessionCard.reviewTitle')" :time="t('kit.gallery.sessionCard.reviewTime')" status="done"
+          :depth="1" branch="" :title="t('kit.gallery.sessionCard.reviewTitle')" :time="t('kit.gallery.sessionCard.reviewTime')" status="done"
           :status-line="t('kit.gallery.sessionCard.reviewStatus')" model="opus-5" selected
           :usage="{ input: 7400, output: 2900, cacheRead: 132000, cacheWrite: 9600, cost: 0.88 }"
         />
