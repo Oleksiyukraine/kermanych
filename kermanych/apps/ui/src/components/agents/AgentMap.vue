@@ -68,6 +68,7 @@
             </span>
             <span class="agent-map__line">{{ sessionLine(data.node.session) }}</span>
             <span class="agent-map__meta mono">
+              <span v-if="data.node.away" class="agent-map__away">{{ data.node.away }}</span>
               <KHarnessMark v-if="data.node.session.kind !== 'task'" :harness="sessionLaunchMode(data.node.session)" />
               <KAnalysisMark v-if="data.node.session.deepAnalysis" />
               <KMarketerMark v-if="data.node.session.marketer" />
@@ -726,6 +727,15 @@ const FoldToggle = defineComponent({
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+// The project of an executor under an author from another one: the project node above is not its own.
+.agent-map__away {
+  flex: none;
+  max-width: 50%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--k-text);
 }
 
 .agent-map__model + .agent-map__spend::before {

@@ -131,69 +131,153 @@ export function needsHuman(s: Session): boolean {
 }
 
 /**
- * The order of the «Агенти» tab: the rows that need a human first, then the rest, each part
- * in launch order. A card moves only when it enters or leaves the first part — exactly the
- * moment worth noticing — and two agents working at once never trade places.
- *
- * A fork stays right under its parent, so it is the FAMILY that is ranked: a parent leads the
- * first part when it or any fork under it needs the operator (a discussion waiting for an
- * answer is the operator's business as much as its parent's question). Inside a family the
- * forks follow in launch order. A fork whose parent is not in `rows` heads its own family.
+ * The session a row hangs off: the agent it was forked from (a discussion, a review), or the
+ * author whose agent delegated its task («Доручення»). A delegated task's session is independent
+ * everywhere else — it has a branch, a worktree and a tab of its own — so this link only says
+ * where it is SHOWN (docs/specs/2026-12-28-agents-grouped-by-author.md).
  */
-export function agentsOrder(rows: readonly Session[]): Session[] {
-  const ids = new Set(rows.map((s) => s.id));
-  const children = new Map<string, Session[]>();
-  const heads: Session[] = [];
-  for (const s of rows) {
-    const parent = s.parentSessionId;
-    if (parent && ids.has(parent)) {
-      const list = children.get(parent);
-      if (list) list.push(s);
-      else children.set(parent, [s]);
-    } else {
-      heads.push(s);
-    }
-  }
-  const rank = new Map<string, number>(
-    heads.map((h) => [h.id, needsHuman(h) || children.get(h.id)?.some(needsHuman) ? 0 : 1]),
-  );
-  heads.sort((a, b) => rank.get(a.id)! - rank.get(b.id)! || byNewestLaunch(a, b));
-  const out: Session[] = [];
-  for (const head of heads) {
-    out.push(head);
-    const forks = children.get(head.id);
-    if (forks) out.push(...forks.sort(byNewestLaunch));
-  }
-  return out;
+export function hostOf(s: Session): string | undefined {
+  return s.parentSessionId ?? s.delegatedBy;
 }
 
-/** How a row of the board hangs in the one-level fork tree — what KSessionCard draws. */
-export interface ForkMark {
-  // A branch of the agent above it: indented and tied back to it by an elbow.
-  fork: boolean;
-  // A fork with a sibling right under it: the spine runs on to that sibling.
-  continues: boolean;
+function pushTo(map: Map<string, Session[]>, key: string, s: Session): void {
+  const list = map.get(key);
+  if (list) list.push(s);
+  else map.set(key, [s]);
 }
 
 /**
- * The fork marks of an ordered run of rows. Both board orders (agentsOrder and the other tabs'
- * parent-then-children sweep) put every fork right under its parent and its siblings, and only
- * an agent can be forked (supervisor branchSession), so a row is a fork exactly when its parent
- * is the nearest non-fork row above it. A fork whose parent is not there — in another tab, or
- * swept to the end as an orphan — is a plain row: an elbow would tie it to a stranger.
+ * Rows as FAMILIES: every row right under the one it hangs off. `by` orders the families and the
+ * rows inside them; a family with a row that `leads`, at any level, goes before those without.
+ *
+ * Under an author its own forks come first — they are its conversation — then its executors, where
+ * the ones that lead go first again: the fifth executor's question must not wait under four quiet
+ * ones. Forks keep `by` alone.
+ *
+ * Executors whose author is not in `rows` (a research, another project, another tab, filtered
+ * out) stay one family, placed by its first row. A fork without its parent heads its own.
  */
-export function forkMarks(rows: readonly Session[]): ForkMark[] {
-  const marks: ForkMark[] = [];
-  let head: Session | undefined;
+function inFamilies(rows: readonly Session[], by: (a: Session, b: Session) => number, leads: (s: Session) => boolean): Session[] {
+  const ids = new Set(rows.map((s) => s.id));
+  const children = new Map<string, Session[]>();
+  const handedOver = new Map<string, Session[]>();
+  const families: Session[][] = [];
   for (const s of rows) {
-    const fork = !!head && !!s.parentSessionId && s.parentSessionId === head.id;
-    if (!fork) head = s;
-    marks.push({ fork, continues: false });
+    const host = hostOf(s);
+    if (host && ids.has(host)) pushTo(children, host, s);
+    else if (host && !s.parentSessionId) pushTo(handedOver, host, s);
+    else families.push([s]);
   }
-  for (let i = 0; i + 1 < marks.length; i++) {
-    if (marks[i]!.fork && marks[i + 1]!.fork) marks[i]!.continues = true;
+  families.push(...handedOver.values());
+
+  const leading = (s: Session): boolean => leads(s) || !!children.get(s.id)?.some(leading);
+  const rank = new Map(rows.map((s) => [s.id, leading(s) ? 0 : 1]));
+  const ranked = (a: Session, b: Session): number => rank.get(a.id)! - rank.get(b.id)! || by(a, b);
+  const siblings = (a: Session, b: Session): number =>
+    Number(!!a.delegatedBy) - Number(!!b.delegatedBy) || (a.delegatedBy ? ranked(a, b) : by(a, b));
+
+  const out: Session[] = [];
+  const place = (s: Session): void => {
+    out.push(s);
+    children.get(s.id)?.sort(siblings).forEach(place);
+  };
+  for (const family of families) family.sort(ranked);
+  families.sort((a, b) => ranked(a[0]!, b[0]!));
+  for (const family of families) family.forEach(place);
+  return out;
+}
+
+/**
+ * The order of the «Агенти» tab: the families that need a human first, then the rest, each part
+ * in launch order. A card moves only when it enters or leaves the first part — exactly the
+ * moment worth noticing — and two agents working at once never trade places. An author keeps its
+ * slot when it delegates one more task: the new card appears under it.
+ */
+export function agentsOrder(rows: readonly Session[]): Session[] {
+  return inFamilies(rows, byNewestLaunch, needsHuman);
+}
+
+/**
+ * The order of the other tabs: the freshest family first. They hold work that has stopped moving,
+ * so recency is stable there and means «the one that finished last leads».
+ */
+export function historyOrder(rows: readonly Session[]): Session[] {
+  return inFamilies(rows, byNewestSession, () => false);
+}
+
+/** How a row of the board hangs in its family — what KSessionCard draws. */
+export interface BranchMark {
+  // 0: on its own. 1: hangs off the author or the agent above it. 2: a fork of a level-1 row.
+  depth: 0 | 1 | 2;
+  // A sibling follows: the spine runs on to it.
+  continues: boolean;
+  // Level 2 only: the family's own spine runs past this row to a later level-1 one.
+  rail: boolean;
+  // The first of the executors whose author is not in the list: the row that names it goes above.
+  author?: string;
+}
+
+/**
+ * The marks of an ordered run of rows. Both orders put a row right under the one it hangs off, and
+ * neither an executor delegates nor a fork forks, so two levels are all there is. A fork whose
+ * parent is not there is a plain row: an elbow would tie it to a stranger. So are the executors of
+ * a deleted author (`known` says no), which nothing on screen could name.
+ */
+export function branchMarks(rows: readonly Session[], known: (id: string) => boolean): BranchMark[] {
+  const marks: BranchMark[] = [];
+  let root: string | undefined;
+  let branch: string | undefined;
+  for (const s of rows) {
+    const host = hostOf(s);
+    if (host && host === branch) {
+      marks.push({ depth: 2, continues: false, rail: false });
+      continue;
+    }
+    if (host && host === root) {
+      marks.push({ depth: 1, continues: false, rail: false });
+      branch = s.id;
+    } else if (host && !s.parentSessionId && known(host)) {
+      marks.push({ depth: 1, continues: false, rail: false, author: host });
+      root = host;
+      branch = s.id;
+    } else {
+      marks.push({ depth: 0, continues: false, rail: false });
+      root = s.id;
+      branch = undefined;
+    }
+  }
+  // From the bottom up, so each row knows whether a sibling of either level follows it.
+  let more1 = false;
+  let more2 = false;
+  for (let i = marks.length - 1; i >= 0; i--) {
+    const m = marks[i]!;
+    if (m.depth === 2) {
+      m.continues = more2;
+      m.rail = more1;
+      more2 = true;
+    } else {
+      m.continues = m.depth === 1 && more1;
+      more1 = m.depth === 1 && !m.author;
+      more2 = false;
+    }
   }
   return marks;
+}
+
+/**
+ * The rows of each project, for the headings under a workspace scope, in the order of `rows`. A
+ * family is never split: an executor working in another project stays under its author.
+ */
+export function familiesByProject(rows: readonly Session[]): Map<string, Session[]> {
+  const ids = new Set(rows.map((s) => s.id));
+  const groups = new Map<string, Session[]>();
+  let home = '';
+  for (const s of rows) {
+    const host = hostOf(s);
+    if (!host || !ids.has(host)) home = s.projectId;
+    pushTo(groups, home, s);
+  }
+  return groups;
 }
 
 /**

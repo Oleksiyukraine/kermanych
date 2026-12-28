@@ -3,13 +3,15 @@ import type { Session } from '@kermanych/core';
 import type { Task } from '@kermanych/cloud';
 import {
   agentsOrder,
+  branchMarks,
   byAgentsGroup,
   byNewestLaunch,
   byNewestSession,
   byNewestTask,
   filterSessions,
   filterTaskCards,
-  forkMarks,
+  familiesByProject,
+  historyOrder,
   newestActivityAt,
 } from '../src/lib/agents-board';
 
@@ -218,6 +220,57 @@ describe('agentsOrder', () => {
     const live = session({ id: 'live', createdAt: at(2) });
     expect(agentsOrder([live, orphan]).map((s) => s.id)).toEqual(['orphan', 'live']);
   });
+
+  // Two authors at work at once: each executor under its own, whatever order they were launched in.
+  it('keeps the executors of delegated tasks under their authors', () => {
+    const rows = [
+      session({ id: 'b2', delegatedBy: 'b', createdAt: at(9) }),
+      session({ id: 'a2', delegatedBy: 'a', createdAt: at(8) }),
+      session({ id: 'b1', delegatedBy: 'b', createdAt: at(7) }),
+      session({ id: 'a1', delegatedBy: 'a', createdAt: at(6) }),
+      session({ id: 'a1-review', kind: 'review', parentSessionId: 'a1', createdAt: at(10) }),
+      session({ id: 'solo', createdAt: at(5) }),
+      session({ id: 'b', createdAt: at(4) }),
+      session({ id: 'b-talk', kind: 'discussion', parentSessionId: 'b', createdAt: at(5) }),
+      session({ id: 'a', createdAt: at(3) }),
+    ];
+    expect(agentsOrder(rows).map((s) => s.id)).toEqual(['solo', 'b', 'b-talk', 'b2', 'b1', 'a', 'a2', 'a1', 'a1-review']);
+  });
+
+  // The question of an executor, or of its own fork, lifts the family and leads the executors.
+  it('lifts a family by an executor that needs a human and puts it first among the executors', () => {
+    const rows = [
+      session({ id: 'fresh', createdAt: at(9) }),
+      session({ id: 'author', createdAt: at(1) }),
+      session({ id: 'late', delegatedBy: 'author', createdAt: at(8) }),
+      session({ id: 'asks', delegatedBy: 'author', createdAt: at(2) }),
+      session({ id: 'asks-talk', kind: 'discussion', status: 'waiting_input', parentSessionId: 'asks', createdAt: at(3) }),
+    ];
+    expect(agentsOrder(rows).map((s) => s.id)).toEqual(['author', 'asks', 'asks-talk', 'late', 'fresh']);
+  });
+
+  // A research, or an author in another project or tab, is not among the rows.
+  it('keeps the executors of an unlisted author together', () => {
+    const rows = [
+      session({ id: 'x2', delegatedBy: 'research', createdAt: at(8) }),
+      session({ id: 'solo', createdAt: at(6) }),
+      session({ id: 'x1', delegatedBy: 'research', createdAt: at(2) }),
+    ];
+    expect(agentsOrder(rows).map((s) => s.id)).toEqual(['x2', 'x1', 'solo']);
+  });
+});
+
+describe('historyOrder', () => {
+  it('leads with the family that finished last, a crash in it or not', () => {
+    const rows = [
+      session({ id: 'crashed', status: 'error', lastActivityAt: at(1) }),
+      session({ id: 'author', status: 'merged', lastActivityAt: at(3) }),
+      session({ id: 'x1', status: 'merged', delegatedBy: 'author', lastActivityAt: at(4) }),
+      session({ id: 'x2', status: 'merged', delegatedBy: 'author', lastActivityAt: at(9) }),
+      session({ id: 'recent', status: 'merged', lastActivityAt: at(5) }),
+    ];
+    expect(historyOrder(rows).map((s) => s.id)).toEqual(['recent', 'author', 'x2', 'x1', 'crashed']);
+  });
 });
 
 describe('byAgentsGroup', () => {
@@ -231,25 +284,81 @@ describe('byAgentsGroup', () => {
   });
 });
 
-describe('forkMarks', () => {
+describe('familiesByProject', () => {
+  // An executor in another repository belongs to its author's heading; without the author it is
+  // its own project's.
+  it('never splits an author from its executors', () => {
+    const rows = [
+      session({ id: 'author', projectId: 'fe' }),
+      session({ id: 'x', projectId: 'be', delegatedBy: 'author' }),
+      session({ id: 'x-review', projectId: 'be', kind: 'review', parentSessionId: 'x' }),
+      session({ id: 'y', projectId: 'be', delegatedBy: 'research' }),
+      session({ id: 'z', projectId: 'fe', delegatedBy: 'research' }),
+    ];
+    const groups = [...familiesByProject(rows)].map(([id, list]) => [id, list.map((s) => s.id)]);
+    expect(groups).toEqual([
+      ['fe', ['author', 'x', 'x-review', 'z']],
+      ['be', ['y']],
+    ]);
+  });
+});
+
+describe('branchMarks', () => {
   const fork = (id: string, parent: string) =>
     session({ id, kind: 'discussion', parentSessionId: parent });
+  const executor = (id: string, author: string) => session({ id, delegatedBy: author });
+  const known = () => true;
+  const plain = { depth: 0, continues: false, rail: false };
 
   // Siblings read as one bracket: every fork but the last carries the spine on.
   it('ties the forks under their parent and ends the spine at the last one', () => {
     const rows = [session({ id: 'p' }), fork('f1', 'p'), fork('f2', 'p'), session({ id: 'next' })];
-    expect(forkMarks(rows)).toEqual([
-      { fork: false, continues: false },
-      { fork: true, continues: true },
-      { fork: true, continues: false },
-      { fork: false, continues: false },
+    expect(branchMarks(rows, known)).toEqual([
+      plain,
+      { depth: 1, continues: true, rail: false },
+      { depth: 1, continues: false, rail: false },
+      plain,
     ]);
   });
 
-  // Orphans are swept to the end of the other tabs' list, often next to an unrelated agent
-  // or to a sibling orphan; an elbow there would claim a parent that is not on screen.
+  // The author's spine has to pass an executor's own forks to reach the next executor, and must
+  // not run on past the last one.
+  it('hangs an executor’s forks one level deeper, with the author’s spine running past them', () => {
+    const rows = [
+      session({ id: 'p' }),
+      executor('x1', 'p'), fork('x1-a', 'x1'), fork('x1-b', 'x1'),
+      executor('x2', 'p'), fork('x2-a', 'x2'),
+      session({ id: 'next' }),
+    ];
+    expect(branchMarks(rows, known)).toEqual([
+      plain,
+      { depth: 1, continues: true, rail: false },
+      { depth: 2, continues: true, rail: true },
+      { depth: 2, continues: false, rail: true },
+      { depth: 1, continues: false, rail: false },
+      { depth: 2, continues: false, rail: false },
+      plain,
+    ]);
+  });
+
+  // Two unlisted authors in a row: each family gets its own heading and its own spine.
+  it('names an author that is not in the list once, above its executors', () => {
+    const rows = [executor('x1', 'r1'), executor('x2', 'r1'), executor('y1', 'r2')];
+    expect(branchMarks(rows, known)).toEqual([
+      { depth: 1, continues: true, rail: false, author: 'r1' },
+      { depth: 1, continues: false, rail: false },
+      { depth: 1, continues: false, rail: false, author: 'r2' },
+    ]);
+  });
+
+  it('leaves the executors of a deleted author plain rows', () => {
+    expect(branchMarks([executor('x1', 'gone'), executor('x2', 'gone')], () => false)).toEqual([plain, plain]);
+  });
+
+  // An orphan may stand next to an unrelated agent or to a sibling orphan; an elbow there would
+  // claim a parent that is not on screen.
   it('leaves a fork whose parent is not directly above it a plain row', () => {
     const rows = [session({ id: 'other' }), fork('o1', 'gone'), fork('o2', 'gone')];
-    expect(forkMarks(rows).map((m) => m.fork)).toEqual([false, false, false]);
+    expect(branchMarks(rows, known)).toEqual([plain, plain, plain]);
   });
 });

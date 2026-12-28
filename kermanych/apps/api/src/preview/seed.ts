@@ -234,8 +234,8 @@ export function seedDemo(registry: RegistryService): void {
   // decision, one runs, one is merged with the executor's report. The preview has no conversations,
   // so the cards show on the «Доручення» tab. The executors hold their cards' ids, or the service
   // would read them as deleted.
-  const executor = (name: string, branch: string, status: SessionStatus, taskId: string) => {
-    const s = registry.createSession({ projectId: acme.id, taskId, name, task: name, worktreePath: "", branch, status, model: "haiku", effort: "low" });
+  const executor = (name: string, branch: string, status: SessionStatus, taskId: string, projectId = acme.id) => {
+    const s = registry.createSession({ projectId, taskId, name, task: name, worktreePath: "", branch, status, model: "haiku", effort: "low" });
     registry.addUsage(s.id, { input: 2_100, output: 1_400, cacheRead: 64_000, cacheWrite: 4_200, cost: 0.17 });
     return s.id;
   };
@@ -279,6 +279,32 @@ export function seedDemo(registry: RegistryService): void {
       },
     ],
   });
+
+  // A second author with executors of near-identical names, so the board has two families to tell
+  // apart (docs/specs/2026-12-28-agents-grouped-by-author.md): one executor asks the operator and
+  // carries a branch of its own, so the author's spine runs past that branch to the next executor;
+  // one works in the other project, away from its author.
+  const store = acmeIds.get("Рефактор стора")!;
+  const handOver = (title: string, branch: string, status: SessionStatus, projectId = acme.id): string => {
+    const taskId = randomUUID();
+    const executorId = executor(title, branch, status, taskId, projectId);
+    registry.saveDelegation({
+      ...registry.addDelegation(store, { title, text: `${title}: винести стан в окремий модуль стора.`, projectIds: [projectId], findingIds: [] }),
+      status: "running",
+      model: "haiku",
+      effort: "low",
+      taskId,
+      executorId,
+    });
+    return executorId;
+  };
+  handOver("Рефактор стора: кошик", "refactoring/store-cart", "tool");
+  const catalog = handOver("Рефактор стора: каталог", "refactoring/store-catalog", "waiting_input");
+  registry.createSession({
+    projectId: acme.id, name: "ревізія: Рефактор стора: каталог", task: "Рефактор стора: каталог", worktreePath: "", branch: "",
+    worktree: false, status: "done", kind: "review", parentSessionId: catalog, model: "opus-5",
+  });
+  handOver("Рефактор стора: типи", "refactoring/store-types", "thinking", kmq.id);
 
   // A second project so the project switcher has something to switch to.
   const kmqRows: Demo[] = [

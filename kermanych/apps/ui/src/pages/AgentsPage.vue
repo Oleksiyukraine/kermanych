@@ -123,6 +123,21 @@
             <p v-else-if="item.kind === 'note'" class="agents__note agents__note--stranded mono">
               {{ t('agents.board.stranded') }}
             </p>
+            <!-- Executors whose author is not in this list — a research, another project or tab,
+                 a search — still read as one family: this row names the author and opens it. -->
+            <button
+              v-else-if="item.kind === 'author'"
+              type="button"
+              class="agents__author"
+              v-tip="t('agents.board.authorTip')"
+              :aria-label="t('agents.board.authorAria', { name: item.session.name })"
+              @click="openSession(item.session)"
+            >
+              <span class="agents__author-label">{{ t('agents.session.delegatedBy') }}</span>
+              <KStatusDot :status="item.session.status" />
+              <span class="agents__author-name">{{ item.session.name }}</span>
+              <span aria-hidden="true">→</span>
+            </button>
             <!-- `branch` is deliberately EMPTY for a card, and must stay empty: KSessionCard
                  heads the card with `branch || title`, so anything passed wins over the title.
                  A card's `branch` is its BASE branch («Базова гілка»), seeded from the project
@@ -153,13 +168,15 @@
               @click="openLauncher(item.card)"
               @remove="onDeleteCard(item.card)"
             />
-            <!-- A discussion/review branch sits right under its agent (boardRows/agentsOrder
-                 keep it there) and draws as its fork: indented, tied back by an elbow. -->
+            <!-- A discussion or a review sits right under its agent, and the executor of a
+                 delegated task under its author (lib/agents-board.ts keeps them there), drawn as a
+                 branch: indented, tied back by an elbow. -->
             <KSessionCard
               v-else-if="item.kind === 'session'"
-              :repos="reposLabel(sessionRepoIds(item.session))"
-              :fork="item.fork"
-              :fork-continues="item.forkContinues"
+              :repos="item.repos"
+              :depth="item.mark.depth"
+              :fork-continues="item.mark.continues"
+              :fork-rail="item.mark.rail"
               :branch="item.session.branch"
               :title="item.session.name"
               :time="renderTime(t, relativeTime(item.session.lastActivityAt, now))"
@@ -243,6 +260,19 @@
             >
               <span class="agents__detail-parent-mark" aria-hidden="true">↑</span>
               <span class="agents__detail-parent-name mono">{{ parentOfSelected.branch || parentOfSelected.name }}</span>
+            </button>
+            <!-- The executor of a delegated task names its author the same way. By name, not by
+                 branch: the author is a task of its own, and a research has no branch. -->
+            <button
+              v-else-if="delegationAuthor"
+              type="button"
+              class="agents__detail-parent"
+              v-tip="t('agents.detail.openAuthor', { name: delegationAuthor.name })"
+              :aria-label="t('agents.detail.openAuthor', { name: delegationAuthor.name })"
+              @click="openSession(delegationAuthor)"
+            >
+              <span class="agents__detail-parent-mark" aria-hidden="true">↑</span>
+              <span class="agents__detail-parent-name">{{ delegationAuthor.name }}</span>
             </button>
             <KStatusDot :status="selectedSession.status" />
             <input
@@ -1336,14 +1366,16 @@ import { myBacklogTasks, type NewTaskMode } from '../lib/tasks-view';
 import { planBacklogPublication } from '../lib/publish-backlog';
 import {
   agentsOrder,
+  branchMarks,
   byAgentsGroup,
-  byNewestSession,
   byNewestTask,
+  familiesByProject,
   filterSessions,
   filterTaskCards,
-  forkMarks,
+  historyOrder,
   newestActivityAt,
   newestUpdateAt,
+  type BranchMark,
 } from '../lib/agents-board';
 import KPanel from 'components/kit/KPanel.vue';
 import KRequestBlock from 'components/kit/KRequestBlock.vue';
@@ -1598,38 +1630,14 @@ const scopedSessions = computed(() =>
   scopedBuckets.value.filter((r) => r.bucket === store.selectedBucket).map((r) => r.session),
 );
 
-// Board order. «Агенти» puts the agents that need the operator first, then the rest, both in
-// LAUNCH order (lib/agents-board.ts agentsOrder): every running agent stamps lastActivityAt on
-// each event, so ordering live rows by it made two agents working at once trade places on
-// every tool call. The other tabs hold work that has stopped moving, so recency there is
-// stable and still means «the one that finished last leads»; each discussion child follows
-// its parent (a one-level tree), and orphans (parent in another tab) still render, at the end.
+// Board order, in families: a discussion or a review under its agent, an executor under the
+// author that delegated its task (lib/agents-board.ts). «Агенти» puts the families that need the
+// operator first, then the rest, both in LAUNCH order: every running agent stamps lastActivityAt
+// on each event, so ordering live rows by it made two agents working at once trade places on
+// every tool call. The other tabs hold work that has stopped moving, so they go by recency.
 const boardRows = computed<Session[]>(() => {
   const matched = filterSessions(scopedSessions.value, query.value);
-  if (agentsTab.value) return agentsOrder(matched);
-  const all = [...matched].sort(byNewestSession);
-  // Children grouped by parent once, in `all`'s order: the archive grows without bound, so no
-  // per-parent scan.
-  const children = new Map<string, Session[]>();
-  for (const s of all) {
-    if (!s.parentSessionId) continue;
-    const list = children.get(s.parentSessionId);
-    if (list) list.push(s);
-    else children.set(s.parentSessionId, [s]);
-  }
-  const out: Session[] = [];
-  const placed = new Set<string>();
-  for (const p of all) {
-    if (p.parentSessionId) continue;
-    out.push(p);
-    placed.add(p.id);
-    for (const c of children.get(p.id) ?? []) {
-      out.push(c);
-      placed.add(c.id);
-    }
-  }
-  for (const s of all) if (!placed.has(s.id)) out.push(s);
-  return out;
+  return agentsTab.value ? agentsOrder(matched) : historyOrder(matched);
 });
 
 // One resolver for a project's label: the LOCAL row's name, which the last successful sync
@@ -1642,27 +1650,20 @@ function projectName(id: string): string {
 // Under a workspace scope the cards come from several projects, and KSessionCard names only
 // the branch — so the project is stated once per run of cards rather than once per card: the
 // column is 300px wide and a per-card label would cost more than it tells. Under a project
-// scope there is one group and no label — the switcher already says which project that is.
+// scope there is one group and no label — the switcher already says which project that is. An
+// executor working in another project stays under its author, and its card names that project.
 //
 // Group ORDER follows the rows' own promise. Under «Агенти» that is the tab's rule one level
 // up — a project with an agent that needs the operator leads, then the newest launch
 // (byAgentsGroup). Elsewhere a project leads on its freshest row, so «newest at the top»
 // holds across the whole column and not merely inside each group — taken from the group's
-// rows rather than from the first one pushed into it, which is not equivalent: a fork may be
-// newer than the parent it follows, and boardRows sweeps orphans to the very END.
+// rows rather than from the first one pushed into it, which is not equivalent: a branch may be
+// newer than the agent it follows.
 const groupByProject = computed(() => !store.selectedProjectId);
 type BoardGroup = { projectId: string; name: string; rows: Session[] };
 const boardGroups = computed<BoardGroup[]>(() => {
-  const groups = new Map<string, BoardGroup>();
-  for (const s of boardRows.value) {
-    let group = groups.get(s.projectId);
-    if (!group) {
-      group = { projectId: s.projectId, name: projectName(s.projectId), rows: [] };
-      groups.set(s.projectId, group);
-    }
-    group.rows.push(s);
-  }
-  const out = [...groups.values()];
+  const out: BoardGroup[] = [];
+  for (const [projectId, rows] of familiesByProject(boardRows.value)) out.push({ projectId, name: projectName(projectId), rows });
   if (agentsTab.value) return out.sort((a, b) => byAgentsGroup(a.rows, b.rows));
   const newest = new Map(out.map((g) => [g.projectId, newestActivityAt(g.rows)]));
   return out.sort((a, b) => newest.get(b.projectId)! - newest.get(a.projectId)!);
@@ -1748,7 +1749,8 @@ type BoardItem =
   | { kind: 'group'; key: string; name: string; lead: boolean }
   | { kind: 'note'; key: string }
   | { kind: 'card'; key: string; card: Task }
-  | { kind: 'session'; key: string; session: Session; fork: boolean; forkContinues: boolean };
+  | { kind: 'author'; key: string; session: Session }
+  | { kind: 'session'; key: string; session: Session; mark: BranchMark; repos: string | undefined };
 
 const boardItems = computed<BoardItem[]>(() => {
   const items: BoardItem[] = [];
@@ -1763,11 +1765,14 @@ const boardItems = computed<BoardItem[]>(() => {
   for (const g of boardGroups.value) {
     if (groupByProject.value)
       items.push({ kind: 'group', key: `sg:${g.projectId}`, name: g.name, lead: !items.length });
-    // A fork and its parent share a project, so a group never splits a family.
-    const marks = forkMarks(g.rows);
+    const marks = branchMarks(g.rows, (id) => !!store.sessionById(id));
     g.rows.forEach((s, i) => {
-      const m = marks[i]!;
-      items.push({ kind: 'session', key: `s:${s.id}`, session: s, fork: m.fork, forkContinues: m.continues });
+      const mark = marks[i]!;
+      const author = store.sessionById(mark.author);
+      // One author's executors may sit under several project headings, so the key names both.
+      if (author) items.push({ kind: 'author', key: `a:${g.projectId}:${author.id}`, session: author });
+      const away = s.delegatedBy && s.projectId !== g.projectId ? projectName(s.projectId) : undefined;
+      items.push({ kind: 'session', key: `s:${s.id}`, session: s, mark, repos: reposLabel(sessionRepoIds(s)) ?? away });
     });
   }
   return items;
@@ -4250,6 +4255,38 @@ function takenOf(d: DocRow): DocReference[] {
 // the row model (BoardItem.lead) rather than of the DOM.
 .agents__group-label--lead {
   padding-top: 0;
+}
+
+// The author of the executors below it, when its own card is not in this list. A line, not a
+// card: it is a way there, and the family's spine starts at its bottom edge.
+.agents__author {
+  display: flex;
+  align-items: center;
+  gap: var(--k-sp-2);
+  width: 100%;
+  // A card's own side padding: the name stands where the cards' names do, right of the spine.
+  padding: var(--k-sp-2) var(--k-sp-3) 0;
+  border: none;
+  background: transparent;
+  text-align: left;
+  font-size: var(--k-fs-sm);
+  color: var(--k-muted);
+  cursor: pointer;
+
+  &:hover { color: var(--k-text); }
+  &:focus-visible { outline: 1px solid var(--k-accent); outline-offset: 2px; }
+}
+
+.agents__author-label {
+  flex: none;
+  color: var(--k-faint);
+}
+
+.agents__author-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 // ── Detail column ─────────────────────────────────────────────────────────

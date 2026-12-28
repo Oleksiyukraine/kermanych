@@ -16,7 +16,7 @@ import type { Session } from "./types";
 // «Агенти» used to be three buckets (Активні / Очікують / Помилки). They were one thing seen
 // at three moments — each has a worktree, a branch and the same card controls — so the split
 // is gone; the card's status dot says which moment, and the list puts the agents that need a
-// human first (apps/ui lib/agents-board.ts byAgentsOrder). Spec: docs/specs/2026-10-29-agents-tab-and-focus-mode.md.
+// human first (apps/ui lib/agents-board.ts agentsOrder). Spec: docs/specs/2026-10-29-agents-tab-and-focus-mode.md.
 export type Bucket = "agents" | "completed" | "tasks";
 
 // A FORK — a discussion or review branch — is bucketed by the agent it was forked off, not

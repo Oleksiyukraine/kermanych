@@ -2,12 +2,14 @@
   <div
     class="k-session-card-host"
     :class="{
-      'k-session-card-host--fork': fork,
-      'k-session-card-host--fork-lit': fork && selected,
-      'k-session-card-host--fork-continues': fork && forkContinues,
+      'k-session-card-host--fork': !!depth,
+      'k-session-card-host--fork-nested': depth === 2,
+      'k-session-card-host--fork-lit': !!depth && selected,
+      'k-session-card-host--fork-continues': !!depth && forkContinues,
       'k-session-card-host--actions': !!$slots.actions,
     }"
   >
+    <span v-if="depth === 2 && forkRail" class="k-session-card-host__rail" aria-hidden="true" />
     <button
       type="button"
       class="k-session-card"
@@ -143,14 +145,17 @@ import type { RepoLoop } from '../../lib/status-line';
 // every frame static.
 // Spec: docs/specs/2026-10-29-agent-list-cards.md (amends 2026-10-28-hermes-theme-and-depth.md, decision 6).
 //
-// `fork` marks the card as a BRANCH of the card above it — a discussion or review session
-// forked off a parent agent's conversation. It is not decoration: the fork is a child in a
-// one-level tree, and without the elbow the list would show it as one more independent
-// agent that merely happens to sit there. The list is expected to keep a fork directly
-// under its parent, alone with its siblings in one container, and to leave `--k-fork-gap`
-// (default `--k-sp-2`) as the vertical gap between them — the spine crosses exactly that.
-// A list that cannot keep the siblings in one container (a virtualised one wraps every row)
-// passes `forkContinues` on every fork but the last, which `:last-child` would decide there.
+// `depth` 1 marks the card as a BRANCH of the card above it: a discussion or review session
+// forked off a parent agent's conversation, or the executor of a task that agent delegated
+// (docs/specs/2026-12-28-agents-grouped-by-author.md). It is not decoration: without the elbow
+// the list would show it as one more independent agent that merely happens to sit there. `depth`
+// 2 is a branch of such a branch — an executor's own review. The list is expected to keep a
+// branch directly under its parent, alone with its siblings in one container, and to leave
+// `--k-fork-gap` (default `--k-sp-2`) as the vertical gap between them — the spine crosses
+// exactly that. A list that cannot keep the siblings in one container (a virtualised one wraps
+// every row) passes `forkContinues` on every branch but the last, which `:last-child` would
+// decide there. `forkRail` draws the first level's spine past a `depth` 2 card, when a later
+// sibling of its parent still hangs off it.
 //
 // `removable` gives the card a ✕ that appears under the cursor and emits `remove` — for a
 // list whose rows are deletable in place, such as the backlog, where the card's own click
@@ -216,8 +221,9 @@ const props = withDefaults(
     // «Не потрібно», the agent's evidence (lib/minion.ts sessionNotNeededReason); absent otherwise.
     notNeeded?: string | undefined;
     selected?: boolean;
-    fork?: boolean;
+    depth?: 0 | 1 | 2;
     forkContinues?: boolean;
+    forkRail?: boolean;
     removable?: boolean;
     removeTitle?: string;
     browsing?: boolean;
@@ -232,7 +238,7 @@ const props = withDefaults(
     loop?: PrLoopState | null | undefined;
     repoLoops?: readonly RepoLoop[];
   }>(),
-  { selected: false, fork: false, forkContinues: false, removable: false, browsing: false, draft: false, findings: 0, pending: false, repoLoops: () => [] },
+  { selected: false, depth: 0, forkContinues: false, forkRail: false, removable: false, browsing: false, draft: false, findings: 0, pending: false, repoLoops: () => [] },
 );
 
 defineEmits<{ click: []; remove: [] }>();
@@ -518,8 +524,10 @@ const spend = computed(() => {
   // Where the elbow meets the card: the label row's centre — the card's own top padding
   // plus half of the 12px label's line box.
   --k-fork-elbow: 21px;
-  --k-fork-trunk: 7px;
-  padding-left: 18px;
+  --k-fork-step: 18px;
+  --k-fork-inset: 0px;
+  --k-fork-trunk: calc(var(--k-fork-inset) + 7px);
+  padding-left: calc(var(--k-fork-inset) + var(--k-fork-step));
 
   &::before,
   &::after {
@@ -541,9 +549,23 @@ const spend = computed(() => {
   &::after {
     left: var(--k-fork-trunk);
     top: var(--k-fork-elbow);
-    width: calc(18px - var(--k-fork-trunk));
+    width: calc(var(--k-fork-step) - 7px);
     height: 1px;
   }
+}
+
+// The second level: one step further in, and the first level's spine passing by on its left.
+.k-session-card-host--fork-nested {
+  --k-fork-inset: var(--k-fork-step);
+}
+
+.k-session-card-host__rail {
+  position: absolute;
+  left: 7px;
+  top: calc(-1 * var(--k-fork-gap, var(--k-sp-2)));
+  bottom: 0;
+  width: 1px;
+  background: var(--k-line-strong);
 }
 
 // Every fork but the last runs its spine on to the next sibling, so several branches of
@@ -558,6 +580,14 @@ const spend = computed(() => {
 .k-session-card-host--fork-lit::before,
 .k-session-card-host--fork-lit::after {
   background: var(--k-accent);
+}
+
+// Only down to its own elbow: below it the spine is the next sibling's.
+.k-session-card-host--fork-lit.k-session-card-host--fork-continues::before {
+  background: linear-gradient(
+    var(--k-accent) calc(var(--k-fork-gap, var(--k-sp-2)) + var(--k-fork-elbow)),
+    var(--k-line-strong) 0
+  );
 }
 
 // A fork's name must not outshout the parent's own name above it.

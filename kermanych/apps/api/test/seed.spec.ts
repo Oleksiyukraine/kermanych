@@ -18,11 +18,18 @@ test("seedDemo populates an empty registry across every status, both modes, and 
   expect(ids.size).toBe(2);
   expect(reg.listSessions().every((s) => ids.has(s.projectId))).toBe(true);
   const sessions = reg.listSessions();
-  expect(sessions.length).toBe(23);
+  expect(sessions.length).toBe(27);
   // «Доручення»: the author shows a waiting, a running and a merged one, its executors name it.
-  const author = sessions.find((s) => s.delegations)!;
+  const author = sessions.find((s) => s.name === "Темна тема")!;
   expect(author.delegations).toEqual({ total: 3, proposed: 1 });
   expect(sessions.filter((s) => s.delegatedBy === author.id).map((s) => s.status)).toEqual(["merged", "thinking"]);
+  // A second author, so the board has two families: one of its executors works in the other
+  // project, one carries a branch of its own.
+  const second = sessions.find((s) => s.name === "Рефактор стора")!;
+  const executors = sessions.filter((s) => s.delegatedBy === second.id);
+  expect(executors.length).toBe(3);
+  expect(executors.filter((s) => s.projectId !== second.projectId).length).toBe(1);
+  expect(executors.filter((e) => sessions.some((s) => s.parentSessionId === e.id)).length).toBe(1);
   // The «Синергія» page lists its sessions only; one is seeded so it has an entry.
   expect(sessions.some((s) => s.kind === "agent" && s.synergy && s.branch.startsWith("synergy/"))).toBe(true);
 
@@ -37,11 +44,11 @@ test("seedDemo populates an empty registry across every status, both modes, and 
   expect(sessions.some((s) => s.archived)).toBe(true);
   expect(sessions.some((s) => !s.worktree)).toBe(true);
 
-  // The board draws a one-level tree, so the seed has to contain one: branches forked off a
+  // The board draws forks under their agent, so the seed has to contain some: branches forked off a
   // parent (both kinds), including an agent with more than one — the case where the fork
   // cards have to read as one bracket rather than a chain hanging off each other.
   const forks = sessions.filter((s) => s.parentSessionId);
-  expect(forks.length).toBe(3);
+  expect(forks.length).toBe(4);
   expect(new Set(forks.map((s) => s.kind))).toEqual(new Set(["discussion", "review"]));
   expect(forks.every((s) => !s.worktree && !s.branch)).toBe(true);
   const perParent = new Map<string, number>();

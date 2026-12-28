@@ -384,6 +384,8 @@ export const en: MessageSchema = {
       removeStranded: 'Delete local task “{name}”',
       sharedHint: 'Tasks shared with other repositories: {n} — in the workspace →',
       sharedTip: 'A task across several repositories is one session for all of them, so it shows in the workspace only',
+      authorTip: 'This session delegated the tasks below. Its card is not in this list — click to open it',
+      authorAria: 'Open the session that delegated the tasks below: {name}',
     },
     bucket: {
       agents: 'Agents',
@@ -400,6 +402,7 @@ export const en: MessageSchema = {
     detail: {
       openParent: 'Open the parent agent',
       openParentAria: 'Open the parent agent: {name}',
+      openAuthor: 'Open the session that delegated this task: {name}',
       close: 'Close',
       blank: 'Pick a session from the list.',
       logEmpty: 'The log is empty.',

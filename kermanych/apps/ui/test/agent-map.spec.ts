@@ -131,6 +131,27 @@ describe('buildAgentTree', () => {
     expect(shape(tree)).toEqual([{ id: 'ws:w1', children: [{ id: 'p:p1', children: [{ id: 's:f' }] }] }]);
   });
 
+  // One tree for one piece of work, also across repositories: the executor says which is its own.
+  it('hangs a delegated task under its author and names its project when it is another one', () => {
+    const tree = buildAgentTree(
+      input({
+        sessions: [
+          session({ id: 'author' }),
+          session({ id: 'same', delegatedBy: 'author', createdAt: '2026-10-22T12:00:00.000Z' }),
+          session({ id: 'other', projectId: 'p2', delegatedBy: 'author', createdAt: '2026-10-22T11:00:00.000Z' }),
+          session({ id: 'alone', delegatedBy: 'off-the-map' }),
+        ],
+      }),
+    );
+    const roots = tree.flatMap((w) => w.children).flatMap((p) => p.children);
+    expect(roots.map((n) => n.id).sort()).toEqual(['s:alone', 's:author']);
+    const author = roots.find((n) => n.id === 's:author')!;
+    expect(author.children.map((n) => [n.id, n.kind === 'session' ? n.away : undefined])).toEqual([
+      ['s:same', undefined],
+      ['s:other', 'FE'],
+    ]);
+  });
+
   it('prunes empty branches and puts projects without a known workspace under «no workspace», last', () => {
     const tree = buildAgentTree(
       input({

@@ -684,18 +684,28 @@ they filter, not in the sidebar:
   but not merged or retired, stopped, crashed or in conflict. The ones that need you
   (`waiting_input`, `error`, `conflict`) come first, then the rest; both parts in launch
   order, so agents working at the same time never trade places. A discussion or review
-  branch stays under its parent and lifts it to the top when it is the one asking. Under a
-  workspace scope a project with such an agent leads.
+  branch, and the executor of a [delegated task](#delegated-tasks-доручення), stays under its
+  parent and lifts it to the top when it is the one asking. Under a workspace scope a project
+  with such an agent leads.
 - «Завершені» — merged and set-aside agents, the history; no count on the tab.
 - «Задачі» — your backlog inbox (below).
 
 A branch is always in its parent's tab, right under its parent, and its card is drawn as the
 parent's fork: indented, tied to the parent by a line (lit while the branch is open), with
 several branches of one agent sharing one bracket. A branch whose parent is not in the list
-(another tab, or filtered out) is a plain card. The count on «Агенти» and «Задачі» is exactly the
-list under it. The magnifier at the end of the row drops a search field under the tabs; it
-stays open while it holds text, folds when you leave it empty, and <kbd>Esc</kbd> or the
-magnifier again clears it. A tab or scope change clears it too.
+(another tab, or filtered out) is a plain card.
+
+An agent that works on a delegated task is drawn the same way, under the session that delegated it,
+so with several sessions delegating at once you see whose agent each one is. Its own discussions and
+reviews go one level deeper. Unlike a branch it keeps a tab of its own: merged, it moves to
+«Завершені» while its author stays in «Агенти». When the author is not in the list (a research,
+another project or tab, a search), a row «Доручив …» above its agents names it and opens it. Under a
+workspace scope an executor working in another project stays under its author, and its card names
+that project.
+
+The count on «Агенти» and «Задачі» is exactly the cards under it. The magnifier at the end of the
+row drops a search field under the tabs; it stays open while it holds text, folds when you leave it
+empty, and <kbd>Esc</kbd> or the magnifier again clears it. A tab or scope change clears it too.
 
 A card is the name and time, the branch, and one row: the status on a single line (hover it for
 the full text when it is cut short), the harness and the «аналіз» / «Посіпака» marks as icons
@@ -2203,9 +2213,10 @@ spawned → their nested subagents.
 - **What is on it.** Chips choose the buckets, the same as the «Агенти» tabs: «Агенти» by
   default, «Завершені» on demand; the choice is remembered (a choice saved before the three
   agent buckets merged reads as «Агенти»). A fork follows its parent's bucket, as in the
-  tabs. Researches and backlog cards are never on the map. A project with nothing under the
-  chips is not drawn; projects outside any workspace you can see hang under «Без
-  воркспейсу».
+  tabs. The executor of a delegated task hangs under its author, and names its project when that is
+  another one; with the author off the map it hangs under its own project. Researches and backlog
+  cards are never on the map. A project with nothing under the chips is not drawn; projects outside
+  any workspace you can see hang under «Без воркспейсу».
 - **Reading it.** Dashed lines mean «belongs to», solid ones «spawned». A working agent has a
   breathing accent frame, and the path down to it flows. A session or subagent whose subtree
   has finished starts folded (▸ +N hidden); ▾/▸ under a card folds it by hand until the window
@@ -3507,7 +3518,8 @@ itself. You no longer carry the text and the report between sessions (spec:
   task form with the same values; «Створити» there leaves a card you can start later, from the
   delegation or from the board. **Відхилити** drops the proposal. The findings the task names become
   filed with that card at once.
-- **The executor** is an ordinary session. Its «Сесія» tab links to the author («Доручив»), and the
+- **The executor** is an ordinary session. In the «Агенти» list it stands under its author, its
+  header («↑ …») and its «Сесія» tab («Доручив») link to the author, and the
   card's description ends with the author's project, branch and session. It is told to report with
   `report_delegation`: a summary, and every departure from the text. It cannot delegate further.
 - **The result.** Kermanych checks a launched task every 2 minutes and when its session changes:
