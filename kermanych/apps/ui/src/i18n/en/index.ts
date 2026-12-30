@@ -1051,7 +1051,7 @@ export const en: MessageSchema = {
       unset: 'not set: {vars} — “AI team → MCP servers”',
       signIn: 'needs a sign-in (OAuth): /mcp in omp',
       token: 'the server rejected the token from {var}. Replace the value of {var} in .env (“AI team → MCP servers” → “Variables” → “Set”) and press “Again”',
-      tokenLiteral: 'the server rejected the token in the Authorization header. Replace it in the server’s definition (“AI team → MCP servers”) and press “Again”',
+      tokenLiteral: 'the server rejected the token in the Authorization header. Replace it in the server’s definition (“AI team → MCP servers”), or in .env if the header takes its value from variables, and press “Again”',
       fails: 'does not start: {error}',
       recheck: 'Again',
       none: '“{project}” has no MCP servers — pick a repository that has them, or add a server in “AI team → MCP servers”.',
@@ -3121,7 +3121,7 @@ export const en: MessageSchema = {
       checkStderr: 'Last stderr lines',
       checkAuth: 'The server requires sign-in (OAuth). Sign in in the agent itself: /mcp in omp or claude, codex mcp login.',
       checkToken: 'The server rejected the token from {var}. Replace the value of {var} in .env («Variables» → «Set») and press «Check» again.',
-      checkTokenLiteral: 'The server rejected the token in the Authorization header. Replace it in the server’s definition and press «Check» again.',
+      checkTokenLiteral: 'The server rejected the token in the Authorization header. Replace it in the server’s definition, or in .env if the header takes its value from variables, and press «Check» again.',
       // A local server whose command Kermanych does not find on this machine
       // (docs/specs/2026-12-15-mcp-missing-command.md).
       missingCommand: {
@@ -3250,7 +3250,8 @@ export const en: MessageSchema = {
       unchecked: 'not checked',
       signIn: 'Sign-in needed: /mcp in omp or claude',
       token: 'The server rejected the token from {var}. Replace the value of {var} in .env (“MCP servers” → “Variables” → “Set”) and press “Check” again.',
-      tokenLiteral: 'The server rejected the token in the Authorization header. Replace it in the server’s definition (“MCP servers”) and press “Check” again.',
+      tokenLiteral: 'The server rejected the token in the Authorization header. Replace it in the server’s definition (“MCP servers”), or in .env if the header takes its value from variables, and press “Check” again.',
+      unset: 'Not set: {vars}. Set it in “MCP servers” → “Variables” → “Set” and press “Check” again.',
     },
     // «Агенти»: the short list and a page per agent (docs/specs/2026-11-03-ai-team-agent-pages.md).
     agents: {
@@ -5545,7 +5546,7 @@ export const en: MessageSchema = {
     mcpServerSignIn: '{name}: OAuth sign-in required',
     // One whose token the service turned down, by the variable or in the header itself.
     mcpServerToken: '{name}: the server rejected the token from {var}, replace the value of {var} in .env (“AI team → MCP servers” → “Variables” → “Set”)',
-    mcpServerTokenLiteral: '{name}: the server rejected the token in the Authorization header, replace it in the server’s definition (“AI team → MCP servers”)',
+    mcpServerTokenLiteral: '{name}: the server rejected the token in the Authorization header, replace it in the server’s definition (“AI team → MCP servers”), or in .env if the header takes its value from variables',
     trigger_agent_unknown: 'there is no agent “{agent}”',
     tool_output_gone: 'the output is no longer available',
     investigation_no_servers: '“{project}” has no ticked MCP servers — the investigation has nowhere to read data from. Add a server in “AI team → MCP servers” or pick another repository.',

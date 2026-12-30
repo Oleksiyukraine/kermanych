@@ -11,7 +11,7 @@
         <li v-for="s in servers" :key="s.row.name" class="mka__row">
           <span class="mka__name mono">{{ s.row.name }}</span>
           <span class="mka__tool">{{ s.tool }}</span>
-          <span class="mka__state" :class="checkClass(s.row.name)">{{ checkText(s.row.name) }}</span>
+          <span class="mka__state" :class="checkClass(s.row.name)">{{ checkText(s.row) }}</span>
           <KBtn :loading="checking.busyFor(s.row.name)" @click="checking.run(s.row.name)">
             {{ t('aiTeam.mcp.check') }}
           </KBtn>
@@ -32,7 +32,7 @@
 // `{{analytics}}`, each with the «MCP-сервери» check; none → where to connect one.
 import { computed, reactive, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { analyticsTool, type McpCheckResult, type McpProjectView } from '@kermanych/core';
+import { analyticsTool, type McpCheckResult, type McpProjectView, type McpServerRow } from '@kermanych/core';
 import { api } from '../../lib/api';
 import { useOrchestrator } from 'stores/orchestrator';
 import { errorText, useKeyedAction } from '../../composables/useAsyncAction';
@@ -90,12 +90,17 @@ const checking = useKeyedAction(async (name: string) => {
   checks[name] = await api.mcpCheck(props.projectId, name, 'root');
 });
 
-function checkText(name: string): string {
-  const c = checks[name];
+function checkText(row: McpServerRow): string {
+  const c = checks[row.name];
   if (!c) return t('aiTeam.marketer.unchecked');
   if (c.ok) return t(c.keys === 'unchecked' ? 'aiTeam.mcp.checkStarts' : 'aiTeam.mcp.checkOk', { n: c.tools.length, ms: c.ms }, c.tools.length);
   if (c.auth) return t('aiTeam.marketer.signIn');
-  if (c.token) return c.token.var ? t('aiTeam.marketer.token', { var: c.token.var }) : t('aiTeam.marketer.tokenLiteral');
+  if (c.token) {
+    // A header whose variable is not set is turned down too, and there is nothing to replace.
+    const unset = row.vars.filter((v) => v.state === 'unset' && !v.optional).map((v) => v.name);
+    if (unset.length) return t('aiTeam.marketer.unset', { vars: unset.join(', ') });
+    return c.token.var ? t('aiTeam.marketer.token', { var: c.token.var }) : t('aiTeam.marketer.tokenLiteral');
+  }
   return t('aiTeam.mcp.checkFail', { ms: c.ms });
 }
 

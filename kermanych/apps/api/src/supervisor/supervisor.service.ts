@@ -2270,7 +2270,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
         if (!r.token) return r.error;
         return r.token.var
           ? `сервер відхилив токен із ${r.token.var}, замініть його значення в .env`
-          : "сервер відхилив токен у заголовку Authorization, замініть його в описі сервера";
+          : "сервер відхилив токен у заголовку Authorization, замініть його в описі сервера або в .env, якщо заголовок бере значення зі змінних";
       };
       const all = refused.map((r) => `${r.name}: ${reason(r)}`).join("; ");
       // The ones waiting for a sign-in or a new token go without prose: the UI words both in its locale.

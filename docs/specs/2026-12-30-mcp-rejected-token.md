@@ -32,7 +32,8 @@ and it has to be replaced in `.env`. The task was delegated by the session «д�
 2. **`mcpTokenVar` in core names the variable** from the definition as written, and
    `checkMcpServer` takes it as its last parameter (in place of `timeoutMs`, which no caller
    passed). `var` is absent for a literal token, and for a header built from several variables: the
-   service does not say which one it turned down, so the hint names the header.
+   service does not say which one it turned down, so the hint names the header and both places the
+   value may be in: the server's definition, or `.env` when the header takes it from variables.
 3. **The variable is part of the remembered check's key**, so the gate does not reuse an answer that
    names a variable the header no longer uses.
 4. **`error` carries the server's message** for both marks (`HTTP 401: Invalid access token`),
@@ -44,8 +45,9 @@ and it has to be replaced in `.env`. The task was delegated by the session «д�
 6. **The gate sends `tokens`** (`name=VAR`, or `name=`; `, `-joined) next to `oauth` in the
    `investigation_access` params, and the UI words them in its locale into the same list of
    refusals. The api's own Ukrainian message says it too.
-7. **In the «Розслідування» form an unset variable goes first.** A server whose token variable is
-   empty is turned down as well, and «не задано: VAR» is the right reason there.
+7. **In the «Розслідування» form and in «Маркетолог» an unset variable goes first.** A server whose
+   token variable is empty is turned down as well, and «не задано: VAR» is the right reason there.
+   The card on «MCP-сервери» shows the variable's «не задано» state itself.
 
 ## Changes
 
@@ -55,7 +57,7 @@ and it has to be replaced in `.env`. The task was delegated by the session «д�
   (`investigationGate`).
 - `apps/ui`: the three components and `i18n-coded.ts`; i18n (uk, en) `aiTeam.mcp.checkToken`,
   `aiTeam.marketer.token`, `taskEditor.investigation.token`, `errors.mcpServerToken`, each with a
-  `…Literal` variant for a token without a variable.
+  `…Literal` variant for a token without one variable; `aiTeam.marketer.unset`.
 - Not changed: the stdio check with `checkSupabaseToken`, and the `.mcp.json` and
   `.codex/config.toml` formats.
 
@@ -72,8 +74,10 @@ and it has to be replaced in `.env`. The task was delegated by the session «д�
     `SUPABASE_MCP_TOKEN`; PostHog with a literal token names the `Authorization` header;
     `mcp.linear.app` without a header keeps the OAuth hint.
   - «Задати» next to a stored variable replaced its value in `.env`.
-  - «Маркетолог» and the «Розслідування» form show the same two cases; the form says «не задано»
+  - «Маркетолог» and the «Розслідування» form show the same two cases, and both say «не задано»
     for a token variable that is not set.
+  - «Маркетолог», a header of two variables: the hint names the header and both places to replace
+    the value in.
 - **Not verified:** the gate's refusal text on screen. The form disables «Запустити» first, so only
   the tests cover the api's params and their wording. The English texts were not looked at on screen.
 
