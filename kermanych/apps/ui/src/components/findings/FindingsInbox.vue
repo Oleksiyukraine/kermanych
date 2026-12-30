@@ -16,9 +16,15 @@
           placement="down"
         />
         <KChipSelect v-model="age" :options="ageOptions" :title="t('board.findings.ageTitle')" placement="down" />
+        <TriageStart :findings="triageable" :project-id="triageProject" :project-name="projectName(triageProject) ?? ''" />
       </div>
     </header>
 
+    <!-- Confirming many at once is one click, and so is taking it back. -->
+    <p v-if="confirmed.length" class="inbox__confirmed" role="status">
+      <span>{{ t('board.findings.solved.done', { n: confirmed.length }, confirmed.length) }}</span>
+      <KBtn :loading="undoConfirmed.busy.value" @click="undoConfirmed.run()">{{ t('board.findings.solved.undo') }}</KBtn>
+    </p>
     <!-- Not loaded for THIS scope and status: blank, then the skeleton (useLoadPhase); a failed
          first read is said with its retry, never left as an endless skeleton. -->
     <div v-if="failedNow" class="inbox__error" role="alert">
@@ -36,9 +42,12 @@
         :class="`inbox__group--${g.key}`"
         :aria-label="t(`board.findings.group.${g.key}`)"
       >
-        <h2 v-if="groups.length > 1" class="inbox__group-head mono">
-          {{ t(`board.findings.group.${g.key}`) }} · {{ g.rows.length }}
-        </h2>
+        <header v-if="groups.length > 1 || g.key === 'solved'" class="inbox__group-head mono">
+          <h2 class="inbox__group-title">{{ t(`board.findings.group.${g.key}`) }} · {{ g.rows.length }}</h2>
+          <KBtn v-if="g.key === 'solved'" :loading="confirmAll.busy.value" :title="t('board.findings.solved.confirmAllTip')" @click="confirmAll.run(g.rows.map((f) => f.id))">{{
+            t('board.findings.solved.confirmAll', { n: g.rows.length })
+          }}</KBtn>
+        </header>
         <ul class="inbox__list">
           <li
             v-for="f in g.rows"
@@ -65,11 +74,24 @@
                 <span v-if="findingSeenBy(f) > 1" v-tip="t('agents.findings.seenByTip')">{{
                   t('agents.findings.seenBy', { n: findingSeenBy(f) }, findingSeenBy(f))
                 }}</span>
+                <span v-if="f.triage" v-tip="f.triage.note">{{
+                  t(f.triage.rejected ? 'agents.findings.triage.lineRejected' : 'agents.findings.triage.line', {
+                    date: longDate(f.triage.at, locale, timeZone),
+                    verdict: t(`agents.findings.triage.verdict.${f.triage.verdict}`),
+                  })
+                }}</span>
                 <span v-if="twinOf(f)" class="inbox__twin" v-tip="t('board.findings.twinTip', { title: twinOf(f)?.title })">{{
                   t('board.findings.twin')
                 }}</span>
               </span>
               <FindingState v-if="f.status !== 'open'" class="inbox__state" :finding="f" :card-title="cardTitle(f)" />
+            </div>
+            <!-- The proof is on the row: a bulk «Підтвердити» must not ask to open each one. -->
+            <div v-if="g.key === 'solved'" class="inbox__proof mono">
+              <span class="inbox__proof-line">{{ f.triage?.evidence[0] }}</span>
+              <button type="button" class="inbox__link" :disabled="triageAction.busyFor(f.id)" @click="triageAction.run(f.id, 'confirm')">{{ t('board.findings.solved.confirm') }}</button>
+              <button type="button" class="inbox__link" :disabled="triageAction.busyFor(f.id)" v-tip="t('board.findings.solved.rejectTip')" @click="triageAction.run(f.id, 'reject')">{{ t('board.findings.solved.reject') }}</button>
+              <KSpinner v-if="triageAction.busyFor(f.id)" :size="10" />
             </div>
             <div v-if="expanded.has(f.id)" class="inbox__body">
               <FindingBody :finding="f" />
@@ -82,10 +104,11 @@
               <FindingFoot
                 :finding="f"
                 :card-title="cardTitle(f)"
-                :busy="dismissAction.busyFor(f.id)"
+                :busy="dismissAction.busyFor(f.id) || triageAction.busyFor(f.id)"
                 :show-state="false"
                 @file="openFile(f)"
                 @dismiss="dismissAction.run(f.id)"
+                @reopen="triageAction.run(f.id, 'undo')"
               >
                 <!-- Only while this machine still holds the session: the operator may have deleted it. -->
                 <button
@@ -122,10 +145,13 @@ import KChipSelect from 'components/kit/KChipSelect.vue';
 import KMinionMark from 'components/kit/KMinionMark.vue';
 import KScheduleMark from 'components/kit/KScheduleMark.vue';
 import KSkeleton from 'components/kit/KSkeleton.vue';
+import KSpinner from 'components/kit/KSpinner.vue';
 import KTag from 'components/kit/KTag.vue';
 import FindingBody from './FindingBody.vue';
 import FindingFoot from './FindingFoot.vue';
 import FindingState from './FindingState.vue';
+import TriageStart from './TriageStart.vue';
+import { longDate } from '../../lib/analytics';
 import { api } from '../../lib/api';
 import { FINDING_AGES, filedTwins, filterFindings, groupFindings, type FindingAge } from '../../lib/findings';
 import { relativeTime, renderTime } from '../../lib/time';
@@ -138,7 +164,8 @@ import { useAuth } from 'stores/auth';
 import { useRouter } from 'vue-router';
 import { useOrchestrator } from 'stores/orchestrator';
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
+const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const store = useOrchestrator();
 const auth = useAuth();
 const router = useRouter();
@@ -222,7 +249,8 @@ watch(
 // A new report, or a decision made elsewhere (a session's tab, another window), moves some
 // in-scope session's open count; the sessions' counts are the only signal there is.
 watch(
-  () => open.value.signature,
+  // …except a triage's verdicts, which move no count (`findings_changed`).
+  () => [open.value.signature, store.findingsRev],
   () => {
     if (requestKey.value) void load();
   },
@@ -258,8 +286,25 @@ function toggle(id: string): void {
   expanded.value = next;
 }
 
-const { dismissAction, cardTitles, projectName, openFile } =
+const { dismissAction, decideTriage, triageAction, cardTitles, projectName, openFile } =
   useFindingDecisions(findings, (f) => ({ projectId: f.projectId, branch: f.sessionBranch, session: f.sessionName }));
+
+// ── «Розбір знахідок» (docs/specs/2026-12-30-findings-triage.md) ────────────────
+// What «Розібрати» takes: the open findings the filters left, of one project.
+const triageable = computed(() => visible.value.filter((f) => f.status === 'open'));
+const triageProject = computed(() => (multiProject.value ? projectFilter.value : (scopeIds.value ?? store.projects.map((p) => p.id))[0]) ?? '');
+// The findings the last «Підтвердити всі» closed, for one «Скасувати» of them together.
+const confirmed = ref<string[]>([]);
+const confirmAll = useAsyncAction(async (ids: string[]) => {
+  confirmed.value = await decideTriage(ids, 'confirm');
+});
+const undoConfirmed = useAsyncAction(async () => {
+  await decideTriage(confirmed.value, 'undo');
+  confirmed.value = [];
+});
+watch(scopeKey, () => {
+  confirmed.value = [];
+});
 
 function cardTitle(f: ProjectFinding): string | undefined {
   return f.target?.kind === 'board' ? cardTitles.value.get(f.target.taskId) : undefined;
@@ -338,8 +383,43 @@ function openSession(id: string): void {
   gap: var(--k-sp-4);
 }
 
-.inbox__group-head {
+.inbox__group-title {
   margin: 0;
+  font: inherit;
+}
+
+.inbox__confirmed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--k-text);
+}
+
+.inbox__proof {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 16px;
+  padding-left: 16px;
+  font-size: 12px;
+}
+
+.inbox__proof-line {
+  flex: 1 1 320px;
+  min-width: 0;
+  color: var(--k-muted);
+  word-break: break-word;
+}
+
+.inbox__group-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   padding-bottom: 6px;
   border-bottom: 1px solid var(--k-line);
   font-size: 11px;
@@ -488,6 +568,7 @@ function openSession(id: string): void {
   cursor: pointer;
 
   &:hover { text-decoration: underline; }
+  &:disabled { opacity: 0.5; cursor: default; text-decoration: none; }
   &:focus-visible { outline: 1px solid var(--k-accent); outline-offset: 2px; }
 }
 

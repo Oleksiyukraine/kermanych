@@ -73,9 +73,51 @@ export type FindingBaseCommit = { sha: string; subject: string; at: string };
  */
 export type FindingBaseCheck = { at: string; paths: string[]; commits: FindingBaseCommit[] };
 
+// ── «Розбір знахідок» (docs/specs/2026-12-30-findings-triage.md) ─────────────────────────────
+
 /**
- * One stored finding. `target` is present exactly when `status` is `filed` or `resolved`, `prs`
- * (the merged pull requests' addresses) only when it is `resolved`.
+ * What a triage saw on the base branch: the problem is still there whole (`present`) or in part
+ * (`partial`), it is `fixed`, what it was about is gone (`obsolete`), or the code cannot tell.
+ */
+export const TRIAGE_VERDICTS = ["present", "partial", "fixed", "obsolete", "unverifiable"] as const;
+export type TriageVerdict = (typeof TRIAGE_VERDICTS)[number];
+
+/** How much harm a problem that is still there does, worst first. */
+export const TRIAGE_HARMS = ["critical", "high", "medium", "low"] as const;
+export type TriageHarm = (typeof TRIAGE_HARMS)[number];
+
+/** The latest triage of a finding. */
+export type FindingTriage = {
+  /** When an agent last looked at the code: a verdict carried over to a later triage keeps it. */
+  at: string;
+  /** The triage session that holds the verdict now. */
+  sessionId: string;
+  /** The base commit the verdict is true of. */
+  sha: string;
+  verdict: TriageVerdict;
+  /** `path:line` on that commit, each with what it shows. */
+  evidence: string[];
+  /** Only for `present` and `partial`. */
+  harm?: TriageHarm;
+  /** `partial`: what is left. `unverifiable`: why the code cannot tell. */
+  note?: string;
+  /** What the operator has to decide before anyone can work on it. */
+  question?: string;
+  /** `fixed` and `obsolete`: what the second agent found, not knowing the first verdict. */
+  recheck?: string;
+  /** The operator did not accept `fixed` / `obsolete`; the next triage looks again. */
+  rejected?: true;
+};
+
+/** A finding the triage found solved, waiting for the operator to confirm it. */
+export function triageClosable(f: Pick<AgentFinding, "status" | "triage">): boolean {
+  return f.status === "open" && (f.triage?.verdict === "fixed" || f.triage?.verdict === "obsolete") && !f.triage.rejected;
+}
+
+/**
+ * One stored finding. `target` is present when `status` is `filed`, and when it is `resolved` by
+ * merged work, with `prs` (the pull requests' addresses). `resolved` without a target: the
+ * operator confirmed a triage's «already fixed» (`triage`).
  */
 export type AgentFinding = FindingReport & {
   id: string;
@@ -86,6 +128,7 @@ export type AgentFinding = FindingReport & {
   // Other sightings of the same problem, oldest first; absent when there are none.
   sightings?: FindingSighting[];
   baseCheck?: FindingBaseCheck;
+  triage?: FindingTriage;
   createdAt: string;
   updatedAt: string;
 };

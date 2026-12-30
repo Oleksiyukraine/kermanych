@@ -27,6 +27,8 @@ type Demo = {
   deepAnalysis?: boolean;
   // A «Маркетолог» agent, so the preview shows its chart mark.
   marketer?: boolean;
+  // A «Розбір знахідок» session: no «Зміни», «Документація» or «QA», and its verdicts on the findings below.
+  findingsTriage?: boolean;
   // A «Синергія» session, so the Синергія page has an entry to list.
   synergy?: { page?: string };
   // Branches forked off this agent's conversation, as branchSession/reviewSession make
@@ -72,6 +74,7 @@ export function seedDemo(registry: RegistryService): void {
       model: d.model,
       ...(d.deepAnalysis ? { deepAnalysis: true } : {}),
       ...(d.marketer ? { marketer: true } : {}),
+      ...(d.findingsTriage ? { findingsTriage: true } : {}),
       ...(d.synergy ? { synergy: d.synergy } : {}),
     });
     if (d.archived) registry.updateSession(s.id, { archived: true });
@@ -119,6 +122,7 @@ export function seedDemo(registry: RegistryService): void {
   // Acme Web covers all ten statuses, both isolation modes, and one archived row.
   const acmeRows: Demo[] = [
     { name: "Оновити залежності", branch: "chore/deps", status: "queued", model: "haiku" },
+    { name: "Розбір знахідок · 4", branch: "chore/findings-triage", status: "done", model: "opus-5", findingsTriage: true, usage: { input: 4_600, output: 3_100, cacheRead: 210_000, cacheWrite: 14_000, cost: 0.57 } },
     { name: "Додати онбординг", branch: "feature/onboarding", status: "thinking", model: "opus-5", usage: { input: 18_400, output: 9_200, cacheRead: 1_240_000, cacheWrite: 62_000, cost: 3.18 } },
     { name: "Виправити CSP на iframe", branch: "fix/csp-iframe", status: "tool", model: "sonnet-4.5", usage: { input: 6_100, output: 3_400, cacheRead: 214_000, cacheWrite: 18_000, cost: 0.62 } },
     { name: "Рефактор стора", branch: "refactoring/store", status: "waiting_input", model: "opus-5", deepAnalysis: true, usage: { input: 9_800, output: 4_100, cacheRead: 480_000, cacheWrite: 27_000, cost: 1.41 }, forks: [{ kind: "discussion", status: "done", model: "opus-5", usage: { input: 2_100, output: 1_300, cacheRead: 88_000, cacheWrite: 0, cost: 0.21 } }] },
@@ -229,6 +233,46 @@ export function seedDemo(registry: RegistryService): void {
     evidence: ["src/list/paginate.ts:31"],
     acceptanceCriteria: ["Друга сторінка відкривається при 20 рядках"],
   });
+
+  // «Розбір знахідок» (docs/specs/2026-12-30-findings-triage.md): what a triage left behind — a bug
+  // fixed meanwhile and one whose code is gone, both waiting for the operator, one fixed in part, and a
+  // vulnerability that is still there.
+  const triage = { at: new Date(Date.now() - 26 * 3_600_000).toISOString(), sessionId: acmeIds.get("Розбір знахідок · 4")!, sha: "9b2e4d7c1f0a3658e7d4c2b1a09f8e7d6c5b4a39" };
+  const fixedBug = registry.addFinding(legacy, {
+    title: "Форма входу губить введену пошту після помилки",
+    kind: "bug",
+    context: "Після невдалого входу поле пошти порожнє, і її вводять знову.",
+    evidence: ["src/login/form.tsx:41"],
+    acceptanceCriteria: ["Після помилки пошта лишається в полі"],
+  });
+  registry.setFindingTriage(fixedBug.id, {
+    ...triage,
+    verdict: "fixed",
+    evidence: ["src/login/form.tsx:52 — onError більше не викликає reset()", "src/login/form.test.tsx:88 — тест на збережену пошту"],
+    recheck: "Критерій виконано: src/login/form.tsx:52 лишає значення поля, reset() викликається лише після успіху.",
+  });
+  const goneCode = registry.addFinding(merged, {
+    title: "Старий експорт у XLS падає на порожньому списку",
+    kind: "tech-debt",
+    context: "`exportXls` ділить на нуль, коли рядків немає.",
+    evidence: ["src/export/xls.ts:17"],
+    acceptanceCriteria: ["Порожній список дає порожній файл"],
+  });
+  registry.setFindingTriage(goneCode.id, {
+    ...triage,
+    verdict: "obsolete",
+    evidence: ["src/export/index.ts:4 — лишився тільки CSV"],
+    recheck: "Коду `exportXls` у репозиторії немає; src/export/index.ts:4 експортує лише CSV.",
+  });
+  const halfFixed = registry.addFinding(merged, {
+    title: "Запити каталогу йдуть без тайм-ауту",
+    kind: "bug",
+    context: "Коли сервер мовчить, сторінка каталогу чекає без кінця.",
+    evidence: ["src/catalog/api.ts:12", "src/catalog/search.ts:30"],
+    acceptanceCriteria: ["Кожен запит каталогу має тайм-аут"],
+  });
+  registry.setFindingTriage(halfFixed.id, { ...triage, verdict: "partial", harm: "medium", note: "Список має тайм-аут (src/catalog/api.ts:14), пошук досі без нього.", evidence: ["src/catalog/search.ts:33 — fetch без signal"] });
+  registry.setFindingTriage(leak.id, { ...triage, verdict: "present", harm: "critical", evidence: ["src/server/log-requests.ts:18 — headers пишуться цілком"], question: "Токени з логів уже могли прочитати. Відкликати всі чинні токени чи лише ті, що є в logs/app.log?" });
 
   // «Доручення» (docs/specs/2026-12-24-agent-task-delegation.md) on «Темна тема»: one waits for the
   // decision, one runs, one is merged with the executor's report. The preview has no conversations,

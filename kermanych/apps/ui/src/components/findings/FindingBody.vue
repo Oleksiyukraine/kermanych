@@ -18,6 +18,7 @@
       <h4 class="finding-body__label">{{ t('agents.findings.suggestedFix') }}</h4>
       <p class="finding-body__text">{{ finding.suggestedFix }}</p>
     </section>
+    <FindingTriage v-if="finding.triage" :triage="finding.triage" />
     <!-- What the base branch looked like right before «Посіпака» took the card: a fact for the
          operator to weigh, never a verdict on whether the problem is still there. -->
     <section v-if="check" class="finding-body__group">
@@ -39,6 +40,7 @@ import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { findingEvidence, type AgentFinding } from '@kermanych/core';
 import { longDate } from '../../lib/analytics';
+import FindingTriage from './FindingTriage.vue';
 
 const props = defineProps<{ finding: AgentFinding }>();
 

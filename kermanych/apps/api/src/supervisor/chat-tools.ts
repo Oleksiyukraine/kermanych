@@ -8,6 +8,9 @@ import type { RuntimeLaunchOpts } from "../runtime/agent-runtime";
 
 export const CHAT_TOOLS = ["read", "grep", "glob"];
 export const RESEARCH_TOOLS = [...CHAT_TOOLS, "web_search"];
+// A «Розбір знахідок» (docs/specs/2026-12-30-findings-triage.md, decision 2) reads the code and hands
+// batches and the second look to subagents.
+export const TRIAGE_TOOLS = [...CHAT_TOOLS, "task"];
 
 // A «Синергія» child edits the app and nothing else (docs/specs/2026-11-06-synergy.md, decision
 // 7): no bash (tests, type checks, commits are what made a change take minutes), no subagents.
@@ -24,9 +27,10 @@ export const SYNERGY_TOOLS = ["read", "edit", "write", "grep", "glob"];
 // it); agents get the backend's full set. A «Розслідування» agent reads like research
 // (docs/specs/2026-12-14-investigation-card.md, decision 4) until «Виправити» clears its flag, and so
 // does a «Перенесення фічі» agent (docs/specs/2026-12-15-feature-port-guide.md, decision 2) for good.
-export function launchToolsFor(s: Pick<Session, "kind" | "synergy" | "investigation" | "featurePort">): Pick<RuntimeLaunchOpts, "tools" | "noTools" | "noLsp"> {
+export function launchToolsFor(s: Pick<Session, "kind" | "synergy" | "investigation" | "featurePort" | "findingsTriage">): Pick<RuntimeLaunchOpts, "tools" | "noTools" | "noLsp"> {
   if (s.kind === "chat") return { tools: RESEARCH_TOOLS };
   if (s.kind === "agent" && (s.investigation || s.featurePort)) return { tools: RESEARCH_TOOLS };
+  if (s.kind === "agent" && s.findingsTriage) return { tools: TRIAGE_TOOLS };
   if (s.kind === "review") return { tools: CHAT_TOOLS };
   if (s.kind === "discussion") return { noTools: true };
   if (s.synergy) return { tools: SYNERGY_TOOLS, noLsp: true };

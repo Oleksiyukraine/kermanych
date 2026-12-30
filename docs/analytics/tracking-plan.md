@@ -176,6 +176,8 @@ Bitbucket і бачить порожній застосунок, доки не �
 | `mcp_server_added` | `components/settings/McpServerEditor.vue` (`save`, новий сервер) | — |
 | `skill_saved` / `skill_imported` | `components/settings/SkillsLibraryPanel.vue` (`saveSkill`) | — |
 | `finding_dismissed` / `finding_filed` | `composables/useFindingDecisions.ts` | `finding_kind`, `target` |
+| `findings_triage_started` | `components/findings/TriageStart.vue` (розбір запущено) | `count` |
+| `findings_triage_confirmed` | `composables/useFindingDecisions.ts` (`decideTriage`) | `count` |
 | `qa_run` | `stores/orchestrator.ts` (`runTester`) | — |
 | `testing_run` / `testing_exploration` | `stores/testing.ts` (`startRun`, `startExploration`) | — |
 | `central_terminal` | `stores/assistant-overlay.ts` (`show`) | `panel` |

@@ -84,6 +84,8 @@ export type Feature =
   | 'skill_imported'
   | 'finding_dismissed'
   | 'finding_filed'
+  | 'findings_triage_started'
+  | 'findings_triage_confirmed'
   | 'qa_run'
   | 'testing_run'
   | 'testing_exploration'
@@ -235,7 +237,7 @@ export function trackModalScreen(name: string, section?: string): () => void {
 }
 
 // The session flags that say what a session was started for, first match wins.
-const ROLE_FLAGS = ['minion', 'tester', 'testRun', 'schedule', 'synergy', 'deepAnalysis', 'marketer', 'investigation'] as const;
+const ROLE_FLAGS = ['minion', 'tester', 'testRun', 'schedule', 'synergy', 'deepAnalysis', 'marketer', 'investigation', 'findingsTriage'] as const;
 
 // What a session is, in the words the plan's session events share.
 function sessionProps(s: Session): Properties {

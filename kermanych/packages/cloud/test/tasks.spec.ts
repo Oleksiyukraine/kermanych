@@ -656,7 +656,7 @@ describe("minion candidates and claim", () => {
     ["eq", "created_by", "u1"],
     ["eq", "deep_analysis", false],
     ["eq", "marketer", false],
-    ["or", "kind.is.null,kind.not.in.(worktree-setup,investigation,feature-port)"],
+    ["or", "kind.is.null,kind.not.in.(worktree-setup,investigation,feature-port,findings-triage)"],
     ["is", "synergy_branch", null],
     ["is", "jira_key", null],
     ["is", "linear_key", null],

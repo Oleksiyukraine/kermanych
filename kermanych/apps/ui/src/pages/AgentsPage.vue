@@ -398,9 +398,11 @@
                       ? t('agents.investigation.finish')
                       : selectedSession.featurePort
                         ? t('agents.featurePort.finish')
-                        : t('agents.actions.finish')
+                        : selectedSession.findingsTriage
+                          ? t('agents.findingsTriage.finish')
+                          : t('agents.actions.finish')
                   "
-                  @click="selectedSession.investigation || selectedSession.featurePort ? finishInvestigationAction.run(selectedSession) : openFinish(selectedSession)"
+                  @click="readOnlySession(selectedSession) ? finishInvestigationAction.run(selectedSession) : openFinish(selectedSession)"
                 >✓</KIconButton>
                 <KIconButton
                   v-if="selectedSession.status === 'merged'"
@@ -2302,8 +2304,8 @@ const detailTabs = computed(() => {
   // checklist for a task-linked session and an empty state otherwise (it fills after «Створити
   // ПР»); the count is 0 until then. A «Розслідування» writes nothing, so it has no «Зміни»,
   // «Документація» or «QA» (docs/specs/2026-12-14-investigation-card.md, decision 14), and neither
-  // does a «Перенесення фічі» (docs/specs/2026-12-15-feature-port-guide.md).
-  if (selectedSession.value?.investigation || selectedSession.value?.featurePort) tabs.splice(0, tabs.length, ...tabs.filter((x) => x.value !== 'changes' && x.value !== 'docs'));
+  // does a «Перенесення фічі» (docs/specs/2026-12-15-feature-port-guide.md) or a «Розбір знахідок».
+  if (readOnlySession(selectedSession.value)) tabs.splice(0, tabs.length, ...tabs.filter((x) => x.value !== 'changes' && x.value !== 'docs'));
   else tabs.push({ value: 'qa', label: t('agents.tabs.qa'), ...(qaNotLoaded.value ? {} : { count: qaChecklist.value?.items.length ?? 0 }) });
   // Its dot pulses while the agent is driving the page (a browser tool call in the last few
   // seconds); its status mark is the live preview's (spinner starting, green running, red
@@ -2335,9 +2337,10 @@ const detailTabs = computed(() => {
   }
   return tabs;
 });
-// A session that writes nothing (an investigation, a feature port): no «Зміни», «Документація», «QA».
+// A session that writes nothing (an investigation, a feature port, a triage of findings): no «Зміни»,
+// «Документація», «QA», and ✓ ends it at once.
 function readOnlySession(s: Session | undefined): boolean {
-  return !!s?.investigation || !!s?.featurePort;
+  return !!s?.investigation || !!s?.featurePort || !!s?.findingsTriage;
 }
 const detailTab = ref('log');
 watch(

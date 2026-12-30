@@ -40,6 +40,7 @@ import { RegistryService } from "../registry/registry.service";
 import { PreviewService, type PreviewStartOptions } from "../preview/preview.service";
 import { previewProject } from "../preview/preview-project";
 import { FINDING_TOOL_NAMES, callFindingTool, findingTools } from "../findings/findings-tools";
+import { TRIAGE_TOOL_NAMES, callTriageTool, triageTools } from "../findings/triage-tools";
 import { PORT_GUIDE_TOOL_DEF, callPortGuideTool } from "../port-guide/port-guide-tools";
 import { PortGuideService } from "../port-guide/port-guide.service";
 import { resolveLanguage } from "../runtime/resolve-language";
@@ -770,6 +771,8 @@ export class BrowserMcpService {
   // A session whose agent just reported a finding — the supervisor re-sends the session so its
   // open-findings counter reaches the UI while the agent keeps working.
   readonly findingReported$ = new Subject<string>();
+  // A «Розбір знахідок» stored verdicts on findings of any session (docs/specs/2026-12-30-findings-triage.md).
+  readonly findingsTriaged$ = new Subject<void>();
   // A «Посіпака» run reported its verdict — the supervisor holds it for the turn's end.
   readonly outcomeReported$ = new Subject<{ sessionId: string; report: MinionVerdictReport }>();
   // A «Тестувальник» run wrote its card's QA checklist (a verdict, or the checklist it composed) —
@@ -894,7 +897,7 @@ export class BrowserMcpService {
   // prototype, whose toolset is the browser and the preview, decision 7 there) whose own
   // repository's provider is known.
   private async listsPrTools(session: Session | undefined): Promise<boolean> {
-    if (!this.prTools || session?.kind !== "agent" || session.synergy) return false;
+    if (!this.prTools || session?.kind !== "agent" || session.synergy || session.findingsTriage) return false;
     const own = this.prTools.port.prRepos(session).find((r) => !r.linked);
     return !!own && !!(await this.prTools.port.prSource(own).catch(() => undefined))?.provider;
   }
@@ -1008,6 +1011,7 @@ export class BrowserMcpService {
           // A «Синергія» prototype gets the browser and the preview only (decision 7): findings
           // belong to the agent that implements it.
           ...(session?.synergy || testRun ? [] : findings),
+          ...(session?.findingsTriage ? triageTools(language) : []),
           ...(session ? (this.delegationPort?.tools(session, language) ?? []) : []),
           ...(session?.minion === true ? [outcomeTool(language)] : []),
           ...(session?.featurePort && this.portGuides ? [PORT_GUIDE_TOOL_DEF] : []),
@@ -1037,6 +1041,10 @@ export class BrowserMcpService {
             : Promise.reject(new Error(`${name} is not available: this api runs no reviews.`));
         else if (FINDING_TOOL_NAMES.has(name))
           run = Promise.resolve().then(() => this.callFinding(sessionId, name, args));
+        else if (TRIAGE_TOOL_NAMES.has(name))
+          run = caller
+            ? callTriageTool(this.registry, caller, name, args, () => this.findingsTriaged$.next())
+            : Promise.reject(new Error(`${name} is not available: this session no longer exists.`));
         else if (DELEGATION_TOOL_NAMES.has(name))
           run =
             delegationPort && caller

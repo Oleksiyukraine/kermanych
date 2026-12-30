@@ -223,6 +223,19 @@ export class ProjectsController {
     }
   }
 
+  // «Розібрати» in «Знахідки» (docs/specs/2026-12-30-findings-triage.md): files a card over the chosen
+  // open findings and launches it. Who runs it comes from the guard's token.
+  @Post(":id/findings-triage")
+  async startFindingsTriage(@Param("id") id: string, @Body() b: { findingIds?: unknown }, @Req() req: { user: { id: string } }) {
+    const ids = b?.findingIds;
+    if (!Array.isArray(ids) || !ids.length || !ids.every((x): x is string => typeof x === "string")) throw new BadRequestException("findingIds must be a non-empty list of finding ids");
+    try {
+      return await this.sup.startFindingsTriage(id, req.user.id, ids);
+    } catch (err) {
+      throw sessionFailure(err);
+    }
+  }
+
   // The file-manager dock with no session selected: one level of the bound checkout, and one
   // file read-only — the same shape as /sessions/:id/tree and /sessions/:id/file.
   @Get(":id/tree")

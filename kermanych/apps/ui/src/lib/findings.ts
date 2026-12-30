@@ -8,6 +8,7 @@ import {
   findingKeys,
   findingKeysSimilarity,
   renderFindingDescription,
+  triageClosable,
   type AgentFinding,
   type FindingKind,
   type FindingOrigin,
@@ -95,22 +96,21 @@ export function filterFindings<F extends Pick<ProjectFinding, 'kind' | 'projectI
   });
 }
 
-/** One block of the inbox: open vulnerabilities, then everything else. */
-export type FindingGroup<F> = { key: 'security' | 'rest'; rows: F[] };
+const GROUP_KEYS = ['security', 'solved', 'rest'] as const;
+
+/** One block of the inbox. */
+export type FindingGroup<F> = { key: (typeof GROUP_KEYS)[number]; rows: F[] };
 
 /**
  * The inbox's rows in blocks: the open vulnerabilities first, so a leaked key does not wait
- * among docs fixes, then every other row. Each block keeps the list's own order (newest first).
- * Empty blocks are left out, so a list without open vulnerabilities is one block, as before.
+ * among docs fixes; then what a triage found solved and the operator has yet to confirm, of any
+ * kind (docs/specs/2026-12-30-findings-triage.md, decision 6); then every other row. Each block
+ * keeps the list's own order (newest first). Empty blocks are left out.
  */
-export function groupFindings<F extends Pick<AgentFinding, 'kind' | 'status'>>(list: readonly F[]): FindingGroup<F>[] {
-  const security: F[] = [];
-  const rest: F[] = [];
-  for (const f of list) (f.kind === 'security' && f.status === 'open' ? security : rest).push(f);
-  const groups: FindingGroup<F>[] = [];
-  if (security.length) groups.push({ key: 'security', rows: security });
-  if (rest.length) groups.push({ key: 'rest', rows: rest });
-  return groups;
+export function groupFindings<F extends Pick<AgentFinding, 'kind' | 'status' | 'triage'>>(list: readonly F[]): FindingGroup<F>[] {
+  const rows: Record<FindingGroup<F>['key'], F[]> = { security: [], solved: [], rest: [] };
+  for (const f of list) rows[triageClosable(f) ? 'solved' : f.kind === 'security' && f.status === 'open' ? 'security' : 'rest'].push(f);
+  return GROUP_KEYS.flatMap((key) => (rows[key].length ? [{ key, rows: rows[key] }] : []));
 }
 
 /**

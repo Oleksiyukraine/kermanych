@@ -21,6 +21,8 @@ import {
   DELEGATION_SUMMARY_MAX,
   OPEN_DELEGATIONS_LIMIT,
   PR_LOOP_TICK_MS,
+  TRIAGE_GROUP_MAX,
+  TRIAGE_NEXT_TOOL,
   UNFINISHED_STATUSES,
   delegationNext,
   delegationResultsPrompt,
@@ -195,6 +197,18 @@ export class DelegationService implements OnModuleInit, OnModuleDestroy, Delegat
     const old = p.replaces ? mine.find((d) => d.id === p.replaces) : undefined;
     if (p.replaces && old?.status !== "proposed")
       return answer(old ? `Not proposed: delegation ${old.id} no longer waits for the operator (${old.status}).` : `Not proposed: this session has no delegation ${p.replaces}.`, true);
+    // A «Розбір знахідок» hands over what it checked itself, a few related findings at a time
+    // (docs/specs/2026-12-30-findings-triage.md, decision 7).
+    if (session.findingsTriage) {
+      if (!p.findings.length || p.findings.length > TRIAGE_GROUP_MAX) return answer(`Not proposed: a task of this triage closes 1 to ${TRIAGE_GROUP_MAX} related findings; name them in \`findings\`.`, true);
+      const checked = this.registry
+        .findingsOf(session.projectId, p.findings)
+        .filter((f) => f.triage?.sessionId === session.id && (f.triage.verdict === "present" || f.triage.verdict === "partial"));
+      const unchecked = p.findings.find((id) => !checked.some((f) => f.id === id));
+      if (unchecked) return answer(`Not proposed: finding ${unchecked} has no verdict \`present\` or \`partial\` of this triage.`, true);
+      const taken = mine.find((d) => d.status === "proposed" && d !== old && d.findingIds.some((id) => p.findings.includes(id)));
+      if (taken) return answer(`Not proposed: «${taken.title}» (${taken.id}) already waits with one of these findings. Pass its id as \`replaces\` for a new version, and call ${TRIAGE_NEXT_TOOL} for what is left.`, true);
+    }
     if (mine.filter((d) => d.status === "proposed" && d !== old).length >= OPEN_DELEGATIONS_LIMIT)
       return answer(`Not proposed: ${OPEN_DELEGATIONS_LIMIT} proposals of this session already wait for the operator. Go on once they are decided.`, true);
 

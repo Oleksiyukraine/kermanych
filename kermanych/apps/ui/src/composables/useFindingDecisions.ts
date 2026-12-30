@@ -11,7 +11,7 @@ import { computed, ref, watch, type Ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { FINDING_JIRA_LABEL, renderFindingDescription, type AgentFinding, type FindingTarget } from '@kermanych/core';
 import { listTasksByIds } from '@kermanych/cloud';
-import { api } from '../lib/api';
+import { api, type TriageDecision } from '../lib/api';
 import { IS_PREVIEW } from '../lib/preview';
 import { trackFeature } from '../lib/telemetry';
 import { findingPrefix } from '../lib/task-editor';
@@ -48,6 +48,21 @@ export function useFindingDecisions<F extends AgentFinding>(list: Ref<F[]>, sour
     replace(await api.dismissFinding(f.sessionId, f.id));
     trackFeature('finding_dismissed', { finding_kind: f.kind });
   });
+
+  // The operator's decision on what a triage found solved (docs/specs/2026-12-30-findings-triage.md,
+  // decision 6). Answers the ids it moved; the rows on screen follow at once, and one that was
+  // decided elsewhere meanwhile comes with the list's next read.
+  async function decideTriage(ids: readonly string[], decision: TriageDecision): Promise<string[]> {
+    const { ids: moved } = await api.decideTriage(ids, decision);
+    list.value = list.value.map((f) => {
+      if (!moved.includes(f.id)) return f;
+      if (decision === 'reject') return f.triage ? { ...f, triage: { ...f.triage, rejected: true as const } } : f;
+      return { ...f, status: decision === 'confirm' ? ('resolved' as const) : ('open' as const) };
+    });
+    if (decision === 'confirm' && moved.length) trackFeature('findings_triage_confirmed', { count: moved.length });
+    return moved;
+  }
+  const triageAction = useKeyedAction((id: string, decision: TriageDecision) => decideTriage([id], decision));
 
   // A board card is named by its title: from the board's window when it holds the card, else read
   // by id once (the window is the newest cards of one workspace only); a plain word until then.
@@ -97,5 +112,5 @@ export function useFindingDecisions<F extends AgentFinding>(list: Ref<F[]>, sour
     });
   }
 
-  return { dismissAction, cardTitles, projectName, openFile };
+  return { dismissAction, decideTriage, triageAction, cardTitles, projectName, openFile };
 }
