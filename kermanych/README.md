@@ -918,8 +918,9 @@ card runs it. The session reads the project's checkout as it is: no worktree, no
 workspace's other bound projects; it runs in «Керманич» only. In this mode the form drops «Гілка»,
 the worktree and «Режим», keeps one repository, and shows «Доступ до даних»: the repository's MCP
 servers (the git root's and the base branch's), each ticked and checked on this machine with
-«Перевірити»'s check — ✓, or ✗ with the reason (an unset variable, an OAuth sign-in, the error); a
-stdio server whose keys the check could not prove says «ключі не перевірено» next to its ✓.
+«Перевірити»'s check — ✓, or ✗ with the reason (an unset variable, an OAuth sign-in, a rejected
+token and the variable that holds it, the error); a stdio server whose keys the check could not
+prove says «ключі не перевірено» next to its ✓.
 «Запустити» waits until every ticked server works; a server this question does not need can be
 unticked, and a repository without MCP servers cannot host an investigation. Under the list a
 warning says when the checkout is behind or ahead of `origin/<base>`; the agent is told the same.
@@ -4051,9 +4052,9 @@ request reaches every new session before the checkout is pulled.
   session starts; the group says so once). A card shows the command or URL, «Агенти» as omp /
   claude / codex chips (a harness that does not see the server is struck through, and its tooltip
   names the files it does not read), «Файли», and «Змінні» with where each value is (`.env`,
-  Kermanych's environment, or not set). An unset variable can be filled in from the card
-  («Задати», Enter saves, Escape cancels). The toolbar above the list holds the repository path
-  and «Додати сервер». «не закомічено» marks `.mcp.json` or `.codex/config.toml` that
+  Kermanych's environment, or not set). A variable can be set from the card, or its value in
+  `.env` replaced («Задати», Enter saves, Escape cancels). The toolbar above the list holds the
+  repository path and «Додати сервер». «не закомічено» marks `.mcp.json` or `.codex/config.toml` that
   `git status` lists: new sessions fork from the base branch, so they get a change once it is
   committed and pushed. Running sessions get it after a restart. A server the base branch has
   and the checkout's files do not shows in «Підключені» too, with its files named as
@@ -4110,9 +4111,12 @@ request reaches every new session before the checkout is pulled.
   project's `.env`, asks `initialize` and `tools/list`, and stops its whole process group. The
   card shows one status line («Працює: N інструментів», or «Не запускається» and the error) with
   the tool list or the server's last stderr lines folded under it (60 s limit, because `npx -y`
-  downloads on first use). A 401/403 from a URL server means it signs in with OAuth: sign in
-  inside the harness (`/mcp` in omp or claude, `codex mcp login`). A stdio server can list its
-  tools without touching its keys, so a stdio server given `env` reads «Запускається: N
+  downloads on first use). A 401/403 from a URL server shows the server's own message and what to
+  do. When the server is sent an `Authorization` header, its token was rejected (expired, revoked
+  or wrong): the card names the variable that holds it, to replace in `.env` («Змінні» →
+  «Задати»), since an OAuth sign-in would not change the header. Without that header the server
+  signs in with OAuth: sign in inside the harness (`/mcp` in omp or claude, `codex mcp login`). A
+  stdio server can list its tools without touching its keys, so one given `env` reads «Запускається: N
   інструментів» with «Ключі доступу не перевірено» under it: a bad key shows only when a tool is
   called. The Supabase server (`@supabase/mcp-server-supabase`) is the exception: the check also
   asks the Management API (`GET /v1/projects/<project-ref>`, or `/v1/projects`) with the token,

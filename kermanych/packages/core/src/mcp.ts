@@ -167,7 +167,7 @@ export function mcpToCodex(def: McpServerDef): { table: CodexTable } | { gap: Mc
   const literal: Record<string, string> = {};
   const fromEnv: Record<string, string> = {};
   for (const [h, v] of Object.entries(def.headers)) {
-    const bearer = h.toLowerCase() === "authorization" ? BEARER_VAR_RE.exec(v) : null;
+    const bearer = isAuthorizationHeader(h) ? BEARER_VAR_RE.exec(v) : null;
     const whole = WHOLE_VAR_RE.exec(v);
     if (!hasPlaceholder(v)) literal[h] = v;
     else if (bearer && !table.bearer_token_env_var) table.bearer_token_env_var = bearer[1]!;
@@ -212,6 +212,22 @@ export function mcpVarRefs(def: McpServerDef): { name: string; optional: boolean
     }
   }
   return [...seen].map(([name, optional]) => ({ name, optional }));
+}
+
+export function isAuthorizationHeader(name: string): boolean {
+  return name.toLowerCase() === "authorization";
+}
+
+/**
+ * The variable an HTTP server's `Authorization` header takes its token from, of a definition not
+ * expanded yet. Undefined when the header is absent, literal, or built from several variables
+ * (the service does not say which of them it turned down).
+ */
+export function mcpTokenVar(def: McpServerDef): string | undefined {
+  if (def.kind !== "http") return undefined;
+  const headers = Object.fromEntries(Object.entries(def.headers).filter(([h]) => isAuthorizationHeader(h)));
+  const vars = mcpVarRefs({ kind: "http", url: "", headers });
+  return vars.length === 1 ? vars[0]!.name : undefined;
 }
 
 /** `${VAR}` / `${VAR:-default}` expanded from `env` the way claude and omp do; unset → '' or the default. */
@@ -308,9 +324,20 @@ export type McpWriteResult = { view: McpProjectView } | { conflict: McpCodexConf
  */
 export type McpCheckKeys = "verified" | "unchecked";
 
+/**
+ * The token of the server's `Authorization` header, which the service turned down: `var` is the
+ * variable that holds it, absent when the header names none (or several).
+ */
+export type McpRejectedToken = { var?: string };
+
+/**
+ * A failed check of an HTTP server that answered 401 or 403 carries one of two marks. `token`: the
+ * server is sent an `Authorization` header, so its token has to be replaced (an OAuth sign-in
+ * changes nothing, the header still goes out). `auth`: it is sent none and wants an OAuth sign-in.
+ */
 export type McpCheckResult =
   | { ok: true; tools: { name: string; description: string }[]; ms: number; keys?: McpCheckKeys }
-  | { ok: false; error: string; auth?: true; stderr: string[]; ms: number };
+  | { ok: false; error: string; auth?: true; token?: McpRejectedToken; stderr: string[]; ms: number };
 
 // The runtimes local MCP servers are launched through, by the command a definition names. macOS
 // installs each with Homebrew; Linux only where one command works on every distribution.

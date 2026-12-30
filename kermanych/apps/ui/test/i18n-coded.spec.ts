@@ -42,4 +42,10 @@ describe('localizeError', () => {
       'Не всі відмічені MCP-сервери відповідають: dev-db: потрібен вхід (OAuth).',
     );
   });
+
+  it('words the MCP servers whose token was rejected, by the variable to replace or the header', () => {
+    const text = localizeError(translator(en), 'investigation_access', { servers: 'cloudwatch: HTTP 500', oauth: 'sentry', tokens: 'supabase=SUPABASE_MCP_TOKEN, linear=' }, 'Не всі…');
+    expect(text).toMatch(/^Not every ticked MCP server answers: cloudwatch: HTTP 500; sentry: OAuth sign-in required; supabase: the server rejected the token from SUPABASE_MCP_TOKEN, .*; linear: the server rejected the token in the Authorization header, /);
+    expect(text).not.toMatch(CYRILLIC);
+  });
 });

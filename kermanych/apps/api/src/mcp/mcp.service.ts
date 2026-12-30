@@ -19,6 +19,7 @@ import {
   mcpRailEntry,
   mcpSeenBy,
   mcpToCodex,
+  mcpTokenVar,
   mcpVarRefs,
   type McpCheckResult,
   type McpCodexConflict,
@@ -302,8 +303,9 @@ export class McpService {
   }
 
   // The last check of each server, by everything that decides its answer (the project, the name,
-  // the folder and the definition with its variables expanded), so a changed `.env` or file is a
-  // new key. Memory only, nothing stored; a hash, so expanded secrets are not kept as keys.
+  // the folder, the definition with its variables expanded, and the variable a rejected token is
+  // named by), so a changed `.env` or file is a new key. Memory only, nothing stored; a hash, so
+  // expanded secrets are not kept as keys.
   private checks = new Map<string, { at: number; result: McpCheckResult }>();
 
   private async prepare(projectId: string, name: string, location: McpServerRow["location"]): Promise<PreparedCheck> {
@@ -315,8 +317,9 @@ export class McpService {
     const def = (found.files.get(MCP_JSON_FILE) ?? found.files.values().next().value!).def;
     const env = { ...process.env, ...readDotenv(place.repo) } as Record<string, string>;
     const expanded = expandMcpDef(def, env);
-    const key = createHash("sha256").update(JSON.stringify([projectId, name, found.dir, expanded])).digest("hex");
-    return { key, check: () => checkMcpServer(expanded, found.dir, env) };
+    const tokenVar = mcpTokenVar(def);
+    const key = createHash("sha256").update(JSON.stringify([projectId, name, found.dir, expanded, tokenVar])).digest("hex");
+    return { key, check: () => checkMcpServer(expanded, found.dir, env, tokenVar) };
   }
 
   /**

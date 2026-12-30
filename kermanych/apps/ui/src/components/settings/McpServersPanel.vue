@@ -112,28 +112,27 @@
                 <template v-if="s.vars.length">
                   <dt>{{ t('aiTeam.mcp.vars') }}</dt>
                   <dd>
-                    <!-- What the server needs from the environment, and where each value is. An
-                         unset one can be filled in here; it goes to the project's `.env`. -->
+                    <!-- What the server needs from the environment, and where each value is. Each
+                         can be set here, a stored one replaced (a rejected token); it goes to the
+                         project's `.env`, which wins over Kermanych's environment. -->
                     <ul class="mcp__vars">
                       <li v-for="v in s.vars" :key="v.name" class="mcp__var" :class="'mcp__var--' + varTone(v)">
                         <span class="mono">{{ v.name }}</span>
                         <span class="mcp__var-state">{{ t('aiTeam.mcp.varState.' + (v.state === 'unset' && v.optional ? 'default' : v.state)) }}</span>
-                        <template v-if="v.state === 'unset'">
-                          <span v-if="filling === fillKey(s, v.name)" class="mcp__fill">
-                            <input
-                              ref="fillInput"
-                              v-model="fillValue"
-                              class="mcp__fill-input mono"
-                              type="password"
-                              :aria-label="v.name"
-                              @keydown.enter="fill.run(v.name)"
-                              @keydown.esc="filling = ''"
-                            />
-                            <KBtn class="mcp__act" variant="primary" :loading="fill.busy.value" @click="fill.run(v.name)">{{ t('aiTeam.mcp.fillSave') }}</KBtn>
-                            <KBtn class="mcp__act" variant="ghost" :disabled="fill.busy.value" @click="filling = ''">{{ t('settings.modal.cancel') }}</KBtn>
-                          </span>
-                          <KBtn v-else class="mcp__act" variant="ghost" @click="startFill(s, v.name)">{{ t('aiTeam.mcp.fill') }}</KBtn>
-                        </template>
+                        <span v-if="filling === fillKey(s, v.name)" class="mcp__fill">
+                          <input
+                            ref="fillInput"
+                            v-model="fillValue"
+                            class="mcp__fill-input mono"
+                            type="password"
+                            :aria-label="v.name"
+                            @keydown.enter="fill.run(v.name)"
+                            @keydown.esc="filling = ''"
+                          />
+                          <KBtn class="mcp__act" variant="primary" :loading="fill.busy.value" @click="fill.run(v.name)">{{ t('aiTeam.mcp.fillSave') }}</KBtn>
+                          <KBtn class="mcp__act" variant="ghost" :disabled="fill.busy.value" @click="filling = ''">{{ t('settings.modal.cancel') }}</KBtn>
+                        </span>
+                        <KBtn v-else class="mcp__act" variant="ghost" @click="startFill(s, v.name)">{{ t('aiTeam.mcp.fill') }}</KBtn>
                       </li>
                     </ul>
                   </dd>
@@ -177,6 +176,9 @@
                   <p class="mcp__check-status">✕ {{ t('aiTeam.mcp.checkFail', { ms: checks[rowKey(s)]!.ms }) }}</p>
                   <p class="mcp__check-error mono">{{ failed(s).error }}</p>
                   <p v-if="failed(s).auth" class="mcp__hint">{{ t('aiTeam.mcp.checkAuth') }}</p>
+                  <p v-if="failed(s).token" class="mcp__hint">
+                    {{ failed(s).token!.var ? t('aiTeam.mcp.checkToken', { var: failed(s).token!.var }) : t('aiTeam.mcp.checkTokenLiteral') }}
+                  </p>
                   <details v-if="failed(s).stderr.length" class="mcp__fold">
                     <summary>{{ t('aiTeam.mcp.checkStderr') }}</summary>
                     <pre class="mcp__stderr mono">{{ failed(s).stderr.join('\n') }}</pre>
@@ -386,7 +388,7 @@ function okKeys(s: McpServerRow) {
 }
 function failed(s: McpServerRow) {
   const c = checks[rowKey(s)];
-  return c && !c.ok ? c : { error: '', stderr: [], auth: undefined };
+  return c && !c.ok ? c : { error: '', stderr: [], auth: undefined, token: undefined };
 }
 
 async function remove(s: McpServerRow): Promise<void> {
@@ -426,7 +428,7 @@ function openEditor(s: McpServerRow | undefined): void {
   editorOpen.value = true;
 }
 
-// An unset variable filled in from the list: written to the project's `.env`, then re-read.
+// A variable set from the list: written to the project's `.env`, then re-read.
 // Keyed by row too: two servers may need the same variable, and only one field opens.
 const filling = ref('');
 const fillValue = ref('');

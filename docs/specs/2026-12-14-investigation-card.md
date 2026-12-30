@@ -120,7 +120,8 @@ variable points to on that machine.
 6. **The access gate: every ticked server must work.** The form's «Доступ до даних» lists the MCP
    servers of the card's repository (the git root's and the base branch's, as «ШІ-команда →
    MCP-сервери» lists them), each with a checkbox (all ticked by default), ✓ or ✗ and the reason
-   (the error, an unset variable, «вимагає входу (OAuth)»). A server not needed for this question
+   (the error, an unset variable, «вимагає входу (OAuth)», a rejected token by its variable since
+   `2026-12-30-mcp-rejected-token.md`). A server not needed for this question
    (`nestjs-docs`) can be unticked. While any ticked server is ✗, «Запустити» is disabled and the
    footer says which and why; «Створити» always works. No «середовище» field. *Rejected:* a
    warning only (the 30.11 case: conclusions without data); a «середовище» field mapped to servers

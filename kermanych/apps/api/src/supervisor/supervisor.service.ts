@@ -113,6 +113,7 @@ import {
   investigationHoles,
   isInvestigationCard,
   gateRefusals,
+  type GateRefusal,
   type CheckoutState,
   type InvestigationServer,
   BRANCH_PREFIXES,
@@ -2276,11 +2277,23 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     const results = await this.mcp!.gate(project.id, names);
     const refused = gateRefusals(names, results);
     if (refused.length) {
-      const all = refused.map((r) => `${r.name}: ${r.auth ? "потрібен вхід (OAuth)" : r.error}`).join("; ");
-      // The ones waiting for a sign-in go by name alone: the UI words «sign-in needed» in its locale.
-      const servers = refused.filter((r) => !r.auth).map((r) => `${r.name}: ${r.error}`).join("; ");
+      const reason = (r: GateRefusal) => {
+        if (r.auth) return "потрібен вхід (OAuth)";
+        if (!r.token) return r.error;
+        return r.token.var
+          ? `сервер відхилив токен із ${r.token.var}, замініть його значення в .env`
+          : "сервер відхилив токен у заголовку Authorization, замініть його в описі сервера або в .env, якщо заголовок бере значення зі змінних";
+      };
+      const all = refused.map((r) => `${r.name}: ${reason(r)}`).join("; ");
+      // The ones waiting for a sign-in or a new token go without prose: the UI words both in its locale.
+      const servers = refused.filter((r) => !r.auth && !r.token).map((r) => `${r.name}: ${r.error}`).join("; ");
       const oauth = refused.filter((r) => r.auth).map((r) => r.name).join(", ");
-      throw new CodedError("investigation_access", `Не всі відмічені MCP-сервери відповідають: ${all}.`, { servers, ...(oauth ? { oauth } : {}) });
+      const tokens = refused.flatMap((r) => (r.token ? [`${r.name}=${r.token.var ?? ""}`] : [])).join(", ");
+      throw new CodedError("investigation_access", `Не всі відмічені MCP-сервери відповідають: ${all}.`, {
+        servers,
+        ...(oauth ? { oauth } : {}),
+        ...(tokens ? { tokens } : {}),
+      });
     }
     return {
       servers: names.map((name) => {

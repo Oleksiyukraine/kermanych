@@ -22,15 +22,17 @@ describe("checkoutLine", () => {
 
 describe("gateRefusals", () => {
   it("refuses every ticked server whose check failed or is missing, and nothing else", () => {
-    const refused = gateRefusals(["db", "logs", "auth", "lost"], {
+    const refused = gateRefusals(["db", "logs", "auth", "token", "lost"], {
       db: { ok: true, tools: [], ms: 1 },
       logs: { ok: false, error: "HTTP 500", stderr: [], ms: 1 },
       auth: { ok: false, error: "HTTP 401", auth: true, stderr: [], ms: 1 },
+      token: { ok: false, error: "HTTP 401: Invalid access token", token: { var: "DB_TOKEN" }, stderr: [], ms: 1 },
       docs: { ok: false, error: "unticked", stderr: [], ms: 1 },
     });
     expect(refused).toEqual([
       { name: "logs", error: "HTTP 500" },
       { name: "auth", error: "HTTP 401", auth: true },
+      { name: "token", error: "HTTP 401: Invalid access token", token: { var: "DB_TOKEN" } },
       { name: "lost", error: "not checked" },
     ]);
   });

@@ -1179,6 +1179,8 @@ export {
   mcpToCodex,
   codexTablesEqual,
   mcpVarRefs,
+  isAuthorizationHeader,
+  mcpTokenVar,
   expandMcpVars,
   expandMcpDef,
   mcpSecretVarName,
@@ -1200,6 +1202,7 @@ export {
   type McpWriteResult,
   type McpCheckResult,
   type McpCheckKeys,
+  type McpRejectedToken,
   type McpRailEntry,
   type McpSummary,
 } from "./mcp";
