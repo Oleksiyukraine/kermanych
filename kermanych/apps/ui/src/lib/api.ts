@@ -1617,6 +1617,9 @@ export const api = {
   cancelLimitResume: (id: string): Promise<Session> =>
     post<Session>(`/sessions/${id}/limit/cancel`, {}),
 
+  dismissReply: (id: string): Promise<Session> =>
+    post<Session>(`/sessions/${id}/reply/dismiss`, {}),
+
   reopenSession: (id: string): Promise<Session> =>
     post<Session>(`/sessions/${id}/reopen`, {}),
 

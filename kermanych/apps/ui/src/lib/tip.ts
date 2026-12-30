@@ -34,6 +34,28 @@ let keepOut: TipRect | null = null;
 // rather than picking up Node's `Timeout` from ambient types.
 let timer: number | undefined;
 
+// A tip that explains marks: the text, then one row per mark with the mark itself drawn before its
+// meaning (`.k-tip__mark` in src/css/app.scss). The sidebar's rows use it, so the colour the
+// operator is looking at stands beside the word for it.
+export interface TipRows {
+  text: string;
+  rows: readonly { mark: string; text: string }[];
+}
+type TipValue = string | TipRows | undefined;
+const rowsOf = new WeakMap<HTMLElement, TipRows['rows']>();
+
+function fill(tip: HTMLElement, el: HTMLElement): void {
+  tip.textContent = el.dataset.tip ?? '';
+  for (const row of rowsOf.get(el) ?? []) {
+    const line = document.createElement('div');
+    line.className = 'k-tip__row';
+    const mark = document.createElement('span');
+    mark.className = `k-tip__mark k-tip__mark--${row.mark}`;
+    line.append(mark, row.text);
+    tip.append(line);
+  }
+}
+
 function ensureBubble(): HTMLElement {
   if (bubble) return bubble;
 
@@ -141,8 +163,7 @@ function clipped(el: HTMLElement): boolean {
 }
 
 function show(el: HTMLElement): void {
-  const text = el.dataset.tip;
-  if (!text) return;
+  if (!el.dataset.tip) return;
   if (el.dataset.tipOverflow && !clipped(el)) return;
 
   const tip = ensureBubble();
@@ -153,7 +174,7 @@ function show(el: HTMLElement): void {
   const layer = el.closest<HTMLElement>(':popover-open') ?? document.body;
   if (tip.parentElement !== layer) layer.appendChild(tip);
   host = el;
-  tip.textContent = text;
+  fill(tip, el);
   // `v-tip.lines`: the text is a short list, one item per line, so its line breaks are kept.
   tip.classList.toggle('k-tip--lines', !!el.dataset.tipLines);
   // Measured before it is shown: the resting style is `visibility: hidden`, not
@@ -205,9 +226,9 @@ const EVENTS: Array<[string, EventListener]> = [
   ['click', onClick],
 ];
 
-export const tip: Directive<HTMLElement, string | undefined> = {
+export const tip: Directive<HTMLElement, TipValue> = {
   mounted(el, binding) {
-    setText(el, binding.value);
+    setTip(el, binding.value);
     if (binding.modifiers.overflow) el.dataset.tipOverflow = '1';
     if (binding.modifiers.lines) el.dataset.tipLines = '1';
     if (binding.modifiers.sticky) el.dataset.tipSticky = '1';
@@ -215,12 +236,12 @@ export const tip: Directive<HTMLElement, string | undefined> = {
   },
 
   updated(el, binding) {
-    setText(el, binding.value);
+    setTip(el, binding.value);
     if (host !== el) return;
     // Live retarget: a visible bubble whose text just changed must not keep the
     // stale copy, and losing the text means losing the bubble.
-    if (binding.value && bubble) {
-      bubble.textContent = binding.value;
+    if (el.dataset.tip && bubble) {
+      fill(bubble, el);
       place(el, bubble);
     } else {
       hide();
@@ -233,7 +254,10 @@ export const tip: Directive<HTMLElement, string | undefined> = {
   },
 };
 
-function setText(el: HTMLElement, text: string | undefined): void {
+function setTip(el: HTMLElement, value: TipValue): void {
+  const text = typeof value === 'object' ? value.text : value;
+  if (typeof value === 'object' && value.rows.length) rowsOf.set(el, value.rows);
+  else rowsOf.delete(el);
   if (text) el.dataset.tip = text;
   else delete el.dataset.tip;
 }

@@ -1,6 +1,6 @@
 <script setup lang="ts">
-// A session's status as a dot: the sidebar's colours (apps/ui statusWord) — a question in the
-// accent, a failure in danger, work pulsing, finished in success, the rest faint.
+// A session's status as a dot, in the desktop's state colours (tokens.css, `--k-state-*`): a
+// question, a failure, work (pulsing), finished; the rest faint.
 import { computed } from "vue";
 import type { SessionStatus } from "@kermanych/core";
 import { tierOf } from "../lib/list";
@@ -30,17 +30,17 @@ const tone = computed(() => {
   background: var(--k-faint);
 }
 .dot--ask {
-  background: var(--k-accent);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--k-accent) 25%, transparent);
+  background: var(--k-state-waiting);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--k-state-waiting) 25%, transparent);
 }
 .dot--fail {
-  background: var(--k-danger);
+  background: var(--k-state-error);
 }
 .dot--work {
-  background: var(--k-warning);
+  background: var(--k-state-running);
   animation: pulse 1.4s ease-in-out infinite;
 }
 .dot--ok {
-  background: var(--k-success);
+  background: var(--k-state-done);
 }
 </style>

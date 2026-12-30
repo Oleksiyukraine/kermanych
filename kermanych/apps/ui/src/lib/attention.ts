@@ -7,24 +7,26 @@ import { isTracked, reviewCheckActive, type Session, type SessionStatus } from '
 // Import from core's status module directly (not the barrel): @kermanych/core is a CJS
 // workspace dep whose named exports vite/rollup only sees once its dist is commonjs-
 // transformed (see quasar.config commonjsOptions.include); status.js has a direct export.
-import { shouldNotify } from '@kermanych/core/status';
+import { awaitsReply, shouldNotify } from '@kermanych/core/status';
 // `isTracked` (which sessions are work the operator tracks) is core's (packages/core/src/buckets.ts):
 // the phone of «Пульт» lists exactly the sessions these marks count.
 import { agentsOrder } from './agents-board';
 import { listedUnder, sessionOwner, sessionRepoIds } from './task-repos';
 
 // How many of the project's sessions sit in each state that deserves a mark.
-//   input   — blocked on an interactive question to the operator (`waiting_input`)
+//   input   — waits for the operator's answer: blocked on an interactive question
+//             (`waiting_input`), or its turn ended on one asked in plain text (core `awaitsReply`)
 //   error   — crashed or conflicted; a human has to untangle it
 //   running — queued or working
-//   result  — finished (`done` / `in_review`) and not opened since it last moved
+//   result  — finished (`done` / `in_review`) and not opened since it last moved; opening it does
+//             not clear `input`, only an answer does
 export type Attention = { input: number; error: number; running: number; result: number };
 
 // The mark a row wears: the highest-priority state with a non-zero count, or nothing.
 export type AttentionLevel = keyof Attention | 'idle';
 
 // Priority order, highest first. «Needs an answer» outranks «running»: next to a working
-// agent the blocked one is what needs the operator, and a green count must not hide it.
+// agent the blocked one is what needs the operator, and a count of working ones must not hide it.
 // Live agents (the two pills) outrank the error dot: an old crash nobody archived must not
 // hide that a project has agents at work right now. The error is not lost under a pill —
 // `flagsError` puts the dot on the pill's corner — and it outranks the unread ring, because
@@ -50,12 +52,20 @@ export function sumAttention(list: Iterable<Attention>): Attention {
   return total;
 }
 
-// The row's tooltip and accessible name: every non-zero state, highest first, because the
-// mark itself only carries the top one. Count-agnostic phrasing («працює: 3») — Ukrainian
-// would otherwise need three plural forms per state. `t` is vue-i18n's, passed in so this
-// stays a plain module the tests can load.
-export function describeAttention(a: Attention, t: (key: string, params?: Record<string, unknown>) => string): string {
-  const parts = ATTENTION_ORDER.filter((k) => a[k] > 0).map((k) => t(`kit.attention.${k}`, { count: a[k] }));
+type Translate = (key: string, params?: Record<string, unknown>) => string;
+
+// The rows of a sidebar row's tooltip: every non-zero state, highest first, because the mark itself
+// only carries the top one. Each stands beside its own mark (lib/tip.ts draws it), so the tooltip
+// is also where a colour is explained. Count-agnostic phrasing («працює: 3») — Ukrainian would
+// otherwise need three plural forms per state. `t` is vue-i18n's, passed in so this stays a plain
+// module the tests can load.
+export function attentionRows(a: Attention, t: Translate): { mark: keyof Attention; text: string }[] {
+  return ATTENTION_ORDER.filter((k) => a[k] > 0).map((k) => ({ mark: k, text: t(`kit.attention.${k}`, { count: a[k] }) }));
+}
+
+// The same in one line: the row's accessible name, and a tooltip of plain text.
+export function describeAttention(a: Attention, t: Translate): string {
+  const parts = attentionRows(a, t).map((r) => r.text);
   return ` · ${parts.length ? parts.join(' · ') : t('kit.attention.none')}`;
 }
 
@@ -216,6 +226,7 @@ function stateOf(s: Session, unseen: (s: Session) => boolean): keyof Attention |
       return 'error';
     case 'done':
     case 'in_review':
+      if (awaitsReply(s)) return 'input';
       return unseen(s) ? 'result' : undefined;
     default:
       return undefined;

@@ -166,8 +166,9 @@ export type CukSessionRow = {
   name: string;
   kind: string;
   status: SessionStatus;
-  // The agent asks the operator something right now (status waiting_input or a pending UI
-  // request): «хто чекає на мене» is answered from this flag.
+  // The agent waits for the operator's answer: status waiting_input, a pending UI request, or a
+  // turn that ended on a question (status.ts `awaitsReply`, the status then still `done` or
+  // `in_review`). «Хто чекає на мене» is answered from this flag.
   waiting: boolean;
   archived: boolean;
   preview?: boolean;

@@ -471,8 +471,8 @@ export class RemoteService implements OnModuleInit, OnModuleDestroy {
     holdAwake("remote", this.phase === "on" && this.feed.current().some((s) => ACTIVE_STATUSES.includes(s.status)));
   }
 
-  // Decision 4: a push on a transition into a question, a settled turn that awaits the operator
-  // (core awaitsOperator) or a failure, only while «Пульт» is on and
+  // Decision 4: a push on a transition into a question (in plain text too), a settled turn that
+  // awaits the operator (core awaitsOperator) or a failure, only while «Пульт» is on and
   // the operator is not at the computer (presence unknown counts as away). The payload is the
   // project, the title and the kind — never conversation text: it travels through Apple's or
   // Google's push service. A subscription the push service no longer knows (404/410) is cleared.

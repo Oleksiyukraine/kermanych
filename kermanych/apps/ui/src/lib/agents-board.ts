@@ -4,6 +4,8 @@
 // the column holds — a local session and a cloud backlog card. Pure functions over the two
 // types; no store, no i18n, no DOM.
 import type { Session } from '@kermanych/core';
+// Directly from core's status module, like lib/attention.ts (see the note there).
+import { shownStatus } from '@kermanych/core/status';
 import type { Task } from '@kermanych/cloud';
 
 // Both filters tokenise the way every other list in the app does (menu.ts's filterByQuery,
@@ -121,13 +123,13 @@ export function newestUpdateAt(rows: readonly Task[]): number {
   return newest;
 }
 
-// The states in which an agent cannot move on without the operator: it asked a question, it
-// crashed, or its worktree is mid-merge. «Агенти» puts these first — with the sidebar's
+// The states in which an agent cannot move on without the operator: it asked a question (through a
+// form or in plain text, core `shownStatus`), it crashed, or its worktree is mid-merge. «Агенти» puts these first — with the sidebar's
 // «Помилки N» gone, the list's top is the one place such an agent is shown without the
 // operator having to spot a red dot among twenty green ones.
 const NEEDS_HUMAN: readonly Session['status'][] = ['waiting_input', 'error', 'conflict'];
 export function needsHuman(s: Session): boolean {
-  return NEEDS_HUMAN.includes(s.status);
+  return NEEDS_HUMAN.includes(shownStatus(s));
 }
 
 /**

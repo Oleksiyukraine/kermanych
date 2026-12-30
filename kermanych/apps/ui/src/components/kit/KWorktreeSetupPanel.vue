@@ -174,7 +174,7 @@ onBeforeUnmount(() => window.clearInterval(timer));
 
 .k-wsp--done { color: var(--k-success); }
 .k-wsp--failed { color: var(--k-danger); }
-.k-wsp--running { color: var(--k-accent); }
+.k-wsp--running { color: var(--k-state-running); }
 
 .k-wsp__error {
   margin: 0;

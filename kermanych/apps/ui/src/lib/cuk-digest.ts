@@ -4,6 +4,8 @@
 // (docs/specs/2026-11-04-cuk-control-console.md, decision 5;
 // docs/specs/2026-11-06-scheduled-tasks.md, «Defaults → Skills»).
 import { describeSchedule, formatZonedWall, type CukBoardRow, type CukScheduleRow, type CukSessionRow, type ScheduledTask, type Session } from '@kermanych/core';
+// Directly from core's status module, like lib/attention.ts (see the note there).
+import { shownStatus } from '@kermanych/core/status';
 import type { Task } from '@kermanych/cloud';
 import { boardTasks } from './tasks-view';
 
@@ -32,7 +34,7 @@ export function cukSessionRows(
   previewOn: (sessionId: string) => boolean,
 ): { rows: CukSessionRow[]; omitted: number } {
   const eligible = sessions.filter((s) => s.kind !== 'chat' && !s.testRun && s.status !== 'merged');
-  const waiting = (s: Session): boolean => s.status === 'waiting_input' || !!s.pendingUiRequest;
+  const waiting = (s: Session): boolean => shownStatus(s) === 'waiting_input' || !!s.pendingUiRequest;
   const recent = (a: Session, b: Session): number => b.lastActivityAt.localeCompare(a.lastActivityAt);
   const live = eligible.filter((s) => !s.archived).sort((a, b) => Number(waiting(b)) - Number(waiting(a)) || recent(a, b));
   const archived = eligible.filter((s) => s.archived).sort(recent);

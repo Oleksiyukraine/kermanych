@@ -112,6 +112,12 @@
         </div>
       </template>
       <p v-else class="set__note">{{ t('settings.notifications.desktopOnly') }}</p>
+      <!-- What the sidebar's marks mean (docs/specs/2026-12-29-awaiting-reply.md): in every build. -->
+      <div class="set__group">
+        <span class="set__label">{{ t('settings.notifications.legend') }}</span>
+        <KAttentionLegend />
+        <p class="set__note">{{ t('settings.notifications.legendNote') }}</p>
+      </div>
       <!-- «Поради» (docs/specs/2026-12-25-cuk-setup-and-feature-advice.md, decision 13): the toast is
            the app's own, so the web build has the switches too. Kept by the api (advice_settings). -->
       <div class="set__group">
@@ -706,6 +712,7 @@ import {
 import KField from 'components/kit/KField.vue';
 import KSelect, { type KSelectOption } from 'components/kit/KSelect.vue';
 import KBtn from 'components/kit/KBtn.vue';
+import KAttentionLegend from 'components/kit/KAttentionLegend.vue';
 import KCheckbox from 'components/kit/KCheckbox.vue';
 import KModal from 'components/kit/KModal.vue';
 import KTag from 'components/kit/KTag.vue';

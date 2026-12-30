@@ -26,6 +26,8 @@ describe("tierOf / needsAttention", () => {
     expect(tierOf({ status: "conflict" })).toBe(1);
     expect(tierOf({ status: "done", awaitsOperator: true })).toBe(2);
     expect(tierOf({ status: "in_review", awaitsOperator: true })).toBe(2);
+    // …and a turn that ended on a question in plain text is a question.
+    expect(tierOf({ status: "done", awaitsOperator: true, awaitingReply: true })).toBe(0);
     expect(tierOf({ status: "queued" })).toBe(3);
     expect(tierOf({ status: "thinking" })).toBe(3);
     expect(tierOf({ status: "tool" })).toBe(3);

@@ -62,7 +62,7 @@
             @click="emit('open-session', data.node.session.id)"
           >
             <span class="agent-map__row">
-              <KStatusDot :status="data.node.session.status" />
+              <KStatusDot :status="shownStatus(data.node.session)" />
               <span class="agent-map__title">{{ data.node.session.name }}</span>
               <span v-if="data.node.session.openFindings" class="agent-map__findings mono">⚑ {{ data.node.session.openFindings }}</span>
             </span>
@@ -191,6 +191,8 @@ import { useProjects } from 'stores/projects';
 import { useMinion } from 'stores/minion';
 import { api } from '../../lib/api';
 import { bucketOf } from '@kermanych/core';
+// Directly from core's status module, like lib/attention.ts (see the note there).
+import { shownStatus } from '@kermanych/core/status';
 import { EXPAND_ALL_NONE } from '../../lib/expand-all';
 import { tokens, usageTokens, usd } from '../../lib/format';
 import { sessionLaunchMode } from '../../lib/native-session';
@@ -527,8 +529,8 @@ const FoldToggle = defineComponent({
 }
 
 .agent-map :deep(.agent-map__mini--live) {
-  fill: var(--k-accent);
-  stroke: var(--k-accent);
+  fill: var(--k-state-running);
+  stroke: var(--k-state-running);
 }
 
 .agent-map :deep(.agent-map__edge .vue-flow__edge-path) {
@@ -542,10 +544,10 @@ const FoldToggle = defineComponent({
   stroke-dasharray: 3 4;
 }
 
-// The path down to a working agent: accent, and Vue Flow's `animated` moves its dashes. Never
+// The path down to a working agent: the running colour, and Vue Flow's `animated` moves its dashes. Never
 // hairline — a vertical 1px dash at a zoomed-out scale antialiases into grey.
 .agent-map :deep(.agent-map__edge--live .vue-flow__edge-path) {
-  stroke: var(--k-accent);
+  stroke: var(--k-state-running);
   stroke-width: 1.5;
   stroke-dasharray: 6 5;
 }
@@ -637,13 +639,13 @@ const FoldToggle = defineComponent({
   padding: var(--k-sp-2) var(--k-sp-3);
 }
 
-// A working agent: an accent frame that breathes, like the status dot inside it. The halo is a
+// A working agent: a frame in the running colour that breathes, like the status dot inside it. The halo is a
 // pseudo-element whose opacity is animated — composited, where an animated `box-shadow`
 // repainted the card every frame. The card's own shadow stays off while it breathes, as the
 // animated shadow used to replace it (the focus ring included).
 .agent-map__card--live {
   position: relative;
-  border-color: var(--k-accent);
+  border-color: var(--k-state-running);
 
   &,
   &:focus-visible {
@@ -655,7 +657,7 @@ const FoldToggle = defineComponent({
     position: absolute;
     inset: -1px;
     border-radius: var(--k-r-lg);
-    box-shadow: 0 0 0 4px color-mix(in srgb, var(--k-accent) 22%, transparent);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--k-state-running) 22%, transparent);
     opacity: 0;
     pointer-events: none;
     animation: agent-map-breathe 1.8s ease-in-out infinite;

@@ -6,33 +6,35 @@
 import { computed } from 'vue';
 import type { SessionStatus } from '@kermanych/core';
 
-// 7x7 status square. Colour carries only "running", "waiting" and "paused"; terminal and
-// cold states stay grey (design-system section 03).
+// A session's status as a 7px dot. Each state has ONE colour in the whole app (tokens.css,
+// `--k-state-*`): KAttentionBadge and KStatusLine wear the same ones. Pass `shownStatus(session)`
+// (core), so a turn that ended on a question reads as waiting.
 //
 // No tooltip on purpose: the dot is decoration that always sits beside the
 // spelled-out status (board status cell, panel header, gallery row), so a bubble
 // would only repeat the neighbouring word — in raw enum form at that.
 const props = defineProps<{ status: SessionStatus }>();
-type Kind = 'running' | 'waiting' | 'paused' | 'done' | 'error' | 'cold';
+type Kind = 'running' | 'waiting' | 'review' | 'paused' | 'done' | 'error' | 'cold';
 
 const kind = computed<Kind>(() => {
   switch (props.status) {
     case 'thinking':
     case 'tool':
       return 'running';
-    // Both cases where the work is settled but a HUMAN still owes it something: an answer,
-    // or a review. Framed in warning rather than filled green — nothing is finished yet.
+    // The agent waits for an answer: filled, as the project's pill is.
     case 'waiting_input':
-    case 'in_review':
-    case 'conflict':
       return 'waiting';
+    // Settled, but a human still owes it a review: framed, nothing is finished yet.
+    case 'in_review':
+      return 'review';
     // Stopped by the plan's usage limit: unfinished, but Kermanych continues it itself, so it
-    // owes the operator nothing — warning, half-filled, unlike `waiting`'s empty frame.
+    // owes the operator nothing — warning, half-filled.
     case 'paused_limit':
       return 'paused';
     case 'done':
     case 'merged':
       return 'done';
+    case 'conflict':
     case 'error':
       return 'error';
     case 'queued':
@@ -54,35 +56,41 @@ const kind = computed<Kind>(() => {
   flex: none;
 }
 
-// running — filled accent, pulsing.
+// running — filled, pulsing.
 .k-dot--running {
-  background: var(--k-accent);
-  border-color: var(--k-accent);
+  background: var(--k-state-running);
+  border-color: var(--k-state-running);
   animation: k-dot-pulse 1.1s ease-in-out infinite;
 }
 
-// waiting — empty square framed in warning.
+// waiting — filled warning.
 .k-dot--waiting {
+  background: var(--k-state-waiting);
+  border-color: var(--k-state-waiting);
+}
+
+// review — an empty ring in the same warning.
+.k-dot--review {
   background: transparent;
-  border-color: var(--k-warning);
+  border-color: var(--k-state-waiting);
 }
 
 // paused — warning frame, lower half filled: part-way, picks up on its own.
 .k-dot--paused {
-  background: linear-gradient(to top, var(--k-warning) 50%, transparent 50%);
-  border-color: var(--k-warning);
+  background: linear-gradient(to top, var(--k-state-waiting) 50%, transparent 50%);
+  border-color: var(--k-state-waiting);
 }
 
 // done — success green filled.
 .k-dot--done {
-  background: var(--k-success);
-  border-color: var(--k-success);
+  background: var(--k-state-done);
+  border-color: var(--k-state-done);
 }
 
 // error — danger red filled.
 .k-dot--error {
-  background: var(--k-danger);
-  border-color: var(--k-danger);
+  background: var(--k-state-error);
+  border-color: var(--k-state-error);
 }
 
 // cold — grey outline, no fill.

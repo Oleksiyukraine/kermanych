@@ -64,6 +64,15 @@ describe('pipelineOf', () => {
     expect(p.stages.find((x) => x.key === 'agent')!.note[0]).toEqual({ key: 'statusLine.note.turnDone' });
   });
 
+  it('a turn that ended on a question reads as waiting for an answer, with the question as the tip', () => {
+    const awaitingReply = { text: 'Підтверджуєте документ?', since: ago(60_000) };
+    const agent = pipelineOf(session({ status: 'done', awaitingReply }), null, NOW).stages.find((x) => x.key === 'agent')!;
+    expect(agent).toMatchObject({ state: 'waiting', tip: [{ text: 'Підтверджуєте документ?' }] });
+    expect(agent.note[0]).toEqual({ key: 'statusLine.note.waiting' });
+    // With a PR open the question stands on «Ревʼю», whatever CI is doing.
+    expect(shape(session({ status: 'in_review', prOpened: true, awaitingReply }), loop({ ci: { state: 'pending', total: 4, done: 3, failed: [] } })).current).toBe('review');
+  });
+
   it('a pause on the plan\'s usage limit waits on «Агент» and says when it continues, or why it waits for the operator', () => {
     const pause = { resumeAt: new Date(NOW + 40 * 60_000).toISOString(), pausedAt: ago(60_000) };
     const note = (s: Session) => pipelineOf(s, null, NOW).stages.find((x) => x.key === 'agent')!.note;

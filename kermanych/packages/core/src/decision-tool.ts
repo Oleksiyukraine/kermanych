@@ -1,6 +1,7 @@
 // The host tools of a managed session: `ask_decisions` of «Анкета рішень»
-// (docs/specs/2026-12-02-decision-questionnaire.md) and `hand_to_operator` of «Крок для людини»
-// (docs/specs/2026-12-07-human-step.md). Apart from decision-questionnaire.ts because they read the
+// (docs/specs/2026-12-02-decision-questionnaire.md), `hand_to_operator` of «Крок для людини»
+// (docs/specs/2026-12-07-human-step.md) and `await_reply` of a question asked in plain text
+// (docs/specs/2026-12-29-awaiting-reply.md). Apart from decision-questionnaire.ts because they read the
 // agent language (language.ts → ste.ts), which the phone bundle must not pull in with the form
 // helpers.
 import { agentLanguageEnglishName, type AgentLanguage } from "./language";
@@ -13,6 +14,7 @@ import {
   DECISION_QUESTIONS_MIN,
 } from "./decision-questionnaire";
 import { HAND_TO_OPERATOR_TOOL, HUMAN_STEP_TAIL_LINES } from "./human-step";
+import { AWAIT_REPLY_MAX, AWAIT_REPLY_TOOL } from "./awaiting-reply";
 
 /** One omp host tool as `set_host_tools` takes it. */
 export type HostToolDefinition = {
@@ -83,6 +85,31 @@ export function askDecisionsTool(language: AgentLanguage | undefined): HostToolD
         },
       },
       required: ["questions"],
+      additionalProperties: false,
+    },
+  };
+}
+
+/** The `await_reply` tool, its text asked for in `language` (English when none is chosen). */
+export function awaitReplyTool(language: AgentLanguage | undefined): HostToolDefinition {
+  const lang = language ? agentLanguageEnglishName(language) : "English";
+  return {
+    name: AWAIT_REPLY_TOOL,
+    label: "Чекає відповіді",
+    loadMode: "essential",
+    description:
+      "Say that your turn ends waiting for the operator: your final message asks them a question, wants a confirmation, or asks them to do something and report back (write «done», send a screenshot, save a key). " +
+      "The session then stays marked as waiting for an answer until the operator replies; without the call it looks like a finished result, and the operator can miss the question. " +
+      "Call it right before your final message, then write that message and end your turn. The call returns at once and puts nothing in front of the operator, so the message itself must hold the question or the request in full. " +
+      "It does not replace the tools that wait by themselves: to let the operator choose between options use `ask_decisions` when you have it, and to have a shell command run use `hand_to_operator`. " +
+      "Do not call it when the work is finished and you need nothing: an offer («tell me if you want more») is not a request. " +
+      `Write \`ask\` in ${lang}.`,
+    parameters: {
+      type: "object",
+      properties: {
+        ask: { type: "string", description: `What you need from the operator, in one short plain sentence of at most ${AWAIT_REPLY_MAX} characters, e.g. «Confirm the task document so I can start».` },
+      },
+      required: ["ask"],
       additionalProperties: false,
     },
   };

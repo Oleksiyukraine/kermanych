@@ -1,16 +1,21 @@
 // The list's order (spec → «grouped by project, «needs you» first»), pure so test/list.spec.ts can
-// pin it. Within a project: sessions that need the operator — a question (`waiting_input`) above a
-// failure (`error` / `conflict`) above an agent that ended its turn and waits for the operator
-// (`awaitsOperator`) — then the working ones, then the rest; each tier newest first.
+// pin it. Within a project: sessions that need the operator — a question (`waiting_input`, or a turn
+// that ended on one asked in plain text) above a failure (`error` / `conflict`) above an agent that
+// ended its turn with a result (`awaitsOperator`) — then the working ones, then the rest; each tier
+// newest first.
 // Projects follow their most urgent session, so a project with a question sits on top.
 
 import type { RemoteProject, RemoteSession } from "@kermanych/core";
+// From core's own module, not the barrel (see SessionScreen.vue).
+import { shownStatus } from "@kermanych/core/status";
 
-/** 0 asks, 1 failed, 2 awaits the operator after its turn, 3 works, 4 everything else. */
+/** 0 asks, 1 failed, 2 has a result for the operator, 3 works, 4 everything else. */
 export type Tier = 0 | 1 | 2 | 3 | 4;
 
-export function tierOf(s: Pick<RemoteSession, "status" | "awaitsOperator">): Tier {
-  if (s.status === "waiting_input") return 0;
+type Urgency = Pick<RemoteSession, "status" | "awaitsOperator" | "awaitingReply">;
+
+export function tierOf(s: Urgency): Tier {
+  if (shownStatus(s) === "waiting_input") return 0;
   if (s.status === "error" || s.status === "conflict") return 1;
   if (s.awaitsOperator) return 2;
   if (s.status === "queued" || s.status === "thinking" || s.status === "tool") return 3;
@@ -18,7 +23,7 @@ export function tierOf(s: Pick<RemoteSession, "status" | "awaitsOperator">): Tie
 }
 
 /** The «потребує уваги» mark: the operator owes the session something. */
-export function needsAttention(s: Pick<RemoteSession, "status" | "awaitsOperator">): boolean {
+export function needsAttention(s: Urgency): boolean {
   return tierOf(s) <= 2;
 }
 

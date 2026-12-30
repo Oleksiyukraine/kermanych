@@ -9,8 +9,11 @@
 // workspace rows (KWorkspaceRow) so the two speak one language. It shows the TOP state of
 // the tally (lib/attention.ts orders them); the row's tooltip lists the rest.
 //
-//   input    warning pill with the count, pulsing — an agent is blocked on a question
-//   running  success pill with the count — agents at work
+// Colours are the states' own (tokens.css, `--k-state-*`), the same ones KStatusDot and KStatusLine
+// wear; KAttentionLegend explains them.
+//
+//   input    warning pill with the count, pulsing — an agent waits for an answer
+//   running  blue pill with the count — agents at work
 //   error    danger dot — crashed or conflicted; on a pill's corner when a pill is the mark
 //   result   warning ring, no fill — a finished result nobody has opened yet
 //   idle     nothing at all, so colour only appears where something is happening
@@ -56,13 +59,13 @@ const digits = computed(() =>
 }
 
 .k-att--running {
-  background: var(--k-success);
+  background: var(--k-state-running);
 }
 
 // The one mark that moves: it is the only state where an agent sits idle until the operator
 // answers, and the house pulse (KStatusDot, KToolRow) is what «look here» reads as.
 .k-att--input {
-  background: var(--k-warning);
+  background: var(--k-state-waiting);
   animation: k-att-pulse 1.1s ease-in-out infinite;
 }
 
@@ -80,12 +83,12 @@ const digits = computed(() =>
 }
 
 .k-att--error {
-  background: var(--k-danger);
+  background: var(--k-state-error);
 }
 
 // The error dot riding a pill: the same danger fill as `--error`, pinned to the top-right
 // corner so the pill keeps its width and the row's 28px slot. The ring in the sidebar's
-// background cuts it out of the pill's fill so red never bleeds into green or orange.
+// background cuts it out of the pill's fill so red never bleeds into blue or orange.
 .k-att__flag {
   position: absolute;
   top: -3px;
@@ -93,15 +96,14 @@ const digits = computed(() =>
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--k-danger);
+  background: var(--k-state-error);
   box-shadow: 0 0 0 1.5px var(--k-bg);
 }
 
-// Framed, not filled — the same «settled, a human owes it something» shape KStatusDot gives
-// `waiting`, so a finished card and its project's mark look alike.
+// Framed, not filled — the «settled, look at it when you can» shape KStatusDot gives a review.
 .k-att--result {
   background: transparent;
-  border: 1.5px solid var(--k-warning);
+  border: 1.5px solid var(--k-state-waiting);
 }
 
 @keyframes k-att-pulse {

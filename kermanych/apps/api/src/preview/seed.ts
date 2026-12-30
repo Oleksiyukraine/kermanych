@@ -38,6 +38,8 @@ type Demo = {
   // A «Посіпака» run that stopped on «потрібне рішення» with this reason, so the preview shows the
   // mark and its «Продовжити зі мною» / «Глибокий аналіз» actions.
   minionDecision?: string;
+  // The agent ended its turn on this question in plain text (docs/specs/2026-12-29-awaiting-reply.md).
+  awaitingReply?: string;
   // «Перевірка перед ПР» (docs/specs/2026-12-22-agent-team-workflow.md): how «Ревізор»'s check of
   // the branch ended, so the preview shows the «Перевірка» stage, its findings and the «Сесія»
   // row. Its reviewer is the row's `review` fork when it has one.
@@ -78,6 +80,7 @@ export function seedDemo(registry: RegistryService): void {
     if (d.minionDecision) registry.updateSession(s.id, { minion: true, minionResult: { outcome: "needs_decision", reason: d.minionDecision } });
     if (d.limitPauseInMin !== undefined)
       registry.setLimitPause(s.id, { resumeAt: new Date(Date.now() + d.limitPauseInMin * 60_000).toISOString(), pausedAt: new Date().toISOString() });
+    if (d.awaitingReply) registry.setAwaitingReply(s.id, { text: d.awaitingReply, since: new Date().toISOString() });
     if (d.usage) registry.addUsage(s.id, d.usage);
     // A session that was counted a turn is one omp/claude actually ran, so it would carry a
     // provider-side session id (persisted from the first turn's get_state). Seed one for those
@@ -312,6 +315,8 @@ export function seedDemo(registry: RegistryService): void {
     { name: "Секція архіву", branch: "feature/archive", status: "done", model: "opus-5", usage: { input: 5_400, output: 2_600, cacheRead: 168_000, cacheWrite: 11_000, cost: 0.74 }, check: { trigger: "pr", state: "failed", reason: "timeout", findings: [] } },
     // A pull request opened with no check before it: the stage says so and offers «Запустити Ревізора».
     { name: "Експорт у CSV", branch: "feature/csv-export", status: "in_review", model: "opus-5", usage: { input: 3_900, output: 1_700, cacheRead: 88_000, cacheWrite: 6_200, cost: 0.41 }, check: { trigger: "pr", state: "failed", reason: "pr_unchecked", findings: [] } },
+    // A question in plain text: the same «чекає відповіді» as an open form, kept until it is answered.
+    { name: "Документ про архів", branch: "docs/archive-spec", status: "done", model: "opus-5", awaitingReply: "Підтверджуєте документ, щоб я починав реалізацію?", usage: { input: 4_300, output: 2_100, cacheRead: 120_000, cacheWrite: 8_800, cost: 0.55 } },
     { name: "Тумблер worktree", branch: "feature/worktree-toggle", status: "thinking", model: "sonnet-4.5", usage: { input: 1_800, output: 900, cacheRead: 42_000, cacheWrite: 3_100, cost: 0.16 } },
   ];
   for (const r of kmqRows) seed(kmq.id, r);
