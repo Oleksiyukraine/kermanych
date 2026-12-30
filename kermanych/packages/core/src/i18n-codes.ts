@@ -239,11 +239,15 @@ export type ApiErrorCode =
   | "inplace_already_active" // another in-place agent already owns the project checkout (params: none)
   | "inplace_detached_head" // the project checkout is on no branch (params: none)
   // supervisor.service.ts launchTask — a «Розслідування» card refused (docs/specs/2026-12-14-investigation-card.md, decisions 5–7):
-  | "investigation_access" // a ticked MCP server did not answer its check (params: { servers, oauth? } — servers: `name: error`, `; `-joined; oauth: the names waiting for a sign-in, `, `-joined, worded by the UI)
+  | "investigation_access" // a ticked MCP server did not answer its check (params: { servers, oauth?, tokens? } — servers: `name: error`, `; `-joined; oauth: the names waiting for a sign-in, `, `-joined; tokens: the servers whose token was rejected, `name=VAR` or `name=` when no variable holds it, `, `-joined; the last two worded by the UI)
   | "investigation_no_servers" // the card's repository has no MCP server, or none was ticked (params: { project })
   | "investigation_native" // an investigation runs in «Керманич» only (params: none)
   // supervisor.service.ts createSessionFromTask — a «Перенесення фічі» card refused (docs/specs/2026-12-15-feature-port-guide.md):
   | "feature_port_native" // a feature port runs in «Керманич» only (params: none)
+  // supervisor.service.ts — a «Розбір знахідок» refused (docs/specs/2026-12-30-findings-triage.md):
+  | "findings_triage_native" // it runs in «Керманич» only (params: none)
+  | "findings_triage_running" // another one of the project is at work (params: none)
+  | "findings_triage_elsewhere" // the card's selection of findings is on another machine (params: none)
   // supervisor.service.ts launchTask — a multi-repo card refused (docs/specs/2026-12-05-multi-repo-tasks.md, decisions 2 and 5):
   | "repo_not_bound" // a repository the card names is not bound on this machine (params: { project })
   | "repo_other_workspace" // the card names a project of another workspace, or one the cloud no longer has (params: { project })
@@ -476,6 +480,9 @@ export const API_ERROR_CODES = [
   "investigation_no_servers",
   "investigation_native",
   "feature_port_native",
+  "findings_triage_native",
+  "findings_triage_running",
+  "findings_triage_elsewhere",
   "repo_not_bound",
   "repo_other_workspace",
   "session_folder_taken",

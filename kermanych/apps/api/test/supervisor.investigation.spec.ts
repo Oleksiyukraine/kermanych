@@ -228,6 +228,18 @@ describe("launching a «Розслідування» card", () => {
     });
   });
 
+  it("names a server whose token was rejected apart from the sign-ins, with the variable to replace", async () => {
+    const rejected = (token: { var?: string }): McpCheckResult => ({ ok: false, error: "HTTP 401: Invalid access token", token, stderr: [], ms: 1 });
+    const { sup } = make({ supabase: rejected({ var: "SUPABASE_MCP_TOKEN" }), linear: rejected({}), cloudwatch: bad("HTTP 500") });
+    card();
+
+    await expect(sup.createSessionFromTask("task-1", USER, undefined, undefined, ["supabase", "linear", "cloudwatch"])).rejects.toMatchObject({
+      code: "investigation_access",
+      message: expect.stringContaining("supabase: сервер відхилив токен із SUPABASE_MCP_TOKEN"),
+      params: { servers: "cloudwatch: HTTP 500", tokens: "supabase=SUPABASE_MCP_TOKEN, linear=" },
+    });
+  });
+
   it("starts with an unticked broken server", async () => {
     const { sup } = make({ "dev-db": ok([]), cloudwatch: bad("HTTP 500") });
     card();

@@ -333,6 +333,56 @@ test("«Перевірити» reports a server that exits, with its stderr", as
   expect(res).toMatchObject({ ok: false, error: expect.stringMatching(/exited/), stderr: ["DATABASE_URL is required"] });
 });
 
+// docs/specs/2026-12-30-mcp-rejected-token.md: an OAuth sign-in cannot fix a server that is sent an
+// `Authorization` header, so its 401 names the token to replace; without the header it is a sign-in.
+test("«Перевірити» tells a rejected token from a missing OAuth sign-in", async () => {
+  const seen: (string | undefined)[] = [];
+  let status = 401;
+  const server = createServer((req, res) => {
+    seen.push(req.headers.authorization);
+    res.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify({ message: "Invalid access token" }));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  try {
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`;
+    const servers = {
+      byVar: { url, headers: { authorization: "Bearer ${REJECTED_TOKEN_KMQ}" } },
+      renamed: { url, headers: { Authorization: "Bearer ${REJECTED_TOKEN_KMQ}" } },
+      literal: { url, headers: { Authorization: "Bearer lin_literal" } },
+      oauth: { url, headers: { "X-Org": "${REJECTED_TOKEN_KMQ}" } },
+    };
+    write(".mcp.json", JSON.stringify({ mcpServers: servers }));
+    write(".env", "REJECTED_TOKEN_KMQ=sbp_bad\nREJECTED_TOKEN_KMQ_2=sbp_bad\n");
+    const mcp = service();
+
+    const byVar = await mcp.check("p1", "byVar", "root");
+    expect(byVar).toMatchObject({ ok: false, error: "HTTP 401: Invalid access token", token: { var: "REJECTED_TOKEN_KMQ" } });
+    expect(byVar).not.toHaveProperty("auth");
+
+    const literal = await mcp.check("p1", "literal", "root");
+    expect(literal).toMatchObject({ ok: false, token: {} });
+    expect(literal).not.toHaveProperty("token.var");
+    expect(literal).not.toHaveProperty("auth");
+
+    const oauth = await mcp.check("p1", "oauth", "root");
+    expect(oauth).toMatchObject({ ok: false, error: "HTTP 401: Invalid access token", auth: true });
+    expect(oauth).not.toHaveProperty("token");
+    expect(seen).toEqual(["Bearer sbp_bad", "Bearer lin_literal", undefined]);
+
+    // The gate does not reuse an answer that names the variable the header no longer uses, even
+    // when the new one holds the same value.
+    expect(await mcp.gate("p1", ["renamed"])).toMatchObject({ renamed: { token: { var: "REJECTED_TOKEN_KMQ" } } });
+    write(".mcp.json", JSON.stringify({ mcpServers: { renamed: { url, headers: { Authorization: "Bearer ${REJECTED_TOKEN_KMQ_2}" } } } }));
+    expect(await mcp.gate("p1", ["renamed"])).toMatchObject({ renamed: { token: { var: "REJECTED_TOKEN_KMQ_2" } } });
+
+    status = 403;
+    expect(await mcp.check("p1", "renamed", "root")).toMatchObject({ error: "HTTP 403: Invalid access token", token: { var: "REJECTED_TOKEN_KMQ_2" } });
+  } finally {
+    server.close();
+  }
+});
+
 // docs/specs/2026-12-14-investigation-card.md, decision 13: the launch's gate reuses the form's
 // check of a moment ago, asks again once the server's variables change, and names a server the
 // repository does not define as a failed check.

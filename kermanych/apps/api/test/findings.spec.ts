@@ -206,14 +206,14 @@ describe("registry ownership", () => {
 
 describe("GET /findings", () => {
   it("lists the scope's findings newest first with their session, open only unless asked", async () => {
-    const { registry, s, other, call } = make();
+    const { registry, s, other, sup, call } = make();
     registry.upsertProject({ id: "p2", name: "q", localRepoPath: "/tmp/p2" });
     const stranger = registry.createSession({ projectId: "p2", name: "x", task: "t", worktreePath: "", branch: "x" });
     registry.updateSession(other.id, { status: "merged", archived: true });
     await call("report_finding", report);
     await call("report_finding", { ...report, title: "Archived session report", distinct: true }, other.id);
     await call("report_finding", { ...report, title: "Other project", distinct: true }, stranger.id);
-    const ctl = new FindingsController(registry);
+    const ctl = new FindingsController(registry, sup);
     const [first] = registry.listFindings(s.id);
     registry.resolveFinding(s.id, first!.id, { status: "dismissed" });
 
@@ -227,10 +227,10 @@ describe("GET /findings", () => {
   });
 
   it("marks a finding of a «Посіпака» or «Розклад» run", async () => {
-    const { registry, call } = make();
+    const { registry, sup, call } = make();
     const minion = registry.createSession({ projectId: "p1", name: "m", task: "t", worktreePath: "", branch: "m", minion: true });
     await call("report_finding", report, minion.id);
-    expect(new FindingsController(registry).list("p1")[0]).toMatchObject({ sessionOrigin: "minion" });
+    expect(new FindingsController(registry, sup).list("p1")[0]).toMatchObject({ sessionOrigin: "minion" });
   });
 });
 

@@ -6,7 +6,7 @@
 // them too (Supabase), and otherwise says the keys went unchecked.
 import { spawn } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
-import type { McpCheckKeys, McpCheckResult, McpServerDef } from "@kermanych/core";
+import { isAuthorizationHeader, type McpCheckKeys, type McpCheckResult, type McpRejectedToken, type McpServerDef } from "@kermanych/core";
 import { signalGroup } from "../runtime/process-group";
 
 // `npx -y` downloads the package on first use, which can take most of a minute.
@@ -30,22 +30,26 @@ function toolsOf(result: unknown): Tool[] {
 
 const INITIALIZE = { protocolVersion: PROTOCOL_VERSION, capabilities: {}, clientInfo: { name: "kermanych-check", version: "1" } };
 
-/** `def` with its variables already expanded; `env` is the full environment of the server. */
-export async function checkMcpServer(def: McpServerDef, cwd: string, env: Record<string, string>, timeoutMs = MCP_CHECK_TIMEOUT_MS): Promise<McpCheckResult> {
+/**
+ * `def` with its variables already expanded; `env` is the full environment of the server;
+ * `tokenVar` is the variable its `Authorization` header came from (mcpTokenVar), which the
+ * expanded definition no longer says.
+ */
+export async function checkMcpServer(def: McpServerDef, cwd: string, env: Record<string, string>, tokenVar?: string): Promise<McpCheckResult> {
   const started = Date.now();
   try {
-    if (def.kind === "http") return { ok: true, tools: await checkHttp(def, timeoutMs), ms: Date.now() - started };
-    const tools = await checkStdio(def, cwd, env, timeoutMs);
+    if (def.kind === "http") return { ok: true, tools: await checkHttp(def, MCP_CHECK_TIMEOUT_MS, tokenVar), ms: Date.now() - started };
+    const tools = await checkStdio(def, cwd, env, MCP_CHECK_TIMEOUT_MS);
     const keys = await checkKeys(def, { ...env, ...def.env });
     return { ok: true, tools, ms: Date.now() - started, ...(keys ? { keys } : {}) };
   } catch (err) {
     const e = err as CheckError;
-    return { ok: false, error: e.message, ...(e.auth ? { auth: true as const } : {}), stderr: e.stderr ?? [], ms: Date.now() - started };
+    return { ok: false, error: e.message, ...e.refusal, stderr: e.stderr ?? [], ms: Date.now() - started };
   }
 }
 
 class CheckError extends Error {
-  constructor(message: string, readonly stderr?: string[], readonly auth?: boolean) {
+  constructor(message: string, readonly stderr?: string[], readonly refusal?: { auth: true } | { token: McpRejectedToken }) {
     super(message);
   }
 }
@@ -182,7 +186,7 @@ async function rpcReply(res: Response): Promise<RpcReply> {
   throw new Error("the server sent no reply in its event stream");
 }
 
-async function checkHttp(def: Extract<McpServerDef, { kind: "http" }>, timeoutMs: number): Promise<Tool[]> {
+async function checkHttp(def: Extract<McpServerDef, { kind: "http" }>, timeoutMs: number, tokenVar: string | undefined): Promise<Tool[]> {
   if (def.sse) throw new CheckError("«Перевірити» works with Streamable HTTP servers; this one uses the older SSE transport");
   const signal = AbortSignal.timeout(timeoutMs);
   let session: string | null = null;
@@ -199,7 +203,10 @@ async function checkHttp(def: Extract<McpServerDef, { kind: "http" }>, timeoutMs
       body: JSON.stringify({ jsonrpc: "2.0", ...body }),
       signal,
     });
-    if (res.status === 401 || res.status === 403) throw new CheckError(`HTTP ${res.status}`, [], true);
+    if (res.status === 401 || res.status === 403) {
+      const sendsToken = Object.keys(def.headers).some(isAuthorizationHeader);
+      throw new CheckError(`HTTP ${res.status}${await apiMessage(res)}`, [], sendsToken ? { token: tokenVar ? { var: tokenVar } : {} } : { auth: true });
+    }
     if (!res.ok && res.status !== 202) throw new CheckError(`HTTP ${res.status}: ${(await res.text()).slice(0, 300)}`);
     return res;
   };

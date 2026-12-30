@@ -192,6 +192,9 @@ export const useOrchestrator = defineStore('orchestrator', () => {
   // handed over, oldest first; read when a card or the tab first shows, kept current by
   // `delegation_update`. Absent: not read yet.
   const delegations = ref<Record<string, Delegation[]>>({});
+  // «Знахідки»: bumped when a triage recorded verdicts or the operator decided on them
+  // (docs/specs/2026-12-30-findings-triage.md); an open list reads again. No session's count moves then.
+  const findingsRev = ref(0);
   const toasts = ref<Toast[]>([]);
   // The omp model catalog for THIS machine (see loadModels). Empty until it lands, and while omp
   // is missing or signed out: the pickers then hold only «за замовчуванням», with the reason under
@@ -399,6 +402,8 @@ export const useOrchestrator = defineStore('orchestrator', () => {
       putPortGuide(e.sessionId, e.guide);
     } else if (e.type === 'delegation_update') {
       putDelegation(e.delegation);
+    } else if (e.type === 'findings_changed') {
+      findingsRev.value++;
     } else if (e.type === 'conflict_fix') {
       // «Виправити» on a PR conflict (docs/specs/2026-12-02-status-line-conflict-fix.md, decision 6):
       // the api's push, done or failed. The only word a native session gets of it.
@@ -967,6 +972,12 @@ export const useOrchestrator = defineStore('orchestrator', () => {
     return session;
   }
 
+  async function startFindingsTriage(projectId: string, findingIds: readonly string[]): Promise<Session> {
+    const session = await api.startFindingsTriage(projectId, findingIds);
+    reduce({ type: 'session_update', session });
+    return session;
+  }
+
   function listBranches(id: string) {
     return api.listBranches(id);
   }
@@ -1215,6 +1226,8 @@ export const useOrchestrator = defineStore('orchestrator', () => {
     configureWorktreeSetup,
     projectWorktreeSetup,
     configureProjectWorktreeSetup,
+    startFindingsTriage,
+    findingsRev,
     launchPreviewApp,
     setProjectBinding,
     syncProjects,

@@ -207,6 +207,8 @@ async function send(
 }
 
 export type MessageMode = 'prompt' | 'follow_up' | 'steer';
+/** What the operator does with findings a triage found solved (docs/specs/2026-12-30-findings-triage.md). */
+export type TriageDecision = 'confirm' | 'undo' | 'reject';
 
 // The error a failed request throws. A management endpoint carries `{ code, message, params }`
 // (apps/api/src/management/coded-error.ts): `message` is the server's Ukrainian sentence,
@@ -1221,6 +1223,14 @@ export const api = {
     post<AgentFinding>(`/sessions/${id}/findings/${encodeURIComponent(findingId)}/filed`, target),
   dismissFinding: (id: string, findingId: string): Promise<AgentFinding> =>
     post<AgentFinding>(`/sessions/${id}/findings/${encodeURIComponent(findingId)}/dismiss`, {}),
+
+  // «Розбір знахідок» (docs/specs/2026-12-30-findings-triage.md): «Розібрати» files a card over the
+  // chosen open findings of one project and launches it; the operator's decision on what a triage
+  // found solved answers the ids it moved.
+  startFindingsTriage: (projectId: string, findingIds: readonly string[]): Promise<Session> =>
+    post<Session>(`/projects/${projectId}/findings-triage`, { findingIds }),
+  decideTriage: (ids: readonly string[], decision: TriageDecision): Promise<{ ids: string[] }> =>
+    post<{ ids: string[] }>(`/findings/triage/${decision}`, { ids }),
 
   // The project-wide «Знахідки» inbox (docs/specs/2026-12-08-findings-inbox.md): every session's
   // findings in those projects, newest first. `projectIds` absent = every project on this machine,

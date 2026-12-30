@@ -3,7 +3,7 @@
     <!-- The merged pull requests, once the task it was handed over with is in
          (docs/specs/2026-12-24-agent-task-delegation.md, decision 10). -->
     <template v-if="finding.status === 'resolved'">
-      <span class="finding-state__word">{{ t('agents.findings.resolved') }}</span>
+      <span class="finding-state__word">{{ t(finding.target ? 'agents.findings.resolved' : 'agents.findings.resolvedByTriage') }}</span>
       <a v-for="url in finding.prs ?? []" :key="url" class="finding-state__link" :href="url" target="_blank" rel="noopener">{{ pullLabel(url) }}</a>
     </template>
     <template v-else-if="finding.target?.kind === 'jira'">

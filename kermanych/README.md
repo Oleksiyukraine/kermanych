@@ -936,8 +936,9 @@ card runs it. The session reads the project's checkout as it is: no worktree, no
 workspace's other bound projects; it runs in «Керманич» only. In this mode the form drops «Гілка»,
 the worktree and «Режим», keeps one repository, and shows «Доступ до даних»: the repository's MCP
 servers (the git root's and the base branch's), each ticked and checked on this machine with
-«Перевірити»'s check — ✓, or ✗ with the reason (an unset variable, an OAuth sign-in, the error); a
-stdio server whose keys the check could not prove says «ключі не перевірено» next to its ✓.
+«Перевірити»'s check — ✓, or ✗ with the reason (an unset variable, an OAuth sign-in, a rejected
+token and the variable that holds it, the error); a stdio server whose keys the check could not
+prove says «ключі не перевірено» next to its ✓.
 «Запустити» waits until every ticked server works; a server this question does not need can be
 unticked, and a repository without MCP servers cannot host an investigation. Under the list a
 warning says when the checkout is behind or ahead of `origin/<base>`; the agent is told the same.
@@ -2324,7 +2325,8 @@ instead. Switching a project away from Web stops its web previews and closes its
   second `omp --hook`. The endpoint is `POST /api/browser/mcp` on the local API with a
   per-session bearer; a session's calls run one at a time (dialog, console, network and the
   preview tools answer at once). The same server also carries the findings tools
-  `report_finding` and `list_findings` (see «Agent findings» below) and `delegate_task` or
+  `report_finding`, `list_findings` and `read_findings` (see «Agent findings» below), for a triage of
+  findings also `triage_next` and `record_triage`, and `delegate_task` or
   `report_delegation` (see «Delegated tasks» below); a Back-end project's
   sessions get only those, a Mobile project's get the preview and device tools instead of the
   browser ones. An API started without the desktop app still hands the server out, but it lists
@@ -3501,8 +3503,9 @@ each as its own finding (spec: `docs/specs/2026-12-27-no-findings-limit.md`).
 - **Відхилити** marks a finding dismissed. This cannot be undone, and the agent sees it in
   `list_findings`.
 - **Вирішено.** A finding closed by a delegated task («Delegated tasks» below) becomes `resolved`
-  when that task's pull requests are merged, and its row links to them. A finding you filed
-  yourself stays filed.
+  when that task's pull requests are merged, and its row links to them. So does one a triage (below)
+  found already fixed, once you confirm it. A finding you filed yourself stays filed.
+- **Reading one.** `read_findings` gives an agent up to 10 findings of its project in full, by id.
 - **Routes.** `GET /api/findings?projectIds=a,b&status=open|all` lists the findings of those
   projects (all of this machine's when `projectIds` is absent), newest first, with each finding's
   project, session name and branch, and `sessionOrigin` `minion` or `schedule` for an unattended
@@ -3514,6 +3517,39 @@ each as its own finding (spec: `docs/specs/2026-12-27-no-findings-limit.md`).
   An unknown session or finding answers 404, and a finding that is no longer open answers 400.
   If the card or issue is created but recording it fails, the finding stays open with the error
   shown in the dialog. The card or issue already exists then: check before filing again.
+
+#### Triage of findings («Розбір знахідок»)
+
+**Розібрати · N** in the board's **Знахідки** tab starts a session that checks the open findings
+against the base branch and prepares the work (spec: `docs/specs/2026-12-30-findings-triage.md`). N is
+what the filters left of one project; with several projects in the list, pick one first. The
+dialog names the count, the kinds and the model: the project's default one.
+
+- **The session** is an ordinary card and session on a worktree fresh from the base. It has only
+  `read`, `grep`, `glob` and `task` (subagents), runs no worktree setup, and has no «Зміни»,
+  «Документація» or «QA»; ✓ ends it without commits or a pull request. The method is the default
+  skill `findings-triage`, which you can override by name. While its turn runs, the button reads
+  «Розбір триває →» and opens it: a project has one triage at work at a time.
+- **A verdict per finding**: досі в коді, виправлено частково, виправлено, застаріла, з коду не
+  перевірити. It stays on the finding: the row shows its day and verdict, the opened row the base
+  commit, the proof, what is left and the question for you, if there is one. For «виправлено» and
+  «застаріла» Kermanych itself checks that every `path:line` of the proof exists on the base branch, and
+  the agent must pass the conclusion of a second agent that was not told the first one's.
+- **What is still in the code** comes as [delegated tasks](#delegated-tasks-доручення) of 1 to 5 related
+  findings, the most harmful first, in the session's conversation. At most 5 wait at once: decide on
+  them and tell the agent to go on, and it proposes the next ones.
+- **What is already fixed** comes in the tab's «Уже виправлені за розбором» block with its proof.
+  «Підтвердити всі» or «Підтвердити» on a row makes them resolved; «Скасувати» beside the result, or
+  «Повернути до відкритих» on a resolved row, takes it back. «Не виправлено» keeps the finding open.
+- **The next triage** skips a finding when none of the files its evidence names changed since the last
+  one: the verdict carries over with its date. It checks again a finding whose files changed, one
+  another session saw since, one with no file in its evidence, and one you answered «Не виправлено».
+- **Where.** The verdicts and the choice of findings are kept on this machine only (SQLite
+  `session_findings.triage`, `finding_triage_runs`), so the card cannot be started on another one.
+  «Посіпака» does not take it, and it does not run in native mode.
+- **Routes.** `POST /api/projects/:id/findings-triage` with `{ findingIds }` files the card and
+  answers the session. `POST /api/findings/triage/confirm`, `…/undo` and `…/reject` with `{ ids }` record
+  your decision and answer `{ ids }`: the findings that moved.
 
 ### Delegated tasks («Доручення»)
 
@@ -4038,9 +4074,9 @@ request reaches every new session before the checkout is pulled.
   session starts; the group says so once). A card shows the command or URL, «Агенти» as omp /
   claude / codex chips (a harness that does not see the server is struck through, and its tooltip
   names the files it does not read), «Файли», and «Змінні» with where each value is (`.env`,
-  Kermanych's environment, or not set). An unset variable can be filled in from the card
-  («Задати», Enter saves, Escape cancels). The toolbar above the list holds the repository path
-  and «Додати сервер». «не закомічено» marks `.mcp.json` or `.codex/config.toml` that
+  Kermanych's environment, or not set). A variable can be set from the card, or its value in
+  `.env` replaced («Задати», Enter saves, Escape cancels). The toolbar above the list holds the
+  repository path and «Додати сервер». «не закомічено» marks `.mcp.json` or `.codex/config.toml` that
   `git status` lists: new sessions fork from the base branch, so they get a change once it is
   committed and pushed. Running sessions get it after a restart. A server the base branch has
   and the checkout's files do not shows in «Підключені» too, with its files named as
@@ -4097,9 +4133,12 @@ request reaches every new session before the checkout is pulled.
   project's `.env`, asks `initialize` and `tools/list`, and stops its whole process group. The
   card shows one status line («Працює: N інструментів», or «Не запускається» and the error) with
   the tool list or the server's last stderr lines folded under it (60 s limit, because `npx -y`
-  downloads on first use). A 401/403 from a URL server means it signs in with OAuth: sign in
-  inside the harness (`/mcp` in omp or claude, `codex mcp login`). A stdio server can list its
-  tools without touching its keys, so a stdio server given `env` reads «Запускається: N
+  downloads on first use). A 401/403 from a URL server shows the server's own message and what to
+  do. When the server is sent an `Authorization` header, its token was rejected (expired, revoked
+  or wrong): the card names the variable that holds it, to replace in `.env` («Змінні» →
+  «Задати»), since an OAuth sign-in would not change the header. Without that header the server
+  signs in with OAuth: sign in inside the harness (`/mcp` in omp or claude, `codex mcp login`). A
+  stdio server can list its tools without touching its keys, so one given `env` reads «Запускається: N
   інструментів» with «Ключі доступу не перевірено» under it: a bad key shows only when a tool is
   called. The Supabase server (`@supabase/mcp-server-supabase`) is the exception: the check also
   asks the Management API (`GET /v1/projects/<project-ref>`, or `/v1/projects`) with the token,

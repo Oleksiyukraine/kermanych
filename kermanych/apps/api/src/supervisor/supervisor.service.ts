@@ -99,6 +99,11 @@ import {
   INVESTIGATION_CARD_KIND,
   INVESTIGATION_SKILL,
   INVESTIGATION_FINDING_ASK,
+  FINDINGS_TRIAGE_CARD_KIND,
+  FINDINGS_TRIAGE_SKILL,
+  findingsTriagePrompt,
+  isFindingsTriageCard,
+  triageOrder,
   FEATURE_PORT_SKILL,
   PORT_GUIDE_AGENT_ID,
   featurePortHoles,
@@ -108,6 +113,7 @@ import {
   investigationHoles,
   isInvestigationCard,
   gateRefusals,
+  type GateRefusal,
   type CheckoutState,
   type InvestigationServer,
   BRANCH_PREFIXES,
@@ -976,6 +982,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     });
     // «Знахідки»: a report changes the session's open counter, which the UI reads off the row.
     this.browser?.findingReported$.subscribe((id) => this.pushUpdate(id));
+    this.browser?.findingsTriaged$.subscribe(() => this.events.next({ type: "findings_changed" }));
     // «Посіпака»: a run's verdict waits for the end of its turn (onMinionTurnEnd).
     this.browser?.outcomeReported$.subscribe(({ sessionId, report }) => this.onMinionVerdict(sessionId, report));
     // The pull-request tools (docs/specs/2026-12-07-git-providers.md, decision 3) read and record
@@ -2264,6 +2271,12 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     // A «Перенесення фічі» relies on omp's tool restriction and Kermanych's guide tool
     // (docs/specs/2026-12-15-feature-port-guide.md): refused before the claim, like the investigation.
     if (native && isFeaturePortCard(task)) throw new CodedError("feature_port_native", "Перенесення фічі працює лише в режимі «Керманич».");
+    // A «Розбір знахідок» (docs/specs/2026-12-30-findings-triage.md) works through Kermanych's tools on
+    // the findings chosen on this machine; another one has neither.
+    if (isFindingsTriageCard(task)) {
+      if (native) throw new CodedError("findings_triage_native", "Розбір знахідок працює лише в режимі «Керманич».");
+      if (!this.registry.triageRun(taskId)) throw new CodedError("findings_triage_elsewhere", "Знахідки для цього розбору вибрано на іншій машині — запустіть новий розбір у «Знахідках».");
+    }
 
     // A second launch of a running card mints a second worktree and a second omp child
     // bound to the same taskId; both would then mirror status for it and the board would
@@ -2315,11 +2328,23 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     const results = await this.mcp!.gate(project.id, names);
     const refused = gateRefusals(names, results);
     if (refused.length) {
-      const all = refused.map((r) => `${r.name}: ${r.auth ? "потрібен вхід (OAuth)" : r.error}`).join("; ");
-      // The ones waiting for a sign-in go by name alone: the UI words «sign-in needed» in its locale.
-      const servers = refused.filter((r) => !r.auth).map((r) => `${r.name}: ${r.error}`).join("; ");
+      const reason = (r: GateRefusal) => {
+        if (r.auth) return "потрібен вхід (OAuth)";
+        if (!r.token) return r.error;
+        return r.token.var
+          ? `сервер відхилив токен із ${r.token.var}, замініть його значення в .env`
+          : "сервер відхилив токен у заголовку Authorization, замініть його в описі сервера або в .env, якщо заголовок бере значення зі змінних";
+      };
+      const all = refused.map((r) => `${r.name}: ${reason(r)}`).join("; ");
+      // The ones waiting for a sign-in or a new token go without prose: the UI words both in its locale.
+      const servers = refused.filter((r) => !r.auth && !r.token).map((r) => `${r.name}: ${r.error}`).join("; ");
       const oauth = refused.filter((r) => r.auth).map((r) => r.name).join(", ");
-      throw new CodedError("investigation_access", `Не всі відмічені MCP-сервери відповідають: ${all}.`, { servers, ...(oauth ? { oauth } : {}) });
+      const tokens = refused.flatMap((r) => (r.token ? [`${r.name}=${r.token.var ?? ""}`] : [])).join(", ");
+      throw new CodedError("investigation_access", `Не всі відмічені MCP-сервери відповідають: ${all}.`, {
+        servers,
+        ...(oauth ? { oauth } : {}),
+        ...(tokens ? { tokens } : {}),
+      });
     }
     return {
       servers: names.map((name) => {
@@ -2491,6 +2516,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
       // The project's worktree setup card (docs/specs/2026-12-03-project-worktree-setup.md, decision
       // 2) opens with its own instruction. Never unattended: «Посіпака» does not take it.
       ...(task.kind === WORKTREE_SETUP_CARD_KIND && !unattended ? { worktreeConfig: true } : {}),
+      // A «Розбір знахідок» (docs/specs/2026-12-30-findings-triage.md) reads its worktree, the base as
+      // it is now, and opens with its own instruction. «Посіпака» does not take it.
+      ...(isFindingsTriageCard(task) && !unattended ? { findingsTriage: true } : {}),
       ...(minion ? { minion: true } : {}),
       // A minion run of a finding card carries the kind for its opening prompt (decision 14).
       ...(minion && task.findingKind ? { findingKind: task.findingKind } : {}),
@@ -2734,8 +2762,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     const language = languageAppendFor(this.registry.getAuthSession()?.agentLanguage);
     const projects = this.registry.listProjects();
     const project = projects.find((p) => p.id === projectId);
-    const docs = synergy || crossRepo ? undefined : project?.docsRequired ? docsPolicyAppend(docsPolicy(project.docsPolicy)) : undefined;
     const session = kind === "agent" ? this.registry.getSession(id) : undefined;
+    // A «Розбір знахідок» writes nothing, documents included.
+    const docs = synergy || crossRepo || session?.findingsTriage ? undefined : project?.docsRequired ? docsPolicyAppend(docsPolicy(project.docsPolicy)) : undefined;
     const research = (kind === "chat" || (session && readsCheckoutOnly(session))) && project ? researchProjects(project, projects) : undefined;
     const oneQuestion =
       kind !== "discussion" && !this.registry.getQuestionnaireSettings().enabled && !this.unattended(id) ? ONE_QUESTION_APPEND : undefined;
@@ -2849,7 +2878,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     // docs/specs/2026-12-02-worktree-setup.md, decision 2: the worktree's setup starts now and
     // takes no slot; the spawn waits for it parked, like a slot wait (drainSlots starts it once
     // the run ended and a slot is free), so the launch request does not wait minutes for it.
-    if (worktree && (await this.setup?.start(id)))
+    // A «Розбір знахідок» only reads the code: it needs no dependencies.
+    if (worktree && !session.findingsTriage && (await this.setup?.start(id)))
       this.park(id, () => this.deferredLaunch(id, () => this.spawnLaunched(this.registry.getSession(id) ?? saved, project, plan, false)), {
         text: firstPrompt,
         images,
@@ -2974,8 +3004,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
         // A scheduled run commits nothing (docs/specs/2026-11-06-scheduled-tasks.md, decision 2),
         // so neither the co-author trailer nor the doc-maintain line applies to it.
         const scheduled = this.scheduleRuns.has(id);
-        // A «Розслідування» or a «Перенесення фічі» commits nothing either: no branch, no tools that write.
-        const directives = scheduled || readsCheckoutOnly(saved) ? "" : saved.taskId ? `${COAUTHOR_DIRECTIVE}\n\n${DOC_MAINTAIN_DIRECTIVE}` : COAUTHOR_DIRECTIVE;
+        // A «Розслідування», a «Перенесення фічі» or a «Розбір знахідок» commits nothing either: no tools that write.
+        const directives = scheduled || readsCheckoutOnly(saved) || saved.findingsTriage ? "" : saved.taskId ? `${COAUTHOR_DIRECTIVE}\n\n${DOC_MAINTAIN_DIRECTIVE}` : COAUTHOR_DIRECTIVE;
         const modelPrompt = await this.openingPrompt(saved, helped.text, cwd);
         // A failed worktree setup goes first (docs/specs/2026-12-02-worktree-setup.md, decision 6).
         const opening = failure ? `${failure}\n\n${modelPrompt}` : modelPrompt;
@@ -3150,6 +3180,19 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
         console.warn(`[supervisor] no worktree-config skill for ${session.id}: ${(err as Error).message}`);
       }
       return projectWorktreeConfigPrompt(await readProjectSetupFiles(cwd)) + block;
+    }
+    // A «Розбір знахідок» (docs/specs/2026-12-30-findings-triage.md): its instruction instead of the
+    // card's summary, then the resolved `findings-triage` skill. The findings come through
+    // `triage_next`, so a long selection does not fill the opening.
+    if (session.findingsTriage && firstPrompt.trim()) {
+      let block = "";
+      try {
+        block = (await this.skills.assignedForNames(this.aiScope(session), [FINDINGS_TRIAGE_SKILL], cwd)).block;
+      } catch (err) {
+        console.warn(`[supervisor] no findings-triage skill for ${session.id}: ${(err as Error).message}`);
+      }
+      const chosen = session.taskId ? (this.registry.triageRun(session.taskId)?.length ?? 0) : 0;
+      return findingsTriagePrompt(chosen, session.baseBranch) + block;
     }
     if (!session.deepAnalysis || !firstPrompt.trim()) return firstPrompt;
     return this.deepAnalysisOpening(session, firstPrompt, cwd);
@@ -6986,7 +7029,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
   async addSessionRepo(id: string, projectId: string): Promise<Session> {
     const row = this.registry.getSession(id);
     if (!row) throw new Error("session not found");
-    if (row.kind !== "agent" || row.synergy || row.worktreeConfig) throw new Error("only a task's agent session takes another repository");
+    if (row.kind !== "agent" || row.synergy || row.worktreeConfig || row.findingsTriage) throw new Error("only a task's agent session takes another repository");
     if (row.native) throw new CodedError("repo_add_native", "Нативна сесія працює в одному репозиторії: кілька репозиторіїв потребують режиму «Керманич».");
     if (!row.worktree || !row.worktreePath) throw new CodedError("repo_add_no_worktree", "Додати репозиторій можна лише до сесії, яка працює у власному worktree.");
     if (this.turnRunning(row) || this.waiting.has(id) || this.resuming.has(id) || this.setup?.running(id) || activeTesterOf(this.registry.listActiveSessions(), id))
@@ -7467,6 +7510,45 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     }
   }
 
+  // «Розібрати» in «Знахідки» (docs/specs/2026-12-30-findings-triage.md, decisions 1, 3 and 9): a
+  // visible card of its own over the open findings the operator chose, claimed and launched at once.
+  // Refused while another triage of the project is at work: it would check the same code twice. A
+  // launch that fails deletes the card with its selection.
+  async startFindingsTriage(projectId: string, userId: string, findingIds: readonly string[]): Promise<Session> {
+    const project = this.boundProject(projectId);
+    const chosen = triageOrder(this.registry.findingsOf(projectId, [...new Set(findingIds)]).filter((f) => f.status === "open"));
+    if (!chosen.length) throw new Error("none of these findings is open in this project");
+    if (this.registry.listSessions(projectId).some((s) => s.findingsTriage && UNFINISHED_STATUSES.includes(this.merge(s).status)))
+      throw new CodedError("findings_triage_running", "Розбір знахідок цього проєкту вже триває — дочекайтеся, поки він закінчить.");
+    const client = this.auth.cloudClient();
+    const en = this.registry.getUiLocale() === "en";
+    const n = chosen.length;
+    const card = await createTask(client, {
+      projectId,
+      title: en ? `Findings triage · ${n}` : `Розбір знахідок · ${n}`,
+      description: en
+        ? `Check the chosen open findings (${n}) against the base branch: tasks for other agents, the ones already fixed with proof, and questions for a person. Changes no code. Started from Board → Findings.`
+        : `Звірити вибрані відкриті знахідки (${n}) з базовою гілкою: доручення для інших агентів, уже виправлені з доказом і питання до людини. Код не змінюється. Запущено з «Дошка → Знахідки».`,
+      kind: FINDINGS_TRIAGE_CARD_KIND,
+      prefix: "chore",
+      branchSlug: FINDINGS_TRIAGE_CARD_KIND,
+      worktree: true,
+      autoRun: false,
+      assigneeId: userId,
+      createdBy: userId,
+      ...(project.defaultModel ? { model: project.defaultModel } : {}),
+      ...(project.defaultEffort ? { effort: project.defaultEffort } : {}),
+    });
+    this.registry.saveTriageRun(card.id, projectId, chosen.map((f) => f.id));
+    try {
+      return await this.createSessionFromTask(card.id, userId);
+    } catch (err) {
+      this.registry.removeTriageRun(card.id);
+      await deleteTask(client, card.id).catch((e: unknown) => console.warn(`[supervisor] could not delete the triage card ${card.id}: ${(e as Error).message}`));
+      throw err;
+    }
+  }
+
   // The file-manager dock with no session selected: the project's own checkout on this
   // machine. Same readers (and so the same path guard) as the session reads above.
   async projectTree(projectId: string, path: string): Promise<TreeEntry[]> {
@@ -7505,7 +7587,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     if (readsCheckoutOnly(s)) return this.finishReadOnly(s);
     const treeGone = s.worktree && !s.worktreePath;
     if (treeGone && s.status === "merged") throw new Error("session is already finished");
-    if (!opts.skipDocsGate && !treeGone) await this.assertDocsGate(id);
+    // A «Розбір знахідок» has nothing to document: it wrote nothing.
+    if (!opts.skipDocsGate && !treeGone && !s.findingsTriage) await this.assertDocsGate(id);
 
     const dir = s.worktreePath || g.localRepoPath;
     const base = s.worktree ? "" : (s.baseBranch ?? "");
@@ -7992,7 +8075,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     this.clearReply(id);
     // The new tree is prepared like a launch's (docs/specs/2026-12-02-worktree-setup.md): the next
     // message waits for the run.
-    await this.setup?.start(id);
+    if (!s.findingsTriage) await this.setup?.start(id);
     this.pushUpdate(id);
     return this.merge(this.registry.getSession(id) ?? next);
   }

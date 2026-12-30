@@ -274,6 +274,10 @@ export const en: MessageSchema = {
     featurePort: {
       finish: 'Finish the feature port (no commits, documentation or PR)',
     },
+    // «Розбір знахідок» (docs/specs/2026-12-30-findings-triage.md): the session header's ✓.
+    findingsTriage: {
+      finish: 'Finish the triage (no commits, documentation or PR)',
+    },
     // «Доручення» (docs/specs/2026-12-24-agent-task-delegation.md): the card in «Лог» and on its tab.
     delegation: {
       eyebrow: 'Delegation',
@@ -905,6 +909,23 @@ export const en: MessageSchema = {
       dismiss: 'Dismiss',
       dismissed: 'dismissed',
       resolved: 'resolved:',
+      resolvedByTriage: 'resolved by triage',
+      reopen: 'Reopen',
+      triage: {
+        title: 'Triage',
+        verdict: {
+          present: 'still in the code',
+          partial: 'partly fixed',
+          fixed: 'fixed',
+          obsolete: 'obsolete',
+          unverifiable: 'cannot be told from the code',
+        },
+        line: 'triage {date}: {verdict}',
+        lineRejected: 'triage {date}: {verdict}, you disagreed',
+        rejected: 'you disagreed, the next triage checks it again',
+        question: 'Needs a decision: {question}',
+        recheck: 'Second agent: {text}',
+      },
       filedBoard: 'on the board:',
       filedJira: 'in Jira:',
       filedPlane: 'in Plane:',
@@ -1050,6 +1071,8 @@ export const en: MessageSchema = {
       worksUnchecked: 'starts · {n} tool · keys not checked | starts · {n} tools · keys not checked',
       unset: 'not set: {vars} — “AI team → MCP servers”',
       signIn: 'needs a sign-in (OAuth): /mcp in omp',
+      token: 'the server rejected the token from {var}. Replace the value of {var} in .env (“AI team → MCP servers” → “Variables” → “Set”) and press “Again”',
+      tokenLiteral: 'the server rejected the token in the Authorization header. Replace it in the server’s definition (“AI team → MCP servers”), or in .env if the header takes its value from variables, and press “Again”',
       fails: 'does not start: {error}',
       recheck: 'Again',
       none: '“{project}” has no MCP servers — pick a repository that has them, or add a server in “AI team → MCP servers”.',
@@ -1870,7 +1893,31 @@ export const en: MessageSchema = {
       retry: 'Try again',
       group: {
         security: 'Open vulnerabilities',
+        solved: 'Already fixed, by triage',
         rest: 'Other findings',
+      },
+      // «Розбір знахідок» (docs/specs/2026-12-30-findings-triage.md).
+      triage: {
+        start: 'Triage · {n}',
+        pickProject: 'pick one project to triage',
+        running: 'Triage running →',
+        runningTip: 'Open the session that is triaging this project’s findings',
+        title: 'Findings triage',
+        lead: 'An agent will check {n} open finding of “{project}” against the base branch. | An agent will check {n} open findings of “{project}” against the base branch.',
+        triaged: '{n} was triaged before: it is checked again only if its evidence files changed. | {n} were triaged before: they are checked again only if their evidence files changed.',
+        cost: 'Model: {model}. Every finding spends tokens; narrow the list with the filters to start with what matters most.',
+        defaultModel: 'omp’s default model',
+        nothingStarts: 'You get tasks to delegate, a list of the already fixed ones with proof, and questions. Nothing starts or closes without your click.',
+        launch: 'Start triage',
+      },
+      solved: {
+        confirmAll: 'Confirm all · {n}',
+        confirmAllTip: 'Mark every finding in this block as resolved. You can undo it.',
+        confirm: 'Confirm',
+        reject: 'Not fixed',
+        rejectTip: 'The finding stays open, and the next triage checks it again',
+        done: '{n} finding resolved. | {n} findings resolved.',
+        undo: 'Undo',
       },
       twin: 'similar filed',
       twinTip: 'A similar finding is already filed: “{title}”. Open the row to see where it went.',
@@ -3120,6 +3167,8 @@ export const en: MessageSchema = {
       checkTools: 'Tools',
       checkStderr: 'Last stderr lines',
       checkAuth: 'The server requires sign-in (OAuth). Sign in in the agent itself: /mcp in omp or claude, codex mcp login.',
+      checkToken: 'The server rejected the token from {var}. Replace the value of {var} in .env («Variables» → «Set») and press «Check» again.',
+      checkTokenLiteral: 'The server rejected the token in the Authorization header. Replace it in the server’s definition, or in .env if the header takes its value from variables, and press «Check» again.',
       // A local server whose command Kermanych does not find on this machine
       // (docs/specs/2026-12-15-mcp-missing-command.md).
       missingCommand: {
@@ -3247,6 +3296,9 @@ export const en: MessageSchema = {
       connect: 'Connect in “MCP servers” → “Add server” → “Analytics”',
       unchecked: 'not checked',
       signIn: 'Sign-in needed: /mcp in omp or claude',
+      token: 'The server rejected the token from {var}. Replace the value of {var} in .env (“MCP servers” → “Variables” → “Set”) and press “Check” again.',
+      tokenLiteral: 'The server rejected the token in the Authorization header. Replace it in the server’s definition (“MCP servers”), or in .env if the header takes its value from variables, and press “Check” again.',
+      unset: 'Not set: {vars}. Set it in “MCP servers” → “Variables” → “Set” and press “Check” again.',
     },
     // «Агенти»: the short list and a page per agent (docs/specs/2026-11-03-ai-team-agent-pages.md).
     agents: {
@@ -5553,12 +5605,19 @@ export const en: MessageSchema = {
     investigation_access: 'Not every ticked MCP server answers: {servers}.',
     // One server of `investigation_access` that waits for an OAuth sign-in (lib/i18n-coded.ts).
     mcpServerSignIn: '{name}: OAuth sign-in required',
+    // One whose token the service turned down, by the variable or in the header itself.
+    mcpServerToken: '{name}: the server rejected the token from {var}, replace the value of {var} in .env (“AI team → MCP servers” → “Variables” → “Set”)',
+    mcpServerTokenLiteral: '{name}: the server rejected the token in the Authorization header, replace it in the server’s definition (“AI team → MCP servers”), or in .env if the header takes its value from variables',
     trigger_agent_unknown: 'there is no agent “{agent}”',
     tool_output_gone: 'the output is no longer available',
     investigation_no_servers: '“{project}” has no ticked MCP servers — the investigation has nowhere to read data from. Add a server in “AI team → MCP servers” or pick another repository.',
     investigation_native: 'An investigation runs in Kermanych mode only.',
     // «Перенесення фічі» (the 2026-12-15-feature-port-guide spec).
     feature_port_native: 'A feature port runs in Kermanych mode only.',
+    // «Розбір знахідок» (the 2026-12-30-findings-triage spec).
+    findings_triage_native: 'A findings triage runs in Kermanych mode only.',
+    findings_triage_running: 'This project’s findings are already being triaged — wait until that triage is done.',
+    findings_triage_elsewhere: 'The findings of this triage were chosen on another machine — start a new triage in Findings.',
     // A multi-repo task (2026-12-05-multi-repo-tasks spec, decisions 2 and 5).
     repo_not_bound:
       'The repository “{project}” is not bound on this machine — bind its folder or remove it from the task.',

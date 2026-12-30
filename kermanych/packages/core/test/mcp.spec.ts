@@ -8,6 +8,7 @@ import {
   mcpSecretVarName,
   mcpSeenBy,
   mcpToCodex,
+  mcpTokenVar,
   mcpVarRefs,
   type McpServerDef,
 } from "../src/mcp";
@@ -102,6 +103,19 @@ describe("mcpVarRefs / expandMcpDef", () => {
 
   it("expands from the environment, falling back to the default or ''", () => {
     expect(expandMcpDef(stdio({ args: ["${A}", "${B:-dflt}", "${C}"] }), { A: "a" })).toEqual(stdio({ args: ["a", "dflt", ""] }));
+  });
+});
+
+describe("mcpTokenVar", () => {
+  it("names the one variable of the Authorization header, whatever its case and the other headers", () => {
+    expect(mcpTokenVar(http({ url: "https://x/${REF}", headers: { "X-Org": "${ORG}", authorization: "Bearer ${TOKEN}" } }))).toBe("TOKEN");
+    expect(mcpTokenVar(http({ headers: { Authorization: "Bearer ${TOKEN:-none}" } }))).toBe("TOKEN");
+  });
+
+  it("names none for a literal token, several variables, or no such header", () => {
+    expect(mcpTokenVar(http({ headers: { Authorization: "Bearer lin_123" } }))).toBeUndefined();
+    expect(mcpTokenVar(http({ headers: { Authorization: "Basic ${USER}:${PASS}" } }))).toBeUndefined();
+    expect(mcpTokenVar(http({ headers: { "X-Api-Key": "${KEY}" } }))).toBeUndefined();
   });
 });
 
