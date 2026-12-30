@@ -239,7 +239,7 @@ export type ApiErrorCode =
   | "inplace_already_active" // another in-place agent already owns the project checkout (params: none)
   | "inplace_detached_head" // the project checkout is on no branch (params: none)
   // supervisor.service.ts launchTask — a «Розслідування» card refused (docs/specs/2026-12-14-investigation-card.md, decisions 5–7):
-  | "investigation_access" // a ticked MCP server did not answer its check (params: { servers, oauth? } — servers: `name: error`, `; `-joined; oauth: the names waiting for a sign-in, `, `-joined, worded by the UI)
+  | "investigation_access" // a ticked MCP server did not answer its check (params: { servers, oauth?, tokens? } — servers: `name: error`, `; `-joined; oauth: the names waiting for a sign-in, `, `-joined; tokens: the servers whose token was rejected, `name=VAR` or `name=` when no variable holds it, `, `-joined; the last two worded by the UI)
   | "investigation_no_servers" // the card's repository has no MCP server, or none was ticked (params: { project })
   | "investigation_native" // an investigation runs in «Керманич» only (params: none)
   // supervisor.service.ts createSessionFromTask — a «Перенесення фічі» card refused (docs/specs/2026-12-15-feature-port-guide.md):

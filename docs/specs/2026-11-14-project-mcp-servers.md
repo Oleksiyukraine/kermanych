@@ -187,9 +187,11 @@ checkout's git root, with `process.env` plus the referenced `.env` variables. It
 
 - stdio: the process is spawned in its own group and killed together with its children
   (`runtime/process-group.ts`). The time limit is 60 s, because `npx -y` downloads on first use.
-- HTTP: `initialize` is a POST with the configured headers. A 401 or 403 answer shows «Сервер
-  вимагає входу (OAuth). Увійдіть у самому harness: `/mcp` в omp або claude, `codex mcp login`».
-  Kermanych does not do OAuth.
+- HTTP: `initialize` is a POST with the configured headers. A 401 or 403 answer of a server without
+  an `Authorization` header shows «Сервер вимагає входу (OAuth). Увійдіть у самому агенті: /mcp в
+  omp або claude, codex mcp login». Kermanych does not do OAuth. With that header the service turned
+  its token down, and the card names the variable to replace instead (added 2026-12-30:
+  `2026-12-30-mcp-rejected-token.md`). Both show the server's own message.
 - The result is the list of tool names with their descriptions, or the error and the last
   stderr lines. It is kept in memory until the file changes, and nothing is stored.
 - Keys (added 2026-12-15). A stdio server can answer `tools/list` without using its keys: the

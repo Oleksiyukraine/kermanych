@@ -137,8 +137,11 @@ function unsetVars(row: McpServerRow): string[] {
 }
 function failText(row: McpServerRow, c: Extract<McpCheckResult, { ok: false }>): string {
   if (c.auth) return t('taskEditor.investigation.signIn');
+  // Before the token: a header whose variable is not set is turned down too, and there is nothing to replace.
   const unset = unsetVars(row);
-  return unset.length ? t('taskEditor.investigation.unset', { vars: unset.join(', ') }) : t('taskEditor.investigation.fails', { error: c.error });
+  if (unset.length) return t('taskEditor.investigation.unset', { vars: unset.join(', ') });
+  if (c.token) return c.token.var ? t('taskEditor.investigation.token', { var: c.token.var }) : t('taskEditor.investigation.tokenLiteral');
+  return t('taskEditor.investigation.fails', { error: c.error });
 }
 function stateText(row: McpServerRow): string {
   const c = checks[row.name];

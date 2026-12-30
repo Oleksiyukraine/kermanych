@@ -94,7 +94,9 @@ function checkText(name: string): string {
   const c = checks[name];
   if (!c) return t('aiTeam.marketer.unchecked');
   if (c.ok) return t(c.keys === 'unchecked' ? 'aiTeam.mcp.checkStarts' : 'aiTeam.mcp.checkOk', { n: c.tools.length, ms: c.ms }, c.tools.length);
-  return c.auth ? t('aiTeam.marketer.signIn') : t('aiTeam.mcp.checkFail', { ms: c.ms });
+  if (c.auth) return t('aiTeam.marketer.signIn');
+  if (c.token) return c.token.var ? t('aiTeam.marketer.token', { var: c.token.var }) : t('aiTeam.marketer.tokenLiteral');
+  return t('aiTeam.mcp.checkFail', { ms: c.ms });
 }
 
 function checkClass(name: string): string {

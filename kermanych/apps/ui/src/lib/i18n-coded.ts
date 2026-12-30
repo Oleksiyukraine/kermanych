@@ -66,12 +66,23 @@ export function localizeError(tr: Translator, code: string | undefined, params: 
   const key = tr.te(`errors.${code}`) ? `errors.${code}` : `rejections.${code}`;
   if (!tr.te(key)) return fallback;
   const named: NoticeParams = { ...params };
-  // `investigation_access`: the MCP servers that need an OAuth sign-in come as bare names and are
-  // worded here, after the ones that failed with an error of their own.
+  // `investigation_access`: the MCP servers that need an OAuth sign-in come as bare names, the ones
+  // whose token was rejected as `name=VAR` (`name=` for a token written in the header itself). Both
+  // are worded here, after the ones that failed with an error of their own.
+  const worded: string[] = [];
   if (typeof named.oauth === 'string' && named.oauth) {
-    const signIn = named.oauth.split(', ').map((name) => tr.t('errors.mcpServerSignIn', { name }));
-    named.servers = [named.servers, ...signIn].filter(Boolean).join('; ');
+    worded.push(...named.oauth.split(', ').map((name) => tr.t('errors.mcpServerSignIn', { name })));
     delete named.oauth;
   }
+  if (typeof named.tokens === 'string' && named.tokens) {
+    for (const entry of named.tokens.split(', ')) {
+      const eq = entry.lastIndexOf('=');
+      const name = entry.slice(0, eq);
+      const varName = entry.slice(eq + 1);
+      worded.push(varName ? tr.t('errors.mcpServerToken', { name, var: varName }) : tr.t('errors.mcpServerTokenLiteral', { name }));
+    }
+    delete named.tokens;
+  }
+  if (worded.length) named.servers = [named.servers, ...worded].filter(Boolean).join('; ');
   return tr.t(key, named);
 }

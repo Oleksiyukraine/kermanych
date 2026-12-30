@@ -4,7 +4,7 @@
 // answers with a conclusion of fixed sections. This module owns the card's mark, the texts the
 // launch builds, and the access gate's verdict. Pure: no fs, no git.
 
-import type { McpCheckResult } from "./mcp";
+import type { McpCheckResult, McpRejectedToken } from "./mcp";
 import type { ResearchProject } from "./research";
 
 // Decision 15: the card is marked by the existing text column `tasks.kind`; no migration.
@@ -59,7 +59,7 @@ export function investigationHoles(task: string, servers: readonly Investigation
 }
 
 /** Why a ticked server blocks the launch (decision 6), or undefined when its check passed. */
-export type GateRefusal = { name: string; error: string; auth?: true };
+export type GateRefusal = { name: string; error: string; auth?: true; token?: McpRejectedToken };
 
 /**
  * The gate's verdict over the ticked servers' check results (decision 6): every ticked server
@@ -71,7 +71,7 @@ export function gateRefusals(ticked: readonly string[], results: Readonly<Record
     const r = results[name];
     if (!r) return [{ name, error: "not checked" }];
     if (r.ok) return [];
-    return [{ name, error: r.error, ...(r.auth ? { auth: true as const } : {}) }];
+    return [{ name, error: r.error, ...(r.auth ? { auth: true as const } : {}), ...(r.token ? { token: r.token } : {}) }];
   });
 }
 

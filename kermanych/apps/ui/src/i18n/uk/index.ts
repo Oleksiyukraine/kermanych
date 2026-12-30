@@ -1066,6 +1066,8 @@ export const uk = {
         'запускається · {n} інструмент · ключі не перевірено | запускається · {n} інструменти · ключі не перевірено | запускається · {n} інструментів · ключі не перевірено',
       unset: 'не задано: {vars} — «ШІ-команда → MCP-сервери»',
       signIn: 'потрібен вхід (OAuth): /mcp в omp',
+      token: 'сервер відхилив токен із {var}. Замініть значення {var} у .env («ШІ-команда → MCP-сервери» → «Змінні» → «Задати») і натисніть «Ще раз»',
+      tokenLiteral: 'сервер відхилив токен у заголовку Authorization. Замініть його в описі сервера («ШІ-команда → MCP-сервери») і натисніть «Ще раз»',
       fails: 'не запускається: {error}',
       recheck: 'Ще раз',
       none: 'У «{project}» немає MCP-серверів — виберіть репозиторій, де вони є, або додайте сервер у «ШІ-команда → MCP-сервери».',
@@ -3144,6 +3146,8 @@ export const uk = {
       checkTools: 'Інструменти',
       checkStderr: 'Останні рядки stderr',
       checkAuth: 'Сервер вимагає входу (OAuth). Увійдіть у самому агенті: /mcp в omp або claude, codex mcp login.',
+      checkToken: 'Сервер відхилив токен із {var}. Замініть значення {var} у .env («Змінні» → «Задати») і натисніть «Перевірити» ще раз.',
+      checkTokenLiteral: 'Сервер відхилив токен у заголовку Authorization. Замініть його в описі сервера й натисніть «Перевірити» ще раз.',
       // A local server whose command Kermanych does not find on this machine
       // (docs/specs/2026-12-15-mcp-missing-command.md).
       missingCommand: {
@@ -3271,6 +3275,8 @@ export const uk = {
       connect: 'Підключити в «MCP-сервери» → «Додати сервер» → «Аналітика»',
       unchecked: 'не перевірено',
       signIn: 'Потрібен вхід: /mcp в omp або claude',
+      token: 'Сервер відхилив токен із {var}. Замініть значення {var} у .env («MCP-сервери» → «Змінні» → «Задати») і натисніть «Перевірити» ще раз.',
+      tokenLiteral: 'Сервер відхилив токен у заголовку Authorization. Замініть його в описі сервера («MCP-сервери») і натисніть «Перевірити» ще раз.',
     },
     // «Агенти»: the short list and a page per agent (docs/specs/2026-11-03-ai-team-agent-pages.md).
     agents: {
@@ -5568,6 +5574,9 @@ export const uk = {
     investigation_access: 'Не всі відмічені MCP-сервери відповідають: {servers}.',
     // One server of `investigation_access` that waits for an OAuth sign-in (lib/i18n-coded.ts).
     mcpServerSignIn: '{name}: потрібен вхід (OAuth)',
+    // One whose token the service turned down, by the variable or in the header itself.
+    mcpServerToken: '{name}: сервер відхилив токен із {var}, замініть значення {var} у .env («ШІ-команда → MCP-сервери» → «Змінні» → «Задати»)',
+    mcpServerTokenLiteral: '{name}: сервер відхилив токен у заголовку Authorization, замініть його в описі сервера («ШІ-команда → MCP-сервери»)',
     trigger_agent_unknown: 'агента «{agent}» не існує',
     tool_output_gone: 'вивід більше недоступний',
     investigation_no_servers: 'У «{project}» немає відмічених MCP-серверів — розслідуванню нема звідки брати дані. Додайте сервер у «ШІ-команда → MCP-сервери» або виберіть інший репозиторій.',
