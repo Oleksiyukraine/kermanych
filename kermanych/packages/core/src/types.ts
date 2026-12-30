@@ -154,6 +154,10 @@ export type Session = {
   // `.kermanych/worktree.json` alone, with the `worktree-config` skill. Stamped from the card when
   // the session is created and never changed.
   worktreeConfig?: boolean;
+  // Launched by «Розібрати» in «Знахідки» (docs/specs/2026-12-30-findings-triage.md): reads the
+  // code in its own worktree, writes nothing, and records a verdict per finding of its card's
+  // selection. Stamped from the card when the session is created and never changed.
+  findingsTriage?: boolean;
   // Run by «Посіпака» (docs/specs/2026-10-23-minion-auto-run.md): the minion took the card and
   // runs it with nobody watching — no ask tool, a `report_outcome` verdict, a PR at the end.
   // Stamped when the session is created, or set later when the operator hands the session to
@@ -518,6 +522,9 @@ export type ServerEvent =
   // A delegation of `sessionId`'s agent was proposed or moved on
   // (docs/specs/2026-12-24-agent-task-delegation.md): the delegation as it is now.
   | { type: "delegation_update"; sessionId: string; delegation: Delegation }
+  // A triage recorded a verdict, or the operator decided on one
+  // (docs/specs/2026-12-30-findings-triage.md): the lists of findings read theirs again.
+  | { type: "findings_changed" }
   // The api wrote a card's QA checklist (docs/specs/2026-11-04-qa-tester-agent.md): a tester
   // verdict, a checklist the tester or «Створити ПР» composed, or verdicts cleared at a run's
   // start. Carries the checklist as written, so an open QA tab updates without re-reading the

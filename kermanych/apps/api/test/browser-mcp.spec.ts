@@ -162,7 +162,7 @@ describe("bearer and binding", () => {
     const { mcp, s, list } = make();
     setBrowserHost(undefined);
     expect(mcp.bindingFor(s.id)).toEqual({ name: "kermanych", url: "http://127.0.0.1:4317/api/browser/mcp", token: expect.any(String) });
-    expect(await list()).toEqual([...PREVIEW_TOOL_NAMES, "report_finding", "list_findings"]);
+    expect(await list()).toEqual([...PREVIEW_TOOL_NAMES, "report_finding", "list_findings", "read_findings"]);
   });
 
   it("asks for the findings in the operator's agent language, English while none is chosen", async () => {
@@ -213,6 +213,7 @@ describe("bearer and binding", () => {
       ...PREVIEW_TOOL_NAMES,
       "report_finding",
       "list_findings",
+      "read_findings",
     ]);
     for (const t of tools) {
       if (t.name.startsWith("browser_")) expect(t.description).toMatch(/THIS session only/);
@@ -227,7 +228,7 @@ describe("bearer and binding", () => {
   // session has the preview. Mobile decision 8: a Mobile project's agent session has the preview
   // and the device instead of the browser. The findings tools stay in every case.
   it("gates the browser, preview and device tools by the project's platform and the session's kind", async () => {
-    expect(await make(undefined, { platform: "backend" }).list()).toEqual(["report_finding", "list_findings"]);
+    expect(await make(undefined, { platform: "backend" }).list()).toEqual(["report_finding", "list_findings", "read_findings"]);
     const web = await make(undefined, { platform: "web" }).list();
     expect(web).toContain("browser_navigate");
     expect(web).toContain("preview_start");
@@ -237,11 +238,11 @@ describe("bearer and binding", () => {
     expect(chat.some((n) => n.startsWith("preview_"))).toBe(false);
 
     const mobile = make(undefined, { platform: "mobile" });
-    expect(await mobile.list()).toEqual([...PREVIEW_TOOL_NAMES, ...DEVICE_TOOL_NAMES, "report_finding", "list_findings"]);
+    expect(await mobile.list()).toEqual([...PREVIEW_TOOL_NAMES, ...DEVICE_TOOL_NAMES, "report_finding", "list_findings", "read_findings"]);
     // The device is driven by the api: the web build (no host) lists the same.
     setBrowserHost(undefined);
-    expect(await mobile.list()).toEqual([...PREVIEW_TOOL_NAMES, ...DEVICE_TOOL_NAMES, "report_finding", "list_findings"]);
-    for (const kind of ["chat", "discussion"] as const) expect(await make(undefined, { platform: "mobile", kind }).list()).toEqual(["report_finding", "list_findings"]);
+    expect(await mobile.list()).toEqual([...PREVIEW_TOOL_NAMES, ...DEVICE_TOOL_NAMES, "report_finding", "list_findings", "read_findings"]);
+    for (const kind of ["chat", "discussion"] as const) expect(await make(undefined, { platform: "mobile", kind }).list()).toEqual(["report_finding", "list_findings", "read_findings"]);
   });
 });
 

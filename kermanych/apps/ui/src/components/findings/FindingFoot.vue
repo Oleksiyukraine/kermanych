@@ -11,6 +11,15 @@
       ><KSpinner v-if="busy" :size="10" /> {{ t('agents.findings.dismiss') }}</button>
     </template>
     <FindingState v-else-if="showState" :finding="finding" :card-title="cardTitle" />
+    <!-- Closed by confirming a triage, not by merged work: that decision can be taken back. -->
+    <button
+      v-if="finding.status === 'resolved' && !finding.target"
+      type="button"
+      class="finding-foot__action finding-foot__action--quiet"
+      :disabled="busy"
+      :aria-busy="busy || undefined"
+      @click="emit('reopen')"
+    ><KSpinner v-if="busy" :size="10" /> {{ t('agents.findings.reopen') }}</button>
     <slot />
   </div>
 </template>
@@ -28,13 +37,13 @@ withDefaults(
   defineProps<{
     finding: AgentFinding;
     cardTitle?: string | undefined;
-    /** «Відхилити» is being saved for this finding. */
+    /** A decision on this finding is being saved. */
     busy: boolean;
     showState?: boolean;
   }>(),
   { showState: true },
 );
-const emit = defineEmits<{ file: []; dismiss: [] }>();
+const emit = defineEmits<{ file: []; dismiss: []; reopen: [] }>();
 
 const { t } = useI18n();
 </script>

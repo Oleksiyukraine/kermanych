@@ -1,8 +1,9 @@
 // apps/api/src/findings/findings-tools.ts
-// «Знахідки» (docs/specs/2026-10-13-agent-findings.md): the two tools a session's agent uses to
-// hand the operator a problem it noticed outside its own task. They ride on the session's
-// existing `kermanych` MCP server (browser/browser-mcp.service.ts) — a child gets one server —
-// and, unlike the browser tools, need no desktop app: they only touch this machine's registry.
+// «Знахідки» (docs/specs/2026-10-13-agent-findings.md): the tools a session's agent uses to
+// hand the operator a problem it noticed outside its own task, and to read what the project's
+// sessions reported. They ride on the session's existing `kermanych` MCP server
+// (browser/browser-mcp.service.ts) — a child gets one server — and, unlike the browser tools, need
+// no desktop app: they only touch this machine's registry.
 //
 // The descriptions are the agent's whole instruction. Every runtime reads MCP tool descriptions
 // (omp, claude, native TUIs), so no system prompt grows and a native session still has nothing
@@ -17,6 +18,7 @@ import {
   agentLanguageEnglishName,
   findingMatches,
   findingSeenBy,
+  findingText,
   similarFindings,
   validateFindingReport,
   type AgentFinding,
@@ -29,6 +31,8 @@ type ToolResult = { content: { type: "text"; text: string }[]; isError?: boolean
 // How many findings of the project's other sessions `list_findings` names without a `search`,
 // newest first («Скринька знахідок», docs/specs/2026-12-08-findings-inbox.md, decision 3).
 export const PROJECT_FINDINGS_LISTED = 50;
+// How many findings one `read_findings` gives in full (docs/specs/2026-12-30-findings-triage.md, decision 8).
+const READ_MAX = 10;
 // How many similar findings a refused report names (decision 4).
 const SIMILAR_NAMED = 3;
 
@@ -109,6 +113,16 @@ export function findingTools(language: AgentLanguage | undefined) {
         additionalProperties: false,
       },
     },
+    {
+      name: "read_findings",
+      description: `Findings of this project in full, by id: context, evidence, acceptance criteria, what other sessions saw, the last triage. Up to ${READ_MAX} at once; list_findings gives the ids.`,
+      inputSchema: {
+        type: "object",
+        properties: { ids: { type: "array", items: { type: "string" }, minItems: 1, maxItems: READ_MAX, description: "The ids, as list_findings prints them." } },
+        required: ["ids"],
+        additionalProperties: false,
+      },
+    },
   ];
 }
 
@@ -131,6 +145,14 @@ export function callFindingTool(
   const projectId = registry.sessionProjectId(sessionId);
   if (!projectId) return text("This session no longer exists.", true);
   if (name === "list_findings") return listFindings(registry, sessionId, projectId, args);
+  if (name === "read_findings") {
+    const { ids } = args;
+    if (!Array.isArray(ids) || !ids.length || ids.length > READ_MAX || !ids.every((x): x is string => typeof x === "string"))
+      return text(`\`ids\` must be an array of 1 to ${READ_MAX} finding ids.`, true);
+    const found = registry.findingsOf(projectId, [...new Set(ids)]);
+    const missing = ids.filter((id) => !found.some((f) => f.id === id));
+    return text([...found.map(findingText), ...(missing.length ? [`This project has no finding ${missing.join(", ")}.`] : [])].join("\n\n"), found.length ? undefined : true);
+  }
 
   const v = validateFindingReport(args);
   if (!v.ok) return text(`Not recorded: ${v.error}.`, true);

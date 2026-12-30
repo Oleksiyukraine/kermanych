@@ -222,7 +222,7 @@ describe("«Створити ПР» checks the branch first", () => {
     expect(h.worktree.diff).toHaveBeenCalledWith("/tmp/wt", "abc123");
     expect(checkOf(h.sup, id)).toMatchObject({ trigger: "pr", state: "reviewing", reviewerSessionId: row.id });
     // Its tools: the two reports and the findings — no browser, no preview, no PR tools.
-    expect((await h.tools(row.id)).sort()).toEqual(["list_findings", "report_finding", "report_recheck", "report_review"]);
+    expect((await h.tools(row.id)).sort()).toEqual(["list_findings", "read_findings", "report_finding", "report_recheck", "report_review"]);
 
     const reported = await reviewerTurn(h, "report_review", { verdict: "approve", findings: [] });
     expect(reported.isError).toBeFalsy();

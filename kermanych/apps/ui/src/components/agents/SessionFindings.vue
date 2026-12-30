@@ -21,9 +21,10 @@
         <FindingFoot
           :finding="f"
           :card-title="f.target?.kind === 'board' ? cardTitles.get(f.target.taskId) : undefined"
-          :busy="dismissAction.busyFor(f.id)"
+          :busy="dismissAction.busyFor(f.id) || triageAction.busyFor(f.id)"
           @file="openFile(f)"
           @dismiss="dismissAction.run(f.id)"
+          @reopen="triageAction.run(f.id, 'undo')"
         />
       </li>
     </ul>
@@ -48,6 +49,7 @@ import FindingFoot from 'components/findings/FindingFoot.vue';
 import { errorText } from '../../composables/useAsyncAction';
 import { useFindingDecisions } from '../../composables/useFindingDecisions';
 import { useLoadPhase } from '../../composables/useLoadPhase';
+import { useOrchestrator } from 'stores/orchestrator';
 
 const props = defineProps<{ session: Session }>();
 // How many findings the session holds, in every state, once its list has answered: a host
@@ -55,6 +57,7 @@ const props = defineProps<{ session: Session }>();
 const emit = defineEmits<{ count: [n: number] }>();
 
 const { t } = useI18n();
+const store = useOrchestrator();
 
 // ── The list ─────────────────────────────────────────────────────────────
 // Reloaded whenever the session's open count moves: a new report arrives as an ordinary
@@ -92,11 +95,12 @@ watch(
     loadError.value = null;
   },
 );
-watch(() => [props.session.id, props.session.openFindings], () => void load(), { immediate: true });
+// A triage's verdict moves no count and says so by itself (`findings_changed`).
+watch(() => [props.session.id, props.session.openFindings, store.findingsRev], () => void load(), { immediate: true });
 
 // «Відхилити», «Створити задачу →» and the filed cards' names. Every finding here is this
 // session's: the task editor's home project, branch and name are the session's own.
-const { dismissAction, cardTitles, openFile } = useFindingDecisions(
+const { dismissAction, triageAction, cardTitles, openFile } = useFindingDecisions(
   findings,
   () => ({ projectId: props.session.projectId, branch: props.session.branch, session: props.session.name }),
 );

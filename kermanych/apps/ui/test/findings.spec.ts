@@ -119,6 +119,21 @@ describe("groupFindings", () => {
       ["security", ["secNew", "secOld"]],
       ["rest", ["docsNew", "bug", "secFiled"]],
     ]));
+  it("keeps what a triage found solved apart, a vulnerability too, until the operator decides", () => {
+    const triage = (verdict: "fixed" | "obsolete" | "present", rejected?: true) => ({ at: "", sessionId: "t", sha: "", evidence: [], verdict, ...(rejected ? { rejected } : {}) });
+    const list = [
+      { id: "secFixed", kind: "security", status: "open", triage: triage("fixed") },
+      { id: "secThere", kind: "security", status: "open", triage: triage("present") },
+      { id: "gone", kind: "bug", status: "open", triage: triage("obsolete") },
+      { id: "disagreed", kind: "bug", status: "open", triage: triage("fixed", true) },
+      { id: "confirmed", kind: "bug", status: "resolved", triage: triage("fixed") },
+    ] as const;
+    expect(groupFindings(list).map((g) => [g.key, g.rows.map((r) => r.id)])).toEqual([
+      ["security", ["secThere"]],
+      ["solved", ["secFixed", "gone"]],
+      ["rest", ["disagreed", "confirmed"]],
+    ]);
+  });
   it("leaves out an empty block", () => {
     expect(blocks(rows.filter((r) => r.kind !== "security" || r.status !== "open"))).toEqual([["rest", ["docsNew", "bug", "secFiled"]]]);
     expect(blocks(rows.filter((r) => r.id.startsWith("secN")))).toEqual([["security", ["secNew"]]]);
