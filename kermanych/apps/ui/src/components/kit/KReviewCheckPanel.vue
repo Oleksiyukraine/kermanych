@@ -161,7 +161,7 @@ const rows = computed(() => {
 
 .k-rcp--done { color: var(--k-success); }
 .k-rcp--failed { color: var(--k-danger); }
-.k-rcp--running { color: var(--k-accent); }
+.k-rcp--running { color: var(--k-state-running); }
 
 .k-rcp__meta,
 .k-rcp__detail {

@@ -15,6 +15,12 @@ describe("finalReply", () => {
     expect(reply?.text).toBe("Готово.");
   });
 
+  it("reads on across `await_reply`, which is no work", () => {
+    const asks: TranscriptEntry = { kind: "tool", id: "w", at: 1, tool: "await_reply", status: "ok" };
+    expect(finalReply([user("go"), said("Читаю."), tool(), said("Підтверджуєте?"), asks])?.text).toBe("Підтверджуєте?");
+    expect(finalReply([user("go"), said("Читаю."), tool(), asks, said("Підтверджуєте?")])?.text).toBe("Підтверджуєте?");
+  });
+
   it("is nothing when the operator spoke last or the turn ended on a tool", () => {
     expect(finalReply([said("a1"), user("u1")])).toBeUndefined();
     expect(finalReply([user("u1"), said("a1"), tool()])).toBeUndefined();

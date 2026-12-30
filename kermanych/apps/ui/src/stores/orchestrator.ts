@@ -35,6 +35,8 @@ import { readBucket } from '../lib/buckets';
 import { persisted } from '../lib/persisted';
 import { bucketOf, isTracked, reviewCheckActive, unresolvedFindings } from '@kermanych/core';
 import type { Bucket } from '@kermanych/core';
+// Directly from core's status module, like lib/attention.ts (see the note there).
+import { awaitsReply, shownStatus } from '@kermanych/core/status';
 import { unsettledOutgoing, type OutgoingMessage } from '../lib/outgoing';
 import { PENDING_TIMEOUT_MS } from './pending';
 import { confirmAction } from '../lib/confirm';
@@ -337,8 +339,11 @@ export const useOrchestrator = defineStore('orchestrator', () => {
       // over the sessions the sidebar tracks. Guarded so the browser build (no Notification) never
       // throws. A snapshot (every socket (re)connect) never gets here: it only sets the number.
       if (isYourTurnEvent(prev, e.session, sessionById)) {
-        const key = STATUS_LABEL_KEY[e.session.status];
-        announceTurn(e.session, key ? globalTr.t(key) : e.session.status);
+        // A turn that ended on a question says so, and what it asks.
+        const status = shownStatus(e.session);
+        const key = STATUS_LABEL_KEY[status];
+        const text = key ? globalTr.t(key) : status;
+        announceTurn(e.session, awaitsReply(e.session) ? `${text}: ${e.session.awaitingReply!.text}` : text);
       }
     } else if (e.type === 'session_heartbeat') {
       // A running turn's liveness tick: only the silence clock moved (the api sends a full
@@ -868,6 +873,12 @@ export const useOrchestrator = defineStore('orchestrator', () => {
     putSession(s);
   }
 
+  // «Відповідь не потрібна» (docs/specs/2026-12-29-awaiting-reply.md): the mark goes, the session stays.
+  async function dismissReply(id: string) {
+    const s = await api.dismissReply(id);
+    putSession(s);
+  }
+
   // The answer of a start/stop comes first; the state change it causes arrives as
   // `preview_update`. Each resolves once the store shows that change (or after the pending
   // cap), so the ▶ / ◼ keeps spinning until the row can show the result.
@@ -1199,6 +1210,7 @@ export const useOrchestrator = defineStore('orchestrator', () => {
     runSessionNow,
     resumeAfterLimit,
     cancelLimitResume,
+    dismissReply,
     previews,
     synergyStepsRev,
     startPreview,

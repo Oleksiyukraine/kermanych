@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { describeAttention, type Attention } from '../../lib/attention';
+import { attentionRows, describeAttention, type Attention } from '../../lib/attention';
 import { buttonMenuRequest, pointMenuRequest, type RowMenuRequest } from '../../lib/row-menu';
 import KAttentionBadge from './KAttentionBadge.vue';
 import KIcon from './KIcon.vue';
@@ -62,9 +62,13 @@ const { t } = useI18n();
 // The mark is aria-hidden, so the breakdown reaches assistive tech through the row's label
 // instead.
 //
-// Feeds `v-tip` + `aria-label`, like the chevron and «⋮» beside it — this row was the odd one
-// out on a native `title`, which the OS draws as an unstyled square after ~1s.
+// Never a native `title`, which the OS draws as an unstyled square after ~1s.
 const title = computed(() => props.workspace.name + describeAttention(props.attention, t));
+// The same, each state beside its mark, as the project rows' (KRailItem).
+const tip = computed(() => {
+  const rows = attentionRows(props.attention, t);
+  return rows.length ? { text: props.workspace.name, rows } : title.value;
+});
 
 // Each glyph control gets ONE string that is both its visible tip and its accessible name —
 // the house rule KIconButton and MainLayout's «+» already follow. Diverging the two fails
@@ -108,7 +112,7 @@ function onContextMenu(e: MouseEvent): void {
       ref="bodyEl"
       class="k-ws__body"
       type="button"
-      v-tip="title"
+      v-tip="tip"
       :aria-label="title"
       :aria-pressed="active"
       @click="emit('select')"

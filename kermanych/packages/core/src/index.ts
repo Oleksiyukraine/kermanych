@@ -35,6 +35,8 @@ export { LineSplitter, ChunkReassembler } from "./rpc-frames";
 export {
   reduceStatus,
   shouldNotify,
+  awaitsReply,
+  shownStatus,
   INITIAL_STATUS,
   INTERACTIVE_UI_METHODS,
   ACTIVE_STATUSES,
@@ -416,7 +418,8 @@ export {
   readDecisionDraft,
   readDecisionQuestions,
 } from "./decision-questionnaire";
-export { askDecisionsTool, handToOperatorTool, type HostToolDefinition } from "./decision-tool";
+export { askDecisionsTool, awaitReplyTool, handToOperatorTool, type HostToolDefinition } from "./decision-tool";
+export { AWAIT_REPLY_MAX, AWAIT_REPLY_RESULT, AWAIT_REPLY_TOOL, closingQuestion, readAwaitReply } from "./awaiting-reply";
 export {
   HAND_TO_OPERATOR_TOOL,
   HUMAN_STEP_METHOD,

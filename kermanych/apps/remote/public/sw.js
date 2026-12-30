@@ -6,8 +6,8 @@
 // conversation text, since it travels through Apple's or Google's push service.
 
 const TEXTS = {
-  uk: { input: "Агент чекає на вашу відповідь", turn: "Агент закінчив хід і чекає на вас", error: "Агент зупинився з помилкою" },
-  en: { input: "The agent is waiting for your answer", turn: "The agent finished its turn and is waiting for you", error: "The agent stopped with an error" },
+  uk: { input: "Агент чекає на вашу відповідь", turn: "Агент закінчив хід", error: "Агент зупинився з помилкою" },
+  en: { input: "The agent is waiting for your answer", turn: "The agent finished its turn", error: "The agent stopped with an error" },
 };
 
 function texts() {

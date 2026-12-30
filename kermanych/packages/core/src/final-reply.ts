@@ -1,4 +1,5 @@
 import type { TranscriptEntry } from "./types";
+import { AWAIT_REPLY_TOOL } from "./awaiting-reply";
 
 // The reply a turn ends with, as the transcript holds it. Shared by everything that reads a
 // turn's answer — a scheduled run's result, «Тестування»'s run summary, the voice «Пульт» — so
@@ -22,15 +23,16 @@ function joinCut(head: string, tail: string): string {
 
 /**
  * The agent's reply at the end of a turn: its messages after the last tool call or operator
- * message, the earlier remarks of the turn left out. A message the provider cut joins its
+ * message, the earlier remarks of the turn left out. `await_reply` is no work, only a word about the
+ * message beside it, so the reply reads on across it. A message the provider cut joins its
  * continuation; separate messages join with a blank line. Nothing when the agent said nothing
  * since.
  */
 export function finalReply(transcript: readonly TranscriptEntry[]): FinalReply | undefined {
   let from = transcript.length;
   while (from > 0) {
-    const kind = transcript[from - 1]!.kind;
-    if (kind === "tool" || kind === "user_text") break;
+    const e = transcript[from - 1]!;
+    if (e.kind === "user_text" || (e.kind === "tool" && e.tool !== AWAIT_REPLY_TOOL)) break;
     from--;
   }
   let reply: FinalReply | undefined;

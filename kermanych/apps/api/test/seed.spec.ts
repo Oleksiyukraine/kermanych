@@ -18,7 +18,7 @@ test("seedDemo populates an empty registry across every status, both modes, and 
   expect(ids.size).toBe(2);
   expect(reg.listSessions().every((s) => ids.has(s.projectId))).toBe(true);
   const sessions = reg.listSessions();
-  expect(sessions.length).toBe(28);
+  expect(sessions.length).toBe(29);
   // «Доручення»: the author shows a waiting, a running and a merged one, its executors name it.
   const author = sessions.find((s) => s.name === "Темна тема")!;
   expect(author.delegations).toEqual({ total: 3, proposed: 1 });
@@ -30,6 +30,8 @@ test("seedDemo populates an empty registry across every status, both modes, and 
   expect(executors.length).toBe(3);
   expect(executors.filter((s) => s.projectId !== second.projectId).length).toBe(1);
   expect(executors.filter((e) => sessions.some((s) => s.parentSessionId === e.id)).length).toBe(1);
+  // One session ended its turn on a question in plain text, so the preview shows that mark.
+  expect(sessions.filter((s) => s.awaitingReply).map((s) => s.status)).toEqual(["done"]);
   // The «Синергія» page lists its sessions only; one is seeded so it has an entry.
   expect(sessions.some((s) => s.kind === "agent" && s.synergy && s.branch.startsWith("synergy/"))).toBe(true);
 

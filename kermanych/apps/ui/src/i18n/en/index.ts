@@ -2160,7 +2160,7 @@ export const en: MessageSchema = {
     },
     notifications: {
       badge: 'Number on the icon',
-      badgeNote: 'How many agents wait for your move: a question, a failure, or a result you have not opened yet. The same agents as the sidebar marks, minus the ones at work.',
+      badgeNote: 'How many agents wait for your move: a question you have not answered yet, a failure, or a result you have not opened yet. The same agents as the sidebar marks, minus the ones at work.',
       bounce: 'Bounce',
       bounceNote: 'The icon bounces once when the turn passes to you while you are in another app.',
       popups: 'Pop-up notifications',
@@ -2170,6 +2170,8 @@ export const en: MessageSchema = {
       setupAdviceNote: 'Once a day Kermanych checks what the projects on this machine still lack, and now and then reminds you with a card in the Notification center. The list is always in the project’s menu: ⋮ → “Setup status”.',
       featureAdvice: 'Suggest Kermanych features',
       featureAdviceNote: 'At most once in three days Kermanych suggests, with a card in the Notification center, a feature you do not use. What you use is counted on this machine only and sent nowhere; the statistics switch does not affect it.',
+      legend: 'Marks beside projects',
+      legendNote: 'The status dot, the card and the agent’s stages use the same colors: blue — running, orange — needs you, red — failed, green — finished. Hover a project to see how many agents are in each state.',
       desktopOnly: 'The Dock icon and notifications exist only in the Mac app. In a browser, the sidebar marks show which agents wait for you.',
     },
     // «Settings → Remote» and the bottom-bar mark (docs/specs/2026-11-24-mobile-remote-control.md).
@@ -2321,7 +2323,7 @@ export const en: MessageSchema = {
       },
       'app-notifications': {
         label: 'Notifications',
-        sub: 'Dock icon',
+        sub: 'Dock icon, marks',
         blurb: 'How Kermanych calls you when an agent waits for you. Applies to this machine only.',
       },
       'app-remote': {
@@ -4020,6 +4022,7 @@ export const en: MessageSchema = {
     openPr: 'Open the PR on {host}',
     minimize: 'Fold the stages to bars',
     expand: 'Unfold the task stages',
+    replyDismissTip: 'Remove the “waiting for your answer” mark: the agent’s question needs no answer',
     fixBusy: 'The agent is working — fix it once its turn ends',
     stage: {
       task: 'Task',
@@ -4046,7 +4049,7 @@ export const en: MessageSchema = {
       stopped: 'stopped',
       conflict: 'conflict with {base}',
       conflictPlain: 'conflict with the base branch',
-      turnDone: 'replied · your turn',
+      turnDone: 'finished its turn',
       pausedLimit: 'paused on limit · continues at {time}',
       pausedLimitPlain: 'paused on limit',
       pausedLimitSetting: 'paused on limit · resets at {time} · auto-continue is off — write to the agent',
@@ -4088,6 +4091,7 @@ export const en: MessageSchema = {
       setupRerun: 'Run again',
       limitResume: 'Continue now',
       limitCancel: 'Cancel auto-continue',
+      replyDismiss: 'No reply needed',
       checkSkip: 'Skip the check',
       checkStop: 'Stop the check',
     },
@@ -4778,6 +4782,14 @@ export const en: MessageSchema = {
       result: 'new result: {count}',
       none: 'nothing going on',
     },
+    // The legend of the marks beside a project (KAttentionLegend).
+    attentionLegend: {
+      input: 'Waits for your answer: a form, a step for you, or a question in plain text. Stays until you answer',
+      running: 'Agents are running',
+      error: 'A failure or a merge conflict',
+      flag: 'Agents are running, and another one failed',
+      result: 'A new result you have not opened yet',
+    },
     colorPicker: {
       noColor: 'No color',
     },
@@ -4806,6 +4818,7 @@ export const en: MessageSchema = {
       openError: 'could not open folder',
     },
     gallery: {
+      awaitingReply: 'Do you confirm the document so I can start?',
       eyebrow: 'DESIGN SYSTEM · KERMANYCH',
       sec: {
         basics: '00 · Foundations',
@@ -4913,7 +4926,7 @@ export const en: MessageSchema = {
         lastAction: 'last action: {action}',
         questionnaire:
           'Decision questionnaire: a list of the decisions and one open question. When the form is wider than 840 px the list stands left of the question, narrower — above it; a form of one question has no list. A digit picks an option, Enter goes to the next question, ⌘Enter sends.',
-        rail: 'To the right of a project — a «does this need me» mark, by priority: a pulsing orange pill with a number — an agent awaits an answer; a green pill with a number — agents are running; a red dot — an error or conflict (on a pill\'s corner when a pill is the mark); an orange ring — a new result nobody has opened yet; nothing — nothing going on. A workspace row shows the same over all its projects, the tooltip gives the full breakdown. Before the name — the MCP plug: bright — servers connected, yellow — a server lacks a variable or a file does not parse, grey — no servers; hover it for the list or the advice. The account tile sits at the foot of the rail (click to sign out). With no GitHub picture — initials.',
+        rail: 'To the right of a project — a «does this need me» mark, by priority: a pulsing orange pill with a number — an agent awaits an answer; a blue pill with a number — agents are running; a red dot — an error or conflict (on a pill\'s corner when a pill is the mark); an orange ring — a new result nobody has opened yet; nothing — nothing going on. A workspace row shows the same over all its projects, the tooltip gives the full breakdown. Before the name — the MCP plug: bright — servers connected, yellow — a server lacks a variable or a file does not parse, grey — no servers; hover it for the list or the advice. The account tile sits at the foot of the rail (click to sign out). With no GitHub picture — initials.',
         wsTree: 'Three click zones in a workspace row: the chevron only collapses (does not touch scope), «⋮» (shown on hover) opens the menu, the rest of the row switches scope. A right click on a row opens the same menu. Projects inside — indented, with «⋮», and draggable: drag onto another workspace and it gets outlined with the accent. last action: {action}',
         table: 'selected: {selected} · action: {action}',
         navRow: 'rail row: label + counter — and the same row with a second line of text (the Management section rail)',
@@ -4960,6 +4973,9 @@ export const en: MessageSchema = {
         working: 'working',
         waiting: 'waiting',
         done: 'done',
+        review: 'in review',
+        error: 'error',
+        conflict: 'conflict',
         paused: 'paused on limit',
         cold: 'cold',
       },

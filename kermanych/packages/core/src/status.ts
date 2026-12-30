@@ -29,6 +29,24 @@ export function shouldNotify(prev: SessionStatus | undefined, next: SessionStatu
   return prev !== next && NOTIFY_STATUSES.includes(next);
 }
 
+/**
+ * The agent's turn is over and it waits for the operator's reply to a question or a request asked
+ * in plain text (docs/specs/2026-12-29-awaiting-reply.md). THE rule every surface reads: the
+ * project marks, the Dock, the order of «Агенти», the notifications, the phone and ЦУК.
+ */
+export function awaitsReply(s: { status: SessionStatus; awaitingReply?: unknown }): boolean {
+  return !!s.awaitingReply && (s.status === "done" || s.status === "in_review");
+}
+
+/**
+ * The status as the operator reads it: a turn that ended on a question waits for an answer exactly
+ * like an open «Анкета рішень», so it is worded, coloured and ordered as `waiting_input`. For
+ * showing only — the session itself is settled: it can be messaged, finished, archived.
+ */
+export function shownStatus(s: { status: SessionStatus; awaitingReply?: unknown }): SessionStatus {
+  return awaitsReply(s) ? "waiting_input" : s.status;
+}
+
 export function reduceStatus(s: StatusState, e: RpcEvent): StatusState {
   switch (e.type) {
     case "agent_start":

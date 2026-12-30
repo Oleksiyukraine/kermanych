@@ -53,6 +53,25 @@ function hover(el: HTMLElement): { left: number; top: number; width: number; hei
   return { left: parseFloat(b.style.left), top: parseFloat(b.style.top), width: b.offsetWidth, height: b.offsetHeight, side: b.dataset.side };
 }
 
+describe('v-tip with marks', () => {
+  it('draws each mark before its meaning, and none once the value is plain text again', () => {
+    const el = document.createElement('button');
+    document.body.appendChild(el);
+    const directive = tip as ObjectDirective<HTMLElement, unknown>;
+    const bind = (value: unknown) => ({ value, modifiers: {} }) as DirectiveBinding<unknown>;
+    directive.mounted!(el, bind({ text: 'Acme', rows: [{ mark: 'input', text: 'чекає: 1' }, { mark: 'running', text: 'працює: 2' }] }), null!, null);
+    el.dispatchEvent(new FocusEvent('focusin'));
+    const bubble = document.querySelector<HTMLElement>('.k-tip')!;
+    expect([...bubble.querySelectorAll('.k-tip__row')].map((r) => [r.firstElementChild!.className, r.textContent])).toEqual([
+      ['k-tip__mark k-tip__mark--input', 'чекає: 1'],
+      ['k-tip__mark k-tip__mark--running', 'працює: 2'],
+    ]);
+    directive.updated!(el, bind('Acme · нічого'), null!, null!);
+    expect(bubble.innerHTML).toBe('Acme · нічого');
+    directive.unmounted!(el, bind(undefined), null!, null);
+  });
+});
+
 describe('v-tip around the session browser view', () => {
   it('keeps the bubble of a control left of the view on its side, narrowed to fit', () => {
     setTipKeepOut(VIEW);

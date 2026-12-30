@@ -333,8 +333,12 @@ const spend = computed(() => {
 }
 
 // The frame: a 1px ring masked out of a gradient fill, so the gradient can move along it.
-// The selected card always wears it; a working card wears it too, so the eye finds every
-// agent at work without reading dots.
+// The selected card always wears it, in the accent; a working card wears it too, in the running
+// state's colour (the project pill's and the dot's), so the eye finds every agent at work without
+// reading dots.
+.k-session-card { --k-ring: var(--k-accent); }
+.k-session-card--running { --k-ring: var(--k-state-running); }
+
 .k-session-card--selected::after,
 .k-session-card--running::after {
   content: '';
@@ -344,9 +348,9 @@ const spend = computed(() => {
   border-radius: inherit;
   background: linear-gradient(
     135deg,
-    color-mix(in srgb, var(--k-accent) 60%, transparent),
-    color-mix(in srgb, var(--k-accent) 12%, transparent) 50%,
-    color-mix(in srgb, var(--k-accent) 40%, transparent)
+    color-mix(in srgb, var(--k-ring) 60%, transparent),
+    color-mix(in srgb, var(--k-ring) 12%, transparent) 50%,
+    color-mix(in srgb, var(--k-ring) 40%, transparent)
   );
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   -webkit-mask-composite: xor;
@@ -397,10 +401,10 @@ const spend = computed(() => {
       height: 150cqmax;
       margin: -75cqmax 0 0 -75cqmax;
       background: conic-gradient(
-        color-mix(in srgb, var(--k-accent) 14%, transparent) 0turn,
-        var(--k-accent) 0.1turn,
-        color-mix(in srgb, var(--k-accent) 14%, transparent) 0.3turn,
-        color-mix(in srgb, var(--k-accent) 14%, transparent) 1turn
+        color-mix(in srgb, var(--k-ring) 14%, transparent) 0turn,
+        var(--k-ring) 0.1turn,
+        color-mix(in srgb, var(--k-ring) 14%, transparent) 0.3turn,
+        color-mix(in srgb, var(--k-ring) 14%, transparent) 1turn
       );
       animation: k-session-card-ring 3s linear var(--k-ring-delay, 0ms) infinite;
       will-change: transform;

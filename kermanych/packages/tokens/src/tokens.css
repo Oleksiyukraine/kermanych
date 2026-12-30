@@ -23,6 +23,13 @@
   --k-accent:#ff563c; --k-accent-hover:#ff6a52;
   /* status */
   --k-success:#28c840; --k-warning:#febc2e; --k-danger:#ff5f57;
+  /* agent state — ONE colour per state for every mark that shows one: the sidebar's
+   * badge, the status dot, the status line, a working card's ring, the agent map, the
+   * phone. `running` has a hue of its own (blue in every theme): green means finished,
+   * and the accent is a neighbour of danger's red. Only `running` differs per theme;
+   * the rest follow the status tokens. Spec: docs/specs/2026-12-29-awaiting-reply.md. */
+  --k-state-running:#4c9dff;
+  --k-state-waiting:var(--k-warning); --k-state-error:var(--k-danger); --k-state-done:var(--k-success);
   /* diff (keep --k-diff for existing refs; add directional) */
   --k-diff:#28c840; --k-diff-add:#28c840; --k-diff-del:#ff5f57;
   /* elevation — one token per raised layer. Tokens rather than the literals
@@ -119,6 +126,8 @@
   --k-accent:#c8351b; --k-accent-hover:#a82a13;
   /* status */
   --k-success:#0f7a24; --k-warning:#8a5d00; --k-danger:#c0271f;
+  /* agent state */
+  --k-state-running:#1a5fd0;
   /* diff */
   --k-diff:#0f7a24; --k-diff-add:#0f7a24; --k-diff-del:#c0271f;
   /* elevation */
@@ -161,6 +170,8 @@
   --k-accent:#63a079; --k-accent-hover:#72ad87;
   /* status — warning shifted green-amber so it sits in the palette */
   --k-success:#63a077; --k-warning:#b0a565; --k-danger:#d47a72;
+  /* agent state — the one blue of the palette, muted to sit beside its greens */
+  --k-state-running:#6fa8d4;
   /* diff */
   --k-diff:#63a077; --k-diff-add:#63a077; --k-diff-del:#d47a72;
   /* elevation — faint green glow instead of neutral black */
@@ -200,6 +211,8 @@
   --k-accent:#4fd1e0; --k-accent-hover:#6edbe8;
   /* status */
   --k-success:#3ecf8e; --k-warning:#e8c35a; --k-danger:#f0716b;
+  /* agent state — bluer than the cyan accent, which is a neighbour of success here */
+  --k-state-running:#7aa2ff;
   /* diff */
   --k-diff:#3ecf8e; --k-diff-add:#3ecf8e; --k-diff-del:#f0716b;
   /* elevation — blue-black */

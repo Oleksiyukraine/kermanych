@@ -1,12 +1,14 @@
 <template>
   <!-- COMPACT: the status row of an agent's card in the «Агенти» list — the pipeline as dots and
        the current stage's name only: a note would not fit the card, so it lives in the tooltip.
+       One exception: an agent that waits for an answer says that instead of the stage — a finished
+       turn stands on the same stage in the same colour, and this is what the list is scanned for.
        No actions: the card is itself a button. -->
   <div v-if="variant === 'compact'" v-tip="compactTip" class="k-sl k-sl--compact">
     <span class="k-sl__dots" aria-hidden="true">
       <span v-for="s in pipeline.stages" :key="s.key" class="k-sl__dot" :class="`k-sl--${s.state}`" />
     </span>
-    <span class="k-sl__compact-text mono" :class="`k-sl--${currentStage.state}`">{{ t(`statusLine.stage.${currentStage.key}`) }}</span>
+    <span class="k-sl__compact-text mono" :class="`k-sl--${currentStage.state}`">{{ t(waitsForAnswer ? 'statusLine.note.waiting' : `statusLine.stage.${currentStage.key}`) }}</span>
   </div>
 
   <!-- MINIMIZED: the full line folded by the operator (`statusLineMinimized`) — one thin bar per
@@ -64,7 +66,10 @@
       <!-- Not while the worktree setup runs: the agent starts once it ends, and the api refuses a skip then. -->
       <KBtn v-if="session.status === 'queued' && session.slotWait && session.worktreeSetup?.state !== 'running'" variant="secondary" :loading="busy.runNow" :disabled="blocked" @click="emit('runNow')">{{ t('statusLine.action.runNow') }}</KBtn>
       <KBtn v-if="stalled" variant="secondary" :loading="busy.restart" :disabled="blocked" @click="emit('restart')">{{ t('statusLine.action.restart') }}</KBtn>
-      <KBtn v-if="session.status === 'waiting_input'" variant="secondary" @click="emit('answer')">{{ t('statusLine.action.answer') }}</KBtn>
+      <KBtn v-if="waitsForAnswer" variant="secondary" @click="emit('answer')">{{ t('statusLine.action.answer') }}</KBtn>
+      <!-- Asked in plain text (docs/specs/2026-12-29-awaiting-reply.md): the mark waits for an answer,
+           so a question that needs none has its own way out. -->
+      <KBtn v-if="awaitsReply(session)" variant="ghost" :loading="busy.replyDismiss" :disabled="blocked" v-tip="t('statusLine.replyDismissTip')" @click="emit('replyDismiss')">{{ t('statusLine.action.replyDismiss') }}</KBtn>
       <template v-if="session.status === 'error'">
         <KBtn v-if="signIn" variant="secondary" @click="emit('signIn')">{{ t('statusLine.action.signIn') }}</KBtn>
         <KBtn v-else variant="secondary" :loading="busy.resume" :disabled="blocked" @click="emit('resume')">{{ t('statusLine.action.resume') }}</KBtn>
@@ -249,7 +254,7 @@ import { computed, nextTick, ref, watch, type ComponentPublicInstance } from 'vu
 import { useI18n } from 'vue-i18n';
 import { reviewCheckActive, type GitProvider, type PrLoopState, type Session } from '@kermanych/core';
 // Directly from core's status module, like lib/attention.ts (see the note there).
-import { ACTIVE_STATUSES } from '@kermanych/core/status';
+import { ACTIVE_STATUSES, awaitsReply, shownStatus } from '@kermanych/core/status';
 import KBtn from './KBtn.vue';
 import KIcon from './KIcon.vue';
 import KIconButton from './KIconButton.vue';
@@ -317,8 +322,10 @@ const emit = defineEmits<{
   runNow: [];
   /** A stalled turn: «Перезапустити». */
   restart: [];
-  /** `waiting_input`: «Відповісти» — the page focuses where the answer goes. */
+  /** The agent waits for an answer: «Відповісти» — the page focuses where it goes. */
   answer: [];
+  /** A question asked in plain text: «Відповідь не потрібна». */
+  replyDismiss: [];
   /** `error` «Відновити»: wake the session. */
   resume: [];
   /** `stopped` «Продовжити»: the agent goes on with its work. */
@@ -367,6 +374,8 @@ const pipeLoop = computed(() => pipelineLoop(props.session, props.loop, linkedSt
 const pipeline = computed(() => pipelineOf(props.session, pipeLoop.value, now.value));
 const currentStage = computed(() => pipeline.value.stages.find((s) => s.key === pipeline.value.current) ?? pipeline.value.stages[0]!);
 
+// An open form or step, or a turn that ended on a question.
+const waitsForAnswer = computed(() => shownStatus(props.session) === 'waiting_input');
 const signIn = computed(() => props.session.status === 'error' && needsSignIn(props.session.errorCode));
 const stalled = computed(() => silentMs(props.session, now.value) >= STALL_MS);
 const busySession = computed(() => ACTIVE_STATUSES.includes(props.session.status));
@@ -408,7 +417,7 @@ const setupRetry = computed(() => {
   const other =
     (s.status === 'queued' && !!s.slotWait) ||
     stalled.value ||
-    s.status === 'waiting_input' ||
+    waitsForAnswer.value ||
     s.status === 'error' ||
     s.status === 'conflict' ||
     (s.status === 'stopped' && !s.archived) ||
@@ -529,10 +538,10 @@ function loopText(state: PrLoopState): string {
   color: var(--k-muted);
 }
 
-.k-sl--done { --k-sl-tone: var(--k-success); }
-.k-sl--running { --k-sl-tone: var(--k-accent); }
-.k-sl--waiting { --k-sl-tone: var(--k-warning); }
-.k-sl--failed { --k-sl-tone: var(--k-danger); }
+.k-sl--done { --k-sl-tone: var(--k-state-done); }
+.k-sl--running { --k-sl-tone: var(--k-state-running); }
+.k-sl--waiting { --k-sl-tone: var(--k-state-waiting); }
+.k-sl--failed { --k-sl-tone: var(--k-state-error); }
 .k-sl--todo,
 .k-sl--unknown { --k-sl-tone: var(--k-faint); }
 
@@ -903,7 +912,7 @@ function loopText(state: PrLoopState): string {
 .k-sl__warn { color: var(--k-warning); }
 .k-sl__ci--failure { color: var(--k-danger); }
 .k-sl__ci--success { color: var(--k-success); }
-.k-sl__ci--pending { color: var(--k-accent); }
+.k-sl__ci--pending { color: var(--k-state-running); }
 
 @keyframes k-sl-pulse {
   0%, 100% { opacity: 0.45; }

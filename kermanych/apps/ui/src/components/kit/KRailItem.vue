@@ -19,7 +19,7 @@ import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { McpRailEntry } from '@kermanych/core';
 import { initialsOf } from '../../lib/initials';
-import { describeAttention, type Attention } from '../../lib/attention';
+import { attentionRows, describeAttention, type Attention } from '../../lib/attention';
 import { buttonMenuRequest, pointMenuRequest, type RowMenuRequest } from '../../lib/row-menu';
 import KAttentionBadge from './KAttentionBadge.vue';
 import KIcon from './KIcon.vue';
@@ -104,16 +104,15 @@ const stateHint = (state: RailProject['state']): string =>
 // The mark is aria-hidden, so the breakdown travels to assistive tech through the button's
 // label instead.
 //
-// Feeds `v-tip` (src/lib/tip.ts) AND `aria-label`, never the native `title`: the rail is the
-// most-hovered surface in the app, and `title` drew the OS rectangle there — square, delayed,
-// and the one bubble in the UI the app does not style.
-const title = computed(
-  () =>
-    props.project.name +
-    stateHint(props.project.state) +
-    (props.minion ? t('kit.railItem.minion') : '') +
-    describeAttention(props.attention, t),
-);
+// Never the native `title`: the rail is the most-hovered surface in the app, and `title` drew the
+// OS rectangle there — square, delayed, and the one bubble in the UI the app does not style.
+const base = computed(() => props.project.name + stateHint(props.project.state) + (props.minion ? t('kit.railItem.minion') : ''));
+const title = computed(() => base.value + describeAttention(props.attention, t));
+// The same as `title`, each state on a row of its own beside its mark: the legend of the colours.
+const tip = computed(() => {
+  const rows = attentionRows(props.attention, t);
+  return rows.length ? { text: base.value, rows } : title.value;
+});
 
 // `off` — nothing a session gets; `warn` — a variable set nowhere or a file that does not parse
 // (either breaks a server silently); `on` — the rest.
@@ -188,7 +187,7 @@ function onDragStart(e: DragEvent): void {
       class="k-rail"
       :class="{ 'k-rail--active': active, 'k-rail--indent': indent }"
       type="button"
-      v-tip="title"
+      v-tip="tip"
       :aria-label="label"
       :aria-pressed="active"
       :draggable="draggable"

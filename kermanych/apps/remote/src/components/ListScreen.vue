@@ -3,6 +3,8 @@
 // of every project, grouped by project, «needs you» first (lib/list.ts). Live through the socket;
 // a skeleton while the first list is on its way, the empty state only once it arrived empty.
 import { computed } from "vue";
+// From core's own module, not the barrel (see SessionScreen.vue).
+import { shownStatus } from "@kermanych/core/status";
 import { useLoadPhase, useNow } from "../lib/async";
 import { thisDeviceName } from "../lib/device";
 import { relativeTime, statusText, t } from "../lib/i18n";
@@ -55,11 +57,11 @@ const pushOnTop = computed(
           <ul class="group__rows">
             <li v-for="s in g.sessions" :key="s.id">
               <button type="button" class="row" :class="{ 'row--attention': needsAttention(s) }" @click="openSession(s.id)">
-                <StatusDot :status="s.status" class="row__dot" />
+                <StatusDot :status="shownStatus(s)" class="row__dot" />
                 <span class="row__body">
                   <span class="row__name">{{ s.name }}</span>
                   <span class="row__meta">
-                    <span class="row__status">{{ statusText(s.status) }}</span>
+                    <span class="row__status">{{ statusText(shownStatus(s)) }}</span>
                     <span v-if="s.native" class="row__tag">{{ t("session.native") }}</span>
                     · {{ g.name ?? t("list.otherProject") }} · {{ relativeTime(s.lastActivityAt, now) }}
                   </span>

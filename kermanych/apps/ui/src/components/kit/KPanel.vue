@@ -3,7 +3,7 @@
     <!-- floor 1 — header (34px). Hidden when `bare`: the detail column owns the header. -->
     <header v-if="!bare" class="k-panel__header">
       <div class="k-panel__id">
-        <KStatusDot :status="session.status" />
+        <KStatusDot :status="shownStatus(session)" />
         <span class="k-panel__harness mono">{{ session.runtime || 'omp' }}</span>
         <KTag v-if="session.branch">⑂ {{ session.branch }}</KTag>
       </div>
@@ -284,6 +284,8 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n';
 import KDecisionForm from './KDecisionForm.vue';
 import KHumanStepCard from './KHumanStepCard.vue';
+// Directly from core's status module, like lib/attention.ts (see the note there).
+import { shownStatus } from '@kermanych/core/status';
 import { isHumanStep, isQuestionnaire, limitClock, type Session, type RpcExtensionUIResponse, type ImageInput, type ModelOption, type ThinkingLevel } from '@kermanych/core';
 import KStatusDot from './KStatusDot.vue';
 import KTag from './KTag.vue';
@@ -742,7 +744,7 @@ const isMerged = computed(() => props.session.status === 'merged');
 const signIn = computed(() => props.session.status === 'error' && needsSignIn(props.session.errorCode));
 
 const statusLabel = computed(() => {
-  switch (props.session.status) {
+  switch (shownStatus(props.session)) {
     case 'thinking':
       return props.session.currentTool ?? t('kit.panel.status.working');
     case 'tool':
@@ -898,12 +900,12 @@ function answerCancel() {
   user-select: none;
 }
 
-// active — surface2 fill + 2px accent strip on the top edge.
+// active — surface2 fill + a 2px strip in the running colour on the top edge.
 .k-panel--active {
   background: var(--k-surface2);
 
   .k-panel__header {
-    box-shadow: inset 0 2px 0 0 var(--k-accent);
+    box-shadow: inset 0 2px 0 0 var(--k-state-running);
     background: var(--k-surface2);
   }
 }

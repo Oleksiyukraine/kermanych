@@ -606,8 +606,8 @@ scope, so an agent asking a question in another project shows even when the side
 hidden. The app version moved from the header to Settings → «Загальне».
 
 **Switching to another project opens the session that needs you most.** This holds for the
-sidebar, the header switcher and ЦУК («перемкни на проєкт…»). The order: a question to you, a
-failure or a merge conflict, a result you have not read, a working agent, then the rest; equals go
+sidebar, the header switcher and ЦУК («перемкни на проєкт…»). The order: a question to you (in a
+form or in plain text, also one you have already read), a failure or a merge conflict, a result you have not read, a working agent, then the rest; equals go
 by the «Агенти» list, from the top. A project's only session therefore always opens. Archived and
 merged agents, backlog cards, «Синергія» prototypes and tasks of several repositories do not count,
 because the project's «Агенти» tab does not list them. The tab you are on («Завершені», «Задачі»)
@@ -634,11 +634,29 @@ most urgent state shows, and hovering the row lists all of them:
 
 | Mark | Meaning |
 | --- | --- |
-| pulsing orange pill with a number | agents waiting for your answer to a question |
-| green pill with a number | agents running |
+| pulsing orange pill with a number | agents waiting for your answer: an open form or step, or a turn that ended on a question in plain text |
+| blue pill with a number | agents running |
 | red dot | an agent failed or hit a merge conflict |
-| orange ring | an agent finished (`done` or a PR in review) and you have not opened it since |
+| orange ring | an agent finished (`done` or a PR in review) without asking you anything, and you have not opened it since |
 | nothing | nothing going on — no live agents, nothing unread |
+
+The row's tooltip draws each state's mark before its count, and «Налаштування → Сповіщення» →
+«Позначки біля проєктів» lists all of them. A state has one colour everywhere — the mark, the
+status dot, the stages and ring of a card, the agent map, the phone: blue is running, orange needs
+you, red failed, green is finished.
+
+**A question in plain text waits until you answer it.** When an agent ends its turn on a question or
+a request to you («Підтверджуєте документ?», «напишіть «готово», коли збережете ключ»), its session
+reads «чекає відповіді» like an open «Анкета рішень»: in the project's number, at the top of
+«Агенти», in the Dock, in the notification (which quotes the question), on the phone and in ЦУК.
+Opening the session does not clear it, and it survives a restart. Your message clears it, a new turn
+of the agent does, ■ does, and so does «Відповідь не потрібна» in the status line; the question
+itself is in the tooltip of the «Агент» stage. The agent says what it needs with its `await_reply`
+tool; when it did not, a reply whose last line ends with a question mark counts too. «Посіпака»,
+scheduled runs in flight, «Тестувальник», chats, «Синергія» prototypes and turns Kermanych started
+itself (a round of «Петля після ПР», «Ревізор»'s findings, a delegated task's result) are never
+marked, nor are native sessions: Kermanych only watches those. (Spec:
+`docs/specs/2026-12-29-awaiting-reply.md`.)
 
 A failed agent never hides live ones: when a pill is the mark and something also failed,
 the red dot sits on the pill's corner instead.
@@ -1579,9 +1597,10 @@ web build shows the same splash.
 `docs/specs/2026-11-01-dock-attention.md`). Its number counts the agents whose turn it is, over
 every project: waiting for an answer, failed or stopped on a merge conflict, or finished with a
 result you have not opened yet — the sidebar marks without «працює». A «Синергія» prototype is
-not counted. A result leaves the number once you open the agent; a failure stays until the agent
-is restarted, archived or deleted. When another agent's turn comes while you are in another app, the icon
-bounces once, and it bounces for a memory warning and a «Посіпака» pause too. A click on the icon
+not counted. A result leaves the number once you open the agent; a question stays until you answer
+it, and a failure until the agent is restarted, archived or deleted. When another agent's turn comes
+while you are in another app, the icon bounces once, and it bounces for a memory warning and a
+«Посіпака» pause too. A click on the icon
 brings the window back, also when it was minimised. **Налаштування → Сповіщення**
 switches the number and the bounce («Число на іконці», «Підстрибувати»), per machine.
 
@@ -2006,11 +2025,12 @@ it did not answer JSON. It does not get device names, addresses, the tailnet nam
 - Android: scan the QR; Chrome pairs straight away. Adding it to the home screen is optional.
 
 Then «Увімкнути сповіщення» on the phone. A notification comes when an agent waits for your
-answer — asked as a question, or its turn ended and the next move is yours — or stops with an
-error, and not while you are using the computer (it was used within the last 2 minutes and the
+answer — a question in a form or in plain text —, when it ends its turn with a result, or stops with
+an error, and not while you are using the computer (it was used within the last 2 minutes and the
 screen is not locked; where the computer cannot tell, it notifies). Runs nobody drives
-(«Посіпака», «Розклад», «Тестувальник») notify only about errors. A session whose agent ended its
-turn and waits for you is marked «потребує уваги» and listed above the working ones. Notifications
+(«Посіпака», «Розклад», «Тестувальник») notify only about errors. A session that waits for your
+answer reads «потрібна відповідь» and goes first; one whose agent ended its turn with a result is
+marked «потребує уваги» too and listed above the working ones. Notifications
 carry only the project, the session name and what happened, never the conversation.
 
 **Native sessions** (`omp` / `claude` / `codex` in their own terminal) are listed and readable
@@ -2219,7 +2239,7 @@ spawned → their nested subagents.
   cards are never on the map. A project with nothing under the chips is not drawn; projects outside
   any workspace you can see hang under «Без воркспейсу».
 - **Reading it.** Dashed lines mean «belongs to», solid ones «spawned». A working agent has a
-  breathing accent frame, and the path down to it flows. A session or subagent whose subtree
+  breathing blue frame, and the path down to it flows. A session or subagent whose subtree
   has finished starts folded (▸ +N hidden); ▾/▸ under a card folds it by hand until the window
   closes. Scroll pans, pinch or ⌘-scroll zooms; ⤢ fits everything; a minimap sits in the
   corner.
@@ -3123,15 +3143,17 @@ developer's machine. The direction is always task → session.
    branch has uncommitted changes («Закоміти» first); the push's outcome is a toast and, in a
    managed session, a transcript notice. (Spec: `docs/specs/2026-12-02-status-line-conflict-fix.md`.)
    A finished turn without a PR waits on
-   «Агент» (`відповів · хід за вами`): it ends the turn, not the task, so «ПР» moves only once
-   a PR is opened. Once the PR is open, work on review feedback
+   «Агент» (`закінчив хід`): it ends the turn, not the task, so «ПР» moves only once
+   a PR is opened. One that ended on a question reads `чекає відповіді`, with «Відповісти» and
+   «Відповідь не потрібна» on the right. Once the PR is open, work on review feedback
    shows on «Ревʼю» (`агент виправляє · коло 2`), never back on «Агент». CI and «Ревʼю» come
    from the PR feedback loop; without it they read «немає даних», the reason in the tooltip.
    With the loop, a click on CI or «Ревʼю» opens their details: the failed checks with links,
    the review decision, comments held back with «Передати» on each, and the loop's mode and
    round. A narrow pane keeps the names only on the current stage and on a failed one. An
    agent's card in the list shows the same pipeline as dots and the current stage's name
-   (`ПР`), its note in the tooltip.
+   (`ПР`), its note in the tooltip; an agent that waits for your answer shows `чекає відповіді`
+   instead of the name.
    Chats, discussions and reviews have no PR: their line has the one work stage, and their card
    keeps the status dot and word. The line is the only status in the session pane: the header
    names only the harness, and the live row over the composer and the stall banner in the log

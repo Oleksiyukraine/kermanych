@@ -5,7 +5,7 @@
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 // Values from core's own modules, not the barrel: the barrel drags the whole CJS core (prompts,
 // parsers) into the phone bundle.
-import { ACTIVE_STATUSES, INTERACTIVE_UI_METHODS } from "@kermanych/core/status";
+import { ACTIVE_STATUSES, INTERACTIVE_UI_METHODS, shownStatus } from "@kermanych/core/status";
 import { isQuestionnaire } from "@kermanych/core/decision-questionnaire";
 import { useAction, useLoadPhase, usePending } from "../lib/async";
 import { statusText, t } from "../lib/i18n";
@@ -99,8 +99,8 @@ watch(
       <div class="session__head">
         <span class="session__name">{{ session?.name ?? "" }}</span>
         <span v-if="session" class="session__status">
-          <StatusDot :status="session.status" />
-          {{ statusText(session.status) }}
+          <StatusDot :status="shownStatus(session)" />
+          {{ statusText(shownStatus(session)) }}
           <span v-if="session.native" class="muted">· {{ t("session.native") }}</span>
         </span>
       </div>

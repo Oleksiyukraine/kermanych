@@ -66,6 +66,17 @@ describe('attentionViews', () => {
     expect(attentionViews([done], noneUnseen).all.has('p1')).toBe(false);
   });
 
+  // docs/specs/2026-12-29-awaiting-reply.md: opening the session does not answer it.
+  it('counts a finished session that asked in plain text as a question, read or not', () => {
+    const awaitingReply = { text: 'Підтверджуєте документ?', since: '2026-12-29T10:00:00.000Z' };
+    for (const status of ['done', 'in_review'] as const)
+      for (const unseen of [allUnseen, noneUnseen])
+        expect(attentionViews([session({ id: 'a', status, awaitingReply })], unseen).all.get('p1')).toEqual({ input: 1, error: 0, running: 0, result: 0 });
+    // A turn that runs again, or one that failed, is what its status says.
+    expect(attentionViews([session({ id: 'a', status: 'thinking', awaitingReply })], allUnseen).all.get('p1')).toMatchObject({ input: 0, running: 1 });
+    expect(attentionViews([session({ id: 'a', status: 'conflict', awaitingReply })], allUnseen).all.get('p1')).toMatchObject({ input: 0, error: 1 });
+  });
+
   // docs/specs/2026-12-05-multi-repo-tasks.md, decision 4 as amended on 2026-12-07: a multi-repo
   // session is listed under its workspace only, so a project's own row leaves it — and what hangs
   // off it — out, while the figures that get summed into the workspace count it once.

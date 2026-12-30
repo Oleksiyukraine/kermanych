@@ -1229,7 +1229,7 @@ describe("`/take` and `/deep` take a session back (docs/specs/2026-12-14-minion-
     expect(row(s!.id).minionResult).toBeUndefined();
     expect(row(s!.id).deepAnalysis).toBe(true);
     expect(((opts.configPaths as string[] | undefined) ?? []).map((p) => readFileSync(p, "utf8"))).not.toContain(NO_ASK_OVERLAY);
-    expect((opts.hostTools as { name: string }[]).map((t) => t.name)).toEqual(["ask_decisions", "hand_to_operator"]);
+    expect((opts.hostTools as { name: string }[]).map((t) => t.name)).toEqual(["ask_decisions", "hand_to_operator", "await_reply"]);
     expect(await tools(browser, s!.id)).not.toContain("report_outcome");
     expect(child.prompts).toEqual([kermanychMessagePrompt(deepAnalysisPrompt(minionTakebackPrompt("start with S1", { deep: true }), { questionnaire: true, delegate: true }))]);
     expect(child.prompts[0]).toContain("start with S1");

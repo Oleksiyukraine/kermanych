@@ -122,6 +122,9 @@ export type RepoChanges = {
   files: { path: string; added: number; removed: number }[];
 };
 
+/** What an agent waiting for a reply in plain text needs from the operator (awaiting-reply.ts). */
+export type AwaitingReply = { text: string; since: string };
+
 export type Session = {
   id: string; projectId: string; name: string; task: string;
   // The cloud task this session executes, when it was launched from the board.
@@ -291,6 +294,11 @@ export type Session = {
   // (docs/specs/2026-11-23-pr-feedback-loop.md, decision 10), so its settle at `in_review` is not
   // the operator's turn. Cleared by the operator's next message.
   loopTurn?: boolean;
+  // The agent ended its turn on a question or a request to the operator, asked in plain text
+  // (docs/specs/2026-12-29-awaiting-reply.md): what it needs, and since when (ISO). Persisted;
+  // cleared by the operator's message, a new turn or «Відповідь не потрібна» — never by opening
+  // the session. Read it through `awaitsReply` / `shownStatus` (status.ts), not on its own.
+  awaitingReply?: AwaitingReply;
   todoPhases?: TodoPhase[]; contextPercent?: number; lastEventAt?: number;
   // Lifetime accounting: every assistant turn this session ran, summed. Persisted by the
   // api, so a dormant or finished agent still states what it spent. Absent means "never

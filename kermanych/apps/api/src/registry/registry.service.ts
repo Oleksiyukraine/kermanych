@@ -10,7 +10,7 @@ import { FINDING_STATUSES, TRIAGE_VERDICTS, isDelegationStatus, type FindingTria
 import { REVIEW_CHECK_DEFAULTS, isReviewCheckReason, isReviewCheckState, isReviewCheckTrigger, minorAnswerCounts, readReviewFindings, reviewCounts, type AnalyticsCheckRow, type ReviewCheck, type ReviewCheckSettings } from "@kermanych/core";
 import { ADVICE_KEEP, isSetupItemKey, type Advice, type AdviceSettings, type FeatureTipCode, type FeatureTipState, type ProjectSetup, type SetupItemKey } from "@kermanych/core";
 import { isThinkingLevel, isNativeHarness, isAgentLanguage, isSkillImprovementLevel, DEFAULT_SKILL_IMPROVEMENT_LEVEL, isFindingKind, isGitProvider, isPlatform, parseFindingTarget, docsPolicy, combineReportWrites, readMinionResult, isMinionPauseCode, API_ERROR_CODES, clampMinionCap, MINION_CAP_DEFAULT, isDevicePlatform, ACTIVE_STATUSES, validateScheduleSpec, isScheduleRunReaction, SCHEDULE_RUNS_KEEP, SCHEDULE_SLIPS_KEEP, ACTIVITY_SPAN_KINDS, analyticsSessionClass, normalizePrLoopSettings, PR_LOOP_DEFAULTS, isRestartHold } from "@kermanych/core";
-import type { Locale, AgentFinding, LeakHit, PortGuideReview, PortGuideVersion, FindingBaseCheck, FindingBaseCommit, FindingSighting, ProjectFinding, DeviceChoice, DocsPolicy, FindingReport, FindingTarget, GitProvider, LimitPause, LimitPauseSettings, MinionPause, MinionResult, NativeSettings, Platform, Project, QuestionnaireSettings, ResourceDecision, RestartHold, RestartResumeSettings, SelfInstall, Session, SessionDevice, SessionRepo, SessionStatus, ThinkingLevel, Usage, AgentLanguage, SkillImprovementLevel, TaskReportsWrite, TesterSettings, ScheduledTask, ScheduleRun, ScheduleRunReason, ScheduleRunStatus, ScheduleRunTrigger, ScheduleSlip, ActivitySpanKind, ActivitySpanRow, AnalyticsFindingRow, AnalyticsImportState, AnalyticsInput, AnalyticsSessionClass, AnalyticsSessionRow, UsageHourRow, PrLoopSettings, RemotePushSubscription, TestRunStatus, WorktreeSetupRun } from "@kermanych/core";
+import type { Locale, AgentFinding, AwaitingReply, LeakHit, PortGuideReview, PortGuideVersion, FindingBaseCheck, FindingBaseCommit, FindingSighting, ProjectFinding, DeviceChoice, DocsPolicy, FindingReport, FindingTarget, GitProvider, LimitPause, LimitPauseSettings, MinionPause, MinionResult, NativeSettings, Platform, Project, QuestionnaireSettings, ResourceDecision, RestartHold, RestartResumeSettings, SelfInstall, Session, SessionDevice, SessionRepo, SessionStatus, ThinkingLevel, Usage, AgentLanguage, SkillImprovementLevel, TaskReportsWrite, TesterSettings, ScheduledTask, ScheduleRun, ScheduleRunReason, ScheduleRunStatus, ScheduleRunTrigger, ScheduleSlip, ActivitySpanKind, ActivitySpanRow, AnalyticsFindingRow, AnalyticsImportState, AnalyticsInput, AnalyticsSessionClass, AnalyticsSessionRow, UsageHourRow, PrLoopSettings, RemotePushSubscription, TestRunStatus, WorktreeSetupRun } from "@kermanych/core";
 
 // A `session_checks` row (docs/specs/2026-12-22-agent-team-workflow.md, decision 22).
 type CheckDbRow = {
@@ -318,6 +318,18 @@ function readLimitPauseColumn(raw: string | null): LimitPause | undefined {
     if (!p || typeof p.resumeAt !== "string" || typeof p.pausedAt !== "string") return undefined;
     const hold = p.hold === "setting" || p.hold === "cap" || p.hold === "cancelled" ? p.hold : undefined;
     return { resumeAt: p.resumeAt, pausedAt: p.pausedAt, ...(hold ? { hold } : {}) };
+  } catch {
+    return undefined;
+  }
+}
+
+// The `awaiting_reply` column (docs/specs/2026-12-29-awaiting-reply.md): what the agent asked for in
+// plain text, tolerant like readLimitPauseColumn — an unreadable one is no question.
+function readAwaitingReplyColumn(raw: string | null): AwaitingReply | undefined {
+  if (!raw) return undefined;
+  try {
+    const a = JSON.parse(raw) as Partial<AwaitingReply> | null;
+    return a && typeof a.text === "string" && a.text && typeof a.since === "string" ? { text: a.text, since: a.since } : undefined;
   } catch {
     return undefined;
   }
@@ -710,9 +722,9 @@ function toDelegation(r: DelegationRow): StoredDelegation {
 type ProjectFindingRow = FindingRow & { projectId: string; sessionName: string; sessionBranch: string; minion: number; scheduleId: string | null };
 
 // The columns every session read selects (listSessions, getSession, listActiveSessions).
-const SESSION_SELECT = `SELECT id, project_id as projectId, task_id as taskId, name, task, worktree_path as worktreePath, branch, worktree, base_branch as baseBranch, omp_session_id as ompSessionId, omp_session_file as ompSessionFile, parent_session_id as parentSessionId, kind, model, prefix, runtime, native, deep_analysis, marketer, investigation, feature_port, worktree_config, findings_triage, synergy, synergy_page, minion, minion_result, finding_kind, tester, test_run, schedule_id, schedule_name, effort, status, pr_opened as prOpened, pr_url, pr_opened_at, extra_repos, archived, usage, pending_prompt, worktree_setup, self_install, limit_pause, limit_resumes, turn_open_at, restart_resumes, restart_hold, created_at as createdAt, last_activity_at as lastActivityAt, (SELECT COUNT(*) FROM session_findings f WHERE f.session_id = sessions.id AND f.status = 'open') as open_findings, (SELECT COUNT(*) FROM delegations d WHERE d.session_id = sessions.id) as delegations_total, (SELECT COUNT(*) FROM delegations d WHERE d.session_id = sessions.id AND d.status = 'proposed') as delegations_proposed, (SELECT d.session_id FROM delegations d WHERE d.task_id = sessions.task_id) as delegated_by FROM sessions`;
+const SESSION_SELECT = `SELECT id, project_id as projectId, task_id as taskId, name, task, worktree_path as worktreePath, branch, worktree, base_branch as baseBranch, omp_session_id as ompSessionId, omp_session_file as ompSessionFile, parent_session_id as parentSessionId, kind, model, prefix, runtime, native, deep_analysis, marketer, investigation, feature_port, worktree_config, findings_triage, synergy, synergy_page, minion, minion_result, finding_kind, tester, test_run, schedule_id, schedule_name, effort, status, pr_opened as prOpened, pr_url, pr_opened_at, extra_repos, archived, usage, pending_prompt, worktree_setup, self_install, limit_pause, limit_resumes, turn_open_at, restart_resumes, restart_hold, awaiting_reply, created_at as createdAt, last_activity_at as lastActivityAt, (SELECT COUNT(*) FROM session_findings f WHERE f.session_id = sessions.id AND f.status = 'open') as open_findings, (SELECT COUNT(*) FROM delegations d WHERE d.session_id = sessions.id) as delegations_total, (SELECT COUNT(*) FROM delegations d WHERE d.session_id = sessions.id AND d.status = 'proposed') as delegations_proposed, (SELECT d.session_id FROM delegations d WHERE d.task_id = sessions.task_id) as delegated_by FROM sessions`;
 
-type SessionRow = { findings_triage: number; delegations_total: number; delegations_proposed: number; delegated_by: string | null } & Omit<Session, "delegations" | "delegatedBy" | "archived" | "worktree" | "usage" | "effort" | "runtime" | "prOpened" | "prUrl" | "prOpenedAt" | "extraRepos" | "native" | "deepAnalysis" | "marketer" | "investigation" | "featurePort" | "worktreeConfig" | "findingsTriage" | "synergy" | "minion" | "minionResult" | "findingKind" | "tester" | "testRun" | "schedule" | "openFindings" | "pendingPrompt" | "worktreeSetup" | "selfInstall" | "limitPause" | "limitResumes" | "turnOpenAt" | "restartResumes" | "restartHold"> & { archived: number; worktree: number; usage: string | null; effort: string | null; runtime: string | null; prOpened: number; pr_url: string | null; pr_opened_at: string | null; extra_repos: string | null; native: number; deep_analysis: number; marketer: number; investigation: number; feature_port: number; worktree_config: number; synergy: number; synergy_page: string | null; minion: number; minion_result: string | null; finding_kind: string | null; tester: number; test_run: string | null; schedule_id: string | null; schedule_name: string | null; open_findings: number; pending_prompt: string | null; worktree_setup: string | null; self_install: string | null; limit_pause: string | null; limit_resumes: number | null; turn_open_at: string | null; restart_resumes: number | null; restart_hold: string | null };
+type SessionRow = { findings_triage: number; delegations_total: number; delegations_proposed: number; delegated_by: string | null } & Omit<Session, "delegations" | "delegatedBy" | "archived" | "worktree" | "usage" | "effort" | "runtime" | "prOpened" | "prUrl" | "prOpenedAt" | "extraRepos" | "native" | "deepAnalysis" | "marketer" | "investigation" | "featurePort" | "worktreeConfig" | "findingsTriage" | "synergy" | "minion" | "minionResult" | "findingKind" | "tester" | "testRun" | "schedule" | "openFindings" | "pendingPrompt" | "worktreeSetup" | "selfInstall" | "limitPause" | "limitResumes" | "turnOpenAt" | "restartResumes" | "restartHold" | "awaitingReply"> & { archived: number; worktree: number; usage: string | null; effort: string | null; runtime: string | null; prOpened: number; pr_url: string | null; pr_opened_at: string | null; extra_repos: string | null; native: number; deep_analysis: number; marketer: number; investigation: number; feature_port: number; worktree_config: number; synergy: number; synergy_page: string | null; minion: number; minion_result: string | null; finding_kind: string | null; tester: number; test_run: string | null; schedule_id: string | null; schedule_name: string | null; open_findings: number; pending_prompt: string | null; worktree_setup: string | null; self_install: string | null; limit_pause: string | null; limit_resumes: number | null; turn_open_at: string | null; restart_resumes: number | null; restart_hold: string | null; awaiting_reply: string | null };
 
 // SQLite stores the flag as 0/1; hand callers a real boolean. `effort` is validated rather
 // than cast: a row written by an older build (or by hand) must degrade to "not known" —
@@ -731,14 +743,16 @@ type SessionRow = { findings_triage: number; delegations_total: number; delegati
 // `extraRepos` only on a cross-repo session (docs/specs/2026-12-02-cross-repo-cards.md), and
 // `limitPause` / `limitResumes` only while there is one (docs/specs/2026-12-03-usage-limit-pause.md),
 // and `turnOpenAt` / `restartResumes` / `restartHold` only while set
-// (docs/specs/2026-12-05-resume-agents-after-restart.md).
-function sessionOfRow({ native, deep_analysis, marketer, investigation, feature_port, worktree_config, findings_triage, synergy, synergy_page, minion, minion_result, finding_kind, tester, test_run, schedule_id, schedule_name, open_findings, delegations_total, delegations_proposed, delegated_by, pending_prompt, worktree_setup, self_install, limit_pause, limit_resumes, turn_open_at, restart_resumes, restart_hold, pr_url, pr_opened_at, extra_repos, ...r }: SessionRow): Session {
+// (docs/specs/2026-12-05-resume-agents-after-restart.md), and `awaitingReply` only while the agent
+// waits for a reply (docs/specs/2026-12-29-awaiting-reply.md).
+function sessionOfRow({ native, deep_analysis, marketer, investigation, feature_port, worktree_config, findings_triage, synergy, synergy_page, minion, minion_result, finding_kind, tester, test_run, schedule_id, schedule_name, open_findings, delegations_total, delegations_proposed, delegated_by, pending_prompt, worktree_setup, self_install, limit_pause, limit_resumes, turn_open_at, restart_resumes, restart_hold, awaiting_reply, pr_url, pr_opened_at, extra_repos, ...r }: SessionRow): Session {
   const minionResult = readMinionColumn(minion_result);
   const extraRepos = readExtraRepos(extra_repos);
   const worktreeSetup = readWorktreeSetupColumn(worktree_setup);
   const selfInstall = readSelfInstallColumn(self_install);
   const limitPause = readLimitPauseColumn(limit_pause);
-  return { ...r, ...(native ? { native: true } : {}), ...(deep_analysis ? { deepAnalysis: true } : {}), ...(marketer ? { marketer: true } : {}), ...(investigation ? { investigation: true } : {}), ...(feature_port ? { featurePort: true } : {}), ...(worktree_config ? { worktreeConfig: true } : {}), ...(findings_triage ? { findingsTriage: true } : {}), ...(synergy ? { synergy: synergy_page ? { page: synergy_page } : {} } : {}), ...(minion ? { minion: true } : {}), ...(minionResult ? { minionResult } : {}), ...(isFindingKind(finding_kind) ? { findingKind: finding_kind } : {}), ...(tester ? { tester: true } : {}), ...(test_run ? { testRun: test_run } : {}), ...(schedule_id ? { schedule: { id: schedule_id, name: schedule_name ?? "" } } : {}), ...(open_findings ? { openFindings: open_findings } : {}), ...(delegations_total ? { delegations: { total: delegations_total, proposed: delegations_proposed } } : {}), ...(delegated_by ? { delegatedBy: delegated_by } : {}), ...(pending_prompt !== null ? { pendingPrompt: pending_prompt } : {}), ...(worktreeSetup ? { worktreeSetup } : {}), ...(selfInstall ? { selfInstall } : {}), ...(limitPause ? { limitPause } : {}), ...(limit_resumes ? { limitResumes: limit_resumes } : {}), ...(turn_open_at ? { turnOpenAt: turn_open_at } : {}), ...(restart_resumes ? { restartResumes: restart_resumes } : {}), ...(isRestartHold(restart_hold) ? { restartHold: restart_hold } : {}), ...(pr_url ? { prUrl: pr_url } : {}), ...(pr_opened_at ? { prOpenedAt: pr_opened_at } : {}), ...(extraRepos ? { extraRepos } : {}), archived: r.archived !== 0, worktree: r.worktree !== 0, prOpened: r.prOpened !== 0, taskId: r.taskId ?? undefined, model: r.model ?? undefined, prefix: r.prefix ?? undefined, runtime: isNativeHarness(r.runtime) ? r.runtime : undefined, effort: isThinkingLevel(r.effort) ? r.effort : undefined, usage: readUsage(r.usage) };
+  const awaitingReply = readAwaitingReplyColumn(awaiting_reply);
+  return { ...r, ...(native ? { native: true } : {}), ...(deep_analysis ? { deepAnalysis: true } : {}), ...(marketer ? { marketer: true } : {}), ...(investigation ? { investigation: true } : {}), ...(feature_port ? { featurePort: true } : {}), ...(worktree_config ? { worktreeConfig: true } : {}), ...(findings_triage ? { findingsTriage: true } : {}), ...(synergy ? { synergy: synergy_page ? { page: synergy_page } : {} } : {}), ...(minion ? { minion: true } : {}), ...(minionResult ? { minionResult } : {}), ...(isFindingKind(finding_kind) ? { findingKind: finding_kind } : {}), ...(tester ? { tester: true } : {}), ...(test_run ? { testRun: test_run } : {}), ...(schedule_id ? { schedule: { id: schedule_id, name: schedule_name ?? "" } } : {}), ...(open_findings ? { openFindings: open_findings } : {}), ...(delegations_total ? { delegations: { total: delegations_total, proposed: delegations_proposed } } : {}), ...(delegated_by ? { delegatedBy: delegated_by } : {}), ...(pending_prompt !== null ? { pendingPrompt: pending_prompt } : {}), ...(worktreeSetup ? { worktreeSetup } : {}), ...(selfInstall ? { selfInstall } : {}), ...(limitPause ? { limitPause } : {}), ...(limit_resumes ? { limitResumes: limit_resumes } : {}), ...(turn_open_at ? { turnOpenAt: turn_open_at } : {}), ...(restart_resumes ? { restartResumes: restart_resumes } : {}), ...(isRestartHold(restart_hold) ? { restartHold: restart_hold } : {}), ...(awaitingReply ? { awaitingReply } : {}), ...(pr_url ? { prUrl: pr_url } : {}), ...(pr_opened_at ? { prOpenedAt: pr_opened_at } : {}), ...(extraRepos ? { extraRepos } : {}), archived: r.archived !== 0, worktree: r.worktree !== 0, prOpened: r.prOpened !== 0, taskId: r.taskId ?? undefined, model: r.model ?? undefined, prefix: r.prefix ?? undefined, runtime: isNativeHarness(r.runtime) ? r.runtime : undefined, effort: isThinkingLevel(r.effort) ? r.effort : undefined, usage: readUsage(r.usage) };
 }
 
 @Injectable()
@@ -1142,6 +1156,14 @@ export class RegistryService {
     // setters, like `run_state`.
     try {
       this.db.exec(`ALTER TABLE sessions ADD COLUMN pending_host_call TEXT`);
+    } catch {
+      /* column already exists */
+    }
+    // Additive migration: the reply an agent waits for after asking in plain text
+    // (docs/specs/2026-12-29-awaiting-reply.md), the JSON AwaitingReply; NULL while it waits for
+    // none. Written only by setAwaitingReply, like `limit_pause`.
+    try {
+      this.db.exec(`ALTER TABLE sessions ADD COLUMN awaiting_reply TEXT`);
     } catch {
       /* column already exists */
     }
@@ -2106,6 +2128,12 @@ export class RegistryService {
 
   setRestartHold(id: string, hold: RestartHold | undefined): void {
     this.db.prepare(`UPDATE sessions SET restart_hold = ? WHERE id = ?`).run(hold ?? null, id);
+  }
+
+  // The reply the agent waits for (docs/specs/2026-12-29-awaiting-reply.md). Targeted like
+  // setPendingPrompt: updateSession never touches the column. `undefined` clears it.
+  setAwaitingReply(id: string, reply: AwaitingReply | undefined): void {
+    this.db.prepare(`UPDATE sessions SET awaiting_reply = ? WHERE id = ?`).run(reply ? JSON.stringify(reply) : null, id);
   }
 
   // The supervisor's own JSON for an unattended run (see the `run_state` column). `undefined`

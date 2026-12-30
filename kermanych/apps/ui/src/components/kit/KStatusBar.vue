@@ -82,13 +82,13 @@ const costLabel = computed(() => usd(props.cost ?? 0));
   color: var(--k-muted);
 }
 
-// only the running aggregate carries the accent.
+// The aggregates wear their state's colour (tokens.css, `--k-state-*`).
 .k-statusbar__agg--running .k-statusbar__glyph {
-  color: var(--k-accent);
+  color: var(--k-state-running);
 }
 
 .k-statusbar__agg--error .k-statusbar__glyph {
-  color: var(--k-accent);
+  color: var(--k-state-error);
 }
 
 .mono {

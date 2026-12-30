@@ -22,7 +22,7 @@ export function listedSessions(all: readonly Session[]): Session[] {
 
 // The phone's «needs you» mark: a question, a failure, a conflict (spec → Context, the attention
 // states the desktop already ranks), and a settled turn of a session the operator drives (core
-// awaitsOperator) — agents mostly ask in text and end the turn rather than call the ask tool.
+// awaitsOperator): a question asked in plain text, or a result to look at.
 function needsYou(s: Session): number {
   return s.status === "waiting_input" || s.status === "error" || s.status === "conflict" || awaitsOperator(s) ? 1 : 0;
 }

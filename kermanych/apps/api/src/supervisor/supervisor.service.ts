@@ -203,6 +203,11 @@ import {
   ONE_QUESTION_APPEND,
   QUESTIONNAIRE_METHOD,
   askDecisionsTool,
+  AWAIT_REPLY_RESULT,
+  AWAIT_REPLY_TOOL,
+  awaitReplyTool,
+  closingQuestion,
+  readAwaitReply,
   decisionAnswersValid,
   decisionMessageResultText,
   readDecisionDraft,
@@ -444,6 +449,9 @@ type Live = {
   // child waits on, shown on its tool's start like the questionnaire. `terminalId`: the pty the
   // operator started its command in; `ran`: that command as run.
   humanStep?: { callId: string; toolCallId: string; step: HumanStep; started: boolean; terminalId?: string; ran?: string };
+  // «Чекає відповіді» (docs/specs/2026-12-29-awaiting-reply.md): what the agent said, with
+  // `await_reply`, that its turn ends waiting for. Taken by the terminal `agent_end`.
+  replyAsk?: string;
   // «Пауза на ліміті» (docs/specs/2026-12-03-usage-limit-pause.md): the plan's usage limit cut the
   // turn's last assistant message. Read and cleared by the terminal `agent_end`.
   limitStop?: LimitStop;
@@ -493,7 +501,8 @@ const DEEP_ANALYSIS_PROMOTE_ASK =
 // `notice`: a row the log shows under the message. `kept`: the operator wrote instead of
 // answering a form or step the restart cut (docs/specs/2026-12-16-persist-decision-questionnaire.md).
 // `dropped`: see ParkedMessage.
-type DeliverOpts = { voice?: boolean; notice?: Notice; kept?: KeptCall; dropped?: () => void };
+// `own`: Kermanych sends it of its own accord, with no operator action behind it (SupervisorService.ownTurns).
+type DeliverOpts = { voice?: boolean; notice?: Notice; kept?: KeptCall; dropped?: () => void; own?: boolean };
 
 // A form or step answered after it closed: the agent no longer waits on it.
 const questionnaireClosed = () => new CodedError("questionnaire_closed", "Ця анкета вже закрита: агент більше на неї не чекає.");
@@ -833,6 +842,12 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
   // operator sent a message, which resets the loop's round counter. The supervisor never knows
   // PrLoopService; it sends through sendLoopFeedback and reads what it needs off public methods.
   private loopTurns = new Set<string>();
+  // The sessions whose running or last settled turn Kermanych started of its own accord —
+  // «Ревізор»'s findings, a delegated task's result, a command the watchdog killed. Such a turn is
+  // no answer to the operator, so its end never reads as «чекає відповіді»
+  // (docs/specs/2026-12-29-awaiting-reply.md, decision 5). A turn behind the operator's button is
+  // theirs, and one that continues a cut turn keeps whose it was. Memory only, like `loopTurns`.
+  private ownTurns = new Set<string>();
   private operatorPrompts = new Subject<string>();
   readonly operatorPrompt$: Observable<string> = this.operatorPrompts.asObservable();
   // «Виправити» on a PR conflict handed the merge to the agent: the turn that ends with it complete
@@ -1670,7 +1685,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
   // operator's machine-local switch withholds it from every session
   // (docs/specs/2026-12-02-decision-questionnaire-switch.md); systemAppendOpts then asks one
   // question per message. `hand_to_operator` («Крок для людини», docs/specs/2026-12-07-human-step.md,
-  // decision 8) goes to the same sessions, whatever that switch says.
+  // decision 8) goes to the same sessions, whatever that switch says; `await_reply`
+  // (docs/specs/2026-12-29-awaiting-reply.md) only to those whose question is marked (asksOperator).
   //
   // Every spawn also locks the session's secrets (docs/specs/2026-12-16-session-secrets.md): omp
   // runs with `secrets.enabled: "on"` and reads them from the session folder's `.omp/secrets.yml`
@@ -1684,7 +1700,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     const operated = !unattended && row?.kind !== "discussion";
     const language = resolveLanguage(process.env.KERMANYCH_LANGUAGE, this.registry.getAuthSession()?.agentLanguage);
     const hostTools = operated
-      ? [...(this.registry.getQuestionnaireSettings().enabled ? [askDecisionsTool(language)] : []), handToOperatorTool(language)]
+      ? [...(this.registry.getQuestionnaireSettings().enabled ? [askDecisionsTool(language)] : []), handToOperatorTool(language), ...(row && this.asksOperator(row) ? [awaitReplyTool(language)] : [])]
       : [];
     return {
       ...(configPaths.length ? { configPaths } : {}),
@@ -1787,6 +1803,41 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     return row?.minion === true || !!row?.testRun || this.scheduleRuns.has(id) || isReviewerSession(row);
   }
 
+  // Whether a turn of this session that ends on a question waits for the operator's reply
+  // («чекає відповіді», docs/specs/2026-12-29-awaiting-reply.md, decision 5): a managed session a
+  // person drives and the operator tracks. Not an unattended run, a «Тестувальник», a research or
+  // «Керманич» chat, a «Синергія» prototype — nor a native session, which Kermanych only watches.
+  private asksOperator(s: Session): boolean {
+    return !s.native && s.kind !== "chat" && !s.synergy && !s.tester && !this.unattended(s.id);
+  }
+
+  // The turn has settled: what it ends on waits for the operator — the agent's own `await_reply`,
+  // else a closing question mark. Written before anything pushes the settled row, so the update
+  // that says «done» already says what for. The turn a quitting app cuts asks nothing: it goes on.
+  private settleReply(id: string, l: Live, row: Session | undefined): void {
+    const asked = l.replyAsk;
+    l.replyAsk = undefined;
+    if (!row || this.destroyed || !this.asksOperator(row) || this.loopTurns.has(id) || this.ownTurns.has(id) || this.prAsked.has(id)) return;
+    const text = asked ?? closingQuestion(finalReply(l.transcript)?.text ?? "");
+    if (text) this.registry.setAwaitingReply(id, { text, since: new Date().toISOString() });
+  }
+
+  // The session waits for no reply any more: the operator answered, a new turn runs, or it was
+  // stopped. True when it did.
+  private clearReply(id: string): boolean {
+    if (!this.registry.getSession(id)?.awaitingReply) return false;
+    this.registry.setAwaitingReply(id, undefined);
+    return true;
+  }
+
+  // «Відповідь не потрібна»: the operator has nothing to answer. The session stays as it is.
+  dismissReply(id: string): Session {
+    const s = this.registry.getSession(id);
+    if (!s) throw new Error("session not found");
+    if (this.clearReply(id)) this.pushUpdate(id);
+    return this.merge(this.registry.getSession(id)!);
+  }
+
   // A row the removed managed claude-code backend ran: it cannot be continued in «Керманич».
   private managedClaude(s: Session): boolean {
     return !s.native && s.runtime !== undefined && s.runtime !== "omp";
@@ -1875,7 +1926,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
           "warn",
         ),
       );
-    await this.sendAsKermanych(id, text, this.turnRunning(s) ? "steer" : "prompt");
+    await this.sendAsKermanych(id, text, this.turnRunning(s) ? "steer" : "prompt", { own: true });
   }
 
   // Every project lookup used to be an inline registry find plus a hand-rolled
@@ -3540,7 +3591,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
       await this.retireReviewer(run.check);
       if (this.checkRuns.get(doerId) !== run) return;
     }
-    await this.sendAsKermanych(doerId, reviewHandoffText(reviewer?.name ?? "", findings, { pr: run.then !== "none" }), this.midTurn(doerId) ? "follow_up" : "prompt");
+    await this.sendAsKermanych(doerId, reviewHandoffText(reviewer?.name ?? "", findings, { pr: run.then !== "none" }), this.midTurn(doerId) ? "follow_up" : "prompt", { own: true });
   }
 
   // The doer answered the findings. Its word on the minor ones goes on the check. The serious ones
@@ -4322,6 +4373,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     if (!l.turnOpen && (l.state.status === "thinking" || l.state.status === "tool")) {
       l.turnOpen = true;
       this.registry.setTurnOpen(id, new Date().toISOString());
+      this.clearReply(id);
     }
     // «Пауза на ліміті»: whether the plan's usage limit cut the turn is told by its last assistant message.
     if (e.type === "message_end") {
@@ -4434,6 +4486,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
       // A «Посіпака» run goes on with its docs or PR turn: its work is not over (onMinionTurnEnd).
       let held = false;
       if (paused) {
+        l.replyAsk = undefined;
         this.pauseOnLimit(id, l, row, limit);
         // A reviewer the plan's limit stopped does not hold its pull request for hours (decision 20
         // of docs/specs/2026-12-22-agent-team-workflow.md): the check ends, the PR turn goes out.
@@ -4473,6 +4526,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
         l.state = { status: settled };
         l.live.status = settled;
         this.registry.updateSession(id, { status: settled });
+        this.settleReply(id, l, row);
         // …and then records the result, or sends the docs or PR turn the verdict leads to.
         minionStep?.after();
         // «Перевірка перед ПР»: a reviewer's turn, or the turn that answered its findings.
@@ -4760,7 +4814,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
       if (row.limitResumes) this.registry.setLimitResumes(id, 0);
       this.attendMinionRun(id);
       const notice: Notice = { text: "Продовжено на твою команду.", code: "session_continued" };
-      await this.sendAsKermanych(id, row.restartHold ? RESTART_RESUME_PROMPT : STOPPED_RESUME_PROMPT, "prompt", undefined, notice);
+      await this.sendAsKermanych(id, row.restartHold ? RESTART_RESUME_PROMPT : STOPPED_RESUME_PROMPT, "prompt", { notice });
     }
     const s = this.registry.getSession(id);
     if (!s) throw new Error("session not found");
@@ -4833,7 +4887,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     const send = async (): Promise<void> => {
       let sent: boolean;
       try {
-        sent = await this.sendAsKermanych(id, text, "prompt", send, undefined, () => settled("dropped"));
+        sent = await this.sendAsKermanych(id, text, "prompt", { replay: send, dropped: () => settled("dropped"), own: true });
       } catch (err) {
         settled("failed");
         throw err;
@@ -4996,12 +5050,17 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
   // flight is treated as normal, because a trigger that silently does not fire is the failure
   // this feature exists to remove.
   // `replay`: see deliver. `notice`: a row the log shows right above the message. `dropped`: see
-  // ParkedMessage.
-  private async sendAsKermanych(id: string, text: string, mode: "prompt" | "follow_up" | "steer", replay?: () => Promise<unknown>, notice?: Notice, dropped?: () => void): Promise<boolean> {
+  // ParkedMessage. `own`: see DeliverOpts.
+  private async sendAsKermanych(
+    id: string,
+    text: string,
+    mode: "prompt" | "follow_up" | "steer",
+    { replay, ...opts }: { replay?: () => Promise<unknown> } & Pick<DeliverOpts, "notice" | "dropped" | "own"> = {},
+  ): Promise<boolean> {
     // A turn Kermanych starts on its own (or on an operator's button) is not the PR loop's: its
     // settle notifies as usual (docs/specs/2026-11-23-pr-feedback-loop.md, decision 10).
     if (this.loopTurns.delete(id)) this.pushUpdate(id);
-    return this.deliver(id, text, mode, undefined, false, replay, { ...(notice ? { notice } : {}), ...(dropped ? { dropped } : {}) });
+    return this.deliver(id, text, mode, undefined, false, replay, opts);
   }
 
   // False when the message waits for an agent slot (docs/specs/2026-10-21-machine-resource-profile.md,
@@ -5075,6 +5134,13 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
         return;
       }
     }
+    // A message goes in, the operator's answer or a turn of Kermanych's: nothing waits for a reply
+    // any more. The operator's also takes the turn over, an `await_reply` it was called with included.
+    if (fromOperator) {
+      this.ownTurns.delete(id);
+      l.replyAsk = undefined;
+    }
+    if (this.clearReply(id)) this.pushUpdate(id);
     // A chat's opening message IS the ask. Record it once, so promoting the chat can name the
     // agent and its branch after the thing being built, and so review/PR prompts have a task.
     if (text.trim() && s?.kind === "chat" && !s.task.trim()) this.registry.updateSession(id, { task: text.trim() });
@@ -5146,7 +5212,12 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     if (s?.limitPause) this.registry.setLimitPause(id, undefined);
     this.thawClocks(id);
     // An idle child starts a turn from this write; it holds its agent slot from now (Live.turnPending).
-    if (!ACTIVE_STATUSES.includes(l.live.status ?? "done")) l.turnPending = true;
+    if (!ACTIVE_STATUSES.includes(l.live.status ?? "done")) {
+      l.turnPending = true;
+      // A pause on the plan's limit cut a turn that goes on now: it stays whose it was.
+      if (opts.own) this.ownTurns.add(id);
+      else if (row.status !== "paused_limit") this.ownTurns.delete(id);
+    }
     if (mode === "steer") l.rpc.steer(body, images);
     else if (mode === "follow_up") l.rpc.followUp(body, images);
     else l.rpc.prompt(body, images);
@@ -5642,7 +5713,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     // This turn is what the agent asked for, whoever started it: its end must not start another.
     this.prAsked.delete(id);
     try {
-      if (!(await this.sendAsKermanych(id, prompt, this.midTurn(id) ? "follow_up" : "prompt", () => this.openPullRequest(id, check, notice), notice))) return { ok: true };
+      if (!(await this.sendAsKermanych(id, prompt, this.midTurn(id) ? "follow_up" : "prompt", { replay: () => this.openPullRequest(id, check, notice), ...(notice ? { notice } : {}) }))) return { ok: true };
     } catch (err) {
       this.prTurns.delete(id);
       throw err;
@@ -5716,7 +5787,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
       (this.browser?.skillReflection(id) ?? "");
 
     // Parked for an agent slot: replayed whole later, flags included (see createPullRequest).
-    if (!(await this.sendAsKermanych(id, prompt, "prompt", () => this.commitChanges(id)))) return { ok: true };
+    if (!(await this.sendAsKermanych(id, prompt, "prompt", { replay: () => this.commitChanges(id) }))) return { ok: true };
     // After the send, for the same reason createPullRequest arms its flag there: the flag must
     // belong to the turn this call just started, and a stale `agent_end` arriving during a
     // dormant-session respawn must not consume it.
@@ -6082,6 +6153,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
   // kept through a restart, whose answer is delivered as a message.
   answerUi(id: string, res: RpcExtensionUIResponse): void | Promise<void> {
     if (this.registry.getSession(id)?.native) throw nativeUnsupported();
+    // The operator answers in this turn, so it is theirs from here, whoever started it.
+    this.ownTurns.delete(id);
     const kept = this.kept.get(id);
     if (kept?.callId === res.id) return this.answerKept(id, kept, res);
     const l = this.map.get(id);
@@ -6297,8 +6370,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     if (q) this.forgetStoredCall(id, q.callId);
   }
 
-  // omp's host tool frames: `ask_decisions` and `hand_to_operator` are the host tools Kermanych
-  // registers. A call it cannot show is answered at once with the reason, so the agent fixes it
+  // omp's host tool frames: `ask_decisions`, `hand_to_operator` and `await_reply` are the host tools
+  // Kermanych registers. A call it cannot show is answered at once with the reason, so the agent fixes it
   // instead of waiting.
   private onHostToolFrame(id: string, l: Live, e: RpcEvent) {
     if (e.type === "host_tool_cancel") {
@@ -6310,6 +6383,15 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     }
     const call = e as Extract<RpcEvent, { type: "host_tool_call" }>;
     if (call.toolName === HAND_TO_OPERATOR_TOOL) return this.onHumanStepCall(id, l, call);
+    if (call.toolName === AWAIT_REPLY_TOOL) {
+      const read = readAwaitReply(call.arguments);
+      if ("error" in read) l.rpc.hostToolResult(call.id, [{ type: "text", text: read.error }], { isError: true });
+      else {
+        l.replyAsk = read.text;
+        l.rpc.hostToolResult(call.id, [{ type: "text", text: AWAIT_REPLY_RESULT }]);
+      }
+      return;
+    }
     if (call.toolName !== ASK_DECISIONS_TOOL) {
       l.rpc.hostToolResult(call.id, [{ type: "text", text: `Kermanych has no host tool «${call.toolName}».` }], { isError: true });
       return;
@@ -6497,6 +6579,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     this.stopPoll(l);
     await l.rpc.stop();
     this.registry.updateSession(id, { status: "stopped" });
+    // Nor does it wait for a reply: a wake rests a stopped session at `done`, and the mark would return.
+    this.clearReply(id);
     this.pushUpdate(id);
   }
 
@@ -6508,6 +6592,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
       l.live.status = "stopped";
     }
     this.registry.updateSession(id, { status: "stopped" });
+    this.clearReply(id);
   }
 
   // Recover a wedged/stuck agent: kill the (possibly unresponsive) omp child and respawn it,
@@ -7021,7 +7106,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
         ? { text: `${added.name}: не вдалося оновити origin/${baseBranch} — гілку створено від ${ref} станом на останній вдалий fetch, тож база може бути не найсвіжішою.`, code: "base_fetch_failed_repo", params: { repo: added.name, base: baseBranch, ref } }
         : undefined;
     const { branch, folder, entries } = this.crossRepoEntries(saved);
-    await this.sendAsKermanych(id, repoAddedNotice(branch, folder, entries, added.name, !!move), "prompt", undefined, stale);
+    await this.sendAsKermanych(id, repoAddedNotice(branch, folder, entries, added.name, !!move), "prompt", stale ? { notice: stale } : {});
     return this.merge(this.registry.getSession(id) ?? saved);
   }
 
@@ -7942,6 +8027,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     if (readsCheckoutOnly(s)) {
       if (s.status !== "merged") throw new Error("session is not finished");
       this.registry.updateSession(id, { status: "done" });
+      this.clearReply(id);
       this.pushUpdate(id);
       return this.merge(this.registry.getSession(id)!);
     }
@@ -7985,6 +8071,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     }
     const extraRepos = s.extraRepos?.map((r) => made.find((m) => m.repo.projectId === r.projectId)?.repo ?? r);
     const next = this.registry.updateSession(id, { status: "done", branch, baseBranch, worktreePath: wtDir, ...(extraRepos ? { extraRepos } : {}) });
+    // What it asked before it was finished is long over.
+    this.clearReply(id);
     // The new tree is prepared like a launch's (docs/specs/2026-12-02-worktree-setup.md): the next
     // message waits for the run.
     if (!s.findingsTriage) await this.setup?.start(id);

@@ -131,6 +131,26 @@ body,
   white-space: pre-line;
 }
 
+// A tip that explains marks (`TipRows` in src/lib/tip.ts): one row per state, its mark first. The
+// colours and shapes are KAttentionBadge's, without the count — the row says it.
+.k-tip__row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 3px;
+}
+.k-tip__mark {
+  flex: none;
+  box-sizing: border-box;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+.k-tip__mark--input { background: var(--k-state-waiting); }
+.k-tip__mark--running { background: var(--k-state-running); }
+.k-tip__mark--error { background: var(--k-state-error); }
+.k-tip__mark--result { border: 1.5px solid var(--k-state-waiting); }
+
 // Resting state stays laid out (hidden, not display:none) so the bubble can be
 // measured before it is positioned.
 .k-tip--on {

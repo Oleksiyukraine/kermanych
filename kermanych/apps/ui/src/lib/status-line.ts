@@ -20,6 +20,8 @@ import {
   type Session,
   type WorktreeSetupRun,
 } from '@kermanych/core';
+// Directly from core's status module, like lib/attention.ts (see the note there).
+import { awaitsReply, shownStatus } from '@kermanych/core/status';
 import { dur, relativeTime } from './time';
 import { needsSignIn } from './session-auth';
 import { persisted } from './persisted';
@@ -80,6 +82,8 @@ export type StatusLineLoading = {
   /** «Продовжити зараз» / «Скасувати автопродовження» of a session paused on the plan's limit. */
   limitResume?: boolean;
   limitCancel?: boolean;
+  /** «Відповідь не потрібна» of a turn that ended on a question. */
+  replyDismiss?: boolean;
   /** «Пропустити перевірку» / «Зупинити перевірку», and the panel's «Передати незакрите виконавцю». */
   checkSkip?: boolean;
   checkHand?: boolean;
@@ -190,7 +194,8 @@ export function pipelineOf(s: Session, loop: PrLoopState | null | undefined, now
   let current: StageKey | undefined = work;
   const silence = silentMs(s, now);
   const since = dur(Math.max(0, now - Date.parse(s.lastActivityAt)));
-  switch (s.status) {
+  // A turn that ended on a question in plain text reads like one blocked on a form.
+  switch (shownStatus(s)) {
     case 'queued': {
       const w = s.slotWait;
       const note = w
@@ -222,7 +227,7 @@ export function pipelineOf(s: Session, loop: PrLoopState | null | undefined, now
       break;
     }
     case 'waiting_input':
-      set(work, 'waiting', [k('statusLine.note.waiting'), since]);
+      set(work, 'waiting', [k('statusLine.note.waiting'), since], awaitsReply(s) ? [{ text: s.awaitingReply!.text }] : undefined);
       break;
     case 'error':
       set(work, 'failed', [k(needsSignIn(s.errorCode) ? 'statusLine.note.signIn' : 'statusLine.note.error')], s.error ? [{ text: s.error }] : undefined);

@@ -814,6 +814,17 @@ export class SessionsController {
     }
   }
 
+  // «Відповідь не потрібна» (docs/specs/2026-12-29-awaiting-reply.md): the agent's question in plain
+  // text needs no answer.
+  @Post(":id/reply/dismiss")
+  dismissReply(@Param("id") id: string) {
+    try {
+      return this.sup.dismissReply(id);
+    } catch (err) {
+      throw sessionFailure(err);
+    }
+  }
+
   @Post(":id/reopen")
   async reopen(@Param("id") id: string) {
     try {

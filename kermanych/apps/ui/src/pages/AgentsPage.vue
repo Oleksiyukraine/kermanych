@@ -134,7 +134,7 @@
               @click="openSession(item.session)"
             >
               <span class="agents__author-label">{{ t('agents.session.delegatedBy') }}</span>
-              <KStatusDot :status="item.session.status" />
+              <KStatusDot :status="shownStatus(item.session)" />
               <span class="agents__author-name">{{ item.session.name }}</span>
               <span aria-hidden="true">→</span>
             </button>
@@ -180,7 +180,7 @@
               :branch="item.session.branch"
               :title="item.session.name"
               :time="renderTime(t, relativeTime(item.session.lastActivityAt, now))"
-              :status="item.session.status"
+              :status="shownStatus(item.session)"
               :status-line="cardLine(item.session)"
               :model="item.session.model"
               :harness="item.session.kind === 'task' ? undefined : sessionLaunchMode(item.session)"
@@ -274,7 +274,7 @@
               <span class="agents__detail-parent-mark" aria-hidden="true">↑</span>
               <span class="agents__detail-parent-name">{{ delegationAuthor.name }}</span>
             </button>
-            <KStatusDot :status="selectedSession.status" />
+            <KStatusDot :status="shownStatus(selectedSession)" />
             <input
               v-if="renaming"
               ref="renameInput"
@@ -581,6 +581,7 @@
           @setup-rerun="onSetupRerun"
           @limit-resume="onLimitResume"
           @limit-cancel="onLimitCancel"
+          @reply-dismiss="onReplyDismiss"
           @pass="onLoopPass"
           :check-reviewer="checkReviewer"
           @check-skip="onCheckSkip"
@@ -826,7 +827,7 @@
             <div class="agents__meta-row">
               <dt class="agents__meta-label">{{ t('agents.session.status') }}</dt>
               <dd class="agents__meta-value">
-                <KStatusDot :status="selectedSession.status" />
+                <KStatusDot :status="shownStatus(selectedSession)" />
                 <span class="mono">{{ statusWord(selectedSession) }}</span>
               </dd>
             </div>
@@ -1362,6 +1363,8 @@ import { BUCKETS } from '../lib/buckets';
 import { terminalPath } from '../lib/screen-capture';
 import { isField, isTyping } from '../lib/typing';
 import { bucketOf, reviewCheckSummary, type Bucket } from '@kermanych/core';
+// Directly from core's status module, like lib/attention.ts (see the note there).
+import { shownStatus } from '@kermanych/core/status';
 import { activeAgentCount, projectNodeId, sessionNodeId, workspaceNodeId } from '../lib/agentMap';
 import { changedDocsView, ownReports, unionInOrder } from '../lib/session-reports';
 import { myBacklogTasks, type NewTaskMode } from '../lib/tasks-view';
@@ -3048,7 +3051,7 @@ function cardLine(s: Session): string {
 }
 
 function statusWord(s: Session): string {
-  switch (s.status) {
+  switch (shownStatus(s)) {
     case 'thinking':
       return t('agents.statusWord.thinking');
     case 'tool':
@@ -3446,6 +3449,13 @@ async function onLimitCancel(): Promise<void> {
   if (s && !sessionBlocked(s)) await limitCancelAction.run(s);
 }
 
+// «Відповідь не потрібна» (docs/specs/2026-12-29-awaiting-reply.md): the agent's question needs no answer.
+const replyDismissAction = useAsyncAction((s: Session) => store.dismissReply(s.id));
+async function onReplyDismiss(): Promise<void> {
+  const s = selectedSession.value;
+  if (s && !sessionBlocked(s)) await replyDismissAction.run(s);
+}
+
 // ── The status line (components/kit/KStatusLine.vue) ─────────────────────────────────────
 // Every button runs an action this page already has: «Запустити зараз» is the header's,
 // «Перезапустити» the stall restart KPanel offers elsewhere; «Відновити» / «Продовжити» wake the session as the
@@ -3577,6 +3587,7 @@ const lineLoading = computed<StatusLineLoading>(() => {
     setupRerun: setupRerunAction.busy.value,
     limitResume: limitResumeAction.busy.value,
     limitCancel: limitCancelAction.busy.value,
+    replyDismiss: replyDismissAction.busy.value,
     checkSkip: checkSkipAction.busy.value,
     checkHand: checkHandAction.busy.value,
     checkRun: reviewAction.busy.value,
@@ -4969,7 +4980,7 @@ function takenOf(d: DocRow): DocReference[] {
 }
 .agents__setup--done { color: var(--k-success); }
 .agents__setup--failed { color: var(--k-danger); }
-.agents__setup--running { color: var(--k-accent); }
+.agents__setup--running { color: var(--k-state-running); }
 // Under the `WORKTREE` row: the agent installed dependencies itself — a warning, right-aligned
 // with the row's value, the command in bold.
 .agents__self-install {

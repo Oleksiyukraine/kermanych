@@ -39,6 +39,8 @@
           <KTag>{{ s.status }}</KTag>
         </div>
       </div>
+      <!-- The project marks beside the dots: one colour per state in both. -->
+      <KAttentionLegend class="kit__legend" />
     </section>
 
     <!-- 04 — buttons -->
@@ -767,6 +769,7 @@ import KIconButton from 'components/kit/KIconButton.vue';
 import KKbd from 'components/kit/KKbd.vue';
 import KTag from 'components/kit/KTag.vue';
 import KStatusDot from 'components/kit/KStatusDot.vue';
+import KAttentionLegend from 'components/kit/KAttentionLegend.vue';
 import KField from 'components/kit/KField.vue';
 import KToggle from 'components/kit/KToggle.vue';
 import KModal from 'components/kit/KModal.vue';
@@ -986,6 +989,7 @@ const statusLineSamples: { label: string; session: Session; loop?: PrLoopState; 
   { label: 'conflict', session: lineSession({ status: 'conflict' }) },
   { label: 'stopped', session: lineSession({ status: 'stopped', lastActivityAt: minutesAgo(12) }) },
   { label: 'done', session: lineSession({ status: 'done' }) },
+  { label: 'done · question', session: lineSession({ status: 'done', awaitingReply: { text: t('kit.gallery.awaitingReply'), since: minutesAgo(5) } }) },
   { label: 'in_review', session: review },
   { label: 'in_review · no_token', session: review, loop: lineLoop({ unavailable: 'no_token', ci: emptyPrLoopCi() }) },
   { label: 'loop · idle', session: review, loop: lineLoop({ review: { decision: 'approved', pending: 0, untrusted: [] } }) },
@@ -1060,7 +1064,10 @@ const radii = [
 const statusSamples: { status: SessionStatus; name: string }[] = [
   { status: 'thinking', name: t('kit.gallery.status.working') },
   { status: 'waiting_input', name: t('kit.gallery.status.waiting') },
+  { status: 'in_review', name: t('kit.gallery.status.review') },
   { status: 'done', name: t('kit.gallery.status.done') },
+  { status: 'error', name: t('kit.gallery.status.error') },
+  { status: 'conflict', name: t('kit.gallery.status.conflict') },
   { status: 'paused_limit', name: t('kit.gallery.status.paused') },
   { status: 'queued', name: t('kit.gallery.status.cold') },
 ];
@@ -1589,6 +1596,10 @@ const analyticsRhythm = Array.from({ length: 7 }, (_, d) =>
   align-items: center;
   gap: 10px;
   min-width: 200px;
+}
+
+.kit__legend {
+  margin-top: var(--k-sp-3);
 }
 
 .kit__status-name {

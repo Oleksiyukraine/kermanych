@@ -16,6 +16,7 @@ export const color = {
     text: "#ededed", muted: "#8a8a8a", faint: "#6b6b6b", onAccent: "#0a0a0a",
     accent: "#ff563c", accentHover: "#ff6a52",
     success: "#28c840", warning: "#febc2e", danger: "#ff5f57",
+    stateRunning: "#4c9dff",
     diff: "#28c840", diffAdd: "#28c840", diffDel: "#ff5f57",
   },
   // Retuned for a light substrate, not inverted: see the rationale in tokens.css.
@@ -25,6 +26,7 @@ export const color = {
     text: "#141416", muted: "#63636a", faint: "#8b8b93", onAccent: "#ffffff",
     accent: "#c8351b", accentHover: "#a82a13",
     success: "#0f7a24", warning: "#8a5d00", danger: "#c0271f",
+    stateRunning: "#1a5fd0",
     diff: "#0f7a24", diffAdd: "#0f7a24", diffDel: "#c0271f",
   },
   // MATRIX — black substrate, near-white green-tinted foreground, one soft
@@ -37,6 +39,7 @@ export const color = {
     text: "#d7e3db", muted: "#9db3a5", faint: "#6b7e73", onAccent: "#08130c",
     accent: "#63a079", accentHover: "#72ad87",
     success: "#63a077", warning: "#b0a565", danger: "#d47a72",
+    stateRunning: "#6fa8d4",
     diff: "#63a077", diffAdd: "#63a077", diffDel: "#d47a72",
   },
   // HERMES — graphite-blue substrate, blue-violet neutrals, one calm cyan accent
@@ -47,6 +50,7 @@ export const color = {
     text: "#e6e9f0", muted: "#8d93a8", faint: "#646a80", onAccent: "#04161a",
     accent: "#4fd1e0", accentHover: "#6edbe8",
     success: "#3ecf8e", warning: "#e8c35a", danger: "#f0716b",
+    stateRunning: "#7aa2ff",
     diff: "#3ecf8e", diffAdd: "#3ecf8e", diffDel: "#f0716b",
   },
 } as const satisfies Record<KTheme, Record<string, string>>;

@@ -352,6 +352,10 @@ describe("push (decision 4)", () => {
     // A turn that settles on «На ревʼю» (the branch has a PR) is a turn as well.
     settled(t.rows.current[1]!);
     expect(t.pushes.at(-1)?.payload).toMatchObject({ sessionId: "pr", kind: "turn" });
+    // One that ended on a question in plain text says that the agent waits for an answer.
+    t.events$.next({ type: "session_update", session: session({ id: "a", status: "thinking" }) });
+    settled(session({ id: "a", awaitingReply: { text: "Підтверджуєте?", since: "2026-12-29T10:00:00.000Z" } }));
+    expect(t.pushes.at(-1)?.payload).toEqual({ sessionId: "a", project: "Shop", title: "a", kind: "input" });
 
     const n = t.pushes.length;
     for (const s of unattended) settled(s);

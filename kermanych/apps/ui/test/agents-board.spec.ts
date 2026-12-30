@@ -189,9 +189,11 @@ describe('agentsOrder', () => {
       session({ id: 'asking', status: 'waiting_input', createdAt: at(3) }),
       session({ id: 'merge', status: 'conflict', createdAt: at(4) }),
       session({ id: 'stopped', status: 'stopped', createdAt: at(6) }),
+      // Asked in plain text and ended its turn (docs/specs/2026-12-29-awaiting-reply.md).
+      session({ id: 'asked', status: 'done', createdAt: at(0), awaitingReply: { text: 'Так?', since: at(0) } }),
     ];
     expect(agentsOrder(rows).map((s) => s.id)).toEqual([
-      'merge', 'asking', 'old-crash',
+      'merge', 'asking', 'old-crash', 'asked',
       'stopped', 'working', 'old-done',
     ]);
   });
