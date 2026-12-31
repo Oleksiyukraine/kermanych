@@ -1,0 +1,87 @@
+# Type checks and tests of every pull request and of `dev`.
+# Spec: docs/specs/2026-12-31-pr-ci-workflow.md; what it covers and how to run the same locally:
+# kermanych/README.md, «Checks on a pull request (CI)».
+#
+# It runs code from pull requests, forks included: no secrets, a read-only token.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [dev]
+
+permissions:
+  contents: read
+
+# A new push to a pull request or to `dev` replaces the run still going for it. `github.ref` is
+# `refs/pull/<n>/merge` for a pull request, so two forks with the same branch name do not meet.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: kermanych
+
+jobs:
+  # The job's name is the name of the check that branch protection asks for.
+  checks:
+    name: Typecheck and tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: kermanych/package.json
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: kermanych/pnpm-lock.yaml
+
+      - run: pnpm install --frozen-lockfile
+
+      # The type check of core and cloud, and the dist/ the other packages resolve their types
+      # and code through (ui imports types from api).
+      - name: Build core, cloud and api
+        id: build
+        run: pnpm --filter '@kermanych/ui^...' build
+
+      # Every step below runs once the build passed, also after a failed one: one run shows every
+      # package that is broken.
+      - name: Typecheck api
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: pnpm --filter @kermanych/api typecheck
+
+      - name: Typecheck ui
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: pnpm --filter @kermanych/ui typecheck
+
+      - name: Typecheck remote
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: pnpm --filter @kermanych/remote typecheck
+
+      - name: Test core
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: pnpm --filter @kermanych/core test
+
+      - name: Test cloud
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: pnpm --filter @kermanych/cloud test
+
+      - name: Test remote
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: pnpm --filter @kermanych/remote test
+
+      - name: Test ui
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: pnpm --filter @kermanych/ui test
+
+      - name: Test api
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: pnpm --filter @kermanych/api test
