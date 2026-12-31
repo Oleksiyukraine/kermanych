@@ -9,7 +9,8 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import type { Session } from "@kermanych/core";
+import type { PrLoopAutoClose, PrLoopState, Session } from "@kermanych/core";
+import { PrLoopService } from "../src/pr-loop/pr-loop.service";
 import { RegistryService } from "../src/registry/registry.service";
 import { WorktreeService } from "../src/worktree/worktree.service";
 import { SupervisorService } from "../src/supervisor/supervisor.service";
@@ -422,6 +423,176 @@ describe("closeMerged", () => {
     const f = fileAs(id, "card");
     await sup.finishSession(id);
     expect(reg.getFinding(f)!.status).toBe("filed");
+  });
+
+  // docs/specs/2026-12-31-auto-close-merged-sessions.md: the loop sees the merge and closes the
+  // session with nobody looking, or says why it did not.
+  describe("by «Петля після ПР»", () => {
+    // Everything the loop reads of PR #7: its state, and no CI, reviews or comments.
+    const host = (state: "open" | "merged" | "closed", sha: string): void =>
+      github((u) => {
+        // With `mergeable_state`, as the PR's own endpoint answers: without it the loop merges the branches itself.
+        if (isPull(u, 7)) return { json: { ...pull(7, { merged: state === "merged", state: state === "open" ? "open" : "closed", sha }), mergeable_state: "clean" } };
+        if (u.pathname.endsWith("/check-runs")) return { json: { check_runs: [] } };
+        return { json: u.pathname.endsWith("/status") ? { statuses: [] } : [] };
+      });
+    const states = (): (PrLoopState | null)[] => {
+      const seen: (PrLoopState | null)[] = [];
+      sup.events$.subscribe((e) => e.type === "pr_loop_update" && seen.push(e.state));
+      return seen;
+    };
+    const statusOf = (id: string) => reg.getSession(id)!.status;
+    async function watched(patch: Partial<Session> = {}, autoClose?: PrLoopAutoClose) {
+      const s = await seed({ prUrl: "https://github.com/o/r/pull/7", minion: true, ...patch });
+      write(repo, ".env", "GIT_TOKEN=ghp_secret\n");
+      if (autoClose) reg.setPrLoopSettings(P, { mode: "auto", maxRounds: 3, autoClose });
+      host("open", s.head);
+      const loop = new PrLoopService(reg, sup);
+      await loop.tick(s.id);
+      return { ...s, loop, seen: states() };
+    }
+
+    it("closes a minion's session, resolves its findings and says so before the session leaves the loop", async () => {
+      const { id, wtDir, head, loop, seen } = await watched({ taskId: "card" });
+      const f = fileAs(id, "card");
+      host("merged", head);
+      await loop.tick(id);
+      expect(existsSync(wtDir)).toBe(false);
+      expect(statusOf(id)).toBe("merged");
+      expect(git(repo, "rev-parse", BRANCH)).toBe(head);
+      expect(reg.getFinding(f)!.status).toBe("resolved");
+      expect(seen.map((s) => s && [s.pr?.state, s.afterMerge])).toEqual([["merged", "closed"], null]);
+    });
+
+    it("takes the sessions the project's setting names", async () => {
+      const run = async (minion: boolean, autoClose?: PrLoopAutoClose) => {
+        const { id, head, wtDir, loop, seen } = await watched({ minion }, autoClose);
+        host("merged", head);
+        await loop.tick(id);
+        const out = [seen[0]!.afterMerge, statusOf(id)];
+        if (existsSync(wtDir)) await wt.removeWorktree(repo, wtDir);
+        await wt.removeBranch(repo, BRANCH);
+        return out;
+      };
+      expect(await run(false)).toEqual(["off", "in_review"]);
+      expect(await run(true, "never")).toEqual(["off", "in_review"]);
+      expect(await run(false, "always")).toEqual(["closed", "merged"]);
+    });
+
+    const other = (s: { id: string }, patch: Partial<Session>): void => {
+      const child = reg.createSession({ projectId: P, name: "fork", task: "", worktreePath: "", branch: "", worktree: false, kind: "discussion", parentSessionId: s.id });
+      reg.updateSession(child.id, patch);
+    };
+    const delegate = (from: string) => reg.addDelegation(from, { title: "t", text: "x", projectIds: [P], findingIds: [] });
+    it.each<[string, string, (s: { id: string; wtDir: string }) => void]>([
+      ["uncommitted changes", "uncommitted", (s) => write(s.wtDir, "src/app.ts", "export const a = 3;\n")],
+      ["a commit the PR does not have", "unpushed", (s) => void git(s.wtDir, "commit", "-q", "--allow-empty", "-m", "late")],
+      ["a running turn", "busy", (s) => reg.updateSession(s.id, { status: "thinking" })],
+      ["a pause on the usage limit", "busy", (s) => reg.updateSession(s.id, { status: "paused_limit" })],
+      ["a turn a restart cut", "busy", (s) => reg.setTurnOpen(s.id, new Date().toISOString())],
+      ["a fork that works", "busy", (s) => other(s, { status: "thinking" })],
+      ["an open question", "waiting", (s) => reg.updateSession(s.id, { status: "waiting_input" })],
+      ["a question in plain text", "waiting", (s) => reg.setAwaitingReply(s.id, { text: "?", since: new Date().toISOString() })],
+      ["a decision the minion asked for", "waiting", (s) => reg.updateSession(s.id, { minionResult: { outcome: "needs_decision", reason: "?" } })],
+      ["a queued message", "queued", (s) => reg.setPendingPrompt(s.id, "go on")],
+      ["tasks it delegated", "delegation", (s) => void delegate(s.id)],
+      ["being a delegated task", "delegation", (s) => {
+        const author = reg.createSession({ projectId: P, name: "author", task: "t", worktreePath: "", branch: "a" });
+        reg.saveDelegation({ ...delegate(author.id), status: "filed", taskId: "card" });
+      }],
+    ])("keeps a session with %s open and says why", async (_what, why, hold) => {
+      const s = await watched({ taskId: "card" }, "always");
+      hold(s);
+      const before = statusOf(s.id);
+      host("merged", s.head);
+      await s.loop.tick(s.id);
+      expect(s.seen.map((x) => x?.afterMerge)).toEqual([why]);
+      expect(statusOf(s.id)).toBe(before);
+      expect(existsSync(s.wtDir)).toBe(true);
+    });
+
+    it("a turn that starts while the host is asked again keeps the session open", async () => {
+      const { id, head, loop, seen } = await watched();
+      host("merged", head);
+      const check = sup.prCheck.bind(sup);
+      sup.prCheck = async (x) => {
+        const pr = await check(x);
+        reg.updateSession(id, { status: "thinking" });
+        return pr;
+      };
+      await loop.tick(id);
+      expect([seen[0]!.afterMerge, statusOf(id)]).toEqual(["busy", "thinking"]);
+    });
+
+    it("a second check the host does not answer leaves the session open and says it was not closed", async () => {
+      const { id, wtDir, head, loop, seen } = await watched();
+      host("merged", head);
+      sup.prCheck = async () => ({ state: "offline" });
+      await loop.tick(id);
+      expect([seen[0]!.afterMerge, statusOf(id), existsSync(wtDir)]).toEqual(["failed", "in_review", true]);
+    });
+
+    it("a blocker the merged PR carried no longer holds the minion's session", async () => {
+      const { id, head, loop } = await watched({ minionResult: { outcome: "needs_decision", code: "review_blocker" } });
+      host("merged", head);
+      await loop.tick(id);
+      expect(statusOf(id)).toBe("merged");
+    });
+
+    it("a PR closed without a merge closes nothing and announces nothing", async () => {
+      const { id, wtDir, head, loop, seen } = await watched({}, "always");
+      host("closed", head);
+      await loop.tick(id);
+      expect(seen.map((s) => [s!.pr?.state, s!.afterMerge])).toEqual([["closed", undefined]]);
+      expect([statusOf(id), existsSync(wtDir)]).toEqual(["in_review", true]);
+    });
+
+    it("a merge while the host did not answer is still announced", async () => {
+      const { id, head, loop, seen } = await watched();
+      github(() => new Error("offline"));
+      await loop.tick(id);
+      host("merged", head);
+      await loop.tick(id);
+      expect(seen.map((s) => s && (s.unavailable ?? s.afterMerge))).toEqual(["error", "closed", null]);
+    });
+
+    it("a merge while the app was closed closes the session without an announcement", async () => {
+      const { id, head } = await watched();
+      const seen = states();
+      host("merged", head);
+      await new PrLoopService(reg, sup).tick(id);
+      expect(statusOf(id)).toBe("merged");
+      expect(seen.map((s) => s && [s.pr?.state, s.afterMerge])).toEqual([["merged", undefined], null]);
+    });
+
+    it("a PR first seen merged closes nothing", async () => {
+      const { id, head } = await seed({ prUrl: "https://github.com/o/r/pull/7", minion: true });
+      write(repo, ".env", "GIT_TOKEN=ghp_secret\n");
+      host("merged", head);
+      await new PrLoopService(reg, sup).tick(id);
+      expect(statusOf(id)).toBe("in_review");
+    });
+
+    it.each(["the operator, before the merge", "the loop"])("a session closed by %s and reopened after the merge stays open", async (who) => {
+      const { id, head, loop } = await watched();
+      if (who === "the loop") host("merged", head);
+      else await sup.finishSession(id);
+      await loop.tick(id);
+      expect(statusOf(id)).toBe("merged");
+      host("merged", head);
+      await sup.reopenSession(id);
+      await loop.tick(id);
+      await loop.tick(id);
+      expect(statusOf(id)).toBe("done");
+    });
+
+    it("«Продовжити петлю» that finds the merge announces it before the session leaves the loop", async () => {
+      const { id, head, loop, seen } = await watched();
+      host("merged", head);
+      expect(await loop.resume(id)).toMatchObject({ afterMerge: "closed" });
+      await loop.tick(id);
+      expect(seen.map((s) => s && s.afterMerge)).toEqual(["closed", null]);
+    });
   });
 
   it("refuses a PR that is still open", async () => {

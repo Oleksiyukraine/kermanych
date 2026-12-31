@@ -77,6 +77,10 @@ export type PrLoopRow = {
   round: number;
   lastSentAt?: string;
   baselined: boolean;
+  // How the PR stood when last read; a merge is news only after `open`
+  // (docs/specs/2026-12-31-auto-close-merged-sessions.md). Absent: never read, or the session was
+  // finished since.
+  prState?: "open" | "merged" | "closed";
 };
 
 // «Аналітика» (docs/specs/2026-11-07-developer-analytics.md): one UTC hour of one session's spend
@@ -1416,6 +1420,15 @@ export class RegistryService {
       `CREATE TABLE IF NOT EXISTS pr_loop (session_id TEXT PRIMARY KEY, pr_number INTEGER, head_sha TEXT, ci_reported_sha TEXT, round INTEGER NOT NULL DEFAULT 0, last_sent_at TEXT, baselined INTEGER NOT NULL DEFAULT 0)`,
     );
     this.db.exec(`CREATE TABLE IF NOT EXISTS pr_loop_seen (session_id TEXT NOT NULL, comment_key TEXT NOT NULL, PRIMARY KEY (session_id, comment_key))`);
+    // Closing a session after the merge (docs/specs/2026-12-31-auto-close-merged-sessions.md): the
+    // project's choice (NULL reads as the default) and the PR's state as last read.
+    for (const [table, col] of [["pr_loop_projects", "auto_close"], ["pr_loop", "pr_state"]]) {
+      try {
+        this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} TEXT`);
+      } catch {
+        /* column already exists */
+      }
+    }
     // «Перевірка перед ПР» (docs/specs/2026-12-22-agent-team-workflow.md, decisions 10 and 22),
     // machine-local and never synced like the loop above. `review_check_projects`: whether this
     // machine checks the project's pull requests, a missing row reads as REVIEW_CHECK_DEFAULTS.
@@ -3154,21 +3167,21 @@ export class RegistryService {
 
   // No row reads as the defaults.
   getPrLoopSettings(projectId: string): PrLoopSettings {
-    const row = this.db.prepare(`SELECT mode, max_rounds FROM pr_loop_projects WHERE project_id = ?`).get(projectId) as
-      | { mode: string; max_rounds: number }
+    const row = this.db.prepare(`SELECT mode, max_rounds, auto_close FROM pr_loop_projects WHERE project_id = ?`).get(projectId) as
+      | { mode: string; max_rounds: number; auto_close: string | null }
       | undefined;
-    return (row && normalizePrLoopSettings({ mode: row.mode, maxRounds: row.max_rounds })) || { ...PR_LOOP_DEFAULTS };
+    return (row && normalizePrLoopSettings({ mode: row.mode, maxRounds: row.max_rounds, autoClose: row.auto_close ?? undefined })) || { ...PR_LOOP_DEFAULTS };
   }
 
   setPrLoopSettings(projectId: string, s: PrLoopSettings): void {
-    this.db.prepare(`INSERT OR REPLACE INTO pr_loop_projects (project_id, mode, max_rounds) VALUES (?,?,?)`).run(projectId, s.mode, s.maxRounds);
+    this.db.prepare(`INSERT OR REPLACE INTO pr_loop_projects (project_id, mode, max_rounds, auto_close) VALUES (?,?,?,?)`).run(projectId, s.mode, s.maxRounds, s.autoClose);
   }
 
   getPrLoop(sessionId: string): PrLoopRow | undefined {
     const r = this.db
-      .prepare(`SELECT pr_number, head_sha, ci_reported_sha, round, last_sent_at, baselined FROM pr_loop WHERE session_id = ?`)
+      .prepare(`SELECT pr_number, head_sha, ci_reported_sha, round, last_sent_at, baselined, pr_state FROM pr_loop WHERE session_id = ?`)
       .get(sessionId) as
-      | { pr_number: number | null; head_sha: string | null; ci_reported_sha: string | null; round: number; last_sent_at: string | null; baselined: number }
+      | { pr_number: number | null; head_sha: string | null; ci_reported_sha: string | null; round: number; last_sent_at: string | null; baselined: number; pr_state: NonNullable<PrLoopRow["prState"]> | null }
       | undefined;
     if (!r) return undefined;
     return {
@@ -3179,14 +3192,21 @@ export class RegistryService {
       round: r.round,
       ...(r.last_sent_at ? { lastSentAt: r.last_sent_at } : {}),
       baselined: r.baselined === 1,
+      ...(r.pr_state ? { prState: r.pr_state } : {}),
     };
   }
 
   // Writes the whole row; fields left out are stored empty.
   setPrLoop(row: PrLoopRow): void {
     this.db
-      .prepare(`INSERT OR REPLACE INTO pr_loop (session_id, pr_number, head_sha, ci_reported_sha, round, last_sent_at, baselined) VALUES (?,?,?,?,?,?,?)`)
-      .run(row.sessionId, row.prNumber ?? null, row.headSha ?? null, row.ciReportedSha ?? null, row.round, row.lastSentAt ?? null, row.baselined ? 1 : 0);
+      .prepare(`INSERT OR REPLACE INTO pr_loop (session_id, pr_number, head_sha, ci_reported_sha, round, last_sent_at, baselined, pr_state) VALUES (?,?,?,?,?,?,?,?)`)
+      .run(row.sessionId, row.prNumber ?? null, row.headSha ?? null, row.ciReportedSha ?? null, row.round, row.lastSentAt ?? null, row.baselined ? 1 : 0, row.prState ?? null);
+  }
+
+  // A finished session's pull requests are no news any more, its linked repositories' included:
+  // reopened after the merge, the session is not closed again.
+  forgetPrStates(sessionId: string): void {
+    this.stmt(`UPDATE pr_loop SET pr_state = NULL WHERE session_id = ? OR substr(session_id, 1, ?) = ?`).run(sessionId, sessionId.length + 1, `${sessionId}#`);
   }
 
   // The round counter back to 0 (an operator message, a manual pass, «Продовжити петлю»); a

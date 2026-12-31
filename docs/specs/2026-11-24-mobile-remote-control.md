@@ -1,5 +1,7 @@
 # «Пульт»: agents from a phone, through Tailscale
 
+> Superseded in part by docs/specs/2026-12-31-auto-close-merged-sessions.md: a merged pull request earns a push too, a «Посіпака» run's included (decision 4).
+
 ## Goal
 
 The analysis proposed «Пульт»: the operator watches and steers the agents running on their

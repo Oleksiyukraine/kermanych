@@ -11,13 +11,18 @@ import { bounceDock } from '../lib/dock';
 import { globalTr } from '../boot/i18n';
 import { useOrchestrator } from './orchestrator';
 
-/** The events of decision 10, each worth one announcement on the transition into it. */
-export type PrLoopEvent = 'paused' | 'ready' | 'manualReady' | 'ciStuck';
+/**
+ * The events of decision 10 and the merge (docs/specs/2026-12-31-auto-close-merged-sessions.md),
+ * each worth one announcement on the transition into it.
+ */
+export type PrLoopEvent = 'paused' | 'ready' | 'manualReady' | 'ciStuck' | 'merged';
 
 /**
  * What changed between two states of one session that the operator must hear about. Pure, so the
  * rule is testable: the loop paused; the PR became ready to merge; manual mode got feedback to
- * pass; the CI started hanging past the stuck limit.
+ * pass; the CI started hanging past the stuck limit; the PR was merged. The api tells a merge it
+ * watched happen (`afterMerge`) from one it found: the PR's own state cannot, since a read the host
+ * did not answer in between carries no PR.
  */
 export function prLoopEvents(before: PrLoopState, next: PrLoopState): PrLoopEvent[] {
   const out: PrLoopEvent[] = [];
@@ -25,6 +30,7 @@ export function prLoopEvents(before: PrLoopState, next: PrLoopState): PrLoopEven
   if (isReadyToMerge(next) && !isReadyToMerge(before)) out.push('ready');
   if (next.loop.phase === 'manual_ready' && before.loop.phase !== 'manual_ready') out.push('manualReady');
   if (next.ci.stuckMin !== undefined && before.ci.stuckMin === undefined) out.push('ciStuck');
+  if (next.afterMerge && !before.afterMerge) out.push('merged');
   return out;
 }
 
@@ -71,7 +77,8 @@ export const usePrLoop = defineStore('pr-loop', () => {
     const repoName = s.repo ? (local.projects.find((p) => p.id === s.repo)?.name ?? s.repo) : '';
     const name = [session?.name ?? (s.pr ? `#${s.pr.number}` : ''), repoName].filter(Boolean).join(' · ');
     const body = globalTr.t(
-      `prLoop.notify.${event}`,
+      // A merge says what became of the session, and why it stayed open.
+      event === 'merged' ? `prLoop.notify.merged.${s.afterMerge}` : `prLoop.notify.${event}`,
       { n: s.loop.maxRounds, min: s.ci.stuckMin ?? 0, pr: s.pr ? `#${s.pr.number}` : '' },
       event === 'paused' ? s.loop.maxRounds : undefined,
     );

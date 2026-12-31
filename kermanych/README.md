@@ -2121,13 +2121,13 @@ it did not answer JSON. It does not get device names, addresses, the tailnet nam
 - Android: scan the QR; Chrome pairs straight away. Adding it to the home screen is optional.
 
 Then «Увімкнути сповіщення» on the phone. A notification comes when an agent waits for your
-answer — a question in a form or in plain text —, when it ends its turn with a result, or stops with
-an error, and not while you are using the computer (it was used within the last 2 minutes and the
-screen is not locked; where the computer cannot tell, it notifies). Runs nobody drives
-(«Посіпака», «Розклад», «Тестувальник») notify only about errors. A session that waits for your
-answer reads «потрібна відповідь» and goes first; one whose agent ended its turn with a result is
-marked «потребує уваги» too and listed above the working ones. Notifications
-carry only the project, the session name and what happened, never the conversation.
+answer — a question in a form or in plain text —, when it ends its turn with a result, stops with
+an error, or its pull request is merged, and not while you are using the computer (it was used within
+the last 2 minutes and the screen is not locked; where the computer cannot tell, it notifies). Runs
+nobody drives («Посіпака», «Розклад», «Тестувальник») notify only about errors and merges. A session
+that waits for your answer reads «потрібна відповідь» and goes first; one whose agent ended its turn
+with a result is marked «потребує уваги» too and listed above the working ones. Notifications carry
+only the project, the session name and what happened, never the conversation.
 
 **Native sessions** (`omp` / `claude` / `codex` in their own terminal) are listed and readable
 and can be stopped; a message is accepted while the agent is idle. Their questions are answered
@@ -3166,7 +3166,8 @@ developer's machine. The direction is always task → session.
    folds them too; messages sent before this mark existed still show in full. The phone's
    «Пульт» folds them the same way. (Spec: `docs/specs/2026-12-22-collapse-kermanych-instructions.md`.)
 
-   **Merged PR.** The merge itself is not watched in the background. When you select a session in
+   **Merged PR.** The PR feedback loop (below) watches for the merge, tells you about it and closes
+   the sessions its setting names; every other one waits for you here. When you select a session in
    «Агенти» that opened a PR and is not running a turn, it asks the project's git provider about
    that PR: the URL the agent got back, or, for a session from before the URL was kept or when
    that PR was not merged, the closed PRs of the session's branch on `origin` (targeting its base,
@@ -3213,11 +3214,35 @@ developer's machine. The direction is always task → session.
    the default, or «вручну», where nothing is sent until you press «Передати агенту») and the
    round limit (1–10). A loop round does not notify you when it settles on «На ревʼю»; you are
    notified when the loop pauses, the PR is ready to merge (CI green, approved, no conflicts),
-   manual mode has something to pass, or CI hangs. A merged or closed PR ends the loop; the
-   merge prompt above is unchanged. Bitbucket does not say whether a PR conflicts with its base:
+   manual mode has something to pass, CI hangs, or the PR is merged (below). A merged or closed PR
+   ends the loop. Bitbucket does not say whether a PR conflicts with its base:
    the API fetches the base and the PR's branch and asks `git merge-tree` once per new pair of
    commits. (Specs: `docs/specs/2026-11-23-pr-feedback-loop.md`,
    `docs/specs/2026-12-07-git-providers.md`.)
+
+   **After the merge.** When the loop sees that a PR it knew open is merged, you get «PR #N
+   змерджено» like its other events (a toast, a system notification while the window is unfocused,
+   «Відкрити» to go to the session) and a push on a phone paired with «Пульт». The project settings →
+   «Git» → «Петля після ПР» → «Закривати сесію й картку після мерджу» say, on this machine only, what
+   else happens: «Ніколи — лише сповістити», «Лише запуски Посіпаки» (the default) or «Завжди». The
+   API closes the session itself, with no window open on it, exactly as «Закрити задачу» does: it
+   checks the merge again, removes the worktree (a session without one hands the project folder back
+   to its base branch), keeps the branch, and moves the card to «Завершені».
+   The session stays open, and the notification says why, when:
+   - the worktree has uncommitted changes, or the branch has commits the merged PR does not;
+   - work is going on in it (a turn, a pause on the usage limit, a branch check, a discussion or a
+     tester of it), the agent waits for you (a form, a question in plain text, «потрібне рішення»),
+     or a message to the agent is queued;
+   - not every PR of a session in several repositories is merged: the last merge closes it;
+   - it is part of a delegation, as the author or the executor
+     ([Delegated tasks](#delegated-tasks-доручення)): you close those yourself;
+   - the close failed, for example because the host did not answer the second check.
+
+   Nothing is tried again for the same merge: close such a session yourself, with the prompt above or
+   «Завершити». A PR closed without a merge closes nothing. A merge that happened while Kermanych was
+   not running closes the session on the next start without a notification. A PR the loop first sees
+   already merged, and a session you finished and reopened after the merge, are left alone. (Spec:
+   `docs/specs/2026-12-31-auto-close-merged-sessions.md`.)
 
    **Status line.** Under the session's tabs in «Агенти», on every tab, the task's stages run
    left to right like a GitLab pipeline: `Задача → Агент → ПР → CI → Ревʼю → Злиття`, with
@@ -3499,7 +3524,7 @@ even when the two live in separate repositories (separate projects of one worksp
   work past its base).
   «Сесія» lists each PR with its state, so a partly merged card shows which are still open;
   «PR змерджено» / «Закрити задачу» appears only once all of them are merged, and only then does
-  the card move to «Завершені».
+  the card move to «Завершені», also when the PR feedback loop closes it by itself.
 
 **The rest of the workspace, for reading.** A task of one repository often needs to know how
 the other side works. Every agent Kermanych's own harness runs — and its reviews and tester
@@ -3602,8 +3627,9 @@ each as its own finding (spec: `docs/specs/2026-12-27-no-findings-limit.md`).
   session reports the problem again, its evidence is added and the finding stays dismissed.
 - **Вирішено.** A finding becomes `resolved` when (spec:
   `docs/specs/2026-12-31-findings-resolve-on-merge.md`):
-  - you close the session of its board card with «Закрити задачу», after Kermanych confirmed that the
-    pull requests are merged. Every finding filed as that card is resolved, and its row links to the PRs;
+  - the session of its board card is closed with «Закрити задачу», or by the PR feedback loop after the
+    merge, once Kermanych confirmed that the pull requests are merged. Every finding filed as that card
+    is resolved, and its row links to the PRs;
   - a delegated task («Delegated tasks» below) that names it is merged; its row links to the PRs too;
   - «Посіпака» took its card, answered `not_needed` and left no changes on the branch. The row reads
     «вже не актуально», and the opened finding gives the agent's reason;
@@ -3809,6 +3835,9 @@ request with nobody watching.
   pauses it at once, before it takes a card. «Продовжити» on the «Посіпака» card or ▶ on «Карта
   агентів» resumes it. Stopping a minion session yourself is not a failure, and the minion does
   not take that card again.
+- **After the merge.** Once a run's PR is merged, its session and card close by themselves and the
+  worktree goes, so they do not pile up on a machine where nobody opens them. The project setting
+  that changes this, and what keeps a session open, are in «After the merge» of the PR feedback loop.
 - **Where you see it.** The «Посіпака» mark on its cards and sessions, the `[Minion]` prefix of
   its PR titles (any PR opened from its session, «Створити ПР» by hand too; on GitHub,
   `is:pr Minion in:title` finds them), «потрібне рішення» on

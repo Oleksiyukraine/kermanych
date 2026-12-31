@@ -595,7 +595,7 @@ describe("multi-repo session", () => {
     expect(lastState(id, BE)!.loop.round).toBe(1);
 
     // A manual pass and a resume reach the linked PR by its repository.
-    svc.setSettings(P, { mode: "manual", maxRounds: 3 });
+    svc.setSettings(P, { mode: "manual", maxRounds: 3, autoClose: "minion" });
     say(ask, conv(true, "and this", 10));
     await svc.tick();
     expect(lastState(id, BE)!.loop.phase).toBe("manual_ready");

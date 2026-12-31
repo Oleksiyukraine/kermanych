@@ -175,9 +175,10 @@ export type RemoteEvent =
 
 /**
  * What a push notification carries (decision: no conversation text). `input` — a question, through
- * an ask tool or in plain text; `turn` — the agent ended its turn with a result; `error` — a failure.
+ * an ask tool or in plain text; `turn` — the agent ended its turn with a result; `error` — a failure;
+ * `merged` — the session's pull request was merged.
  */
-export type RemotePush = { sessionId: string; project: string; title: string; kind: "input" | "turn" | "error" };
+export type RemotePush = { sessionId: string; project: string; title: string; kind: "input" | "turn" | "error" | "merged" };
 
 // ── Rules ───────────────────────────────────────────────────────────────────
 

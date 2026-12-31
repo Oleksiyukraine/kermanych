@@ -1,5 +1,7 @@
 # PR feedback loop and the session status line
 
+> Superseded in part by docs/specs/2026-12-31-auto-close-merged-sessions.md: the merge is announced too (decision 10), and the loop closes the sessions the project's setting names (decision 9).
+
 ## Goal
 
 The analysis proposed «Петля після ПР»: Kermanych watches CI and review comments on the open PR a
