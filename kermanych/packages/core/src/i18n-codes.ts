@@ -225,6 +225,9 @@ export type ApiErrorCode =
   // native/native-session.service.ts via supervisor.service.ts — a native session refusing:
   | "native_busy" // a helper prompt while the native harness is mid-turn or waiting on the operator (params: none)
   | "native_unsupported" // an action only a managed session supports (model, effort, branch, review, images…) (params: none)
+  // supervisor.service.ts sessionDoc — a document that is a symlink out of the repository or to a
+  // file that is not documentation (docs/specs/2026-12-31-session-doc-symlink-escape.md)
+  | "session_doc_refused" // (params: path)
   // supervisor.service.ts — a managed spawn of a row stamped with a runtime other than omp: a
   // leftover of the removed managed claude-code (docs/specs/2026-11-05-remove-managed-claude-code.md)
   | "managed_claude_removed" // (params: none)
@@ -476,6 +479,7 @@ export const API_ERROR_CODES = [
   "runtime_project_dir_missing",
   "native_busy",
   "native_unsupported",
+  "session_doc_refused",
   "managed_claude_removed",
   "minion_takeover_unsupported",
   "minion_takeover_running",

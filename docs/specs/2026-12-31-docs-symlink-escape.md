@@ -24,7 +24,8 @@ pulled it to `docs-rag` and to `project_doc_chunks`, which every member of the p
 
 1. **The documentation has its own readers;** the shared three keep following links. A session's tree may
    hold links out of it (`node_modules`), and its content is shown to the operator on their own machine
-   (decided in the task).
+   (decided in the task). A session's document is the exception, since its text goes into a card or an
+   executor's branch: [its own check](./2026-12-31-session-doc-symlink-escape.md).
 2. **The real path decides.** The real path of the folder must lie in the real path of the repository,
    and the real path of the file in that of the folder. Otherwise the listing leaves the file out, the
    content route answers 400 and the bytes route 404. A folder that is a link out lists as empty.

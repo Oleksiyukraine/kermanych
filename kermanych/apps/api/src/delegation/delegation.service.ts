@@ -45,6 +45,7 @@ import {
 import { AuthService } from "../auth/auth.service";
 import { BrowserMcpService } from "../browser/browser-mcp.service";
 import { GitHostEtagCache } from "../git-host";
+import { CodedError } from "../management/coded-error";
 import { RegistryService, type StoredDelegation } from "../registry/registry.service";
 import { SupervisorService } from "../supervisor/supervisor.service";
 import { delegateTool, delegationReportTool, type DelegationToolDef, type DelegationToolsPort } from "./delegation-tools";
@@ -157,7 +158,8 @@ export class DelegationService implements OnModuleInit, OnModuleDestroy, Delegat
   private async documents(session: Session, paths: readonly string[]): Promise<DelegationDocument[] | string> {
     const out: DelegationDocument[] = [];
     for (const path of paths) {
-      const doc = await this.supervisor.sessionDoc(session.id, path).catch(() => undefined);
+      const doc = await this.supervisor.sessionDoc(session.id, path).catch((err: unknown) => (err instanceof CodedError && err.code === "session_doc_refused" ? "refused" : undefined));
+      if (doc === "refused") return `${path} cannot go with a task: the file it leads to is outside the repository or is not a document`;
       if (!doc) return `there is no document ${path} in your working directory; give its path from there`;
       if (doc.binary || !doc.content.trim()) return `${path} has no text`;
       if (doc.truncated || doc.content.length > DELEGATION_DOCUMENT_MAX) return `${path} is longer than ${DELEGATION_DOCUMENT_MAX} characters`;

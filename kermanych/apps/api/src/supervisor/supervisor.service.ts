@@ -8,7 +8,7 @@ import { realpathSync } from "node:fs";
 import { basename, dirname, join, posix } from "node:path";
 import { Observable, Subject } from "rxjs";
 import { RegistryService } from "../registry/registry.service";
-import { orderedPatches, READ_COPY_FOLDER, WorktreeService, type BranchFetch, type ChangedFile, type DocsRoot, type WorkMark } from "../worktree/worktree.service";
+import { DocOutsideError, orderedPatches, READ_COPY_FOLDER, WorktreeService, type BranchFetch, type ChangedFile, type DocsRoot, type WorkMark } from "../worktree/worktree.service";
 import { StartupGcService } from "../gc/startup-gc.service";
 import type { SplitDiff } from "../worktree/split-diff";
 import { createRuntime, type AgentRuntime, type HostToolContent, type RuntimeLaunchOpts } from "../runtime/agent-runtime";
@@ -42,6 +42,7 @@ import {
   docsLayoutKind,
   docsPolicy,
   docsPolicyAppend,
+  isDocPath,
   isMarkupPath,
   type DocsGate,
   type DocsGateFailure,
@@ -7394,7 +7395,10 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
   // worktree while there is one — an uncommitted document can be handed over too, without a
   // commit — and from the session's branch once «Завершити» retired the worktree. `repo`: the
   // repository's project id, for a multi-repo session; without it such a session's path starts
-  // with the repository's folder, as its card lists it.
+  // with the repository's folder, as its card lists it. The text leaves this machine (a card, a
+  // delegated task's branch), so a symlink to something else is refused in the worktree; git
+  // itself gives a link's own text, not its target's
+  // (docs/specs/2026-12-31-session-doc-symlink-escape.md).
   async sessionDoc(id: string, path: string, repo?: string): Promise<SessionDoc> {
     const s = this.registry.getSession(id);
     if (!s) throw new Error("session not found");
@@ -7405,6 +7409,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     const rel = (at?.path ?? path).trim();
     if (!s.worktree || s.worktreePath) {
       const dir = this.sessionDir(s, g, s.extraRepos?.length ? projectId : repo);
+      await this.refuseNonDoc(dir, rel);
       const file = await this.worktree.readFileContent(dir, rel);
       const sha = await this.worktree.fileCommit(dir, file.path);
       return { ...file, projectId, ...(sha ? { sha } : {}) };
@@ -7418,6 +7423,17 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     if (content === undefined) throw new Error(`the branch ${s.branch} has no ${rel}`);
     const sha = await this.worktree.fileCommit(project.localRepoPath, rel, s.branch);
     return { path: rel, content, binary: false, truncated: false, projectId, ...(sha ? { sha } : {}) };
+  }
+
+  // Throws `session_doc_refused` unless the file really read is documentation of the checkout. For
+  // a link the file's own name must say so: under `docs/` isDocPath takes any file, `docs/.env` too.
+  private async refuseNonDoc(dir: string, rel: string): Promise<void> {
+    const real = await this.worktree.realDocPath({ repo: dir, dir }, rel).catch((err: unknown) => {
+      if (err instanceof DocOutsideError) return undefined;
+      throw err;
+    });
+    if (real !== undefined && isDocPath(real) && (real === posix.normalize(rel) || isDocPath(basename(real)))) return;
+    throw new CodedError("session_doc_refused", `«${rel}» не можна передати: справжній файл лежить поза репозиторієм або не є документом.`, { path: rel });
   }
 
   // What a card filed from documents is told about their origin (decision 14; several since
