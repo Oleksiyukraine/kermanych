@@ -36,7 +36,7 @@
 // outcome and can be retried, so this store only records that it started one. Every other
 // section can only be answered with `unsupported`, and its refusal quotes the section table.
 import { defineStore } from 'pinia';
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { findMemberByName, findProjectByName, findRiskByCode, refusalText } from './management-actions';
 import { renderTicketDescription } from '@kermanych/core';
 import type {
@@ -220,6 +220,38 @@ export const useManagementChat = defineStore('management-chat', () => {
     push(workspaceId, { kind: 'result', id: entryId(), at: Date.now(), level, text });
   }
 
+  // The conversations belong to the account that wrote them (docs/specs/2026-12-31-clear-chats-on-account-switch.md):
+  // a sign-out or another user empties them all, a refreshed token of the same user does not. What
+  // was in flight goes on without this store: the composer is free for whoever signs in next.
+  let account = 0;
+  watch(
+    () => auth.user?.id,
+    () => {
+      account++;
+      byWorkspace.value = {};
+      busy.value = false;
+      turnWorkspace = undefined;
+      step.value = undefined;
+      writing.value = false;
+      resetting.value = false;
+    },
+    // No gap in which a late answer could still pass for the new account's.
+    { flush: 'sync' },
+  );
+
+  // For work that awaits: taken when it starts. Its lines are dropped, and `current()` turns
+  // false, once the account that started it is gone.
+  function forAccount() {
+    const mine = account;
+    const current = (): boolean => mine === account;
+    return {
+      current,
+      result: (...line: Parameters<typeof result>): void => {
+        if (current()) result(...line);
+      },
+    };
+  }
+
   // Requirement 3: the assistant carries every repository of the scoped workspace, not just
   // the screen in front of the operator. Only the id and the cloud row's git remote travel —
   // the api joins them against its own local registry for the on-disk path, so the prompt
@@ -315,6 +347,7 @@ export const useManagementChat = defineStore('management-chat', () => {
   // assignee follows for a ticket. A file quietly missing a row the operator asked for gets
   // forwarded as if it were complete, and nobody reads a file back against the request.
   async function exportRegister(workspaceId: string, action: ManagementRiskExport): Promise<void> {
+    const { result } = forAccount();
     const register = sortRisks(risks.byWorkspace[workspaceId] ?? [], 'exposure');
     let rows: WorkspaceRisk[] = register;
     if (action.codes) {
@@ -559,6 +592,7 @@ export const useManagementChat = defineStore('management-chat', () => {
   // five validated slots, so every ticket from this chat has the same headings in the same
   // order whichever turn produced it.
   async function createBoardTicket(workspaceId: string, action: ManagementTicketCreate): Promise<void> {
+    const { result } = forAccount();
     const rows = projects.projects.filter((p) => p.workspaceId === workspaceId);
     const project = findProjectByName(rows, action.project);
     if (!project) {
@@ -635,6 +669,7 @@ export const useManagementChat = defineStore('management-chat', () => {
   // «Ризик R-004 занесено» or «Реліз-ноти готові» may be said, because this is the only place
   // that knows it.
   async function run(workspaceId: string, action: ManagementAction): Promise<void> {
+    const { result } = forAccount();
     // The register is the owner's and managers' (core `managersOnly`). A developer's turn
     // carries no register, so a risk action is the model working from nothing — refused with
     // the reason here rather than as a row-level-security error from PostgREST.
@@ -800,6 +835,7 @@ export const useManagementChat = defineStore('management-chat', () => {
     // files alone is a legitimate message — «ось документ» often has no words.
     if (busy.value || resetting.value || (!body && !attachments.length) || !workspaceId) return;
     trackFeature('management_assistant_message', { section, files: attachments.length });
+    const { current, result } = forAccount();
 
     // Appended before the request, so the operator's words are on screen while the model
     // thinks — a turn that takes twenty seconds must not look like a dropped keystroke.
@@ -887,7 +923,10 @@ export const useManagementChat = defineStore('management-chat', () => {
           : {}),
       };
 
+      // Reading the context took a while: the words of an account that left are not sent.
+      if (!current()) return;
       const reply = await api.managementChat(ask, (p) => {
+        if (!current()) return;
         if (p.type === 'step') {
           step.value = { tool: p.tool, ...(p.target === undefined ? {} : { target: p.target }) };
           writing.value = false;
@@ -897,6 +936,7 @@ export const useManagementChat = defineStore('management-chat', () => {
         step.value = undefined;
         writing.value = true;
       });
+      if (!current()) return;
       answer.finish(reply);
       if (reply.restarted) markRestart(byWorkspace.value[workspaceId]!, messageId);
 
@@ -918,7 +958,10 @@ export const useManagementChat = defineStore('management-chat', () => {
       // In order and one at a time: the model may file two risks in one turn, and the codes
       // Postgres mints depend on the order they arrive in. Awaited, so the transcript's
       // result lines follow the actions rather than racing them. A stopped turn carries none.
-      for (const action of reply.actions) await run(workspaceId, action);
+      for (const action of reply.actions) {
+        if (!current()) return;
+        await run(workspaceId, action);
+      }
     } catch (e) {
       // The api failing is news, and news belongs in the transcript. A chat that swallows a
       // dead api looks exactly like a model with nothing to say. What was already written
@@ -926,10 +969,12 @@ export const useManagementChat = defineStore('management-chat', () => {
       answer.fail();
       result(workspaceId, 'error', errorText(e));
     } finally {
-      busy.value = false;
-      turnWorkspace = undefined;
-      step.value = undefined;
-      writing.value = false;
+      if (current()) {
+        busy.value = false;
+        turnWorkspace = undefined;
+        step.value = undefined;
+        writing.value = false;
+      }
     }
   }
 
@@ -947,6 +992,7 @@ export const useManagementChat = defineStore('management-chat', () => {
   async function reset(): Promise<void> {
     const workspaceId = store.selectedWorkspaceId;
     if (busy.value || resetting.value || !workspaceId) return;
+    const { current, result } = forAccount();
     byWorkspace.value[workspaceId] = [];
     resetting.value = true;
     try {
@@ -957,7 +1003,7 @@ export const useManagementChat = defineStore('management-chat', () => {
       // that visibly never happened.
       result(workspaceId, 'error', globalTr.t('management.chat.resetFailed', { error: errorText(e) }));
     } finally {
-      resetting.value = false;
+      if (current()) resetting.value = false;
     }
   }
 

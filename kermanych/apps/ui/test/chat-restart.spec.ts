@@ -6,6 +6,8 @@ import type { CukChatAsk, ManagementChatAsk } from '@kermanych/core';
 // transcript travel with every message, and a reply from a new child marks the place once.
 const cukChat = vi.fn();
 const managementChat = vi.fn();
+const append = vi.fn(() => []);
+const stopSession = vi.fn();
 const LINE = 'management.assistant.restarted';
 
 vi.mock('../src/boot/i18n', () => ({ globalTr: { t: (k: string) => k } }));
@@ -21,7 +23,15 @@ vi.mock('../src/lib/api', () => ({
   },
 }));
 vi.mock('../src/stores/orchestrator', () => ({
-  useOrchestrator: () => ({ selectedWorkspaceId: 'w1', selectedProjectId: undefined, projects: [], sessions: [], previews: {}, notify: vi.fn() }),
+  useOrchestrator: () => ({
+    selectedWorkspaceId: 'w1',
+    selectedProjectId: undefined,
+    projects: [],
+    sessions: [{ id: 's1', name: 's1', projectId: 'p1' }],
+    previews: {},
+    notify: vi.fn(),
+    stopSession,
+  }),
 }));
 vi.mock('../src/stores/projects', () => ({
   useProjects: () => ({
@@ -35,8 +45,13 @@ vi.mock('../src/stores/projects', () => ({
   }),
 }));
 vi.mock('../src/stores/board', () => ({ useBoard: () => ({ loaded: true, tasks: [] }) }));
-vi.mock('../src/stores/home-todo', () => ({ useHomeTodo: () => ({ listFor: () => [] }) }));
-vi.mock('../src/stores/auth', () => ({ useAuth: () => ({ user: { id: 'u' } }) }));
+vi.mock('../src/stores/home-todo', () => ({ useHomeTodo: () => ({ listFor: () => [], append }) }));
+vi.mock('../src/stores/auth', async () => {
+  // Imported here: `vi.mock` runs before the file's own imports.
+  const { reactive } = await import('vue');
+  const auth = reactive({ user: { id: 'a' } });
+  return { useAuth: () => auth };
+});
 vi.mock('../src/stores/assistant-overlay', () => ({ useAssistantOverlay: () => ({ close: vi.fn() }) }));
 vi.mock('../src/stores/advice', () => ({ useAdvice: () => ({ list: [] }) }));
 vi.mock('../src/stores/schedules', () => ({ useSchedules: () => ({ tasks: [] }) }));
@@ -47,13 +62,17 @@ vi.mock('../src/stores/risks', () => ({ useRisks: () => ({ byWorkspace: { w1: []
 vi.mock('../src/stores/release-notes', () => ({ useReleaseNotes: () => ({ byWorkspace: { w1: [] }, load: vi.fn() }) }));
 vi.mock('../src/stores/project-docs', () => ({ useProjectDocs: () => ({ activeProjectId: undefined }) }));
 
+import { useAuth } from '../src/stores/auth';
 import { useCukChat } from '../src/stores/cuk-chat';
 import { useManagementChat } from '../src/stores/management-chat';
 
 const reply = (text: string, over: object = {}) => ({ text, actions: [], rejected: [], notices: [], trackerChanges: [], ms: 1, ...over });
 const words = (entries: readonly object[]) => entries.map((e) => ('text' in e ? e.text : undefined));
+const signIn = (id: string) => void (useAuth().user = { id });
+const signOut = () => void (useAuth().user = null);
 
 beforeEach(() => {
+  signIn('a');
   setActivePinia(createPinia());
   cukChat.mockReset();
   managementChat.mockReset();
@@ -95,6 +114,93 @@ describe.each(chats)('$name after its assistant restarted', ({ mock, make }) => 
     expect(history(1)).toBeUndefined();
     expect(words(c.entries)).toEqual(['Q2', 'A']);
   });
+});
+
+// docs/specs/2026-12-31-clear-chats-on-account-switch.md
+describe.each(chats)('$name when the account changes', ({ mock, make }) => {
+  const todo = { kind: 'todo.create', items: [{ text: 'нотатка A', kind: 'bullet' }] };
+
+  it('starts empty for the next account and sends it no history', async () => {
+    const { c, send } = make();
+    mock.mockResolvedValue(reply('A1'));
+    await send('Q1');
+    signOut();
+    expect(c.entries).toEqual([]);
+    signIn('b');
+    expect(c.entries).toEqual([]);
+    await send('Q2');
+    expect((mock.mock.calls[1]![0] as CukChatAsk).history).toBeUndefined();
+    expect(words(c.entries)).toEqual(['Q2', 'A1']);
+  });
+
+  it('stays when the same user gets a fresh token', async () => {
+    const { c, send } = make();
+    mock.mockResolvedValue(reply('A1'));
+    await send('Q1');
+    signIn('a');
+    expect(words(c.entries)).toEqual(['Q1', 'A1']);
+  });
+
+  it('drops an answer that lands after the switch, with its actions, and leaves the next turn alone', async () => {
+    const { c, send } = make();
+    const answerA = Promise.withResolvers<object>();
+    const answerB = Promise.withResolvers<object>();
+    mock.mockReturnValueOnce(answerA.promise).mockReturnValueOnce(answerB.promise);
+    const turnA = send('Q1');
+    await vi.waitFor(() => expect(mock).toHaveBeenCalledTimes(1));
+    signOut();
+    expect(c.busy).toBe(false);
+    signIn('b');
+    const turnB = send('Q2');
+    await vi.waitFor(() => expect(mock).toHaveBeenCalledTimes(2));
+    answerA.resolve(reply('A1', { restarted: true, notices: [{ code: 'x', text: 'n' }], actions: [todo] }));
+    await turnA;
+    expect(words(c.entries)).toEqual(['Q2']);
+    expect(append).not.toHaveBeenCalled();
+    expect(c.busy).toBe(true);
+    answerB.resolve(reply('A2'));
+    await turnB;
+    expect(words(c.entries)).toEqual(['Q2', 'A2']);
+    expect(c.busy).toBe(false);
+  });
+
+  it('writes no error of the previous account', async () => {
+    const { c, send } = make();
+    const answerA = Promise.withResolvers<object>();
+    mock.mockReturnValueOnce(answerA.promise);
+    const turnA = send('Q1');
+    await vi.waitFor(() => expect(mock).toHaveBeenCalledTimes(1));
+    signOut();
+    answerA.reject(new Error('401'));
+    await turnA;
+    expect(c.entries).toEqual([]);
+  });
+
+  it('does not send words whose account left while the context was read', async () => {
+    const { c, send } = make();
+    const turn = send('Q1');
+    signOut();
+    signIn('b');
+    await turn;
+    expect(mock).not.toHaveBeenCalled();
+    expect(c.entries).toEqual([]);
+  });
+});
+
+it('ЦУК writes no result of a card the previous account confirmed', async () => {
+  const chat = useCukChat();
+  cukChat.mockResolvedValue(reply('ось', { actions: [{ kind: 'session.stop', session: 's1' }] }));
+  await chat.send('зупини');
+  const card = chat.entries.find((e) => e.kind === 'card')!;
+  const stopped = Promise.withResolvers<void>();
+  stopSession.mockReturnValueOnce(stopped.promise);
+  const run = chat.confirm(card.id);
+  expect(stopSession).toHaveBeenCalledWith('s1');
+  signOut();
+  signIn('b');
+  stopped.resolve();
+  await run;
+  expect(chat.entries).toEqual([]);
 });
 
 // The api answers documentation from a second child of the same conversation.
