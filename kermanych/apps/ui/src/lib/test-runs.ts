@@ -1,6 +1,6 @@
 // «Тестування» (docs/specs/2026-12-02-testing-scenarios.md): the pure list rules stores/testing.ts
 // keeps its scenarios and runs by, and the readable text of a refused scenario write.
-import { TestScenarioCycleError, TestScenarioMissingError, type FindingTarget, type TestRun, type TestScenario } from '@kermanych/core';
+import { TEST_RUN_CAP_MS, TestScenarioCycleError, TestScenarioMissingError, type FindingTarget, type TestRun, type TestScenario } from '@kermanych/core';
 import { TestScenarioInUseError } from '@kermanych/cloud';
 
 /** The run in place of its old self (or added), the list newest first as the cloud lists them. */
@@ -30,7 +30,8 @@ const LEGACY_NO_FLOW = 'Агент завершив дослідження, не
 
 /**
  * A run's `error` in the operator's words: its structured note when it has one (what a queued run
- * waits for, an exploration that built nothing), else the text as it was stored. '' for none.
+ * waits for, an exploration that built nothing, an agent stopped at the time cap), else the text as
+ * it was stored. '' for none.
  */
 export function runNoteText(t: Tr, run: Pick<TestRun, 'error' | 'note' | 'target'>): string {
   const note = run.note;
@@ -41,6 +42,7 @@ export function runNoteText(t: Tr, run: Pick<TestRun, 'error' | 'note' | 'target
       : t('testing.run.waitSession', { session: run.target.sessionName, title });
   }
   if (note?.code === 'no_flow' || run.error === LEGACY_NO_FLOW) return t('testing.run.noFlow');
+  if (note?.code === 'time_cap') return t('testing.run.timeCap', { n: TEST_RUN_CAP_MS / 60_000 });
   return run.error ?? '';
 }
 

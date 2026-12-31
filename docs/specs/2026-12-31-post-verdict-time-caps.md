@@ -1,0 +1,92 @@
+# Time caps for a «Посіпака» run after its verdict and for a «Тестування» run
+
+- **Date:** 2026-12-31
+- **Branch:** `feature/add-post-verdict-and-testing-time-caps`
+- **Source:** delegated by the session «Зроби загальний аналіз функціоналу.».
+
+## Goal
+
+An unattended run must not hold an agent slot or a queue without end. Before the change, «Посіпака»'s
+time cap covered only the work up to the first verdict, and a «Тестування» run had no cap at all.
+
+## Context (before the change)
+
+- `MINION_TIME_CAP_MS` (2 h) and `MINION_GRACE_MS` (10 min) in `packages/core/src/minion.ts`.
+  `onMinionVerdict` stopped the clock, and `advanceMinion` then drove the check, the docs turn and the PR
+  turn with none.
+- **«Перевірка перед ПР»** already limits each turn of «Ревізор» (`REVIEW_TURN_CAP_MS`, 30 min: the
+  review and the recheck); past it the check ends `failed` and the run goes on. The run's **own** turn on
+  the findings (the check's state `fixing`) had no limit.
+- `TestingService.watch()` waited only for the status of the run's session. A turn that hung held every
+  later run on that branch copy or session. Only the preview's start (20 min) was limited.
+
+## Decisions
+
+1. **Each turn Kermanych starts after the verdict has 30 minutes** (`MINION_TURN_CAP_MS`): the answer to
+   «Ревізор»'s findings, the documentation, the PR. Each turn gets its own 30 minutes. The time «Ревізор»
+   works does not count: its own cap covers it.
+2. **Past it, the same path as the cap of the work**: `MINION_TIME_CAP_PROMPT`, then `MINION_GRACE_MS`,
+   then the turn is stopped and the session rests on `in_review`. The result is `needs_decision` with
+   `review_time_cap`, `docs_time_cap` or `pr_time_cap`, and it counts as a failed run. A turn that ends by
+   itself within the grace gives the same result, with the agent's report as `reason`; the run goes no
+   further.
+3. **A pull request that did open is the result** (`pr`, or `review_blocker` when «Ревізор» left one
+   open), and the run still counts as failed. This is the rule the cap of the work already had
+   (`2026-10-23-minion-auto-run.md`, decision 9); a card that says «no time for the PR» beside an open PR
+   would mislead.
+4. **A report does not stop this clock.** `report_outcome` ends the clock of the work, as before. In a
+   later turn only the end of the turn does: an agent that reports and then hangs is stopped too.
+5. **A turn past its cap in `review` ends the check** as `cancelled` / `stopped`, like the agent's own
+   `needs_decision` in that turn. Unlike a reviewer's timeout, it does not go on to the PR: the findings
+   were not answered.
+6. **The clock starts where the message goes in** (`deliverNow`), so the wait for an agent slot does not
+   count, and neither does a pause on the plan's usage limit or the time the app is closed: both were
+   already kept by the run's frozen clocks (`run-state.ts`), which needed no change.
+7. **A run the operator leads has no cap**, as before (`attended`), also in the docs and PR turns that
+   follow a later `ready`.
+8. **A «Тестування» run has 60 minutes from its agent's start** (`TEST_RUN_CAP_MS`). Past it the agent
+   is stopped (`stopSession`, as «Зупинити» does), the run ends `error` with the note `time_cap`, and the
+   next run on the target starts. There is no request to finish: the steps reported so far are already
+   on the run. A pause on the plan's usage limit does not count.
+9. **Writing to a «Тестування» agent does not lift its cap.** The page invites a word during the run («я
+   сам увійшов через Google»), and the run still holds its target's queue.
+10. Both caps are constants; there is no setting.
+
+Unchanged: the work up to the verdict, «Розклад» runs, the slot queue, the detection of a hung turn.
+
+## Changes
+
+- **core:** `MINION_TURN_CAP_MS`, three values in `MINION_REASON_CODES`, `TEST_RUN_CAP_MS`,
+  `TestRunNote` value `time_cap`.
+- **api:** `supervisor.service.ts` — `startMinionTurnClock`, `minionTimeCap`, `minionAbort`,
+  `onMinionVerdict`, `onMinionTurnEnd`, `minionCapResult`, `minionPrResult`;
+  `testing.service.ts` — `startCap`, `holdCap`, `timeUp`.
+- **ui:** the texts of the three codes and of the note in both catalogs; «Як працює» of «Посіпака»
+  names both limits.
+- **Data:** no migration. `test_runs.note` and `session_report` are free-form `jsonb`; a build older than
+  this one drops an unknown code and shows «потрібне рішення» without a reason, or the run's stored
+  `error`.
+
+## Verification
+
+- **api, with a fake clock and a driven child:** `minion.spec.ts` (a docs and a PR turn past the cap →
+  the request, the stop after the grace, the code, one failure; a report that does not stop the clock; a
+  PR opened past the cap; a fresh cap per turn; the answer to «Ревізор»; the usage-limit pause; the
+  operator's message), `supervisor.restart-resume.spec.ts` (a restart 10 minutes into the docs turn keeps
+  the other 20), `testing.spec.ts` (the cap ends the run and starts the next one; the pause; a run that
+  ends in time).
+- The 74 api spec files that use `SupervisorService` or `TestingService` (`--maxWorkers=4`): 1017 passed.
+  core: 825 passed. ui, the specs on these texts and both catalogs: 124 passed.
+- `tsc` of api and ui: clean, after `pnpm --filter @kermanych/core build` and the api's build.
+- **Preview:** the «Посіпака» page shows both limits; the four reasons and the run's note were read from
+  the running bundle in both languages.
+- **Not verified:** a real «Посіпака» or «Тестування» run that reaches a cap (tests with a driven child
+  only), and the reasons on a real card and a real run page (they need a signed-in user).
+- **Not covered:** the rest of the work turn itself, when the agent reports a verdict and that same turn
+  never ends. The cap of the work ends at the verdict, and no new turn has started yet.
+
+## Documentation impact
+
+`kermanych/README.md`: «Пауза на ліміті», «Продовжити після перезапуску», «Посіпака» (time limits, when it
+pauses, `/minion`), «Розклад», «Тестування». Pointers in `2026-10-23-minion-auto-run.md` and
+`2026-12-02-testing-scenarios.md`.

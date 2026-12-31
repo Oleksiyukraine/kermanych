@@ -142,6 +142,7 @@ Rejected: no handling at all; «the agent always cleans up after itself» as an 
 ### 9. A run does not take an agent slot
 
 Like «Синергія», a run starts at once and is not counted against the machine's agent limit.
+Its agent has 60 minutes since `2026-12-31-post-verdict-time-caps.md`.
 
 ### 10. The operator may write; the agent never asks
 

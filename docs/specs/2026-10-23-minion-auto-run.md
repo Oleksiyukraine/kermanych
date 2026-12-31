@@ -339,7 +339,8 @@ does a minion session that dies with `*_not_authenticated`, or a launch that the
 signed out. The preflight runs only when there is a card to take, so an idle minion does not probe
 the provider every minute.
 
-**Time cap.** 2 hours from the spawn to the first outcome.
+**Time cap.** 2 hours from the spawn to the first outcome. The turns after it have caps of their own
+since `2026-12-31-post-verdict-time-caps.md`.
 
 1. At the cap, Kermanych tells the session to stop and report `needs_decision` with where it
    stands.

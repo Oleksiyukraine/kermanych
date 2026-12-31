@@ -18,6 +18,11 @@ export const MINION_POLL_MS = 60_000;
 export const MINION_FAILURE_LIMIT = 2;
 /** From the spawn to the first verdict. */
 export const MINION_TIME_CAP_MS = 2 * 60 * 60_000;
+/**
+ * One turn Kermanych starts after the verdict: the answer to «Ревізор»'s findings, the
+ * documentation, the pull request (docs/specs/2026-12-31-post-verdict-time-caps.md).
+ */
+export const MINION_TURN_CAP_MS = 30 * 60_000;
 /** After the time-cap steer, how long the agent has to report before its turn is stopped. */
 export const MINION_GRACE_MS = 10 * 60_000;
 /** How long a runtime preflight verdict is trusted before the next claim asks again. */
@@ -48,11 +53,16 @@ export type MinionOutcome = (typeof MINION_OUTCOMES)[number];
  * `no_changes`: a `ready` with nothing changed on the branch. `has_changes`: a `not_needed` that
  * left changes on it. `review_blocker`: the pull request is open, and «Ревізор» left a blocker
  * the run did not close (docs/specs/2026-12-22-agent-team-workflow.md, decision 9).
+ * `time_cap`: no verdict within MINION_TIME_CAP_MS. `review_time_cap`, `docs_time_cap`,
+ * `pr_time_cap`: the turn after the verdict that ran past MINION_TURN_CAP_MS.
  */
 export const MINION_REASON_CODES = [
   "no_outcome",
   "no_pr",
   "time_cap",
+  "review_time_cap",
+  "docs_time_cap",
+  "pr_time_cap",
   "docs_gate",
   "session_error",
   "launch_failed",
@@ -214,7 +224,7 @@ export function minionBaseCheckLine(check: FindingBaseCheck, reportedAt: string)
   ].join("\n");
 }
 
-/** Sent into a run that reached MINION_TIME_CAP_MS without a verdict. */
+/** Sent into a run that reached MINION_TIME_CAP_MS without a verdict, or MINION_TURN_CAP_MS after it. */
 export const MINION_TIME_CAP_PROMPT = [
   "Time is up: this unattended run has reached its limit. Stop working now. ",
   `Call \`${MINION_OUTCOME_TOOL}\` with \`outcome: "needs_decision"\` and a summary of where you stand — `,

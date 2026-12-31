@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HttpAdapterHost } from "@nestjs/core";
 import {
   TEST_EXPLORATION_STEPS_MAX,
+  TEST_RUN_CAP_MS,
   allPlanActions,
   finishedRunStatus,
   withStepResult,
@@ -765,6 +766,75 @@ describe("the runs of one target", () => {
     const passed = await finished(second.id);
     expect(passed.status).toBe("passed");
     expect(passed.plan.cleanup[0]).toMatchObject({ result: { status: "skipped" } });
+  });
+
+  // docs/specs/2026-12-31-post-verdict-time-caps.md. `sleep` and git stay on real time.
+  describe("the time cap", () => {
+    beforeEach(() => void vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] }));
+    afterEach(() => void vi.useRealTimers());
+
+    it("stops an agent that ran past it: the run ends as an error that says why, and the next one starts", async () => {
+      const { registry, browser, testing } = make();
+      const first = await branchRun(testing);
+      const second = await branchRun(testing);
+      await running(first.id);
+      const { session, rpc } = childOf(browser, registry, first.id);
+      rpc.emit({ type: "agent_start" } as RpcEvent);
+      await call(browser, session.id, "report_step_result", { stepId: "1", status: "passed", note: "Opened." });
+
+      vi.advanceTimersByTime(TEST_RUN_CAP_MS - 60_000);
+      await sleep(20);
+      expect(runOf(first.id).status).toBe("running");
+      vi.advanceTimersByTime(60_000);
+      const done = await finished(first.id);
+      expect(done).toMatchObject({ status: "error", error: "Перевищено ліміт часу: 60 хв", note: { code: "time_cap" } });
+      // What it had reported stays.
+      expect(allPlanActions(done.plan)[0]).toMatchObject({ id: "1", result: { status: "passed" } });
+      expect(rpc.stopped).toBe(true);
+      await running(second.id);
+      expect(registry.getSession(session.id)?.status).toBe("merged");
+      await testing.stop(second.id);
+    });
+
+    it("does not count a pause on the plan's usage limit", async () => {
+      const { registry, browser, sup, testing } = make();
+      const run = await branchRun(testing);
+      await running(run.id);
+      const { session, rpc } = childOf(browser, registry, run.id);
+      rpc.emit({ type: "agent_start" } as RpcEvent);
+      vi.advanceTimersByTime(TEST_RUN_CAP_MS / 2);
+      rpc.emit({ type: "message_end", message: { role: "assistant", stopReason: "error", errorStatus: 429, errorMessage: "429 rate_limit_error retry-after-ms=18000000", timestamp: Date.now() } } as unknown as RpcEvent);
+      rpc.emit({ type: "agent_end", isTerminal: true } as unknown as RpcEvent);
+      expect(sup.sessionView(session.id)?.status).toBe("paused_limit");
+      vi.advanceTimersByTime(2 * TEST_RUN_CAP_MS);
+      await sleep(20);
+      expect(runOf(run.id).status).toBe("running");
+
+      await sup.continueAfterLimit(session.id, "operator");
+      rpc.emit({ type: "agent_start" } as RpcEvent);
+      vi.advanceTimersByTime(TEST_RUN_CAP_MS / 2 - 60_000);
+      await sleep(20);
+      expect(runOf(run.id).status).toBe("running");
+      vi.advanceTimersByTime(60_000);
+      expect(await finished(run.id)).toMatchObject({ status: "error", note: { code: "time_cap" } });
+    });
+
+    it("changes nothing for a run that ends in time", async () => {
+      const { registry, browser, testing } = make();
+      const run = await branchRun(testing);
+      await running(run.id);
+      const { session, rpc } = childOf(browser, registry, run.id);
+      rpc.emit({ type: "agent_start" } as RpcEvent);
+      vi.advanceTimersByTime(TEST_RUN_CAP_MS - 60_000);
+      for (const stepId of ["1", "2", "3", "4"]) await call(browser, session.id, "report_step_result", { stepId, status: "passed", note: "ok" });
+      endTurn(rpc, "All passed.");
+      const done = await finished(run.id);
+      expect(done).toMatchObject({ status: "passed", summary: "All passed." });
+      vi.advanceTimersByTime(TEST_RUN_CAP_MS);
+      await sleep(20);
+      expect(runOf(run.id)).toEqual(done);
+      expect(done).not.toHaveProperty("note");
+    });
   });
 
   it("«Зупинити» of a queued run drops it from the chain without an agent", async () => {

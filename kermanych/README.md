@@ -279,8 +279,9 @@ Any other error of the provider stops the turn instead of pausing it
   does every stop while Settings → ШІ-провайдер → «Пауза на ліміті» is off (on by
   default, this machine only). Any message you write, or «Продовжити зараз», starts the count over.
   «Скасувати автопродовження» keeps the pause without its timer; ■ ends it.
-- **Unattended work.** A «Посіпака» run that pauses is not a failed run and its 2-hour cap stands
-  still for the pause. A «Розклад» run with a project waits and continues the same way, its cap
+- **Unattended work.** A «Посіпака» run that pauses is not a failed run and its
+  [time limits](#посіпака-autonomous-runs) stand still for the pause, as does the one of a
+  «Тестування» run. A «Розклад» run with a project waits and continues the same way, its cap
   frozen too; when the limit resets only after the task's next occurrence, the run is recorded
   «пропущено» (`usage_limit`) and retired so that occurrence runs fresh. A one-shot «Розклад» run
   (no project) is recorded «пропущено» at once. «Петля після ПР» sends nothing into a paused session.
@@ -323,8 +324,8 @@ those turns go on by themselves (spec: `docs/specs/2026-12-05-resume-agents-afte
   to continue…». The log shows «продовжено за вашою командою» under it. A native session starts
   its harness on the saved conversation instead, and you go on in its terminal.
 - **Unattended work.** A «Посіпака» run goes on in the phase it was in, with the verdict it had
-  already reported and what was left of its 2-hour cap: the cap stands still while the app is
-  closed. A «Розклад» run with a project is continued the same way and ends like any run; one
+  already reported and what was left of its time limit (the work's or the turn's): the clock stands
+  still while the app is closed. A «Розклад» run with a project is continued the same way and ends like any run; one
   without a project runs again from the start, once. Either is recorded «пропущено»
   (`app_restart`) instead when the task's next occurrence is already due, so that one runs fresh.
   With the switch off they end as before: the minion run stopped, the scheduled run failed.
@@ -3918,10 +3919,18 @@ request with nobody watching.
   that the files did not change. The result stays on the finding, so its row in «Знахідки» (on
   the board and in the session) reads «Перед «Посіпакою» <дата>: файли з доказів змінено на базі —
   N комітів» with the commits. A finding whose evidence names no file gets no check.
+- **Time limits.** The work has 2 hours, from the launch to the verdict. After it, each turn
+  Kermanych starts has 30 minutes of its own: the answer to «Ревізор»'s findings, the
+  documentation, the PR (spec: `docs/specs/2026-12-31-post-verdict-time-caps.md`). Past a limit the
+  agent is told to stop and report; 10 minutes later the turn is stopped. The card waits on «На
+  ревʼю» with «потрібне рішення» and what ran out of time, and the run counts as failed — also when
+  its PR did open, which then stays the result. A pause on the plan's usage limit, a wait for an
+  agent slot and the time the app is closed do not count. Once you write to the run or restart it,
+  it has no limits. They are not settings.
 - **When it pauses.** Two failed runs in a row pause it on this machine: a launch that fails,
   a crash, a turn an error of the model's provider ended, a turn that ends without a verdict, a
-  `ready` with no changes or without a PR, a `not_needed` that left changes, or a card that runs
-  past 2 hours. A turn the plan's usage limit cut is none of these: the session waits for the reset and continues
+  `ready` with no changes or without a PR, a `not_needed` that left changes, or a run past one of
+  its time limits. A turn the plan's usage limit cut is none of these: the session waits for the reset and continues
   ([«Пауза на ліміті»](#plan-usage-limit-пауза-на-ліміті)), and neither is a turn a restart of the
   app cut: the run goes on where it was
   ([«Продовжити після перезапуску»](#restart-продовжити-після-перезапуску)). A signed-out AI provider
@@ -3957,7 +3966,7 @@ request with nobody watching.
   child gets the ask tool switched off and `report_outcome` — a turn in progress is cut, like ■.
   It works for an open agent session with a branch, also on a project where the minion is not
   activated; a research, discussion, review, design, «Синергія», scheduled or native session is
-  refused. The run takes a place in the machine's minion cap and has the 2-hour limit, but its
+  refused. The run takes a place in the machine's minion cap and has the same time limits, but its
   result counts toward neither the failures nor the pause. Writing to the session goes on with
   the run, as with any minion run; `/minion` again hands it over again.
 - **Take a session back: `/take`, `/deep`.** The reverse of `/minion` (spec:
@@ -4159,7 +4168,11 @@ and has an agent walk one in the live app (spec: `docs/specs/2026-12-02-testing-
   error.
 - **Limits.** As «Тестувальник»: a project with a browser runs in the desktop app only, a Mobile one
   in either build, a back-end project not at all — scenarios and history stay viewable and editable
-  there. A run interrupted by quitting Kermanych ends as an error.
+  there. A run interrupted by quitting Kermanych ends as an error. So does one whose agent works
+  longer than 60 minutes, a pause on the plan's usage limit aside: the agent is stopped, the run
+  says «Перевищено ліміт часу» and keeps the steps reported so far, and the next run on the same
+  branch or session starts (spec: `docs/specs/2026-12-31-post-verdict-time-caps.md`). Writing to the
+  agent does not extend it.
 - **Routes.** `POST /api/testing/runs` (`{ projectId, scenarioId, target: { kind: "branch", branch }
   | { kind: "session", sessionId } }`; an exploratory run sends `exploration: { hint }` instead of
   `scenarioId`), `POST /api/testing/runs/:id/stop`,
@@ -4947,7 +4960,7 @@ else sees them and nothing is written to the cloud apart from a run's hidden boa
   - A reminder's projects only place it: it shows in that workspace's «Розклад», and its slip in
     the feed's scope of its first project.
 - **A scheduled agent only analyses.** It reads, runs tests and the preview and reports; it never
-  commits or opens a pull request, cannot ask you anything, and stops at «Посіпака»'s time cap. A
+  commits or opens a pull request, cannot ask you anything, and stops after 2 hours. A
   run the plan's usage limit stops waits for the reset, or is skipped when the next occurrence comes
   first ([«Пауза на ліміті»](#plan-usage-limit-пауза-на-ліміті)). A run another error of the model's
   provider ends is recorded as failed, with the provider's words. A run a restart of the app cut is

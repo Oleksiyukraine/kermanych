@@ -7,7 +7,7 @@ export const agentAbout: typeof uk = {
     tagline: 'Picks up cards allowed to auto-run and works them on its own',
     when: 'There is no button: once a minute the Minion looks for your backlog cards of type “Auto-run (Minion)” and takes one when a slot is free. A trigger cannot run it.',
     steps:
-      'Opens its own session in its own worktree; the ask tool is off, so it cannot ask the operator.\nChecks whether the card still applies.\nMakes the smallest change; if it would touch an API, schema, migration or dependency, it stops and asks for a decision.\nChecks the work against the acceptance criteria, runs the checks and commits without pushing or opening a PR.\nIt has 2 hours; then it is asked to wrap up, and 10 minutes later the turn is stopped.',
+      'Opens its own session in its own worktree; the ask tool is off, so it cannot ask the operator.\nChecks whether the card still applies.\nMakes the smallest change; if it would touch an API, schema, migration or dependency, it stops and asks for a decision.\nChecks the work against the acceptance criteria, runs the checks and commits without pushing or opening a PR.\nIt has 2 hours for the work and, after “ready”, 30 minutes for each turn: the answer to the Reviewer, the documentation, the PR. Then it is asked to wrap up, and 10 minutes later the turn is stopped.',
     inputs: {
       task: 'The card name, plus its description when it differs from the name.',
     },

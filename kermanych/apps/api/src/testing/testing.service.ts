@@ -7,7 +7,9 @@
 // (decision 16) — then prepares (the copy reset to the branch, the preview up), then its agent runs
 // as a `review` child of the tested session or the copy (SupervisorService.runTestScenario), and
 // it ends when that child's turn does: the plan is closed (`finalizePlan`), the status set and the
-// child retired. The agent's verdicts arrive meanwhile through TestRunRecorder.
+// child retired. The agent's verdicts arrive meanwhile through TestRunRecorder. An agent still at it
+// after TEST_RUN_CAP_MS is stopped, so a hung turn does not hold the chain
+// (docs/specs/2026-12-31-post-verdict-time-caps.md).
 //
 // An exploratory run (docs/specs/2026-12-06-exploratory-testing.md) walks no scenario: it starts
 // with an empty plan, its agent (SupervisorService.runTestExploration) records the steps of the
@@ -30,6 +32,7 @@ import {
   TESTER_DEFAULT_MODEL,
   TESTING_COPY_IDLE_DAYS,
   TEST_EXPLORATION_HINT_MAX,
+  TEST_RUN_CAP_MS,
   TEST_RUN_MESSAGE_MAX,
   TEST_SCENARIO_DESCRIPTION_MAX,
   TestScenarioCycleError,
@@ -142,6 +145,8 @@ const EXPLORATION_TITLE = "дослідження застосунку";
 const EXPLORED_LOOKBACK = 100;
 // The run's `error` for an exploration that built nothing — the fallback of its `no_flow` note.
 const NO_FLOW = "Агент завершив дослідження, не записавши жодного кроку";
+// …and for a run whose agent reached the cap — the fallback of its `time_cap` note.
+const TIME_CAP = `Перевищено ліміт часу: ${TEST_RUN_CAP_MS / 60_000} хв`;
 
 // What a run does: walks a saved scenario, or explores — then with the operator's hint and what
 // the project's scenarios and earlier explorations already cover.
@@ -158,6 +163,11 @@ type Driven = {
   job: RunJob;
   phase: "queued" | "preparing" | "running";
   stopAsked: boolean;
+  // What was left of the cap when its clock last started, and that clock: it runs from the agent's
+  // start and stands still while the plan's usage limit pauses it.
+  capLeft: number;
+  capFrom: number;
+  capTimer?: NodeJS.Timeout;
   sessionId?: string;
   sub?: Subscription;
   ended?: Promise<void>;
@@ -232,6 +242,7 @@ export class TestingService implements OnModuleInit, OnModuleDestroy {
 
   async onModuleDestroy(): Promise<void> {
     clearInterval(this.timer);
+    for (const d of this.runs.values()) clearTimeout(d.capTimer);
     await this.pool.dropAll();
   }
 
@@ -311,7 +322,7 @@ export class TestingService implements OnModuleInit, OnModuleDestroy {
     });
     this.recorder.track(run);
     this.registry.putLocalTestRun({ runId: run.id, projectId: project.id, status: "queued" });
-    this.runs.set(run.id, { id: run.id, projectId: project.id, key, title, job, phase: "queued", stopAsked: false });
+    this.runs.set(run.id, { id: run.id, projectId: project.id, key, title, job, phase: "queued", stopAsked: false, capLeft: TEST_RUN_CAP_MS, capFrom: 0 });
     this.supervisor.publish({ type: "test_run_update", run });
     this.enqueue(key, run.id);
     return run;
@@ -438,9 +449,10 @@ export class TestingService implements OnModuleInit, OnModuleDestroy {
     throw new Error(`the live preview ${state ? `is ${state.phase}` : "did not start"}`);
   }
 
-  // Step 4: the run's agent ended its turn, failed, or was stopped or removed.
+  // Step 4: the run's agent ended its turn, failed, or was stopped or removed. Its cap runs from here.
   private watch(d: Driven): void {
     const sid = d.sessionId!;
+    this.startCap(d);
     d.sub = this.supervisor.events$.subscribe((e) => {
       if (e.type === "session_removed" && e.sessionId === sid) void this.end(d, "stopped");
       if (e.type !== "session_update" || e.session.id !== sid) return;
@@ -448,18 +460,44 @@ export class TestingService implements OnModuleInit, OnModuleDestroy {
       if (status === "done" || status === "in_review") void this.end(d, "done");
       else if (status === "error" || turnFailed(e.session)) void this.end(d, "error", e.session.error || "the agent stopped with an error");
       else if (status === "stopped" || status === "merged") void this.end(d, "stopped");
+      else if (status === "paused_limit") this.holdCap(d);
+      else this.startCap(d);
     });
+  }
+
+  private startCap(d: Driven): void {
+    if (d.capTimer) return;
+    d.capFrom = Date.now();
+    d.capTimer = setTimeout(() => void this.timeUp(d), d.capLeft);
+    d.capTimer.unref();
+  }
+
+  private holdCap(d: Driven): void {
+    if (!d.capTimer) return;
+    clearTimeout(d.capTimer);
+    d.capTimer = undefined;
+    d.capLeft = Math.max(0, d.capLeft - (Date.now() - d.capFrom));
+  }
+
+  // The cap is reached: the agent stops the way «Зупинити» stops it. Unwatched first — watch() would
+  // read that stop as the operator's — and the run ends whatever becomes of the stop: its chain waits.
+  private async timeUp(d: Driven): Promise<void> {
+    d.sub?.unsubscribe();
+    await this.supervisor.stopSession(d.sessionId!).catch((err: unknown) => console.warn(`[testing] stopping session ${d.sessionId} at the time cap failed: ${errText(err)}`));
+    await this.end(d, "error", TIME_CAP, { code: "time_cap" });
   }
 
   // The run's end, once: the plan closed, the status, the agent's last paragraph, the child retired,
   // and the target's next run started.
-  private end(d: Driven, how: "done" | "error" | "stopped", detail?: string): Promise<void> {
-    d.ended ??= this.finish(d, how, detail);
+  // `detail` and `note`: why it ended in an error.
+  private end(d: Driven, how: "done" | "error" | "stopped", detail?: string, note?: TestRunNote): Promise<void> {
+    d.ended ??= this.finish(d, how, detail, note);
     return d.ended;
   }
 
-  private async finish(d: Driven, how: "done" | "error" | "stopped", detail?: string): Promise<void> {
+  private async finish(d: Driven, how: "done" | "error" | "stopped", detail?: string, note?: TestRunNote): Promise<void> {
     d.sub?.unsubscribe();
+    clearTimeout(d.capTimer);
     const outcome = d.stopAsked ? "stopped" : how;
     const summary = d.sessionId ? (finalReply(this.supervisor.getTranscript(d.sessionId))?.text.trim() ?? "") : "";
     const at = new Date().toISOString();
@@ -475,7 +513,7 @@ export class TestingService implements OnModuleInit, OnModuleDestroy {
           summary,
           finishedAt: at,
           error: empty ? NO_FLOW : outcome === "error" ? (detail ?? "") : "",
-          note: empty ? { code: "no_flow" } : undefined,
+          note: empty ? { code: "no_flow" } : outcome === "error" ? note : undefined,
         };
       });
       written = true;

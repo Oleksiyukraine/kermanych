@@ -134,6 +134,10 @@ describe('runNoteText', () => {
     expect(runNoteText(t, { target: branch, error: 'Агент завершив дослідження, не записавши жодного кроку' })).toBe('testing.run.noFlow {}');
   });
 
+  it('words a run stopped at the time cap', () => {
+    expect(runNoteText(t, { target: branch, error: 'Перевищено ліміт часу: 60 хв', note: { code: 'time_cap' } })).toBe('testing.run.timeCap {"n":60}');
+  });
+
   it('shows any other error as it was stored', () => {
     expect(runNoteText(t, { target: branch, error: 'Kermanych restarted during the run' })).toBe('Kermanych restarted during the run');
     expect(runNoteText(t, { target: branch })).toBe('');
