@@ -6,6 +6,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { Subject } from "rxjs";
 import { prepareDatabase, secureDatabase } from "./private-paths";
+import { RegistryBackups } from "./registry-backups";
 import { FINDING_STATUSES, TRIAGE_VERDICTS, isDelegationStatus, type FindingTriage, type Delegation, type DelegationDocument, type DelegationReport, type RepoPull } from "@kermanych/core";
 import { REVIEW_CHECK_DEFAULTS, isReviewCheckReason, isReviewCheckState, isReviewCheckTrigger, minorAnswerCounts, readReviewFindings, reviewCounts, type AnalyticsCheckRow, type ReviewCheck, type ReviewCheckSettings } from "@kermanych/core";
 import { ADVICE_KEEP, isSetupItemKey, type Advice, type AdviceSettings, type FeatureTipCode, type FeatureTipState, type ProjectSetup, type SetupItemKey } from "@kermanych/core";
@@ -791,6 +792,8 @@ export class RegistryService {
   // would be circular) and without a new `events$` type, which would reach the UI socket.
   private reportQueued = new Subject<void>();
   reportQueued$ = this.reportQueued.asObservable();
+  // The copies of this database; undefined for a temporary one.
+  readonly backups?: RegistryBackups;
 
   constructor(@Optional() path: string = process.env.KERMANYCH_DB ?? join(homedir(), ".kermanych", "kermanych.sqlite")) {
     // An empty path is SQLite's own temporary database.
@@ -806,6 +809,11 @@ export class RegistryService {
     // (not of the app) can lose the last commits, never corrupt the file. The per-event activity
     // writes would otherwise each wait for an fsync.
     this.db.pragma("synchronous = NORMAL");
+    // Before the first schema change below: the first start of another version keeps a copy.
+    if (onDisk) {
+      this.backups = new RegistryBackups(path);
+      this.backups.beforeUpdate();
+    }
     // Versioned migration FIRST: on a legacy DB, `CREATE TABLE IF NOT EXISTS projects`
     // below would create an empty table and make the RENAME impossible forever.
     this.migrateToV1();

@@ -16,6 +16,7 @@ import { ModelsController } from "./http/models.controller";
 import { NailGameController } from "./http/nail-game.controller";
 import { NailGameAiService } from "./nail-game/nail-game-ai.service";
 import { RegistryService } from "./registry/registry.service";
+import { RegistryBackupService } from "./registry/registry-backup.service";
 import { WorktreeService } from "./worktree/worktree.service";
 import { SupervisorService } from "./supervisor/supervisor.service";
 import { EventsGateway } from "./ws/events.gateway";
@@ -245,6 +246,9 @@ import { TestRunRecorder } from "./testing/test-run-recorder";
     // `~/.kermanych/worktrees/` leftovers and native sessions' MCP configs. Runs once, awaited in
     // its onModuleInit, so it ends before the api listens; nothing depends on it.
     StartupGcService,
+    // The registry's daily copy (docs/specs/2026-12-31-registry-backups.md); RegistryService makes
+    // the one before an update itself, ahead of its schema changes.
+    RegistryBackupService,
     // The project wizard's git (docs/specs/2026-11-18-first-run-and-project-wizard.md): folder
     // inspection, a remote's HEAD, and the background clone jobs whose `git_clone` events ride
     // the supervisor's `events$` to the socket. The supervisor never knows it.
