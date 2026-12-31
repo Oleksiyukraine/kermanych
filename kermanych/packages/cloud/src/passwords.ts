@@ -3,19 +3,25 @@
 // `workspace_password_access`, plus the `password-files` Storage bucket. Every call runs
 // under the caller's JWT, so the RLS policies and the rpcs in
 // 20260907120000_workspace_passwords.sql, 20260928090000_workspace_password_fields.sql,
-// 20260928100000_workspace_password_share.sql and 20261016100000_workspace_password_revoke.sql —
-// not this code — are the authorization surface; refusals surface as thrown postgrest
+// 20260928100000_workspace_password_share.sql, 20261016100000_workspace_password_revoke.sql and
+// 20261231100000_workspace_password_views.sql — not this code — are the authorization surface; refusals surface as thrown postgrest
 // messages, or (for a read a developer is not entitled to) as an empty result the caller
 // reads as "not permitted".
 //
 // The title/secret split is the whole design: `listWorkspacePasswords` is readable by every
-// member and returns titles; `getPasswordSecret` returns a row ONLY when the caller may read
-// it, so a developer without an approved grant gets `null` rather than a leaked secret. The
-// additional fields and the 2FA marker live on the secret row, so they share its readers.
+// member and returns titles; `openPasswordSecret` returns the contents ONLY when the caller may
+// read them, so a developer without an approved grant gets `null` rather than a leaked secret.
+// The additional fields and the 2FA marker live on the secret row, so they share its readers.
+//
+// Contents have ONE way out, the `open_password_secret` rpc, which records the opening. The
+// `secret` and `fields` columns carry no SELECT grant (20261231110000), so a write here must
+// never ask for them back: it returns nothing, and a caller that needs the contents opens them.
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type {
   PasswordHolder,
   PasswordHolderVia,
+  PasswordView,
+  PasswordViewKind,
   WorkspacePassword,
   WorkspacePasswordAccess,
   WorkspacePasswordField,
@@ -28,8 +34,6 @@ import type {
 // One string literal, not a concatenation: postgrest-js parses this at the TYPE level, and a
 // `+`-joined value degrades to GenericStringError.
 const PASSWORD_COLUMNS = "id, workspace_id, title, created_by, created_at, updated_by, updated_at";
-const SECRET_COLUMNS =
-  "password_id, secret, fields, requires_two_factor, two_factor_owner, file_path, file_name, updated_by, updated_at";
 const ACCESS_COLUMNS =
   "id, password_id, workspace_id, requester_id, status, requested_at, decided_by, decided_at";
 
@@ -61,6 +65,16 @@ type HolderRow = {
   password_id: string;
   user_id: string;
   via: PasswordHolderVia;
+  github_username: string | null;
+  display_name: string | null;
+  avatar_url: string | null;
+};
+
+type ViewRow = {
+  id: number;
+  viewer_id: string | null;
+  kind: PasswordViewKind;
+  viewed_at: string;
   github_username: string | null;
   display_name: string | null;
   avatar_url: string | null;
@@ -127,6 +141,15 @@ export function toPasswordHolder(row: HolderRow): PasswordHolder {
   return h;
 }
 
+export function toPasswordView(row: ViewRow): PasswordView {
+  const v: PasswordView = { id: row.id, kind: row.kind, viewedAt: row.viewed_at };
+  if (row.viewer_id) v.viewerId = row.viewer_id;
+  if (row.github_username) v.githubUsername = row.github_username;
+  if (row.display_name) v.displayName = row.display_name;
+  if (row.avatar_url) v.avatarUrl = row.avatar_url;
+  return v;
+}
+
 // The owner column is meaningful only with the flag; Postgres refuses an owner without it,
 // so it is dropped here rather than surfacing as a constraint error. A blank owner is null.
 function twoFactorOwnerColumn(requiresTwoFactor: boolean, owner: string | null | undefined): string | null {
@@ -158,19 +181,14 @@ export async function listWorkspacePasswords(
   return (data as PasswordRow[]).map(toWorkspacePassword);
 }
 
-// The secret behind one password, or `null` when the caller may not read it. The RLS policy
-// on `workspace_password_secrets` returns zero rows to a developer without an approved grant,
-// which `maybeSingle` reports as `{ data: null }` — NOT an error. That null IS the "no access
-// yet" state the screen renders as the locked card with a Request-access button.
-export async function getPasswordSecret(
+// Open one password: its contents, or `null` when the caller may not read it — NOT an error,
+// it is the "no access yet" state. EVERY successful call is one entry in the view log, written
+// by the rpc itself, so call it when a person opens the password and never to refresh a cache.
+export async function openPasswordSecret(
   client: SupabaseClient,
   passwordId: string,
 ): Promise<WorkspacePasswordSecret | null> {
-  const { data, error } = await client
-    .from("workspace_password_secrets")
-    .select(SECRET_COLUMNS)
-    .eq("password_id", passwordId)
-    .maybeSingle();
+  const { data, error } = await client.rpc("open_password_secret", { p_password_id: passwordId });
   if (error) throw new Error(error.message);
   return data ? toWorkspacePasswordSecret(data as SecretRow) : null;
 }
@@ -183,7 +201,7 @@ export async function createWorkspacePassword(
   client: SupabaseClient,
   input: WorkspacePasswordInsert,
   file?: File | null,
-): Promise<{ password: WorkspacePassword; secret: WorkspacePasswordSecret }> {
+): Promise<WorkspacePassword> {
   const titleRes = await client
     .from("workspace_passwords")
     .insert({ workspace_id: input.workspaceId, title: input.title })
@@ -195,21 +213,17 @@ export async function createWorkspacePassword(
   let filePath: string | null = null;
   try {
     if (file) filePath = await uploadPasswordFile(client, password.id, file);
-    const secretRes = await client
-      .from("workspace_password_secrets")
-      .insert({
-        password_id: password.id,
-        secret: input.secret,
-        fields: input.fields,
-        requires_two_factor: input.requiresTwoFactor,
-        two_factor_owner: twoFactorOwnerColumn(input.requiresTwoFactor, input.twoFactorOwner),
-        file_path: filePath,
-        file_name: file ? file.name : null,
-      })
-      .select(SECRET_COLUMNS)
-      .single();
-    if (secretRes.error) throw new Error(secretRes.error.message);
-    return { password, secret: toWorkspacePasswordSecret(secretRes.data as SecretRow) };
+    const { error } = await client.from("workspace_password_secrets").insert({
+      password_id: password.id,
+      secret: input.secret,
+      fields: input.fields,
+      requires_two_factor: input.requiresTwoFactor,
+      two_factor_owner: twoFactorOwnerColumn(input.requiresTwoFactor, input.twoFactorOwner),
+      file_path: filePath,
+      file_name: file ? file.name : null,
+    });
+    if (error) throw new Error(error.message);
+    return password;
   } catch (e) {
     if (filePath) await client.storage.from(PASSWORD_FILE_BUCKET).remove([filePath]).catch(() => {});
     await client.from("workspace_passwords").delete().eq("id", password.id).then(() => {}, () => {});
@@ -234,6 +248,22 @@ export async function patchWorkspacePassword(
   return toWorkspacePassword(data as PasswordRow);
 }
 
+// Write some columns of one secret row. Asks back only the id, and through `.single()`, so a
+// write RLS turned away (zero rows, no error of its own) still throws.
+async function updateSecretRow(
+  client: SupabaseClient,
+  passwordId: string,
+  row: Record<string, unknown>,
+): Promise<void> {
+  const { error } = await client
+    .from("workspace_password_secrets")
+    .update(row)
+    .eq("password_id", passwordId)
+    .select("password_id")
+    .single();
+  if (error) throw new Error(error.message);
+}
+
 // Change what is inside the password — the secret text, the additional fields, the 2FA
 // marker. Separate from the rename because the two rows have different readers, and an
 // editor that changed the title should not have to resend the secret. Only the keys present
@@ -242,7 +272,7 @@ export async function patchPasswordSecret(
   client: SupabaseClient,
   passwordId: string,
   patch: WorkspacePasswordSecretPatch,
-): Promise<WorkspacePasswordSecret> {
+): Promise<void> {
   const row: Record<string, unknown> = {};
   if (patch.secret !== undefined) row.secret = patch.secret;
   if (patch.fields !== undefined) row.fields = patch.fields;
@@ -253,14 +283,7 @@ export async function patchPasswordSecret(
   }
   // Unticking 2FA always clears the owner: Postgres refuses an owner without the flag.
   if (patch.requiresTwoFactor === false) row.two_factor_owner = null;
-  const { data, error } = await client
-    .from("workspace_password_secrets")
-    .update(row)
-    .eq("password_id", passwordId)
-    .select(SECRET_COLUMNS)
-    .single();
-  if (error) throw new Error(error.message);
-  return toWorkspacePasswordSecret(data as SecretRow);
+  await updateSecretRow(client, passwordId, row);
 }
 
 // Upload one object under `{passwordId}/{uuid}-{name}` and return its path. Private bucket,
@@ -283,22 +306,17 @@ export async function setPasswordFile(
   passwordId: string,
   file: File,
   previousPath?: string,
-): Promise<WorkspacePasswordSecret> {
+): Promise<void> {
   const path = await uploadPasswordFile(client, passwordId, file);
-  const { data, error } = await client
-    .from("workspace_password_secrets")
-    .update({ file_path: path, file_name: file.name })
-    .eq("password_id", passwordId)
-    .select(SECRET_COLUMNS)
-    .single();
-  if (error) {
+  try {
+    await updateSecretRow(client, passwordId, { file_path: path, file_name: file.name });
+  } catch (e) {
     await client.storage.from(PASSWORD_FILE_BUCKET).remove([path]).catch(() => {});
-    throw new Error(error.message);
+    throw e;
   }
   if (previousPath && previousPath !== path) {
     await client.storage.from(PASSWORD_FILE_BUCKET).remove([previousPath]).catch(() => {});
   }
-  return toWorkspacePasswordSecret(data as SecretRow);
 }
 
 // Detach the file: clear the columns first (so the row stops naming the object), then remove
@@ -307,43 +325,54 @@ export async function clearPasswordFile(
   client: SupabaseClient,
   passwordId: string,
   filePath: string,
-): Promise<WorkspacePasswordSecret> {
-  const { data, error } = await client
-    .from("workspace_password_secrets")
-    .update({ file_path: null, file_name: null })
-    .eq("password_id", passwordId)
-    .select(SECRET_COLUMNS)
-    .single();
-  if (error) throw new Error(error.message);
+): Promise<void> {
+  await updateSecretRow(client, passwordId, { file_path: null, file_name: null });
   await client.storage.from(PASSWORD_FILE_BUCKET).remove([filePath]).catch(() => {});
-  return toWorkspacePasswordSecret(data as SecretRow);
 }
 
-// A short-lived signed URL for a private file, or `null` when it cannot be signed (the object
-// is gone, or the caller may not read it). The bucket is private, so this is the only way the
-// screen can hand a reader the file the row merely names.
-export async function signedPasswordFileUrl(
+// Open a password's file: record it in the view log, then sign a short-lived URL. `null` when
+// there is no file, the caller may not read it, or the object is gone. Storage does the signing,
+// so the database cannot insist on the entry; asking `open_password_file` for the path first is
+// what puts it there. Nothing else in the client may sign an object of this bucket.
+export async function openPasswordFile(
   client: SupabaseClient,
-  filePath: string,
+  passwordId: string,
   expiresIn = 300,
 ): Promise<string | null> {
+  const path = await client.rpc("open_password_file", { p_password_id: passwordId });
+  if (path.error) throw new Error(path.error.message);
+  if (!path.data) return null;
   const { data, error } = await client.storage
     .from(PASSWORD_FILE_BUCKET)
-    .createSignedUrl(filePath, expiresIn);
+    .createSignedUrl(path.data as string, expiresIn);
   if (error) return null;
   return data?.signedUrl ?? null;
 }
 
-// Delete a password for good. The secret row and every access row cascade in Postgres; the
-// Storage object does NOT (objects carry no foreign key), so it is removed first when the
-// caller — who can read the secret, being a manager/owner — knows its path. Manager/owner only
+// The latest 50 openings of one password, newest first. The workspace owner and managers only,
+// decided inside the rpc; anyone else gets an empty list.
+export async function listPasswordViews(client: SupabaseClient, passwordId: string): Promise<PasswordView[]> {
+  const { data, error } = await client.rpc("list_password_views", { p_password_id: passwordId });
+  if (error) throw new Error(error.message);
+  return ((data ?? []) as ViewRow[]).map(toPasswordView);
+}
+
+// Delete a password for good. The secret row, every access row and the view log cascade in
+// Postgres; the Storage object does NOT (objects carry no foreign key), so its path is read and
+// it is removed first, while the bucket's policy can still find the password. Manager/owner only
 // by RLS; a refused delete matches zero rows WITHOUT an error, so the caller confirms against
 // the list it already holds.
 export async function deleteWorkspacePassword(
   client: SupabaseClient,
   id: string,
-  filePath?: string,
 ): Promise<void> {
+  const file = await client
+    .from("workspace_password_secrets")
+    .select("file_path")
+    .eq("password_id", id)
+    .maybeSingle();
+  if (file.error) throw new Error(file.error.message);
+  const filePath = file.data?.file_path as string | null | undefined;
   if (filePath) await client.storage.from(PASSWORD_FILE_BUCKET).remove([filePath]).catch(() => {});
   const { error } = await client.from("workspace_passwords").delete().eq("id", id);
   if (error) throw new Error(error.message);

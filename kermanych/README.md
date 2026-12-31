@@ -5252,6 +5252,48 @@ This needs migration `20261016100000_workspace_password_revoke.sql`
 ([Applying a migration](#applying-a-migration-to-the-teams-project)). Spec:
 `docs/specs/2026-10-16-vault-multi-share-and-revoke.md`.
 
+### Who opened a password in Storage
+
+**Secrets are not encrypted.** Storage keeps a password's secret, extra fields and file in the
+cloud as they were typed. Two things protect them: who may read, and a log of who did. Anyone
+with administrative access to the Supabase project can read them past both.
+
+- **Who may read.** The workspace owner, every manager, and a member with a shared or approved
+  grant, while they are a member of the workspace.
+- **What is logged.** Every opening of a secret, in the view dialog or in the editor, by anyone,
+  managers included: who, which password, when. The database writes the entry in the same
+  function that returns the secret (`open_password_secret`), and the `secret` and `fields`
+  columns cannot be selected directly, so there is no reading without an entry. Looking at the
+  list of titles is not logged.
+- **The file is different.** «Download» is logged too, but **that entry depends on the client**:
+  the app calls `open_password_file` and then asks Supabase Storage to sign the link. Storage
+  signs for anyone who may read the file, so someone who calls its API directly leaves no entry.
+- **Who sees the log.** The workspace owner and managers, in the password's view dialog under
+  «Opened by»: the latest 50 openings, newest first. A developer does not see it. Nobody can edit
+  or clear it; it is deleted together with its password.
+- **When a member is removed** from the workspace, their grants and requests in it are deleted in
+  the same step, and neither the secret nor the file opens for them any more. Invited back, they
+  start with no access. Their earlier openings stay in the log. A file link signed just before the
+  removal works until it expires (5 minutes), and nothing takes back a secret already copied:
+  change the password itself.
+
+Rolling this out takes two migrations with a release between them. In this order:
+
+1. Push `20261231100000_workspace_password_views.sql` (the log, the functions, the membership
+   rule). It only adds; installed apps keep working, but what they read is not logged yet.
+   `supabase db push` then stops with an error at the second file. That is intended: the file
+   refuses to run while `min_app_version` is 1.8.0 or lower and secrets are stored.
+2. Release the app version that contains this change.
+3. Raise the minimum to that version by hand, not in a new migration, which would queue behind
+   the second file: `supabase db query --linked "update public.app_release_policy set min_app_version = '<version>', updated_at = now();"`
+4. Run `supabase db push --linked` again. It applies
+   `20261231110000_workspace_password_secret_columns.sql`, which closes direct reading. Apps older
+   than the minimum could no longer open, create or edit a password.
+
+To push some other, later migration between steps 1 and 4, move the second file out of
+`supabase/migrations` for that push, put it back, and add `--include-all` in step 4. Spec:
+`docs/specs/2026-12-31-vault-view-log.md`.
+
 ### Giving another section something it can write
 
 The Risk Registry and Release Notes are wired end to end; Team Capacity is `read` (a screen

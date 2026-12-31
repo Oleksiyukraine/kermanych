@@ -82,6 +82,8 @@ export type {
   WorkspacePasswordSecretPatch,
   PasswordHolder,
   PasswordHolderVia,
+  PasswordView,
+  PasswordViewKind,
   WorkspacePasswordAccess,
   PasswordAccessStatus,
 } from "./types";
@@ -267,13 +269,13 @@ export {
   toWorkspacePasswordSecret,
   toWorkspacePasswordAccess,
   listWorkspacePasswords,
-  getPasswordSecret,
+  openPasswordSecret,
   createWorkspacePassword,
   patchWorkspacePassword,
   patchPasswordSecret,
   setPasswordFile,
   clearPasswordFile,
-  signedPasswordFileUrl,
+  openPasswordFile,
   deleteWorkspacePassword,
   listPasswordAccess,
   requestPasswordAccess,
@@ -282,6 +284,8 @@ export {
   revokePasswordAccess,
   toPasswordHolder,
   listPasswordHolders,
+  toPasswordView,
+  listPasswordViews,
 } from "./passwords";
 
 export type { JiraIssueChange, JiraIssueChildren } from "./jira";

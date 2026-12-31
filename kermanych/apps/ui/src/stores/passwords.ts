@@ -3,6 +3,7 @@ import { defineStore } from 'pinia';
 import { ref } from 'vue';
 import type {
   PasswordHolder,
+  PasswordView,
   WorkspacePassword,
   WorkspacePasswordAccess,
   WorkspacePasswordContents,
@@ -14,17 +15,18 @@ import {
   createWorkspacePassword as cloudCreate,
   decidePasswordAccess as cloudDecide,
   deleteWorkspacePassword as cloudDelete,
-  getPasswordSecret as cloudGetSecret,
   listPasswordAccess as cloudListAccess,
   listPasswordHolders as cloudListHolders,
+  listPasswordViews as cloudListViews,
   listWorkspacePasswords as cloudList,
+  openPasswordFile as cloudOpenFile,
+  openPasswordSecret as cloudOpenSecret,
   patchPasswordSecret as cloudPatchSecret,
   patchWorkspacePassword as cloudRename,
   requestPasswordAccess as cloudRequest,
   revokePasswordAccess as cloudRevoke,
   setPasswordFile as cloudSetFile,
   sharePassword as cloudShare,
-  signedPasswordFileUrl as cloudSignedUrl,
 } from '@kermanych/cloud';
 import { useAuth } from './auth';
 import { IS_PREVIEW } from '../lib/preview';
@@ -34,15 +36,16 @@ import { globalTr } from '../boot/i18n';
 // is a screen you open for one group, and the group's membership plus each member's role is
 // what decides who may read a secret.
 //
-// Four caches, because the vault is four reads with different audiences:
+// Three caches, because the vault's list is three reads with different audiences:
 //   * `byWorkspace` — the TITLES, which every member sees;
 //   * `accessByWorkspace` — the request ledger the caller may see (own rows for a developer,
 //     all rows for a manager/owner), the input for the Request/Approve/Decline buttons;
 //   * `holdersByWorkspace` — WHO may read each password (owner, managers, approved grants),
-//     which every member sees as the table's access column; people only, never contents;
-//   * `secretByPassword` — the SECRETS the caller has actually revealed. Never pre-loaded:
-//     a developer without an approved grant gets `null` from the database, and a manager only
-//     pays for the secrets they open.
+//     which every member sees as the table's access column; people only, never contents.
+//
+// SECRETS are never cached: `reveal` asks the database every time, because the database records
+// each opening in the password's view log, and a copy served from here would be an opening
+// nobody sees. The screen holds the contents only while its dialog is open.
 //
 // Deliberately no Realtime channel (the three tables are not in the supabase_realtime
 // publication): the vault is edited a handful of times, by people looking at it. The screen
@@ -53,7 +56,6 @@ export const usePasswords = defineStore('passwords', () => {
   const byWorkspace = ref<Record<string, WorkspacePassword[]>>({});
   const accessByWorkspace = ref<Record<string, WorkspacePasswordAccess[]>>({});
   const holdersByWorkspace = ref<Record<string, PasswordHolder[]>>({});
-  const secretByPassword = ref<Record<string, WorkspacePasswordSecret>>({});
   const loading = ref(false);
   // Inline on the screen, never a toast: an unreachable Supabase must not greet someone who
   // opened the vault only to read it (same call as the register).
@@ -127,9 +129,8 @@ export const usePasswords = defineStore('passwords', () => {
     file?: File | null,
   ): Promise<WorkspacePassword> {
     if (!auth.user) throw new Error(globalTr.t('common.notify.signInFirst'));
-    const { password, secret } = await cloudCreate(auth.client, { workspaceId, ...input }, file);
+    const password = await cloudCreate(auth.client, { workspaceId, ...input }, file);
     upsertPassword(workspaceId, password);
-    secretByPassword.value = { ...secretByPassword.value, [password.id]: secret };
     void refreshHolders(workspaceId);
     return password;
   }
@@ -140,53 +141,41 @@ export const usePasswords = defineStore('passwords', () => {
     return updated;
   }
 
-  async function saveSecret(
-    passwordId: string,
-    patch: WorkspacePasswordSecretPatch,
-  ): Promise<WorkspacePasswordSecret> {
-    const saved = await cloudPatchSecret(auth.client, passwordId, patch);
-    secretByPassword.value = { ...secretByPassword.value, [passwordId]: saved };
-    return saved;
+  async function saveSecret(passwordId: string, patch: WorkspacePasswordSecretPatch): Promise<void> {
+    await cloudPatchSecret(auth.client, passwordId, patch);
   }
 
-  async function attachFile(
-    passwordId: string,
-    file: File,
-    previousPath?: string,
-  ): Promise<WorkspacePasswordSecret> {
-    const saved = await cloudSetFile(auth.client, passwordId, file, previousPath);
-    secretByPassword.value = { ...secretByPassword.value, [passwordId]: saved };
-    return saved;
+  async function attachFile(passwordId: string, file: File, previousPath?: string): Promise<void> {
+    await cloudSetFile(auth.client, passwordId, file, previousPath);
   }
 
-  async function removeFile(passwordId: string, filePath: string): Promise<WorkspacePasswordSecret> {
-    const saved = await cloudClearFile(auth.client, passwordId, filePath);
-    secretByPassword.value = { ...secretByPassword.value, [passwordId]: saved };
-    return saved;
+  async function removeFile(passwordId: string, filePath: string): Promise<void> {
+    await cloudClearFile(auth.client, passwordId, filePath);
   }
 
-  // Reveal one secret. Returns the cached copy if it is already open; otherwise reads it. A
-  // `null` is not an error — it is the database saying "not permitted", which the screen draws
-  // as the locked card. Real failures (offline) throw.
+  // Reveal one secret, which the database records as an opening. A `null` is not an error — it
+  // is the database saying "not permitted". Real failures (offline) throw.
   async function reveal(passwordId: string): Promise<WorkspacePasswordSecret | null> {
-    const cached = secretByPassword.value[passwordId];
-    if (cached) return cached;
-    const secret = await cloudGetSecret(auth.client, passwordId);
-    if (secret) secretByPassword.value = { ...secretByPassword.value, [passwordId]: secret };
-    return secret;
+    return cloudOpenSecret(auth.client, passwordId);
   }
 
-  async function fileUrl(filePath: string): Promise<string | null> {
-    return cloudSignedUrl(auth.client, filePath);
+  // A link to the password's file; asking for it is recorded too.
+  async function fileUrl(passwordId: string): Promise<string | null> {
+    return cloudOpenFile(auth.client, passwordId);
   }
 
-  // Removes a password for good — secret and every access row cascade in Postgres, the file
-  // object is removed by the cloud helper. THROWS like create: the commonest failure here is
-  // one the operator can act on ("delete is manager-only"). The revealed secret cache supplies
-  // the file path so the object goes with the row.
+  // Who opened the secret or the file, newest first. Empty for anyone but the workspace owner
+  // and managers.
+  async function views(passwordId: string): Promise<PasswordView[]> {
+    return cloudListViews(auth.client, passwordId);
+  }
+
+  // Removes a password for good — secret, view log and every access row cascade in Postgres, the
+  // file object is removed by the cloud helper. THROWS like create: the commonest failure here is
+  // one the operator can act on ("delete is manager-only").
   async function remove(workspaceId: string, id: string): Promise<void> {
     if (!auth.user) throw new Error(globalTr.t('common.notify.signInFirst'));
-    await cloudDelete(auth.client, id, secretByPassword.value[id]?.filePath);
+    await cloudDelete(auth.client, id);
     byWorkspace.value = {
       ...byWorkspace.value,
       [workspaceId]: (byWorkspace.value[workspaceId] ?? []).filter((p) => p.id !== id),
@@ -199,9 +188,6 @@ export const usePasswords = defineStore('passwords', () => {
       ...holdersByWorkspace.value,
       [workspaceId]: (holdersByWorkspace.value[workspaceId] ?? []).filter((h) => h.passwordId !== id),
     };
-    const nextSecrets = { ...secretByPassword.value };
-    delete nextSecrets[id];
-    secretByPassword.value = nextSecrets;
   }
 
   // A developer asks to see one secret. THROWS so the button can report a refusal. Merges the
@@ -276,7 +262,6 @@ export const usePasswords = defineStore('passwords', () => {
     byWorkspace,
     accessByWorkspace,
     holdersByWorkspace,
-    secretByPassword,
     loading,
     loadError,
     load,
@@ -287,6 +272,7 @@ export const usePasswords = defineStore('passwords', () => {
     removeFile,
     reveal,
     fileUrl,
+    views,
     remove,
     requestAccess,
     decideAccess,

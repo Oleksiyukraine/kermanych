@@ -215,12 +215,32 @@
           <label class="vault__reveal-label mono">{{ t('management.storage.fileLabel') }}</label>
           <div class="vault__reveal-row">
             <span class="vault__file-name">{{ viewSecret.fileName ?? viewSecret.filePath }}</span>
-            <KBtn variant="secondary" :loading="downloading" @click="runDownload(viewSecret.filePath)">
+            <KBtn variant="secondary" :loading="downloading" @click="runDownload()">
               {{ t('management.storage.download') }}
             </KBtn>
           </div>
         </template>
         <span v-if="copied" class="vault__copied mono">{{ t('management.storage.copied') }}</span>
+
+        <!-- Who opened it, for the workspace owner and managers. The database returns nothing to
+             a developer, so theirs is not drawn at all rather than drawn empty. -->
+        <div v-if="canManage" class="vault__access">
+          <label class="vault__reveal-label mono">{{ t('management.storage.viewsLabel') }}</label>
+          <p v-if="viewsError" class="vault__form-error">
+            {{ t('management.storage.viewsFailed', { error: viewsError }) }}
+          </p>
+          <KSkeleton v-else-if="viewsPhase === 'skeleton'" variant="rows" :rows="3" />
+          <div v-else-if="viewsPhase === 'ready'" class="vault__views">
+            <div v-for="v in views" :key="v.id" class="vault__access-row">
+              <KAvatar :name="viewerName(v)" :avatar-url="v.avatarUrl" :size="22" />
+              <span class="vault__access-name">{{ viewerName(v) }}</span>
+              <KTag v-if="v.kind === 'file'" plain class="vault__access-via">
+                {{ t('management.storage.viewsFile') }}
+              </KTag>
+              <time class="vault__view-at mono" :datetime="v.viewedAt">{{ viewedAt(v.viewedAt) }}</time>
+            </div>
+          </div>
+        </div>
       </div>
 
       <template #controls>
@@ -378,13 +398,22 @@
 // and take any such grant back from the same dialog.
 // A password's contents are its secret, any additional labelled fields (each secret or
 // descriptive), a 2FA marker naming who holds the second factor, and an optional file.
+// Opening a password is recorded by the database, and the view dialog shows that log to the
+// workspace owner and managers.
 // The screen owns view state only; every read and write goes through stores/passwords.ts,
 // under the operator's own JWT, so RLS — not this file — is the authorization surface. What
 // is drawn here is a courtesy that matches it, never a substitute for it.
 import { computed, reactive, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { confirmAction } from '../lib/confirm';
-import type { PasswordHolder, WorkspacePassword, WorkspacePasswordField, WorkspacePasswordSecretPatch } from '@kermanych/cloud';
+import type {
+  PasswordHolder,
+  PasswordView,
+  WorkspacePassword,
+  WorkspacePasswordField,
+  WorkspacePasswordSecret,
+  WorkspacePasswordSecretPatch,
+} from '@kermanych/cloud';
 import KTable, { type KTableColumn } from 'components/kit/KTable.vue';
 import KModal from 'components/kit/KModal.vue';
 import KField from 'components/kit/KField.vue';
@@ -407,7 +436,7 @@ const store = usePasswords();
 const projects = useProjects();
 const auth = useAuth();
 const { notify } = useOrchestrator();
-const { t } = useI18n();
+const { t, locale } = useI18n();
 
 // Refetch on open and whenever the sidebar switches workspace. Members come too: the request
 // panel names people, and canManage reads the caller's own seat off the roster. A roster that
@@ -633,10 +662,43 @@ const showSecret = ref(false);
 // Indices of the additional fields whose secret value is currently unmasked.
 const revealedFields = ref(new Set<number>());
 const copied = ref(false);
-const viewSecret = computed(() => (viewing.value ? store.secretByPassword[viewing.value.id] : undefined));
+// The opened contents live here only while the dialog is up: closing drops them, and opening
+// again asks the database again, which is what records the opening.
+const viewSecret = ref<WorkspacePasswordSecret | undefined>(undefined);
 
-// Reveal can be a round trip (the cached secret is instant): the row's 👁 / ✎ spins until the
-// dialog opens or the refusal arrives.
+// The view log of the password on screen. `undefined` until it arrives.
+const views = ref<PasswordView[] | undefined>(undefined);
+const viewsError = ref<string | null>(null);
+const viewsPhase = useLoadPhase(() => viewOpen.value && !viewsError.value && views.value === undefined);
+
+// Read after the opening is recorded, so the reader's own entry is on top. A reply for a dialog
+// that has since closed or moved to another password is dropped.
+async function loadViews(): Promise<void> {
+  const opened = viewSecret.value;
+  if (!opened || !canManage.value) return;
+  try {
+    const rows = await store.views(opened.passwordId);
+    if (viewSecret.value !== opened) return;
+    views.value = rows;
+    viewsError.value = null;
+  } catch (e) {
+    if (viewSecret.value === opened) viewsError.value = errorText(e);
+  }
+}
+function viewerName(v: PasswordView): string {
+  return v.githubUsername ?? v.displayName ?? v.viewerId ?? t('management.storage.viewsNobody');
+}
+function viewedAt(iso: string): string {
+  return new Date(iso).toLocaleString(locale.value === 'uk' ? 'uk-UA' : 'en-GB', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+// Reveal is a round trip: the row's 👁 / ✎ spins until the dialog opens or the refusal arrives.
 const viewAction = useKeyedAction(
   async (_id: string, row: WorkspacePassword) => {
     showSecret.value = false;
@@ -648,7 +710,11 @@ const viewAction = useKeyedAction(
       return;
     }
     viewing.value = row;
+    viewSecret.value = secret;
+    views.value = undefined;
+    viewsError.value = null;
     viewOpen.value = true;
+    void loadViews();
   },
   { onError: (e) => notify(t('management.storage.revealFailed', { error: errorText(e) }), 'error') },
 );
@@ -656,6 +722,7 @@ function closeView(open: boolean): void {
   if (open) return;
   viewOpen.value = false;
   viewing.value = undefined;
+  viewSecret.value = undefined;
 }
 function toggleField(i: number): void {
   const next = new Set(revealedFields.value);
@@ -671,8 +738,10 @@ async function copy(secret: string): Promise<void> {
   copied.value = true;
 }
 const { run: runDownload, busy: downloading } = useAsyncAction(
-  async (filePath: string) => {
-    const url = await store.fileUrl(filePath);
+  async () => {
+    if (!viewSecret.value) return;
+    const url = await store.fileUrl(viewSecret.value.passwordId);
+    void loadViews();
     if (url) window.open(url, '_blank', 'noopener');
     else notify(t('management.storage.downloadFailed'), 'error');
   },
@@ -1145,6 +1214,18 @@ async function remove(row: WorkspacePassword): Promise<void> {
 
 .vault__access-via {
   flex: none;
+}
+
+// Up to 50 openings: the log scrolls, the dialog does not grow with it.
+.vault__views {
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.vault__view-at {
+  flex: none;
+  font-size: var(--k-fs-xs);
+  color: var(--k-muted);
 }
 
 .vault__field-row {
