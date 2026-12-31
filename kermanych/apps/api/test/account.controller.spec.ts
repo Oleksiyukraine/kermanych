@@ -3,6 +3,8 @@ import { describe, it, expect } from "vitest";
 import { BadRequestException } from "@nestjs/common";
 import { AccountController } from "../src/http/account.controller";
 import { RegistryService, type AuthSessionRow } from "../src/registry/registry.service";
+import { toolInstall, type ToolStatus } from "@kermanych/core";
+import type { MachineToolsService } from "../src/runtime/machine-tools.service";
 import type { RuntimeCheckService } from "../src/runtime/runtime-check.service";
 
 function make(getSession?: AuthSessionRow | undefined, setCalled?: (row: AuthSessionRow) => void) {
@@ -10,7 +12,7 @@ function make(getSession?: AuthSessionRow | undefined, setCalled?: (row: AuthSes
     getAuthSession: () => getSession,
     setAuthSession: (row: AuthSessionRow) => setCalled?.(row),
   } as unknown as RegistryService;
-  return new AccountController(registry, checks());
+  return new AccountController(registry, checks(), tools());
 }
 
 // The preflight seam; the checkRuntime tests supply their own verdict.
@@ -18,19 +20,25 @@ function checks(verdict: { ok: boolean; code?: string } = { ok: true }) {
   return { check: async () => verdict } as unknown as RuntimeCheckService;
 }
 
+function tools(list: ToolStatus[] = []) {
+  return { list: async () => list } as unknown as MachineToolsService;
+}
+
 describe("AccountController", () => {
   // GET /account/runtime/check — the omp preflight. Read-only: it only reports what to fix.
   it("GET /account/runtime/check passes a usable omp through", async () => {
-    const controller = new AccountController({} as unknown as RegistryService, checks({ ok: true }));
-    expect(await controller.checkRuntime()).toEqual({ ok: true });
+    const controller = new AccountController({} as unknown as RegistryService, checks({ ok: true }), tools());
+    expect(await controller.checkRuntime()).toEqual({ ok: true, tools: [] });
   });
 
-  it("GET /account/runtime/check reports the cause of an unusable omp", async () => {
+  it("GET /account/runtime/check reports the cause of an unusable omp and the missing tools", async () => {
+    const missing: ToolStatus = { tool: "claude", found: false, install: toolInstall("claude") };
     const controller = new AccountController(
       {} as unknown as RegistryService,
       checks({ ok: false, code: "omp_not_authenticated" }),
+      tools([missing]),
     );
-    expect(await controller.checkRuntime()).toEqual({ ok: false, code: "omp_not_authenticated" });
+    expect(await controller.checkRuntime()).toEqual({ ok: false, code: "omp_not_authenticated", tools: [missing] });
   });
 
   it("GET /account/language returns null when unset", () => {
@@ -64,7 +72,7 @@ describe("AccountController", () => {
 
   it("GET /account/skill-improvement is the default level until the cache knows otherwise", () => {
     const registry = new RegistryService(":memory:");
-    const controller = new AccountController(registry, checks());
+    const controller = new AccountController(registry, checks(), tools());
     expect(controller.getSkillImprovement()).toEqual({ level: "moderate" });
     registry.setAuthSession({ userId: "u1", accessToken: "tok", skillImprovementLevel: "off" });
     expect(controller.getSkillImprovement()).toEqual({ level: "off" });
@@ -82,7 +90,7 @@ describe("AccountController", () => {
 
   // docs/specs/2026-12-05-resume-agents-after-restart.md, decision 12.
   it("«Продовжити після перезапуску» is on until switched off, and takes nothing but a boolean", () => {
-    const controller = new AccountController(new RegistryService(":memory:"), checks());
+    const controller = new AccountController(new RegistryService(":memory:"), checks(), tools());
     expect(controller.getRestartResume()).toEqual({ autoResume: true });
     expect(controller.setRestartResume({ autoResume: false })).toEqual({ autoResume: false });
     expect(() => controller.setRestartResume({ autoResume: "yes" })).toThrow(BadRequestException);

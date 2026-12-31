@@ -139,6 +139,9 @@ export default defineConfig((ctx) => {
     animations: [],
 
     electron: {
+      // The app's window, and the one that replaces it when the app could not start.
+      preloadScripts: ['electron-preload', 'start-failure-preload'],
+
       bundler: 'builder',
 
       // Quasar always runs `<packager> install` inside dist/electron/UnPackaged before

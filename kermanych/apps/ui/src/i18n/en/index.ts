@@ -1,5 +1,6 @@
 import type { MessageSchema } from '../schema';
 import { agentAbout } from './agent-about';
+import { OMP_INSTALL } from '../install';
 export const en: MessageSchema = {
   common: {
     gitHost: 'the git host',
@@ -78,7 +79,7 @@ export const en: MessageSchema = {
     // The note in the ЦУК and Management fields when omp is unusable: Kermanych's AI functions
     // run only on omp (docs/specs/2026-11-05-remove-managed-claude-code.md, decision 8).
     omp: {
-      missing: 'Kermanych’s AI functions run on omp, and omp was not found on this machine. Install omp and make sure the “omp” command resolves.',
+      missing: `Kermanych’s AI functions run on omp, and omp was not found on this machine. Install it in a terminal: ${OMP_INSTALL.command} (guide: ${OMP_INSTALL.url}).`,
       signedOut: 'Kermanych’s AI functions run on omp, and omp is not signed in on this machine. Run “omp login” in a terminal.',
       recheck: 'Check again',
       noModels: 'The model list is empty: {reason}.',
@@ -144,10 +145,11 @@ export const en: MessageSchema = {
       accountsAvg: '{count} accounts, on average',
       resetsIn: ' — resets in {time}',
       accountSettings: 'account settings',
-      // The top-bar pill: omp is signed out on this machine (checked through
+      // The top-bar pill: omp is signed out or not installed on this machine (checked through
       // GET /account/runtime/check). Its tooltip is `errors.runtime_<code>`, which names the
-      // command; this line follows it.
+      // command; `aiLoginRecheck` follows it.
       aiLoginRequired: 'omp login required',
+      ompMissing: 'omp not installed',
       aiLoginRecheck: 'Click to check again.',
       pullDone: 'done',
       pullFailed: 'failed',
@@ -1588,8 +1590,22 @@ export const en: MessageSchema = {
       codexHint: 'codex’s own TUI in the session’s terminal.',
       ompNote: 'Kermanych’s AI functions — Management, KCC, release notes, Slack, branch names — run on omp whichever provider you pick.',
       confirm: 'Continue',
-      checking: 'Checking omp on this machine…',
-      ready: 'omp answers.',
+      checking: 'Checking the tools on this machine…',
+      // What each tool is, for one that is missing.
+      tools: {
+        git: 'It is version control: without it Kermanych cannot create a task’s branch and working folder.',
+        omp: 'It is the agent behind Kermanych mode and the AI functions.',
+        claude: 'It is Claude Code, needed for sessions in its own TUI.',
+        codex: 'It is Codex CLI, needed for sessions in its own TUI.',
+      },
+      notInstalled: '{tool} is not installed.',
+      copy: 'Copy',
+      copied: 'Copied',
+      copyFor: 'Copy the command that installs {tool}',
+      installPage: 'How to install {tool}',
+      afterInstall: 'Run the command in a terminal. If the installer asks you to add a folder to PATH, do that too, then check again.',
+      found: 'Found: {tools}.',
+      recheck: 'Check again',
       checkFailed: 'Could not check omp. You can continue, but Kermanych’s AI functions will not work until omp does.',
     },
     checklist: {
@@ -5569,7 +5585,7 @@ export const en: MessageSchema = {
     runtime_omp_not_authenticated:
       'omp is not signed in on this machine — run “omp login” in a terminal, then try again',
     runtime_omp_binary_missing:
-      'omp was not found on PATH — install omp and make sure the “omp” command resolves, then try again',
+      `omp was not found on PATH. Install it in a terminal: ${OMP_INSTALL.command} (guide: ${OMP_INSTALL.url}), then try again`,
     // The omp check only (never a session launch): omp answered in a format Kermanych does not know.
     runtime_omp_catalog_unreadable:
       'omp answered in a format Kermanych does not understand — it is probably out of date. Run “omp update” in a terminal',
@@ -5785,7 +5801,7 @@ export const en: MessageSchema = {
     omp_not_authenticated:
       'omp signed out — the session stopped. Run “omp login” in a terminal and send your message again.',
     omp_binary_missing:
-      'omp went missing from PATH — the session stopped. Make sure the “omp” command resolves and send your message again.',
+      `omp went missing from PATH — the session stopped. Install it in a terminal: ${OMP_INSTALL.command} (guide: ${OMP_INSTALL.url}), and send your message again.`,
     project_dir_missing:
       'the project folder does not exist on this machine — the session stopped. Bind the folder again in the project settings and send your message again.',
     jira_issue_created: 'Jira: created {key} — {summary}',

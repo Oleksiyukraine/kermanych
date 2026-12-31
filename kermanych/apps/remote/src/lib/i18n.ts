@@ -6,8 +6,11 @@
 // neither has a key the other lacks.
 
 import type { SessionStatus } from "@kermanych/core";
+import { toolInstall } from "@kermanych/core/machine-tools";
 
 export type Lang = "uk" | "en";
+
+const OMP = toolInstall("omp");
 
 const uk = {
   // Pairing (spec → Pairing and devices)
@@ -65,7 +68,7 @@ const uk = {
   "reason.human_step_closed": "Цей крок уже закритий: агент більше на нього не чекає, або команда вже запущена.",
   "reason.omp_launch_timeout": "omp не запустився за {seconds} с — перевірте його на комп'ютері.",
   "reason.runtime_omp_not_authenticated": "omp на комп'ютері не авторизований — увійдіть в omp на комп'ютері.",
-  "reason.runtime_omp_binary_missing": "На комп'ютері не знайдено omp.",
+  "reason.runtime_omp_binary_missing": `На комп'ютері не знайдено omp. Установіть його там у терміналі: ${OMP.command} (інструкція: ${OMP.url}).`,
   "reason.runtime_project_dir_missing": "Папки проєкту на комп'ютері немає.",
   // List
   "list.title": "Агенти",
@@ -209,7 +212,7 @@ const en: Record<TextKey, string> = {
   "reason.human_step_closed": "This step is already closed: the agent no longer waits for it, or its command already runs.",
   "reason.omp_launch_timeout": "omp did not start within {seconds} s — check it on the computer.",
   "reason.runtime_omp_not_authenticated": "omp is signed out on the computer — sign in to omp there.",
-  "reason.runtime_omp_binary_missing": "omp was not found on the computer.",
+  "reason.runtime_omp_binary_missing": `omp was not found on the computer. Install it there in a terminal: ${OMP.command} (guide: ${OMP.url}).`,
   "reason.runtime_project_dir_missing": "The project's folder is missing on the computer.",
   "list.title": "Agents",
   "list.empty": "No agents",

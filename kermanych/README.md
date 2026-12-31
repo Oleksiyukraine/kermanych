@@ -89,14 +89,24 @@ worktrees, the RPC bridge — is shared.
   prebuilt binary is ABI-stable across Node ≥22.12 and the bundled Electron, so
   no per-version rebuild is needed. Older Node (including 22.11) crashes the
   native addon.
+- **`git` on your PATH.** macOS: `xcode-select --install`; Linux: your distribution's package.
 - **`omp` on your PATH, authenticated.** «Керманич» sessions spawn `omp --mode rpc`, and
   Kermanych's own AI functions (Менеджмент, ЦУК, release notes, Slack answers, branch names,
   the Посіпака preflight) run on omp whatever your provider. If `omp` is missing or signed out,
-  they cannot run — the app names which of the two it is (see «Signed out» below).
+  they cannot run — the app names which of the two it is (see «Signed out» below). Install it with
+  `curl -fsSL https://omp.sh/install | sh` ([other ways](https://omp.sh/docs/install)), then run
+  `omp login`.
 - **`claude` / `codex` on your PATH** — only for native sessions of that harness, signed in
-  the harness's own way.
+  the harness's own way. Install: `curl -fsSL https://claude.ai/install.sh | bash`
+  ([Claude Code](https://code.claude.com/docs/en/setup)),
+  `curl -fsSL https://chatgpt.com/codex/install.sh | sh`
+  ([Codex](https://developers.openai.com/codex/cli)).
 - **pnpm** (the repo pins its version via `packageManager` in
   `package.json`).
+
+Node and pnpm are for running from source; the desktop app needs only the tools. Kermanych installs
+none of them itself: it shows the command. The commands the app shows live in one table,
+`packages/core/src/machine-tools.ts`; change them there and here.
 
 ### Provider
 
@@ -114,13 +124,22 @@ three choices shows only when that read succeeded and no value is set; a failed 
 «Керманич» and no gate. Change it later in Settings → «ШІ-провайдер». Spec:
 `docs/specs/2026-11-05-remove-managed-claude-code.md`.
 
-The gate runs an advisory omp check — `GET /account/runtime/check` — and the top-bar pill repeats
-it (see «Signed out»), because every choice uses omp for Kermanych's AI functions. It asks omp for
-the model catalog, which omp fills only from providers it holds credentials for, so an empty one
-means signed out; an answer in a format Kermanych does not know means an outdated omp. It reports
-either `{ ok: true }` or `{ ok: false, code }` where `code` names the fix (signed out, binary
-missing, or `omp update`). The check never blocks the choice: you may be about to run
-`omp login`.
+The gate shows what the choice still needs on this machine (spec:
+`docs/specs/2026-12-31-first-run-diagnostics.md`): `git` and `omp` for every provider, plus `claude`
+or `codex` for its own. Each missing tool comes with what it is, the command that installs it with
+«Скопіювати», and a link to its install page. «Перевірити знову» looks again without a restart: the
+packaged app re-reads the PATH of your login shell first, so a folder an installer has just added to
+it counts. An api started from a terminal keeps that terminal's PATH.
+
+The gate reads one advisory check, `GET /account/runtime/check` (`?fresh=1` re-reads PATH), and the
+top-bar pill repeats it for omp (see «Signed out»), because every choice uses omp for Kermanych's AI
+functions. `tools` in the answer lists git, omp, claude and codex: found with a version, or missing
+with the install command. On a Mac without the Command Line Tools, Apple's `/usr/bin/git` stub counts
+as missing. For omp the check goes further and asks it for the model catalog, which omp fills only
+from providers it holds credentials for, so an empty one means signed out; an answer in a format
+Kermanych does not know means an outdated omp. It reports either `{ ok: true }` or
+`{ ok: false, code }` where `code` names the fix (signed out, binary missing, or `omp update`). The
+check never blocks the choice: you may be about to install omp or run `omp login`.
 
 If sessions refuse to start, that same code is what the error names. To see the raw reason
 directly, the api logs it at `warn` — including the one line explaining an empty model picker,
@@ -215,10 +234,12 @@ places:
   session on the new credentials. A research or a session in review that is signed out
   mid-conversation gets the same state.
 - **The top bar.** A «Потрібен вхід в omp» pill appears beside the settings gear while
-  omp is signed out. Its tooltip names the command. The app runs the omp check again every
+  omp is signed out, and «omp не встановлено» while it is not on PATH. Its tooltip names the command
+  that fixes it. The app runs the omp check again every
   5 minutes while the window is visible, when the window regains focus, and when you click
-  the pill, so it clears on its own once you have logged in. ЦУК and the Менеджмент chat show
-  a blocking note with the fix (install omp / `omp login`) while omp is missing or signed out.
+  the pill, so it clears on its own once you have installed omp or logged in. ЦУК and the
+  Менеджмент chat show a blocking note with the fix (install omp / `omp login`) while omp is missing
+  or signed out.
 
 The model lists («Модель» in the task form, the project settings → «Запуск задач», Синергія, the schedule
 and the testing settings) are empty while omp is missing, signed out or too old to answer
@@ -1707,6 +1728,14 @@ a page that refuses — GitHub, or a private Google Doc that redirects to Google
 which the app's window is not signed in to — gets **Відкрити в браузері** instead of a
 blank frame. That button always opens the stored URL in your default browser.
 
+### When the app does not start
+
+If the API or the window cannot start, a small window says so in the system's language (Ukrainian or
+English) with the first line of the cause (spec: `docs/specs/2026-12-31-first-run-diagnostics.md`).
+«Скопіювати журнал» copies the masked tail of [the app's log](#the-apps-log), where the full error
+is; «Відкрити теку журналів» opens its folder; «Спробувати ще раз» restarts the app; «Закрити» quits
+it. In `pnpm dev:app` a restart does not work: the dev server stops together with the first process.
+
 ### The app's log
 
 Spec: `docs/specs/2026-12-31-app-log-diagnostics.md`. The desktop app writes what the API and the
@@ -2164,7 +2193,7 @@ off its full-screen (alternate-screen) layout, which keeps no scrollback, so the
 stays searchable; «Налаштування → ШІ-провайдер → Повноекранний вигляд» turns it back on, with
 find then reaching only the visible screen (from a session's next start or resume). (Specs: `docs/specs/2026-10-05-native-sessions.md`,
 `docs/specs/2026-10-16-native-codex.md`.) Each harness must be on your login shell's `PATH`;
-for codex that is `npm i -g @openai/codex` (or `brew install codex`) — the copy inside the
+for how to install one see [Prerequisites](#prerequisites). The copy of codex inside the
 ChatGPT app is not used. A missing binary shows `command not found` in the «Лог» tab.
 
 - **Nothing of Kermanych enters the agent's context**: no project skills, triggers,

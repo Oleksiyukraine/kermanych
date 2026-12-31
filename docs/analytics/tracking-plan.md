@@ -36,8 +36,8 @@ Bitbucket і бачить порожній застосунок, доки не �
 без `via in (finding, testRun)`: таку картку людина подає з проблеми, яку знайшов агент, а не
 створює сама.
 
-Де відсів: `sign_in_failed`, `runtime_check_failed`, `project_wizard_step_viewed` (останній крок
-перед виходом), `project_wizard_failed` (`stage`), `project_wizard_closed` (`step`).
+Де відсів: `sign_in_failed`, `runtime_check_failed` (`where`, `missing_tools`),
+`project_wizard_step_viewed` (останній крок перед виходом), `project_wizard_failed` (`stage`), `project_wizard_closed` (`step`).
 
 ### 2. Запрошений учасник
 
@@ -82,7 +82,7 @@ Bitbucket і бачить порожній застосунок, доки не �
 | `signed_out` | `stores/auth.ts` (`apply(null)`) | — | — |
 | `session_expired` | `stores/auth.ts` (обробник 401) | — | 5 |
 | `ai_provider_chosen` | `stores/auth.ts` (`chooseProvider`) | `provider`, `first_run` | 1 |
-| `runtime_check_failed` | `layouts/MainLayout.vue` (`checkOmpForGate`) | `code`, `where` | 1, 5 |
+| `runtime_check_failed` | `components/onboarding/ProviderTools.vue` (гейт), `layouts/MainLayout.vue` (пілюля в шапці) | `code`, `where`, `missing_tools`, `provider` (див. нижче) | 1, 5 |
 | `welcome_screen_viewed` | `components/onboarding/WelcomeScreen.vue` | `state` (`offline`/`no-workspace`/`no-project`/`connect`) | 1, 2 |
 | `welcome_action_clicked` | `WelcomeScreen.vue` | `action` (`create_workspace`/`copy_invite_email`/`retry_offline`) | 1, 2 |
 | `workspace_created` | `layouts/MainLayout.vue` (`submitCreateWorkspace`) | `from_welcome_screen` | 1 |
@@ -111,6 +111,24 @@ Bitbucket і бачить порожній застосунок, доки не �
 | `error_shown` | `stores/orchestrator.ts` (`notify`, `kind = error`), не частіше раза на хвилину | `message` (очищений, ≤200 символів), `screen` | 5 |
 | `$exception` | PostHog (вікно) і `boot/telemetry.ts` (`app.config.errorHandler`) | стек без імені користувача в шляхах | 5 |
 | `$autocapture`, `$rageclick`, `$dead_click` | PostHog | текст і атрибути елементів замасковано | 5 |
+
+### `runtime_check_failed`
+
+На машині бракує інструмента або omp не працює (`docs/specs/2026-12-31-first-run-diagnostics.md`).
+
+- `where`: `provider_gate` — людина бачить це в гейті вибору провайдера; `top_bar` — гейт пройдено або
+  його не було, у шапці стоїть пілюля. У воронці першого запуску `provider_gate` без пізнішого
+  `ai_provider_chosen` означає, що людина зупинилась на гейті, а `top_bar` після нього — що вона пішла
+  далі без робочого omp.
+- `code`: `omp_binary_missing`, `omp_not_authenticated`, `omp_catalog_unreadable`; `tool_missing` — omp
+  працює, але бракує іншого інструмента; `unknown` — причину не розпізнано. Пілюля шле лише перші два.
+- `missing_tools`: чого немає в PATH із потрібного провайдеру — масив із `git`, `omp`, `claude`, `codex`.
+- `provider`: `omp`, `claude-code`, `codex` або `none`, поки вибору немає.
+
+Гейт шле подію раз на кожну нову відповідь, поки відкритий (інший вибір може додати `claude` чи
+`codex`); пілюля — раз на кожну появу, тобто й на кожен запуск вікна, поки omp не працює. Тому людей
+рахують за унікальними користувачами, а не за кількістю подій. Події до 2026-12-31 мають лише `code` і
+`where = provider_gate`.
 
 ### `advice_action`
 

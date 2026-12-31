@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, dialog, nativeImage, powerMonitor, powerSaveBlocker, shell, systemPreferences } from 'electron';
+import { app, BrowserWindow, ipcMain, nativeImage, powerMonitor, powerSaveBlocker, shell, systemPreferences } from 'electron';
 import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -19,11 +19,12 @@ import { adoptLoginShellPath } from './login-shell-path';
 import { attachUpdaterWindow, startUpdater } from './updater';
 import { ScreenCapture } from './screen-capture';
 import { ScheduleTray } from './schedule-tray';
+import { showStartFailure } from './start-failure';
 
 const currentDir = fileURLToPath(new URL('.', import.meta.url));
 
 // First, so that everything below is in the file, a failed start included.
-startAppLog(knownSecretValues);
+const appLog = startAppLog(knownSecretValues);
 
 let mainWindow: BrowserWindow | undefined;
 // Set at the window's first `ready-to-show`. Until then the window stays hidden behind its splash,
@@ -91,7 +92,7 @@ function freePort(preferred: number): Promise<number> {
 // `kermanych:backend-ready` before anything talks to the api.
 const backend = Promise.withResolvers<void>();
 // The renderer may not have asked yet when bootstrap fails; the failure is reported by the
-// error box below, so an unobserved rejection here is not a second error.
+// start-failure window below, so an unobserved rejection here is not a second error.
 backend.promise.catch(() => {});
 ipcMain.handle('kermanych:backend-ready', () => backend.promise);
 
@@ -143,18 +144,23 @@ function power(listener: (e: 'suspend' | 'resume') => void): void {
 
 async function startBackend(port: number): Promise<void> {
   try {
+    // The login shell's PATH before the api boots: every spawn it makes (omp, claude, git, adb,
+    // xcrun) resolves through PATH. The window does not wait for it; its splash covers the wait.
+    // The api re-reads it when the operator looks for a tool they have just installed. A dev run
+    // keeps the PATH of its terminal.
+    const refreshPath = app.isPackaged ? adoptLoginShellPath : undefined;
+    await refreshPath?.();
     // Reports that arrive while nest.close() runs after `before-quit` must not bring the icon back.
     const schedules = (s: ScheduleTrayState) => {
       if (!quitting) scheduleTray.update(s);
     };
-    const res = await bootstrap({ port, browser: browsers, keepAwake, uiKey, schedules, presence, power });
+    const res = await bootstrap({ port, browser: browsers, keepAwake, uiKey, schedules, presence, power, ...(refreshPath ? { refreshPath } : {}) });
     nest = res.app;
     browsers.limitLiveViews(() => browserViewsLimit(res.app));
     backend.resolve();
     void sweepPartitions(knownProjectIds(res.app));
     setBootStatus('ready');
   } catch (err) {
-    console.error('[kermanych] the api did not start:', err);
     backend.reject(err as Error);
     throw err;
   }
@@ -406,13 +412,26 @@ void app.whenReady().then(async () => {
     // A restart into an update must get past the background-mode close guard: Electron closes
     // the windows BEFORE it emits `before-quit` when quitAndInstall() starts the quit.
     startUpdater({ beforeInstall: () => { quitting = true; } });
-    // The login shell's PATH before the api boots: every spawn it makes (omp, claude, git, adb,
-    // xcrun) resolves through PATH. The window does not wait for it; its splash covers the wait.
-    const backendUp = (app.isPackaged ? adoptLoginShellPath() : Promise.resolve()).then(() => startBackend(port));
-    await Promise.all([backendUp, createWindow(`http://127.0.0.1:${port}/api`)]);
+    await Promise.all([startBackend(port), createWindow(`http://127.0.0.1:${port}/api`)]);
   } catch (err) {
-    dialog.showErrorBox('Kermanych failed to start', String((err as Error).stack ?? err));
-    app.quit();
+    // The stack goes to the log only (app-log): the window names its first line.
+    console.error('[kermanych] the app did not start:', err);
+    // A capture has no window to land in, and nothing else here may hold the desktop.
+    screenCapture.stop();
+    // The new window first: with none left, `window-all-closed` would quit the app.
+    await showStartFailure({
+      error: err,
+      locale: uiLocale(),
+      background: windowBackground,
+      preloadDir: path.resolve(currentDir, process.env.QUASAR_ELECTRON_PRELOAD_FOLDER),
+      log: appLog,
+    }).catch((e: unknown) => {
+      console.error('[kermanych] the start-failure window did not open:', e);
+      app.quit();
+    });
+    const splash = mainWindow;
+    mainWindow = undefined;
+    splash?.destroy();
   }
 });
 

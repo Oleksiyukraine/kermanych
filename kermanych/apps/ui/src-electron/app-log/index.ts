@@ -16,8 +16,15 @@ const DIAGNOSTICS_MAX_BYTES = 32 * 1024;
 // what happened before a restart out of the diagnostics.
 const NEST_BOOT = /^\[Nest\] .* LOG \[(?:InstanceLoader|RoutesResolver|RouterExplorer|WebSocketsController)\]/;
 
+export type AppLog = {
+  /** The last lines, masked: at most 200 lines and 32 KB. */
+  tail: () => string;
+  /** Opens the folder in Finder or the file manager; rejects with the system's reason. */
+  open: () => Promise<void>;
+};
+
 /** `secrets`: the values to mask, asked for every record (the api learns them as sessions start). */
-export function startAppLog(secrets: () => ReadonlySet<string>): void {
+export function startAppLog(secrets: () => ReadonlySet<string>): AppLog {
   const file = new LogFile(app.getPath('logs'));
   const redact = createRedactor(homedir(), secrets);
 
@@ -47,14 +54,19 @@ export function startAppLog(secrets: () => ReadonlySet<string>): void {
 
   write('out', `Kermanych ${app.getVersion()} starts: ${process.platform} ${process.arch}, Electron ${process.versions.electron}`);
 
-  ipcMain.handle('kermanych:logs:open', async () => {
-    mkdirSync(file.dir, { recursive: true });
-    const error = await shell.openPath(file.dir);
-    if (error) throw new Error(error);
-  });
-  // Masked once more: a value the api learned after a line was written is known by now.
-  ipcMain.handle('kermanych:logs:tail', () => {
-    const tail = redact(file.tail(DIAGNOSTICS_MAX_LINES, DIAGNOSTICS_MAX_BYTES));
-    return tailText(tail, DIAGNOSTICS_MAX_LINES, DIAGNOSTICS_MAX_BYTES);
-  });
+  const log: AppLog = {
+    open: async () => {
+      mkdirSync(file.dir, { recursive: true });
+      const error = await shell.openPath(file.dir);
+      if (error) throw new Error(error);
+    },
+    // Masked once more: a value the api learned after a line was written is known by now.
+    tail: () => {
+      const tail = redact(file.tail(DIAGNOSTICS_MAX_LINES, DIAGNOSTICS_MAX_BYTES));
+      return tailText(tail, DIAGNOSTICS_MAX_LINES, DIAGNOSTICS_MAX_BYTES);
+    },
+  };
+  ipcMain.handle('kermanych:logs:open', () => log.open());
+  ipcMain.handle('kermanych:logs:tail', () => log.tail());
+  return log;
 }

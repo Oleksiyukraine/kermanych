@@ -15,6 +15,7 @@ import { setUiProof, uiProofFor } from "./auth/ui-proof";
 import { rememberProjectSecrets } from "./secrets/known-secrets";
 import { ChildLedger, setChildLedger } from "./runtime/child-ledger";
 import { OmpServices, setOmpServices } from "./runtime/omp-services";
+import { setPathRefresh, type PathRefresh } from "./runtime/path-refresh";
 import { setWorktreeTrash, WorktreeTrash } from "./worktree/worktree-trash";
 
 export type {
@@ -31,6 +32,7 @@ export type { KeepAwake } from "./minion/keep-awake";
 export type { Presence, PresenceProbe } from "./remote/presence";
 export type { ScheduleTrayListener } from "./schedules/schedule-tray";
 export type { PowerEvent, PowerSource } from "./schedules/wake-gate";
+export type { PathRefresh } from "./runtime/path-refresh";
 // The secret values the api has met, masked in the desktop app's log file (secrets/known-secrets.ts).
 export { knownSecretValues } from "./secrets/known-secrets";
 
@@ -46,17 +48,20 @@ export { knownSecretValues } from "./secrets/known-secrets";
 // and the next firing (schedules/schedule-tray.ts) — at start and on every change — for the
 // desktop app's menu-bar icon and background mode. `power` hands in the system's suspend and
 // resume (schedules/wake-gate.ts): after a sleep a scheduled agent waits for a full wake.
+// `refreshPath` re-reads the login shell's PATH (runtime/path-refresh.ts), for a tool installed
+// while the app runs.
 // `uiKey` is the desktop app's per-launch secret, also handed to its renderer: only a request
 // carrying it (or the current bearer, or a trusted dev-ui Origin) may hand over a session
 // (auth/ui-proof.ts).
 export async function bootstrap(
-  opts: { port?: number; browser?: BrowserHost; keepAwake?: KeepAwake; presence?: PresenceProbe; schedules?: ScheduleTrayListener; power?: PowerSource; uiKey?: string } = {},
+  opts: { port?: number; browser?: BrowserHost; keepAwake?: KeepAwake; presence?: PresenceProbe; schedules?: ScheduleTrayListener; power?: PowerSource; refreshPath?: PathRefresh; uiKey?: string } = {},
 ): Promise<{ app: INestApplication; url: string }> {
   setBrowserHost(opts.browser);
   setKeepAwake(opts.keepAwake);
   setPresence(opts.presence);
   setScheduleTray(opts.schedules);
   setPowerSource(opts.power);
+  setPathRefresh(opts.refreshPath);
   setUiProof(uiProofFor(opts.uiKey, process.env.KERMANYCH_UI_ORIGINS));
   // Before Nest: the agents and previews a crashed predecessor left running are stopped first, so
   // the ports they held are free and nothing of theirs is mistaken for this api's. From here on
@@ -71,7 +76,9 @@ export async function bootstrap(
   setWorktreeTrash(new WorktreeTrash());
   // Images ride message/create payloads as base64 (omp caps each at 20 MiB),
   // so lift the body limit well past Express's 100 KB default.
-  const app = await NestFactory.create<NestExpressApplication>(AppModule, { bodyParser: false });
+  // `abortOnError: false`: by default Nest answers a provider that cannot be built (a damaged
+  // registry file) with process.exit(1), which takes the desktop app down before it can say why.
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, { bodyParser: false, abortOnError: false });
   app.useBodyParser("json", { limit: "64mb" });
   app.useBodyParser("urlencoded", { extended: true, limit: "64mb" });
   app.enableCors({ origin: "*" });

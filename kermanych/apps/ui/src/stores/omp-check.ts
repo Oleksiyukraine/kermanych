@@ -1,6 +1,7 @@
 // apps/ui/src/stores/omp-check.ts
 import { defineStore } from 'pinia';
-import { computed, ref, watch } from 'vue';
+import { computed, ref, shallowRef, watch } from 'vue';
+import type { RuntimeReport } from '@kermanych/core';
 import { api } from '../lib/api';
 import { installReconcile } from '../lib/reconcile';
 import { needsSignIn } from '../lib/session-auth';
@@ -9,15 +10,21 @@ import { useOrchestrator } from './orchestrator';
 
 // Whether omp — which runs «Керманич» and every headless AI function of Kermanych (Менеджмент,
 // ЦУК, release notes, Slack, branch names) — is usable on this machine. One verdict, shared by
-// the top bar's «Потрібен вхід в omp» pill (MainLayout) and the blocking notes above the ЦУК
-// and Менеджмент inputs (docs/specs/2026-11-05-remove-managed-claude-code.md, decisions 7-8).
+// the top bar's «Потрібен вхід в omp» / «omp не встановлено» pill (MainLayout), the provider gate
+// (ProviderTools) and the blocking notes above the ЦУК and Менеджмент inputs
+// (docs/specs/2026-11-05-remove-managed-claude-code.md, decisions 7-8;
+// docs/specs/2026-12-31-first-run-diagnostics.md).
 //
+// `report` is the api's last answer whole, with the tools found and missing on this machine, or
+// undefined when the last check could not run. `settled`: the first check for this user is over.
 // `code` is `omp_not_authenticated` or `omp_binary_missing`, or undefined while omp works or
 // the answer is unknown. Sources, in the order they can know:
 //   * a session that just died of an omp sign-out (`Session.errorCode`) sets it at once;
 //   * the api's check (GET /account/runtime/check) confirms or clears it once signed in,
 //     every 5 minutes while visible, when the window regains focus (the operator ran
 //     `omp login` in a terminal and came back, at most once per 30 s), and on `recheck()`.
+// `recheck()` is «Перевірити знову»: it also has the desktop app re-read the login shell's PATH,
+// where a tool installed a minute ago has just been added. So does every check while omp is missing.
 // A check that finds omp working also reads the model catalog if the window still has none: the
 // catalog is empty while omp is missing or signed out, and nothing else asks for it again.
 // Only a coded cause counts. `omp_catalog_unreadable` (omp answered in a format this build does
@@ -36,30 +43,34 @@ function isOmpProblem(code: string | undefined): code is OmpProblem {
 
 export const useOmpCheck = defineStore('omp-check', () => {
   const code = ref<OmpProblem | undefined>(undefined);
+  const report = shallowRef<RuntimeReport | undefined>(undefined);
+  const settled = ref(false);
   const auth = useAuth();
   const store = useOrchestrator();
-  let inflight: Promise<void> | undefined;
+  let inflight: { fresh: boolean; done: Promise<void> } | undefined;
   let lastCheck = 0;
 
-  // The pill names only a sign-out; the blocking notes also act on a missing binary.
-  const signedOut = computed(() => code.value === 'omp_not_authenticated');
   const blocked = computed(() => code.value !== undefined);
 
   // A caller that arrives during a check gets that check's promise, so a button's spinner lasts
-  // until there is an answer.
-  function check(): Promise<void> {
+  // until there is an answer. A fresh one waits for an ordinary check to end and then asks itself:
+  // the running one looks at the old PATH.
+  function check(fresh = code.value === 'omp_binary_missing'): Promise<void> {
     // The local api is guarded: an unauthorised read there signs the user out.
     if (!auth.user) return Promise.resolve();
-    inflight ??= ask().finally(() => {
+    if (inflight) return fresh && !inflight.fresh ? inflight.done.then(() => check(true)) : inflight.done;
+    const done = ask(fresh).finally(() => {
       inflight = undefined;
     });
-    return inflight;
+    inflight = { fresh, done };
+    return done;
   }
 
-  async function ask(): Promise<void> {
+  async function ask(fresh: boolean): Promise<void> {
     lastCheck = Date.now();
     try {
-      const verdict = await api.checkAccountRuntime();
+      const verdict = await api.checkAccountRuntime(fresh);
+      report.value = verdict;
       if (verdict.ok) {
         code.value = undefined;
         await store.loadModels();
@@ -67,6 +78,9 @@ export const useOmpCheck = defineStore('omp-check', () => {
       else if (verdict.code === 'omp_catalog_unreadable') code.value = undefined;
     } catch {
       /* api down or restarting — keep the last answer */
+      report.value = undefined;
+    } finally {
+      settled.value = true;
     }
   }
 
@@ -86,6 +100,8 @@ export const useOmpCheck = defineStore('omp-check', () => {
         () => auth.user?.id,
         (id) => {
           code.value = undefined;
+          report.value = undefined;
+          settled.value = false;
           if (id) void check();
         },
         { immediate: true },
@@ -119,5 +135,5 @@ export const useOmpCheck = defineStore('omp-check', () => {
     { immediate: true },
   );
 
-  return { code, signedOut, blocked, start, recheck: check };
+  return { code, report, settled, blocked, start, recheck: () => check(true) };
 });

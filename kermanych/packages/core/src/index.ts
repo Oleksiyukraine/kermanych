@@ -215,6 +215,17 @@ export {
   type AgentProvider,
 } from "./runtime";
 export {
+  MACHINE_TOOLS,
+  toolInstall,
+  providerTools,
+  type MachineTool,
+  type ToolInstall,
+  type FoundTool,
+  type MissingTool,
+  type ToolStatus,
+  type RuntimeReport,
+} from "./machine-tools";
+export {
   AGENT_LANGUAGES,
   AGENT_LANGUAGE_LABELS,
   isAgentLanguage,
