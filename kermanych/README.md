@@ -31,6 +31,8 @@ worktrees, the RPC bridge — is shared.
   puts elsewhere gets the same `0600`, but a folder that already existed there keeps its mode. When
   the mode cannot be changed (a file system without POSIX permissions, another owner), the api starts
   anyway and logs a `[data-dir]` warning.
+- **The registry has copies** in `~/.kermanych/backups`, with the same tokens in plain text: see
+  [Copies of the registry](#copies-of-the-registry).
 - **Quitting waits for the agents, up to 15 s.** The api stops every `omp` child (the agents', the
   Менеджмент, ЦУК and scheduled chats') and preview before the app exits: stdin EOF, then SIGTERM
   after 1 s and SIGKILL after 4 s to the child's whole process group, so its MCP servers and
@@ -89,6 +91,36 @@ worktrees, the RPC bridge — is shared.
 - **The window** keeps the transcripts of the sessions you opened — at most 12 besides the ones on
   screen — and ignores live output of sessions you have not opened; those load their full history
   when opened. Spec: `docs/specs/2026-11-09-process-memory-disk-cleanup.md`.
+
+## Copies of the registry
+
+Findings, schedules, analytics, tokens and the queue of unsent changes live only in the registry,
+`~/.kermanych/kermanych.sqlite`. The app keeps copies of it in `~/.kermanych/backups` (for a database
+`KERMANYCH_DB` names, in `backups` beside that file). Spec: `docs/specs/2026-12-31-registry-backups.md`.
+
+- **Before an update:** the first start of another version of the installed app copies the registry before
+  it changes the schema. `kermanych-before-update-<UTC time>-<version>.sqlite`, the version being the new
+  one; the last 3 stay. A dev run and a standalone api have no version and make none.
+- **Daily:** when the newest copy of either kind is a day old, right after the start and then while the
+  app runs (it looks once an hour). `kermanych-daily-<UTC time>[-<version>].sqlite`; the last 7 stay.
+- **A copy holds the tokens of the connected services in plain text,** as the registry does. The folder is
+  `0700` and the files `0600`; do not send one to anybody. A token you disconnect stays in the older
+  copies until newer ones replace them.
+- **A copy that fails** (no space, a read-only folder, a damaged registry) does not stop the app: the log
+  gets a `[backups]` warning, and the copies made earlier stay.
+
+**Налаштування → Загальне → Копії даних** (the desktop app) shows when the last copy was made; «Відкрити
+теку» opens the folder.
+
+To restore a copy:
+
+1. Quit Kermanych (<kbd>⌘</kbd><kbd>Q</kbd>; with a scheduled task on, closing the window leaves it
+   running), and any other process that uses the same registry.
+2. In `~/.kermanych`, move `kermanych.sqlite`, `kermanych.sqlite-wal` and `kermanych.sqlite-shm` (the
+   last two are not always there) to another folder. They belong together: a `-wal` left behind can
+   damage the restored file.
+3. Copy the chosen file from `backups` to `~/.kermanych/kermanych.sqlite`.
+4. Start Kermanych. What changed after the copy was made is not in it.
 
 ## Prerequisites
 

@@ -95,6 +95,11 @@ contextBridge.exposeInMainWorld('kermanych', {
     open: () => ipcRenderer.invoke('kermanych:logs:open'),
     tail: () => ipcRenderer.invoke('kermanych:logs:tail'),
   } satisfies KermanychLogsBridge,
+  // The registry's copies (docs/specs/2026-12-31-registry-backups.md).
+  backups: {
+    state: () => ipcRenderer.invoke('kermanych:backups:state'),
+    open: () => ipcRenderer.invoke('kermanych:backups:open'),
+  } satisfies KermanychBackupsBridge,
   updates: {
     packaged,
     state: () => ipcRenderer.invoke('kermanych:update:state'),

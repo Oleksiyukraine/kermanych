@@ -5,6 +5,7 @@ import type { NestExpressApplication } from "@nestjs/platform-express";
 import { AppModule } from "./app.module";
 import { secureDataDir } from "./registry/private-paths";
 import { RegistryService } from "./registry/registry.service";
+import { setAppVersion, type RegistryBackups } from "./registry/registry-backups";
 import { MachineResourcesService } from "./machine/machine-resources.service";
 import { seedDemo } from "./preview/seed";
 import { setBrowserHost, type BrowserHost } from "./browser/browser-host";
@@ -34,6 +35,7 @@ export type { Presence, PresenceProbe } from "./remote/presence";
 export type { ScheduleTrayListener } from "./schedules/schedule-tray";
 export type { PowerEvent, PowerSource } from "./schedules/wake-gate";
 export type { PathRefresh } from "./runtime/path-refresh";
+export type { RegistryBackups } from "./registry/registry-backups";
 // The secret values the api has met, masked in the desktop app's log file (secrets/known-secrets.ts).
 export { knownSecretValues } from "./secrets/known-secrets";
 
@@ -54,8 +56,10 @@ export { knownSecretValues } from "./secrets/known-secrets";
 // `uiKey` is the desktop app's per-launch secret, also handed to its renderer: only a request
 // carrying it (or the current bearer, or a trusted dev-ui Origin) may hand over a session
 // (auth/ui-proof.ts).
+// `version` is the installed app's version (registry/registry-backups.ts): its first start keeps a
+// copy of the registry before the schema changes. A dev run has none.
 export async function bootstrap(
-  opts: { port?: number; browser?: BrowserHost; keepAwake?: KeepAwake; presence?: PresenceProbe; schedules?: ScheduleTrayListener; power?: PowerSource; refreshPath?: PathRefresh; uiKey?: string } = {},
+  opts: { port?: number; browser?: BrowserHost; keepAwake?: KeepAwake; presence?: PresenceProbe; schedules?: ScheduleTrayListener; power?: PowerSource; refreshPath?: PathRefresh; uiKey?: string; version?: string } = {},
 ): Promise<{ app: INestApplication; url: string }> {
   setBrowserHost(opts.browser);
   setKeepAwake(opts.keepAwake);
@@ -63,6 +67,7 @@ export async function bootstrap(
   setScheduleTray(opts.schedules);
   setPowerSource(opts.power);
   setPathRefresh(opts.refreshPath);
+  setAppVersion(opts.version);
   setUiProof(uiProofFor(opts.uiKey, process.env.KERMANYCH_UI_ORIGINS));
   // Before anything writes there; the ledger below is the first.
   secureDataDir();
@@ -106,6 +111,11 @@ export async function bootstrap(
 export function knownProjectIds(app: INestApplication): Set<string> | undefined {
   if (process.env.KERMANYCH_DB) return undefined;
   return new Set(app.get(RegistryService).listProjects().map((p) => p.id));
+}
+
+// The registry's copies, for the desktop app's «Копії даних» row; undefined for a temporary database.
+export function registryBackups(app: INestApplication): RegistryBackups | undefined {
+  return app.get(RegistryService).backups;
 }
 
 // The session browser's live-view cap (docs/specs/2026-12-17-performance-16gb.md, decision 4):

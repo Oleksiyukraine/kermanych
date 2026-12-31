@@ -93,6 +93,19 @@
         </div>
         <AppUpdateStatus v-if="appUpdate.desktop" class="set__note" :state="appUpdate.state" />
       </div>
+      <!-- docs/specs/2026-12-31-registry-backups.md: the desktop app only, and not over a
+           temporary database (`null`). -->
+      <div v-if="hasBackups && backups !== null" class="set__group">
+        <span class="set__label">{{ t('settings.appGeneral.backups') }}</span>
+        <div class="set__row set__row--center">
+          <KSkeleton v-if="backupsPhase === 'skeleton'" variant="line" width="220px" />
+          <span v-else-if="backupsError" class="set__note" role="alert">{{ backupsError }}</span>
+          <span v-else-if="backupsPhase === 'ready'" class="set__note">
+            {{ backups?.lastAt ? t('settings.appGeneral.backupsLast', { at: formatFiring(backups.lastAt, machineTimeZone(), locale) }) : t('settings.appGeneral.backupsNone') }}
+          </span>
+          <KBtn variant="ghost" :loading="openBackups.busy.value" @click="openBackups.run()">{{ t('settings.appGeneral.backupsOpen') }}</KBtn>
+        </div>
+      </div>
     </div>
 
     <!-- ── APP · СПОВІЩЕННЯ ─────────────────────────────────────────────── -->
@@ -704,6 +717,7 @@ import AssistantMascot from 'components/assistant/AssistantMascot.vue';
 import { voiceGatePick, voicePick } from '../lib/voice';
 import { VOICE_GATE_LEVELS, type VoiceGateLevel } from '../lib/voice-gate';
 import { locale } from '../lib/locale';
+import { formatFiring, machineTimeZone } from '../lib/schedules';
 import { sttModelMegabytes, useSttModel } from 'stores/stt-model';
 import {
   changedFields,
@@ -740,6 +754,8 @@ const appUpdate = useAppUpdate();
 const feedback = useFeedback();
 const hasLogs = !!window.kermanych?.logs;
 const openLogs = useAsyncAction(async () => window.kermanych?.logs?.open());
+const hasBackups = !!window.kermanych?.backups;
+const openBackups = useAsyncAction(async () => window.kermanych?.backups?.open());
 const dialog = useSettingsDialog();
 const route = useRoute();
 const router = useRouter();
@@ -1066,6 +1082,27 @@ watch(
     const read = window.kermanych?.notificationsBlocked;
     if (key !== 'app-notifications' || !read || popupsBlocked.value !== undefined) return;
     popupsBlocked.value = await read();
+  },
+  { immediate: true },
+);
+
+// ── DATA COPIES ─────────────────────────────────────────────────────────────
+// Read on every entry to «Загальне»: a copy may have been made since. `undefined` until main
+// answers, `null` over a temporary database.
+const backups = ref<KermanychBackupsState | null | undefined>(undefined);
+const backupsError = ref('');
+const backupsPhase = useLoadPhase(() => backups.value === undefined && !backupsError.value);
+watch(
+  () => section.value.key,
+  async (key) => {
+    const read = window.kermanych?.backups?.state;
+    if (key !== 'app-general' || !read) return;
+    backupsError.value = '';
+    try {
+      backups.value = await read();
+    } catch (e) {
+      backupsError.value = errorText(e);
+    }
   },
   { immediate: true },
 );

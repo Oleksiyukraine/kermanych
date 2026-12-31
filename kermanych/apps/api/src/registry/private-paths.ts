@@ -35,6 +35,12 @@ export function secureDataDir(dir: string = process.env.KERMANYCH_SKILLS_HOME ??
   restrict(dir, DIR_MODE);
 }
 
+// "wx" never opens a file that exists: closing a second descriptor of a database this process has
+// open would drop SQLite's locks on it.
+export function createPrivateFile(path: string): void {
+  closeSync(openSync(path, "wx", FILE_MODE));
+}
+
 // Before the database is opened: its folder, closed when it is Kermanych's own (one KERMANYCH_DB
 // names may be shared, so an existing one keeps its mode), and the file, so that it never exists
 // with the umask's mode. KERMANYCH_SKILLS_HOME does not move the database, so `~/.kermanych` is
@@ -45,9 +51,7 @@ export function prepareDatabase(path: string): void {
   if (own.includes(dir)) secureDataDir(dir);
   else mkdirSync(dir, { recursive: true, mode: DIR_MODE });
   try {
-    // "wx" never opens a file that exists: closing a second descriptor of a database this process
-    // has open would drop SQLite's locks on it.
-    closeSync(openSync(path, "wx", FILE_MODE));
+    createPrivateFile(path);
   } catch {
     /* it exists, or opening the database reports why it cannot */
   }

@@ -187,6 +187,17 @@ declare global {
     // The last lines, masked: at most 200 lines and 32 KB.
     tail: () => Promise<string>;
   }
+  // The registry's copies (docs/specs/2026-12-31-registry-backups.md).
+  interface KermanychBackupsState {
+    // ISO time of the newest copy; null while there is none.
+    lastAt: string | null;
+  }
+  interface KermanychBackupsBridge {
+    // null for a temporary database, which has no copies.
+    state: () => Promise<KermanychBackupsState | null>;
+    // Opens their folder in Finder or the file manager; rejects with the system's reason.
+    open: () => Promise<void>;
+  }
   // Start-up progress main reports to the splash: the local api is starting, then it listens.
   type KermanychBootStatus = 'backend' | 'ready';
   interface Window {
@@ -235,6 +246,9 @@ declare global {
       // Electron only, optional for the same stale-preload reason. Without it «Відкрити теку
       // журналів» and «Додати діагностику» are hidden.
       logs?: KermanychLogsBridge;
+      // Electron only, optional for the same stale-preload reason. Without it the «Копії даних» row
+      // is hidden.
+      backups?: KermanychBackupsBridge;
     };
   }
 }

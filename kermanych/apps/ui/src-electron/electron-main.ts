@@ -6,10 +6,11 @@ import { rm, readdir, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { bootstrap, browserViewsLimit, knownProjectIds, knownSecretValues } from '@kermanych/api';
+import { bootstrap, browserViewsLimit, knownProjectIds, knownSecretValues, registryBackups } from '@kermanych/api';
 import type { Locale, ScheduleTrayState } from '@kermanych/core';
 import type { INestApplication } from '@nestjs/common';
 import { startAppLog } from './app-log';
+import { handleRegistryBackups } from './registry-backups';
 import { closeLoopback, startLoopbackOAuth } from './oauth-loopback';
 import { routeLinksToDefaultBrowser } from './external-links';
 import { htmlToPdf } from './print-pdf';
@@ -95,6 +96,10 @@ const backend = Promise.withResolvers<void>();
 // start-failure window below, so an unobserved rejection here is not a second error.
 backend.promise.catch(() => {});
 ipcMain.handle('kermanych:backend-ready', () => backend.promise);
+handleRegistryBackups(async () => {
+  await backend.promise;
+  return nest && registryBackups(nest);
+});
 
 // What the splash says. Kept so a page that loads after a change (dev reload) still gets it:
 // the status is re-sent on dom-ready, and the preload replays the latest one to late listeners.
@@ -154,7 +159,7 @@ async function startBackend(port: number): Promise<void> {
     const schedules = (s: ScheduleTrayState) => {
       if (!quitting) scheduleTray.update(s);
     };
-    const res = await bootstrap({ port, browser: browsers, keepAwake, uiKey, schedules, presence, power, ...(refreshPath ? { refreshPath } : {}) });
+    const res = await bootstrap({ port, browser: browsers, keepAwake, uiKey, schedules, presence, power, ...(refreshPath ? { refreshPath } : {}), ...(app.isPackaged ? { version: app.getVersion() } : {}) });
     nest = res.app;
     browsers.limitLiveViews(() => browserViewsLimit(res.app));
     backend.resolve();
