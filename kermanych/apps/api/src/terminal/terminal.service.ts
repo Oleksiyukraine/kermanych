@@ -1,7 +1,7 @@
 // apps/api/src/terminal/terminal.service.ts
 import { Injectable, type OnModuleDestroy } from "@nestjs/common";
 import { randomUUID } from "node:crypto";
-import { accessSync, chmodSync, constants, statSync } from "node:fs";
+import { accessSync, chmodSync, constants, realpathSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { spawn, type IPty } from "node-pty";
 import { Terminal } from "@xterm/headless";
@@ -136,7 +136,10 @@ export class TerminalService implements OnModuleDestroy {
     if (!isDirectory(opts.cwd)) throw new TerminalRefusal("cwd_missing", `${opts.cwd} does not exist`);
     const shell = loginShell().file;
     const env = { ...shellEnv(), PAGER: "cat", GIT_PAGER: "cat", AWS_PAGER: "" };
-    const proc = this.spawnPty(shell, ["-l", "-i", "-c", opts.command], opts.cwd, opts.cols ?? 0, opts.rows ?? 0, env);
+    // dash (`/bin/sh` on Debian and Ubuntu) under `-i -c` answers Ctrl+C with a prompt of its own,
+    // and the step would never end. Without `-i` it ends with the interrupted command.
+    const flags = isDash(shell) ? ["-l", "-c"] : ["-l", "-i", "-c"];
+    const proc = this.spawnPty(shell, [...flags, opts.command], opts.cwd, opts.cols ?? 0, opts.rows ?? 0, env);
     return this.register(
       proc,
       { projectId: opts.projectId, cwd: opts.cwd, shell: basename(shell), sessionId: opts.sessionId, stepOf: opts.stepOf },
@@ -293,6 +296,14 @@ function loginShell(): { file: string; args: string[] } {
   if (process.platform === "win32") return { file: process.env.COMSPEC || "cmd.exe", args: [] };
   const file = process.env.SHELL || (process.platform === "darwin" ? "/bin/zsh" : "/bin/bash");
   return { file, args: ["-l"] };
+}
+
+function isDash(file: string): boolean {
+  try {
+    return basename(realpathSync(file)) === "dash";
+  } catch {
+    return false; // no such shell: the spawn reports it
+  }
 }
 
 function shellEnv(): Record<string, string> {

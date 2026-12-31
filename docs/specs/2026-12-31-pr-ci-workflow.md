@@ -34,9 +34,12 @@ The red tests the task listed from open findings are all fixed in `dev` already.
    branch called `patch-1`, and one would cancel the other's run.
 5. **`persist-credentials: false`** on the checkout: the job runs code from pull requests, and
    nothing in it needs git access to the remote.
-6. **dash is not handled in `openStep`.** `dash -i -c` answers Ctrl+C with a prompt of its own
-   instead of exiting. Dropping `-i` for it would make Ctrl+C kill the shell under a program that
-   handles the signal itself (`psql`). The test uses bash; the defect is reported as a finding.
+6. **Under dash a «Крок для людини» runs without `-i`.** `dash -i -c` answers Ctrl+C with a prompt
+   of its own, so the step never ended and the agent got no result; bash and zsh exit. Without
+   `-i` dash ends with the interrupted command. The price, for dash only: after a program that
+   handles Ctrl+C itself (`psql`) dash waits for it to end, then exits by SIGINT, so the rest of
+   the command line does not run and the agent reads code 130. Running such steps in bash instead
+   was rejected: it would ignore the shell the user chose.
 
 ## Changes
 
@@ -47,8 +50,8 @@ The red tests the task listed from open findings are all fixed in `dev` already.
   port. macOS hid it: its `sh` replaces itself with a lone command, dash does not.
 - `apps/api/test/preview.spec.ts`: the service's command keeps `sh` as the leader, so the test
   catches that defect on macOS too.
-- `apps/api/test/human-step.spec.ts`: the steps run in `/bin/bash` with an empty HOME instead of
-  `/bin/sh`, which is dash on Debian and Ubuntu.
+- `apps/api/src/terminal/terminal.service.ts`: `openStep` starts dash without `-i`. The existing
+  Ctrl+C test in `human-step.spec.ts` covers it on Linux, where its `/bin/sh` is dash.
 
 No test is guarded by platform.
 
