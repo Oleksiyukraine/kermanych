@@ -634,6 +634,8 @@ owner's call too.
 | claim an unassigned task | any workspace member |
 | hand over or release an assigned task | its assignee, or the workspace owner |
 | force a stuck task to `stopped` | its assignee, or the workspace owner |
+| delete a task (it goes to the archive), restore one from it | any workspace member |
+| delete an archived task forever | its author, or the workspace owner |
 | move a project to another workspace | a member of **both** |
 
 Nothing disappears by cascade: a workspace that still holds projects cannot be
@@ -1435,6 +1437,11 @@ description or was filed from (`docs/specs/2026-12-23-task-assets.md`). A trigge
 the rows, clients only read them, and the migration fills the table for existing cards. It only
 adds, but «Документ» in the task form and a session's «Документація» read it to mark a document as
 already taken, so push it before shipping a client that knows it: until then no document is marked.
+
+`20261231105000_task_archive.sql` adds the [archive of deleted tasks](#deleted-tasks-архів): the table
+`task_archive`, a trigger on `tasks` that fills it, and the function `restore_archived_task`. It only
+adds, and deletes made by older clients are archived too. Push it before shipping a client that has
+«Архів»: until then the tab shows an error, and a deleted card is lost as before.
 
 `20261113090000_app_feedback.sql` adds the «Надіслати відгук» table `app_feedback` (insert-only
 for the author, `select` for `service_role` only), its rate-limit trigger and the private bucket
@@ -4629,6 +4636,22 @@ everyone else, and refuses even the owner any status other than `stopped`. It on
 corrects the board — it
 cannot stop a session on a machine you do not control, and if that machine is still alive
 it will simply push its real status again.
+
+### Deleted tasks («Архів»)
+
+Deleting a card, from «Агенти» or from its form, moves it to the archive with its text, images, QA
+checklist and reports. An active task has to be stopped first. The board's last tab, **Архів**, lists the deleted
+cards of the project or workspace picked in the sidebar (with nothing picked, of all your projects),
+the last deleted first, with who deleted each and when. Spec: `docs/specs/2026-12-31-task-archive.md`.
+
+- **Повернути**, for any member of the workspace, puts the card back with the same id, author, creation
+  date and status. «Автовиконання» comes back off, so «Посіпака» does not take it, and an assignee who
+  has left the workspace is cleared. A card launched from a Jira, Linear or Plane ticket is linked to the
+  ticket again unless another card has taken it meanwhile.
+- **Видалити назавжди**, for the card's author and the workspace owner, deletes it with its images.
+- Nothing leaves the archive by itself, except with its project: deleting a project deletes its archive.
+- The archive holds cards only. Sessions, branches and worktrees are not touched by a delete or a restore.
+- A card Kermanych files itself and takes back because its launch failed is not archived.
 
 ## Analytics («Аналітика»)
 

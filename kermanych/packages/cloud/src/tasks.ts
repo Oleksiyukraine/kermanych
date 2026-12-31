@@ -664,7 +664,7 @@ export async function forceStopTask(client: SupabaseClient, id: string): Promise
 }
 
 // tasks_guard refuses a delete while old.status is active (`task is active`), which is the
-// other half of Requirement 8.
+// other half of Requirement 8. The database keeps a snapshot of the row (task-archive.ts).
 export async function deleteTask(client: SupabaseClient, id: string): Promise<void> {
   const { error } = await client.from("tasks").delete().eq("id", id);
   if (error) throw new Error(error.message);

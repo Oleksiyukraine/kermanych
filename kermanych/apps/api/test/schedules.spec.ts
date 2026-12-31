@@ -152,7 +152,7 @@ vi.mock("@kermanych/cloud", () => ({
     cards.set(t.id, t);
     return t;
   },
-  deleteTask: async (_c: unknown, id: string) => {
+  discardTask: async (_c: unknown, id: string) => {
     deleted.push(id);
     cards.delete(id);
   },
