@@ -2054,9 +2054,18 @@ export const uk = {
     close: 'Закрити',
     unsupportedTitle: 'Потрібне оновлення',
     unsupportedBody: 'Версія {current} більше не працює зі спільною хмарою. Потрібна версія {minimum} або новіша.',
-    unsupportedDownloading: 'Завантажуємо версію {version}…',
-    unsupportedChecking: 'Шукаємо оновлення…',
     install: 'Встановити й перезапустити',
+    // The check in «Налаштування → Загальне» and the blocking window
+    // (docs/specs/2026-12-31-update-check-and-errors.md).
+    check: 'Перевірити оновлення',
+    retry: 'Спробувати ще раз',
+    checking: 'Шукаємо оновлення…',
+    current: 'У вас остання версія. Перевірено {time}.',
+    requiredCurrent: 'Нової версії ще немає. Перевірено {time}.',
+    downloading: 'Завантажується {version}…',
+    checkFailed: 'Не вдалося перевірити оновлення: {error}',
+    downloadFailed: 'Не вдалося завантажити оновлення: {error}',
+    manual: 'Автоматичне оновлення для цієї збірки недоступне. Нову версію можна завантажити вручну.',
   },
   // «Надіслати відгук» (docs/specs/2026-11-13-feedback-form.md).
   feedback: {
@@ -4865,6 +4874,7 @@ export const uk = {
       awaitingReply: 'Підтверджуєте документ, щоб я починав реалізацію?',
       eyebrow: 'ДИЗАЙН-СИСТЕМА · КЕРМАНИЧ',
       sec: {
+        updates: 'Оновлення застосунку',
         basics: '00 · Основи',
         statuses: '03 · Статуси агента',
         buttons: '04 · Кнопки',
@@ -4957,6 +4967,7 @@ export const uk = {
         save: 'Зберегти',
       },
       cap: {
+        updates: 'AppUpdateAction + AppUpdateStatus — кожен стан апдейтера: ліворуч рядок «Версія» в «Налаштування → Загальне», праворуч текст вікна «Потрібне оновлення».',
         aiMark: 'KAiMark — «ШІ» перед підписом кнопки, яка передає роботу агентові (запускає сесію), у кольорі самої кнопки: primary · secondary · ghost · loading.',
         asyncControls: 'loading — спінер замість гліфа чи каретки, контрол заблокований, aria-busy. Кнопка, на яку натиснули, крутиться одразу; select / chip / checkbox / toggle показують вибране значення, поки воно зберігається (useOptimisticValue).',
         asyncSkeleton: 'KSkeleton — «ще не завантажено»: рядки, картки, абзац, аватар, рядок, блок. Зʼявляється через 150 мс і тримається щонайменше 300 мс (useLoadPhase); empty-state — лише коли дані справді прийшли.',

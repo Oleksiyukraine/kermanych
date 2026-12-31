@@ -62,6 +62,8 @@ export const useAppUpdate = defineStore('app-update', () => {
   const bridge = window.kermanych?.updates;
   // Only a packaged desktop build updates and is gated; a dev run and the web build never are.
   const packaged = bridge?.packaged ?? false;
+  // The desktop app, a dev run included: Settings offers the check there. The web build has none.
+  const desktop = !!bridge;
   const state = ref<KermanychUpdateState>({ phase: 'idle' });
   const minVersion = ref<string | null>(null);
   const whatsNew = ref<WhatsNew | null>(null);
@@ -90,8 +92,14 @@ export const useAppUpdate = defineStore('app-update', () => {
   async function refreshPolicy(): Promise<void> {
     // Unreadable (offline, cloud down) → null → nothing is blocked.
     minVersion.value = await getMinAppVersion(useAuth().client).catch(() => null);
-    // A locked-out app should not wait up to 4 hours for its own next check.
-    if (unsupported.value && state.value.phase === 'idle') await bridge?.check();
+    // A locked-out app should not wait up to an hour for its own next check.
+    if (unsupported.value && !['checking', 'downloading', 'ready'].includes(state.value.phase)) await check();
+  }
+
+  // Ends when main's check does. How it went is `state`, not a rejection: a check that failed shows
+  // where it was asked for, never as a toast.
+  async function check(): Promise<void> {
+    await bridge?.check();
   }
 
   // First launch of a newer version on this machine: a «Центр сповіщень» entry and a toast whose
@@ -155,6 +163,7 @@ export const useAppUpdate = defineStore('app-update', () => {
 
   return {
     packaged,
+    desktop,
     state,
     minVersion,
     unsupported,
@@ -165,6 +174,7 @@ export const useAppUpdate = defineStore('app-update', () => {
     changelog,
     unseenUpdates,
     init,
+    check,
     openReadyNotes,
     openAllNotes,
     openUpdate,
