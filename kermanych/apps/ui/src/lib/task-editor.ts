@@ -283,6 +283,13 @@ export function shapedFields(f: TaskFields): TaskFields {
   return { ...f, ...modesOf(f), repos: [projectId, ...linked], worktree, baseBranch: base };
 }
 
+/** Of the asked fields, those whose stored value differs: a base branch that several repositories or
+ *  an investigation drop is the same on both sides, whatever the form still holds. */
+export function visibleConflicts(mine: TaskFields, theirs: TaskFields, asked: readonly TaskField[]): TaskField[] {
+  const [a, b] = [shapedFields(mine), shapedFields(theirs)];
+  return asked.filter((x) => differs(a, b, x));
+}
+
 // Every column the form owns. A refused estimate (the form does not save it) has none.
 function columnsOf(f: TaskFields): TaskPatch {
   const { projectId, linked, worktree, base } = launchShape(f);
@@ -349,7 +356,7 @@ export function mergeTaskEdit(now: TaskFields, base: TaskFormBase, current: Task
   if (mine.includes('type') && modesOf(now).autoRun) for (const x of others) if (ENDORSED_FIELDS.includes(x)) ask.add(x);
 
   const conflicts = TASK_FIELDS.filter((x) => ask.has(x) && differs(now, theirs, x));
-  if (conflicts.length) return { patch: {}, conflicts };
+  if (visibleConflicts(now, theirs, conflicts).length) return { patch: {}, conflicts };
   // A new type is compared with the row's own flags: an older client could leave two of them on,
   // and the one the form does not show would become the card's type.
   const { deepAnalysis, marketer, autoRun } = current;
@@ -357,7 +364,7 @@ export function mergeTaskEdit(now: TaskFields, base: TaskFormBase, current: Task
   const patch = Object.fromEntries(
     Object.entries(columnsOf(merged)).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(is[k as keyof TaskPatch])),
   ) as TaskPatch;
-  return { patch, conflicts };
+  return { patch, conflicts: [] };
 }
 
 /**

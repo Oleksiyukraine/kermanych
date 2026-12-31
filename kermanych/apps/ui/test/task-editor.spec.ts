@@ -11,6 +11,7 @@ import {
   quickTaskInsert,
   settleConflict,
   taskInsertFromFields,
+  visibleConflicts,
   type TaskEditorOrigin,
   type TaskFields,
 } from '../src/lib/task-editor';
@@ -247,6 +248,19 @@ describe('mergeTaskEdit', () => {
     expect(save({ repos: ['p1', 'p2'] }, { ...card, branch: 'release' }).conflicts).toEqual(['repos', 'baseBranch']);
     // These two do hold together.
     expect(save({ baseBranch: 'release' }, { ...card, marketer: true })).toEqual({ patch: { branch: 'release' }, conflicts: [] });
+  });
+
+  // The base is dropped on both sides: a row with the same value twice is no choice.
+  it('shows only the asked fields whose stored values differ', () => {
+    const twoRepos = { ...card, linkedProjectIds: ['p2'], branch: undefined } as unknown as Task;
+    const shown = (edit: Partial<TaskFields>) => visibleConflicts({ ...fieldsFromCard(card), ...edit }, fieldsFromCard(twoRepos), save(edit, twoRepos).conflicts);
+    expect(shown({ investigation: true })).toEqual(['type', 'repos']);
+    expect(shown({ worktree: false })).toEqual(['repos', 'worktree']);
+  });
+
+  it('does not ask when the only difference is a base neither card keeps', () => {
+    const twoRepos = { ...card, linkedProjectIds: ['p2'], branch: undefined } as unknown as Task;
+    expect(save({ repos: ['p1', 'p2'], baseBranch: 'release', hidden: true }, twoRepos)).toEqual({ patch: { hidden: true }, conflicts: [] });
   });
 
   // Auto-run endorses what the author read: a text changed meanwhile has to be shown first.

@@ -49,8 +49,14 @@ was open. Whoever changed only the estimate used to write back the old name and 
    default for a card that names none; it was saved as the operator's pick before.
 9. **A launch does not ask more than a save does.** «Запустити» runs the merged card, colleagues' changes
    of other fields included.
-10. **Fields left out of a Realtime event keep the value the board holds**; a card the board does not
-    hold is read whole.
+10. **A Realtime event that came without some columns makes the board read the card by id.** Keeping the
+    held value under the event's version was rejected: when the event that changed the text was missed,
+    a stale text would carry a current `updated_at`, and neither the reconcile nor the conditional save
+    would notice. Until the read lands the card keeps its old version, so a save still finds the change.
+11. **The question shows only fields whose stored values differ.** A base branch that several
+    repositories or an investigation drop is the same on both sides.
+12. **«Режим» goes back to «Керманич»** when the card a save brought in cannot run in a native harness
+    (a colleague made it an investigation or added a repository).
 
 Out of scope, as the task says: live co-editing, a history of changes, locking a card. Also left alone:
 
@@ -62,11 +68,11 @@ Out of scope, as the task says: live co-editing, a history of changes, locking a
 
 ## Changes
 
-- `packages/cloud/src/tasks.ts`: `patchTaskAt`, `TaskSave`; `TaskChange.unsent` names the fields a
-  Realtime event left out.
-- `apps/ui/src/lib/task-editor.ts`: `mergeTaskEdit`, `settleConflict`, `shapedFields`, `fieldsCardType`
-  in place of `taskPatchFromFields`.
-- `apps/ui/src/stores/board.ts`: `saveTask`; `addTaskImages` appends through it; `takeChange`.
+- `packages/cloud/src/tasks.ts`: `patchTaskAt`, `TaskSave`; `TaskChange.partial` marks a
+  Realtime event that left columns out.
+- `apps/ui/src/lib/task-editor.ts`: `mergeTaskEdit`, `settleConflict`, `visibleConflicts`, `shapedFields`,
+  `fieldsCardType` in place of `taskPatchFromFields`.
+- `apps/ui/src/stores/board.ts`: `saveTask`; `addTaskImages` appends through it; `reread`.
 - `apps/ui/src/components/tasks/TaskConflictDialog.vue`: the question. In the `#/kit` gallery too.
 - `apps/ui/src/components/tasks/TaskEditor.vue`: saves through them, then shows the server's row. A
   refused save now gives its reason inside the form instead of a toast plus a generic line.
@@ -74,7 +80,7 @@ Out of scope, as the task says: live co-editing, a history of changes, locking a
 
 ## Verification
 
-- `apps/ui`: the typecheck passes; the whole suite passes (1527 tests), with new cases for the patch,
+- `apps/ui`: the typecheck passes; the whole suite passes (1530 tests), with new cases for the patch,
   the conflicts and both answers, the write loop, the images and the Realtime event.
 - `packages/cloud` with a local Supabase stack: the whole suite passes (352 tests), among them a stale
   version that changes nothing and eight simultaneous conditional writes of which one gets through. CI
@@ -93,11 +99,12 @@ Out of scope, as the task says: live co-editing, a history of changes, locking a
 | Both changed the name, I the estimate; «Залишити їхнє» | their name, my estimate |
 | They changed the estimate of a card with a 41 kB text | the form opens with the whole text and it survives a save |
 | They changed the text, I turned «Автовиконання» on | asked about the text; with «Залишити їхнє» auto-run is on with their text |
+| They added a repository, I made the card an investigation; «Залишити їхнє» | asked about the type and the repositories, no row for the base branch; the card stays theirs |
+| They made the card a «Перенесення фічі», I changed the name in the «claude» mode and pressed «Запустити» | my name and their type are saved, and the launch request goes out for «Керманич» (its answer was stubbed) |
 | They deleted the card | the form says the card is gone, and it leaves the board |
 
-Not verified in a browser: «Запустити» after a conflict (no repository was bound on that stack), the
-question about changes that cannot both hold, and attaching images — these rest on unit tests or, for the
-launch, on the code path it shares with «Зберегти».
+Not verified in a browser: a launch that really starts an agent after a conflict, a Realtime event missed
+while the channel was down (a unit test covers it), and attaching images (unit tests).
 
 ## Documentation impact
 

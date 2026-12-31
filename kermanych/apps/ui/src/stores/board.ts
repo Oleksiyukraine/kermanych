@@ -197,22 +197,30 @@ export const useBoard = defineStore('board', () => {
     apply([task], [], true);
   }
 
-  // A Realtime row. The fields the server left out (`unsent`) stay as this store holds them; a card
-  // it does not hold is read whole. Taken as empty, a long description would be gone from the card
-  // after every status push, and the next save of its form would write that over the real one.
-  async function takeChange(task: Task, unsent: readonly (keyof Task)[] | undefined): Promise<void> {
-    if (!unsent) return upsert(task);
-    const held = tasks.value.find((t) => t.id === task.id);
-    if (held) {
-      const kept = Object.fromEntries(unsent.flatMap((k) => (held[k] === undefined ? [] : [[k, held[k]]])));
-      return upsert({ ...task, ...kept });
+  // A Realtime row that came without some columns (`partial`): the card is read by id instead. The
+  // held values must not be put under the event's version — an event that changed them may have been
+  // missed while the channel was down, and a stale text under a current `updated_at` passes both the
+  // reconcile and a conditional save. Until the read lands, or when it fails, the held row keeps its
+  // own version, so either one still finds out. One read per card at a time; an event that arrives
+  // during it gets one more.
+  const rereads = new Map<string, boolean>();
+  async function reread(id: string): Promise<void> {
+    if (rereads.has(id)) {
+      rereads.set(id, true);
+      return;
     }
     const run = scopeRun;
     try {
-      const rows = await cloudListTasksByIds(auth.client, [task.id]);
-      if (run === scopeRun) apply(rows);
+      do {
+        rereads.set(id, false);
+        const rows = await cloudListTasksByIds(auth.client, [id]);
+        if (run !== scopeRun) return;
+        if (rows.length) apply(rows);
+      } while (rereads.get(id));
     } catch {
-      // Not on the board yet; the reconcile brings it.
+      // The card stays as it is; the reconcile sees its version moved.
+    } finally {
+      rereads.delete(id);
     }
   }
 
@@ -416,7 +424,8 @@ export const useBoard = defineStore('board', () => {
       projectIds.value,
       (change: TaskChange) => {
         if (change.kind === 'delete') apply([], [change.taskId]);
-        else void takeChange(change.task, change.unsent);
+        else if (change.partial) void reread(change.task.id);
+        else upsert(change.task);
       },
       (state) => {
         channelState.value = state;

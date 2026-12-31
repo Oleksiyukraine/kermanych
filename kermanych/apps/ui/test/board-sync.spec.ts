@@ -124,21 +124,41 @@ describe('a realtime row with fields left out', () => {
     return board;
   }
 
-  it('keeps what the held card has', async () => {
-    const board = await subscribed([card('t1', T0, { description: 'a long one' })]);
-    onChange!({ kind: 'upsert', task: card('t1', T1, { status: 'thinking' }), unsent: ['description', 'sessionReport'] });
-    expect(board.tasks[0]).toEqual(card('t1', T1, { status: 'thinking', description: 'a long one' }));
+  const partial = (task: Task): TaskChange => ({ kind: 'upsert', task, partial: true });
+
+  // The text was changed while the channel was down, and that event is gone: the held one under the
+  // new version would let a save overwrite it unasked.
+  it('reads the card instead of putting the held text under the new version', async () => {
+    const board = await subscribed([card('t1', T0, { description: 'before' })]);
+    const now = card('t1', T2, { status: 'thinking', description: 'changed while offline' });
+    listTasksByIds.mockResolvedValue([now]);
+    onChange!(partial(card('t1', T2, { status: 'thinking' })));
+    expect(board.tasks[0]).toEqual(card('t1', T0, { description: 'before' }));
+    await settle();
+    expect(listTasksByIds).toHaveBeenCalledWith({}, ['t1']);
+    expect(board.tasks[0]).toEqual(now);
     board.unsubscribe();
   });
 
-  it('reads a card it does not hold', async () => {
-    const board = await subscribed([card('t1', T0)]);
-    const whole = card('t2', T1, { description: 'a long one' });
-    listTasksByIds.mockResolvedValue([whole]);
-    onChange!({ kind: 'upsert', task: card('t2', T1), unsent: ['description'] });
+  it('keeps the held version when the read fails, so the reconcile still sees the change', async () => {
+    const board = await subscribed([card('t1', T0, { description: 'before' })]);
+    listTasksByIds.mockRejectedValue(new Error('offline'));
+    onChange!(partial(card('t1', T1)));
     await settle();
-    expect(listTasksByIds).toHaveBeenCalledWith({}, ['t2']);
-    expect(board.tasks.find((t) => t.id === 't2')).toEqual(whole);
+    expect(board.tasks[0]).toEqual(card('t1', T0, { description: 'before' }));
+    board.unsubscribe();
+  });
+
+  it('reads once more for the events that arrive during a read', async () => {
+    const board = await subscribed([card('t1', T0)]);
+    const last = card('t1', T2, { description: 'last' });
+    listTasksByIds.mockResolvedValueOnce([card('t1', T1, { description: 'first' })]).mockResolvedValueOnce([last]);
+    onChange!(partial(card('t1', T1)));
+    onChange!(partial(card('t1', T2)));
+    onChange!(partial(card('t1', T2)));
+    await settle();
+    expect(listTasksByIds).toHaveBeenCalledTimes(2);
+    expect(board.tasks[0]).toEqual(last);
     board.unsubscribe();
   });
 });

@@ -973,15 +973,15 @@ describe("subscribeTasks", () => {
     ]);
   });
 
-  it("names the fields an UPDATE left out, so the board does not read them as empty", () => {
+  it("marks an UPDATE that left columns out, so the board does not read them as empty", () => {
     const rt = fakeRealtime();
     const seen: unknown[] = [];
     subscribeTasks(rt.client, ["p1"], (c) => seen.push(c));
 
-    const { description: _description, session_report: _report, ...light } = listRow;
+    const { description: _description, ...light } = listRow;
     rt.emit({ eventType: "UPDATE", new: light, old: {} });
 
-    expect(seen).toEqual([{ kind: "upsert", task: expect.objectContaining({ id: "t1" }), unsent: ["description", "sessionReport"] }]);
+    expect(seen).toEqual([{ kind: "upsert", task: expect.objectContaining({ id: "t1" }), partial: true }]);
   });
 
   it("tolerates a DELETE payload carrying only the primary key", () => {

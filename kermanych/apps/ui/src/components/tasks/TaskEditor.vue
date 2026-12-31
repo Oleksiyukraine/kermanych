@@ -533,6 +533,7 @@ import {
   type TaskField,
   type TaskFields,
   type TaskFormBase,
+  visibleConflicts,
   type TaskInsertExtra,
 } from '../../lib/task-editor';
 import { useImageAttach } from '../../composables/useImageAttach';
@@ -1348,7 +1349,8 @@ const conflictRows = computed<ConflictRow[] | undefined>(() => {
   if (!c) return undefined;
   const mine = shapedFields(c.mine);
   const theirs = shapedFields(fieldsFromCard(c.current));
-  return c.fields.map((field) => ({ field, label: fieldLabel(field), theirs: fieldText(theirs, field), mine: fieldText(mine, field) }));
+  // The rest of `c.fields` is settled by the same answer, but there is nothing to choose between.
+  return visibleConflicts(mine, theirs, c.fields).map((field) => ({ field, label: fieldLabel(field), theirs: fieldText(theirs, field), mine: fieldText(mine, field) }));
 });
 function fieldLabel(field: TaskField): string {
   const labels: Record<TaskField, string> = {
@@ -1446,6 +1448,8 @@ function show(f: TaskFields): void {
   }
   title.value = f.title;
   apply(f);
+  // Their type or repositories may rule out the harness this form was going to launch in.
+  if (modeBlockReason(mode.value)) mode.value = 'managed';
 }
 
 // Writes the operator's edit onto the stored card and shows the row the server answered with. A

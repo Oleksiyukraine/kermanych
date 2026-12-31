@@ -686,10 +686,10 @@ export async function deleteTask(client: SupabaseClient, id: string): Promise<vo
 // board reconciles instead: on (re)subscribe, on visibilitychange and on a slow timer it
 // compares listTaskVersions with what it holds (see the board store).
 //
-// `unsent` names the fields an UPDATE left out: Postgres does not log a large value it did not
-// change (TOAST), so a status push on a card with a long description arrives without the
-// description. Verified live against a local stack. Such a field is «as it was», never «empty».
-export type TaskChange = { kind: "upsert"; task: Task; unsent?: (keyof Task)[] } | { kind: "delete"; taskId: string };
+// `partial`: the UPDATE left columns out. Postgres does not log a large value it did not change
+// (TOAST), so a status push on a card with a long description arrives without the description.
+// Verified live against a local stack. What is missing is unknown, never «empty».
+export type TaskChange = { kind: "upsert"; task: Task; partial?: true } | { kind: "delete"; taskId: string };
 
 // The four states realtime-js hands to a subscribe() callback.
 export type TaskChannelState = "SUBSCRIBED" | "TIMED_OUT" | "CLOSED" | "CHANNEL_ERROR";
@@ -700,11 +700,6 @@ export type TaskChannelState = "SUBSCRIBED" | "TIMED_OUT" | "CLOSED" | "CHANNEL_
 // `authenticated` has SELECT), so a filterless binding is safe for row data, just chattier:
 // it also carries bare DELETE ids for projects the subscriber cannot read.
 export const REALTIME_IN_FILTER_MAX = 100;
-
-// A column's key on `Task`: every list column is its camelCase twin (toTask).
-function taskKey(column: string): keyof Task {
-  return column.replace(/_(\w)/g, (_, c: string) => c.toUpperCase()) as keyof Task;
-}
 
 export function tasksFilter(projectIds: string[]): string | undefined {
   if (projectIds.length > REALTIME_IN_FILTER_MAX) return undefined;
@@ -743,8 +738,8 @@ export function subscribeTasks(
         return;
       }
       const row = payload.new as TaskRow;
-      const unsent = TASK_LIST_COLUMN_NAMES.filter((c) => row[c as keyof TaskRow] === undefined);
-      onChange({ kind: "upsert", task: toTask(row), ...(unsent.length ? { unsent: unsent.map(taskKey) } : {}) });
+      const partial = TASK_LIST_COLUMN_NAMES.some((c) => row[c as keyof TaskRow] === undefined);
+      onChange({ kind: "upsert", task: toTask(row), ...(partial ? { partial } : {}) });
     },
   );
   // A binding the server refuses (a `select` column the role cannot read, a table not in the
