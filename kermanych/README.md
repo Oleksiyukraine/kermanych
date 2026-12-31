@@ -843,9 +843,14 @@ finding or on a test run's problems, and a ЦТ slip's «Створити зад
   The same question comes when both changes cannot hold together (they added a repository, you made
   the card an investigation) and when you allow «Автовиконання» on a card whose content somebody
   changed meanwhile. The write goes only onto the version of the row it was computed from
-  (`updated_at`), so a third edit in between is asked about too. «Запустити» saves the same way and
-  runs the card as saved, a colleague's changes included. Issues of Jira, Linear and Plane have
-  editors of their own, without this check. Spec: `docs/specs/2026-12-31-concurrent-card-edits.md`.
+  (`updated_at`), so a third edit in between is asked about too. «Запустити» asks more: it checks the
+  card on the server, and when somebody changed what the agent is to do or where (name, text, model,
+  effort, repositories, branch settings), the same question comes first, even if you changed
+  nothing. After the answer the launch goes on with the values you kept. Their change of the
+  estimate, «Приховати з дошки» or the type does not stop it by itself. Issues of Jira, Linear and
+  Plane have editors of their own, without this check. Specs:
+  `docs/specs/2026-12-31-concurrent-card-edits.md`,
+  `docs/specs/2026-12-31-confirm-launch-on-concurrent-edits.md`.
 - **After «Створити»** you stay where you were: «Агенти» switches to «Задачі», «Дошка» shows the
   card, anywhere else a toast offers «Відкрити».
 - **«Куди: Дошка / Jira / Plane»** is at the top of the right column of every new task — an

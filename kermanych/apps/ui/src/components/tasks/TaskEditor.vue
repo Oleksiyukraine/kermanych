@@ -1453,15 +1453,16 @@ function show(f: TaskFields): void {
 }
 
 // Writes the operator's edit onto the stored card and shows the row the server answered with. A
-// field two people changed opens the question instead: `undefined`, and nothing was written.
+// field two people changed, or for a launch any content somebody else changed, opens the question
+// instead: `undefined`, and nothing was written.
 async function saveCard(base: TaskFormBase, launch: boolean): Promise<Task | undefined> {
   const mine = formNow();
   const saved = await board.saveTask(base.card, (current) => {
-    const edit = mergeTaskEdit(mine, base, current);
+    const edit = mergeTaskEdit(mine, base, current, launch);
     if (!edit.conflicts.length) return edit.patch;
     conflict.value = { launch, current, fields: edit.conflicts, mine };
     return undefined;
-  });
+  }, launch);
   if (!saved) return undefined;
   conflict.value = undefined;
   draft.discard();

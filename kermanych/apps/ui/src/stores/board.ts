@@ -585,13 +585,19 @@ export const useBoard = defineStore('board', () => {
   // leave the decision to the operator. Resolves with the row as the server has it, `undefined`
   // when `patchFor` stopped; a refusal is thrown, for the form to show. Not optimistic: until the
   // answer nobody knows which of two edits the card holds.
-  async function saveTask(base: Task, patchFor: (current: Task) => TaskPatch | undefined): Promise<Task | undefined> {
+  // An empty patch sends nothing, so it learns of nobody's change. `fresh` (a launch) has the card
+  // read first in that case, and `patchFor` decides on the row the agent would start from.
+  async function saveTask(base: Task, patchFor: (current: Task) => TaskPatch | undefined, fresh = false): Promise<Task | undefined> {
     let current = base;
+    let fromServer = !fresh;
     for (let attempt = 0; attempt < SAVE_ATTEMPTS; attempt++) {
       const patch = patchFor(current);
       if (!patch) return undefined;
-      if (!Object.keys(patch).length) return current;
-      const answer = await cloudPatchTaskAt(auth.client, base.id, patch, current.updatedAt);
+      const empty = !Object.keys(patch).length;
+      if (empty && fromServer) return current;
+      const answer = empty
+        ? { saved: false as const, current: await cloudGetTask(auth.client, base.id) }
+        : await cloudPatchTaskAt(auth.client, base.id, patch, current.updatedAt);
       if (answer.saved) {
         upsertFull(answer.task);
         if (patch.description !== undefined || patch.title !== undefined || patch.projectId !== undefined) forgetDocReferences();
@@ -602,6 +608,7 @@ export const useBoard = defineStore('board', () => {
         throw new Error(globalTr.t('board.notify.cardGone'));
       }
       current = answer.current;
+      fromServer = true;
       upsertFull(current);
     }
     throw new Error(globalTr.t('board.notify.cardBusy'));
