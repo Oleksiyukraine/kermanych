@@ -253,7 +253,8 @@ const TASK_FIELDS = Object.keys(FIELD_KEYS) as TaskField[];
 // the base, an investigation works in one repository.
 const SHAPE_FIELDS: readonly TaskField[] = ['type', 'repos', 'baseBranch', 'worktree'];
 
-// What tasks_guard() counts as the content auto-run endorses, of the fields this form has.
+// What tasks_guard() counts as the content auto-run endorses, of the fields this form has. A launch
+// from the form endorses the same.
 const ENDORSED_FIELDS: readonly TaskField[] = TASK_FIELDS.filter((x) => x !== 'type' && x !== 'estimate' && x !== 'hidden');
 
 function pickFields(f: TaskFields, of: readonly TaskField[]): Partial<TaskFields> {
@@ -331,29 +332,32 @@ export type TaskEdit = { patch: TaskPatch; conflicts: TaskField[] };
  * not sent, a cleared one travels as '' / `null` / `[]` (an absent key means «leave the column
  * alone»), and a column sent without need can make tasks_guard() refuse the whole save.
  *
- * A field is a conflict when both sides changed it and to different values. Two more cases would
+ * A field is a conflict when both sides changed it and to different values. Three more cases would
  * lose or approve something nobody was shown, and are asked about as well:
  * - their change and the operator's cannot both hold (they added a repository, the operator made
  *   the card an investigation, which has one);
  * - the operator turns auto-run on, which endorses the card's content for an unattended run, and
- *   the content is no longer what the form shows.
+ *   the content is no longer what the form shows;
+ * - the save goes on to start the agent (`launch`), which endorses the content the same way.
  */
-export function mergeTaskEdit(now: TaskFields, base: TaskFormBase, current: Task): TaskEdit {
+export function mergeTaskEdit(now: TaskFields, base: TaskFormBase, current: Task, launch = false): TaskEdit {
   const before = fieldsFromCard(base.card);
   const theirs = fieldsFromCard(current);
   const mine = TASK_FIELDS.filter((x) => differs(now, base.fields, x));
   const others = TASK_FIELDS.filter((x) => differs(theirs, before, x));
-  const merged: TaskFields = { ...theirs, ...pickFields(now, mine) };
+  // Content the operator endorses is theirs to answer for, edited or not.
+  const endorses = launch || (mine.includes('type') && modesOf(now).autoRun);
+  const held = TASK_FIELDS.filter((x) => mine.includes(x) || (endorses && others.includes(x) && ENDORSED_FIELDS.includes(x)));
+  const merged: TaskFields = { ...theirs, ...pickFields(now, held) };
 
-  const ask = new Set(others.filter((x) => mine.includes(x)));
-  const myShape = SHAPE_FIELDS.filter((x) => mine.includes(x));
+  const ask = new Set(others.filter((x) => held.includes(x)));
+  const myShape = SHAPE_FIELDS.filter((x) => held.includes(x));
   const theirShape = SHAPE_FIELDS.filter((x) => others.includes(x));
   if (myShape.length && theirShape.length) {
     const kept = shapedFields(merged);
-    const lost = myShape.some((x) => differs(kept, shapedFields(now), x)) || theirShape.some((x) => !mine.includes(x) && differs(kept, shapedFields(theirs), x));
+    const lost = myShape.some((x) => differs(kept, shapedFields(now), x)) || theirShape.some((x) => !held.includes(x) && differs(kept, shapedFields(theirs), x));
     if (lost) for (const x of [...myShape, ...theirShape]) ask.add(x);
   }
-  if (mine.includes('type') && modesOf(now).autoRun) for (const x of others) if (ENDORSED_FIELDS.includes(x)) ask.add(x);
 
   const conflicts = TASK_FIELDS.filter((x) => ask.has(x) && differs(now, theirs, x));
   if (visibleConflicts(now, theirs, conflicts).length) return { patch: {}, conflicts };

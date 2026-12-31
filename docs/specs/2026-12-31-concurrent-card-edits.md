@@ -48,7 +48,8 @@ was open. Whoever changed only the estimate used to write back the old name and 
 8. **The base branch the form fills in by itself is not a change.** The picker shows the project's
    default for a card that names none; it was saved as the operator's pick before.
 9. **A launch does not ask more than a save does.** «Запустити» runs the merged card, colleagues' changes
-   of other fields included.
+   of other fields included. *Superseded by `2026-12-31-confirm-launch-on-concurrent-edits.md`: a launch
+   asks about any content somebody else changed.*
 10. **A Realtime event that came without some columns makes the board read the card by id.** Keeping the
     held value under the event's version was rejected: when the event that changed the text was missed,
     a stale text would carry a current `updated_at`, and neither the reconcile nor the conditional save

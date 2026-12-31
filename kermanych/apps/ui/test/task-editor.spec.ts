@@ -154,10 +154,10 @@ describe('mergeTaskEdit', () => {
     estimateMinutes: 90,
     linkedProjectIds: [],
   });
-  /** The form opened on `on`, edited by `edit`, saved over `current`. */
-  function save(edit: Partial<TaskFields>, current: Task = card, on: Task = card) {
+  /** The form opened on `on`, edited by `edit`, saved over `current`; `launch`: by «Запустити». */
+  function save(edit: Partial<TaskFields>, current: Task = card, on: Task = card, launch = false) {
     const opened = fieldsFromCard(on);
-    return mergeTaskEdit({ ...opened, ...edit }, { card: on, fields: opened }, current);
+    return mergeTaskEdit({ ...opened, ...edit }, { card: on, fields: opened }, current, launch);
   }
   const patchOf = (edit: Partial<TaskFields>, on: Task = card) => save(edit, on, on).patch;
 
@@ -267,6 +267,54 @@ describe('mergeTaskEdit', () => {
   it('asks before auto-run is allowed for content the form does not show', () => {
     expect(save({ autoRun: true }, { ...card, description: 'rm -rf, but politely' }).conflicts).toEqual(['text']);
     expect(save({ autoRun: true }, { ...card, estimateMinutes: 240 })).toEqual({ patch: { autoRun: true }, conflicts: [] });
+  });
+
+  describe('a launch', () => {
+    const launch = (edit: Partial<TaskFields>, current: Task) => save(edit, current, card, true);
+
+    it('asks about content somebody else changed, though the operator changed nothing or another field', () => {
+      const changed = { ...card, description: 'their text' };
+      expect(launch({}, changed)).toEqual({ patch: {}, conflicts: ['text'] });
+      expect(launch({ model: 'sonnet-5' }, changed)).toEqual({ patch: {}, conflicts: ['text'] });
+      expect(launch({}, { ...changed, title: 'Theirs', estimateMinutes: 240 }).conflicts).toEqual(['title', 'text']);
+    });
+
+    it('does not stop for the estimate, «hidden» or the type', () => {
+      expect(launch({}, { ...card, estimateMinutes: 240, hidden: true, deepAnalysis: true })).toEqual({ patch: {}, conflicts: [] });
+      expect(launch({ title: 'x' }, { ...card, estimateMinutes: 240 })).toEqual({ patch: { title: 'x' }, conflicts: [] });
+    });
+
+    it('does not ask when both made the same change', () => {
+      expect(launch({ text: 'same' }, { ...card, description: 'same' })).toEqual({ patch: {}, conflicts: [] });
+    });
+
+    it('a save of the same edit still merges without a question', () => {
+      expect(save({ model: 'sonnet-5' }, { ...card, description: 'their text' })).toEqual({ patch: { model: 'sonnet-5' }, conflicts: [] });
+    });
+
+    // Their new type leaves room for one repository: «mine» about the repositories alone would be lost.
+    it('asks about their type too when the operator\'s repositories cannot hold under it', () => {
+      const two = { ...card, linkedProjectIds: ['p2'], branch: undefined } as unknown as Task;
+      const theirs = { ...two, linkedProjectIds: [], kind: 'investigation' } as unknown as Task;
+      const opened = fieldsFromCard(two);
+      const base = { card: two, fields: opened };
+      const { conflicts } = mergeTaskEdit(opened, base, theirs, true);
+      expect(conflicts).toEqual(['type', 'repos']);
+      const mine = settleConflict(opened, base, theirs, conflicts, 'mine');
+      expect(mergeTaskEdit(mine.now, mine.base, theirs, true)).toEqual({ patch: { linkedProjectIds: ['p2'], kind: '' }, conflicts: [] });
+    });
+
+    it('goes on with the content the answer picked, and asks again about a third change', () => {
+      const opened = fieldsFromCard(card);
+      const base = { card, fields: opened };
+      const changed = { ...card, description: 'their text' };
+      const mine = settleConflict(opened, base, changed, ['text'], 'mine');
+      expect(mergeTaskEdit(mine.now, mine.base, changed, true)).toEqual({ patch: { description: 'wire GitHub OAuth' }, conflicts: [] });
+      const theirs = settleConflict(opened, base, changed, ['text'], 'theirs');
+      expect(theirs.now.text).toBe('their text');
+      expect(mergeTaskEdit(theirs.now, theirs.base, changed, true)).toEqual({ patch: {}, conflicts: [] });
+      expect(mergeTaskEdit(theirs.now, theirs.base, { ...changed, description: 'third text' }, true).conflicts).toEqual(['text']);
+    });
   });
 
   describe('settleConflict', () => {

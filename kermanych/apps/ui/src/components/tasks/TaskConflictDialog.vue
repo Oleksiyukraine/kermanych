@@ -1,6 +1,7 @@
 <template>
-  <!-- «Чиє лишити»: two people changed the same fields of one card
-       (docs/specs/2026-12-31-concurrent-card-edits.md, decision 4). Closing it goes back to the
+  <!-- «Чиє лишити»: the card no longer matches the form in these fields
+       (docs/specs/2026-12-31-concurrent-card-edits.md, decision 4; for «Запустити»,
+       docs/specs/2026-12-31-confirm-launch-on-concurrent-edits.md). Closing it goes back to the
        form; nothing is written until one of the two is picked. -->
   <KModal :model-value="!!conflicts" :title="t('taskEditor.conflict.title')" width="760px" :persistent="!!saving" @update:model-value="(open: boolean) => { if (!open) emit('cancel'); }">
     <p class="task-conflict__intro">{{ t('taskEditor.conflict.intro') }}</p>
@@ -23,7 +24,7 @@
 </template>
 
 <script lang="ts">
-/** One field both sides changed, in the words the form uses; '' is a blank value. */
+/** One field to choose between, in the words the form uses; '' is a blank value. */
 export type ConflictRow = { field: string; label: string; theirs: string; mine: string };
 </script>
 

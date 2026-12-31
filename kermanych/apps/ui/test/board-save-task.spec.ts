@@ -2,13 +2,16 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import type { Task, TaskPatch, TaskSave } from '@kermanych/cloud';
 import { useBoard } from '../src/stores/board';
+import { fieldsFromCard, mergeTaskEdit } from '../src/lib/task-editor';
 
 // docs/specs/2026-12-31-concurrent-card-edits.md: the write loop behind the task form's save.
 const patchTaskAt = vi.fn<(client: unknown, id: string, patch: TaskPatch, updatedAt: string) => Promise<TaskSave>>();
+const getTask = vi.fn<(client: unknown, id: string) => Promise<Task | undefined>>();
 
 vi.mock('@kermanych/cloud', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   patchTaskAt: (client: unknown, id: string, patch: TaskPatch, updatedAt: string) => patchTaskAt(client, id, patch, updatedAt),
+  getTask: (client: unknown, id: string) => getTask(client, id),
 }));
 vi.mock('../src/stores/auth', () => ({ useAuth: () => ({ user: { id: 'u1' }, ready: Promise.resolve(), client: {} }) }));
 vi.mock('../src/stores/projects', () => ({ useProjects: () => ({ projects: [], load: vi.fn() }) }));
@@ -36,6 +39,7 @@ describe('board.saveTask', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
     patchTaskAt.mockReset();
+    getTask.mockReset();
   });
 
   it('starts over on the row somebody else left, and shows what the server answered', async () => {
@@ -71,6 +75,46 @@ describe('board.saveTask', () => {
   it('sends no request for an empty patch', async () => {
     expect(await useBoard().saveTask(version(0), () => ({}))).toEqual(version(0));
     expect(patchTaskAt).not.toHaveBeenCalled();
+    expect(getTask).not.toHaveBeenCalled();
+  });
+
+  // docs/specs/2026-12-31-confirm-launch-on-concurrent-edits.md: «Запустити» on an untouched form.
+  describe('for a launch with nothing to write', () => {
+    const opened = version(0, { description: 'my text' });
+    const base = { card: opened, fields: fieldsFromCard(opened) };
+    const launch = (asked: string[][]) =>
+      useBoard().saveTask(
+        opened,
+        (current) => {
+          const edit = mergeTaskEdit(base.fields, base, current, true);
+          if (!edit.conflicts.length) return edit.patch;
+          asked.push(edit.conflicts);
+          return undefined;
+        },
+        true,
+      );
+
+    it('finds the text a colleague changed before the agent starts on it', async () => {
+      getTask.mockResolvedValueOnce(version(1, { description: 'their text' }));
+      const asked: string[][] = [];
+      expect(await launch(asked)).toBeUndefined();
+      expect(asked).toEqual([['text']]);
+      expect(patchTaskAt).not.toHaveBeenCalled();
+    });
+
+    it('goes on with the row as the server has it when only the estimate changed', async () => {
+      const theirs = version(1, { description: 'my text', estimateMinutes: 60 });
+      getTask.mockResolvedValueOnce(theirs);
+      const asked: string[][] = [];
+      expect(await launch(asked)).toEqual(theirs);
+      expect(asked).toEqual([]);
+      expect(getTask).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not start an agent for a deleted card', async () => {
+      getTask.mockResolvedValueOnce(undefined);
+      await expect(launch([])).rejects.toThrow('board.notify.cardGone');
+    });
   });
 
   it('takes a card deleted meanwhile off the board and says so', async () => {
