@@ -18,9 +18,12 @@ const { getDocIndexState, indexProjectDocs } = vi.hoisted(() => ({
 
 vi.mock("@kermanych/cloud", () => ({ getDocIndexState, indexProjectDocs }));
 
+import { DOC_CHUNKER_VERSION } from "@kermanych/core";
 import { DocIndexService } from "../src/docs/doc-index.service";
 
 const sha = (s: string): string => createHash("sha256").update(s).digest("hex");
+// What the index state holds for a file indexed by the current chunker.
+const current = (s: string): string => `${DOC_CHUNKER_VERSION}:${sha(s)}`;
 
 // A tiny virtual checkout: folder -> path -> file content.
 type Vfs = Record<string, Record<string, string>>;
@@ -81,7 +84,7 @@ describe("DocIndexService.reindex — incremental", () => {
     // in the index but no longer on disk (deleted).
     getDocIndexState.mockResolvedValue(
       state([
-        { folder: "docs", path: "a.md", fileHash: sha("# A\nunchanged body") },
+        { folder: "docs", path: "a.md", fileHash: current("# A\nunchanged body") },
         { folder: "docs", path: "b.md", fileHash: "stale" },
         { folder: "docs", path: "c.md", fileHash: "whatever" },
       ]),
@@ -101,11 +104,34 @@ describe("DocIndexService.reindex — incremental", () => {
 
   it("does not call the Edge Function at all when nothing changed", async () => {
     const vfs: Vfs = { docs: { "a.md": "# A\nbody" } };
-    getDocIndexState.mockResolvedValue(state([{ folder: "docs", path: "a.md", fileHash: sha("# A\nbody") }]));
+    getDocIndexState.mockResolvedValue(state([{ folder: "docs", path: "a.md", fileHash: current("# A\nbody") }]));
 
     const res = await makeService(vfs, ["docs"]).reindex("p1");
     expect(indexProjectDocs).not.toHaveBeenCalled();
     expect(res).toMatchObject({ indexedFiles: 0, deletedFiles: 0, unchangedFiles: 1 });
+  });
+
+  it("re-indexes an unchanged file chunked by another version, once", async () => {
+    const text = "# A\nbody";
+    const vfs: Vfs = { docs: { "first.md": text, "older.md": text, "current.md": text } };
+    getDocIndexState.mockResolvedValue(
+      state([
+        { folder: "docs", path: "first.md", fileHash: sha(text) }, // before the version was recorded
+        { folder: "docs", path: "older.md", fileHash: `${DOC_CHUNKER_VERSION - 1}:${sha(text)}` },
+        { folder: "docs", path: "current.md", fileHash: current(text) },
+      ]),
+    );
+    const svc = makeService(vfs, ["docs"]);
+    expect(await svc.reindex("p1")).toMatchObject({ indexedFiles: 2, unchangedFiles: 1 });
+    const { upserts } = indexProjectDocs.mock.calls[0]![1];
+    expect(upserts.map((u) => u.path)).toEqual(["first.md", "older.md"]);
+
+    // The next run diffs against what this one wrote, and finds nothing to do.
+    getDocIndexState.mockResolvedValue(
+      state([{ folder: "docs", path: "current.md", fileHash: current(text) }, ...upserts]),
+    );
+    expect(await svc.reindex("p1")).toMatchObject({ indexedFiles: 0, unchangedFiles: 3 });
+    expect(indexProjectDocs).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -114,8 +140,8 @@ describe("DocIndexService.reindex — full", () => {
     const vfs: Vfs = { docs: { "a.md": "# A\nbody", "b.md": "# B\nbody" } };
     getDocIndexState.mockResolvedValue(
       state([
-        { folder: "docs", path: "a.md", fileHash: sha("# A\nbody") }, // hash matches, but full ignores that
-        { folder: "docs", path: "b.md", fileHash: sha("# B\nbody") },
+        { folder: "docs", path: "a.md", fileHash: current("# A\nbody") }, // hash matches, but full ignores that
+        { folder: "docs", path: "b.md", fileHash: current("# B\nbody") },
       ]),
     );
 

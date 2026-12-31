@@ -1,3 +1,4 @@
+import type { RestartHold } from "./restart-resume";
 import type { RpcEvent, SessionStatus } from "./types";
 
 export type StatusState = { status: SessionStatus; currentTool?: string; prior?: SessionStatus };
@@ -45,6 +46,16 @@ export function awaitsReply(s: { status: SessionStatus; awaitingReply?: unknown 
  */
 export function shownStatus(s: { status: SessionStatus; awaitingReply?: unknown }): SessionStatus {
   return awaitsReply(s) ? "waiting_input" : s.status;
+}
+
+/**
+ * An error of the model's provider ended the agent's turn
+ * (docs/specs/2026-12-31-stop-session-on-provider-error.md). The session rests at `stopped` like
+ * any interrupted one, but the operator did not stop it: every surface that marks, orders or
+ * announces a failure counts it as one.
+ */
+export function turnFailed(s: { status: SessionStatus; restartHold?: RestartHold }): boolean {
+  return s.status === "stopped" && s.restartHold === "failed";
 }
 
 export function reduceStatus(s: StatusState, e: RpcEvent): StatusState {

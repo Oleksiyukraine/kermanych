@@ -80,6 +80,8 @@ export type NoticeCode =
   | "restart_cut_cap" // supervisor.service.ts — a cut turn was not continued: the automatic continues in a row ran out (params: { max })
   | "turn_died" // supervisor.service.ts — the agent's process exited mid-turn, its reason no longer known (params: none)
   | "turn_died_reason" // … with the reason it gave (params: { reason })
+  | "turn_failed" // supervisor.service.ts — an error of the model's provider ended the turn, its text not known (params: none)
+  | "turn_failed_reason" // … with the provider's words (params: { reason })
   | "turn_restarted" // supervisor.service.ts — the operator restarted the agent mid-turn (params: none)
   | "turn_unfinished" // supervisor.service.ts — an interrupted turn whose session then failed to wake (params: none)
   | "session_continued" // supervisor.service.ts — the operator pressed «Продовжити» on a stopped session (params: none)
@@ -355,6 +357,8 @@ export const NOTICE_CODES = [
   "restart_cut_cap",
   "turn_died",
   "turn_died_reason",
+  "turn_failed",
+  "turn_failed_reason",
   "turn_restarted",
   "turn_unfinished",
   "session_continued",

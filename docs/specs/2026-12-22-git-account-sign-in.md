@@ -146,7 +146,9 @@ Settled with the operator.
 16. **Agents ask for the token at each git call.** A session on the account gets, scoped to
     each https `origin` as today, a credential helper that asks the local api
     (`KERMANYCH_MCP_URL` + the session's bearer) for the current token and the provider's
-    username. The token is never in the agent's environment or `.omp/secrets.yml`. A session
+    username. The token is never in the agent's environment or `.omp/secrets.yml` (superseded for
+    `.omp/secrets.yml` by `2026-12-31-mask-git-account-token.md`: the token is listed there, so omp
+    hides it from the model). A session
     on `GIT_TOKEN` keeps today's helper unchanged. Native sessions on the account get the same
     helper (today they get nothing; a native session of a `GIT_TOKEN` project stays as today).
     When the api is not running the helper answers nothing and git falls back to the machine's

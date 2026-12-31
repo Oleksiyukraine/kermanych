@@ -24,6 +24,13 @@ worktrees, the RPC bridge — is shared.
 
 ## Processes and disk housekeeping
 
+- **Only your OS account can read the data.** `~/.kermanych` holds the tokens of the connected
+  services in plain text (`kermanych.sqlite`), so every start of the api sets the folder (and the one
+  `KERMANYCH_SKILLS_HOME` names, if it is set) to `0700`, and the database with its `-wal` and `-shm`
+  to `0600`; an install made before this is corrected by its next start. A database `KERMANYCH_DB`
+  puts elsewhere gets the same `0600`, but a folder that already existed there keeps its mode. When
+  the mode cannot be changed (a file system without POSIX permissions, another owner), the api starts
+  anyway and logs a `[data-dir]` warning.
 - **Quitting waits for the agents, up to 15 s.** The api stops every `omp` child (the agents', the
   Менеджмент, ЦУК and scheduled chats') and preview before the app exits: stdin EOF, then SIGTERM
   after 1 s and SIGKILL after 4 s to the child's whole process group, so its MCP servers and
@@ -255,7 +262,9 @@ only omp is checked.
 
 When the subscription's rate-limit window runs out (Anthropic answers `429 rate_limit_error` with a
 `retry-after`; omp itself retries waits of up to 5 minutes and gives up on longer ones), a managed
-session's turn no longer settles at «готово» (spec: `docs/specs/2026-12-03-usage-limit-pause.md`):
+session's turn no longer settles at «готово» (spec: `docs/specs/2026-12-03-usage-limit-pause.md`).
+Any other error of the provider stops the turn instead of pausing it
+([interrupted turns](#interrupted-turns)):
 
 - **It pauses.** The session rests at `paused_limit` («пауза на ліміті»), its card in «В роботі».
   It holds no agent slot, so other work can start. The log says when it continues; the status line
@@ -340,6 +349,14 @@ its log back, and does not finish the work (spec:
 - **The agent's process died mid-turn.** The session reads «помилка»; the wake after it rests it at
   «зупинено», and the log says that the process cut the turn and what it reported (its words are kept
   until the app restarts).
+- **An error of the model's provider ended the turn** — a model it refuses, a provider that is down, a
+  stream that broke once omp's own retries ran out (spec:
+  `docs/specs/2026-12-31-stop-session-on-provider-error.md`). The session rests at «зупинено», not at
+  «готово», with the provider's words in the log and in the status line's tooltip, and Kermanych does
+  not try again by itself. It counts as a failure where you are told of one: the red dot, the top of
+  «Агенти», the Dock and the pop-up, a notification on the phone. «Створити ПР» or «Закоміти» that
+  was under way goes on with the next turn. A «Посіпака» or a «Розклад» run ends as failed with that
+  text, «Ревізор»'s check ends like one whose reviewer crashed, and a «Тестування» run as an error.
 - **«Перезапустити» on a stalled turn** starts a fresh process and rests the session at «зупинено»
   with a note in the log. Nothing goes on by itself: a turn that hangs every time would hang again.
 - **A wake or a launch that failed with no turn cut** leaves «помилка», and the next successful wake
@@ -680,7 +697,7 @@ most urgent state shows, and hovering the row lists all of them:
 | --- | --- |
 | pulsing orange pill with a number | agents waiting for your answer: an open form or step, or a turn that ended on a question in plain text |
 | blue pill with a number | agents running |
-| red dot | an agent failed or hit a merge conflict |
+| red dot | an agent failed, was stopped by an error of the model's provider, or hit a merge conflict |
 | orange ring | an agent finished (`done` or a PR in review) without asking you anything, and you have not opened it since |
 | nothing | nothing going on — no live agents, nothing unread |
 
@@ -744,9 +761,10 @@ they filter, not in the sidebar:
 
 - «Агенти» — every agent that exists and is not closed out: working, asking you, finished
   but not merged or retired, stopped, crashed or in conflict. The ones that need you
-  (`waiting_input`, `error`, `conflict`) come first, then the rest; both parts in launch
-  order, so agents working at the same time never trade places. A discussion or review
-  branch, and the executor of a [delegated task](#delegated-tasks-доручення), stays under its
+  (`waiting_input`, `error`, `conflict`, a turn
+  [the model's provider ended with an error](#interrupted-turns)) come first, then the rest;
+  both parts in launch order, so agents working at the same time never trade places. A discussion
+  or review branch, and the executor of a [delegated task](#delegated-tasks-доручення), stays under its
   parent and lifts it to the top when it is the one asking. Under a workspace scope a project
   with such an agent leads.
 - «Завершені» — merged and set-aside agents, the history; no count on the tab.
@@ -814,6 +832,17 @@ finding or on a test run's problems, and a ЦТ slip's «Створити зад
   unbound one offers «Підключити теку…», the project wizard, with the form waiting under it — and a
   card that is nobody's or yours. A card filed before a failed launch is not filed again: the
   next press saves it and launches. Jira or Plane, and «Синергія»'s «Задача →», have «Створити» only.
+- **Two people editing one card.** A save writes only the fields you changed since the form opened
+  (an emptied one is a change), so a colleague's edits of other fields stay, without a question. When
+  you both changed the same field, nothing is saved yet: «Картку змінили, поки форма була відкрита»
+  shows their value and yours of every such field. «Зберегти моє» or «Залишити їхнє» answers for all
+  of them, and the rest of your changes is saved either way; «Повернутися до форми» writes nothing.
+  The same question comes when both changes cannot hold together (they added a repository, you made
+  the card an investigation) and when you allow «Автовиконання» on a card whose content somebody
+  changed meanwhile. The write goes only onto the version of the row it was computed from
+  (`updated_at`), so a third edit in between is asked about too. «Запустити» saves the same way and
+  runs the card as saved, a colleague's changes included. Issues of Jira, Linear and Plane have
+  editors of their own, without this check. Spec: `docs/specs/2026-12-31-concurrent-card-edits.md`.
 - **After «Створити»** you stay where you were: «Агенти» switches to «Задачі», «Дошка» shows the
   card, anywhere else a toast offers «Відкрити».
 - **«Куди: Дошка / Jira / Plane»** is at the top of the right column of every new task — an
@@ -1753,8 +1782,8 @@ start. Session names, branches and paths do appear.
 Before a record is written:
 
 - the secret values Kermanych knows become `[secret]`: the ones «Секрети під замком» hides (secret
-  variables of the projects' carried files, `GIT_TOKEN`, MCP keys, test accounts' passwords), from 8
-  characters up, and the password inside a URL;
+  variables of the projects' carried files, `GIT_TOKEN`, MCP keys, test accounts' passwords) and the
+  access and refresh tokens of the Git accounts, from 8 characters up, and the password inside a URL;
 - strings that look like a token (`ghp_…`, `github_pat_…`, `glpat-…`, `xoxb-…`, `sk-…`, a JWT,
   `Bearer …`) become `[token]`, e-mail addresses `[email]`, and the home folder `~`;
 - it is cut at 8000 characters.
@@ -1825,14 +1854,26 @@ to reread later. The column's «Оновлення» tab lists this build's chan
 top: each version as a slip with its heading, its first note and its date, the running one marked
 «ця версія»; clicking a slip opens that version's full notes over the console, the way a
 notification opens. Settings → «Загальне» shows the version and
-opens the whole changelog. On Linux
-only the AppImage updates itself. A dev run (`pnpm dev:app`) and the browser build never check.
+opens the whole changelog.
+
+**Checking by hand.** Settings → «Загальне» → «Версія» has **Перевірити оновлення**. The result shows
+under the version: «У вас остання версія» with the time of the last check, «Завантажується X…», or
+«Версія X готова» with **Перезапустити**. The hourly check updates the same line.
+
+**When it fails.** The line says whether the check or the download failed, with a short reason, and
+offers **Спробувати ще раз** and a link to the releases page. A failed automatic check shows only
+there: no toast, and nothing is blocked. The whole error is in [the app's log](#the-apps-log).
+
+On Linux only the AppImage updates itself. Any other Linux launch, and a dev run
+(`pnpm dev:app`), never check: the button is off and the line says that automatic updates are not
+available for this build, with the link to the releases page. The browser build has no button.
 
 The cloud names the oldest version it still serves (`app_release_policy.min_app_version`, see
 [Applying a migration to the team's project](#applying-a-migration-to-the-teams-project)). An
 older packaged app shows a blocking «Потрібне оновлення» screen whose button installs the
-update as soon as it is downloaded. When the policy cannot be read (offline, cloud down), the
-app is not blocked.
+update as soon as it is downloaded. The screen shows the same states as Settings: after an error it
+gives the reason and **Спробувати ще раз**, and it always links to the releases page for a manual
+download. When the policy cannot be read (offline, cloud down), the app is not blocked.
 
 ### Releasing a version
 
@@ -2689,15 +2730,19 @@ before.
   account (@login), or nothing — and, for a GitHub repository the App cannot see, links the App's
   install page.
 - **Tokens stay on this machine**, in the registry SQLite (`git_accounts`), never in the cloud and
-  never in `.env`. Every use renews a token that expires within 5 minutes first; one renewal at a
+  never in `.env`. They are not encrypted there: the file's access permissions are their only
+  protection, so whoever can read the file has the tokens. The app's log masks them, refresh tokens
+  included. Every use renews a token that expires within 5 minutes first; one renewal at a
   time per account, because each host replaces the refresh token on use. «Відключити» forgets them
   here; revoking the access itself is done on the host (GitHub → Settings → Applications, GitLab →
   Preferences → Applications, Bitbucket → Personal settings → App authorizations).
 - **Agents ask for the token at each git call.** A session's repository on the account gets a
   credential helper scoped to its https `origin` that asks the local API
   (`GET /api/git/credential?project=<id>` with the session's own bearer) for the current token, so a
-  session that outlives a token keeps pushing. The token is never in the agent's environment or
-  `.omp/secrets.yml`. Native sessions (Claude Code, Codex) of such a project get the same helper;
+  session that outlives a token keeps pushing. The token is never in the agent's environment. An
+  agent that asks for it itself (`git credential fill`) sees a placeholder, with one limit after a
+  renewal: [Secrets under lock](#secrets-under-lock-секрети-під-замком).
+  Native sessions (Claude Code, Codex) of such a project get the same helper;
   native sessions of a `GIT_TOKEN` project keep the machine's credentials as before.
 - **«Петля після ПР» sees every check.** A GitHub App token may read check runs, so the loop reads
   the checks of every GitHub App, not only GitHub Actions.
@@ -2722,10 +2767,10 @@ Locally both go into `supabase/functions/.env` (see `.env.example`).
 ## Secrets under lock («Секрети під замком»)
 
 Kermanych puts secrets within the agent's reach itself: the carried `.env`, the project's
-`GIT_TOKEN`, the variables its MCP servers take, its test accounts. Each of them reaches the model
-only as an omp placeholder (`$$GITTOKEN_3P8W5JH1TK2Q:L$$`), even when the agent runs `cat .env`.
-A command that uses the placeholder still gets the real value. Spec:
-`docs/specs/2026-12-16-session-secrets.md`.
+`GIT_TOKEN` or the token of the connected Git account, the variables its MCP servers take, its test
+accounts. Each of them reaches the model only as an omp placeholder (`$$SEC1$$` in omp 19.9), even
+when the agent runs `cat .env`. A command that uses the placeholder still gets the real value. Specs:
+`docs/specs/2026-12-16-session-secrets.md`, `docs/specs/2026-12-31-mask-git-account-token.md`.
 
 - **Every omp session Kermanych starts** (agents, chats, discussions, reviews, testers, «Синергія»)
   runs with omp's `secrets.enabled: "on"`, set through a `--config` overlay
@@ -2740,6 +2785,8 @@ A command that uses the placeholder still gets the real value. Spec:
   - the password of every connection URL in those files (`mongodb+srv://user:password@…`);
   - every variable a server in the project's MCP files takes;
   - the project's `GIT_TOKEN`;
+  - without one, the current token of the connected Git account the repository works through
+    ([Git accounts](#git-accounts-git-акаунти)), as `git-account:<provider>`;
   - the passwords of the project's test accounts;
   - for a research chat, a «Розслідування» or a «Перенесення фічі», the same secrets of the
     carried files (and MCP variables) of every other bound project of the workspace, whose
@@ -2764,11 +2811,15 @@ A command that uses the placeholder still gets the real value. Spec:
   ([Git accounts](#git-accounts-git-акаунти)). Other remotes, an ssh `origin` and a project with
   neither keep the machine's own credentials. The prompts of «Створити ПР»,
   «Закоміти», the base sync and «Петля після ПР» no longer tell the agent to read `GIT_TOKEN`.
+- **A Git account's token renewed while the agent runs is hidden from the agent's next start on.**
+  Such a token lives 2–8 hours, and omp reads the list only when it starts. Until then a new
+  gitlab.com or Bitbucket token would reach the model as is if the agent printed it; omp recognises
+  GitHub's by their shape. Kermanych does not restart a running agent for this.
 - **The card shows it.** A lock with a number in the session card's marks row counts the hidden
-  values; its tooltip names them (`GIT_TOKEN`, `DB_ATLAS_URI:password`, `tester:<account>`) and
-  never shows a value. It also names each value left unhidden and why: «є в коді» (already in the
-  code) or «слабкий пароль» (weak password — change it). The mark appears once the agent has
-  started since the app launched.
+  values; its tooltip names them (`GIT_TOKEN`, `git-account:github`, `DB_ATLAS_URI:password`,
+  `tester:<account>`) and never shows a value. It also names each value left unhidden and why:
+  «є в коді» (already in the code) or «слабкий пароль» (weak password — change it). The mark
+  appears once the agent has started since the app launched.
 - **Not covered:** native sessions (Claude Code, Codex in their own terminal), the Менеджмент chat
   and other helper calls. omp's own session files (`~/.omp/agent/sessions`) of a covered session
   keep the placeholders, not the values.
@@ -3350,11 +3401,11 @@ developer's machine. The direction is always task → session.
      pressing it again makes no second one.
    - **The PR opens either way.** After the check the PR turn goes out with a `## Review`
      section Kermanych wrote, which the agent puts into the description unchanged: what was
-     found, what was fixed, and first of all what stayed open. A reviewer that crashes, gives
-     no verdict or runs past 30 minutes does not hold the PR back — it opens with a note that
-     no review happened. Only your own move ends a check with nothing after it: a message to
-     the agent, or ■ on either session. A restart of the app ends a running check as «не
-     відбулася»; press «Створити ПР» again.
+     found, what was fixed, and first of all what stayed open. A reviewer that crashes, is
+     stopped by an error of the model's provider, gives no verdict or runs past 30 minutes does
+     not hold the PR back — it opens with a note that no review happened. Only your own move ends
+     a check with nothing after it: a message to the agent, or ■ on either session. A restart of
+     the app ends a running check as «не відбулася»; press «Створити ПР» again.
    - **A PR the agent opens by itself.** An agent whose task says «open a PR» calls
      `open_pull_request` in its first turn. On a branch the check is due for the tool opens
      nothing: it asks the agent to end its turn, and Kermanych then goes on exactly as if you had
@@ -3829,9 +3880,9 @@ request with nobody watching.
   the board and in the session) reads «Перед «Посіпакою» <дата>: файли з доказів змінено на базі —
   N комітів» with the commits. A finding whose evidence names no file gets no check.
 - **When it pauses.** Two failed runs in a row pause it on this machine: a launch that fails,
-  a crash, a turn that ends without a verdict, a `ready` with no changes or without a PR, a
-  `not_needed` that left changes, or a card that runs past 2 hours. A turn the plan's usage limit
-  cut is none of these: the session waits for the reset and continues
+  a crash, a turn an error of the model's provider ended, a turn that ends without a verdict, a
+  `ready` with no changes or without a PR, a `not_needed` that left changes, or a card that runs
+  past 2 hours. A turn the plan's usage limit cut is none of these: the session waits for the reset and continues
   ([«Пауза на ліміті»](#plan-usage-limit-пауза-на-ліміті)), and neither is a turn a restart of the
   app cut: the run goes on where it was
   ([«Продовжити після перезапуску»](#restart-продовжити-після-перезапуску)). A signed-out AI provider
@@ -4490,6 +4541,15 @@ documentation folders. It is updated after every Pull (only the files that chang
 «Переіндексувати» on «Проєктна документація». The API splits the files into chunks; the Edge
 Function `docs-rag` embeds them with Voyage and writes them under the caller's own access.
 
+- A chunk is one heading's section, at most 4000 characters. A longer section is split at blank
+  lines, and a paragraph that is itself longer (a table, a code block, a list) between its lines.
+  Only a single line over 4000 characters is cut inside. A heading without text of its own is not a
+  chunk; the chunks under it carry it in their heading path.
+- A file counts as changed when its content or the chunker changed: the stored hash starts with
+  `DOC_CHUNKER_VERSION` (`packages/core/src/doc-chunk.ts`). Raise that number with every change to
+  how files are split, and each project gets the new chunks on its next Pull. While some of a
+  project's machines run a Kermanych with another version of the chunker, each Pull indexes the
+  whole project again with its own.
 - A file is written over its old chunks in small statements, so a write that fails leaves the file
   in the search, and the next index retries it.
 - A file that fails does not stop the others. Its name and the reason are shown under
@@ -4821,7 +4881,8 @@ else sees them and nothing is written to the cloud apart from a run's hidden boa
 - **A scheduled agent only analyses.** It reads, runs tests and the preview and reports; it never
   commits or opens a pull request, cannot ask you anything, and stops at «Посіпака»'s time cap. A
   run the plan's usage limit stops waits for the reset, or is skipped when the next occurrence comes
-  first ([«Пауза на ліміті»](#plan-usage-limit-пауза-на-ліміті)). A run a restart of the app cut is
+  first ([«Пауза на ліміті»](#plan-usage-limit-пауза-на-ліміті)). A run another error of the model's
+  provider ends is recorded as failed, with the provider's words. A run a restart of the app cut is
   continued — or, without a project, run again once — unless the next occurrence is already due
   ([«Продовжити після перезапуску»](#restart-продовжити-після-перезапуску)).
   The first line of its answer is the slip's summary; ideas and bugs arrive as findings. Each run

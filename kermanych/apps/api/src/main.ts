@@ -3,6 +3,7 @@ import { NestFactory } from "@nestjs/core";
 import type { INestApplication } from "@nestjs/common";
 import type { NestExpressApplication } from "@nestjs/platform-express";
 import { AppModule } from "./app.module";
+import { secureDataDir } from "./registry/private-paths";
 import { RegistryService } from "./registry/registry.service";
 import { MachineResourcesService } from "./machine/machine-resources.service";
 import { seedDemo } from "./preview/seed";
@@ -63,6 +64,8 @@ export async function bootstrap(
   setPowerSource(opts.power);
   setPathRefresh(opts.refreshPath);
   setUiProof(uiProofFor(opts.uiKey, process.env.KERMANYCH_UI_ORIGINS));
+  // Before anything writes there; the ledger below is the first.
+  secureDataDir();
   // Before Nest: the agents and previews a crashed predecessor left running are stopped first, so
   // the ports they held are free and nothing of theirs is mistaken for this api's. From here on
   // every omp child and preview step is written down until it exits (runtime/child-ledger.ts).

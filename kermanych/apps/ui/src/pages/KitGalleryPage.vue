@@ -359,6 +359,15 @@
       </KModal>
     </section>
 
+    <!-- 08 — the task form's question when two people changed the same fields of a card -->
+    <section class="kit__section">
+      <div class="kit__label">{{ t('kit.gallery.sec.taskConflict') }}</div>
+      <div class="kit__row">
+        <KBtn @click="conflictOpen = true">{{ t('kit.gallery.btn.openConflict') }}</KBtn>
+      </div>
+      <TaskConflictDialog :conflicts="conflictOpen ? conflictRows : undefined" @keep="conflictOpen = false" @cancel="conflictOpen = false" />
+    </section>
+
     <!-- 09 — data table -->
     <section class="kit__section">
       <div class="kit__label">{{ t('kit.gallery.sec.table') }}</div>
@@ -739,6 +748,20 @@
       <div class="kit__caption mono">{{ t('kit.gallery.cap.asyncBar') }}</div>
     </section>
 
+    <!-- the updater's states — left: Settings → «Загальне», right: the blocking window's body -->
+    <section id="kit-updates" class="kit__section">
+      <div class="kit__label">{{ t('kit.gallery.sec.updates') }}</div>
+      <div v-for="(s, i) in updateSamples" :key="i" class="kit__update">
+        <span class="kit__caption mono">{{ s.phase }}{{ s.phase === 'error' ? ` · ${s.step}` : '' }}</span>
+        <div>
+          <div class="kit__row"><KTag>1.8.0</KTag><AppUpdateAction :state="s" /></div>
+          <AppUpdateStatus :state="s" />
+        </div>
+        <AppUpdateStatus :state="s" required />
+      </div>
+      <div class="kit__caption mono">{{ t('kit.gallery.cap.updates') }}</div>
+    </section>
+
     <!-- ═══ 13 · АНАЛІТИКА ═══ -->
     <section class="kit__section">
       <div class="kit__label">{{ t('kit.gallery.sec.analytics') }}</div>
@@ -782,6 +805,7 @@ import KAttentionLegend from 'components/kit/KAttentionLegend.vue';
 import KField from 'components/kit/KField.vue';
 import KToggle from 'components/kit/KToggle.vue';
 import KModal from 'components/kit/KModal.vue';
+import TaskConflictDialog, { type ConflictRow } from 'components/tasks/TaskConflictDialog.vue';
 import KPanel from 'components/kit/KPanel.vue';
 import KLogBlock from 'components/kit/KLogBlock.vue';
 import KRequestBlock from 'components/kit/KRequestBlock.vue';
@@ -825,9 +849,23 @@ import type { FileDiff } from '../lib/api';
 import type { LaunchMode } from '../lib/native-session';
 import AnalyticsBars from 'components/analytics/AnalyticsBars.vue';
 import AnalyticsHeatmap from 'components/analytics/AnalyticsHeatmap.vue';
+import AppUpdateAction from 'components/AppUpdateAction.vue';
+import AppUpdateStatus from 'components/AppUpdateStatus.vue';
 import { ANALYTICS_OTHERS, money, seriesColor, type AnalyticsBarSeries } from '../lib/analytics';
 
 const { t } = useI18n();
+
+// Every state the updater can be in (docs/specs/2026-12-31-update-check-and-errors.md).
+const updateSamples: KermanychUpdateState[] = [
+  { phase: 'idle' },
+  { phase: 'checking' },
+  { phase: 'current', checkedAt: new Date(Date.now() - 5 * 60_000).toISOString() },
+  { phase: 'downloading', version: '1.9.0' },
+  { phase: 'ready', version: '1.9.0' },
+  { phase: 'error', step: 'check', message: 'net::ERR_INTERNET_DISCONNECTED' },
+  { phase: 'error', step: 'download', message: '404 Not Found' },
+  { phase: 'manual' },
+];
 
 const topNav = ref('agents');
 const topNavOptions = [
@@ -997,6 +1035,7 @@ const statusLineSamples: { label: string; session: Session; loop?: PrLoopState; 
   { label: 'error · sign-in', session: lineSession({ status: 'error', errorCode: 'omp_not_authenticated' }) },
   { label: 'conflict', session: lineSession({ status: 'conflict' }) },
   { label: 'stopped', session: lineSession({ status: 'stopped', lastActivityAt: minutesAgo(12) }) },
+  { label: 'stopped · provider error', session: lineSession({ id: 'line-turn-failed', status: 'stopped', restartHold: 'failed', error: '400 The model `nope` is not valid (type=invalid_request_error)', lastActivityAt: minutesAgo(2) }) },
   { label: 'done', session: lineSession({ status: 'done' }) },
   { label: 'done · question', session: lineSession({ status: 'done', awaitingReply: { text: t('kit.gallery.awaitingReply'), since: minutesAgo(5) } }) },
   { label: 'in_review', session: review },
@@ -1086,6 +1125,13 @@ const view = ref(t('kit.gallery.toggle.workspace'));
 const branch = ref('feat/auth');
 const focused = ref('');
 const modalOpen = ref(false);
+const conflictOpen = ref(false);
+const conflictRows = computed<ConflictRow[]>(() => [
+  { field: 'title', label: t('taskEditor.nameLabel'), theirs: t('kit.gallery.conflict.theirsTitle'), mine: t('kit.gallery.conflict.mineTitle') },
+  { field: 'text', label: t('taskEditor.taskLabel'), theirs: t('kit.gallery.conflict.theirsText'), mine: t('kit.gallery.conflict.mineText') },
+  { field: 'branchSlug', label: t('taskEditor.branch'), theirs: 'report-export', mine: '' },
+  { field: 'estimate', label: t('taskEditor.estimate'), theirs: '4', mine: '1,5' },
+]);
 
 const now = new Date().toISOString();
 // Sessions carry ISO strings; transcript entries carry epoch millis.
@@ -1302,6 +1348,7 @@ const logSamples: TranscriptEntry[] = [
   { kind: 'notice', id: '7', at: nowMs, level: 'info', text: t('kit.gallery.logSamples.notice7') },
   { kind: 'notice', id: '8', at: nowMs, level: 'warn', text: t('kit.gallery.logSamples.notice8') },
   { kind: 'notice', id: '9', at: nowMs, level: 'error', text: t('kit.gallery.logSamples.notice9') },
+  { kind: 'notice', id: '9a', at: nowMs, level: 'warn', code: 'turn_failed_reason', text: '', params: { reason: '400 The model `nope` is not valid (type=invalid_request_error)' } },
   // `turn` is ledger data for block summaries — it renders nothing, by design.
   { kind: 'turn', id: '10', at: nowMs, model: 'claude-opus-5', ms: 21_300 },
 ];
@@ -1600,6 +1647,16 @@ const analyticsRhythm = Array.from({ length: 7 }, (_, d) =>
   height: 34px;
   margin-top: var(--k-sp-3);
   border: 1px solid var(--k-line);
+}
+
+.kit__update {
+  display: grid;
+  grid-template-columns: 130px 1fr 1fr;
+  gap: var(--k-sp-4);
+  align-items: start;
+  padding: var(--k-sp-2) 0;
+  border-top: 1px solid var(--k-line);
+  font-size: var(--k-fs-sm);
 }
 
 .kit__status {

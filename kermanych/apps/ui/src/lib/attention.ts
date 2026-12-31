@@ -7,7 +7,7 @@ import { isTracked, reviewCheckActive, type Session, type SessionStatus } from '
 // Import from core's status module directly (not the barrel): @kermanych/core is a CJS
 // workspace dep whose named exports vite/rollup only sees once its dist is commonjs-
 // transformed (see quasar.config commonjsOptions.include); status.js has a direct export.
-import { awaitsReply, shouldNotify } from '@kermanych/core/status';
+import { awaitsReply, shouldNotify, turnFailed } from '@kermanych/core/status';
 // `isTracked` (which sessions are work the operator tracks) is core's (packages/core/src/buckets.ts):
 // the phone of «Пульт» lists exactly the sessions these marks count.
 import { agentsOrder } from './agents-board';
@@ -16,7 +16,8 @@ import { listedUnder, sessionOwner, sessionRepoIds } from './task-repos';
 // How many of the project's sessions sit in each state that deserves a mark.
 //   input   — waits for the operator's answer: blocked on an interactive question
 //             (`waiting_input`), or its turn ended on one asked in plain text (core `awaitsReply`)
-//   error   — crashed or conflicted; a human has to untangle it
+//   error   — crashed, conflicted, or stopped by an error of the model's provider (core `turnFailed`);
+//             a human has to untangle it
 //   running — queued or working
 //   result  — finished (`done` / `in_review`) and not opened since it last moved; opening it does
 //             not clear `input`, only an answer does
@@ -81,8 +82,9 @@ export function isUnseen(lastActivityAt: string, seenAt: string | undefined, bas
 }
 
 // Per project, over the tracked sessions. `stopped` gets no mark — the operator stopped it, so
-// there is nothing new to read. A «Тестування» run's agent (`testRun`) and a «Синергія» prototype
-// are not tracked (core `isTracked`): each lives on its own page only.
+// there is nothing new to read — unless an error of the model's provider did. A «Тестування» run's
+// agent (`testRun`) and a «Синергія» prototype are not tracked (core `isTracked`): each lives on its
+// own page only.
 //   all  — a session counts once, under its own project, so the per-project figures can be summed
 //          into a workspace's or the Dock's.
 //   rows — the marks beside a project's own row, which leave a multi-repo session (and whatever
@@ -144,9 +146,10 @@ export function yourTurnCount(a: Attention): number {
 }
 
 // The moment a tracked session's turn passes to the operator: it moves INTO `waiting_input`,
-// `error`, `conflict`, `done` or `in_review` from another status. The Dock bounces on it, and the
-// pop-up fires on it. Not tied to «unread»: a result that lands in the agent open on screen is
-// read at once, yet the operator may be in another app — and macOS bounces only then anyway.
+// `error`, `conflict`, `done` or `in_review` from another status, or its running turn ends in an
+// error of the model's provider (core `turnFailed`). The Dock bounces on it, and the pop-up fires on
+// it. Not tied to «unread»: a result that lands in the agent open on screen is read at once, yet the
+// operator may be in another app — and macOS bounces only then anyway.
 // A turn «Петля після ПР» started (`loopTurn`) settling at `done` / `in_review` is not the
 // operator's turn: the loop announces what needs them on its own (stores/pr-loop.ts,
 // docs/specs/2026-11-23-pr-feedback-loop.md, decision 10). A question, a failure or a conflict
@@ -161,7 +164,8 @@ export function isYourTurnEvent(
   if (s.loopTurn && (s.status === 'in_review' || s.status === 'done')) return false;
   if (s.status === 'done' && (s.prPending || reviewCheckActive(s.check))) return false;
   // A «Тестування» run's agent settles on that page; its runs announce nothing here.
-  return !s.testRun && shouldNotify(prev, s.status) && isTracked(s, parent);
+  const failed = turnFailed(s) && prev !== undefined && isRunningStatus(prev);
+  return !s.testRun && (failed || shouldNotify(prev, s.status)) && isTracked(s, parent);
 }
 
 // Which session a switch to a project opens. Unlike the mark's order, a failure and an unread
@@ -228,6 +232,8 @@ function stateOf(s: Session, unseen: (s: Session) => boolean): keyof Attention |
     case 'in_review':
       if (awaitsReply(s)) return 'input';
       return unseen(s) ? 'result' : undefined;
+    case 'stopped':
+      return turnFailed(s) ? 'error' : undefined;
     default:
       return undefined;
   }

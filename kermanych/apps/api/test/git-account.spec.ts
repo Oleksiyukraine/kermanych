@@ -11,6 +11,7 @@ import { GitAccountService, pkceChallenge, type GitAccountDeps } from "../src/gi
 import { GitCredentialService } from "../src/git-account/git-credential.service";
 import type { EnvFileService } from "../src/env/env-file.service";
 import type { WorktreeService } from "../src/worktree/worktree.service";
+import { knownSecretValues } from "../src/secrets/known-secrets";
 
 const USER = "u1";
 const HOUR = 3600_000;
@@ -168,6 +169,26 @@ describe("the token's renewal", () => {
   });
 });
 
+// The app's log masks these (docs/specs/2026-12-31-mask-git-account-token.md, decision 3).
+describe("the values the app's log masks", () => {
+  it("get a new account's tokens before the host is asked whose they are", async () => {
+    const svc = service(net([]).fetch, async () => ({ accessToken: "bb-access-signin", refreshToken: "bb-refresh-signin", expiresIn: 7200 }));
+    await expect(svc.complete(USER, "bitbucket", "code")).rejects.toThrow();
+    expect([...knownSecretValues()]).toEqual(expect.arrayContaining(["bb-access-signin", "bb-refresh-signin"]));
+  });
+
+  it("get a stored token when it is handed out, and both tokens of a renewal", async () => {
+    stored("gitlab", { accessToken: "gl-access-stored", refreshToken: "gl-refresh-stored" });
+    await service(net([]).fetch).accessToken("gitlab");
+    expect([...knownSecretValues()]).toEqual(expect.arrayContaining(["gl-access-stored", "gl-refresh-stored"]));
+
+    stored("gitlab", { accessToken: "gl-access-stored", refreshToken: "gl-refresh-stored", expiresAt: Date.now() + 60_000 });
+    const { fetch } = net([["gitlab.com/oauth/token", { access_token: "gl-access-renewed", refresh_token: "gl-refresh-renewed", expires_in: 7200 }]]);
+    await service(fetch).accessToken("gitlab");
+    expect([...knownSecretValues()]).toEqual(expect.arrayContaining(["gl-access-renewed", "gl-refresh-renewed"]));
+  });
+});
+
 describe("which token a project gets", () => {
   const origins: Record<string, string> = {};
   const envs: Record<string, string> = {};
@@ -212,5 +233,16 @@ describe("which token a project gets", () => {
     const repo = project("f", "https://bitbucket.org/acme/f.git");
     expect(await creds.accountProvider(repo)).toBeUndefined();
     expect(await creds.token(repo)).toBe("");
+  });
+
+  it("the token a session hides is the account's, only for the repositories that work through it", async () => {
+    stored("github", { accessToken: "gh-account-access" });
+    stored("bitbucket", { accessToken: "bb-account-access", state: "relogin" });
+    project("own", "https://github.com/acme/own.git", { token: "github_pat_own" });
+    project("https", "https://github.com/acme/https.git");
+    project("ssh", "git@github.com:acme/ssh.git");
+    project("relogin", "https://bitbucket.org/acme/r.git");
+    const secret = { label: "git-account:github", value: "gh-account-access" };
+    expect(await creds.accountSecrets(registry.listProjects().map((p) => ({ project: p })))).toEqual([secret, secret]);
   });
 });

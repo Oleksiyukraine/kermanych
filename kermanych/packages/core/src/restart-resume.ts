@@ -7,8 +7,9 @@
 // off, `cap` — RESTART_RESUME_MAX automatic continues ran in a row. Or no restart of the app was
 // involved (docs/specs/2026-12-31-keep-interrupted-status-on-resume.md): `died` — its child exited
 // mid-turn, `restarted` — the operator restarted the agent mid-turn, `unfinished` — it was
-// interrupted before, and the wake after that failed.
-const RESTART_HOLDS = ["setting", "cap", "died", "restarted", "unfinished"] as const;
+// interrupted before, and the wake after that failed, `failed` — an error of the model's provider
+// ended it (docs/specs/2026-12-31-stop-session-on-provider-error.md).
+const RESTART_HOLDS = ["setting", "cap", "died", "restarted", "unfinished", "failed"] as const;
 export type RestartHold = (typeof RESTART_HOLDS)[number];
 
 export function isRestartHold(v: unknown): v is RestartHold {
@@ -47,7 +48,7 @@ export function keptCallPrompt(tool: "ask_decisions" | "hand_to_operator", reply
 }
 
 // «Продовжити» on a `stopped` session the restart did not cut (the operator's ■, a stopped run, a
-// child that died, «Перезапустити»):
+// child that died, «Перезапустити», an error of the model's provider):
 // the operator asks the agent to go on. A cut one gets RESTART_RESUME_PROMPT from the same button.
 export const STOPPED_RESUME_PROMPT =
   "Your turn was stopped earlier, and the operator now asks you to continue. The last tool call may not have finished. Check the state you left the work in, then continue from where you stopped. If nothing was left to do, say so in one line.";
