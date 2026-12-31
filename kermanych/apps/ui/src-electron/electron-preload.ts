@@ -89,6 +89,12 @@ contextBridge.exposeInMainWorld('kermanych', {
     onShortcut: (cb) => subscribe<[string, KermanychBrowserShortcut]>('kermanych:browser:shortcut', cb),
     onDownload: (cb) => subscribe<[string, { name: string; path: string }]>('kermanych:browser:download', cb),
   } satisfies KermanychBrowserBridge,
+  // The app's log file (docs/specs/2026-12-31-app-log-diagnostics.md): its folder in Finder or the
+  // file manager, and the masked tail «Додати діагностику» shows and sends.
+  logs: {
+    open: () => ipcRenderer.invoke('kermanych:logs:open'),
+    tail: () => ipcRenderer.invoke('kermanych:logs:tail'),
+  } satisfies KermanychLogsBridge,
   updates: {
     packaged,
     state: () => ipcRenderer.invoke('kermanych:update:state'),

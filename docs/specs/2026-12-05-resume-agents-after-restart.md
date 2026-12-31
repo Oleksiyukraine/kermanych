@@ -128,7 +128,8 @@ changed and why.
    and the marker is cleared. `doResume` rests a row that still has the marker at `stopped` too, so
    opening a cut session never reads it as finished (finding's acceptance criterion 2). The reason
    is kept on the row (`sessions.restart_hold`: `setting` / `cap`) and shown as a notice where the
-   log is built — after a wake's rehydrate, after a native session's history — (`restart_cut_off` /
+   log is built (since 2026-12-31 `restart_hold` also holds reasons that are no restart of the app:
+   `2026-12-31-keep-interrupted-status-on-resume.md`) — after a wake's rehydrate, after a native session's history — (`restart_cut_off` /
    `restart_cut_cap`): «перезапуск Керманича обірвав цей хід · автопродовження вимкнено в
    Налаштуваннях — напишіть агенту або натисніть «Продовжити»» / «… · це вже 3 автопродовження
    поспіль — …». The next message delivered to the session, or the status line's «Продовжити»,

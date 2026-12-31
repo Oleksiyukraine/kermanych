@@ -269,7 +269,8 @@ those turns go on by themselves (spec: `docs/specs/2026-12-05-resume-agents-afte
 
 - **What counts as cut.** A session's row is marked from the first frame of a turn to its end. A
   mark still there when the api starts is a turn the restart cut — after a quit, an update, a crash
-  or a `kill -9` alike. Your own ■, a turn that ended and a child that died on its own leave none.
+  or a `kill -9` alike. Your own ■, a turn that ended and a child that died on its own leave none:
+  nothing continues those by itself ([interrupted turns](#interrupted-turns)).
 - **It continues by itself.** Once the api listens, Kermanych wakes each such session on its saved
   conversation and sends it «Kermanych, the app that runs this session, was restarted while you
   were working… Check the state you left the work in, then continue from where you stopped.» — in
@@ -284,8 +285,9 @@ those turns go on by themselves (spec: `docs/specs/2026-12-05-resume-agents-afte
   «готово», and its log says why when you open it; your next message or «Продовжити» on the
   status line goes on from there. A turn that ends by itself, any message you write, or
   «Продовжити» starts the count over.
-- **«Продовжити» of a stopped session.** On any «зупинено» agent (cut by a restart, or stopped
-  with ■) the status line's «Продовжити» wakes it and sends Kermanych's continue: the restart's
+- **«Продовжити» of a stopped session.** On any «зупинено» agent (cut by a restart, stopped
+  with ■, or [interrupted](#interrupted-turns) otherwise) the status line's «Продовжити» wakes it
+  and sends Kermanych's continue: the restart's
   message above for a cut turn, else «Your turn was stopped earlier, and the operator now asks you
   to continue…». The log shows «продовжено за вашою командою» under it. A native session starts
   its harness on the saved conversation instead, and you go on in its terminal.
@@ -301,7 +303,28 @@ those turns go on by themselves (spec: `docs/specs/2026-12-05-resume-agents-afte
   or finished session, and a turn started by a build older than this feature. A launch cut before
   omp saved its conversation starts again from its task.
 - **API.** `GET`/`PUT /api/account/restart-resume` (`{ autoResume }`); `POST
-  /api/sessions/:id/continue` («Продовжити» of a stopped session; refused unless it is `stopped`).
+  /api/sessions/:id/continue` («Продовжити» of a stopped session; refused unless it is `stopped`
+  with no turn running).
+
+#### Interrupted turns
+
+Waking a session without a message (the composer's ↻, «Перезапустити») brings its agent process and
+its log back, and does not finish the work (spec:
+`docs/specs/2026-12-31-keep-interrupted-status-on-resume.md`; managed sessions):
+
+- **A stopped session stays «зупинено»**, with «Продовжити» on the status line; «Синергія» and a
+  «Дослідження», which have no status line, show the button under the log.
+- **A conflict stays «конфлікт»** while the worktree, or a linked repository's, has unmerged files.
+  Once they are resolved the session wakes as «готово».
+- **The agent's process died mid-turn.** The session reads «помилка»; the wake after it rests it at
+  «зупинено», and the log says that the process cut the turn and what it reported (its words are kept
+  until the app restarts).
+- **«Перезапустити» on a stalled turn** starts a fresh process and rests the session at «зупинено»
+  with a note in the log. Nothing goes on by itself: a turn that hangs every time would hang again.
+- **A wake or a launch that failed with no turn cut** leaves «помилка», and the next successful wake
+  «готово». A wake that failed on an interrupted session does not make it «готово» later.
+
+Your next message or «Продовжити» goes on from there.
 
 ### Agent communication language
 
@@ -1374,6 +1397,11 @@ maintainers' Telegram chat: the trigger `app_feedback_notify_telegram` and the m
 `app_feedback_telegram_text` (see [Feedback](#feedback-надіслати-відгук)). It only adds, and no
 client changes, so push it whenever. It sends nothing until the two Vault secrets are set.
 
+`20261231090000_app_feedback_diagnostics.sql` adds `app_feedback.diagnostics`, the log lines a user
+chose to attach (at most 32 KB), and the line «Діагностика: є» in the Telegram message. It only adds,
+but push it before releasing a client that has «Додати діагностику»: until then a report with the box
+ticked fails, and one without it is sent as before.
+
 `20261118090000_nail_game.sql` adds «Кімната відпочинку» (the nail game): the table `nail_game_scores` (insert-only for the
 player), its guard trigger and the function `nail_game_leaderboard` (see [Break game
 («Кімната відпочинку»)](#break-game-кімната-відпочинку)). It only adds, and no older client reads it, but push it
@@ -1641,6 +1669,31 @@ a page that refuses — GitHub, or a private Google Doc that redirects to Google
 which the app's window is not signed in to — gets **Відкрити в браузері** instead of a
 blank frame. That button always opens the stored URL in your default browser.
 
+### The app's log
+
+Spec: `docs/specs/2026-12-31-app-log-diagnostics.md`. The desktop app writes what the API and the
+shell print (`console.*`, Nest's `Logger`, Node's warnings), uncaught exceptions and unhandled
+rejections to `kermanych.log`. **Налаштування → Загальне → Відкрити теку журналів** opens its folder:
+
+- macOS: `~/Library/Logs/Kermanych`; a dev run (`pnpm dev:app`) has its own, `~/Library/Logs/Electron`;
+- Linux: `~/.config/Kermanych/logs`.
+
+A file holds 2 MB; the four before it are kept as `kermanych.1.log` (the newest) to `kermanych.4.log`.
+Each record starts with the time (UTC) and `out`, `err` or `fatal`. Not in the log: the window's own
+console, because it holds conversations with agents, and the list of routes Nest prints at every
+start. Session names, branches and paths do appear.
+
+Before a record is written:
+
+- the secret values Kermanych knows become `[secret]`: the ones «Секрети під замком» hides (secret
+  variables of the projects' carried files, `GIT_TOKEN`, MCP keys, test accounts' passwords), from 8
+  characters up, and the password inside a URL;
+- strings that look like a token (`ghp_…`, `github_pat_…`, `glpat-…`, `xoxb-…`, `sk-…`, a JWT,
+  `Bearer …`) become `[token]`, e-mail addresses `[email]`, and the home folder `~`;
+- it is cut at 8000 characters.
+
+A standalone API (`pnpm dev:api`) writes no file, only stdout.
+
 ### Capture into the session («Знімок у сесію»)
 
 From any app, <kbd>⇧</kbd><kbd>⌘</kbd><kbd>2</kbd> (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>2</kbd> on
@@ -1813,6 +1866,10 @@ The form also sends the app version, `desktop` or `web`, the user agent, the UI 
 name of the screen it was opened from (a route name, never ids), and says so under the text. The
 draft stays when the form is closed and clears once the report is sent.
 
+**«Додати діагностику»** (desktop app only, off each time the form opens) adds the end of [the app's
+log](#the-apps-log): at most 200 lines and 32 KB, masked as described there. The form shows the text
+and sends exactly that. Without the tick nothing from the log is sent.
+
 Reports go to the team's cloud: one row in `public.app_feedback` (the author is the signed-in
 account), screenshots in the private Storage bucket `feedback-images` under
 `{user_id}/{uuid}-{name}`. A user may only insert their own reports and upload into their own
@@ -1820,7 +1877,7 @@ folder; no client reads either back. **Maintainers read them in the Supabase das
 Editor → `app_feedback`, Storage → `feedback-images`, or SQL:
 
 ```sql
-select f.created_at, p.github_username, f.kind, f.message, f.app_version, f.client, f.screen, f.image_paths
+select f.created_at, p.github_username, f.kind, f.message, f.app_version, f.client, f.screen, f.image_paths, f.diagnostics
 from public.app_feedback f join public.profiles p on p.id = f.user_id
 order by f.created_at desc;
 ```
@@ -1830,7 +1887,8 @@ new report to the maintainers' Telegram chat through the team's bot
 (`20261220090000_app_feedback_telegram.sql`, an `after insert` trigger calling the Bot API through
 `pg_net`). The message is plain text: the kind and `@github-name`, the version, `desktop`/`web`,
 the language and the screen, how many screenshots there are, the report (cut at 3500 characters)
-and the row's `id`. Screenshots are not attached: open them in Storage → `feedback-images`. The
+and the row's `id`. Screenshots are not attached: open them in Storage → `feedback-images`. Of
+diagnostics the message says only «Діагностика: є»: read them in `app_feedback.diagnostics`. The
 request is sent after the commit and nothing waits for it, so a Telegram outage never loses or
 delays a report; the table stays the full archive. The text and the GitHub name pass through
 Telegram's servers, and a bot chat is not end-to-end encrypted.
@@ -3130,7 +3188,8 @@ developer's machine. The direction is always task → session.
    stage is done ✓, running (a spinner), waiting ●, failed ✗ or not reached ○, and shows only
    its name; its short note (`bash: pnpm test · тиша 12 с`, `#41`, `1 з 4 впала`,
    `2 коментарі`) is in the stage's tooltip. On the right sits the
-   action the status calls for (run now, restart a stalled turn, answer, sign in, resume,
+   action the status calls for (run now, restart a stalled turn
+   ([it then rests «зупинено»](#interrupted-turns)), answer, sign in, resume,
    fix a conflict, continue the loop, pass to the agent), and ⌃ folds the line to a strip of thin
    coloured bars across the pane, one per stage, each with the same tooltip; a click on the
    strip unfolds it. The fold is one choice for the device (`kermanych.statusLine.minimized`
@@ -3439,7 +3498,8 @@ only about a part of the problem that overlaps its own task. Then it continues i
 `list_findings` shows it the findings of every session of its project, in every state: its own
 first, then the others newest first (the latest 50; its `search` finds older ones by words), each
 with how many sessions saw it. That way a session does not report what another one already did
-(spec: `docs/specs/2026-12-08-findings-inbox.md`). It writes
+(spec: `docs/specs/2026-12-08-findings-inbox.md`). It tells apart a finding resolved by a merged
+PR (named), one that is no longer relevant, one confirmed after a triage, and one that came back. It writes
 the finding in the agent communication language («Мова спілкування агента»; English while none
 is chosen, and for an ASD-STE100 level). The tool descriptions are the agent's whole
 instruction, so every runtime gets the same rules, native sessions included. Discussion and
@@ -3500,11 +3560,27 @@ each as its own finding (spec: `docs/specs/2026-12-27-no-findings-limit.md`).
 - **A filed card opens from its finding.** «на дошці: <назва картки>» opens «Дошка» on that
   card: the board switches to the card's project when it shows another scope and reads the card
   by id when it is older than what is loaded.
-- **Відхилити** marks a finding dismissed. This cannot be undone, and the agent sees it in
-  `list_findings`.
-- **Вирішено.** A finding closed by a delegated task («Delegated tasks» below) becomes `resolved`
-  when that task's pull requests are merged, and its row links to them. So does one a triage (below)
-  found already fixed, once you confirm it. A finding you filed yourself stays filed.
+- **Відхилити** marks a finding dismissed, and the agent sees it in `list_findings`. When another
+  session reports the problem again, its evidence is added and the finding stays dismissed.
+- **Вирішено.** A finding becomes `resolved` when (spec:
+  `docs/specs/2026-12-31-findings-resolve-on-merge.md`):
+  - you close the session of its board card with «Закрити задачу», after Kermanych confirmed that the
+    pull requests are merged. Every finding filed as that card is resolved, and its row links to the PRs;
+  - a delegated task («Delegated tasks» below) that names it is merged; its row links to the PRs too;
+  - «Посіпака» took its card, answered `not_needed` and left no changes on the branch. The row reads
+    «вже не актуально», and the opened finding gives the agent's reason;
+  - a triage (below) found it already fixed, and you confirm it.
+
+  Only a finding that is still filed as that card moves. Not covered: a finding filed to Jira or Plane;
+  a card whose session is finished in another way (✓ asks no Git host about the merge); and a
+  card done on another computer. Findings live on the machine that reported them, so such a finding
+  stays filed here.
+- **Повторилось.** When another session reports the problem of a resolved finding again (`duplicateOf`),
+  the finding is open again, marked «повторилось». Opened, it says when, and after which PRs (or for
+  what other reason) it was considered resolved. An earlier triage verdict is dropped. The agent is told
+  to check first that the code it reads already has the fix, since an older branch still has the problem.
+- **Повернути до відкритих** on a resolved or dismissed finding, in the board's tab and in the
+  session's, puts it back among the open ones, whatever had closed it.
 - **Reading one.** `read_findings` gives an agent up to 10 findings of its project in full, by id.
 - **Routes.** `GET /api/findings?projectIds=a,b&status=open|all` lists the findings of those
   projects (all of this machine's when `projectIds` is absent), newest first, with each finding's
@@ -3513,8 +3589,10 @@ each as its own finding (spec: `docs/specs/2026-12-27-no-findings-limit.md`).
   `GET /api/sessions/:id/findings`;
   `POST /api/sessions/:id/findings/:findingId/filed` with `{ "kind": "board", "taskId" }`,
   `{ "kind": "jira", "key", "url" }` or `{ "kind": "plane", "key", "url" }`;
-  `POST /api/sessions/:id/findings/:findingId/dismiss`.
-  An unknown session or finding answers 404, and a finding that is no longer open answers 400.
+  `POST /api/sessions/:id/findings/:findingId/dismiss`;
+  `POST /api/sessions/:id/findings/:findingId/reopen`.
+  An unknown session or finding answers 404. A finding that is no longer open answers 400, and so does
+  `reopen` on one that is neither resolved nor dismissed.
   If the card or issue is created but recording it fails, the finding stays open with the error
   shown in the dialog. The card or issue already exists then: check before filing again.
 
@@ -3655,7 +3733,8 @@ request with nobody watching.
     Ревізор лишив незакритий блокер» — a result for a person, not a failed run;
   - `not_needed`: the problem is already fixed, the card repeats another one, or the code it
     names is gone. The agent changes nothing and gives the evidence; when the branch has no
-    changes, the card closes in «Завершені» with «не потрібно» and the evidence in its tooltip.
+    changes, the card closes in «Завершені» with «не потрібно» and the evidence in its tooltip, and
+    the finding it was filed from becomes resolved, «вже не актуально».
     Changes left on the branch put it on «На ревʼю» with «потрібне рішення» instead. The
     project's carry files (`.env`) do not count as changes;
   - `needs_decision`: the card lands on «На ревʼю» with «потрібне рішення» and the reason — in

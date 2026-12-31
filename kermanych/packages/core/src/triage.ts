@@ -145,10 +145,19 @@ const VERDICT_WORDS: Record<TriageVerdict, string> = {
   unverifiable: "cannot be told from the code",
 };
 
+// What closed a finding, as an agent reads it.
+function closedBy(c: { prs?: readonly string[]; notNeeded?: string }): string {
+  if (c.prs?.length) return `fixed by the merged ${c.prs.join(", ")}`;
+  return c.notNeeded ? `closed as no longer relevant: ${c.notNeeded}` : "confirmed by the operator as fixed, after a triage";
+}
+
 /** A finding whole, as an agent reads it. */
 export function findingText(f: AgentFinding): string {
   const list = (items: readonly string[]) => items.map((x) => `- ${x}`);
-  const out = [`## ${f.title}`, `id=${f.id}  kind=${f.kind}  status=${f.status}  reported ${f.createdAt.slice(0, 10)}`, "", f.context, "", "Evidence:", ...list(f.evidence)];
+  const out = [`## ${f.title}`, `id=${f.id}  kind=${f.kind}  status=${f.status}  reported ${f.createdAt.slice(0, 10)}`];
+  if (f.status === "resolved") out.push(`Resolved: ${closedBy(f)}`);
+  if (f.recurrence) out.push(`Came back ${f.recurrence.at.slice(0, 10)}. Before that it was ${closedBy(f.recurrence)}`);
+  out.push("", f.context, "", "Evidence:", ...list(f.evidence));
   for (const s of f.sightings ?? []) out.push(`Seen again ${s.createdAt.slice(0, 10)}:`, ...list(s.evidence));
   out.push("Acceptance criteria:", ...list(f.acceptanceCriteria));
   if (f.suggestedFix) out.push(`Suggested fix: ${f.suggestedFix}`);

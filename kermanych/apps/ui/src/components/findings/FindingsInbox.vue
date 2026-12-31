@@ -80,6 +80,7 @@
                     verdict: t(`agents.findings.triage.verdict.${f.triage.verdict}`),
                   })
                 }}</span>
+                <FindingRecurredMark v-if="findingRecurred(f)" />
                 <span v-if="twinOf(f)" class="inbox__twin" v-tip="t('board.findings.twinTip', { title: twinOf(f)?.title })">{{
                   t('board.findings.twin')
                 }}</span>
@@ -104,11 +105,11 @@
               <FindingFoot
                 :finding="f"
                 :card-title="cardTitle(f)"
-                :busy="dismissAction.busyFor(f.id) || triageAction.busyFor(f.id)"
+                :busy="dismissAction.busyFor(f.id) || reopenAction.busyFor(f.id) || triageAction.busyFor(f.id)"
                 :show-state="false"
                 @file="openFile(f)"
                 @dismiss="dismissAction.run(f.id)"
-                @reopen="triageAction.run(f.id, 'undo')"
+                @reopen="reopenAction.run(f.id)"
               >
                 <!-- Only while this machine still holds the session: the operator may have deleted it. -->
                 <button
@@ -139,7 +140,7 @@
 // (composables/useFindingDecisions.ts), made through each finding's reporting session.
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { FINDING_KINDS, findingSeenBy, type FindingKind, type ProjectFinding } from '@kermanych/core';
+import { FINDING_KINDS, findingRecurred, findingSeenBy, type FindingKind, type ProjectFinding } from '@kermanych/core';
 import KBtn from 'components/kit/KBtn.vue';
 import KChipSelect from 'components/kit/KChipSelect.vue';
 import KMinionMark from 'components/kit/KMinionMark.vue';
@@ -149,6 +150,7 @@ import KSpinner from 'components/kit/KSpinner.vue';
 import KTag from 'components/kit/KTag.vue';
 import FindingBody from './FindingBody.vue';
 import FindingFoot from './FindingFoot.vue';
+import FindingRecurredMark from './FindingRecurredMark.vue';
 import FindingState from './FindingState.vue';
 import TriageStart from './TriageStart.vue';
 import { longDate } from '../../lib/analytics';
@@ -286,7 +288,7 @@ function toggle(id: string): void {
   expanded.value = next;
 }
 
-const { dismissAction, decideTriage, triageAction, cardTitles, projectName, openFile } =
+const { dismissAction, reopenAction, decideTriage, triageAction, cardTitles, projectName, openFile } =
   useFindingDecisions(findings, (f) => ({ projectId: f.projectId, branch: f.sessionBranch, session: f.sessionName }));
 
 // ── «Розбір знахідок» (docs/specs/2026-12-30-findings-triage.md) ────────────────
@@ -450,8 +452,10 @@ function openSession(id: string): void {
   border-bottom: 1px solid var(--k-line);
 }
 
-// A dismissed finding stays on «Усі» as a record, one step back from the live ones.
-.inbox__item--dismissed {
+// A dismissed finding stays on «Усі» as a record, one step back from the live ones. Its actions do
+// not dim: «Повернути до відкритих» must not look disabled.
+.inbox__item--dismissed .inbox__row,
+.inbox__item--dismissed .finding-body {
   opacity: 0.55;
 }
 

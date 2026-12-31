@@ -34,6 +34,11 @@ export const useFeedback = defineStore('feedback', () => {
   const draft = useDraft({ message });
   draft.bind('feedback', { message: '' });
   const attach = useImageAttach();
+  // «Додати діагностику» (docs/specs/2026-12-31-app-log-diagnostics.md): exactly the text the form
+  // shows and sends, null while the box is not ticked. Never kept with the draft: each time the
+  // form opens, the choice is made again, over a fresh tail of the log.
+  const diagnostics = ref<string | null>(null);
+  let diagnosticsAsk = 0;
 
   // Why the draft cannot go yet, said under the form; null when it can. An empty text is not a
   // refusal: the disabled «Надіслати» says enough.
@@ -59,6 +64,21 @@ export const useFeedback = defineStore('feedback', () => {
 
   function hide(): void {
     open.value = false;
+    dropDiagnostics();
+  }
+
+  /** Tick the box: read the log's tail. A form closed meanwhile gets nothing. */
+  async function attachDiagnostics(): Promise<void> {
+    const logs = window.kermanych?.logs;
+    if (!logs) return;
+    const ask = ++diagnosticsAsk;
+    const text = await logs.tail();
+    if (ask === diagnosticsAsk) diagnostics.value = text;
+  }
+
+  function dropDiagnostics(): void {
+    diagnosticsAsk += 1;
+    diagnostics.value = null;
   }
 
   function clear(): void {
@@ -86,6 +106,7 @@ export const useFeedback = defineStore('feedback', () => {
           userAgent: navigator.userAgent,
           locale: context.locale,
           screen: context.screen,
+          ...(diagnostics.value ? { diagnostics: diagnostics.value } : {}),
         },
         attach.images.value.map(imageToFile),
       );
@@ -95,7 +116,7 @@ export const useFeedback = defineStore('feedback', () => {
     }
     track('feedback_sent', { kind: kind.value, images: attach.images.value.length, screen: context.screen ?? 'unknown' });
     clear();
-    open.value = false;
+    hide();
     orch.notify(globalTr.t('feedback.sent'));
   }
 
@@ -110,6 +131,9 @@ export const useFeedback = defineStore('feedback', () => {
     onPaste: attach.onPaste,
     onDrop: attach.onDrop,
     removeImage: attach.remove,
+    diagnostics,
+    attachDiagnostics,
+    dropDiagnostics,
     refusal,
     canSend,
     show,

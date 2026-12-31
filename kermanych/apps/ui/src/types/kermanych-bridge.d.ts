@@ -170,6 +170,13 @@ declare global {
     request: (permission: 'accessibility' | 'screen') => Promise<KermanychCaptureState>;
     onShot: (cb: (shot: KermanychCaptureShot) => void) => () => void;
   }
+  // The app's log file (docs/specs/2026-12-31-app-log-diagnostics.md).
+  interface KermanychLogsBridge {
+    // Opens the folder in Finder or the file manager; rejects with the system's reason.
+    open: () => Promise<void>;
+    // The last lines, masked: at most 200 lines and 32 KB.
+    tail: () => Promise<string>;
+  }
   // Start-up progress main reports to the splash: the local api is starting, then it listens.
   type KermanychBootStatus = 'backend' | 'ready';
   interface Window {
@@ -215,6 +222,9 @@ declare global {
       // Electron only, optional for the same stale-preload reason; the «Знімок екрана» settings
       // block is hidden without it.
       capture?: KermanychCaptureBridge;
+      // Electron only, optional for the same stale-preload reason. Without it «Відкрити теку
+      // журналів» and «Додати діагностику» are hidden.
+      logs?: KermanychLogsBridge;
     };
   }
 }

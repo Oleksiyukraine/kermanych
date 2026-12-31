@@ -58,6 +58,8 @@ dashboard. Every report is posted to the maintainers' Telegram chat by the team'
   when a report did not arrive. The migration is also listed under «Applying a migration to the
   team's project». `docs/specs/2026-11-13-feedback-form.md` decision 1 points here.
 
+Later, `docs/specs/2026-12-31-app-log-diagnostics.md` adds the line «Діагностика: є» to the message.
+
 ## Verification
 
 Run on 2026-12-20 against the local stack (`supabase start`, then `supabase migration up --local`,

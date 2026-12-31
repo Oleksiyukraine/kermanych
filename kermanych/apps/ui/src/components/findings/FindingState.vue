@@ -1,8 +1,10 @@
 <template>
   <span class="finding-state mono">
-    <!-- The merged pull requests, once the task it was handed over with is in
-         (docs/specs/2026-12-24-agent-task-delegation.md, decision 10). -->
-    <template v-if="finding.status === 'resolved'">
+    <!-- «Посіпака» took the card and found nothing left to do; its reason is in the body. -->
+    <span v-if="finding.status === 'resolved' && finding.notNeeded" class="finding-state__word">{{ t('agents.findings.notNeeded') }}</span>
+    <!-- The merged pull requests of the card it was filed or handed over with
+         (docs/specs/2026-12-31-findings-resolve-on-merge.md). -->
+    <template v-else-if="finding.status === 'resolved'">
       <span class="finding-state__word">{{ t(finding.target ? 'agents.findings.resolved' : 'agents.findings.resolvedByTriage') }}</span>
       <a v-for="url in finding.prs ?? []" :key="url" class="finding-state__link" :href="url" target="_blank" rel="noopener">{{ pullLabel(url) }}</a>
     </template>
@@ -28,8 +30,8 @@
 
 <script setup lang="ts">
 // Where a decided finding went: the Jira issue, the Plane work item or the board card it was filed
-// as, or «відхилено». Shown under a finding on a session's «Знахідки» tab and in the head of a
-// row of the project-wide inbox.
+// as, what resolved it, or «відхилено». Shown under a finding on a session's «Знахідки» tab and in
+// the head of a row of the project-wide inbox.
 import { useI18n } from 'vue-i18n';
 import { RouterLink } from 'vue-router';
 import type { AgentFinding } from '@kermanych/core';

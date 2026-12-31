@@ -78,6 +78,10 @@ export type NoticeCode =
   | "restart_resumed" // supervisor.service.ts — Kermanych continued a turn its own restart cut (params: { n, max })
   | "restart_cut_off" // supervisor.service.ts — a cut turn was not continued: the switch in Settings is off (params: none)
   | "restart_cut_cap" // supervisor.service.ts — a cut turn was not continued: the automatic continues in a row ran out (params: { max })
+  | "turn_died" // supervisor.service.ts — the agent's process exited mid-turn, its reason no longer known (params: none)
+  | "turn_died_reason" // … with the reason it gave (params: { reason })
+  | "turn_restarted" // supervisor.service.ts — the operator restarted the agent mid-turn (params: none)
+  | "turn_unfinished" // supervisor.service.ts — an interrupted turn whose session then failed to wake (params: none)
   | "session_continued" // supervisor.service.ts — the operator pressed «Продовжити» on a stopped session (params: none)
   // supervisor.service.ts — «Перевірка перед ПР» (docs/specs/2026-12-22-agent-team-workflow.md):
   | "check_started" // «Ревізор» started on the session's branch (params: none)
@@ -349,6 +353,10 @@ export const NOTICE_CODES = [
   "restart_resumed",
   "restart_cut_off",
   "restart_cut_cap",
+  "turn_died",
+  "turn_died_reason",
+  "turn_restarted",
+  "turn_unfinished",
   "session_continued",
   "check_started",
   "check_docs_only",

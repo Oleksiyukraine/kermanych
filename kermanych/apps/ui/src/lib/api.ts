@@ -1215,7 +1215,7 @@ export const api = {
     get<{ items: EvidenceItem[] }>(`/sessions/${sessionId}/evidence`),
 
   // «Знахідки»: what the session's agent reported outside its task, in creation order. The
-  // two writes only move the finding's local state — the card or issue itself is created
+  // writes only move the finding's local state — the card or issue itself is created
   // first, by the board store or the Jira route, and the target is reported here afterwards.
   sessionFindings: (id: string): Promise<AgentFinding[]> =>
     get<AgentFinding[]>(`/sessions/${id}/findings`),
@@ -1223,6 +1223,8 @@ export const api = {
     post<AgentFinding>(`/sessions/${id}/findings/${encodeURIComponent(findingId)}/filed`, target),
   dismissFinding: (id: string, findingId: string): Promise<AgentFinding> =>
     post<AgentFinding>(`/sessions/${id}/findings/${encodeURIComponent(findingId)}/dismiss`, {}),
+  reopenFinding: (id: string, findingId: string): Promise<AgentFinding> =>
+    post<AgentFinding>(`/sessions/${id}/findings/${encodeURIComponent(findingId)}/reopen`, {}),
 
   // «Розбір знахідок» (docs/specs/2026-12-30-findings-triage.md): «Розібрати» files a card over the
   // chosen open findings of one project and launches it; the operator's decision on what a triage
@@ -1235,7 +1237,7 @@ export const api = {
   // The project-wide «Знахідки» inbox (docs/specs/2026-12-08-findings-inbox.md): every session's
   // findings in those projects, newest first. `projectIds` absent = every project on this machine,
   // present-but-empty = none (as `analytics`); `all` adds the filed and dismissed ones. Decisions
-  // go through each finding's own session (`fileFinding` / `dismissFinding`).
+  // go through each finding's own session (`fileFinding` / `dismissFinding` / `reopenFinding`).
   findings: (params: { projectIds?: readonly string[] | undefined; status: 'open' | 'all' }): Promise<ProjectFinding[]> => {
     const q = new URLSearchParams({ status: params.status });
     if (params.projectIds) q.set('projectIds', params.projectIds.join(','));

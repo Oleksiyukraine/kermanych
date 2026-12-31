@@ -64,6 +64,7 @@
 // A tag beside a button (Загальне → Версія): centred, not bottom-aligned like field rows.
 .set__row--center {
   align-items: center;
+  flex-wrap: wrap;
 }
 
 .set__grow {
