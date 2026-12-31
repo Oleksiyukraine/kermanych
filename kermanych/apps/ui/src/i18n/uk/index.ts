@@ -3494,6 +3494,8 @@ export const uk = {
       cutBroken: 'відповідь обірвано',
       cutStopped: 'зупинено',
       streamLost: 'зʼєднання з асистентом обірвалося до кінця відповіді',
+      // The api's child was replaced mid-conversation (docs/specs/2026-12-31-chat-history-after-restart.md).
+      restarted: 'Асистент перезапустився після простою: памʼятає останні повідомлення, але не результати своїх попередніх дій.',
       stepSec: '{step} · {sec} с',
       step: {
         read: 'Читаю {target}',

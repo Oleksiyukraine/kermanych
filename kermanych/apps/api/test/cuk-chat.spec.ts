@@ -2,8 +2,8 @@
 // ЦУК on the shared chat pool: one tool-less child per user on the fast model, the contract
 // on the first turn only, `cuk.*` actions parsed out of the reply. The transport is swapped
 // the way management-chat.spec.ts swaps it, and the child plays a scripted turn back.
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import type { CukChatAsk, CukContext, ImageInput, RpcEvent } from "@kermanych/core";
+import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
+import type { ChatHistoryTurn, CukChatAsk, CukContext, ImageInput, RpcEvent } from "@kermanych/core";
 
 type SpawnOpts = { cwd: string; tools?: string[]; noTools?: boolean; model?: string; thinking?: string; mcp?: unknown };
 const spawned: SpawnOpts[] = [];
@@ -121,6 +121,54 @@ beforeEach(() => {
   stopped = 0;
   aborted = 0;
   turns = [];
+});
+
+// docs/specs/2026-12-31-chat-history-after-restart.md: the transcript outlives the child.
+describe("CukChatService — a new child under a transcript that goes on", () => {
+  const history: ChatHistoryTurn[] = [
+    { role: "user", text: "що на дошці в Альфі?" },
+    { role: "assistant", text: "Дві картки в роботі." },
+  ];
+  const BLOCK = "РАНІШЕ В ЦІЙ РОЗМОВІ";
+
+  afterEach(() => vi.useRealTimers());
+
+  it("gives the child started after the idle stop the last turns, and says so", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const svc = make();
+    turns = [reply("Дві картки в роботі."), reply("У Беті — одна.")];
+    await svc.ask(ask("що на дошці в Альфі?"), "u1");
+    vi.setSystemTime(Date.now() + 16 * 60_000);
+    const r = await svc.ask(ask("а тепер те саме для Бети", { history }), "u1");
+    expect(stopped).toBe(1);
+    expect(spawned).toHaveLength(2);
+    expect(r.restarted).toBe(true);
+    const text = sent[1]!.text;
+    // The contract, then what was said, then the message itself.
+    const order = ["Ти — ЦУК", BLOCK, "Оператор: що на дошці в Альфі?", "Ти: Дві картки в роботі.", "а тепер те саме для Бети"].map((s) => text.indexOf(s));
+    expect(order.every((at) => at >= 0)).toBe(true);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+  });
+
+  it("a new child with no history is a new conversation", async () => {
+    const svc = make();
+    turns = [reply("раз"), reply("два")];
+    const absent = await svc.ask(ask("перше"), "u1");
+    const empty = await svc.ask(ask("перше", { history: [] }), "u2");
+    expect(spawned).toHaveLength(2);
+    for (const r of [absent, empty]) expect(r).not.toHaveProperty("restarted");
+    for (const s of sent) expect(s.text).not.toContain(BLOCK);
+  });
+
+  it("a live child is not told what it already heard", async () => {
+    const svc = make();
+    turns = [reply("Дві картки в роботі."), reply("ок")];
+    await svc.ask(ask("що на дошці в Альфі?"), "u1");
+    const r = await svc.ask(ask("дякую", { history }), "u1");
+    expect(sent[1]?.kind).toBe("followUp");
+    expect(sent[1]?.text).not.toContain(BLOCK);
+    expect(r).not.toHaveProperty("restarted");
+  });
 });
 
 describe("CukChatService", () => {

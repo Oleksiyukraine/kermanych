@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { DEFAULT_HELPERS } from "@kermanych/core";
 import type { ImageInput, ManagementChatAsk, RpcEvent, RpcExtensionUIResponse } from "@kermanych/core";
 import { existsSync } from "node:fs";
@@ -410,6 +410,33 @@ describe("ManagementChatService — the documentation child", () => {
     // Both start over: the contract rides the first message of each new child.
     expect(sent[2]?.text).toContain("ПРОТОКОЛ ДІЙ");
     expect(sent[3]?.text).toContain("ПРОТОКОЛ ДІЙ");
+  });
+});
+
+// docs/specs/2026-12-31-chat-history-after-restart.md: the transcript outlives the child.
+describe("ManagementChatService — a new child under a transcript that goes on", () => {
+  const history = [
+    { role: "user" as const, text: "які ризики відкриті?" },
+    { role: "assistant" as const, text: "Три, найвищий R-004." },
+  ];
+  const BLOCK = "РАНІШЕ В ЦІЙ РОЗМОВІ";
+
+  afterEach(() => vi.useRealTimers());
+
+  it("gives it the last turns once, and says so once", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const svc = make();
+    turns = [reply("Три, найвищий R-004."), reply("Опис R-004."), reply("Далі.")];
+    const first = await svc.ask(ask("які ризики відкриті?"), "u1");
+    vi.setSystemTime(Date.now() + 16 * 60_000);
+    const after = await svc.ask({ ...ask("опиши найвищий"), history }, "u1");
+    const next = await svc.ask({ ...ask("далі"), history }, "u1");
+    expect(spawned).toHaveLength(2);
+    expect(sent.map((s) => s.kind)).toEqual(["prompt", "prompt", "followUp"]);
+    expect(sent.map((s) => s.text.includes(BLOCK))).toEqual([false, true, false]);
+    expect(sent[1]?.text.indexOf("ПРОТОКОЛ ДІЙ")).toBeLessThan(sent[1]!.text.indexOf(BLOCK));
+    expect(sent[1]?.text).toContain("Ти: Три, найвищий R-004.");
+    expect([first.restarted, after.restarted, next.restarted]).toEqual([undefined, true, undefined]);
   });
 });
 

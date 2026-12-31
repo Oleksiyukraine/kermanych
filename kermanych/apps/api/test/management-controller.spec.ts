@@ -53,6 +53,19 @@ const REQ = { user: { id: "u1" } };
 const relAsk = (over: Partial<ReleaseNotesAsk> = {}): ReleaseNotesAsk =>
   ({ sources: [{ projectId: "p1", branch: "main" }], workspaceName: "A", rangeFrom: "2026-08-01", rangeTo: "2026-08-31", ...over }) as ReleaseNotesAsk;
 
+describe("ManagementController — the conversation so far", () => {
+  it("hands the service bounded turns, never the body's own list", async () => {
+    let seen: ManagementChatAsk | undefined;
+    const ctl = make({ chat: { ask: async (a: ManagementChatAsk) => ((seen = a), {} as never) } });
+    const history = Array.from({ length: 10 }, (_, i) => ({ role: "user" as const, text: `${i}`.repeat(3000), extra: 1 }));
+    await ctl.ask(chatAsk({ history }), REQ);
+    expect(seen?.history).toHaveLength(8);
+    expect(seen?.history?.[0]).toEqual({ role: "user", text: `${"2".repeat(1999)}…` });
+    await ctl.ask(chatAsk({ history: "junk" as never }), REQ);
+    expect(seen?.history).toEqual([]);
+  });
+});
+
 describe("ManagementController — chat validations", () => {
   it("codes a missing conversationId", async () => {
     const body = await refusal(() => make().ask(chatAsk({ conversationId: "" }), REQ));

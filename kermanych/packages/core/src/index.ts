@@ -761,6 +761,7 @@ export {
   type CukTaskAction,
   type CukWorkspaceRow,
 } from "./cuk-actions";
+export { CHAT_HISTORY_TEXT, CHAT_HISTORY_TURNS, chatHistory, type ChatHistoryTurn } from "./chat-history";
 export {
   ASSISTANT_STREAM_CONTENT_TYPE,
   visibleProse,

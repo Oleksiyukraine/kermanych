@@ -21,6 +21,7 @@ import {
   RISK_EXPORT_FORMATS,
   RISK_SCORE_MIN,
   RISK_STATUS_VALUES,
+  type ChatHistoryTurn,
   type ManagementCapacity,
   type ManagementCapacityPerson,
   type ManagementCapacityWeek,
@@ -37,6 +38,7 @@ import {
   type Project,
   type Locale,
 } from "@kermanych/core";
+import { historyBlock } from "../assistant/chat-history";
 
 // The browser sends what only the cloud row knows (the project's id and its git remote); the
 // paths, names, branches and conventions come from THIS machine's registry. Ids the registry
@@ -840,8 +842,11 @@ export function buildManagementTurn(input: {
   // `ticket.questions` round trip — and a block that listed only this message's files left
   // that turn with no names to put in `attachments` at all.
   attachments?: ManagementTurnFile[];
+  // The turns this child did not hear (assistant/chat-history.ts `missedHistory`).
+  history?: ChatHistoryTurn[];
 }): string {
   const parts = input.first ? [contract(input.locale), ""] : [];
+  if (input.history?.length) parts.push(historyBlock(input.history), "");
   parts.push(contextBlock(input.repos, input.context, input.today), "");
   if (input.attachments?.length) parts.push(attachmentsBlock(input.attachments), "");
   parts.push("── ПОВІДОМЛЕННЯ КОРИСТУВАЧА ──", input.text);

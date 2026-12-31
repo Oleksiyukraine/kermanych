@@ -46,6 +46,7 @@ import {
 } from "./risks";
 import { isReleaseDate, RELEASE_GROUPINGS, type ReleaseGrouping } from "./release-notes";
 import type { Usage } from "./types";
+import type { ChatHistoryTurn } from "./chat-history";
 import type { Locale, ManagementRejection, Notice } from "./i18n-codes";
 import { BRANCH_PREFIXES, type BranchPrefix } from "./worktree-names";
 
@@ -566,6 +567,10 @@ export type ManagementChatAsk = {
   // written in it (management-prompt.ts rule ґ). Optional and defaulting to uk: an old
   // client that omits it keeps the previous behaviour.
   locale?: Locale;
+  // The conversation's last turns before this message (chat-history.ts `chatHistory`), for the
+  // child that has to answer without having heard them: the api uses them only when it has just
+  // started a new one. Empty or absent = a conversation that begins here.
+  history?: ChatHistoryTurn[];
 };
 
 export type ManagementChatReply = {
@@ -595,6 +600,9 @@ export type ManagementChatReply = {
   // The operator stopped the turn («■» / Esc): `text` is what was written until then, and
   // `actions` / `rejected` are empty — nothing from a stopped turn runs.
   stopped?: true;
+  // A new child answered in the middle of a conversation: it was given `history`, and knows
+  // nothing else of what was said or done before. The browser marks the place.
+  restarted?: true;
 };
 
 // ── Parsing ───────────────────────────────────────────────────────────────────

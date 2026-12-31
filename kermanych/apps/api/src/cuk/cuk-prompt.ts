@@ -10,6 +10,7 @@
 import {
   CUK_TITLE_MAX,
   MANAGEMENT_ACTION_FENCE,
+  type ChatHistoryTurn,
   type CukContext,
   type CukScheduleRow,
   type CukSessionRow,
@@ -17,6 +18,7 @@ import {
   type CukTipRow,
   type Locale,
 } from "@kermanych/core";
+import { historyBlock } from "../assistant/chat-history";
 import { homeTodoLines, localeDirective } from "../management/management-prompt";
 
 // The menu is exhaustive on purpose — the Менеджмент lesson (management-prompt.ts, risk.delete):
@@ -162,8 +164,11 @@ export function buildCukTurn(input: {
   text: string;
   // Only the «answer in X» rule reads it; sent with the contract on the first turn.
   locale?: Locale;
+  // The turns this child did not hear (assistant/chat-history.ts `missedHistory`).
+  history?: ChatHistoryTurn[];
 }): string {
   const parts = input.first ? [contract(input.locale), ""] : [];
+  if (input.history?.length) parts.push(historyBlock(input.history), "");
   parts.push(contextBlock(input.context, input.today), "", "── ПОВІДОМЛЕННЯ КОРИСТУВАЧА ──", input.text);
   return parts.join("\n");
 }
