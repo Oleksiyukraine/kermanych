@@ -5,9 +5,9 @@
 // docs-rag Edge Function to be embedded and written.
 //
 // Division of labour (do not collapse it):
-//   • Path access stays behind SupervisorService.resolveDocsDir(), so this inherits the
-//     bound-project + published-folder + `..`/absolute guards and never opens a second path
-//     into the checkout.
+//   • Path access stays behind SupervisorService.docsRoot() and WorktreeService's docs readers,
+//     so this inherits the bound-project, published-folder, `..`/absolute and symlink guards
+//     and never opens a second path into the checkout.
 //   • Chunking is @kermanych/core's chunkMarkdown, unit-tested without a repo.
 //   • Embedding and the cloud WRITE happen in the Edge Function under the OPERATOR's JWT
 //     (AuthService.cloudClient) — the api holds no service-role key and never writes chunks
@@ -22,7 +22,7 @@ import {
   type DocIndexUpsert,
 } from "@kermanych/cloud";
 import { SupervisorService } from "../supervisor/supervisor.service";
-import { WorktreeService } from "../worktree/worktree.service";
+import { WorktreeService, type DocsRoot } from "../worktree/worktree.service";
 import { RegistryService } from "../registry/registry.service";
 import { AuthService } from "../auth/auth.service";
 
@@ -151,32 +151,36 @@ export class DocIndexService {
     if (!project) throw new Error("project not found");
     const out: LocalDocFile[] = [];
     for (const folder of project.docFolders ?? []) {
-      // resolveDocsDir re-validates the folder (published + no escape) and throws for an
-      // unbound project — the same guard the preview uses.
-      const dir = this.sup.resolveDocsDir(projectId, folder);
-      await this.walk(dir, folder, "", out);
+      // docsRoot re-validates the folder (published + no escape) and throws for an unbound
+      // project — the same guard the preview uses.
+      await this.walk(this.sup.docsRoot(projectId, folder), folder, "", out);
     }
     return out;
   }
 
-  private async walk(dir: string, folder: string, rel: string, out: LocalDocFile[]): Promise<void> {
+  private async walk(root: DocsRoot, folder: string, rel: string, out: LocalDocFile[]): Promise<void> {
     let entries: { name: string; type: "dir" | "file" }[];
     try {
-      entries = await this.worktree.listTree(dir, rel);
+      entries = await this.worktree.listDocs(root, rel);
     } catch {
-      // A configured folder absent from THIS checkout is nothing to index, not an error.
+      // A configured folder absent from THIS checkout, or one that is a link out of the
+      // repository, is nothing to index, not an error.
       return;
     }
     for (const e of entries) {
       const childRel = rel ? `${rel}/${e.name}` : e.name;
       if (e.type === "dir") {
-        await this.walk(dir, folder, childRel, out);
+        await this.walk(root, folder, childRel, out);
         continue;
       }
       // isDocPath excludes images (SVG included, though it is text) and source: only
       // markup-family and conventional doc names pass — "index prose, skip images/code".
       if (!isDocPath(childRel)) continue;
-      const fc = await this.worktree.readFileContent(dir, childRel).catch(() => null);
+      // The name of the file really read must pass too: a link `x.md -> .env` inside the folder
+      // must not give the index a file it would not take on its own.
+      const real = await this.worktree.realDocPath(root, childRel).catch(() => null);
+      if (!real || !isDocPath(real)) continue;
+      const fc = await this.worktree.readDoc(root, childRel).catch(() => null);
       if (!fc || fc.binary || fc.truncated || fc.content.trim() === "") continue;
       out.push({
         folder,
