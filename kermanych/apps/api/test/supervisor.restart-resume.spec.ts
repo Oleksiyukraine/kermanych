@@ -31,7 +31,7 @@ type FakeChild = {
   prompts: string[];
   alive: boolean;
   emit: (e: RpcEvent) => void;
-  exit: (code: number | null, reason: string) => void;
+  exit: (code: number | null, reason: string, cause?: string) => void;
 };
 const instances: FakeChild[] = [];
 // The next child dies at its start, as an omp that cannot load the conversation does.
@@ -45,7 +45,7 @@ vi.mock("../src/rpc/rpc-session", () => {
     alive = true;
     cwd: string;
     emit: (e: RpcEvent) => void = () => {};
-    exit: (code: number | null, reason: string) => void = () => {};
+    exit: FakeChild["exit"] = () => {};
     constructor(opts: { cwd: string }) {
       this.cwd = opts.cwd;
       instances.push(this as unknown as FakeChild);
@@ -53,7 +53,7 @@ vi.mock("../src/rpc/rpc-session", () => {
     onEvent(cb: (e: RpcEvent) => void) {
       this.emit = cb;
     }
-    onExit(cb: (code: number | null, reason: string) => void) {
+    onExit(cb: FakeChild["exit"]) {
       this.exit = cb;
     }
     async start() {
@@ -157,7 +157,7 @@ function make(registry = new RegistryService(":memory:"), native?: NativeSession
     inner.startMinionClock(m.id);
     return m;
   };
-  return { sup, inner, registry, agent, cut, minionAtWork, row, notices };
+  return { sup, inner, registry, worktree: worktree as unknown as { unmergedFiles: ReturnType<typeof vi.fn> }, project, agent, cut, minionAtWork, row, notices };
 }
 
 // The child of the session whose worktree is named after it.
@@ -444,6 +444,196 @@ describe("«Продовжити» of a stopped session", () => {
     const a = agent("a");
     await expect(sup.continueStopped(a.id)).rejects.toThrow("session is not stopped");
     expect(instances).toHaveLength(0);
+  });
+});
+
+// docs/specs/2026-12-31-keep-interrupted-status-on-resume.md: a wake that sends nothing — ↻, «Перезапустити» of a
+// stalled turn — brings the child and the log back; it does not finish the work.
+describe("a wake without a message", () => {
+  // A session whose turn runs in a live child.
+  const working = async (w: ReturnType<typeof make>, name: string, patch: Partial<Session> = {}) => {
+    const s = w.agent(name, patch);
+    await w.sup.sendMessage(s.id, "go on", "follow_up");
+    childOf(name)!.emit({ type: "agent_start" } as RpcEvent);
+    return s;
+  };
+  const die = (name: string, reason: string, cause?: string) => {
+    const child = childOf(name)!;
+    child.alive = false;
+    child.exit(1, reason, cause);
+  };
+
+  it("leaves a stopped session stopped, says nothing else to the board, and «Продовжити» goes on", async () => {
+    const { sup, agent, row, notices } = make();
+    const a = agent("a", { status: "stopped", taskId: "card-1" });
+    const said: string[] = [];
+    sup.events$.subscribe((e) => e.type === "session_update" && said.push(e.session.status));
+
+    await sup.resume(a.id);
+    expect(row(a.id).status).toBe("stopped");
+    expect(new Set(said)).toEqual(new Set(["stopped"]));
+    expect(notices(a.id)).toEqual([]);
+
+    await sup.continueStopped(a.id);
+    expect(instances[0].prompts).toEqual([kermanychMessagePrompt(STOPPED_RESUME_PROMPT)]);
+    // The turn is on its way, then runs: a second press has nothing to continue.
+    await expect(sup.continueStopped(a.id)).rejects.toThrow("session is not stopped");
+    instances[0].emit({ type: "agent_start" } as RpcEvent);
+    await expect(sup.continueStopped(a.id)).rejects.toThrow("session is not stopped");
+    settle(instances[0]);
+    expect(row(a.id).status).toBe("done");
+  });
+
+  it("keeps `conflict` while a tree of the session has unmerged files, a linked repository's too", async () => {
+    const { sup, registry, worktree, agent, row } = make();
+    registry.upsertProject({ id: "p2", name: "web", localRepoPath: "/tmp/web" });
+    const own = agent("own", { status: "conflict" });
+    const linked = agent("linked", { status: "conflict", extraRepos: [{ projectId: "p2", worktreePath: "/tmp/wt-web" }] });
+    const resolved = agent("resolved", { status: "conflict" });
+    worktree.unmergedFiles.mockImplementation(async (dir: string) => (dir === "/tmp/wt-own" || dir === "/tmp/wt-web" ? ["src/a.ts"] : []));
+
+    for (const s of [own, linked, resolved]) await sup.resume(s.id);
+    expect(row(own.id).status).toBe("conflict");
+    expect(row(linked.id).status).toBe("conflict");
+    expect(row(resolved.id).status).toBe("done");
+  });
+
+  it("rests a session whose child died mid-turn at `stopped`, and its log says why", async () => {
+    const w = make();
+    const a = await working(w, "a");
+    die("a", "omp ran out of memory");
+    expect(w.row(a.id)).toMatchObject({ status: "error", error: "omp ran out of memory" });
+
+    await w.sup.resume(a.id);
+    expect(w.row(a.id).status).toBe("stopped");
+    expect(w.notices(a.id)).toEqual([expect.objectContaining({ level: "warn", code: "turn_died_reason", params: { reason: "omp ran out of memory" } })]);
+
+    // Not Kermanych's restart: the agent is not told of one.
+    await w.sup.continueStopped(a.id);
+    expect(childOf("a")!.prompts).toEqual([kermanychMessagePrompt(STOPPED_RESUME_PROMPT)]);
+    settle(childOf("a")!);
+    expect(w.row(a.id).status).toBe("done");
+    // The turn that went on ended: nothing of the old one is left for the next wake.
+    die("a", "omp quit");
+    await w.sup.resume(a.id);
+    expect(w.row(a.id).status).toBe("done");
+    expect(w.notices(a.id)).toEqual([]);
+  });
+
+  it("still knows of the turn that died after a restart of the app", async () => {
+    const registry = new RegistryService(":memory:");
+    const first = make(registry);
+    const a = await working(first, "a");
+    die("a", "boom");
+    await first.sup.onModuleDestroy();
+
+    const second = make(registry);
+    await second.sup.onModuleInit();
+    // A child that died on its own is not continued by itself.
+    expect(childOf("a")).toBeUndefined();
+    await second.sup.resume(a.id);
+    expect(second.row(a.id).status).toBe("stopped");
+    expect(second.notices(a.id).at(-1)).toMatchObject({ code: "turn_died" });
+  });
+
+  it("forgets the turn that died once the child runs a turn of its own", async () => {
+    const w = make();
+    const a = await working(w, "a");
+    die("a", "boom");
+    await w.sup.resume(a.id);
+    settle(childOf("a")!);
+    expect(w.row(a.id)).toMatchObject({ status: "done" });
+    expect(w.row(a.id).restartHold).toBeUndefined();
+  });
+
+  it("rests a session whose wake or launch had failed at `done`: no turn was cut", async () => {
+    const { sup, agent, row, notices } = make();
+    const a = agent("a");
+    startFailure = "omp is not installed";
+    await expect(sup.resume(a.id)).rejects.toThrow("omp is not installed");
+    expect(row(a.id).status).toBe("error");
+
+    await sup.resume(a.id);
+    expect(row(a.id).status).toBe("done");
+    expect(notices(a.id)).toEqual([]);
+  });
+
+  it("does not lose an interrupted turn to a wake that failed in between", async () => {
+    const w = make();
+    const stopped = w.agent("stopped", { status: "stopped" });
+    const died = await working(w, "died");
+    die("died", "boom");
+
+    // «Продовжити» on the one, a message to the other: neither goes in.
+    startFailure = "omp is not installed";
+    await expect(w.sup.continueStopped(stopped.id)).rejects.toThrow("omp is not installed");
+    startFailure = "omp is not installed";
+    await expect(w.sup.sendMessage(died.id, "go on", "steer")).rejects.toThrow("omp is not installed");
+    expect(w.row(stopped.id).status).toBe("error");
+    expect(w.row(died.id).status).toBe("error");
+
+    await w.sup.resume(stopped.id);
+    await w.sup.resume(died.id);
+    expect(w.row(stopped.id).status).toBe("stopped");
+    expect(w.notices(stopped.id).at(-1)).toMatchObject({ code: "turn_unfinished" });
+    expect(w.row(died.id).status).toBe("stopped");
+    expect(w.notices(died.id).at(-1)).toMatchObject({ code: "turn_died_reason", params: { reason: "boom" } });
+  });
+
+  it("«Перезапустити» of a running turn rests the session at `stopped` with the note, on a fresh child", async () => {
+    const w = make();
+    const a = await working(w, "a");
+    const old = childOf("a")!;
+
+    await w.sup.restartSession(a.id);
+    expect(old.alive).toBe(false);
+    expect(childOf("a")).toBeDefined();
+    expect(childOf("a")!.prompts).toEqual([]);
+    expect(w.row(a.id).status).toBe("stopped");
+    expect(w.row(a.id).turnOpenAt).toBeUndefined();
+    expect(w.notices(a.id)).toEqual([expect.objectContaining({ level: "warn", code: "turn_restarted" })]);
+
+    await w.sup.continueStopped(a.id);
+    expect(childOf("a")!.prompts).toEqual([kermanychMessagePrompt(STOPPED_RESUME_PROMPT)]);
+  });
+
+  it("«Перезапустити» with no turn running keeps `done`, and a message omp never took counts as a turn", async () => {
+    const w = make();
+    const idle = w.agent("idle");
+    await w.sup.resume(idle.id);
+    await w.sup.restartSession(idle.id);
+    expect(w.row(idle.id).status).toBe("done");
+
+    const sent = w.agent("sent");
+    await w.sup.sendMessage(sent.id, "go on", "follow_up");
+    await w.sup.restartSession(sent.id);
+    expect(w.row(sent.id).status).toBe("stopped");
+  });
+
+  it("keeps review and the usage-limit pause, and settles a launch's or a turn's status at `done`", async () => {
+    const { sup, agent, row } = make();
+    const kept = ["in_review", "paused_limit"] as const;
+    const transient = ["queued", "thinking", "tool", "waiting_input"] as const;
+    for (const status of [...kept, ...transient]) {
+      const s = agent(status, { status });
+      await sup.resume(s.id);
+      expect(row(s.id).status).toBe(kept.includes(status as never) ? status : "done");
+    }
+  });
+
+  it("shows a stopped session's message lost to a signed-out omp as an error, but not the operator's stop", async () => {
+    const { sup, agent, row } = make();
+    const a = agent("a", { status: "stopped" });
+    await sup.sendMessage(a.id, "go on", "steer");
+    die("a", "Not logged in", "omp_not_authenticated");
+    expect(row(a.id)).toMatchObject({ status: "error", errorCode: "omp_not_authenticated" });
+
+    const b = agent("b", { status: "stopped" });
+    await sup.sendMessage(b.id, "go on", "steer");
+    const child = childOf("b") as FakeChild & { stop: () => Promise<void> };
+    child.stop = async () => die("b", "Not logged in", "omp_not_authenticated");
+    await sup.stopSession(b.id);
+    expect(row(b.id).status).toBe("stopped");
   });
 });
 

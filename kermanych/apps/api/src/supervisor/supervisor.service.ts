@@ -83,6 +83,7 @@ import {
   RESTART_RESUME_PROMPT,
   keptCallPrompt,
   STOPPED_RESUME_PROMPT,
+  cutByAppRestart,
   type RestartHold,
   slugify,
   taskNameFromText,
@@ -880,6 +881,10 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
   // and nothing new starts: a slot freed by a stopping child would otherwise launch the next
   // waiting session into an api that is going away, and that child would outlive it.
   private destroyed = false;
+
+  // What the child said as it died mid-turn, for the note under a `died` row's log. Memory only:
+  // after a restart of the app the note says that the process exited, without its words.
+  private deathReasons = new Map<string, string>();
 
   // The sessions whose card launch is under way (taskLaunching).
   private taskLaunches = new Set<string>();
@@ -4374,6 +4379,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
       l.turnOpen = true;
       this.registry.setTurnOpen(id, new Date().toISOString());
       this.clearReply(id);
+      this.releaseHold(id);
     }
     // «Пауза на ліміті»: whether the plan's usage limit cut the turn is told by its last assistant message.
     if (e.type === "message_end") {
@@ -4614,12 +4620,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     const dir = s.worktreePath || (s.worktree ? "" : g.localRepoPath);
     if (!dir) return;
     const l = this.map.get(id);
-    // Any repository mid-merge holds the session at `conflict`: a cross-repo session's linked
-    // worktrees too (docs/specs/2026-12-02-cross-repo-cards.md, decision 9).
     const linked = this.linkedRepos(s).repos.filter((r) => r.repo.worktreePath);
-    let unmerged = (await this.worktree.unmergedFiles(dir)).length > 0;
-    for (const r of linked) if (!unmerged) unmerged = (await this.worktree.unmergedFiles(r.repo.worktreePath)).length > 0;
-    if (unmerged) {
+    if (await this.midMerge(s, dir)) {
       if (s.native) return this.native?.markConflict(id, settled);
       if (l?.state.status !== settled) return;
       l.state = { status: "conflict" };
@@ -4671,6 +4673,14 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
           "warn",
         ),
       );
+  }
+
+  // Any repository mid-merge holds the session at `conflict`: a cross-repo session's linked
+  // worktrees too (docs/specs/2026-12-02-cross-repo-cards.md, decision 9). `dir`: its own tree.
+  private async midMerge(s: Session, dir: string): Promise<boolean> {
+    for (const tree of [dir, ...this.linkedRepos(s).repos.map((r) => r.repo.worktreePath)])
+      if (tree && (await this.worktree.unmergedFiles(tree)).length) return true;
+    return false;
   }
 
   // The agent may rename its branch (`git branch -m`, asked to match the ticket). Its own
@@ -4789,7 +4799,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
       // Starts the harness on its saved conversation; a running one is left alone. «Продовжити»
       // of a native agent starts its TUI, so it takes an agent slot. The operator goes on by hand:
       // the note about a turn the restart cut has been read.
-      if (s.restartHold) this.registry.setRestartHold(id, undefined);
+      if (s.restartHold) this.releaseHold(id);
       await this.withSlot(s, () => this.requireNative().start(s, { resume: true }), () => this.resume(id));
       return { ok: true };
     }
@@ -4801,12 +4811,13 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
   // «Продовжити» of a `stopped` session (the status line): the operator wants the work to go on,
   // not only its log back — a wake alone (resume) leaves a stopped session as it was. A native
   // harness starts on its saved conversation, as resume does; a managed one gets Kermanych's own
-  // continue: RESTART_RESUME_PROMPT for a turn the restart cut (`restartHold`), else
+  // continue: RESTART_RESUME_PROMPT for a turn the app's restart cut (`restartHold`), else
   // STOPPED_RESUME_PROMPT. A human's action, so the automatic continues count from zero.
   async continueStopped(id: string): Promise<Session> {
     const row = this.registry.getSession(id);
     if (!row) throw new Error("session not found");
-    if (row.status !== "stopped" || row.archived) throw new Error("session is not stopped");
+    // The row says `stopped` until the turn ends, so a turn that runs is asked for apart.
+    if (row.status !== "stopped" || row.archived || this.turnRunning(row)) throw new Error("session is not stopped");
     if (row.native) await this.resume(id);
     else {
       this.refuseManagedClaude(row);
@@ -4814,7 +4825,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
       if (row.limitResumes) this.registry.setLimitResumes(id, 0);
       this.attendMinionRun(id);
       const notice: Notice = { text: "Продовжено на твою команду.", code: "session_continued" };
-      await this.sendAsKermanych(id, row.restartHold ? RESTART_RESUME_PROMPT : STOPPED_RESUME_PROMPT, "prompt", { notice });
+      await this.sendAsKermanych(id, cutByAppRestart(row.restartHold) ? RESTART_RESUME_PROMPT : STOPPED_RESUME_PROMPT, "prompt", { notice });
     }
     const s = this.registry.getSession(id);
     if (!s) throw new Error("session not found");
@@ -5110,11 +5121,15 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     opts: DeliverOpts = {},
   ): Promise<void> {
     const id = row.id;
-    // A message goes in: what the restart left unfinished is behind it, and the note about it
-    // has done its work (docs/specs/2026-12-05-resume-agents-after-restart.md, decision 8).
-    if (row.restartHold) this.registry.setRestartHold(id, undefined);
-    if (row.native) return this.deliverNative(id, text, images, fromOperator);
+    // A message goes in: what was left unfinished is behind it, and the note about it has done its
+    // work (docs/specs/2026-12-05-resume-agents-after-restart.md, decision 8). Only once the child
+    // is up: a wake that fails takes no message, and the turn is still unfinished.
+    if (row.native) {
+      if (row.restartHold) this.releaseHold(id);
+      return this.deliverNative(id, text, images, fromOperator);
+    }
     const l = await this.liveOrResume(id);
+    if (row.restartHold) this.releaseHold(id);
     try {
       this.registry.touchSession(id);
     } catch {
@@ -6576,10 +6591,12 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
       return;
     }
     l.live.status = "stopped";
+    // A message on its way is stopped with it (onExit reads the exit of a stopped session by this).
+    l.turnPending = false;
     this.stopPoll(l);
     await l.rpc.stop();
     this.registry.updateSession(id, { status: "stopped" });
-    // Nor does it wait for a reply: a wake rests a stopped session at `done`, and the mark would return.
+    // Nor does it wait for a reply: what it asked went with the stop.
     this.clearReply(id);
     this.pushUpdate(id);
   }
@@ -6596,7 +6613,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
   }
 
   // Recover a wedged/stuck agent: kill the (possibly unresponsive) omp child and respawn it,
-  // rehydrating the conversation from its saved session file. No prompt — a continuation.
+  // rehydrating the conversation from its saved session file. No prompt: a turn it cut rests the
+  // session at `stopped`, where «Продовжити» goes on — a turn that hangs every time would hang
+  // again if Kermanych continued it (docs/specs/2026-12-31-keep-interrupted-status-on-resume.md).
   async restartSession(id: string): Promise<{ ok: true }> {
     const s = this.registry.getSession(id);
     if (s?.native) {
@@ -6612,11 +6631,15 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     this.prTurns.delete(id);
     const l = this.map.get(id);
     if (l) {
+      // A message omp has not taken yet is a turn too: it goes with the child.
+      const cut = l.turnOpen === true || l.turnPending === true;
       this.stopPoll(l);
       await l.rpc.stop().catch(() => {});
       this.map.delete(id);
       this.toolDetails.dropSession(id);
       this.skillLabels.delete(id);
+      // Over what the child's exit wrote: the operator ended this turn, it did not die.
+      if (cut) this.holdTurn(id, "restarted");
     }
     await this.resumeSession(id);
     return { ok: true };
@@ -6681,6 +6704,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     browserHost()?.close(id);
     this.browser?.revoke(id);
     this.registry.removeSession(id);
+    this.deathReasons.delete(id);
     this.forgetMinionRun(id);
     this.synergyAsks.delete(id);
     this.events.next({ type: "session_removed", sessionId: id });
@@ -7087,6 +7111,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
           (e: unknown) => (console.warn(`[supervisor] could not move the worktree of ${id} back: ${(e as Error).message}`), true),
         );
       this.registry.updateSession(id, { worktreePath: moved ? move!.dirs[0]! : row.worktreePath, extraRepos: others, status: row.status });
+      if (!row.restartHold) this.releaseHold(id);
       await this.removeLinkedGit([{ projectId, worktreePath: dir }], row.branch);
       this.pushUpdate(id);
       throw err;
@@ -8028,6 +8053,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
       if (s.status !== "merged") throw new Error("session is not finished");
       this.registry.updateSession(id, { status: "done" });
       this.clearReply(id);
+      this.releaseHold(id);
       this.pushUpdate(id);
       return this.merge(this.registry.getSession(id)!);
     }
@@ -8071,8 +8097,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     }
     const extraRepos = s.extraRepos?.map((r) => made.find((m) => m.repo.projectId === r.projectId)?.repo ?? r);
     const next = this.registry.updateSession(id, { status: "done", branch, baseBranch, worktreePath: wtDir, ...(extraRepos ? { extraRepos } : {}) });
-    // What it asked before it was finished is long over.
+    // What it asked, or left unfinished, before it was finished is long over.
     this.clearReply(id);
+    this.releaseHold(id);
     // The new tree is prepared like a launch's (docs/specs/2026-12-02-worktree-setup.md): the next
     // message waits for the run.
     if (!s.findingsTriage) await this.setup?.start(id);
@@ -8106,7 +8133,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
       for (const [callId, lines] of full) this.toolDetails.put(id, callId, lines);
       // A turn the restart cut and nothing continued says so after the history, and a native
       // agent waiting for a slot shows what it waits to send.
-      return [...entries, ...(s.restartHold ? [this.restartCutNotice(s.restartHold)] : []), ...(this.waiting.get(id)?.entries ?? [])];
+      return [...entries, ...(s.restartHold ? [this.restartCutNotice(id, s.restartHold)] : []), ...(this.waiting.get(id)?.entries ?? [])];
     }
     // A finished agent's worktree is gone and a backlog card never ran: their notices stay. A
     // finished branch, review or tester run never had a worktree of its own, and its conversation
@@ -8124,7 +8151,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     const kept = this.kept.get(id);
     return [
       ...entries,
-      ...(s.restartHold ? [this.restartCutNotice(s.restartHold)] : []),
+      ...(s.restartHold ? [this.restartCutNotice(id, s.restartHold)] : []),
       ...(kept ? [this.keptNotice(kept)] : []),
       ...(this.waiting.get(id)?.entries ?? []),
     ];
@@ -8500,6 +8527,20 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     this.registry.setTurnOpen(id, undefined);
   }
 
+  // The session's last turn is unfinished: why, on the row, so every wake rests it at `stopped`
+  // (restAfterWake) and its log says so (restartCutNotice). `reason`: what a child that died said.
+  private holdTurn(id: string, hold: RestartHold, reason?: string): void {
+    this.registry.setRestartHold(id, hold);
+    if (reason) this.deathReasons.set(id, reason);
+    else this.deathReasons.delete(id);
+  }
+
+  // …until a message goes in or a turn runs.
+  private releaseHold(id: string): void {
+    this.deathReasons.delete(id);
+    if (this.registry.getSession(id)?.restartHold) this.registry.setRestartHold(id, undefined);
+  }
+
   // What becomes of a turn the restart cut. `resume`: Kermanych continues it. A hold: it is not
   // continued, and the session waits for the operator. `drop`: there is nothing to continue — the
   // session is finished or hidden, its conversation was never saved, its backend is gone, or it is
@@ -8555,7 +8596,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
   private holdCutTurn(s: Session, hold: RestartHold): void {
     void this.endMinionRun(s.id).catch((err: unknown) => console.warn(`[supervisor] minion run of session ${s.id} not ended: ${(err as Error).message}`));
     this.closeTurn(s.id);
-    this.registry.setRestartHold(s.id, hold);
+    this.holdTurn(s.id, hold);
     if (s.status !== "stopped") this.registry.updateSession(s.id, { status: "stopped" });
     this.pushUpdate(s.id);
   }
@@ -8593,18 +8634,35 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     if (row.native) this.closeTurn(id);
   }
 
-  // What the log says of a cut turn that was not continued (decision 8). Synthesised where the log
-  // is built — after a wake's rehydrate, after a native session's history — so a fixed id is enough.
-  private restartCutNotice(hold: RestartHold): TranscriptEntry {
-    const notice: Notice =
-      hold === "cap"
-        ? {
-            text: `Перезапуск Керманича обірвав цей хід. Автопродовжень після перезапуску вже було ${RESTART_RESUME_MAX} поспіль — напиши агенту або натисни «Продовжити».`,
-            code: "restart_cut_cap",
-            params: { max: RESTART_RESUME_MAX },
-          }
-        : { text: "Перезапуск Керманича обірвав цей хід. Автопродовження вимкнено в налаштуваннях — напиши агенту або натисни «Продовжити».", code: "restart_cut_off" };
+  // What the log says of an unfinished turn (decision 8): one the restart cut and nothing continued,
+  // one whose child died, one the operator restarted. Synthesised where the log is built — after a
+  // wake's rehydrate, after a native session's history — so a fixed id is enough.
+  private restartCutNotice(id: string, hold: RestartHold): TranscriptEntry {
+    const notice = this.holdNotice(id, hold);
     return { kind: "notice", id: "restart-cut", at: this.stamp(), level: "warn", text: notice.text, code: notice.code, ...(notice.params ? { params: notice.params } : {}) };
+  }
+
+  private holdNotice(id: string, hold: RestartHold): Notice {
+    const next = "напиши агенту або натисни «Продовжити».";
+    switch (hold) {
+      case "cap":
+        return {
+          text: `Перезапуск Керманича обірвав цей хід. Автопродовжень після перезапуску вже було ${RESTART_RESUME_MAX} поспіль — ${next}`,
+          code: "restart_cut_cap",
+          params: { max: RESTART_RESUME_MAX },
+        };
+      case "setting":
+        return { text: `Перезапуск Керманича обірвав цей хід. Автопродовження вимкнено в налаштуваннях — ${next}`, code: "restart_cut_off" };
+      case "died": {
+        const reason = this.deathReasons.get(id);
+        const text = `Процес агента завершився посеред ходу й обірвав його — ${next}`;
+        return reason ? { text: `${text} Причина: ${reason}`, code: "turn_died_reason", params: { reason } } : { text, code: "turn_died" };
+      }
+      case "restarted":
+        return { text: `Агента перезапущено посеред ходу, хід не закінчено — ${next}`, code: "turn_restarted" };
+      case "unfinished":
+        return { text: `Останній хід обірвався й не закінчений — ${next}`, code: "turn_unfinished" };
+    }
   }
 
   // The unattended runs the previous process left on their rows (run-state.ts; decisions 9-10): a
@@ -9179,10 +9237,13 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
       // operator's stop, the reaper, a crash — and no restart cut it. Not when a newer child of
       // the session has already taken its place (a reaped one exits late).
       const current = this.map.get(sessionId);
-      if (!current || current === live) this.closeTurn(sessionId);
+      const own = !current || current === live;
+      const cut = own && live.turnOpen === true;
+      if (own) this.closeTurn(sessionId);
       // A sign-out is never a clean end, whatever the row said a moment ago: a chat sits at
       // `done` between turns, so its first turn on a signed-out CLI died «done» and the operator
-      // saw nothing. Only `stopped` (the operator's own stop) outranks it.
+      // saw nothing. Only `stopped` outranks it, and not while a message is on its way: that is a
+      // stopped session the operator wrote to, not their own stop (stopSession).
       const signedOut = cause === "omp_not_authenticated";
       // A minion child that dies before its launch returned is that launch's failure: launchTask
       // removes the row and MinionService puts the card back in the backlog. An `error` pushed
@@ -9196,11 +9257,14 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
       // A child the idle stop ended (reapIdleChildren, capResident) — `conflict` and `error`
       // included — keeps the status it rested at, like these four.
       const settled = idle || live.live.status === "stopped" || live.live.status === "done" || live.live.status === "in_review" || live.live.status === "paused_limit";
-      if (!launchFailure && live.live.status !== "stopped" && (signedOut || !settled)) {
+      const stopped = live.live.status === "stopped" && !(signedOut && live.turnPending === true);
+      if (!launchFailure && !stopped && (signedOut || !settled)) {
         live.live.status = "error";
         live.live.error = reason;
         if (cause) live.live.errorCode = cause;
         this.registry.updateSession(sessionId, { status: "error" });
+        // The turn it ran is unfinished: the wake that brings the session back must not read it as done.
+        if (cut) this.holdTurn(sessionId, "died", reason);
         this.pushUpdate(sessionId);
         this.prAsked.delete(sessionId);
         // A minion run that dies is a failed run; a signed-out one also pauses the minion.
@@ -9237,6 +9301,25 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     return p;
   }
 
+  // Where a wake rests the session. It settles transient in-flight states (a run that crashed
+  // mid-turn must not stay «thinking» forever), and brings a session back from an `error` no turn
+  // was cut by; it does not finish anything (docs/specs/2026-12-31-keep-interrupted-status-on-resume.md):
+  // - an unfinished turn rests `stopped`: the operator's ■, one the app's restart cut — for the
+  //   moment before its continue goes in, or until the operator writes
+  //   (docs/specs/2026-12-05-resume-agents-after-restart.md, decision 8) — or any other reason on
+  //   the row (`restartHold`);
+  // - a session at rest on review keeps that: resuming to read its transcript or hand it a
+  //   follow-up must not demote a pushed PR back to `done`. A pause on the plan's usage limit
+  //   keeps too: opening the session must not end it;
+  // - a session left mid-merge stays at `conflict` while its trees still are (checkTurnEnd), a
+  //   failed wake in between included.
+  private async restAfterWake(s: Session, dir: string): Promise<SessionStatus> {
+    if (s.status === "stopped" || s.turnOpenAt !== undefined || s.restartHold !== undefined) return "stopped";
+    if (s.status === "in_review" || s.status === "paused_limit") return s.status;
+    if ((s.status === "conflict" || s.status === "error") && s.kind === "agent" && !readsCheckoutOnly(s) && (await this.midMerge(s, dir))) return "conflict";
+    return "done";
+  }
+
   private async doResume(id: string, fork: boolean): Promise<Live> {
     const s = this.registry.getSession(id);
     if (!s) throw new Error("session not found");
@@ -9256,6 +9339,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     const dir = this.sessionFolder(s) ?? (s.worktreePath || (s.tester === true ? this.testerCwd(s) : parent?.worktreePath || g.localRepoPath));
     if (s.kind === "agent" && !s.worktree && !readsCheckoutOnly(s) && (await this.worktree.currentBranch(g.localRepoPath)) !== s.branch)
       throw new Error(`project is not on ${s.branch} — switch to it or delete the agent`);
+    const rested = await this.restAfterWake(s, s.worktreePath || g.localRepoPath);
     // omp reloads the saved session FILE through switch_session, re-rendering its transcript.
     const resumeHandle = s.ompSessionFile;
     // A «Синергія» child wakes as it was born (spawnLaunched): no skills, no triggers.
@@ -9302,29 +9386,21 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
       // that failed is not tried again: a turn the restart cut ends here.
       if (!this.destroyed) {
         this.closeTurn(id);
+        // `error` takes the place of the `stopped` that said the work is unfinished.
+        if (rested === "stopped" && !s.restartHold) this.holdTurn(id, "unfinished");
         this.registry.updateSession(id, { status: "error" });
         this.pushUpdate(id);
       }
       throw err;
     }
-    // A wake settles transient in-flight states (a run that crashed mid-turn must not stay
-    // «thinking» forever), but a session that came to rest on review keeps that: resuming to
-    // read its transcript or hand it a follow-up must not demote a pushed PR back to `done`.
-    // A pause on the plan's usage limit keeps too: opening the session must not end it.
-    // A turn the app's restart cut is not `done` either
-    // (docs/specs/2026-12-05-resume-agents-after-restart.md, decision 8): the row rests `stopped`
-    // — for the moment before its continue goes in, or, when nothing continues it, until the
-    // operator writes — and the log then says why.
     // The reducer state rests too, not just the displayed status: onRpcEvent copies
     // `state.status` over `live.status` on every frame, and omp sends one (a `setWidget` UI
     // request) while shutting down. Left at wireLive's INITIAL `queued`, a reaped resumed child
     // would flip to `queued` mid-stop and onExit would mark the finished session `error`.
-    const cut = s.turnOpenAt !== undefined || s.restartHold !== undefined;
-    const rested: Session["status"] = cut ? "stopped" : s.status === "in_review" || s.status === "paused_limit" ? s.status : "done";
     live.state = { status: rested };
     live.live.status = rested;
     this.registry.updateSession(id, { status: rested });
-    if (s.restartHold) live.transcript.push(this.restartCutNotice(s.restartHold));
+    if (s.restartHold) live.transcript.push(this.restartCutNotice(id, s.restartHold));
     const kept = this.kept.get(id);
     if (kept) live.transcript.push(this.keptNotice(kept));
     this.events.next({ type: "transcript_reset", sessionId: id, entries: live.transcript });
