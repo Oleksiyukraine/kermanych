@@ -89,11 +89,17 @@ export function signalStepGroup(child: ChildProcess, signal: NodeJS.Signals | 0)
 
 // The whole group, not only its leader: `sh` may die of the SIGTERM while the dev server under
 // it ignores it, and an exited leader may leave workers behind. SIGKILL after `graceMs`.
+// Resolves when the group is gone: a killed member may hold its port for a moment after the
+// signal, and `exited` speaks only for the leader. The wait is bounded, because where PID 1
+// reaps no orphans (a container without an init) a dead member stays in the group.
 export async function stopShellStep(p: ShellStep, graceMs: number): Promise<void> {
   signalStepGroup(p.child, "SIGTERM");
   const deadline = Date.now() + graceMs;
   while (signalStepGroup(p.child, 0) && Date.now() < deadline) await sleep(50);
-  signalStepGroup(p.child, "SIGKILL");
+  if (signalStepGroup(p.child, "SIGKILL")) {
+    const killed = Date.now() + 1_000;
+    while (signalStepGroup(p.child, 0) && Date.now() < killed) await sleep(10);
+  }
   if (!p.done) await p.exited;
 }
 

@@ -1,0 +1,94 @@
+# Type checks and tests of every pull request and of `dev`.
+# Spec: docs/specs/2026-12-31-pr-ci-workflow.md; what it covers and how to run the same locally:
+# kermanych/README.md, «Checks on a pull request (CI)».
+#
+# It runs code from pull requests, forks included: no secrets, a read-only token.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [dev]
+
+permissions:
+  contents: read
+
+# A new push to a pull request or to `dev` replaces the run still going for it. `github.ref` is
+# `refs/pull/<n>/merge` for a pull request, so two forks with the same branch name do not meet.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: kermanych
+
+jobs:
+  # The job's name is the name of the check that branch protection asks for.
+  checks:
+    name: Typecheck and tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: kermanych/package.json
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: kermanych/pnpm-lock.yaml
+
+      - run: pnpm install --frozen-lockfile
+
+      # The type check of core and cloud, and the dist/ every other package resolves them through.
+      - name: Build core and cloud
+        id: libs
+        run: pnpm --filter @kermanych/core --filter @kermanych/cloud build
+
+      # Every step below runs when the build it needs passed, also after a failed one: one run shows
+      # every package that is broken. They call nest and vitest directly, because the packages' own
+      # `build` and `test` scripts first build every dependency (for api that includes remote, with
+      # its type check), and one package's error would turn another's step red.
+      - name: Typecheck api
+        if: ${{ !cancelled() && steps.libs.outcome == 'success' }}
+        run: pnpm --filter @kermanych/api typecheck
+
+      - name: Typecheck remote
+        if: ${{ !cancelled() && steps.libs.outcome == 'success' }}
+        run: pnpm --filter @kermanych/remote typecheck
+
+      # ui takes its types of the api from the api's dist/.
+      - name: Build api
+        id: api
+        if: ${{ !cancelled() && steps.libs.outcome == 'success' }}
+        run: pnpm --filter @kermanych/api exec nest build
+
+      - name: Typecheck ui
+        if: ${{ !cancelled() && steps.api.outcome == 'success' }}
+        run: pnpm --filter @kermanych/ui typecheck
+
+      - name: Test core
+        if: ${{ !cancelled() && steps.libs.outcome == 'success' }}
+        run: pnpm --filter @kermanych/core exec vitest run
+
+      - name: Test cloud
+        if: ${{ !cancelled() && steps.libs.outcome == 'success' }}
+        run: pnpm --filter @kermanych/cloud exec vitest run
+
+      - name: Test remote
+        if: ${{ !cancelled() && steps.libs.outcome == 'success' }}
+        run: pnpm --filter @kermanych/remote exec vitest run
+
+      - name: Test ui
+        if: ${{ !cancelled() && steps.libs.outcome == 'success' }}
+        run: pnpm --filter @kermanych/ui exec vitest run
+
+      - name: Test api
+        if: ${{ !cancelled() && steps.libs.outcome == 'success' }}
+        run: pnpm --filter @kermanych/api exec vitest run
