@@ -39,6 +39,8 @@ import {
   nextOccurrences,
   SCHEDULE_TICK_MS,
   splitRunNotes,
+  turnErrorOf,
+  TURN_ERROR_UNKNOWN,
   type ManagementRejection,
   type ScheduleDraft,
   type ScheduleDue,
@@ -709,6 +711,9 @@ export class ScheduleService implements OnModuleInit, OnModuleDestroy {
         if (this.finish(run, { status: "skipped", reason: "usage_limit" })) this.slip(t, { ...run, status: "skipped", reason: "usage_limit" }, { text: reasonText("usage_limit"), late });
         return;
       }
+      // Nor has one an error of the provider ended: the run fails like one whose child died.
+      const failed = turnErrorOf(last?.message);
+      if (failed) throw new Error(failed.reason ?? TURN_ERROR_UNKNOWN);
       const { answer, notes } = splitRunNotes(readTurn(events, notices, startedAt).reply);
       const body = answer.trim();
       const summary = firstLine(body);
@@ -716,7 +721,8 @@ export class ScheduleService implements OnModuleInit, OnModuleDestroy {
         this.slip(t, { ...run, status: "done" }, { text: summary, late, ...(body ? { body } : {}) });
     } catch (err) {
       const timeout = err instanceof CodedError && err.code === "assistant_no_reply_timeout";
-      // The child died across a sleep: run once more from the start, through the wake gate.
+      // The child died, or lost its provider, across a sleep: run once more from the start, through
+      // the wake gate.
       if (!timeout && this.wake.sleptSince(startedAt) && this.registry.bumpScheduleRunRestarts(run.id) === 1) {
         this.pending.set(run.id, { at: Date.now(), late });
         return;

@@ -1098,6 +1098,54 @@ describe("the run protocol", () => {
     expect(minion.state()).toMatchObject({ failures: 1, pause: { code: "signed_out" } });
   });
 
+  it("a turn the model provider's error ended is a failed run; the verdict it had reported waits for the turn that goes on", async () => {
+    const { sup, minion, bindProject, minionSessions, row, childOf, report } = make();
+    bindProject("p1");
+    card({ id: "a", projectId: "p1" });
+
+    await minion.poll();
+    const [s] = minionSessions();
+    const child = childOf(s!.id);
+    child.emit({ type: "agent_start" } as RpcEvent);
+    await report(s!.id, { outcome: "ready", summary: "done" });
+    child.emit({ type: "message_end", message: { role: "assistant", stopReason: "error", errorStatus: 500, errorMessage: "500 The server had an error" } } as unknown as RpcEvent);
+    child.emit({ type: "agent_end", isTerminal: true } as unknown as RpcEvent);
+
+    expect(row(s!.id)).toMatchObject({ status: "stopped", minionResult: { outcome: "failed", code: "session_error", reason: "500 The server had an error" } });
+    expect(minion.state().failures).toBe(1);
+    expect(minion.state().pause).toBeUndefined();
+    await flush();
+    // Nothing follows the verdict by itself.
+    expect(child.prompts).toHaveLength(1);
+
+    await sup.continueStopped(s!.id);
+    expect(child.prompts).toHaveLength(2);
+    turn(child);
+    await vi.waitFor(() => expect(child.prompts.at(-1)).toMatch(/open_pull_request/));
+  });
+
+  it("the operator's own message after the provider's error drops the verdict the run had reported", async () => {
+    const { sup, minion, bindProject, minionSessions, row, childOf, report } = make();
+    bindProject("p1");
+    card({ id: "a", projectId: "p1" });
+
+    await minion.poll();
+    const [s] = minionSessions();
+    const child = childOf(s!.id);
+    child.emit({ type: "agent_start" } as RpcEvent);
+    await report(s!.id, { outcome: "ready", summary: "done" });
+    child.emit({ type: "message_end", message: { role: "assistant", stopReason: "error", errorMessage: "Overloaded" } } as unknown as RpcEvent);
+    child.emit({ type: "agent_end", isTerminal: true } as unknown as RpcEvent);
+
+    await sup.sendMessage(s!.id, "Не відкривай ПР, спершу поясни", "steer");
+    turn(child);
+    await flush();
+    // An ordinary end of the operator's turn: no check, no docs or PR turn.
+    expect(row(s!.id).status).toBe("done");
+    expect(child.steers).toEqual(["Не відкривай ПР, спершу поясни"]);
+    expect(child.prompts).toHaveLength(1);
+  });
+
   it("the time cap tells the run to stop, then stops the turn and counts a failure", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const { minion, bindProject, minionSessions, row, childOf } = make();

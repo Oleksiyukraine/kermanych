@@ -36,12 +36,17 @@ export type LimitStop = { at: number; retryAfterMs?: number };
 const LIMIT_ERROR = /rate_limit_error|usage_limit_reached|^\s*429\b/i;
 const RETRY_AFTER = /retry-after-ms=(\d+)/;
 
-// Whether this assistant message is a turn the plan's usage limit stopped. A message omp
-// superseded by its own retry is not: the turn went on.
-export function limitStopOf(m: LimitStopMessage | undefined, now = Date.now()): LimitStop | undefined {
-  if (!m || m.role !== "assistant" || m.stopReason !== "error") return undefined;
+// An assistant message that ended in an error. One omp superseded by its own retry is not: the
+// turn went on.
+export function unrecoveredError(m: LimitStopMessage | undefined): m is LimitStopMessage {
+  if (!m || m.role !== "assistant" || m.stopReason !== "error") return false;
   const recovery = m.retryRecovery?.status;
-  if (recovery === "superseded" || recovery === "recovered") return undefined;
+  return recovery !== "superseded" && recovery !== "recovered";
+}
+
+// Whether this assistant message is a turn the plan's usage limit stopped.
+export function limitStopOf(m: LimitStopMessage | undefined, now = Date.now()): LimitStop | undefined {
+  if (!unrecoveredError(m)) return undefined;
   const text = m.errorMessage ?? "";
   if (m.errorStatus !== 429 && !LIMIT_ERROR.test(text)) return undefined;
   const at = typeof m.timestamp === "number" && Number.isFinite(m.timestamp) ? m.timestamp : now;

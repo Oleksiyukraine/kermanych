@@ -520,6 +520,17 @@ describe("an exploratory run", () => {
     });
   });
 
+  it("ends as an error with the provider's words when the model's provider ends its agent's turn", async () => {
+    const { registry, browser, testing } = make();
+    const run = await explore(testing);
+    await running(run.id);
+    const { rpc } = childOf(browser, registry, run.id);
+    rpc.emit({ type: "agent_start" } as RpcEvent);
+    rpc.emit({ type: "message_end", message: { role: "assistant", stopReason: "error", errorMessage: "400 no such model" } } as RpcEvent);
+    rpc.emit({ type: "agent_end", isTerminal: true } as RpcEvent);
+    expect(await finished(run.id)).toMatchObject({ status: "error", error: "400 no such model" });
+  });
+
   it("holds its target's chain like any run", async () => {
     const { testing } = make();
     const first = await explore(testing);

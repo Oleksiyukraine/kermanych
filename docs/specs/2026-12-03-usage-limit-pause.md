@@ -126,7 +126,7 @@ once the limit resets — in stop order, within the slots, at most 3 times in a 
   format), `analytics`, `i18n-codes`, `status` specs — 36 passed.
 - `pnpm --filter @kermanych/api typecheck` — clean.
 - api `supervisor.limit-pause.spec.ts` (new, 10 tests): pause instead of `done` with the
-  provider's reset and the log notice; another error still settles `done`; the freed slot starts a
+  provider's reset and the log notice; another error still settles `done` (since 2026-12-31 it stops the session: `2026-12-31-stop-session-on-provider-error.md`); the freed slot starts a
   waiting launch; two paused sessions continue after reset + grace, in pause order, the second
   waiting for the one slot, no double send; the 4th stop in a row holds (`cap`) and an operator
   message resets the count; switch off holds (`setting`); cancel holds and «Продовжити зараз»

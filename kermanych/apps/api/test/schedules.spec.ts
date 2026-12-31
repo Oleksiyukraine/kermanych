@@ -301,6 +301,14 @@ function cutAnswer(child: FakeChild) {
 const CUT_RUN = { status: "done", summary: "Пропоную фічу «Пробудження».", notes: "- спільні «Знахідки» (11-23)." };
 const CUT_BODY = "Пропоную фічу «Пробудження».\n\nПодробиці нижче.\n- **17.12:** не вдалося.";
 
+// A turn the model's provider ended with an error omp did not recover from.
+function providerError(child: FakeChild, errorMessage: string) {
+  child.emit({ type: "agent_start" } as RpcEvent);
+  child.emit({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "Половина відповіді" } } as unknown as RpcEvent);
+  child.emit({ type: "message_end", message: { role: "assistant", stopReason: "error", errorMessage } } as unknown as RpcEvent);
+  child.emit({ type: "agent_end", isTerminal: true } as unknown as RpcEvent);
+}
+
 const childIn = (cwd: string) => spawns.find((s) => s.opts.cwd === cwd)?.child;
 
 beforeEach(() => {
@@ -869,6 +877,21 @@ describe("a project run", () => {
     expect(worktree.removeWorktree).toHaveBeenCalledWith("/tmp/kmq-schedule-p1", session.worktreePath);
   });
 
+  it("fails with the provider's words, not done with half an answer, when the model's provider ends the turn", async () => {
+    const { svc, registry, slips, bindProject } = make();
+    bindProject("p1");
+    at("2026-11-06T18:00:00Z");
+    const task = await svc.create(agentDraft({ skills: [] }));
+    const run = await svc.runNow(task.id);
+    await vi.waitFor(() => expect(registry.getScheduleRun(run.id)?.sessionId).toBeDefined());
+    const session = registry.listSessions().find((s) => s.schedule?.id === task.id)!;
+    providerError(childIn(session.worktreePath!)!, "400 The model is not valid");
+    await vi.waitFor(() => expect(registry.getScheduleRun(run.id)).toMatchObject({ status: "failed", reason: "run_failed", detail: "400 The model is not valid", sessionId: session.id }));
+    expect(registry.getScheduleRun(run.id)?.summary).toBeUndefined();
+    expect(slips().at(-1)).toMatchObject({ kind: "run", status: "failed", reason: "run_failed", sessionId: session.id });
+    await vi.waitFor(() => expect(registry.listSessions().find((s) => s.id === session.id)?.status).toBe("merged"));
+  });
+
   it("tells the next run what the earlier runs concluded, and not what failed", async () => {
     const { svc, registry, bindProject } = make();
     bindProject("p1");
@@ -1110,6 +1133,18 @@ describe("a run without a project", () => {
     await vi.waitFor(() => expect(registry.getScheduleRun(run.id)).toMatchObject({ status: "skipped", reason: "usage_limit" }));
     expect(registry.getScheduleRun(run.id)?.summary).toBeUndefined();
     expect(slips().at(-1)).toMatchObject({ kind: "run", status: "skipped", reason: "usage_limit" });
+  });
+
+  it("fails with the provider's words when the model's provider ends the turn", async () => {
+    const { svc, registry, slips } = make();
+    at("2026-11-06T08:00:00Z");
+    const task = await svc.create(draft({ kind: "agent", name: "Новини", prompt: "Збери новини про TypeScript", skills: [] }));
+    const run = await svc.runNow(task.id);
+    await vi.waitFor(() => expect(childIn(scheduleDir(task.id))?.prompts).toHaveLength(1));
+    providerError(spawns[0]!.child, "400 The model is not valid");
+    await vi.waitFor(() => expect(registry.getScheduleRun(run.id)).toMatchObject({ status: "failed", reason: "run_failed", detail: "400 The model is not valid" }));
+    expect(registry.getScheduleRun(run.id)?.summary).toBeUndefined();
+    expect(slips().at(-1)).toMatchObject({ kind: "run", status: "failed", reason: "run_failed" });
   });
 
   it("refuses a skill that does not resolve before anything starts", async () => {

@@ -36,7 +36,7 @@ import { persisted } from '../lib/persisted';
 import { bucketOf, isTracked, reviewCheckActive, unresolvedFindings } from '@kermanych/core';
 import type { Bucket } from '@kermanych/core';
 // Directly from core's status module, like lib/attention.ts (see the note there).
-import { awaitsReply, shownStatus } from '@kermanych/core/status';
+import { awaitsReply, shownStatus, turnFailed } from '@kermanych/core/status';
 import { unsettledOutgoing, type OutgoingMessage } from '../lib/outgoing';
 import { PENDING_TIMEOUT_MS } from './pending';
 import { confirmAction } from '../lib/confirm';
@@ -339,11 +339,14 @@ export const useOrchestrator = defineStore('orchestrator', () => {
       // over the sessions the sidebar tracks. Guarded so the browser build (no Notification) never
       // throws. A snapshot (every socket (re)connect) never gets here: it only sets the number.
       if (isYourTurnEvent(prev, e.session, sessionById)) {
-        // A turn that ended on a question says so, and what it asks.
-        const status = shownStatus(e.session);
+        // A turn that ended on a question says so, and what it asks; one the provider's error ended
+        // is a failure, with what the provider answered.
+        const failed = turnFailed(e.session);
+        const status = failed ? 'error' : shownStatus(e.session);
         const key = STATUS_LABEL_KEY[status];
         const text = key ? globalTr.t(key) : status;
-        announceTurn(e.session, awaitsReply(e.session) ? `${text}: ${e.session.awaitingReply!.text}` : text);
+        const said = awaitsReply(e.session) ? e.session.awaitingReply!.text : failed ? e.session.error : undefined;
+        announceTurn(e.session, said ? `${text}: ${said}` : text);
       }
     } else if (e.type === 'session_heartbeat') {
       // A running turn's liveness tick: only the silence clock moved (the api sends a full

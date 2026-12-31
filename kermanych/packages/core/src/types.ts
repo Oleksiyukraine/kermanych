@@ -243,8 +243,9 @@ export type Session = {
   // `turnOpenAt`: a turn runs, since then (ISO) — still set after a start, it is a turn the
   // restart cut. `restartResumes`: the automatic continues it got in a row (RESTART_RESUME_MAX
   // caps them); absent means none. `restartHold`: why its last turn is unfinished — a cut turn not
-  // continued, a child that died mid-turn, «Перезапустити» — so a wake rests the session at
-  // `stopped` until the operator writes to it. All persisted.
+  // continued, a child that died mid-turn, «Перезапустити», an error of the model's provider
+  // (`turnFailed` in status.ts) — so a wake rests the session at `stopped` until the operator
+  // writes to it. All persisted.
   turnOpenAt?: string;
   restartResumes?: number;
   restartHold?: RestartHold;

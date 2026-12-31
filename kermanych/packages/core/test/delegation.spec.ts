@@ -47,8 +47,8 @@ describe("delegationNext", () => {
     expect(next("running", { session: { status: "stopped" }, rested: true })).toBe("stopped");
     expect(next("running", { session: { status: "error" }, rested: true })).toBe("stopped");
     expect(next("running", { session: { status: "stopped", restartHold: "setting" }, rested: true })).toBe("running");
-    // A child that died, or a turn the operator restarted, is a stop, woken since or not.
-    for (const restartHold of ["died", "restarted", "unfinished"] as const) expect(next("running", { session: { status: "stopped", restartHold }, rested: true })).toBe("stopped");
+    // A child that died, a turn the operator restarted or the provider's error ended is a stop, woken since or not.
+    for (const restartHold of ["died", "restarted", "unfinished", "failed"] as const) expect(next("running", { session: { status: "stopped", restartHold }, rested: true })).toBe("stopped");
     // Known as stopped, it stays so after a restart of the app forgot how long it rested…
     expect(next("stopped", { session: { status: "stopped" } })).toBe("stopped");
     // …until the operator writes to it, or merges the pull request it had left.
