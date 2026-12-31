@@ -625,6 +625,54 @@ describe("the result", () => {
     expect(h.registry.getFinding(f)!.status).toBe("resolved");
   });
 
+  it("tells the open lists each time it moves findings, and only then", async () => {
+    const h = make();
+    const f = finding(h, "filter");
+    const executor = launch(h, await propose(h, { findings: [f] }), { prOpened: true });
+    const plain = launch(h, await propose(h, { title: "No findings" }), { prOpened: true });
+    await settle(h);
+    // What a list that reads again on the event would show.
+    const read: string[] = [];
+    h.sup.events$.subscribe((e) => e.type === "findings_changed" && read.push(h.registry.getFinding(f)!.status));
+
+    h.pulls.set(plain, merged(7));
+    h.registry.updateSession(plain, { status: "in_review" });
+    await settle(h);
+    expect(h.svc.list(h.author).map((d) => d.status)).toEqual(["running", "merged"]);
+    expect(read).toEqual([]);
+
+    h.pulls.set(executor, { state: "closed", number: 8, url: "https://github.com/o/r/pull/8" });
+    h.registry.updateSession(executor, { status: "in_review" });
+    await settle(h);
+    expect(read).toEqual(["open"]);
+
+    h.registry.updateSession(executor, { status: "thinking" });
+    await settle(h);
+    expect(read).toEqual(["open", "filed"]);
+
+    h.pulls.set(executor, merged(9));
+    h.registry.updateSession(executor, { status: "in_review" });
+    await settle(h);
+    expect(read).toEqual(["open", "filed", "resolved"]);
+
+    await settle(h);
+    expect(read).toHaveLength(3);
+  });
+
+  it("tells the open lists when a deleted card opens its findings again", async () => {
+    const h = make();
+    const f = finding(h, "filter");
+    const id = await propose(h, { findings: [f] });
+    launch(h, id);
+    await settle(h);
+    const read: string[] = [];
+    h.sup.events$.subscribe((e) => e.type === "findings_changed" && read.push(h.registry.getFinding(f)!.status));
+    cards.delete(`card-${id}`);
+    await settle(h);
+    expect(h.svc.list(h.author)[0]!.status).toBe("removed");
+    expect(read).toEqual(["open"]);
+  });
+
   it("is a closed pull request also after the author heard of the stop, but finishing a stopped task is no news", async () => {
     const h = make();
     let now = Date.now();
