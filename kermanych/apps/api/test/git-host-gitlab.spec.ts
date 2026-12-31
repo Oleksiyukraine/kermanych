@@ -90,11 +90,16 @@ const pollRoutes = (): Record<string, (u: URL) => Response> => ({
 });
 
 describe("GitlabHost", () => {
-  it("reads the user with PRIVATE-TOKEN and maps 401/403/404/429", async () => {
+  it.each([
+    ["an access token", "glpat-x"],
+    ["a Git account's OAuth token", "0a1b2c3d4e5f"],
+  ])("sends %s as Authorization: Bearer", async (_kind, token) => {
     stub({ "GET /api/v4/user": () => json(user(1, "alice")) });
-    expect(await new GitlabHost(HOST, "glpat-x").user()).toEqual({ login: "alice" });
-    expect(seen[0]!.headers["PRIVATE-TOKEN"]).toBe("glpat-x");
+    expect(await new GitlabHost(HOST, token).user()).toEqual({ login: "alice" });
+    expect(seen[0]!.headers).toEqual({ Authorization: `Bearer ${token}` });
+  });
 
+  it("maps 401/403/404/429", async () => {
     const fail = (status: number, headers: Record<string, string> = {}) => {
       stub({ "GET /api/v4/user": () => json({ message: "x" }, status, headers) });
       return new GitlabHost(HOST, "t").user().catch((e: unknown) => hostFailure(e));

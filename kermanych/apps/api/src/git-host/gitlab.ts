@@ -2,8 +2,9 @@
 // GitLab's GitHost, gitlab.com or a self-managed server (same `/api/v4`; docs/specs/2026-12-07-git-
 // providers.md, decision 12). A project is addressed by its URL-encoded path, subgroups included;
 // a merge request by its `iid`, the number in its web URL. The token is a personal, project or
-// group access token with scope `api` (decision 11), sent as `PRIVATE-TOKEN`. No conditional
-// requests: GitLab.com allows 2,000 authenticated requests a minute (decision 13).
+// group access token with scope `api` (decision 11), or the OAuth token of a connected gitlab.com
+// Git account. Both go as `Authorization: Bearer`: GitLab takes no OAuth token in `PRIVATE-TOKEN`.
+// No conditional requests: GitLab.com allows 2,000 authenticated requests a minute (decision 13).
 import { commentKey, evidenceMarkdown, pullWebUrl, type GitRepo, type PrLoopCheck, type PrLoopComment, type PullRef, type RepoRef } from "@kermanych/core";
 import { CI_LOG_TAIL } from "./github";
 import {
@@ -307,7 +308,7 @@ export class GitlabHost implements GitHost {
   // ── HTTP ─────────────────────────────────────────────────────────────────────────────────
 
   private headers(): Record<string, string> {
-    return this.token ? { "PRIVATE-TOKEN": this.token } : {};
+    return this.token ? { Authorization: `Bearer ${this.token}` } : {};
   }
 
   private fail(res: Response): GitHostHttpError {
