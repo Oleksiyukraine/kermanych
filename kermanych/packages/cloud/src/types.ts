@@ -1089,8 +1089,8 @@ export type WorkspacePasswordSecretPatch = {
 export type PasswordHolderVia = "owner" | "manager" | "grant";
 
 // One person who may read a password's secret, as `list_password_holders` reports it: the
-// owner, a seated manager, or an approved requester. Profile fields come with the row
-// because an approved requester may no longer be on the workspace roster.
+// owner, a seated manager, or an approved requester. Profile fields come with the row, so a
+// face can be drawn before the workspace roster has loaded.
 export type PasswordHolder = {
   passwordId: string;
   userId: string;
@@ -1100,11 +1100,27 @@ export type PasswordHolder = {
   avatarUrl?: string;
 };
 
+// What was opened: the contents (secret, fields, 2FA note) or the attached file.
+export type PasswordViewKind = "secret" | "file";
+
+// One entry of a password's view log, as `list_password_views` reports it to the workspace
+// owner and managers. `viewerId` is absent once the viewer's account is deleted; a viewer who
+// only left the workspace is still named by the profile fields.
+export type PasswordView = {
+  id: number;
+  kind: PasswordViewKind;
+  viewedAt: string;
+  viewerId?: string;
+  githubUsername?: string;
+  displayName?: string;
+  avatarUrl?: string;
+};
+
 export type PasswordAccessStatus = "pending" | "approved" | "declined";
 
 // One row of the request -> approve/decline ledger, one per (password, requester). Written
 // only by the `request_password_access` / `decide_password_access` / `share_password(_with_members)`
-// rpcs and removed by `revoke_password_access`; a shared row is born approved, with
+// rpcs, removed by `revoke_password_access` and when its requester leaves the workspace; a shared row is born approved, with
 // `requesterId` the recipient and `decidedBy` the sharer. A developer sees their own rows; a
 // manager/owner sees every row in the workspace.
 export type WorkspacePasswordAccess = {
