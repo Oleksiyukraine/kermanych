@@ -2,7 +2,7 @@
 import { Injectable } from "@nestjs/common";
 import { spawn } from "node:child_process";
 import { appendFile, mkdir, readdir, readFile, realpath, rm, rmdir, stat, writeFile } from "node:fs/promises";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { addedFileDiff, splitDiff, type SplitDiff } from "./split-diff";
 import { isGitBranchName, worktreeDir, WORKTREE_FOLDERS, type CheckoutState, type GitProvider, type TreeEntry, type FileContent, type ReleaseCommit } from "@kermanych/core";
 import { credentialEnv } from "../git/git-credentials";
@@ -26,6 +26,20 @@ export function orderedPatches(diff: string): string {
 // What a single-branch fetch from `origin` came to. `absent`: origin has no such branch.
 // `skipped`: nothing was asked — no `origin` remote, or a name git would not take as a branch.
 export type BranchFetch = "fetched" | "absent" | "failed" | "skipped";
+
+// A published documentation folder and the checkout it must stay inside, for the docs readers.
+export type DocsRoot = { repo: string; dir: string };
+
+// A path that round-tripped through the browser, relative to the folder it is read under ("" is
+// that folder): no absolute path, no `..` hop out of it. A check of the text only; it does not
+// see symlinks.
+function guardedPath(rel: string): string {
+  const p = rel.trim();
+  if (p.startsWith("/") || /^[a-zA-Z]:/.test(p) || p.split(/[\\/]/).includes("..")) {
+    throw new Error("invalid path");
+  }
+  return p;
+}
 
 // Upper bound on a changed-files listing: the Зміни tab is a summary, and an agent that
 // touched thousands of paths must not turn one tab open into an unbounded walk.
@@ -735,11 +749,7 @@ export class WorktreeService {
   // tree. `.git` is hidden (bookkeeping, never something to open); everything else is
   // shown, folders first then files, each side alphabetical.
   async listTree(dir: string, rel: string): Promise<TreeEntry[]> {
-    const p = rel.trim();
-    if (p.startsWith("/") || /^[a-zA-Z]:/.test(p) || p.split(/[\\/]/).includes("..")) {
-      throw new Error("invalid path");
-    }
-    const ents = await readdir(join(dir, p), { withFileTypes: true });
+    const ents = await readdir(join(dir, guardedPath(rel)), { withFileTypes: true });
     return ents
       .filter((e) => e.name !== ".git")
       .map((e) => ({ name: e.name, type: e.isDirectory() ? ("dir" as const) : ("file" as const) }))
@@ -751,10 +761,8 @@ export class WorktreeService {
   // flag and an empty body, exactly as untrackedDiff does for the same blobs — the viewer
   // shows a notice instead of megabytes of bytes or mojibake.
   async readFileContent(dir: string, rel: string): Promise<FileContent> {
-    const p = rel.trim();
-    if (!p || p.startsWith("/") || /^[a-zA-Z]:/.test(p) || p.split(/[\\/]/).includes("..")) {
-      throw new Error("invalid path");
-    }
+    const p = guardedPath(rel);
+    if (!p) throw new Error("invalid path");
     const abs = join(dir, p);
     const st = await stat(abs);
     if (!st.isFile()) throw new Error("not a file");
@@ -771,10 +779,8 @@ export class WorktreeService {
   // instead of throwing. A blob larger than MAX_COUNT_BYTES also returns null (capped at that
   // ceiling) so one oversized file cannot stream forever.
   async readFileBytes(dir: string, rel: string): Promise<{ bytes: Buffer; contentType: string } | null> {
-    const p = rel.trim();
-    if (!p || p.startsWith("/") || /^[a-zA-Z]:/.test(p) || p.split(/[\\/]/).includes("..")) {
-      throw new Error("invalid path");
-    }
+    const p = guardedPath(rel);
+    if (!p) throw new Error("invalid path");
     const abs = join(dir, p);
     try {
       const st = await stat(abs);
@@ -785,6 +791,50 @@ export class WorktreeService {
     } catch {
       return null;
     }
+  }
+
+  // The docs readers: the three above for a PUBLISHED folder, whose content leaves this machine
+  // through the docs index. A commit can bring in a symlink, so here the real path decides: the
+  // folder must lie in the repository and the file in the folder. The «Файли» readers above keep
+  // following links on purpose (docs/specs/2026-12-31-docs-symlink-escape.md).
+
+  // The folder's real path; throws when it is a link out of the repository.
+  private async realDocsDir(root: DocsRoot): Promise<string> {
+    const [repo, dir] = await Promise.all([realpath(root.repo), realpath(root.dir)]);
+    if (!within(dir, repo)) throw new Error("the doc folder is outside the repository");
+    return dir;
+  }
+
+  // Where a file of the folder really is, relative to the folder's real path; throws when that
+  // is outside the folder or nothing is there.
+  async realDocPath(root: DocsRoot, rel: string): Promise<string> {
+    const p = guardedPath(rel);
+    const [dir, file] = await Promise.all([this.realDocsDir(root), realpath(join(root.dir, p))]);
+    if (!within(file, dir)) throw new Error("the path is outside the doc folder");
+    return relative(dir, file);
+  }
+
+  // listTree without the links that lead out of the folder or nowhere.
+  async listDocs(root: DocsRoot, rel: string): Promise<TreeEntry[]> {
+    await this.realDocPath(root, rel);
+    const [dir, entries] = await Promise.all([this.realDocsDir(root), this.listTree(root.dir, rel)]);
+    // A link is never listed as a "dir", so only the files can lead out.
+    const kept = await Promise.all(
+      entries.map((e) => e.type === "dir" || realpath(join(root.dir, rel.trim(), e.name)).then((real) => within(real, dir), () => false)),
+    );
+    return entries.filter((_, i) => kept[i]);
+  }
+
+  async readDoc(root: DocsRoot, rel: string): Promise<FileContent> {
+    await this.realDocPath(root, rel);
+    return this.readFileContent(root.dir, rel);
+  }
+
+  // `null` for a file outside the folder, as for one that is not there.
+  async readDocBytes(root: DocsRoot, rel: string): Promise<{ bytes: Buffer; contentType: string } | null> {
+    const p = guardedPath(rel);
+    const inside = await this.realDocPath(root, p).then(() => true, () => false);
+    return inside ? this.readFileBytes(root.dir, p) : null;
   }
 
   // Unified diff of a worktree against where its branch forked from `base`: what «Ревізор» reads.

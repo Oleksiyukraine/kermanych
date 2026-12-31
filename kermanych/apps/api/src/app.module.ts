@@ -184,7 +184,7 @@ import { TestRunRecorder } from "./testing/test-run-recorder";
     // (RegistryService, obtained by OAuth with PKCE) and the channel row under their JWT.
     SlackReleaseNotesService,
     // Documentation RAG indexing: walks the bound checkout's published doc folders
-    // (SupervisorService.resolveDocsDir guards), hashes and chunks changed files
+    // (SupervisorService.docsRoot guards), hashes and chunks changed files
     // (@kermanych/core), and hands them to the docs-rag Edge Function under the operator's
     // JWT (AuthService.cloudClient). Triggered after pull and by the manual reindex route.
     DocIndexService,

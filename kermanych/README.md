@@ -4570,6 +4570,11 @@ documentation folders. It is updated after every Pull (only the files that chang
 «Переіндексувати» on «Проєктна документація». The API splits the files into chunks; the Edge
 Function `docs-rag` embeds them with Voyage and writes them under the caller's own access.
 
+- Only documentation files of the published folders are indexed (Markdown and the like, `README`,
+  `CHANGELOG`…). A symlink counts by the file it leads to: one that leaves its folder is not
+  indexed, and «Проєктна документація» neither lists nor opens it. A published folder that is
+  itself a link out of the repository reads as empty. What was indexed through such a link before
+  is deleted by the next Pull or «Переіндексувати».
 - A chunk is one heading's section, at most 4000 characters. A longer section is split at blank
   lines, and a paragraph that is itself longer (a table, a code block, a list) between its lines.
   Only a single line over 4000 characters is cut inside. A heading without text of its own is not a

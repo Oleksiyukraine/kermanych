@@ -8,7 +8,7 @@ import { realpathSync } from "node:fs";
 import { basename, dirname, join, posix } from "node:path";
 import { Observable, Subject } from "rxjs";
 import { RegistryService } from "../registry/registry.service";
-import { orderedPatches, READ_COPY_FOLDER, WorktreeService, type BranchFetch, type ChangedFile, type WorkMark } from "../worktree/worktree.service";
+import { orderedPatches, READ_COPY_FOLDER, WorktreeService, type BranchFetch, type ChangedFile, type DocsRoot, type WorkMark } from "../worktree/worktree.service";
 import { StartupGcService } from "../gc/startup-gc.service";
 import type { SplitDiff } from "../worktree/split-diff";
 import { createRuntime, type AgentRuntime, type HostToolContent, type RuntimeLaunchOpts } from "../runtime/agent-runtime";
@@ -2245,42 +2245,36 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
   // inside its bound local checkout. Two guards before any disk access: the project must be
   // bound (boundProject throws otherwise), and `folder` must be one the project actually
   // published — a client may not read an arbitrary directory by naming it here. `folder` is
-  // also checked for a `..`/absolute escape; `path` is guarded by the WorktreeService readers.
-  private docsDir(projectId: string, folder: string): string {
+  // also checked for a `..`/absolute escape; `path`, and a symlink out of the folder or the
+  // repository, are guarded by the WorktreeService docs readers this root is for. Public because
+  // the doc indexer takes its folders from here, so it never opens a second path into the checkout.
+  docsRoot(projectId: string, folder: string): DocsRoot {
     const project = this.boundProject(projectId);
     const f = folder.trim();
     if (f.startsWith("/") || /^[a-zA-Z]:/.test(f) || f.split(/[\\/]/).includes("..")) {
       throw new Error("invalid doc folder");
     }
     if (!(project.docFolders ?? []).includes(f)) throw new Error("unknown doc folder");
-    return join(project.localRepoPath, f);
+    return { repo: project.localRepoPath, dir: join(project.localRepoPath, f) };
   }
 
   async docsTree(projectId: string, folder: string, path: string): Promise<TreeEntry[]> {
     try {
-      return await this.worktree.listTree(this.docsDir(projectId, folder), path);
+      return await this.worktree.listDocs(this.docsRoot(projectId, folder), path);
     } catch (err) {
-      // A configured folder absent from THIS checkout is an empty listing, not an error;
-      // the validation errors above still propagate.
+      // A configured folder absent from THIS checkout, or one a symlink takes out of the
+      // repository, is an empty listing, not an error; the validation errors above still propagate.
       if (err instanceof Error && /unknown doc folder|invalid doc folder|project not bound|invalid path/.test(err.message)) throw err;
       return [];
     }
   }
 
   async docsFile(projectId: string, folder: string, path: string): Promise<FileContent> {
-    return this.worktree.readFileContent(this.docsDir(projectId, folder), path);
+    return this.worktree.readDoc(this.docsRoot(projectId, folder), path);
   }
 
   async docsRaw(projectId: string, folder: string, path: string): Promise<{ bytes: Buffer; contentType: string } | null> {
-    return this.worktree.readFileBytes(this.docsDir(projectId, folder), path);
-  }
-
-  // The doc indexer resolves its folder paths through here so it inherits the SAME guards
-  // as the preview (bound project, published folder, no `..`/absolute escape) and never
-  // opens a second path into the checkout. Public because DocIndexService lives outside the
-  // supervisor; the guard logic stays private in docsDir().
-  resolveDocsDir(projectId: string, folder: string): string {
-    return this.docsDir(projectId, folder);
+    return this.worktree.readDocBytes(this.docsRoot(projectId, folder), path);
   }
 
   // Launch a CLOUD task on this machine. The cloud decides who may run a task (assignee +

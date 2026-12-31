@@ -20,6 +20,7 @@ vi.mock("@kermanych/cloud", () => ({ getDocIndexState, indexProjectDocs }));
 
 import { DOC_CHUNKER_VERSION } from "@kermanych/core";
 import { DocIndexService } from "../src/docs/doc-index.service";
+import type { DocsRoot } from "../src/worktree/worktree.service";
 
 const sha = (s: string): string => createHash("sha256").update(s).digest("hex");
 // What the index state holds for a file indexed by the current chunker.
@@ -30,15 +31,16 @@ type Vfs = Record<string, Record<string, string>>;
 
 function makeService(vfs: Vfs, docFolders: string[]) {
   const registry = { listProjects: () => [{ id: "p1", docFolders, localRepoPath: "/repo" }] };
-  const sup = { resolveDocsDir: (_id: string, folder: string) => `/repo/${folder}` };
+  const sup = { docsRoot: (_id: string, folder: string) => ({ repo: "/repo", dir: `/repo/${folder}` }) };
   const worktree = {
-    listTree: (dir: string, rel: string) => {
+    realDocPath: (_root: DocsRoot, rel: string) => Promise.resolve(rel),
+    listDocs: ({ dir }: DocsRoot, rel: string) => {
       const folder = dir.slice("/repo/".length);
       if (rel !== "") return Promise.resolve([]); // flat fixture: no subdirectories
       const files = Object.keys(vfs[folder] ?? {});
       return Promise.resolve(files.map((name) => ({ name, type: "file" as const })));
     },
-    readFileContent: (dir: string, rel: string) => {
+    readDoc: ({ dir }: DocsRoot, rel: string) => {
       const folder = dir.slice("/repo/".length);
       const content = vfs[folder]?.[rel];
       if (content === undefined) return Promise.reject(new Error("not a file"));
