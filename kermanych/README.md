@@ -4754,8 +4754,8 @@ and says when an assistant is thinking, has answered, or there are new notificat
 - **One conversation for the whole app.** ЦУК sees every workspace, project and session on this
   machine and the open board cards; whatever the header has selected is its default target
   («запусти агента» means the selected project). Switching workspace does not end the
-  conversation, and «×» starts a new one. The transcript stays until the window reloads or the app
-  quits, longer than the assistant behind it: that process stops after 15 minutes without a
+  conversation, and «×» starts a new one. The transcript stays until you sign out, the window reloads
+  or the app quits, longer than the assistant behind it: that process stops after 15 minutes without a
   message, when the resident cap needs its place, or when an answer times out. The next message
   then goes to a new assistant together with the last 8 messages, yours and its own, up to 2000
   characters each: text only, no files and no results of its actions. A quiet line above your
@@ -5457,8 +5457,9 @@ the sidebar switches conversation; «Новий чат» drops the child so the 
 from nothing. «Проєктна документація» is answered by a second child of the same conversation.
 
 A child stops after 15 minutes without a message, when the resident cap needs its place, or when
-an answer times out; the transcript on screen stays. The browser sends the last 8 messages of the
-transcript with every question (yours and the assistant's, up to 2000 characters each, text only),
+an answer times out; the transcript on screen stays until you sign out, the window reloads or the
+app quits. The browser sends the last 8 messages of the transcript with every question (yours and
+the assistant's, up to 2000 characters each, text only),
 and the API uses them only when it has just started a new child: they go into its first prompt
 after the contract, and a quiet line above your message says that the assistant restarted. The new
 child does not have the files you attached before, nor the results of its earlier actions. Each of

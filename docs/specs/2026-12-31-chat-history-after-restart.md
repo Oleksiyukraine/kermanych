@@ -63,9 +63,9 @@ Made here:
   there is no history to send. The history helps when the api restarts under a window that stays.
 - The line says «після простою» also after a timeout or a crash of `omp`: the text is given by the task.
 - The Менеджмент chat's attached files are deleted with an idle child, as before.
-- Signing out does not clear the transcripts (it did not before either), so the next account signed in
-  within the same window sees them, and its first message now sends their last turns too. Reported as a
-  finding.
+- Signing out did not clear the transcripts, so the next account signed in within the same window saw
+  them and its first message sent their last turns. Fixed in
+  `docs/specs/2026-12-31-clear-chats-on-account-switch.md`.
 
 ## Verification
 

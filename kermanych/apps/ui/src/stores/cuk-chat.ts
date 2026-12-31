@@ -16,7 +16,7 @@
 //   3. every line that says something HAPPENED is written here, after the store call answered —
 //      never by the model.
 import { defineStore } from 'pinia';
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import type { RouteLocationRaw, Router } from 'vue-router';
 import {
   CUK_SESSION_VERBS,
@@ -162,6 +162,40 @@ export const useCukChat = defineStore('cuk-chat', () => {
     const id = entryId();
     undos.set(id, run);
     push({ kind: 'result', id, at: Date.now(), level: 'info', text, undo: 'ready' });
+  }
+
+  // The conversation belongs to the account that wrote it (docs/specs/2026-12-31-clear-chats-on-account-switch.md):
+  // a sign-out or another user empties it, a refreshed token of the same user does not. What was
+  // in flight goes on without this store: the composer is free for whoever signs in next.
+  let account = 0;
+  watch(
+    () => auth.user?.id,
+    () => {
+      account++;
+      entries.value = [];
+      undos.clear();
+      busy.value = false;
+      writing.value = false;
+      resetting.value = false;
+    },
+    // No gap in which a late answer could still pass for the new account's.
+    { flush: 'sync' },
+  );
+
+  // For work that awaits: taken when it starts. Its lines are dropped, and `current()` turns
+  // false, once the account that started it is gone.
+  function forAccount() {
+    const mine = account;
+    const current = (): boolean => mine === account;
+    return {
+      current,
+      result: (...line: Parameters<typeof result>): void => {
+        if (current()) result(...line);
+      },
+      undoableResult: (...line: Parameters<typeof undoableResult>): void => {
+        if (current()) undoableResult(...line);
+      },
+    };
   }
 
   // ── Places ──────────────────────────────────────────────────────────────────
@@ -408,6 +442,7 @@ export const useCukChat = defineStore('cuk-chat', () => {
   // so its line carries «Скасувати». A «через N хв» is resolved here, at execution, not when the
   // model wrote it.
   async function runSchedule(action: CukScheduleAction, atOnce: boolean): Promise<void> {
+    const { result, undoableResult } = forAccount();
     const t = globalTr.t.bind(globalTr);
     const say = (text: string, before: ScheduledTask | undefined, after: ScheduledTask, sent?: SchedulePatch): void => {
       if (atOnce) undoableResult(text, () => undoSchedule(before, after, sent));
@@ -470,6 +505,7 @@ export const useCukChat = defineStore('cuk-chat', () => {
     const line = entries.value.find((e): e is Extract<CukEntry, { kind: 'result' }> => e.kind === 'result' && e.id === id);
     const run = undos.get(id);
     if (!line || line.undo !== 'ready' || !run) return;
+    const { result } = forAccount();
     const text = await run();
     undos.delete(id);
     line.undo = 'done';
@@ -478,6 +514,7 @@ export const useCukChat = defineStore('cuk-chat', () => {
 
   // The actions that run at once (decision 4). Never throws.
   async function runNow(action: CukAction): Promise<void> {
+    const { result } = forAccount();
     if (action.kind === 'navigate') {
       // Read now: a `scope.select` before it in the same answer changes the project a place opens on.
       const place = places().find((p) => p.id === action.place);
@@ -548,6 +585,7 @@ export const useCukChat = defineStore('cuk-chat', () => {
   // «Нова задача» from words: the card first, as the launcher does, so a failed launch loses
   // nothing — the card is on the board and can be run from there.
   async function runTask(action: CukTaskAction): Promise<void> {
+    const { current, result } = forAccount();
     const project = findProjectByName(projects.projects, action.project);
     if (!project) {
       result('warn', globalTr.t('cuk.result.projectMissing', { project: action.project }));
@@ -579,6 +617,7 @@ export const useCukChat = defineStore('cuk-chat', () => {
       [],
       'cuk',
     );
+    if (!current()) return;
     // `createTask` reports its own failure in a toast and answers undefined; the transcript
     // still has to say the card did not land, because it was asked for here.
     if (!created) {
@@ -595,12 +634,14 @@ export const useCukChat = defineStore('cuk-chat', () => {
   }
 
   async function runSession(action: SessionAction): Promise<void> {
+    const { current, result } = forAccount();
     const s = sessionFor(action.session);
     if (!s) return;
     if (action.kind === 'session.message') {
       // The message mode depends on the conversation so far, which a session nobody opened
       // has not loaded yet.
       if (!store.transcripts[s.id]) await store.loadTranscript(s.id);
+      if (!current()) return;
       await store.sendMessage(s.id, action.text, nextMode(s, store.transcripts[s.id] ?? []));
       result('info', globalTr.t('cuk.result.messageSent', { session: s.name }), s.id);
       return;
@@ -622,6 +663,7 @@ export const useCukChat = defineStore('cuk-chat', () => {
   async function confirm(id: string, action?: CukAction): Promise<void> {
     const card = entries.value.find((e): e is Extract<CukEntry, { kind: 'card' }> => e.kind === 'card' && e.id === id);
     if (!card || card.state !== 'pending') return;
+    const { result } = forAccount();
     if (action) card.action = action;
     card.state = 'running';
     try {
@@ -646,6 +688,7 @@ export const useCukChat = defineStore('cuk-chat', () => {
     const body = text.trim();
     if (busy.value || resetting.value || (!body && !attachments.length)) return;
     trackFeature('cuk_message', { files: attachments.length });
+    const { current, result } = forAccount();
     const history = transcriptHistory(entries.value);
     const messageId = entryId();
     push({
@@ -669,12 +712,15 @@ export const useCukChat = defineStore('cuk-chat', () => {
           ? { attachments: attachments.map((f) => ({ name: f.name, mimeType: f.mimeType, data: f.data })) }
           : {}),
       };
+      // Reading the context took a while: the words of an account that left are not sent.
+      if (!current()) return;
       // ЦУК has no tools, so only deltas arrive.
       const reply = await api.cukChat(ask, (p) => {
-        if (p.type !== 'delta') return;
+        if (p.type !== 'delta' || !current()) return;
         answer.delta(p.text);
         writing.value = true;
       });
+      if (!current()) return;
       answer.finish(reply);
       if (reply.restarted) markRestart(entries.value, messageId);
       for (const line of reply.rejected) result('warn', localizeRejection(globalTr, line));
@@ -682,6 +728,7 @@ export const useCukChat = defineStore('cuk-chat', () => {
       // In order: «відкрий проєкт X і запусти там агента» is two actions that only make sense
       // one after the other. A stopped turn carries none.
       for (const action of reply.actions) {
+        if (!current()) return;
         if (cukNeedsConfirm(action, scheduleKindOf)) push({ kind: 'card', id: entryId(), at: Date.now(), action, state: 'pending' });
         else await runNow(action);
       }
@@ -689,14 +736,17 @@ export const useCukChat = defineStore('cuk-chat', () => {
       answer.fail();
       result('error', errorText(e));
     } finally {
-      busy.value = false;
-      writing.value = false;
+      if (current()) {
+        busy.value = false;
+        writing.value = false;
+      }
     }
   }
 
   // «Новий чат»: the transcript AND the model's memory of it; pending cards go with them.
   async function reset(): Promise<void> {
     if (busy.value || resetting.value) return;
+    const { current, result } = forAccount();
     entries.value = [];
     undos.clear();
     resetting.value = true;
@@ -705,7 +755,7 @@ export const useCukChat = defineStore('cuk-chat', () => {
     } catch (e) {
       result('error', globalTr.t('management.chat.resetFailed', { error: errorText(e) }));
     } finally {
-      resetting.value = false;
+      if (current()) resetting.value = false;
     }
   }
 
