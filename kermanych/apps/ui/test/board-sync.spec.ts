@@ -112,6 +112,37 @@ function resetAll(): void {
   channelProjects = undefined;
 }
 
+// Realtime leaves a large value out of an update that did not touch it: a status push on a card
+// with a long description must not blank that description on the board.
+describe('a realtime row with fields left out', () => {
+  beforeEach(resetAll);
+
+  async function subscribed(rows: Task[]) {
+    const board = useBoard();
+    listTaskPage.mockResolvedValue(page(rows));
+    await board.subscribe({ intervalMs: 3_600_000 });
+    return board;
+  }
+
+  it('keeps what the held card has', async () => {
+    const board = await subscribed([card('t1', T0, { description: 'a long one' })]);
+    onChange!({ kind: 'upsert', task: card('t1', T1, { status: 'thinking' }), unsent: ['description', 'sessionReport'] });
+    expect(board.tasks[0]).toEqual(card('t1', T1, { status: 'thinking', description: 'a long one' }));
+    board.unsubscribe();
+  });
+
+  it('reads a card it does not hold', async () => {
+    const board = await subscribed([card('t1', T0)]);
+    const whole = card('t2', T1, { description: 'a long one' });
+    listTasksByIds.mockResolvedValue([whole]);
+    onChange!({ kind: 'upsert', task: card('t2', T1), unsent: ['description'] });
+    await settle();
+    expect(listTasksByIds).toHaveBeenCalledWith({}, ['t2']);
+    expect(board.tasks.find((t) => t.id === 't2')).toEqual(whole);
+    board.unsubscribe();
+  });
+});
+
 describe('board reconcile', () => {
   beforeEach(resetAll);
 

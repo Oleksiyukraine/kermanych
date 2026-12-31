@@ -1172,7 +1172,20 @@ export const en: MessageSchema = {
     create: 'Create',
     launch: 'Launch',
     createFailed: 'The task was not created — the notification says why.',
-    updateFailed: 'The cloud refused — details in the message',
+    // Two people changed the same fields of a card (docs/specs/2026-12-31-concurrent-card-edits.md).
+    conflict: {
+      title: 'The card changed while the form was open',
+      intro: 'These fields of the card no longer match your form. Nothing is written yet: choose whose values to keep for all the fields below. The rest of your changes is saved either way.',
+      theirs: 'Theirs',
+      mine: 'Mine',
+      blank: 'blank',
+      baseBranch: 'Base branch',
+      on: 'yes',
+      off: 'no',
+      back: 'Back to the form',
+      keepTheirs: 'Keep theirs',
+      keepMine: 'Save mine',
+    },
     created: 'Task “{title}” created in “{project}”',
     open: 'Open',
     filedJira: 'Issue {key} created in Jira',
@@ -2008,6 +2021,7 @@ export const en: MessageSchema = {
       cannotDeleteActive: 'An active task can’t be deleted',
       forceStopForbidden: 'Only its assignee or the project owner can mark a task stopped',
       cardGone: 'This card is gone, or you have no access to it',
+      cardBusy: 'The card was changed several times in a row just now, so it was not saved — try again',
     },
     action: {
       cancel: 'Cancel',
@@ -4847,6 +4861,7 @@ export const en: MessageSchema = {
         logBlocks: '06 · Log blocks',
         rail: '07 · Rail & status bar',
         dialog: '08 · Dialog',
+        taskConflict: '08 · Card edit conflict',
         table: '09 · Agent table',
         navV3: '05 · Navigation v3',
         sessionCards: '06 · Session cards',
@@ -4865,6 +4880,7 @@ export const en: MessageSchema = {
         restore: 'Restore',
         apply: 'Apply',
         openModal: 'Open modal',
+        openConflict: 'Open the conflict',
         cancel: 'Cancel',
         launch: 'Launch',
         showDiff: 'Show diff',
@@ -4963,6 +4979,12 @@ export const en: MessageSchema = {
       modal: {
         title: 'New agent',
         copy: 'A separate worktree will be created for this branch. Empty fields inherit the project defaults.',
+      },
+      conflict: {
+        theirsTitle: 'Export the report to CSV and XLSX',
+        mineTitle: 'Export the report to CSV',
+        theirsText: 'Add an “Export” button to the report page.\n\nFormats: CSV and XLSX. The file holds only the rows that passed the filter.',
+        mineText: 'Add an “Export” button to the report page.\n\nCSV only, separated by semicolons.',
       },
       kanbanCol: {
         backlog: 'Backlog',

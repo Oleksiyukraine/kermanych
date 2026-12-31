@@ -45,6 +45,7 @@ import {
   getTask,
   listMinionCandidates,
   patchTask,
+  patchTaskAt,
   releaseLaunchClaim,
 } from "../src/tasks";
 
@@ -604,6 +605,34 @@ describe.skipIf(!URL || !ANON || !SERVICE)("supabase RLS and triggers", () => {
 
     await member.client.from("tasks").update({ description: "rm -rf, but politely" }).eq("id", card.id);
     expect((await getTask(owner.client, card.id))?.autoRun).toBe(false);
+  });
+
+  // docs/specs/2026-12-31-concurrent-card-edits.md, against the real `updated_at`.
+  it("writes a conditional edit only onto the version it was made on", async () => {
+    const card = await createTask(owner.client, { projectId, title: "two editors", createdBy: owner.id });
+    const first = await patchTaskAt(member.client, card.id, { title: "member's title" }, card.updatedAt);
+    expect(first).toMatchObject({ saved: true, task: { title: "member's title" } });
+
+    const late = await patchTaskAt(owner.client, card.id, { title: "owner's title" }, card.updatedAt);
+    expect(late).toMatchObject({ saved: false, current: { title: "member's title" } });
+    const now = await getTask(owner.client, card.id);
+    expect(now?.title).toBe("member's title");
+    expect(first.saved && now?.updatedAt === first.task.updatedAt).toBe(true);
+
+    // The row the conflict answered with is the version the next try goes onto.
+    const again = await patchTaskAt(owner.client, card.id, { estimateMinutes: 60 }, now!.updatedAt);
+    expect(again).toMatchObject({ saved: true, task: { title: "member's title", estimateMinutes: 60 } });
+    await expect(patchTaskAt(outsider.client, card.id, { title: "x" }, now!.updatedAt)).resolves.toEqual({ saved: false, current: undefined });
+  });
+
+  it("lets one of several simultaneous conditional edits through", async () => {
+    const card = await createTask(owner.client, { projectId, title: "race", createdBy: owner.id });
+    const answers = await Promise.all(
+      Array.from({ length: 8 }, (_, i) => patchTaskAt(i % 2 ? owner.client : member.client, card.id, { title: `writer ${i}` }, card.updatedAt)),
+    );
+    const winners = answers.flatMap((a) => (a.saved ? [a.task.title] : []));
+    expect(winners).toHaveLength(1);
+    expect((await getTask(owner.client, card.id))?.title).toBe(winners[0]);
   });
 
   it("lets the minion claim only its author's card, once, and release it in two steps", async () => {

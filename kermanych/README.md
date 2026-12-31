@@ -793,6 +793,17 @@ finding or on a test run's problems, and a ЦТ slip's «Створити зад
   unbound one offers «Підключити теку…», the project wizard, with the form waiting under it — and a
   card that is nobody's or yours. A card filed before a failed launch is not filed again: the
   next press saves it and launches. Jira or Plane, and «Синергія»'s «Задача →», have «Створити» only.
+- **Two people editing one card.** A save writes only the fields you changed since the form opened
+  (an emptied one is a change), so a colleague's edits of other fields stay, without a question. When
+  you both changed the same field, nothing is saved yet: «Картку змінили, поки форма була відкрита»
+  shows their value and yours of every such field. «Зберегти моє» or «Залишити їхнє» answers for all
+  of them, and the rest of your changes is saved either way; «Повернутися до форми» writes nothing.
+  The same question comes when both changes cannot hold together (they added a repository, you made
+  the card an investigation) and when you allow «Автовиконання» on a card whose content somebody
+  changed meanwhile. The write goes only onto the version of the row it was computed from
+  (`updated_at`), so a third edit in between is asked about too. «Запустити» saves the same way and
+  runs the card as saved, a colleague's changes included. Issues of Jira, Linear and Plane have
+  editors of their own, without this check. Spec: `docs/specs/2026-12-31-concurrent-card-edits.md`.
 - **After «Створити»** you stay where you were: «Агенти» switches to «Задачі», «Дошка» shows the
   card, anywhere else a toast offers «Відкрити».
 - **«Куди: Дошка / Jira / Plane»** is at the top of the right column of every new task — an

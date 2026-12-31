@@ -6,10 +6,11 @@ import {
   fieldsProblem,
   findingPrefix,
   foldedAtOpen,
+  mergeTaskEdit,
   newTaskFields,
   quickTaskInsert,
+  settleConflict,
   taskInsertFromFields,
-  taskPatchFromFields,
   type TaskEditorOrigin,
   type TaskFields,
 } from '../src/lib/task-editor';
@@ -138,60 +139,162 @@ describe('taskInsertFromFields', () => {
   });
 });
 
-describe('taskPatchFromFields', () => {
-  it('sends every editable field, so clearing one clears the column', () => {
-    // A blanked «Гілка» travels as "", so the card goes back to a model-named branch; a blanked
-    // «Оцінка» travels as null, «не оцінено». The assignee is not in it: the editor writes it at once.
-    expect(taskPatchFromFields({ ...fields, model: '', branchSlug: ' ', estimate: '' }, false, task({ id: 'a' }))).toEqual({
-      title: 'Add login',
-      description: 'wire GitHub OAuth',
+// docs/specs/2026-12-31-concurrent-card-edits.md: what a save sends, and what it asks about.
+describe('mergeTaskEdit', () => {
+  const card = task({
+    id: 'a',
+    title: 'Add login',
+    description: 'wire GitHub OAuth',
+    model: 'opus-5',
+    effort: 'high',
+    prefix: 'feature',
+    branch: 'develop',
+    branchSlug: 'login',
+    estimateMinutes: 90,
+    linkedProjectIds: [],
+  });
+  /** The form opened on `on`, edited by `edit`, saved over `current`. */
+  function save(edit: Partial<TaskFields>, current: Task = card, on: Task = card) {
+    const opened = fieldsFromCard(on);
+    return mergeTaskEdit({ ...opened, ...edit }, { card: on, fields: opened }, current);
+  }
+  const patchOf = (edit: Partial<TaskFields>, on: Task = card) => save(edit, on, on).patch;
+
+  it('sends only what the operator changed, and nothing for an untouched form', () => {
+    expect(save({})).toEqual({ patch: {}, conflicts: [] });
+    expect(patchOf({ estimate: '3' })).toEqual({ estimateMinutes: 180 });
+    expect(patchOf({ title: ' Add SSO ', hidden: true })).toEqual({ title: 'Add SSO', hidden: true });
+  });
+
+  it('does not take another spelling of the same value for a change', () => {
+    expect(patchOf({ title: 'Add login ', text: ' wire GitHub OAuth\n', estimate: '1.50' })).toEqual({});
+  });
+
+  // An absent key means «leave the column alone», so a clear has to travel as a value.
+  it('sends a cleared field as a clear', () => {
+    expect(patchOf({ model: '', effort: '', branchSlug: ' ', estimate: '', text: '' })).toEqual({
       model: '',
-      effort: 'high',
-      prefix: 'feature',
-      worktree: true,
-      hidden: false,
-      deepAnalysis: false,
-      marketer: false,
-      branch: 'develop',
+      effort: '',
       branchSlug: '',
-      linkedProjectIds: [],
       estimateMinutes: null,
+      description: '',
     });
+    expect(patchOf({ repos: ['p1'] }, { ...card, linkedProjectIds: ['p2'] })).toMatchObject({ linkedProjectIds: [] });
+  });
+
+  // The picker shows the project's default branch for a card that names none.
+  it('does not save the base branch the form filled in by itself', () => {
+    const on = task({ id: 'b' });
+    const opened = { ...fieldsFromCard(on), baseBranch: 'main' };
+    expect(mergeTaskEdit({ ...opened, title: 'x' }, { card: on, fields: opened }, on).patch).toEqual({ title: 'x' });
+    expect(mergeTaskEdit({ ...opened, baseBranch: 'release' }, { card: on, fields: opened }, on).patch).toEqual({ branch: 'release' });
   });
 
   it('leaves the estimate alone when the typed one is refused', () => {
-    expect(taskPatchFromFields({ ...fields, estimate: 'soon' }, false, task({ id: 'a' }))).not.toHaveProperty('estimateMinutes');
+    expect(patchOf({ estimate: 'soon' })).not.toHaveProperty('estimateMinutes');
   });
 
-  // Untouched: a stale copy must neither undo the author's switch nor be refused by the guard.
+  // A stale copy must neither undo the author's switch nor be refused by the guard.
   it('sends auto-run only when this form changed it', () => {
-    const card = task({ id: 'a' });
-    expect(taskPatchFromFields({ ...fields, autoRun: true }, false, card).autoRun).toBe(true);
-    expect(taskPatchFromFields({ ...fields, autoRun: false }, true, card).autoRun).toBe(false);
-    expect(taskPatchFromFields({ ...fields, autoRun: false }, false, card)).not.toHaveProperty('autoRun');
-    expect(taskPatchFromFields({ ...fields, autoRun: true }, true, card)).not.toHaveProperty('autoRun');
+    const on = { ...card, autoRun: true };
+    expect(patchOf({ autoRun: true })).toEqual({ autoRun: true });
+    expect(patchOf({ autoRun: false }, on)).toEqual({ autoRun: false });
+    expect(save({ title: 'x' }, card, on)).toEqual({ patch: { title: 'x' }, conflicts: [] });
+    expect(save({ title: 'x' }, on, card)).toEqual({ patch: { title: 'x' }, conflicts: [] });
   });
 
-  it('moves the card only when its first repository was replaced, and always sends the others', () => {
-    const card = task({ id: 'a' });
-    expect(taskPatchFromFields(fields, false, card)).not.toHaveProperty('projectId');
-    expect(taskPatchFromFields({ ...fields, repos: ['p2', 'p1'] }, false, card)).toMatchObject({ projectId: 'p2', linkedProjectIds: ['p1'] });
-    expect(taskPatchFromFields({ ...fields, worktree: false, repos: ['p1', 'p2'] }, false, card)).toMatchObject({ worktree: true, branch: '' });
+  it('moves the card only when its first repository was replaced', () => {
+    expect(patchOf({ repos: ['p1', 'p2'] })).toEqual({ linkedProjectIds: ['p2'], branch: '' });
+    expect(patchOf({ repos: ['p2', 'p1'], worktree: false })).toEqual({ projectId: 'p2', linkedProjectIds: ['p1'], branch: '' });
   });
 
-  // `tasks.kind` carries other kinds too: only an investigation's is written or cleared.
-  it('writes the investigation kind on, clears only its own kind off, and leaves other kinds alone', () => {
-    expect(taskPatchFromFields({ ...fields, investigation: true }, false, task({ id: 'a' }))).toMatchObject({ kind: 'investigation', linkedProjectIds: [] });
-    expect(taskPatchFromFields(fields, false, task({ id: 'b', kind: 'investigation' }))).toMatchObject({ kind: '' });
-    expect(taskPatchFromFields(fields, false, task({ id: 'c', kind: 'worktree-setup' }))).not.toHaveProperty('kind');
-    expect(taskPatchFromFields(fields, false, task({ id: 'd' }))).not.toHaveProperty('kind');
+  // `tasks.kind` carries other kinds too: only the form's own two are written or cleared.
+  it('writes and clears its own kinds and leaves the others alone', () => {
+    expect(patchOf({ investigation: true })).toEqual({ kind: 'investigation', branch: '' });
+    expect(patchOf({ investigation: false }, { ...card, kind: 'investigation' })).toMatchObject({ kind: '' });
+    expect(patchOf({ investigation: false, featurePort: true }, { ...card, kind: 'investigation' })).toMatchObject({ kind: 'feature-port' });
+    expect(patchOf({ title: 'x' }, { ...card, kind: 'worktree-setup' })).toEqual({ title: 'x' });
   });
 
-  it('writes the feature-port kind on, clears only its own kind off, and swaps it for an investigation', () => {
-    expect(taskPatchFromFields({ ...fields, featurePort: true }, false, task({ id: 'a' }))).toMatchObject({ kind: 'feature-port', linkedProjectIds: [], branch: '' });
-    expect(taskPatchFromFields(fields, false, task({ id: 'b', kind: 'feature-port' }))).toMatchObject({ kind: '' });
-    expect(taskPatchFromFields({ ...fields, investigation: true }, false, task({ id: 'c', kind: 'feature-port' }))).toMatchObject({ kind: 'investigation' });
-    expect(taskPatchFromFields({ ...fields, featurePort: true }, false, task({ id: 'd', kind: 'investigation' }))).toMatchObject({ kind: 'feature-port' });
+  // An older client could leave two modes on; the one the form does not show must not surface.
+  it('switches a hidden second mode off with the type', () => {
+    expect(patchOf({ deepAnalysis: false }, { ...card, deepAnalysis: true, marketer: true })).toEqual({ deepAnalysis: false, marketer: false });
+  });
+
+  it('keeps a colleague\'s change of other fields, without a question', () => {
+    const current = { ...card, title: 'Add SSO', description: 'wire SAML', updatedAt: '2026-08-30T10:05:00.000Z' };
+    expect(save({ estimate: '3' }, current)).toEqual({ patch: { estimateMinutes: 180 }, conflicts: [] });
+  });
+
+  it('asks about a field both changed, and writes nothing until then', () => {
+    const current = { ...card, title: 'Add SSO', estimateMinutes: 240 };
+    expect(save({ title: 'Add login page', estimate: '', hidden: true }, current)).toEqual({ patch: {}, conflicts: ['title', 'estimate'] });
+  });
+
+  it('does not ask when both made the same change', () => {
+    expect(save({ title: 'Add SSO', hidden: true }, { ...card, title: 'Add SSO' })).toEqual({ patch: { hidden: true }, conflicts: [] });
+  });
+
+  it('treats two different modes as one field', () => {
+    expect(save({ deepAnalysis: true }, { ...card, marketer: true })).toEqual({ patch: {}, conflicts: ['type'] });
+  });
+
+  // Different fields, but one save cannot keep both changes.
+  it('asks when a colleague\'s change and the operator\'s cannot both hold', () => {
+    const twoRepos = { ...card, linkedProjectIds: ['p2'], branch: undefined } as unknown as Task;
+    expect(save({ investigation: true }, twoRepos).conflicts).toEqual(['type', 'repos', 'baseBranch']);
+    expect(save({ worktree: false }, twoRepos).conflicts).toEqual(['repos', 'baseBranch', 'worktree']);
+    expect(save({ repos: ['p1', 'p2'] }, { ...card, branch: 'release' }).conflicts).toEqual(['repos', 'baseBranch']);
+    // These two do hold together.
+    expect(save({ baseBranch: 'release' }, { ...card, marketer: true })).toEqual({ patch: { branch: 'release' }, conflicts: [] });
+  });
+
+  // Auto-run endorses what the author read: a text changed meanwhile has to be shown first.
+  it('asks before auto-run is allowed for content the form does not show', () => {
+    expect(save({ autoRun: true }, { ...card, description: 'rm -rf, but politely' }).conflicts).toEqual(['text']);
+    expect(save({ autoRun: true }, { ...card, estimateMinutes: 240 })).toEqual({ patch: { autoRun: true }, conflicts: [] });
+  });
+
+  describe('settleConflict', () => {
+    const opened = fieldsFromCard(card);
+    const base = { card, fields: opened };
+    const now = { ...opened, title: 'Mine', hidden: true };
+    const current = { ...card, title: 'Theirs', model: 'sonnet-5' };
+
+    it('«mine» writes the asked field over theirs and keeps their other changes', () => {
+      const s = settleConflict(now, base, current, ['title'], 'mine');
+      expect(mergeTaskEdit(s.now, s.base, current)).toEqual({ patch: { title: 'Mine', hidden: true }, conflicts: [] });
+    });
+
+    it('«theirs» drops the asked field only', () => {
+      const s = settleConflict(now, base, current, ['title'], 'theirs');
+      expect(s.now.title).toBe('Theirs');
+      expect(mergeTaskEdit(s.now, s.base, current)).toEqual({ patch: { hidden: true }, conflicts: [] });
+    });
+
+    it('a third change of the same field after the answer is asked about again', () => {
+      const s = settleConflict(now, base, current, ['title'], 'mine');
+      expect(mergeTaskEdit(s.now, s.base, { ...current, title: 'Third' }).conflicts).toEqual(['title']);
+    });
+
+    it('auto-run after the answer goes with the content the operator chose', () => {
+      const endorsed = { ...opened, autoRun: true };
+      const changed = { ...card, description: 'their text' };
+      const mine = settleConflict(endorsed, base, changed, ['text'], 'mine');
+      expect(mergeTaskEdit(mine.now, mine.base, changed).patch).toEqual({ description: 'wire GitHub OAuth', autoRun: true });
+      const theirs = settleConflict(endorsed, base, changed, ['text'], 'theirs');
+      expect(mergeTaskEdit(theirs.now, theirs.base, changed).patch).toEqual({ autoRun: true });
+    });
+
+    it('either answer settles changes that cannot both hold', () => {
+      const twoRepos = { ...card, linkedProjectIds: ['p2'], branch: undefined } as unknown as Task;
+      const asked = ['type', 'repos', 'baseBranch'] as const;
+      const investigation = { ...opened, investigation: true };
+      const mine = settleConflict(investigation, base, twoRepos, asked, 'mine');
+      expect(mergeTaskEdit(mine.now, mine.base, twoRepos)).toEqual({ patch: { linkedProjectIds: [], kind: 'investigation' }, conflicts: [] });
+      const theirs = settleConflict(investigation, base, twoRepos, asked, 'theirs');
+      expect(mergeTaskEdit(theirs.now, theirs.base, twoRepos)).toEqual({ patch: {}, conflicts: [] });
+    });
   });
 });
 

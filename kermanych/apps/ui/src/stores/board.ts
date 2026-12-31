@@ -13,6 +13,7 @@ import {
   listTaskVersions as cloudListTaskVersions,
   listTaskVersionsSince as cloudListTaskVersionsSince,
   patchTask as cloudPatchTask,
+  patchTaskAt as cloudPatchTaskAt,
   patchQaItems as cloudPatchQaItems,
   subscribeTasks as cloudSubscribeTasks,
   uploadTaskImages as cloudUploadTaskImages,
@@ -38,6 +39,10 @@ import { globalTr } from '../boot/i18n';
 // Where a task was filed from, for product analytics: the place the task form opened from, or
 // the assistant that filed the card without the form.
 export type TaskVia = TaskEditorOrigin | 'cuk' | 'management' | 'research';
+
+// How many times one save starts over because somebody else's write got in first. Each retry
+// needs another write within one round trip, so a card that outruns this is being written in a loop.
+const SAVE_ATTEMPTS = 5;
 
 // The shared board's TASKS, and nothing else. Cloud projects and membership live in
 // stores/projects.ts; local sessions and the socket live in stores/orchestrator.ts. Writes
@@ -190,6 +195,25 @@ export const useBoard = defineStore('board', () => {
 
   function upsertFull(task: Task): void {
     apply([task], [], true);
+  }
+
+  // A Realtime row. The fields the server left out (`unsent`) stay as this store holds them; a card
+  // it does not hold is read whole. Taken as empty, a long description would be gone from the card
+  // after every status push, and the next save of its form would write that over the real one.
+  async function takeChange(task: Task, unsent: readonly (keyof Task)[] | undefined): Promise<void> {
+    if (!unsent) return upsert(task);
+    const held = tasks.value.find((t) => t.id === task.id);
+    if (held) {
+      const kept = Object.fromEntries(unsent.flatMap((k) => (held[k] === undefined ? [] : [[k, held[k]]])));
+      return upsert({ ...task, ...kept });
+    }
+    const run = scopeRun;
+    try {
+      const rows = await cloudListTasksByIds(auth.client, [task.id]);
+      if (run === scopeRun) apply(rows);
+    } catch {
+      // Not on the board yet; the reconcile brings it.
+    }
   }
 
   function needsDetails(id: string): boolean {
@@ -392,7 +416,7 @@ export const useBoard = defineStore('board', () => {
       projectIds.value,
       (change: TaskChange) => {
         if (change.kind === 'delete') apply([], [change.taskId]);
-        else upsert(change.task);
+        else void takeChange(change.task, change.unsent);
       },
       (state) => {
         channelState.value = state;
@@ -542,6 +566,35 @@ export const useBoard = defineStore('board', () => {
     }
   }
 
+  // A write computed from the card's current content, never over a change it has not seen
+  // (docs/specs/2026-12-31-concurrent-card-edits.md). `patchFor` gets the row the patch is written
+  // onto: `base` first — the one the caller read — then, each time somebody else's write got in
+  // first, the row as they left it. It answers the patch, or `undefined` to write nothing and
+  // leave the decision to the operator. Resolves with the row as the server has it, `undefined`
+  // when `patchFor` stopped; a refusal is thrown, for the form to show. Not optimistic: until the
+  // answer nobody knows which of two edits the card holds.
+  async function saveTask(base: Task, patchFor: (current: Task) => TaskPatch | undefined): Promise<Task | undefined> {
+    let current = base;
+    for (let attempt = 0; attempt < SAVE_ATTEMPTS; attempt++) {
+      const patch = patchFor(current);
+      if (!patch) return undefined;
+      if (!Object.keys(patch).length) return current;
+      const answer = await cloudPatchTaskAt(auth.client, base.id, patch, current.updatedAt);
+      if (answer.saved) {
+        upsertFull(answer.task);
+        if (patch.description !== undefined || patch.title !== undefined || patch.projectId !== undefined) forgetDocReferences();
+        return answer.task;
+      }
+      if (!answer.current) {
+        apply([], [base.id]);
+        throw new Error(globalTr.t('board.notify.cardGone'));
+      }
+      current = answer.current;
+      upsertFull(current);
+    }
+    throw new Error(globalTr.t('board.notify.cardBusy'));
+  }
+
   // Assignment is just the field edit tasks_guard() guards, so it shares the pre-check and
   // the rollback rather than duplicating them.
   function assignTask(id: string, assigneeId: string | null): Promise<boolean> {
@@ -565,11 +618,16 @@ export const useBoard = defineStore('board', () => {
     // Re-read after the upload: a Realtime echo may have changed the card's images meanwhile,
     // and the append has to land on what the card holds now.
     const current = tasks.value.find((t) => t.id === id) ?? card;
-    const ok = await updateTaskFields(id, { imagePaths: [...(current.imagePaths ?? []), ...added] });
-    // The patch never landed (updateTaskFields has already said why), so the objects it would
-    // have named are orphans — the same cleanup createTask does.
-    if (!ok) await auth.client.storage.from(TASK_IMAGE_BUCKET).remove(added).catch(() => {});
-    return ok;
+    try {
+      await saveTask(current, (now) => ({ imagePaths: [...(now.imagePaths ?? []), ...added] }));
+      return true;
+    } catch (e) {
+      fail(e);
+      // The patch never landed, so the objects it would have named are orphans — the same
+      // cleanup createTask does.
+      await auth.client.storage.from(TASK_IMAGE_BUCKET).remove(added).catch(() => {});
+      return false;
+    }
   }
 
   async function deleteTask(id: string): Promise<boolean> {
@@ -732,6 +790,7 @@ export const useBoard = defineStore('board', () => {
     createTask,
     addTaskImages,
     updateTaskFields,
+    saveTask,
     assignTask,
     deleteTask,
     forceStop,

@@ -471,6 +471,7 @@
       </div>
     </template>
   </KModal>
+  <TaskConflictDialog :conflicts="conflictRows" :saving="settleAction.busy.value ? keeping : undefined" @keep="onKeep" @cancel="conflict = undefined" />
 </template>
 
 <script setup lang="ts">
@@ -501,7 +502,7 @@ import { confirmAction } from '../../lib/confirm';
 import { handleOf } from '../../lib/members';
 import { imageToFile, type AttachedImage } from '../../lib/images';
 import { useDraft, newTaskDraftKey, taskDraftKey } from '../../lib/drafts';
-import { EFFORT_OPTIONS } from '../../lib/effort';
+import { EFFORT_OPTIONS, effortLabelKey } from '../../lib/effort';
 import { modelOptions, effortOptions } from '../../lib/models';
 import { defaultLaunchMode, nativeRuntimeFor, LAUNCH_MODES, type LaunchMode } from '../../lib/native-session';
 import { pickRepos, repoNames, repoOptions } from '../../lib/task-repos';
@@ -519,14 +520,19 @@ import {
   type CardType,
 } from '../../lib/tasks-view';
 import {
+  fieldsCardType,
   fieldsFromCard,
   fieldsProblem,
   foldedAtOpen,
+  mergeTaskEdit,
   newTaskFields,
+  settleConflict,
+  shapedFields,
   taskInsertFromFields,
-  taskPatchFromFields,
   type TaskEditorRequest,
+  type TaskField,
   type TaskFields,
+  type TaskFormBase,
   type TaskInsertExtra,
 } from '../../lib/task-editor';
 import { useImageAttach } from '../../composables/useImageAttach';
@@ -550,6 +556,7 @@ import KSkeleton from 'components/kit/KSkeleton.vue';
 import InvestigationAccess from './InvestigationAccess.vue';
 import CheckoutDrift from './CheckoutDrift.vue';
 import DocPicker from './DocPicker.vue';
+import TaskConflictDialog, { type ConflictRow } from './TaskConflictDialog.vue';
 import KAttachStrip from 'components/kit/KAttachStrip.vue';
 import KHelperPicker from 'components/kit/KHelperPicker.vue';
 import KFilePicker from 'components/kit/KFilePicker.vue';
@@ -667,8 +674,12 @@ const created = computed(() => !!createdCard.value && createdCard.value.id === c
 let afterOwed = false;
 let createdHookFired = false;
 let filedTarget: FindingTarget | undefined;
-// The autoRun switch as the form opened, so a save sends it only when this form changed it.
-let openedAutoRun = false;
+// The stored card as the form opened on it, and the form as it opened: a save writes what changed
+// since (docs/specs/2026-12-31-concurrent-card-edits.md). Absent while the card is new.
+let opened: TaskFormBase | undefined;
+// Two people's edits of the same fields: the question, and what the answer goes on with. While it
+// is open nothing has been written.
+const conflict = ref<{ launch: boolean; current: Task; fields: TaskField[]; mine: TaskFields }>();
 // The images already on the card: an edit appends only the new ones.
 let onCard = new WeakSet<AttachedImage>();
 // Columns a request's `load` learned (a document's origin), joined to the insert.
@@ -854,14 +865,21 @@ const modes = computed<CardModes>(() => ({
 const cardType = computed(() => cardTypeOf(modes.value));
 // A colleague's card cannot be switched to auto-run by me (tasks_guard; the mirror leaves it out).
 const autoRunLocked = computed(() => autoRunSwitchLocked(autoRun.value, card.value, auth.user?.id ?? ''));
-const cardTypeOptions = computed<KSelectOption[]>(() => [
-  { value: 'task', label: t('taskEditor.cardType.task') },
-  { value: 'deepAnalysis', label: t('taskEditor.deepLabel') },
-  ...(marketer.value ? [{ value: 'marketer', label: t('taskEditor.marketerTitle') }] : []),
-  { value: 'investigation', label: t('taskEditor.investigation.label') },
-  { value: 'featurePort', label: t('taskEditor.featurePort.label') },
-  ...(autoRunLocked.value ? [] : [{ value: 'autoRun', label: t('minion.autoRun.label') }]),
-]);
+function cardTypeName(type: CardType): string {
+  const names: Record<CardType, string> = {
+    task: t('taskEditor.cardType.task'),
+    deepAnalysis: t('taskEditor.deepLabel'),
+    marketer: t('taskEditor.marketerTitle'),
+    investigation: t('taskEditor.investigation.label'),
+    featurePort: t('taskEditor.featurePort.label'),
+    autoRun: t('minion.autoRun.label'),
+  };
+  return names[type];
+}
+const cardTypeOptions = computed<KSelectOption[]>(() => {
+  const types: CardType[] = ['task', 'deepAnalysis', ...(marketer.value ? (['marketer'] as const) : []), 'investigation', 'featurePort', ...(autoRunLocked.value ? [] : (['autoRun'] as const))];
+  return types.map((value) => ({ value, label: cardTypeName(value) }));
+});
 // «Тип задачі»'s ⓘ: what the picked type does, then why a type is not offered.
 const cardTypeInfo = computed(() => {
   const what: Record<CardType, string> = {
@@ -895,14 +913,20 @@ function setModes(next: CardModes): void {
 
 // The fork-base picker: the first repository's local branches. A reopened editor or a replaced
 // repository starts a newer run; an older reply is dropped.
+// `opening`: the picker shows the default of a card that names no base. That is the form's
+// starting point, not the operator's pick, so it is not saved as one.
 const branches = ref<string[]>([]);
 const branchesLoading = ref(false);
 let branchesRun = 0;
-async function loadBranches(preferred: string | undefined): Promise<void> {
+async function loadBranches(preferred: string | undefined, opening = false): Promise<void> {
   const run = ++branchesRun;
   const projectId = firstRepo.value;
+  const start = (branch: string): void => {
+    baseBranch.value = branch;
+    if (opening && opened) opened.fields.baseBranch = branch;
+  };
   branches.value = [];
-  baseBranch.value = preferred ?? localProject.value?.defaultBranch ?? '';
+  start(preferred ?? localProject.value?.defaultBranch ?? '');
   branchesLoading.value = false;
   if (!projectId || !localProject.value?.localRepoPath) return;
   branchesLoading.value = true;
@@ -910,7 +934,7 @@ async function loadBranches(preferred: string | undefined): Promise<void> {
     const info = await store.listBranches(projectId);
     if (run !== branchesRun) return;
     branches.value = info.branches;
-    if (!baseBranch.value) baseBranch.value = info.default ?? info.current ?? '';
+    if (!baseBranch.value) start(info.default ?? info.current ?? '');
   } catch {
     // Non-fatal: the picker keeps the preferred/default value only.
   } finally {
@@ -1105,12 +1129,12 @@ async function onOpen(): Promise<void> {
     f = newTaskFields(req.origin, { ...req.seed, repos: seedRepos }, defaultsOf(seedRepos[0]), userId);
   }
   apply(f);
-  openedAutoRun = f.autoRun;
+  opened = stored ? { card: stored, fields: f } : undefined;
   fillText(req.load ? null : draftKeyFor(req, stored), { title: f.title, text: f.text });
   const checkoutMode = f.investigation || f.featurePort;
   mode.value = checkoutMode ? 'managed' : defaultLaunchMode(auth.provider, { synergy: !!req.managedOnly || !!stored?.synergyBranch || f.repos.length > 1 });
   if (checkoutMode) folded.value = false;
-  void loadBranches(f.baseBranch || undefined);
+  void loadBranches(f.baseBranch || undefined, true);
   if (req.images?.length) void addFiles(req.images);
   targets.pending();
   void nextTick(() => (stored || f.title ? nameField.value : taskInput.value)?.focus());
@@ -1176,6 +1200,7 @@ watch(
       helperOpen.value = false;
       mention.open.value = false;
       docPickerOpen.value = false;
+      conflict.value = undefined;
       draft.bind(null);
     }
   },
@@ -1296,7 +1321,74 @@ const pressed = ref<'save' | 'launch'>('save');
 const submitAction = useAsyncAction((launch: boolean) => (onBoard.value ? fileCard(launch) : fileIssue()), {
   onError: (e) => (error.value = errorText(e)),
 });
-const submitting = submitAction.busy;
+const keeping = ref<'mine' | 'theirs'>('mine');
+const settleAction = useAsyncAction(
+  async () => {
+    const c = conflict.value;
+    if (!c || !opened) return;
+    const settled = settleConflict(formNow(), opened, c.current, c.fields, keeping.value);
+    opened = settled.base;
+    if (keeping.value === 'theirs') show(settled.now);
+    await fileCard(c.launch);
+  },
+  {
+    onError: (e) => {
+      conflict.value = undefined;
+      error.value = errorText(e);
+    },
+  },
+);
+function onKeep(side: 'mine' | 'theirs'): void {
+  keeping.value = side;
+  void settleAction.run();
+}
+const submitting = computed(() => submitAction.busy.value || settleAction.busy.value);
+const conflictRows = computed<ConflictRow[] | undefined>(() => {
+  const c = conflict.value;
+  if (!c) return undefined;
+  const mine = shapedFields(c.mine);
+  const theirs = shapedFields(fieldsFromCard(c.current));
+  return c.fields.map((field) => ({ field, label: fieldLabel(field), theirs: fieldText(theirs, field), mine: fieldText(mine, field) }));
+});
+function fieldLabel(field: TaskField): string {
+  const labels: Record<TaskField, string> = {
+    title: t('taskEditor.nameLabel'),
+    text: t('taskEditor.taskLabel'),
+    type: t('taskEditor.cardType.label'),
+    model: t('taskEditor.model'),
+    effort: t('taskEditor.effort'),
+    repos: t('repos.label'),
+    prefix: t('taskEditor.typeLabel'),
+    branchSlug: t('taskEditor.branch'),
+    baseBranch: t('taskEditor.conflict.baseBranch'),
+    worktree: t('taskEditor.worktreeLabel'),
+    estimate: t('taskEditor.estimate'),
+    hidden: t('taskEditor.hiddenLabel'),
+  };
+  return labels[field];
+}
+// A field's value in the words the form uses for it; '' is a blank one.
+function fieldText(f: TaskFields, field: TaskField): string {
+  switch (field) {
+    case 'type':
+      return cardTypeName(fieldsCardType(f));
+    case 'model':
+      return f.model ? (modelPickOptions.value.find((o) => o.value === f.model)?.label ?? f.model) : t('taskEditor.defaultOption');
+    case 'effort':
+      return f.effort ? t(effortLabelKey(f.effort)) : t('taskEditor.defaultOption');
+    case 'repos':
+      return repoNames(f.repos, projectName);
+    case 'baseBranch':
+      return f.baseBranch || t('taskEditor.defaultOption');
+    case 'worktree':
+    case 'hidden':
+      return f[field] ? t('taskEditor.conflict.on') : t('taskEditor.conflict.off');
+    case 'estimate':
+      return f.estimate.trim() || t('taskEditor.estimatePlaceholder');
+    default:
+      return f[field].trim();
+  }
+}
 const publishInto = ref('');
 const workspaceOptions = computed(() => projects.workspaces.map((w) => ({ value: w.id, label: w.name })));
 // A publish is permanent, so it is asked for explicitly. It reuses the LOCAL project id, so
@@ -1339,6 +1431,47 @@ function onEditorKeydown(e: KeyboardEvent): void {
   }
 }
 
+// The form as a save reads it. A card this form just created keeps its documents in the
+// description on a retry.
+function formNow(): TaskFields {
+  return { ...fields.value, text: docChips.description(text.value) };
+}
+
+// The whole form, the title and the text too: what the operator chose or what the server answered.
+function show(f: TaskFields): void {
+  nameEdited.value = true;
+  if (docChips.description(text.value) !== f.text) {
+    docChips.reset();
+    text.value = f.text;
+  }
+  title.value = f.title;
+  apply(f);
+}
+
+// Writes the operator's edit onto the stored card and shows the row the server answered with. A
+// field two people changed opens the question instead: `undefined`, and nothing was written.
+async function saveCard(base: TaskFormBase, launch: boolean): Promise<Task | undefined> {
+  const mine = formNow();
+  const saved = await board.saveTask(base.card, (current) => {
+    const edit = mergeTaskEdit(mine, base, current);
+    if (!edit.conflicts.length) return edit.patch;
+    conflict.value = { launch, current, fields: edit.conflicts, mine };
+    return undefined;
+  });
+  if (!saved) return undefined;
+  conflict.value = undefined;
+  draft.discard();
+  const first = firstRepo.value;
+  const f = fieldsFromCard(saved);
+  // A card without a base of its own: the picker keeps showing the default it opened with.
+  f.baseBranch ||= baseBranch.value;
+  show(f);
+  opened = { card: saved, fields: f };
+  if (firstRepo.value !== first) void loadBranches(saved.branch, true);
+  draft.bind(taskDraftKey(saved.id));
+  return saved;
+}
+
 async function fileCard(launch: boolean): Promise<void> {
   const req = request.value;
   const userId = auth.user?.id;
@@ -1353,13 +1486,13 @@ async function fileCard(launch: boolean): Promise<void> {
   if (!c) {
     const source = docChips.sources();
     const extra = { ...loadedInsert, ...(source.length ? { source } : {}), ...(req.before ? await req.before() : {}) };
-    const made = await board.createTask(taskInsertFromFields({ ...fields.value, text: docChips.description(text.value) }, extra), fresh.map(imageToFile), req.origin);
+    const made = await board.createTask(taskInsertFromFields(formNow(), extra), fresh.map(imageToFile), req.origin);
     if (!made) throw new Error(t('taskEditor.createFailed'));
     c = made;
     createdCard.value = made;
     cardId.value = made.id;
     for (const img of fresh) onCard.add(img);
-    openedAutoRun = made.autoRun;
+    opened = { card: made, fields: formNow() };
     afterOwed = true;
     // The card holds the text now; a retry edits it, so further edits are its draft.
     draft.discard();
@@ -1369,10 +1502,10 @@ async function fileCard(launch: boolean): Promise<void> {
       req.onCreated?.(made);
     }
   } else {
-    // A card this form just created keeps its documents in the description on a retry.
-    const patch = taskPatchFromFields({ ...fields.value, text: docChips.description(text.value) }, openedAutoRun, c);
-    if (!(await board.updateTaskFields(c.id, patch))) throw new Error(t('taskEditor.updateFailed'));
-    openedAutoRun = autoRun.value && !deepAnalysis.value && !marketer.value && !investigation.value && !featurePort.value;
+    const saved = await saveCard(opened!, launch);
+    if (!saved) return;
+    c = saved;
+    if (created.value) createdCard.value = saved;
     if (fresh.length && (await board.addTaskImages(c.id, fresh.map(imageToFile)))) for (const img of fresh) onCard.add(img);
   }
   if (afterOwed) {
