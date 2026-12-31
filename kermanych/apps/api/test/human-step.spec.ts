@@ -76,9 +76,12 @@ let checkout: string;
 let terminals: TerminalService | undefined;
 
 beforeEach(() => {
-  // A shell with no profile of the machine's user: the same on every machine.
-  vi.stubEnv("SHELL", "/bin/sh");
   checkout = realpathSync(mkdtempSync(join(tmpdir(), "human-step-")));
+  // The same shell on every machine, with no profile of the machine's user (an empty HOME). Not
+  // `/bin/sh`: on Debian and Ubuntu it is dash, which answers a Ctrl+C under `-i -c` with a
+  // prompt of its own instead of exiting.
+  vi.stubEnv("SHELL", "/bin/bash");
+  vi.stubEnv("HOME", checkout);
 });
 
 afterEach(() => {

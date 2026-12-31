@@ -268,7 +268,9 @@ test("a service exiting after ready crashes the preview and stops the others", a
 }, 30_000);
 
 test("stop sends SIGTERM to the group and SIGKILL after the grace to a child that ignores it", async () => {
-  const { svc: s } = make({ config: { services: [{ name: "web", open: true, command: node(), env: { IGNORE_TERM: "1" } }] } });
+  // `; true` keeps `sh` as the group's leader on every platform (macOS's sh would `exec` a lone
+  // command, dash does not): it dies of the SIGTERM, and stop must still wait for the server.
+  const { svc: s } = make({ config: { services: [{ name: "web", open: true, command: `${node()}; true`, env: { IGNORE_TERM: "1" } }] } });
   s.start("s1");
   const port = (await running(s)).services[0]!.port;
   const t0 = Date.now();
