@@ -29,7 +29,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { Injectable, Optional, type OnModuleDestroy, type OnModuleInit } from "@nestjs/common";
-import { claimTaskForLaunch, cloudEnv, createTask, deleteTask } from "@kermanych/cloud";
+import { claimTaskForLaunch, cloudEnv, createTask, discardTask } from "@kermanych/cloud";
 import {
   catchUpWindowMs,
   dueOccurrence,
@@ -594,7 +594,7 @@ export class ScheduleService implements OnModuleInit, OnModuleDestroy {
           ...(project.defaultEffort ? { effort: project.defaultEffort } : {}),
         }),
         "filing the card",
-        (filed) => void deleteTask(client, filed.id).catch(() => {}),
+        (filed) => void discardTask(client, filed.id).catch(() => {}),
       );
       cardId = card.id;
       const won = await bounded(claimTaskForLaunch(client, card.id, user.userId, card.status), "claiming the card");
@@ -606,7 +606,7 @@ export class ScheduleService implements OnModuleInit, OnModuleDestroy {
     } catch (err) {
       const message = (err as Error).message;
       console.warn(`[schedules] launch of «${t.name}» failed: ${message}`);
-      if (cardId) await deleteTask(client, cardId).catch((e: unknown) => console.warn(`[schedules] could not delete card ${cardId}: ${(e as Error).message}`));
+      if (cardId) await discardTask(client, cardId).catch((e: unknown) => console.warn(`[schedules] could not delete card ${cardId}: ${(e as Error).message}`));
       const transient = TRANSIENT.test(message);
       if (transient && this.retryLater(t, run, late)) return;
       this.fail(t, run, late, transient ? "offline" : "launch_failed", message);

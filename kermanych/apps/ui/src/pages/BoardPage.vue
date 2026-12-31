@@ -3,7 +3,8 @@
     <!-- VIEW SWITCHER — always there: «Задачі» is the native five-column board, untouched;
          «Знахідки» is the project-wide findings inbox of the scope (docs/specs/2026-12-08-findings-
          inbox.md), any scope included; «Jira»/«Linear»/«Plane» reproduce each mirrored board's own
-         columns and appear when the scoped workspace mirrors that tracker — several may at once. -->
+         columns and appear when the scoped workspace mirrors that tracker — several may at once;
+         «Архів» closes the row: the deleted cards (docs/specs/2026-12-31-task-archive.md). -->
     <div class="board__views" role="tablist">
       <button
         class="board__view mono"
@@ -51,9 +52,18 @@
         :aria-selected="boardView === 'plane'"
         @click="setBoardView('plane')"
       >{{ t('board.viewSwitch.plane') }}</button>
+      <button
+        class="board__view mono"
+        :class="{ 'board__view--on': boardView === 'archive' }"
+        role="tab"
+        :aria-selected="boardView === 'archive'"
+        @click="setBoardView('archive')"
+      >{{ t('board.viewSwitch.archive') }}</button>
     </div>
 
     <FindingsInbox v-if="boardView === 'findings'" />
+
+    <TaskArchive v-if="boardView === 'archive'" />
 
     <JiraBoardView
       v-if="boardView === 'jira' && local.selectedWorkspaceId"
@@ -296,6 +306,7 @@ import JiraBoardView from 'components/jira/JiraBoardView.vue';
 import LinearBoardView from 'components/linear/LinearBoardView.vue';
 import PlaneBoardView from 'components/plane/PlaneBoardView.vue';
 import FindingsInbox from 'components/findings/FindingsInbox.vue';
+import TaskArchive from 'components/tasks/TaskArchive.vue';
 import { useFindingsScope } from '../composables/useFindingsScope';
 import { useJira } from 'stores/jira';
 import { useLinear } from 'stores/linear';
@@ -312,8 +323,8 @@ const jiraStore = useJira();
 const linearStore = useLinear();
 const planeStore = usePlane();
 
-// ── the view switcher: «Задачі», «Знахідки», Jira / Linear / Plane ───────────
-// «Задачі» and «Знахідки» are always there. The trackers are probed per scoped workspace; no
+// ── the view switcher: «Задачі», «Знахідки», Jira / Linear / Plane, «Архів» ──
+// «Задачі», «Знахідки» and «Архів» are always there. The trackers are probed per scoped workspace; no
 // integration (or no workspace scope at all — «Дошка команди» across groups has no single board
 // to show) means no tracker tab. Jira, Linear and Plane are independent: a workspace may mirror
 // any of them, or several.
@@ -321,8 +332,8 @@ const planeStore = usePlane();
 // The chosen tab IS the default: picking a tab persists per workspace (the kermanych.agents.tab
 // idiom; «nothing selected» is a slot of its own), so the next visit opens on it — falling back
 // to the native board whenever that integration is gone. A workspace with nothing remembered
-// opens on «Задачі».
-type BoardViewKind = 'tasks' | 'findings' | 'jira' | 'linear' | 'plane';
+// opens on «Задачі». «Архів» is an errand, not a default: it is never remembered.
+type BoardViewKind = 'tasks' | 'findings' | 'jira' | 'linear' | 'plane' | 'archive';
 const boardView = ref<BoardViewKind>('tasks');
 const jiraAvailable = computed(() => !!local.selectedWorkspaceId && !!jiraStore.integration);
 const linearAvailable = computed(() => !!local.selectedWorkspaceId && !!linearStore.integration);
@@ -360,6 +371,7 @@ const viewKey = (ws: string | undefined) => `kermanych.board-view.${ws ?? '-'}`;
 
 function setBoardView(v: BoardViewKind): void {
   boardView.value = v;
+  if (v === 'archive') return;
   try {
     localStorage.setItem(viewKey(local.selectedWorkspaceId), v);
   } catch {

@@ -205,6 +205,9 @@ export {
   subscribeTasks,
 } from "./tasks";
 
+export type { ArchiveCursor, ArchivedTask } from "./task-archive";
+export { ARCHIVE_PAGE_SIZE, deleteArchivedTask, discardTask, listArchivedTasks, restoreTask } from "./task-archive";
+
 export {
   toAiSkill,
   listAiSkills,

@@ -15,6 +15,7 @@ import {
   patchTask as cloudPatchTask,
   patchTaskAt as cloudPatchTaskAt,
   patchQaItems as cloudPatchQaItems,
+  restoreTask as cloudRestoreTask,
   subscribeTasks as cloudSubscribeTasks,
   uploadTaskImages as cloudUploadTaskImages,
   TASK_IMAGE_BUCKET,
@@ -155,10 +156,10 @@ export const useBoard = defineStore('board', () => {
 
   // The newest card of the scope the store holds: what a card arriving is compared against to
   // tell a new one (counted into `total`) from an old one outside the window (counted already).
-  function newestInScope(scope: ReadonlySet<string>): string | undefined {
+  function newestInScope(scope: ReadonlySet<string>, except?: string): string | undefined {
     for (let i = tasks.value.length - 1; i >= 0; i--) {
       const t = tasks.value[i]!;
-      if (scope.has(t.projectId)) return t.createdAt;
+      if (t.id !== except && scope.has(t.projectId)) return t.createdAt;
     }
     return undefined;
   }
@@ -182,6 +183,8 @@ export const useBoard = defineStore('board', () => {
     for (const row of rows) {
       const prev = byId.get(row.id);
       if (!prev && scope.has(row.projectId) && Date.parse(row.createdAt) > newestAt) delta++;
+      // Deleted here, and back from the archive: its documents are taken again.
+      if (deletedCards.delete(row.id)) forgetDocReferences();
       byId.set(row.id, merge(prev, row, full));
     }
     tasks.value = [...byId.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
@@ -658,6 +661,25 @@ export const useBoard = defineStore('board', () => {
     }
   }
 
+  // «Повернути» in «Архів» (docs/specs/2026-12-31-task-archive.md): the card is on the board at once,
+  // whatever its age, without waiting for the Realtime echo. `undefined`: the archive holds it no
+  // more. A failure is the caller's to show (useKeyedAction toasts it).
+  async function restoreTask(id: string): Promise<Task | undefined> {
+    const card = await cloudRestoreTask(auth.client, id);
+    if (!card) return undefined;
+    // Also when the board shows another scope and `apply` below does not run.
+    deletedCards.delete(id);
+    forgetDocReferences();
+    const scope = new Set(projectIds.value);
+    if (!scope.has(card.projectId)) return card;
+    // `apply` takes a card older than the newest held one as counted already; this one left the
+    // count with its delete. Compared without the card itself: the echo may have come first.
+    const newest = newestInScope(scope, id);
+    if (total.value !== undefined && newest !== undefined && Date.parse(card.createdAt) <= Date.parse(newest)) total.value++;
+    upsertFull(card);
+    return card;
+  }
+
   // The stuck-card escape hatch. With no heartbeat (spec Non-goals) a status written by a
   // machine that then crashed never changes again, and tasks_guard() refuses to reassign or
   // delete an active task — so the card would be stuck forever. The guard lets exactly two
@@ -802,6 +824,7 @@ export const useBoard = defineStore('board', () => {
     saveTask,
     assignTask,
     deleteTask,
+    restoreTask,
     forceStop,
     setQaItemChecked,
     holdDetails,

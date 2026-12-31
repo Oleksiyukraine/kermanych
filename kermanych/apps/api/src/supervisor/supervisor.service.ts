@@ -287,7 +287,7 @@ import {
   explorationTaskName,
   synergySessionName,
 } from "@kermanych/core";
-import { claimTaskForLaunch, createTask, deleteTask, findOpenTaskOfKind, getTask, listProjects, patchQaItems, patchTask, releaseLaunchClaim, setQaChecklistIfEmpty, type CloudProject, type AiTrigger, type Task, type TaskSource } from "@kermanych/cloud";
+import { claimTaskForLaunch, createTask, discardTask, findOpenTaskOfKind, getTask, listProjects, patchQaItems, patchTask, releaseLaunchClaim, setQaChecklistIfEmpty, type CloudProject, type AiTrigger, type Task, type TaskSource } from "@kermanych/cloud";
 import {
   REVIEW_TEXT_MAX,
   REVIEW_TURN_CAP_MS,
@@ -7590,7 +7590,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     try {
       return await this.createSessionFromTask(card.id, userId);
     } catch (err) {
-      await deleteTask(client, card.id).catch((e: unknown) => console.warn(`[supervisor] could not delete the setup card ${card.id}: ${(e as Error).message}`));
+      await discardTask(client, card.id).catch((e: unknown) => console.warn(`[supervisor] could not delete the setup card ${card.id}: ${(e as Error).message}`));
       throw err;
     }
   }
@@ -7629,7 +7629,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
       return await this.createSessionFromTask(card.id, userId);
     } catch (err) {
       this.registry.removeTriageRun(card.id);
-      await deleteTask(client, card.id).catch((e: unknown) => console.warn(`[supervisor] could not delete the triage card ${card.id}: ${(e as Error).message}`));
+      await discardTask(client, card.id).catch((e: unknown) => console.warn(`[supervisor] could not delete the triage card ${card.id}: ${(e as Error).message}`));
       throw err;
     }
   }
