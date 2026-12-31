@@ -262,15 +262,22 @@ export type TestRun = {
 /**
  * What a run's `error` says, structured for the UI to word: `waiting` — a queued run waits for the
  * run ahead on its target (`title`: that run's scenario; absent for an exploration); `no_flow` —
- * an exploration ended without recording a step. A run without one shows its `error` as written.
+ * an exploration ended without recording a step; `time_cap` — its agent ran past TEST_RUN_CAP_MS.
+ * A run without one shows its `error` as written.
  */
-export type TestRunNote = { code: "waiting"; title?: string } | { code: "no_flow" };
+export type TestRunNote = { code: "waiting"; title?: string } | { code: "no_flow" } | { code: "time_cap" };
+
+/**
+ * How long a run's agent may work, from its start; a pause on the plan's usage limit does not count
+ * (docs/specs/2026-12-31-post-verdict-time-caps.md).
+ */
+export const TEST_RUN_CAP_MS = 60 * 60_000;
 
 /** An untrusted stored note → a TestRunNote, or undefined. */
 export function readTestRunNote(v: unknown): TestRunNote | undefined {
   if (typeof v !== "object" || v === null || Array.isArray(v)) return undefined;
   const { code, title } = v as Record<string, unknown>;
-  if (code === "no_flow") return { code };
+  if (code === "no_flow" || code === "time_cap") return { code };
   if (code === "waiting") return { code, ...(typeof title === "string" && title ? { title } : {}) };
   return undefined;
 }

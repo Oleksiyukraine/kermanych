@@ -11,8 +11,10 @@ import { join } from "node:path";
 import { Subject } from "rxjs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  MINION_GRACE_MS,
   MINION_TIME_CAP_MS,
   MINION_TIME_CAP_PROMPT,
+  MINION_TURN_CAP_MS,
   RESTART_RESUME_MAX,
   RESTART_RESUME_PROMPT,
   kermanychMessagePrompt,
@@ -845,6 +847,35 @@ describe("a «Посіпака» run the restart cut", () => {
     expect(instances[1].prompts).toEqual([kermanychMessagePrompt(RESTART_RESUME_PROMPT)]);
     vi.advanceTimersByTime(2 * 60_000);
     await vi.waitFor(() => expect(instances[1].prompts.at(-1)).toBe(kermanychMessagePrompt(MINION_TIME_CAP_PROMPT)));
+  });
+
+  it("keeps the cap of the turn after its verdict, with what was left of it", async () => {
+    vi.useRealTimers();
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.setSystemTime(T0);
+    const registry = new RegistryService(":memory:");
+    const first = make(registry);
+    const m = first.agent("m", { minion: true });
+    first.inner.minionRuns.set(m.id, { phase: "docs" });
+    // Kermanych's message starts the docs turn; ten minutes in, the app quits.
+    await first.sup.sendLoopFeedback(m.id, "write the docs", { loopTurn: false });
+    vi.setSystemTime(T0 + 10 * 60_000);
+    instances[0].emit({ type: "agent_start" } as RpcEvent);
+    await first.sup.onModuleDestroy();
+
+    vi.setSystemTime(T0 + 5 * HOUR);
+    const second = make(registry);
+    await second.sup.onModuleInit();
+    await vi.waitFor(() => expect(instances[1]?.prompts).toEqual([kermanychMessagePrompt(RESTART_RESUME_PROMPT)]));
+    instances[1].emit({ type: "agent_start" } as RpcEvent);
+    vi.advanceTimersByTime(MINION_TURN_CAP_MS - 11 * 60_000);
+    expect(instances[1].prompts).toHaveLength(1);
+    vi.advanceTimersByTime(2 * 60_000);
+    await vi.waitFor(() => expect(instances[1].prompts.at(-1)).toBe(kermanychMessagePrompt(MINION_TIME_CAP_PROMPT)));
+    vi.advanceTimersByTime(MINION_GRACE_MS);
+    await vi.waitFor(() => expect(second.row(m.id).minionResult).toEqual({ outcome: "needs_decision", code: "docs_time_cap" }));
+    expect(second.row(m.id).status).toBe("in_review");
+    expect(instances[1].alive).toBe(false);
   });
 
   it("ends like a stopped run when the switch is off", async () => {

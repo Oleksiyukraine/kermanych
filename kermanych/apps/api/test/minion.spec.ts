@@ -19,6 +19,7 @@ import {
   MINION_POLL_MS,
   MINION_TIME_CAP_MS,
   MINION_TIME_CAP_PROMPT,
+  MINION_TURN_CAP_MS,
   kermanychMessagePrompt,
   agentById,
   minionFindingLine,
@@ -1204,6 +1205,175 @@ describe("the run protocol", () => {
     await vi.advanceTimersByTimeAsync(MINION_TIME_CAP_MS + MINION_GRACE_MS);
 
     expect(child.steers).toEqual(["focus on the API first"]);
+    expect(child.alive).toBe(true);
+  });
+});
+
+// docs/specs/2026-12-31-post-verdict-time-caps.md
+describe("the time cap of a turn after the verdict", () => {
+  const capPrompt = kermanychMessagePrompt(MINION_TIME_CAP_PROMPT);
+
+  // A run whose `ready` led to its docs turn (`docs`) or straight to its PR turn, that turn running.
+  async function afterReady(first: "docs" | "pr") {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    const h = make();
+    h.bindProject("p1");
+    card({ id: "a", projectId: "p1" });
+    const gate = { failures: first === "docs" ? ["task-spec"] : [] };
+    vi.spyOn(h.sup, "docsGate").mockImplementation(async () => ({ enabled: true, failures: gate.failures as never }));
+    await h.minion.poll();
+    const { id } = h.minionSessions()[0]!;
+    const child = h.childOf(id);
+    child.emit({ type: "agent_start" } as RpcEvent);
+    await h.report(id, { outcome: "ready", summary: "done" });
+    child.emit({ type: "agent_end" } as RpcEvent);
+    await vi.waitFor(() => expect(child.prompts).toHaveLength(2));
+    await flush();
+    child.emit({ type: "agent_start" } as RpcEvent);
+    return { ...h, id, child, gate };
+  }
+
+  it.each([
+    ["docs", "docs_time_cap"],
+    ["pr", "pr_time_cap"],
+  ] as const)("a %s turn past it is told to stop, then stopped: «потрібне рішення» with %s, a failed run", async (first, code) => {
+    const { id, child, row, minion } = await afterReady(first);
+    await vi.advanceTimersByTimeAsync(MINION_TURN_CAP_MS - 60_000);
+    expect(child.steers).toEqual([]);
+    await vi.advanceTimersByTimeAsync(60_000);
+    await vi.waitFor(() => expect(child.steers).toEqual([capPrompt]));
+    expect(child.alive).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(MINION_GRACE_MS);
+    await vi.waitFor(() => expect(row(id).minionResult).toEqual({ outcome: "needs_decision", code }));
+    expect(child.alive).toBe(false);
+    expect(row(id).status).toBe("in_review");
+    expect(minion.state()).toMatchObject({ failures: 1, running: 0 });
+    expect(child.prompts).toHaveLength(2);
+  });
+
+  it("a report does not stop its clock, and a turn that ends within the grace goes no further", async () => {
+    const { id, child, row, minion, report } = await afterReady("docs");
+    await vi.advanceTimersByTimeAsync(MINION_TURN_CAP_MS);
+    await vi.waitFor(() => expect(child.steers).toEqual([capPrompt]));
+    await report(id, { outcome: "needs_decision", summary: "The spec is half written." });
+    child.emit({ type: "agent_end" } as RpcEvent);
+    await flush();
+    expect(row(id).minionResult).toEqual({ outcome: "needs_decision", code: "docs_time_cap", reason: "The spec is half written." });
+    expect(row(id).status).toBe("in_review");
+    expect(child.prompts).toHaveLength(2);
+    expect(minion.state().failures).toBe(1);
+
+    // One that reported and went on working is stopped all the same.
+    const hung = await afterReady("pr");
+    await hung.report(hung.id, { outcome: "needs_decision", summary: "No push access." });
+    await vi.advanceTimersByTimeAsync(MINION_TURN_CAP_MS);
+    await vi.waitFor(() => expect(hung.child.steers).toEqual([capPrompt]));
+    await vi.advanceTimersByTimeAsync(MINION_GRACE_MS);
+    await vi.waitFor(() => expect(hung.row(hung.id).minionResult).toEqual({ outcome: "needs_decision", code: "pr_time_cap", reason: "No push access." }));
+    expect(hung.child.alive).toBe(false);
+  });
+
+  it("a PR that opened past it is the run's result, and the run still counts as failed", async () => {
+    const { id, child, row, minion } = await afterReady("pr");
+    await vi.advanceTimersByTimeAsync(MINION_TURN_CAP_MS);
+    await vi.waitFor(() => expect(child.steers).toEqual([capPrompt]));
+    for (const e of prReply) child.emit(e);
+    child.emit({ type: "agent_end" } as RpcEvent);
+    await vi.waitFor(() => expect(row(id).minionResult).toEqual({ outcome: "pr" }));
+    expect(minion.state().failures).toBe(1);
+  });
+
+  it("each turn has its own", async () => {
+    const { id, child, row, gate, minion } = await afterReady("docs");
+    await vi.advanceTimersByTimeAsync(MINION_TURN_CAP_MS - 60_000);
+    gate.failures = [];
+    child.emit({ type: "agent_end" } as RpcEvent);
+    await vi.waitFor(() => expect(child.prompts.at(-1)).toMatch(/open_pull_request/));
+    await flush();
+    child.emit({ type: "agent_start" } as RpcEvent);
+    await vi.advanceTimersByTimeAsync(MINION_TURN_CAP_MS - 60_000);
+    for (const e of prReply) child.emit(e);
+    child.emit({ type: "agent_end" } as RpcEvent);
+    await vi.waitFor(() => expect(row(id).minionResult).toEqual({ outcome: "pr" }));
+    // Nothing of the clock outlives the run.
+    await vi.advanceTimersByTimeAsync(MINION_TURN_CAP_MS + MINION_GRACE_MS);
+    expect(child.steers).toEqual([]);
+    expect(child.alive).toBe(true);
+    expect(minion.state().failures).toBe(0);
+  });
+
+  it("the answer to «Ревізор»'s findings has one too: the check ends with the run, and no PR follows", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    const { minion, bindProject, minionSessions, row, childOf, report, registry, worktree, browser } = make();
+    bindProject("p1");
+    card({ id: "a", projectId: "p1" });
+    worktree.diff.mockResolvedValue("diff --git a/src/login.ts b/src/login.ts\n+const route = '/old';\n");
+    await minion.poll();
+    const { id } = minionSessions()[0]!;
+    const child = childOf(id);
+    child.emit({ type: "agent_start" } as RpcEvent);
+    await report(id, { outcome: "ready", summary: "Added login." });
+    child.emit({ type: "agent_end" } as RpcEvent);
+    const reviewer = () => spawns.find((x) => Array.isArray(x.opts.tools))!.child;
+    await vi.waitFor(() => expect(reviewer().prompts).toHaveLength(1));
+    await flush();
+    // The reviewer's own turn does not count: the run only waits.
+    await vi.advanceTimersByTimeAsync(20 * 60_000);
+    reviewer().emit({ type: "agent_start" } as RpcEvent);
+    const reviewerId = registry.listSessions().find((x) => x.kind === "review")!.id;
+    const blocker = { severity: "blocker", path: "src/login.ts", line: 1, title: "The form posts to the wrong route", why: "Login never succeeds.", evidence: "src/login.ts:1", confidence: "high" };
+    await browser.handle(reviewerId, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "report_review", arguments: { verdict: "needs_changes", findings: [blocker] } } });
+    reviewer().emit({ type: "agent_end" } as RpcEvent);
+    await vi.waitFor(() => expect(child.prompts).toHaveLength(2));
+    child.emit({ type: "agent_start" } as RpcEvent);
+
+    await vi.advanceTimersByTimeAsync(MINION_TURN_CAP_MS - 60_000);
+    expect(child.steers).toEqual([]);
+    await vi.advanceTimersByTimeAsync(60_000);
+    await vi.waitFor(() => expect(child.steers).toEqual([capPrompt]));
+    await vi.advanceTimersByTimeAsync(MINION_GRACE_MS);
+    await vi.waitFor(() => expect(row(id).minionResult).toEqual({ outcome: "needs_decision", code: "review_time_cap" }));
+    await flush();
+    expect(row(id)).toMatchObject({ status: "in_review", check: { state: "cancelled" } });
+    expect(child.alive).toBe(false);
+    expect(reviewer().alive).toBe(false);
+    expect(child.prompts).toHaveLength(2);
+    expect(minion.state().failures).toBe(1);
+  });
+
+  it("a pause on the plan's usage limit does not count", async () => {
+    const { id, child, row, sup } = await afterReady("docs");
+    await vi.advanceTimersByTimeAsync(20 * 60_000);
+    child.emit({ type: "message_end", message: { role: "assistant", stopReason: "error", errorStatus: 429, errorMessage: "429 rate_limit_error retry-after-ms=18000000", timestamp: Date.now() } } as unknown as RpcEvent);
+    child.emit({ type: "agent_end", isTerminal: true } as unknown as RpcEvent);
+    expect(row(id).status).toBe("paused_limit");
+    await vi.advanceTimersByTimeAsync(3 * MINION_TURN_CAP_MS);
+    expect(row(id).minionResult).toBeUndefined();
+
+    await sup.continueAfterLimit(id, "operator");
+    child.emit({ type: "agent_start" } as RpcEvent);
+    // Ten minutes were left.
+    await vi.advanceTimersByTimeAsync(9 * 60_000);
+    expect(child.steers).toEqual([]);
+    await vi.advanceTimersByTimeAsync(60_000);
+    await vi.waitFor(() => expect(child.steers).toEqual([capPrompt]));
+  });
+
+  it("the operator's word takes it away, from this turn and from the later ones", async () => {
+    const { id, child, sup, report, gate } = await afterReady("docs");
+    await sup.sendMessage(id, "skip the plan", "steer");
+    await vi.advanceTimersByTimeAsync(MINION_TURN_CAP_MS + MINION_GRACE_MS);
+    expect(child.steers).toEqual(["skip the plan"]);
+
+    gate.failures = [];
+    await report(id, { outcome: "ready", summary: "done" });
+    child.emit({ type: "agent_end" } as RpcEvent);
+    await vi.waitFor(() => expect(child.prompts.at(-1)).toMatch(/open_pull_request/));
+    await flush();
+    child.emit({ type: "agent_start" } as RpcEvent);
+    await vi.advanceTimersByTimeAsync(MINION_TURN_CAP_MS + MINION_GRACE_MS);
+    expect(child.steers).toEqual(["skip the plan"]);
     expect(child.alive).toBe(true);
   });
 });
