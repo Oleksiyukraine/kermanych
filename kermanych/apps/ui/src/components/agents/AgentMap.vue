@@ -62,7 +62,7 @@
             @click="emit('open-session', data.node.session.id)"
           >
             <span class="agent-map__row">
-              <KStatusDot :status="shownStatus(data.node.session)" />
+              <KStatusDot :status="dotStatus(data.node.session)" />
               <span class="agent-map__title">{{ data.node.session.name }}</span>
               <span v-if="data.node.session.openFindings" class="agent-map__findings mono">⚑ {{ data.node.session.openFindings }}</span>
             </span>
@@ -191,8 +191,7 @@ import { useProjects } from 'stores/projects';
 import { useMinion } from 'stores/minion';
 import { api } from '../../lib/api';
 import { bucketOf } from '@kermanych/core';
-// Directly from core's status module, like lib/attention.ts (see the note there).
-import { shownStatus } from '@kermanych/core/status';
+import { dotStatus } from '../../lib/agents-board';
 import { EXPAND_ALL_NONE } from '../../lib/expand-all';
 import { tokens, usageTokens, usd } from '../../lib/format';
 import { sessionLaunchMode } from '../../lib/native-session';

@@ -58,6 +58,30 @@ export function turnFailed(s: { status: SessionStatus; restartHold?: RestartHold
   return s.status === "stopped" && s.restartHold === "failed";
 }
 
+/**
+ * How long a working turn may give no sign of life (docs/specs/2026-12-31-queued-prompt-failure-stall-watchdog.md).
+ * `STALL_BANNER_MS`: the open pane says so and offers «Перезапустити». `STALL_NOTIFY_MS`: the api
+ * marks the session (`Session.stalled`) and the operator is notified, wherever they are.
+ */
+export const STALL_BANNER_MS = 60_000;
+export const STALL_NOTIFY_MS = 5 * 60_000;
+
+/**
+ * THE definition of silence, for the api's watchdog and every surface: milliseconds since a working
+ * (`thinking` / `tool`) turn last gave a sign of life, 0 for any other session. The api keeps the
+ * clock (`lastEventAt`): the agent's own events move it, and so does the time omp is busy with what
+ * gives no events — a tool, a background job, a compaction, a wait before a retry.
+ */
+export function silentMs(s: { status?: SessionStatus; lastEventAt?: number }, now: number): number {
+  const works = s.status === "thinking" || s.status === "tool";
+  return works && s.lastEventAt ? Math.max(0, now - s.lastEventAt) : 0;
+}
+
+/** The turn looks stuck to whoever has it on screen: silent past the banner's threshold, or already marked by the api. */
+export function looksStalled(s: { status: SessionStatus; lastEventAt?: number; stalled?: true }, now: number): boolean {
+  return s.stalled === true || silentMs(s, now) >= STALL_BANNER_MS;
+}
+
 export function reduceStatus(s: StatusState, e: RpcEvent): StatusState {
   switch (e.type) {
     case "agent_start":

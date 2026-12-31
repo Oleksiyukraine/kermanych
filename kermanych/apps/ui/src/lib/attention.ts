@@ -16,8 +16,8 @@ import { listedUnder, sessionOwner, sessionRepoIds } from './task-repos';
 // How many of the project's sessions sit in each state that deserves a mark.
 //   input   — waits for the operator's answer: blocked on an interactive question
 //             (`waiting_input`), or its turn ended on one asked in plain text (core `awaitsReply`)
-//   error   — crashed, conflicted, or stopped by an error of the model's provider (core `turnFailed`);
-//             a human has to untangle it
+//   error   — crashed, conflicted, stopped by an error of the model's provider (core `turnFailed`),
+//             or silent mid-turn for so long that the api marked it (`stalled`); a human has to untangle it
 //   running — queued or working
 //   result  — finished (`done` / `in_review`) and not opened since it last moved; opening it does
 //             not clear `input`, only an answer does
@@ -168,6 +168,13 @@ export function isYourTurnEvent(
   return !s.testRun && (failed || shouldNotify(prev, s.status)) && isTracked(s, parent);
 }
 
+// The api's watchdog has just marked the running turn as stalled
+// (docs/specs/2026-12-31-queued-prompt-failure-stall-watchdog.md). Beside the tracked sessions it is
+// announced for a «Тестування» run too: nobody watches one, and it would hang to its time limit.
+export function isStallEvent(before: Session | undefined, s: Session, parent: (id: string) => Session | undefined): boolean {
+  return !!s.stalled && !before?.stalled && (!!s.testRun || isTracked(s, parent));
+}
+
 // Which session a switch to a project opens. Unlike the mark's order, a failure and an unread
 // result come before a working agent: that one needs nothing from the operator yet.
 const PICK_ORDER: readonly (keyof Attention)[] = ['input', 'error', 'result', 'running'];
@@ -221,6 +228,7 @@ export function isRunningStatus(status: SessionStatus): boolean {
 }
 
 function stateOf(s: Session, unseen: (s: Session) => boolean): keyof Attention | undefined {
+  if (s.stalled) return 'error';
   if (isRunningStatus(s.status)) return 'running';
   switch (s.status) {
     case 'waiting_input':

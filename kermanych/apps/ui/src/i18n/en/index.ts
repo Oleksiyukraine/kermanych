@@ -593,6 +593,7 @@ export const en: MessageSchema = {
       conflict: 'conflict',
       backlog: 'backlog',
       pausedLimit: 'paused on limit',
+      stalled: 'stuck',
     },
     sessionStatus: {
       waiting_input: 'response needed',
@@ -861,6 +862,7 @@ export const en: MessageSchema = {
       completeDocs: 'Complete the documentation',
     },
     notify: {
+      stalled: 'the agent has been silent for over 5 min — its turn may be stuck',
       reopened: 'Session “{name}” reopened — the worktree is up, you can continue',
       deleteAgent: 'Delete agent “{name}”?',
       deleteAgentWorktree: 'Agent “{name}” is deleted together with its worktree and branch {branch}. Work that is not pushed is lost.',
@@ -4121,6 +4123,7 @@ export const en: MessageSchema = {
       thinking: 'thinking',
       tool: 'running',
       silence: 'silent {value}',
+      stalled: 'stuck',
       fixing: 'agent is fixing · round {round}',
       waiting: 'waiting for your answer',
       error: 'error',
@@ -4612,6 +4615,15 @@ export const en: MessageSchema = {
       instructionTip: 'Kermanych sent this instruction to the agent — not a message you typed',
       instructionShow: 'Show the instruction ({count} line) | Show the instruction ({count} lines)',
       instructionHide: 'Hide the instruction',
+      undelivered: 'not delivered',
+    },
+    // A message that waited for a slot and never reached the agent (KUndelivered).
+    undelivered: {
+      title: 'The message was not delivered',
+      resend: 'Send again',
+      discard: 'Remove',
+      discardTip: 'The message is not needed any more: remove it from the log',
+      failed: 'Not delivered again: {reason}',
     },
     workspaceRow: {
       collapse: 'Collapse “{name}”',
@@ -4885,7 +4897,7 @@ export const en: MessageSchema = {
     attentionLegend: {
       input: 'Waits for your answer: a form, a step for you, or a question in plain text. Stays until you answer',
       running: 'Agents are running',
-      error: 'A failure or a merge conflict',
+      error: 'A failure, a stuck turn or a merge conflict',
       flag: 'Agents are running, and another one failed',
       result: 'A new result you have not opened yet',
     },
@@ -5831,6 +5843,8 @@ export const en: MessageSchema = {
     restart_human_step_kept: 'Kermanych restarted while the step waited for you · it is the same step — its result will reach the agent as a new message',
     idle_questionnaire_kept: 'The agent was stopped after 15 minutes of silence while the form waited for your answer · it is the same form — your answer will reach the agent as a new message',
     idle_human_step_kept: 'The agent was stopped after 15 minutes of silence while the step waited for you · it is the same step — its result will reach the agent as a new message',
+    message_undelivered: 'the message was not delivered: {reason}',
+    message_undelivered_images: 'the message was not delivered: {reason} · its images ({count}) did not survive the restart — only the text will go again',
     worktree_setup_wait: 'sent, waiting for the worktree setup to finish',
     worktree_setup_failed: 'Worktree setup failed: {reason}\n{tail}',
     slot_wait_background: 'sent, waiting for a slot · {running} of {limit} running, {background} of them background schedule runs · «Run now» starts it without waiting',

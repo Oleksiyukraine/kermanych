@@ -6,8 +6,8 @@
 // conversation text, since it travels through Apple's or Google's push service.
 
 const TEXTS = {
-  uk: { input: "Агент чекає на вашу відповідь", turn: "Агент закінчив хід", error: "Агент зупинився з помилкою", merged: "ПР змерджено" },
-  en: { input: "The agent is waiting for your answer", turn: "The agent finished its turn", error: "The agent stopped with an error", merged: "The PR is merged" },
+  uk: { input: "Агент чекає на вашу відповідь", turn: "Агент закінчив хід", error: "Агент зупинився з помилкою", merged: "ПР змерджено", stalled: "Агент довго мовчить — можливо, завис" },
+  en: { input: "The agent is waiting for your answer", turn: "The agent finished its turn", error: "The agent stopped with an error", merged: "The PR is merged", stalled: "The agent has been silent for long — it may be stuck" },
 };
 
 function texts() {
@@ -41,7 +41,8 @@ self.addEventListener("push", (event) => {
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const data = event.notification.data || {};
-  const url = data.sessionId ? `/#/s/${encodeURIComponent(data.sessionId)}` : "/";
+  // `unlisted`: the phone's list does not hold the session (a «Тестування» run).
+  const url = data.sessionId && !data.unlisted ? `/#/s/${encodeURIComponent(data.sessionId)}` : "/";
   event.waitUntil(
     (async () => {
       const open = await self.clients.matchAll({ type: "window", includeUncontrolled: true });

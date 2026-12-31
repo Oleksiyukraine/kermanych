@@ -785,6 +785,27 @@ export class SessionsController {
     }
   }
 
+  // «Надіслати ще раз» / «Прибрати» on a message that waited for a slot and was not delivered
+  // (docs/specs/2026-12-31-queued-prompt-failure-stall-watchdog.md). A resend that fails again
+  // answers with the session still carrying `undelivered`, its new reason inside.
+  @Post(":id/undelivered/resend")
+  async resendUndelivered(@Param("id") id: string) {
+    try {
+      return await this.sup.resendUndelivered(id);
+    } catch (err) {
+      throw sessionFailure(err);
+    }
+  }
+
+  @Post(":id/undelivered/discard")
+  discardUndelivered(@Param("id") id: string) {
+    try {
+      return this.sup.discardUndelivered(id);
+    } catch (err) {
+      throw sessionFailure(err);
+    }
+  }
+
   @Post(":id/restart")
   async restart(@Param("id") id: string) {
     try {

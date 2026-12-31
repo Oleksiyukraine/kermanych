@@ -26,6 +26,8 @@ describe("tierOf / needsAttention", () => {
     expect(tierOf({ status: "conflict" })).toBe(1);
     // Stopped by an error of the model's provider, not by the operator.
     expect(tierOf({ status: "stopped", turnFailed: true })).toBe(1);
+    // Works by its status, but hangs.
+    expect(tierOf({ status: "thinking", stalled: true })).toBe(1);
     expect(tierOf({ status: "done", awaitsOperator: true })).toBe(2);
     expect(tierOf({ status: "in_review", awaitsOperator: true })).toBe(2);
     // …and a turn that ended on a question in plain text is a question.

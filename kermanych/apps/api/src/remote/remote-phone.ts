@@ -86,7 +86,7 @@ const MAX_NAME = 60;
  * steered mid-turn. Kept in step by hand: the ui's copy reads the ui's MessageMode type.
  */
 export function messageMode(s: Session, history: readonly TranscriptEntry[]): "prompt" | "follow_up" | "steer" {
-  const hasTurn = history.some((e) => e.kind === "user_text" || e.kind === "assistant_text");
+  const hasTurn = history.some((e) => (e.kind === "user_text" && !e.undelivered) || e.kind === "assistant_text");
   return !hasTurn ? "prompt" : s.status === "done" ? "follow_up" : "steer";
 }
 

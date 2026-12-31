@@ -134,7 +134,7 @@
               @click="openSession(item.session)"
             >
               <span class="agents__author-label">{{ t('agents.session.delegatedBy') }}</span>
-              <KStatusDot :status="shownStatus(item.session)" />
+              <KStatusDot :status="dotStatus(item.session)" />
               <span class="agents__author-name">{{ item.session.name }}</span>
               <span aria-hidden="true">→</span>
             </button>
@@ -180,7 +180,7 @@
               :branch="item.session.branch"
               :title="item.session.name"
               :time="renderTime(t, relativeTime(item.session.lastActivityAt, now))"
-              :status="shownStatus(item.session)"
+              :status="dotStatus(item.session)"
               :status-line="cardLine(item.session)"
               :model="item.session.model"
               :harness="item.session.kind === 'task' ? undefined : sessionLaunchMode(item.session)"
@@ -274,7 +274,7 @@
               <span class="agents__detail-parent-mark" aria-hidden="true">↑</span>
               <span class="agents__detail-parent-name">{{ delegationAuthor.name }}</span>
             </button>
-            <KStatusDot :status="shownStatus(selectedSession)" />
+            <KStatusDot :status="dotStatus(selectedSession)" />
             <input
               v-if="renaming"
               ref="renameInput"
@@ -602,6 +602,7 @@
           <div class="agents__log-main">
             <!-- A native session's Лог is the harness's own TUI; Kermanych only hosts its pty. -->
             <template v-if="selectedSession.native">
+              <KUndelivered class="agents__native-undelivered" :session="selectedSession" quote />
               <KTerminalView
                 v-if="selectedSession.terminalId"
                 :key="selectedSession.terminalId"
@@ -827,7 +828,7 @@
             <div class="agents__meta-row">
               <dt class="agents__meta-label">{{ t('agents.session.status') }}</dt>
               <dd class="agents__meta-value">
-                <KStatusDot :status="shownStatus(selectedSession)" />
+                <KStatusDot :status="dotStatus(selectedSession)" />
                 <span class="mono">{{ statusWord(selectedSession) }}</span>
               </dd>
             </div>
@@ -1374,6 +1375,7 @@ import {
   branchMarks,
   byAgentsGroup,
   byNewestTask,
+  dotStatus,
   familiesByProject,
   filterSessions,
   filterTaskCards,
@@ -1428,6 +1430,7 @@ import { useResizablePanel } from '../composables/useResizablePanel';
 import { useVirtualList } from '../composables/useVirtualList';
 import { engineIdLabelKey, nativeHarnessName, sessionCostKnown, sessionLaunchMode } from '../lib/native-session';
 import KTerminalView from 'components/kit/KTerminalView.vue';
+import KUndelivered from 'components/kit/KUndelivered.vue';
 import KBrowserPane from 'components/kit/KBrowserPane.vue';
 import KPreviewWebPane from 'components/kit/KPreviewWebPane.vue';
 import KDevicePane from 'components/kit/KDevicePane.vue';
@@ -3047,10 +3050,11 @@ function activityOf(s: Session): string {
 
 // The whole sub-line a session card shows — on the board and on the agent map alike.
 function cardLine(s: Session): string {
-  return slotWaitLabel(s, t) ?? (activityOf(s) || statusWord(s));
+  return slotWaitLabel(s, t) ?? ((!s.stalled && activityOf(s)) || statusWord(s));
 }
 
 function statusWord(s: Session): string {
+  if (s.stalled) return t('agents.statusWord.stalled');
   switch (shownStatus(s)) {
     case 'thinking':
       return t('agents.statusWord.thinking');
@@ -4677,6 +4681,12 @@ function takenOf(d: DocRow): DocReference[] {
   min-height: 0;
   display: flex;
   flex-direction: column;
+}
+
+.agents__native-undelivered {
+  flex: none;
+  margin: 0;
+  padding: 10px 14px;
 }
 
 // A native session's TUI fills the Лог pane; KTerminalView sizes itself to 100% of it.

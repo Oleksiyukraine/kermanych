@@ -125,6 +125,8 @@ export type RemoteSession = {
   awaitingReply?: true;
   /** `stopped` by an error of the model's provider, not by the operator (status.ts `turnFailed`). */
   turnFailed?: true;
+  /** The running turn has been silent for long (`Session.stalled`): it may be stuck. */
+  stalled?: true;
 };
 
 export type RemoteProject = { id: string; name: string; color?: string };
@@ -178,9 +180,11 @@ export type RemoteEvent =
 /**
  * What a push notification carries (decision: no conversation text). `input` — a question, through
  * an ask tool or in plain text; `turn` — the agent ended its turn with a result; `error` — a failure;
- * `merged` — the session's pull request was merged.
+ * `merged` — the session's pull request was merged; `stalled` — the running turn has been silent for
+ * STALL_NOTIFY_MS. `unlisted`: the phone's list does not hold the session (a «Тестування» run), so
+ * a tap opens the list.
  */
-export type RemotePush = { sessionId: string; project: string; title: string; kind: "input" | "turn" | "error" | "merged" };
+export type RemotePush = { sessionId: string; project: string; title: string; kind: "input" | "turn" | "error" | "merged" | "stalled"; unlisted?: true };
 
 // ── Rules ───────────────────────────────────────────────────────────────────
 
@@ -200,6 +204,7 @@ export function toRemoteSession(s: Session): RemoteSession {
     ...(awaitsOperator(s) ? { awaitsOperator: true as const } : {}),
     ...(awaitsReply(s) ? { awaitingReply: true as const } : {}),
     ...(turnFailed(s) ? { turnFailed: true as const } : {}),
+    ...(s.stalled ? { stalled: true as const } : {}),
   };
 }
 
@@ -220,8 +225,11 @@ export function awaitsOperator(s: Session): boolean {
  * `error`/`conflict`, or a turn that settled while the agent worked (`thinking`/`tool`): on an error
  * of the model's provider (`turnFailed`), or in a state that awaits the operator — `input` too when
  * it ended on a question to them. A fork set idle or a PR noticed on a settled session is no turn.
+ * And, with no change of status, a running turn the watchdog has just marked as stalled.
  */
-export function remotePushKind(prev: SessionStatus | undefined, next: Session): RemotePush["kind"] | undefined {
+export function remotePushKind(before: Pick<Session, "status" | "stalled"> | undefined, next: Session): RemotePush["kind"] | undefined {
+  if (next.stalled && !before?.stalled) return "stalled";
+  const prev = before?.status;
   const status = next.status;
   if (prev === status) return undefined;
   if (status === "waiting_input") return "input";

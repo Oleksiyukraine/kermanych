@@ -125,12 +125,17 @@ export function newestUpdateAt(rows: readonly Task[]): number {
 
 // The states in which an agent cannot move on without the operator: it asked a question (through a
 // form or in plain text, core `shownStatus`), it crashed, an error of the model's provider ended its
-// turn (`turnFailed`), or its worktree is mid-merge. «Агенти» puts these first — with the sidebar's
+// turn (`turnFailed`), its turn hangs (`stalled`), or its worktree is mid-merge. «Агенти» puts these first — with the sidebar's
 // «Помилки N» gone, the list's top is the one place such an agent is shown without the
 // operator having to spot a red dot among twenty green ones.
 const NEEDS_HUMAN: readonly Session['status'][] = ['waiting_input', 'error', 'conflict'];
 export function needsHuman(s: Session): boolean {
-  return NEEDS_HUMAN.includes(shownStatus(s)) || turnFailed(s);
+  return NEEDS_HUMAN.includes(shownStatus(s)) || turnFailed(s) || !!s.stalled;
+}
+
+/** The status a session's dot is coloured by: a turn that hangs is red, not the blue of one at work. */
+export function dotStatus(s: Session): Session['status'] {
+  return s.stalled ? 'error' : shownStatus(s);
 }
 
 /**

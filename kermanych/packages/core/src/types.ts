@@ -125,6 +125,13 @@ export type RepoChanges = {
 /** What an agent waiting for a reply in plain text needs from the operator (awaiting-reply.ts). */
 export type AwaitingReply = { text: string; since: string };
 
+// A message that waited for an agent slot or the worktree setup and could not be delivered
+// (docs/specs/2026-12-31-queued-prompt-failure-stall-watchdog.md). `at`: when it was sent (ISO).
+// `reason`: what the failure said. `images`: how many it carried; the api keeps them in memory only,
+// so after a restart of the app the text goes alone. `launch`: it is the opening prompt of an agent
+// that never started, so sending it again launches the agent.
+export type UndeliveredMessage = { text: string; at: string; reason: string; images?: number; launch?: true };
+
 export type Session = {
   id: string; projectId: string; name: string; task: string;
   // The cloud task this session executes, when it was launched from the board.
@@ -225,6 +232,9 @@ export type Session = {
   // A message accepted while the session waits for a slot. Persisted, delivered when the
   // session gets one, then cleared.
   pendingPrompt?: string;
+  // A message that waited and could not be delivered. Persisted until the operator sends it again
+  // or puts it away; Kermanych never sends it by itself.
+  undelivered?: UndeliveredMessage;
   // The latest run of the worktree's `.kermanych/worktree.json` setup
   // (docs/specs/2026-12-02-worktree-setup.md). Persisted; absent while none has run — a session
   // without a worktree, a project whose file has no `setup`, a row from before the feature.
@@ -302,7 +312,12 @@ export type Session = {
   // cleared by the operator's message, a new turn or «Відповідь не потрібна» — never by opening
   // the session. Read it through `awaitsReply` / `shownStatus` (status.ts), not on its own.
   awaitingReply?: AwaitingReply;
-  todoPhases?: TodoPhase[]; contextPercent?: number; lastEventAt?: number;
+  todoPhases?: TodoPhase[]; contextPercent?: number;
+  // The clock of a working turn's silence (`silentMs` in status.ts). Live-only.
+  lastEventAt?: number;
+  // The turn has been silent past STALL_NOTIFY_MS: set once per stall by the api's watchdog, gone
+  // with the turn's next event or its end. Live-only.
+  stalled?: true;
   // Lifetime accounting: every assistant turn this session ran, summed. Persisted by the
   // api, so a dormant or finished agent still states what it spent. Absent means "never
   // counted" — a zeroed shape would claim a free agent.
@@ -393,7 +408,8 @@ export type TranscriptEntry =
   // `from: "kermanych"`: one of Kermanych's own messages (a PR request, an added repository, a
   // resume), not words the operator typed; `text` is the instruction without its mark
   // (kermanych-message.ts). The log folds it to one line.
-  | { kind: "user_text"; id: string; at: number; text: string; images?: string[]; via?: "voice"; from?: "kermanych" }
+  // `undelivered`: it waited for a slot and never reached the agent (`Session.undelivered`).
+  | { kind: "user_text"; id: string; at: number; text: string; images?: string[]; via?: "voice"; from?: "kermanych"; undelivered?: true }
   // `cut`: the provider's stream broke off inside this message (`stopReason: "error"`); omp goes on
   // with the text in its next message, from the character it stopped at (final-reply.ts).
   | { kind: "assistant_text"; id: string; at: number; text: string; cut?: true }

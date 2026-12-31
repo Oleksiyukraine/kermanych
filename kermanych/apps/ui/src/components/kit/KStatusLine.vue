@@ -1,14 +1,15 @@
 <template>
   <!-- COMPACT: the status row of an agent's card in the «Агенти» list — the pipeline as dots and
        the current stage's name only: a note would not fit the card, so it lives in the tooltip.
-       One exception: an agent that waits for an answer says that instead of the stage — a finished
-       turn stands on the same stage in the same colour, and this is what the list is scanned for.
+       Two exceptions: an agent that waits for an answer says that instead of the stage — a finished
+       turn stands on the same stage in the same colour, and this is what the list is scanned for —
+       and so does one whose turn hangs.
        No actions: the card is itself a button. -->
   <div v-if="variant === 'compact'" v-tip="compactTip" class="k-sl k-sl--compact">
     <span class="k-sl__dots" aria-hidden="true">
       <span v-for="s in pipeline.stages" :key="s.key" class="k-sl__dot" :class="`k-sl--${s.state}`" />
     </span>
-    <span class="k-sl__compact-text mono" :class="`k-sl--${currentStage.state}`">{{ t(waitsForAnswer ? 'statusLine.note.waiting' : `statusLine.stage.${currentStage.key}`) }}</span>
+    <span class="k-sl__compact-text mono" :class="`k-sl--${currentStage.state}`">{{ t(waitsForAnswer ? 'statusLine.note.waiting' : session.stalled ? 'statusLine.note.stalled' : `statusLine.stage.${currentStage.key}`) }}</span>
   </div>
 
   <!-- MINIMIZED: the full line folded by the operator (`statusLineMinimized`) — one thin bar per
@@ -254,7 +255,7 @@ import { computed, nextTick, ref, watch, type ComponentPublicInstance } from 'vu
 import { useI18n } from 'vue-i18n';
 import { reviewCheckActive, type GitProvider, type PrLoopState, type Session } from '@kermanych/core';
 // Directly from core's status module, like lib/attention.ts (see the note there).
-import { ACTIVE_STATUSES, awaitsReply, shownStatus } from '@kermanych/core/status';
+import { ACTIVE_STATUSES, awaitsReply, looksStalled, shownStatus } from '@kermanych/core/status';
 import KBtn from './KBtn.vue';
 import KIcon from './KIcon.vue';
 import KIconButton from './KIconButton.vue';
@@ -274,8 +275,6 @@ import {
   prTally,
   renderNote,
   setupRerunBlocked,
-  silentMs,
-  STALL_MS,
   statusLineMinimized,
   type RepoLoop,
   type Stage,
@@ -377,7 +376,7 @@ const currentStage = computed(() => pipeline.value.stages.find((s) => s.key === 
 // An open form or step, or a turn that ended on a question.
 const waitsForAnswer = computed(() => shownStatus(props.session) === 'waiting_input');
 const signIn = computed(() => props.session.status === 'error' && needsSignIn(props.session.errorCode));
-const stalled = computed(() => silentMs(props.session, now.value) >= STALL_MS);
+const stalled = computed(() => looksStalled(props.session, now.value));
 const busySession = computed(() => ACTIVE_STATUSES.includes(props.session.status));
 const fix = computed(() => conflictFix(props.session, props.loop));
 const checkSkippable = computed(() => reviewCheckActive(props.session.check) && props.session.check?.trigger !== 'minion');

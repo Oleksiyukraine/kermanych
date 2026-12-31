@@ -2,8 +2,7 @@
 // The session status line as a stage pipeline (components/kit/KStatusLine.vue,
 // docs/specs/2026-11-25-status-line-pipeline.md): which stage a session is on and in what state.
 // Pure, like lib/time.ts: every note is a catalog key and its params, rendered by the component,
-// so the mapping is testable without vue-i18n. Also the stall threshold KPanel's banner uses on
-// the surfaces that have no status line, and the device's choice to fold the line to bars.
+// so the mapping is testable without vue-i18n. Also the device's choice to fold the line to bars.
 import type { Ref } from 'vue';
 import {
   detectGitProvider,
@@ -21,7 +20,7 @@ import {
   type WorktreeSetupRun,
 } from '@kermanych/core';
 // Directly from core's status module, like lib/attention.ts (see the note there).
-import { awaitsReply, shownStatus, turnFailed } from '@kermanych/core/status';
+import { awaitsReply, looksStalled, shownStatus, silentMs, turnFailed } from '@kermanych/core/status';
 import { dur, relativeTime } from './time';
 import { needsSignIn } from './session-auth';
 import { persisted } from './persisted';
@@ -32,19 +31,6 @@ import { persisted } from './persisted';
  * fold would spring back open on every switch to another agent.
  */
 export const statusLineMinimized: Ref<boolean> = persisted('kermanych.statusLine.minimized', false, (raw) => raw === '1', (on) => (on ? '1' : '0'));
-
-/**
- * A running turn silent this long is stalled: KPanel's stall banner and the status line's
- * «Перезапустити» both key on it. `lastEventAt` is bumped on every agent event but NOT on the
- * operator's sends, so it isolates real agent progress from nudges.
- */
-export const STALL_MS = 60_000;
-
-/** Milliseconds a working (`thinking` / `tool`) session has been silent; 0 otherwise. */
-export function silentMs(s: Pick<Session, 'status' | 'lastEventAt'>, now: number): number {
-  const running = s.status === 'thinking' || s.status === 'tool';
-  return running && s.lastEventAt ? Math.max(0, now - s.lastEventAt) : 0;
-}
 
 /**
  * The git host a PR lives on, as a note's `host` param (docs/specs/2026-12-07-git-providers.md):
@@ -222,8 +208,9 @@ export function pipelineOf(s: Session, loop: PrLoopState | null | undefined, now
       const what = s.status === 'tool' ? (s.currentTool ? { text: s.currentTool } : k('statusLine.note.tool')) : k('statusLine.note.thinking');
       const fixing = hasPr && (s.loopTurn || loop?.loop.phase === 'fixing');
       const note = fixing ? [k('statusLine.note.fixing', { round: loop?.loop.round ?? 1 })] : [what];
+      if (s.stalled) note.push(k('statusLine.note.stalled'));
       if (s.lastEventAt) note.push(k('statusLine.note.silence', { value: dur(silence) }));
-      set(work, silence >= STALL_MS ? 'failed' : 'running', note, fixing ? [what] : undefined);
+      set(work, looksStalled(s, now) ? 'failed' : 'running', note, fixing ? [what] : undefined);
       break;
     }
     case 'waiting_input':

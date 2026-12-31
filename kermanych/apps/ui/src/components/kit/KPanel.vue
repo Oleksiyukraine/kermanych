@@ -172,11 +172,14 @@
       </div>
 
       <!-- error banner — the omp child exited before finishing; surface the reason. A child
-           that died of a signed-out provider names the login command instead of its raw text. -->
-      <div v-if="session.status === 'error'" class="k-panel__error" role="alert">
+           that died of a signed-out provider names the login command instead of its raw text. Not
+           the reason the log already gives right above, under an undelivered message. -->
+      <div v-if="session.status === 'error' && !(session.undelivered && session.undelivered.reason === session.error)" class="k-panel__error" role="alert">
         <div class="k-panel__error-head mono">{{ signIn ? t('kit.panel.signInHead') : t('kit.panel.error') }}</div>
         <div class="k-panel__error-msg">{{ signIn ? t(`notices.${session.errorCode}`) : session.error || t('kit.panel.sessionErrored') }}</div>
       </div>
+
+      <KUndelivered :session="session" />
 
       <!-- live activity — a pinned, pulsing heartbeat so a long turn (thinking or a
            minutes-long tool call) never looks dead -->
@@ -290,7 +293,7 @@ import { useI18n } from 'vue-i18n';
 import KDecisionForm from './KDecisionForm.vue';
 import KHumanStepCard from './KHumanStepCard.vue';
 // Directly from core's status module, like lib/attention.ts (see the note there).
-import { shownStatus } from '@kermanych/core/status';
+import { looksStalled, shownStatus, silentMs } from '@kermanych/core/status';
 import { isHumanStep, isQuestionnaire, limitClock, type Session, type RpcExtensionUIResponse, type ImageInput, type ModelOption, type ThinkingLevel } from '@kermanych/core';
 import KStatusDot from './KStatusDot.vue';
 import KTag from './KTag.vue';
@@ -305,7 +308,7 @@ import { followAfterScroll } from '../../lib/log-follow';
 import { slotWaitLabel } from '../../lib/slot-wait';
 import type { OutgoingMessage } from '../../lib/outgoing';
 import { needsSignIn } from '../../lib/session-auth';
-import { STALL_MS, silentMs as sessionSilentMs } from '../../lib/status-line';
+import KUndelivered from './KUndelivered.vue';
 import KVoiceBar from './KVoiceBar.vue';
 import type { VoiceBarState } from '../../lib/voice';
 import { sessionDraftKey, useDraft } from '../../lib/drafts';
@@ -807,17 +810,17 @@ const liveActivity = computed(() => {
 
 // Stall detection: a running turn that has emitted no omp event for a while is likely
 // wedged (e.g. a provider request hung with no internal timeout). The threshold and the
-// silence are shared with the status line's «Перезапустити» (lib/status-line.ts).
+// silence are core's (status.ts), one definition with the status line's «Перезапустити» and the
+// api's watchdog.
 const now = useNow(5000);
-const silentMs = computed(() => sessionSilentMs(props.session, now.value));
-const stalled = computed(() => silentMs.value >= STALL_MS);
+const stalled = computed(() => looksStalled(props.session, now.value));
 // NOT the shared `dur()`, and deliberately so: this label only renders once `stalled` is
 // true, so a sub-second value is unreachable and a floor marker would be dead code, and it
 // holds seconds until 90 rather than 60 because `89 с` reads as a sharper stall figure than
 // a rounded `1 хв` at the moment the operator is deciding whether the turn is wedged.
 // Do not fold it into the shared formatter.
 const silentLabel = computed(() => {
-  const s = Math.round(silentMs.value / 1000);
+  const s = Math.round(silentMs(props.session, now.value) / 1000);
   return s >= 90 ? t('kit.panel.unit.min', { n: Math.round(s / 60) }) : t('kit.panel.unit.sec', { n: s });
 });
 

@@ -1,6 +1,20 @@
 import { expect, test } from "vitest";
 import type { RpcEvent } from "../src/types";
-import { INITIAL_STATUS, reduceStatus, shouldNotify, NOTIFY_STATUSES } from "../src/status";
+import { INITIAL_STATUS, looksStalled, reduceStatus, shouldNotify, silentMs, STALL_BANNER_MS, NOTIFY_STATUSES } from "../src/status";
+
+// docs/specs/2026-12-31-queued-prompt-failure-stall-watchdog.md
+test("silence is a working turn's alone: a question, a pause on the plan's limit and a rest have none", () => {
+  const now = 1_000_000;
+  const at = now - STALL_BANNER_MS;
+  for (const status of ["thinking", "tool"] as const) {
+    expect(silentMs({ status, lastEventAt: at }, now)).toBe(STALL_BANNER_MS);
+    expect(looksStalled({ status, lastEventAt: at }, now)).toBe(true);
+    expect(looksStalled({ status, lastEventAt: at + 1 }, now)).toBe(false);
+    // The api's mark holds in a window that has heard no clock yet.
+    expect(looksStalled({ status, stalled: true }, now)).toBe(true);
+  }
+  for (const status of ["waiting_input", "paused_limit", "queued", "done", "stopped"] as const) expect(silentMs({ status, lastEventAt: 1 }, now)).toBe(0);
+});
 
 test("agent_start -> thinking", () => {
   expect(reduceStatus(INITIAL_STATUS, { type: "agent_start" } as unknown as RpcEvent).status).toBe("thinking");

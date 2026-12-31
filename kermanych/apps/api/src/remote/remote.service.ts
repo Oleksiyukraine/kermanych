@@ -43,7 +43,6 @@ import {
   type RemoteTailscale,
   type ServerEvent,
   type Session,
-  type SessionStatus,
 } from "@kermanych/core";
 import { FAST_MODEL, FAST_THINKING } from "../assistant/models";
 import { AuthService } from "../auth/auth.service";
@@ -142,8 +141,8 @@ export class RemoteService implements OnModuleInit, OnModuleDestroy {
   private served?: { cli: string; port: number };
   private server?: RemoteServer;
   private events?: Subscription;
-  // The last status of every session seen while on, for the push rule's transition (remotePushKind).
-  private readonly lastStatus = new Map<string, SessionStatus>();
+  // Every session as last seen while on, for the push rule's transition (remotePushKind).
+  private readonly lastSeen = new Map<string, Pick<Session, "status" | "stalled">>();
   // Lifecycle steps run one at a time: a switch flipped twice, a recheck and the quit never interleave.
   private chain: Promise<void> = Promise.resolve();
 
@@ -381,7 +380,7 @@ export class RemoteService implements OnModuleInit, OnModuleDestroy {
   private async teardown(): Promise<void> {
     this.events?.unsubscribe();
     this.events = undefined;
-    this.lastStatus.clear();
+    this.lastSeen.clear();
     this.pairings.withdraw();
     this.url = undefined;
     await this.serveOff();
@@ -439,7 +438,7 @@ export class RemoteService implements OnModuleInit, OnModuleDestroy {
 
   private listen(): void {
     if (this.events) return;
-    for (const s of this.supervisor.mergedSessions()) this.lastStatus.set(s.id, s.status);
+    for (const s of this.supervisor.mergedSessions()) this.lastSeen.set(s.id, { status: s.status, stalled: s.stalled });
     this.feed.list();
     this.events = this.supervisor.events$.subscribe((e) => this.onEvent(e));
   }
@@ -453,10 +452,12 @@ export class RemoteService implements OnModuleInit, OnModuleDestroy {
       return;
     }
     if (e.type === "session_update") {
-      const prev = this.lastStatus.get(e.session.id);
-      this.lastStatus.set(e.session.id, e.session.status);
+      const prev = this.lastSeen.get(e.session.id);
+      this.lastSeen.set(e.session.id, { status: e.session.status, stalled: e.session.stalled });
       const kind = remotePushKind(prev, e.session);
-      if (kind && this.feed.isListed(e.session.id)) void this.push(e.session, kind);
+      // A «Тестування» run is on no list of the phone's, yet nobody else would notice it hanging.
+      const listed = this.feed.isListed(e.session.id);
+      if (kind && (listed || (kind === "stalled" && e.session.testRun))) void this.push(e.session, kind, !listed);
     }
     if (e.type === "pr_ask_failed") {
       const s = this.feed.current().find((x) => x.id === e.sessionId);
@@ -467,7 +468,7 @@ export class RemoteService implements OnModuleInit, OnModuleDestroy {
       const s = this.supervisor.mergedSession(e.sessionId);
       if (s) void this.push(s, "merged");
     }
-    if (e.type === "session_removed") this.lastStatus.delete(e.sessionId);
+    if (e.type === "session_removed") this.lastSeen.delete(e.sessionId);
     if (e.type === "session_update" || e.type === "session_removed" || e.type === "project_update" || e.type === "project_removed") this.awake();
   }
 
@@ -477,16 +478,16 @@ export class RemoteService implements OnModuleInit, OnModuleDestroy {
   }
 
   // Decision 4: a push on a transition into a question (in plain text too), a settled turn that
-  // awaits the operator (core awaitsOperator) or a failure, and on a merged PR, only while «Пульт» is on and
+  // awaits the operator (core awaitsOperator) or a failure, on a stalled turn and on a merged PR, only while «Пульт» is on and
   // the operator is not at the computer (presence unknown counts as away). The payload is the
   // project, the title and the kind — never conversation text: it travels through Apple's or
   // Google's push service. A subscription the push service no longer knows (404/410) is cleared.
-  private async push(s: Session, kind: RemotePush["kind"]): Promise<void> {
+  private async push(s: Session, kind: RemotePush["kind"], unlisted = false): Promise<void> {
     if (this.phase !== "on" || !operatorAway()) return;
     const { vapidPublic, vapidPrivate } = this.registry.getRemoteSettings();
     if (!vapidPublic || !vapidPrivate) return;
     const project = this.registry.listProjects().find((p) => p.id === s.projectId)?.name ?? "";
-    const payload = JSON.stringify({ sessionId: s.id, project, title: s.name, kind } satisfies RemotePush);
+    const payload = JSON.stringify({ sessionId: s.id, project, title: s.name, kind, ...(unlisted ? { unlisted: true as const } : {}) } satisfies RemotePush);
     const opts: RequestOptions = {
       TTL: PUSH_TTL_S,
       urgency: "high",

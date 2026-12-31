@@ -13,6 +13,8 @@
       <span v-if="block.request.via === 'voice'" class="k-rb__voice" role="img" :aria-label="t('kit.requestBlock.voice')" v-tip="t('kit.requestBlock.voice')">
         <KIcon name="mic" />
       </span>
+      <!-- It waited for a slot and never reached the agent: the notice under it says why. -->
+      <span v-if="block.request.undelivered" class="k-rb__from k-rb__from--undelivered mono">{{ t('kit.requestBlock.undelivered') }}</span>
       <!-- Kermanych's own message (a PR request, an added repository, a resume): one line, open
            or not — its full text is behind «Показати інструкцію» below
            (docs/specs/2026-12-22-collapse-kermanych-instructions.md). -->
@@ -253,6 +255,7 @@ const summary = computed(() => {
   border: 1px solid var(--k-line-strong); border-radius: var(--k-r);
   font-size: 10.5px; line-height: 1.4; color: var(--k-muted);
 }
+.k-rb__from--undelivered { border-color: var(--k-accent); color: var(--k-accent); }
 .k-rb__tx--instr { color: var(--k-muted); }
 .k-rb__instr-toggle {
   display: block; margin: 0 0 6px 10px; padding: 0;
