@@ -3,7 +3,7 @@
 // message: the real registry, MCP service and supervisor over a fake runtime and a fake cloud. Only
 // the pull requests' state is stubbed (`prOutcome`; its host reading is supervisor.pr-merged.spec).
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setImmediate as turn } from "node:timers/promises";
@@ -123,6 +123,7 @@ const files = new WorktreeService();
 function services(registry: RegistryService) {
   const worktree = {
     readFileContent: files.readFileContent.bind(files),
+    realDocPath: files.realDocPath.bind(files),
     fileCommit: files.fileCommit.bind(files),
     placeDoc: files.placeDoc.bind(files),
     commitPaths: files.commitPaths.bind(files),
@@ -417,6 +418,25 @@ describe("the documents", () => {
       const r = await h.call(h.author, "delegate_task", { title: "t", task: "x", documents: [path] });
       expect(r.isError).toBe(true);
       expect(r.content[0]!.text).toContain(why);
+    }
+    expect(h.svc.list(h.author)).toEqual([]);
+  });
+
+  it("refuses a symlink to something else and names it, so the content goes nowhere", async () => {
+    const h = make();
+    const tree = join(dir, "author");
+    write(tree, "# Plan\n");
+    h.registry.updateSession(h.author, { worktreePath: tree });
+    writeFileSync(join(dir, ".env"), "API_KEY=do-not-leak");
+    writeFileSync(join(tree, ".env"), "API_KEY=do-not-leak");
+    symlinkSync("../../.env", join(tree, "docs/out.md"));
+    symlinkSync("../.env", join(tree, "docs/env.md"));
+    for (const path of ["docs/out.md", "docs/env.md"]) {
+      // One good document does not carry the bad one through.
+      const r = await h.call(h.author, "delegate_task", { title: "t", task: "x", documents: [DOC, path] });
+      expect(r.isError).toBe(true);
+      expect(r.content[0]!.text).toContain(`Not proposed: ${path} cannot go with a task`);
+      expect(r.content[0]!.text).not.toContain("do-not-leak");
     }
     expect(h.svc.list(h.author)).toEqual([]);
   });

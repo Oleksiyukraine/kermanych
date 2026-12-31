@@ -30,6 +30,9 @@ export type BranchFetch = "fetched" | "absent" | "failed" | "skipped";
 // A published documentation folder and the checkout it must stay inside, for the docs readers.
 export type DocsRoot = { repo: string; dir: string };
 
+// A documentation file whose real path is outside the folder it is read under.
+export class DocOutsideError extends Error {}
+
 // A path that round-tripped through the browser, relative to the folder it is read under ("" is
 // that folder): no absolute path, no `..` hop out of it. A check of the text only; it does not
 // see symlinks.
@@ -810,7 +813,7 @@ export class WorktreeService {
   async realDocPath(root: DocsRoot, rel: string): Promise<string> {
     const p = guardedPath(rel);
     const [dir, file] = await Promise.all([this.realDocsDir(root), realpath(join(root.dir, p))]);
-    if (!within(file, dir)) throw new Error("the path is outside the doc folder");
+    if (!within(file, dir)) throw new DocOutsideError("the path is outside the doc folder");
     return relative(dir, file);
   }
 

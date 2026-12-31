@@ -5681,6 +5681,7 @@ export const en: MessageSchema = {
     attachment_too_large: 'file “{name}” is too large (max 20 MiB)',
     native_busy: 'The agent is working or waiting for you in the terminal — try again once it finishes its turn',
     native_unsupported: 'In a native session, do this in the harness itself',
+    session_doc_refused: '“{path}” cannot be handed over: the real file is outside the repository or is not a document',
     // A row of managed claude-code, which no longer exists (2026-11-05 spec, decision 9).
     managed_claude_removed:
       'Managed claude-code was removed from Kermanych, so this session cannot continue in Kermanych mode. Open its conversation in a terminal: claude --resume <the id on its Session tab>.',

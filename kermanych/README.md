@@ -3799,11 +3799,13 @@ itself. You no longer carry the text and the report between sessions (spec:
   **Доручення** tab, which appears with the first one. Nothing starts without your click. At most
   5 proposals of a session wait at once.
 - **The documents.** The agent can attach up to 5 prose files (Markdown and the like, 100,000
-  characters each), such as the task document of a «Глибокий аналіз». The card lists them, and a
-  click shows the text. The executor gets them as they were when proposed: Kermanych commits them to
-  its branch at the launch («docs: add the task document»), so they merge with its pull request. When
-  the branch already has another version, the file is left alone and the approved text goes into the
-  executor's prompt; so does a document of a repository the executor does not work in.
+  characters each), such as the task document of a «Глибокий аналіз». A symlink that leaves the
+  repository or leads to a file that is not a document is refused: no proposal is made, and the
+  agent is told which document it was. The card lists them, and a click shows the text. The executor
+  gets them as they were when proposed: Kermanych commits them to its branch at the launch («docs: add
+  the task document»), so they merge with its pull request. When the branch already has another
+  version, the file is left alone and the approved text goes into the executor's prompt; so does a
+  document of a repository the executor does not work in.
 - **The model.** «Модель виконавця» and «Рівень роздумів» are on the card, so the research can run
   on an expensive model and the work on a simpler one. The card offers what you last launched a
   delegation on in that project on this machine, and before the first one the project's default.
@@ -4496,7 +4498,9 @@ default is usually right: a handoff describes what a back end built and goes to 
 project, an API request is what a client needs and goes to a back end (the role is the
 project's platform); any other project of the workspace can be picked. The document sits as a
 chip over «Завдання», read from the worktree so an uncommitted document works too, and the
-card's title is its first heading. «Завдання» is for what you add to it, and may stay empty.
+card's title is its first heading. A document that is a symlink is read only when it leads to
+another document of the same repository; any other link (to `.env`, out of the repository) is an
+error in the form, and its content is not read. «Завдання» is for what you add to it, and may stay empty.
 On «Створити» the description is your text, then the document: its first line says where it
 is — the project, the branch, the path, the commit it is at and the pull request, when there
 are any — and whether work on that branch is still going. Then comes a paragraph for the agent
