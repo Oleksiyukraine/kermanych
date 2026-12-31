@@ -1807,14 +1807,26 @@ to reread later. The column's «Оновлення» tab lists this build's chan
 top: each version as a slip with its heading, its first note and its date, the running one marked
 «ця версія»; clicking a slip opens that version's full notes over the console, the way a
 notification opens. Settings → «Загальне» shows the version and
-opens the whole changelog. On Linux
-only the AppImage updates itself. A dev run (`pnpm dev:app`) and the browser build never check.
+opens the whole changelog.
+
+**Checking by hand.** Settings → «Загальне» → «Версія» has **Перевірити оновлення**. The result shows
+under the version: «У вас остання версія» with the time of the last check, «Завантажується X…», or
+«Версія X готова» with **Перезапустити**. The hourly check updates the same line.
+
+**When it fails.** The line says whether the check or the download failed, with a short reason, and
+offers **Спробувати ще раз** and a link to the releases page. A failed automatic check shows only
+there: no toast, and nothing is blocked. The whole error is in [the app's log](#the-apps-log).
+
+On Linux only the AppImage updates itself. Any other Linux launch, and a dev run
+(`pnpm dev:app`), never check: the button is off and the line says that automatic updates are not
+available for this build, with the link to the releases page. The browser build has no button.
 
 The cloud names the oldest version it still serves (`app_release_policy.min_app_version`, see
 [Applying a migration to the team's project](#applying-a-migration-to-the-teams-project)). An
 older packaged app shows a blocking «Потрібне оновлення» screen whose button installs the
-update as soon as it is downloaded. When the policy cannot be read (offline, cloud down), the
-app is not blocked.
+update as soon as it is downloaded. The screen shows the same states as Settings: after an error it
+gives the reason and **Спробувати ще раз**, and it always links to the releases page for a manual
+download. When the policy cannot be read (offline, cloud down), the app is not blocked.
 
 ### Releasing a version
 

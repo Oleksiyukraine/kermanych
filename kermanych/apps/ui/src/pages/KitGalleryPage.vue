@@ -748,6 +748,20 @@
       <div class="kit__caption mono">{{ t('kit.gallery.cap.asyncBar') }}</div>
     </section>
 
+    <!-- the updater's states — left: Settings → «Загальне», right: the blocking window's body -->
+    <section id="kit-updates" class="kit__section">
+      <div class="kit__label">{{ t('kit.gallery.sec.updates') }}</div>
+      <div v-for="(s, i) in updateSamples" :key="i" class="kit__update">
+        <span class="kit__caption mono">{{ s.phase }}{{ s.phase === 'error' ? ` · ${s.step}` : '' }}</span>
+        <div>
+          <div class="kit__row"><KTag>1.8.0</KTag><AppUpdateAction :state="s" /></div>
+          <AppUpdateStatus :state="s" />
+        </div>
+        <AppUpdateStatus :state="s" required />
+      </div>
+      <div class="kit__caption mono">{{ t('kit.gallery.cap.updates') }}</div>
+    </section>
+
     <!-- ═══ 13 · АНАЛІТИКА ═══ -->
     <section class="kit__section">
       <div class="kit__label">{{ t('kit.gallery.sec.analytics') }}</div>
@@ -835,9 +849,23 @@ import type { FileDiff } from '../lib/api';
 import type { LaunchMode } from '../lib/native-session';
 import AnalyticsBars from 'components/analytics/AnalyticsBars.vue';
 import AnalyticsHeatmap from 'components/analytics/AnalyticsHeatmap.vue';
+import AppUpdateAction from 'components/AppUpdateAction.vue';
+import AppUpdateStatus from 'components/AppUpdateStatus.vue';
 import { ANALYTICS_OTHERS, money, seriesColor, type AnalyticsBarSeries } from '../lib/analytics';
 
 const { t } = useI18n();
+
+// Every state the updater can be in (docs/specs/2026-12-31-update-check-and-errors.md).
+const updateSamples: KermanychUpdateState[] = [
+  { phase: 'idle' },
+  { phase: 'checking' },
+  { phase: 'current', checkedAt: new Date(Date.now() - 5 * 60_000).toISOString() },
+  { phase: 'downloading', version: '1.9.0' },
+  { phase: 'ready', version: '1.9.0' },
+  { phase: 'error', step: 'check', message: 'net::ERR_INTERNET_DISCONNECTED' },
+  { phase: 'error', step: 'download', message: '404 Not Found' },
+  { phase: 'manual' },
+];
 
 const topNav = ref('agents');
 const topNavOptions = [
@@ -1617,6 +1645,16 @@ const analyticsRhythm = Array.from({ length: 7 }, (_, d) =>
   height: 34px;
   margin-top: var(--k-sp-3);
   border: 1px solid var(--k-line);
+}
+
+.kit__update {
+  display: grid;
+  grid-template-columns: 130px 1fr 1fr;
+  gap: var(--k-sp-4);
+  align-items: start;
+  padding: var(--k-sp-2) 0;
+  border-top: 1px solid var(--k-line);
+  font-size: var(--k-fs-sm);
 }
 
 .kit__status {
