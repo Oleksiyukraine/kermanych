@@ -578,6 +578,35 @@ describe("a wake without a message", () => {
     expect(w.notices(stopped.id).at(-1)).toMatchObject({ code: "turn_unfinished" });
     expect(w.row(died.id).status).toBe("stopped");
     expect(w.notices(died.id).at(-1)).toMatchObject({ code: "turn_died_reason", params: { reason: "boom" } });
+
+    // The plan's usage limit cut this one's turn; the wake that was to continue it failed.
+    const paused = w.agent("paused", { status: "paused_limit" });
+    startFailure = "omp is not installed";
+    await expect(w.sup.resume(paused.id)).rejects.toThrow("omp is not installed");
+    await w.sup.resume(paused.id);
+    expect(w.row(paused.id).status).toBe("stopped");
+    expect(w.notices(paused.id).at(-1)).toMatchObject({ code: "turn_unfinished" });
+  });
+
+  // omp closes an aborted tool call on its way down, with no `agent_end` after it.
+  it("reads the operator's ■ mid-turn as their stop, whatever omp still says as it exits", async () => {
+    const w = make();
+    const a = await working(w, "a");
+    const child = childOf("a") as FakeChild & { stop: () => Promise<void> };
+    child.stop = async () => {
+      child.emit({ type: "tool_execution_end", toolCallId: "t1" } as unknown as RpcEvent);
+      die("a", "omp child exited (code 0)");
+    };
+    const said: string[] = [];
+    w.sup.events$.subscribe((e) => e.type === "session_update" && said.push(e.session.status));
+
+    await w.sup.stopSession(a.id);
+    expect(said).not.toContain("error");
+    expect(w.row(a.id).status).toBe("stopped");
+    expect(w.row(a.id).restartHold).toBeUndefined();
+    await w.sup.resume(a.id);
+    expect(w.row(a.id).status).toBe("stopped");
+    expect(w.notices(a.id)).toEqual([]);
   });
 
   it("«Перезапустити» of a running turn rests the session at `stopped` with the note, on a fresh child", async () => {
@@ -627,6 +656,9 @@ describe("a wake without a message", () => {
     await sup.sendMessage(a.id, "go on", "steer");
     die("a", "Not logged in", "omp_not_authenticated");
     expect(row(a.id)).toMatchObject({ status: "error", errorCode: "omp_not_authenticated" });
+    // Signed in again: neither the old turn nor the message is done.
+    await sup.resume(a.id);
+    expect(row(a.id).status).toBe("stopped");
 
     const b = agent("b", { status: "stopped" });
     await sup.sendMessage(b.id, "go on", "steer");

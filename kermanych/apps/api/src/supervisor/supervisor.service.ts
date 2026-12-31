@@ -463,6 +463,9 @@ type Live = {
   // The child was stopped because it sat idle (reapIdleChildren, capResident): its exit is no
   // failure, and an open form or step outlives it (keepOnIdleStop).
   idleStop?: boolean;
+  // The operator stopped the child (stopSession). omp closes an aborted tool call on its way down,
+  // and that frame puts `live.status` back to `thinking`: the exit is told by this instead.
+  operatorStop?: boolean;
 };
 
 // The longest message an operator trigger's pattern is run against. Operator patterns arrive
@@ -6590,11 +6593,12 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
       }
       return;
     }
+    l.operatorStop = true;
     l.live.status = "stopped";
-    // A message on its way is stopped with it (onExit reads the exit of a stopped session by this).
-    l.turnPending = false;
     this.stopPoll(l);
     await l.rpc.stop();
+    l.state = { status: "stopped" };
+    l.live.status = "stopped";
     this.registry.updateSession(id, { status: "stopped" });
     // Nor does it wait for a reply: what it asked went with the stop.
     this.clearReply(id);
@@ -9238,7 +9242,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
       // the session has already taken its place (a reaped one exits late).
       const current = this.map.get(sessionId);
       const own = !current || current === live;
-      const cut = own && live.turnOpen === true;
+      // A message omp has not taken yet is a turn too, as in restartSession.
+      const cut = own && (live.turnOpen === true || live.turnPending === true);
       if (own) this.closeTurn(sessionId);
       // A sign-out is never a clean end, whatever the row said a moment ago: a chat sits at
       // `done` between turns, so its first turn on a signed-out CLI died «done» and the operator
@@ -9257,7 +9262,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
       // A child the idle stop ended (reapIdleChildren, capResident) — `conflict` and `error`
       // included — keeps the status it rested at, like these four.
       const settled = idle || live.live.status === "stopped" || live.live.status === "done" || live.live.status === "in_review" || live.live.status === "paused_limit";
-      const stopped = live.live.status === "stopped" && !(signedOut && live.turnPending === true);
+      const stopped = live.operatorStop === true || (live.live.status === "stopped" && !(signedOut && live.turnPending === true));
       if (!launchFailure && !stopped && (signedOut || !settled)) {
         live.live.status = "error";
         live.live.error = reason;
@@ -9386,8 +9391,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
       // that failed is not tried again: a turn the restart cut ends here.
       if (!this.destroyed) {
         this.closeTurn(id);
-        // `error` takes the place of the `stopped` that said the work is unfinished.
-        if (rested === "stopped" && !s.restartHold) this.holdTurn(id, "unfinished");
+        // `error` takes the place of the `stopped` or `paused_limit` that said the work is unfinished.
+        if ((rested === "stopped" || rested === "paused_limit") && !s.restartHold) this.holdTurn(id, "unfinished");
         this.registry.updateSession(id, { status: "error" });
         this.pushUpdate(id);
       }

@@ -86,6 +86,8 @@
             :refreshing="refreshing"
             :stopping="stopping"
             :restarting="restarting"
+            :continuable="true"
+            :continuing="continuing || sessionPending"
             :summarizing="summarizing"
             :pending="sessionPending"
             :answering="answering"
@@ -106,6 +108,7 @@
             @send="onSend"
             @answer="onAnswer"
             @restart="onRestart"
+            @continue="onContinue"
             @refresh="onRefresh"
             @summary="onSummary"
             @new-task="toBacklog"
@@ -524,6 +527,17 @@ const { run: runRestart, busy: restarting } = useAsyncAction(async (s: Session) 
 });
 function onRestart(): void {
   if (session.value && !sessionPending.value) void runRestart(session.value);
+}
+
+// «Продовжити» of a stopped session: Kermanych tells the agent to go on. The button spins until the
+// status leaves `stopped`.
+const { run: runContinue, busy: continuing } = useAsyncAction(async (id: string) => {
+  await store.continueSession(id);
+  pending.mark('session:' + id, () => store.sessions.find((y) => y.id === id)?.status !== 'stopped');
+});
+function onContinue(): void {
+  const s = session.value;
+  if (s && !sessionPending.value) void runContinue(s.id);
 }
 
 // Composer ↻ — wake a research the api has reaped, without sending anything.

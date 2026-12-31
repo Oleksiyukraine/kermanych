@@ -312,7 +312,8 @@ Waking a session without a message (the composer's ↻, «Перезапусти
 its log back, and does not finish the work (spec:
 `docs/specs/2026-12-31-keep-interrupted-status-on-resume.md`; managed sessions):
 
-- **A stopped session stays «зупинено»**, with «Продовжити» on the status line.
+- **A stopped session stays «зупинено»**, with «Продовжити» on the status line; «Синергія» and a
+  «Дослідження», which have no status line, show the button under the log.
 - **A conflict stays «конфлікт»** while the worktree, or a linked repository's, has unmerged files.
   Once they are resolved the session wakes as «готово».
 - **The agent's process died mid-turn.** The session reads «помилка»; the wake after it rests it at

@@ -35,8 +35,8 @@ turn, any other caller of `liveOrResume` / `resumeSession` — must not make int
    session's tree and its linked repositories'). An `error` row without a hold is checked as well: a
    conflicted session whose idle child is restarted or whose wake failed passes through `error`.
    With nothing unmerged it wakes `done`, a session with an open PR included, as before.
-4. **A failed wake does not lose the interruption.** It writes `error` over the `stopped` that held
-   it, so an interrupted row without a reason gets `unfinished`. For the same purpose a delivery
+4. **A failed wake does not lose the interruption.** It writes `error` over the `stopped` or
+   `paused_limit` that held it, so an interrupted row without a reason gets `unfinished`. For the same purpose a delivery
    clears the hold only once the child is up; the note then stays in the log above the message.
 5. **After «Перезапустити» the session waits for «Продовжити»** (decided in the task). Rejected:
    continuing by itself — a turn that hangs every time would hang again. A message omp had not taken
@@ -62,7 +62,8 @@ the card follows the session from `error` to `stopped`; both are in the board's 
 - **api, `supervisor.service.ts`:** `restAfterWake` (where a wake rests), `midMerge` (shared with
   `checkTurnEnd`), `holdTurn` / `releaseHold`, `holdNotice`; `onExit`, `restartSession`,
   `deliverNow`, `continueStopped`, `stopSession`, `reopenSession`.
-- **ui:** the four notices in both catalogs. No component changed.
+- **ui:** the four notices in both catalogs; `KPanel` shows «Продовжити» under the log of a stopped
+  session where the host has no status line (`SynergyPage`, `ResearchAssistant`).
 
 Unchanged: `in_review`, `paused_limit`, a turn the app's restart cut
 (`2026-12-05-resume-agents-after-restart.md`, decision 8), the transient statuses → `done`, native
