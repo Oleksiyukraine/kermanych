@@ -44,7 +44,8 @@ what goes; no new dependency.
    - *Known values* are the sources «Секрети під замком» uses: the secret variables of the carried
      files and those MCP servers take, `GIT_TOKEN`, the test accounts' passwords. `known-secrets.ts` in
      the api gathers them for every bound project at the start (before any service runs) and from every
-     session as it spawns. Values the lock leaves out as «weak» or «in the code» are masked too. Values
+     session as it spawns. The tokens of the Git accounts join as they are issued or used
+     (`2026-12-31-mask-git-account-token.md`). Values the lock leaves out as «weak» or «in the code» are masked too. Values
      shorter than 8 characters are not: they would hide ordinary words.
    - A value is also recognised URL-encoded, JSON-escaped and, for a multi-line key, line by line.
 4. **Nest's start-up list is not written.** Modules, routes and socket messages it registers are about

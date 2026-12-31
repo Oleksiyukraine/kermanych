@@ -21,7 +21,7 @@ import {
   type WorktreeSetupRun,
 } from '@kermanych/core';
 // Directly from core's status module, like lib/attention.ts (see the note there).
-import { awaitsReply, shownStatus } from '@kermanych/core/status';
+import { awaitsReply, shownStatus, turnFailed } from '@kermanych/core/status';
 import { dur, relativeTime } from './time';
 import { needsSignIn } from './session-auth';
 import { persisted } from './persisted';
@@ -233,7 +233,8 @@ export function pipelineOf(s: Session, loop: PrLoopState | null | undefined, now
       set(work, 'failed', [k(needsSignIn(s.errorCode) ? 'statusLine.note.signIn' : 'statusLine.note.error')], s.error ? [{ text: s.error }] : undefined);
       break;
     case 'stopped':
-      set(work, 'todo', [k('statusLine.note.stopped'), relativeTime(s.lastActivityAt, now)]);
+      if (turnFailed(s)) set(work, 'failed', [k('statusLine.note.turnFailed'), relativeTime(s.lastActivityAt, now)], s.error ? [{ text: s.error }] : undefined);
+      else set(work, 'todo', [k('statusLine.note.stopped'), relativeTime(s.lastActivityAt, now)]);
       break;
     case 'paused_limit':
       // Stopped by the plan's usage limit (docs/specs/2026-12-03-usage-limit-pause.md): settled,

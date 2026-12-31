@@ -328,9 +328,20 @@ describe("push (decision 4)", () => {
     const n = t.pushes.length;
     t.events$.next({ type: "session_update", session: session({ id: "chat", kind: "chat", status: "waiting_input" }) });
     expect(t.pushes).toHaveLength(n);
+    // An error of the model's provider ended the turn: a failure, though the session rests at `stopped`.
+    t.events$.next({ type: "session_update", session: session({ id: "a", status: "thinking" }) });
+    t.events$.next({ type: "session_update", session: session({ id: "a", status: "stopped", restartHold: "failed" }) });
+    expect(t.pushes).toHaveLength(n + 1);
+    expect(t.pushes.at(-1)?.payload).toMatchObject({ sessionId: "a", kind: "error" });
+    // The operator's own stop is none.
+    t.events$.next({ type: "session_update", session: session({ id: "a", status: "thinking" }) });
+    t.events$.next({ type: "session_update", session: session({ id: "a", status: "stopped" }) });
+    expect(t.pushes).toHaveLength(n + 1);
     // Settling out of a failure is no turn the agent ended.
+    t.events$.next({ type: "session_update", session: session({ id: "a", status: "conflict" }) });
+    const failures = t.pushes.length;
     t.events$.next({ type: "session_update", session: session({ id: "a", status: "done" }) });
-    expect(t.pushes).toHaveLength(n);
+    expect(t.pushes).toHaveLength(failures);
   });
 
   it("pushes a turn the agent ended without ask in a session the operator drives, never for unattended runs", async () => {

@@ -5,7 +5,7 @@
 // RESTART_RESUME_MAX times in a row — or rests the session at `stopped` with the reason in its
 // log. A restart is a second supervisor on the first one's registry; the omp child is a FakeRpc
 // the test drives.
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Subject } from "rxjs";
@@ -666,6 +666,140 @@ describe("a wake without a message", () => {
     child.stop = async () => die("b", "Not logged in", "omp_not_authenticated");
     await sup.stopSession(b.id);
     expect(row(b.id).status).toBe("stopped");
+  });
+});
+
+// docs/specs/2026-12-31-stop-session-on-provider-error.md: omp ends a turn whose request the model's
+// provider refused with an ordinary terminal `agent_end`; only its last assistant message says so.
+describe("a turn an error of the model's provider ended", () => {
+  const OVERLOADED = "Anthropic stream error (overloaded_error): Overloaded";
+  const message = (child: FakeChild, m: Record<string, unknown>) => child.emit({ type: "message_end", message: { role: "assistant", ...m } } as unknown as RpcEvent);
+  const end = (child: FakeChild, isTerminal = true) => child.emit({ type: "agent_end", isTerminal } as unknown as RpcEvent);
+  const failing = async (w: ReturnType<typeof make>, name: string, patch: Partial<Session> = {}) => {
+    const s = w.agent(name, patch);
+    await w.sup.sendMessage(s.id, "go on", "follow_up");
+    childOf(name)!.emit({ type: "agent_start" } as RpcEvent);
+    message(childOf(name)!, { stopReason: "error", errorMessage: OVERLOADED });
+    end(childOf(name)!);
+    return s;
+  };
+
+  it("rests at `stopped` with the provider's words in the log, never `done`, and «Продовжити» goes on", async () => {
+    const w = make();
+    const said: string[] = [];
+    w.sup.events$.subscribe((e) => e.type === "session_update" && said.push(e.session.status));
+    const a = await failing(w, "a");
+
+    expect(w.row(a.id)).toMatchObject({ status: "stopped", restartHold: "failed", error: OVERLOADED });
+    expect(w.row(a.id).turnOpenAt).toBeUndefined();
+    // The wake before the turn read `done`; nothing after its start does.
+    expect(said.slice(said.indexOf("thinking"))).not.toContain("done");
+    expect(w.notices(a.id)).toEqual([expect.objectContaining({ level: "warn", code: "turn_failed_reason", params: { reason: OVERLOADED } })]);
+
+    await w.sup.continueStopped(a.id);
+    // The same child, still alive: the plain continue, not the one about a restart.
+    expect(instances).toHaveLength(1);
+    expect(instances[0].prompts.at(-1)).toBe(kermanychMessagePrompt(STOPPED_RESUME_PROMPT));
+    settle(instances[0]);
+    expect(w.row(a.id).status).toBe("done");
+    expect(w.row(a.id).restartHold).toBeUndefined();
+    expect(w.row(a.id).error).toBeUndefined();
+  });
+
+  it("is told by the last message: one omp retried, or marked recovered, ends `done`", async () => {
+    const w = make();
+    const a = w.agent("a");
+    await w.sup.sendMessage(a.id, "go on", "follow_up");
+    const child = childOf("a")!;
+    child.emit({ type: "agent_start" } as RpcEvent);
+    message(child, { stopReason: "error", errorMessage: OVERLOADED });
+    end(child, false);
+    expect(w.row(a.id).status).toBe("thinking");
+    settle(child);
+    expect(w.row(a.id).status).toBe("done");
+
+    for (const status of ["superseded", "recovered"]) {
+      child.emit({ type: "agent_start" } as RpcEvent);
+      message(child, { stopReason: "error", errorMessage: OVERLOADED, retryRecovery: { status } });
+      end(child);
+      expect(w.row(a.id).status).toBe("done");
+    }
+    expect(w.notices(a.id)).toEqual([]);
+  });
+
+  it("keeps the pull-request flags for the turn that goes on", async () => {
+    const w = make();
+    const a = w.agent("a");
+    await w.sup.sendMessage(a.id, "go on", "follow_up");
+    const live = (w.sup as unknown as { map: Map<string, { prRequested?: boolean; reviewPending?: boolean }> }).map.get(a.id)!;
+    live.prRequested = true;
+    live.reviewPending = true;
+    const child = childOf("a")!;
+    child.emit({ type: "agent_start" } as RpcEvent);
+    message(child, { stopReason: "error", errorMessage: OVERLOADED });
+    end(child);
+    expect(w.row(a.id).status).toBe("stopped");
+    expect(live).toMatchObject({ prRequested: true, reviewPending: true });
+
+    await w.sup.continueStopped(a.id);
+    settle(child);
+    expect(w.row(a.id).status).toBe("in_review");
+  });
+
+  it("still says what the provider answered after a restart of the app, out of omp's own file", async () => {
+    const file = join(home, "a.jsonl");
+    writeFileSync(
+      file,
+      [
+        { type: "message", id: "1", parentId: null, message: { role: "user", content: [{ type: "text", text: "go on" }] } },
+        { type: "message", id: "2", parentId: "1", message: { role: "assistant", content: [], stopReason: "error", errorMessage: OVERLOADED } },
+      ].map((l) => JSON.stringify(l)).join("\n"),
+    );
+    const registry = new RegistryService(":memory:");
+    const first = make(registry);
+    const a = await failing(first, "a", { ompSessionFile: file });
+    await first.sup.onModuleDestroy();
+
+    const second = make(registry);
+    await second.sup.onModuleInit();
+    // Not continued by itself, and read without a child.
+    expect(childOf("a")).toBeUndefined();
+    const pushed: (string | undefined)[] = [];
+    second.sup.events$.subscribe((e) => e.type === "session_update" && pushed.push(e.session.error));
+    expect((await second.sup.sessionTranscript(a.id)).at(-1)).toMatchObject({ code: "turn_failed_reason", params: { reason: OVERLOADED } });
+    // The status line hears it with the log, once.
+    await second.sup.sessionTranscript(a.id);
+    expect(pushed).toEqual([OVERLOADED]);
+    await second.sup.resume(a.id);
+    expect(second.row(a.id)).toMatchObject({ status: "stopped", error: OVERLOADED });
+    expect(second.notices(a.id).at(-1)).toMatchObject({ code: "turn_failed_reason", params: { reason: OVERLOADED } });
+  });
+
+  it("is the operator's stop, or the app's own quit, when either ended it", async () => {
+    const registry = new RegistryService(":memory:");
+    const w = make(registry);
+    for (const name of ["stopped", "quit"]) {
+      const s = w.agent(name);
+      await w.sup.sendMessage(s.id, "go on", "follow_up");
+      const child = childOf(name)! as FakeChild & { stop: () => Promise<void> };
+      child.emit({ type: "agent_start" } as RpcEvent);
+      child.stop = async () => {
+        message(child, { stopReason: "error", errorMessage: "The request was aborted" });
+        end(child);
+        child.alive = false;
+        child.exit(0, "stopped");
+      };
+    }
+    const idOf = (name: string) => registry.listSessions().find((s) => s.name === name)!.id;
+    await w.sup.stopSession(idOf("stopped"));
+    expect(w.row(idOf("stopped")).status).toBe("stopped");
+    expect(w.row(idOf("stopped")).restartHold).toBeUndefined();
+    expect(w.notices(idOf("stopped"))).toEqual([]);
+
+    await w.sup.onModuleDestroy();
+    const cut = registry.getSession(idOf("quit"))!;
+    expect(cut.turnOpenAt).toBeDefined();
+    expect(cut.restartHold).toBeUndefined();
   });
 });
 

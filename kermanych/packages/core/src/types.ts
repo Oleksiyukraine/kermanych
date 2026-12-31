@@ -207,9 +207,10 @@ export type Session = {
   delegatedBy?: string;
   // Live-only: «Секрети під замком» (docs/specs/2026-12-16-session-secrets.md). What Kermanych
   // registered with omp as reversible secrets for the running child — the labels only (a `.env`
-  // variable name, «GIT_TOKEN», a test account's name), never a value; the model sees each of
-  // them as a `$$…$$` placeholder. Set at every spawn of its omp child and kept after the child
-  // exits; absent before the first spawn since the app started, for a native session, and when none.
+  // variable name, «GIT_TOKEN», a test account's name, `git-account:github`), never a value; the
+  // model sees each of them as a `$$…$$` placeholder. Set at every spawn of its omp child and kept
+  // after the child exits; absent before the first spawn since the app started, for a native
+  // session, and when none.
   hiddenSecrets?: string[];
   // Live-only, set alongside `hiddenSecrets`: the values Kermanych did NOT hide, by label, and
   // why — `in-code`: the session's repositories already have the value in tracked files; `weak`:
@@ -242,8 +243,9 @@ export type Session = {
   // `turnOpenAt`: a turn runs, since then (ISO) — still set after a start, it is a turn the
   // restart cut. `restartResumes`: the automatic continues it got in a row (RESTART_RESUME_MAX
   // caps them); absent means none. `restartHold`: why its last turn is unfinished — a cut turn not
-  // continued, a child that died mid-turn, «Перезапустити» — so a wake rests the session at
-  // `stopped` until the operator writes to it. All persisted.
+  // continued, a child that died mid-turn, «Перезапустити», an error of the model's provider
+  // (`turnFailed` in status.ts) — so a wake rests the session at `stopped` until the operator
+  // writes to it. All persisted.
   turnOpenAt?: string;
   restartResumes?: number;
   restartHold?: RestartHold;

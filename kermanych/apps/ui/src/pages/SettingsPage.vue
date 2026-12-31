@@ -84,11 +84,14 @@
         <span class="set__label">{{ t('settings.appGeneral.version') }}</span>
         <div class="set__row set__row--center">
           <KTag>{{ APP_VERSION }}</KTag>
+          <!-- docs/specs/2026-12-31-update-check-and-errors.md: the desktop app only. -->
+          <AppUpdateAction v-if="appUpdate.desktop" :state="appUpdate.state" />
           <KBtn variant="ghost" @click="appUpdate.openAllNotes()">{{ t('settings.appGeneral.whatsNew') }}</KBtn>
           <KBtn variant="ghost" @click="feedback.show()">{{ t('feedback.open') }}</KBtn>
           <!-- docs/specs/2026-12-31-app-log-diagnostics.md: the desktop app only. -->
           <KBtn v-if="hasLogs" variant="ghost" :loading="openLogs.busy.value" @click="openLogs.run()">{{ t('settings.appGeneral.openLogs') }}</KBtn>
         </div>
+        <AppUpdateStatus v-if="appUpdate.desktop" class="set__note" :state="appUpdate.state" />
       </div>
     </div>
 
@@ -725,6 +728,8 @@ import SteGuide from 'components/settings/SteGuide.vue';
 import RemoteSection from 'components/settings/RemoteSection.vue';
 import GitAccountsSection from 'components/settings/GitAccountsSection.vue';
 import ScreenCaptureSection from 'components/settings/ScreenCaptureSection.vue';
+import AppUpdateAction from 'components/AppUpdateAction.vue';
+import AppUpdateStatus from 'components/AppUpdateStatus.vue';
 import { APP_VERSION, useAppUpdate } from 'stores/app-update';
 import { useFeedback } from 'stores/feedback';
 

@@ -3,9 +3,9 @@ import { Injectable, Optional } from "@nestjs/common";
 import Database from "better-sqlite3";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
-import { mkdirSync } from "node:fs";
+import { join } from "node:path";
 import { Subject } from "rxjs";
+import { prepareDatabase, secureDatabase } from "./private-paths";
 import { FINDING_STATUSES, TRIAGE_VERDICTS, isDelegationStatus, type FindingTriage, type Delegation, type DelegationDocument, type DelegationReport, type RepoPull } from "@kermanych/core";
 import { REVIEW_CHECK_DEFAULTS, isReviewCheckReason, isReviewCheckState, isReviewCheckTrigger, minorAnswerCounts, readReviewFindings, reviewCounts, type AnalyticsCheckRow, type ReviewCheck, type ReviewCheckSettings } from "@kermanych/core";
 import { ADVICE_KEEP, isSetupItemKey, type Advice, type AdviceSettings, type FeatureTipCode, type FeatureTipState, type ProjectSetup, type SetupItemKey } from "@kermanych/core";
@@ -793,8 +793,11 @@ export class RegistryService {
   reportQueued$ = this.reportQueued.asObservable();
 
   constructor(@Optional() path: string = process.env.KERMANYCH_DB ?? join(homedir(), ".kermanych", "kermanych.sqlite")) {
-    if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
+    // An empty path is SQLite's own temporary database.
+    const onDisk = path !== ":memory:" && path !== "";
+    if (onDisk) prepareDatabase(path);
     this.db = new Database(path);
+    if (onDisk) secureDatabase(path);
     // WAL + busy timeout so a preview instance that shares this file (Kermanych previewing
     // itself) can't crash the main api on concurrent access.
     this.db.pragma("journal_mode = WAL");

@@ -9,10 +9,13 @@
 // inclusive) are what let a citation open the file at the right place through
 // useProjectDocs.openFile().
 //
-// A single very large section is the one exception: a section far past a model's comfortable
-// input is sub-split at paragraph (blank-line) boundaries so no chunk is pathologically
-// large, while every sub-chunk keeps the section's heading path and a contiguous line span.
-// This is a safety bound on top of the heading split, not a return to character chunking.
+// A section over the limit is split further: at blank lines, and a paragraph that is itself over
+// the limit (a table, a code block, a list) between its lines. No chunk is longer than the limit,
+// every piece keeps the section's heading path, and the pieces' line spans do not overlap. Only a
+// single line over the limit is cut inside, and its pieces share that line's number.
+//
+// A heading with no text of its own gives no chunk: it is in the `headingPath` of the sections
+// under it, and as a chunk it would match a search and answer nothing.
 
 export type DocChunk = {
   // Sequential index within the file, from 0, in document order. Part of the chunk row's
@@ -27,9 +30,14 @@ export type DocChunk = {
   content: string;
 };
 
-// Soft ceiling for one chunk's content, in characters. voyage-4-lite accepts far more than
-// this per input; the bound exists only so a single enormous section cannot become one
-// chunk that dominates a batch or a retrieval. Roughly 1000 tokens of English.
+// Goes into the hash the indexer compares a file by (apps/api, doc-index.service.ts). Raise it with
+// every change here that gives other chunks for the same text: files already in the index are then
+// chunked again on the next index, though their content did not change.
+export const DOC_CHUNKER_VERSION = 2;
+
+// The limit of one chunk's content, in characters. voyage-4-lite accepts far more than this per
+// input; the limit keeps a chunk about one thing, so that it can be found by it. Roughly 1000
+// tokens of English.
 const DEFAULT_MAX_CHARS = 4000;
 
 // ATX heading, up to three leading spaces (CommonMark), 1–6 hashes, at least one space, a
@@ -52,18 +60,13 @@ function sections(text: string): RawSection[] {
   let cur: RawSection = { headingPath: "", startLine: 1, lines: [] };
   let inFence = false;
 
-  const flush = () => {
-    // Keep a section only if it carries some non-whitespace content (a heading counts).
-    if (cur.lines.some((l) => l.trim() !== "")) out.push(cur);
-  };
-
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
     if (FENCE_RE.test(line)) inFence = !inFence;
     const m = inFence ? null : HEADING_RE.exec(line);
     if (m) {
       // A heading starts a new section. Close the previous one first.
-      flush();
+      out.push(cur);
       const level = m[1]!.length;
       const label = `${m[1]} ${m[2]!.trim()}`;
       // Pop deeper-or-equal levels, then push this one, to form the ancestor chain.
@@ -78,80 +81,89 @@ function sections(text: string): RawSection[] {
       cur.lines.push(line);
     }
   }
-  flush();
+  out.push(cur);
   return out;
 }
 
-// Sub-split one section's lines at blank-line (paragraph) boundaries so no piece exceeds
-// maxChars. Never splits mid-paragraph; a single paragraph longer than maxChars is emitted
-// whole rather than cut inside a sentence.
-function packParagraphs(
-  lines: string[],
-  sectionStartLine: number,
-  maxChars: number,
-): { startLine: number; endLine: number; content: string }[] {
-  const pieces: { startLine: number; endLine: number; content: string }[] = [];
-  let buf: string[] = [];
-  let bufStart = sectionStartLine;
-  let len = 0;
+type Piece = Pick<DocChunk, "startLine" | "endLine" | "content">;
 
-  const emit = (endLine: number) => {
-    const content = buf.join("\n").replace(/\s+$/, "");
-    if (content.trim() !== "") pieces.push({ startLine: bufStart, endLine, content });
+const isBlank = (line: string): boolean => line.trim() === "";
+
+// One section's pieces, none longer than maxChars. Blank lines at the edges of a piece belong to
+// no piece, so a citation opens on the passage itself.
+function splitSection({ headingPath, startLine, lines }: RawSection, maxChars: number): Piece[] {
+  const pieces: Piece[] = [];
+  // offsets[i] is where line i starts in the section's text.
+  const offsets = [0];
+  for (const line of lines) offsets.push(offsets[offsets.length - 1]! + line.length + 1);
+  const size = (from: number, to: number) => offsets[to]! - offsets[from]! - 1;
+
+  // The open piece is lines[start, end); start is -1 when there is none.
+  let start = -1;
+  let end = 0;
+  const close = () => {
+    // Line 0 of a section with a heading path is the heading; alone it is not a passage.
+    if (start >= 0 && !(headingPath !== "" && end === 1)) {
+      const content = lines.slice(start, end).join("\n").trimEnd();
+      pieces.push({ startLine: startLine + start, endLine: startLine + end - 1, content });
+    }
+    start = -1;
+  };
+  const add = (from: number, to: number) => {
+    if (start >= 0 && size(start, to) > maxChars) close();
+    if (start < 0) start = from;
+    end = to;
   };
 
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]!;
-    const absLine = sectionStartLine + i;
-    const isBlank = line.trim() === "";
-    // Break before appending when the buffer is full AND we are at a paragraph boundary,
-    // so a chunk always ends on a blank line rather than inside a paragraph.
-    if (len > 0 && isBlank && len + line.length > maxChars) {
-      emit(absLine - 1);
-      buf = [];
-      bufStart = absLine + 1;
-      len = 0;
-      continue; // the blank line itself is a separator, dropped from the next piece's head
+  for (let i = 0; i < lines.length; ) {
+    if (isBlank(lines[i]!)) {
+      i++;
+      continue;
     }
-    buf.push(line);
-    len += line.length + 1;
+    let paraEnd = i + 1;
+    while (paraEnd < lines.length && !isBlank(lines[paraEnd]!)) paraEnd++;
+    if (size(i, paraEnd) <= maxChars) {
+      add(i, paraEnd);
+    } else {
+      for (let k = i; k < paraEnd; k++) {
+        if (lines[k]!.length <= maxChars) {
+          add(k, k + 1);
+          continue;
+        }
+        close();
+        for (const content of cutLine(lines[k]!, maxChars)) {
+          pieces.push({ startLine: startLine + k, endLine: startLine + k, content });
+        }
+      }
+    }
+    i = paraEnd;
   }
-  if (buf.length) emit(sectionStartLine + lines.length - 1);
+  close();
   return pieces;
 }
 
-// Chunk a markdown/plain-text document. Returns [] for empty or whitespace-only input.
+// Cut one line every maxChars characters, or one earlier where the cut would tear a surrogate pair:
+// Postgres refuses half of a pair, and the whole file would fail to index.
+function cutLine(line: string, maxChars: number): string[] {
+  const out: string[] = [];
+  for (let from = 0; from < line.length; ) {
+    let to = Math.min(from + maxChars, line.length);
+    if (to < line.length && line.codePointAt(to - 1)! > 0xffff) to--;
+    const part = line.slice(from, to);
+    if (!isBlank(part)) out.push(part);
+    from = to;
+  }
+  return out;
+}
+
+// Chunk a markdown/plain-text document. Returns [] for input without text: empty, whitespace, or
+// headings alone.
 export function chunkMarkdown(text: string, opts: { maxChars?: number } = {}): DocChunk[] {
   const maxChars = opts.maxChars ?? DEFAULT_MAX_CHARS;
   const chunks: DocChunk[] = [];
-  let ix = 0;
   for (const sec of sections(text)) {
-    // Trailing blank lines belong to no chunk: they would push endLine past the last line
-    // that actually holds content, and a citation would open below the passage.
-    let n = sec.lines.length;
-    while (n > 0 && sec.lines[n - 1]!.trim() === "") n--;
-    const kept = sec.lines.slice(0, n);
-    const content = kept.join("\n").replace(/\s+$/, "");
-    if (content.length <= maxChars) {
-      if (content.trim() !== "") {
-        chunks.push({
-          chunkIx: ix++,
-          headingPath: sec.headingPath,
-          startLine: sec.startLine,
-          endLine: sec.startLine + n - 1,
-          content,
-        });
-      }
-      continue;
-    }
-    for (const p of packParagraphs(kept, sec.startLine, maxChars)) {
-      chunks.push({
-        chunkIx: ix++,
-        headingPath: sec.headingPath,
-        startLine: p.startLine,
-        endLine: p.endLine,
-        content: p.content,
-      });
+    for (const piece of splitSection(sec, maxChars)) {
+      chunks.push({ chunkIx: chunks.length, headingPath: sec.headingPath, ...piece });
     }
   }
   return chunks;

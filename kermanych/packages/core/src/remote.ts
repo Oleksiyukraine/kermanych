@@ -7,7 +7,7 @@
 
 import type { RpcExtensionUIRequest, RpcExtensionUIResponse, Session, SessionStatus, ToolDetail, ToolStat, TranscriptEntry } from "./types";
 import type { ApiErrorCode, ApiErrorParams, Locale } from "./i18n-codes";
-import { awaitsReply } from "./status";
+import { awaitsReply, turnFailed } from "./status";
 
 // ── Knobs ───────────────────────────────────────────────────────────────────
 
@@ -123,6 +123,8 @@ export type RemoteSession = {
   awaitsOperator?: true;
   /** …and that turn ended on a question or a request to them (status.ts `awaitsReply`). */
   awaitingReply?: true;
+  /** `stopped` by an error of the model's provider, not by the operator (status.ts `turnFailed`). */
+  turnFailed?: true;
 };
 
 export type RemoteProject = { id: string; name: string; color?: string };
@@ -197,6 +199,7 @@ export function toRemoteSession(s: Session): RemoteSession {
     ...(s.pendingUiRequest && !s.native ? { pendingUiRequest: s.pendingUiRequest } : {}),
     ...(awaitsOperator(s) ? { awaitsOperator: true as const } : {}),
     ...(awaitsReply(s) ? { awaitingReply: true as const } : {}),
+    ...(turnFailed(s) ? { turnFailed: true as const } : {}),
   };
 }
 
@@ -214,15 +217,17 @@ export function awaitsOperator(s: Session): boolean {
 
 /**
  * Which push a status transition earns, if any (decision 4): into `waiting_input`, into
- * `error`/`conflict`, or a turn that settled while the agent worked (`thinking`/`tool`) into a
- * state that awaits the operator — `input` too when it ended on a question to them. A fork set idle
- * or a PR noticed on a settled session is no turn.
+ * `error`/`conflict`, or a turn that settled while the agent worked (`thinking`/`tool`): on an error
+ * of the model's provider (`turnFailed`), or in a state that awaits the operator — `input` too when
+ * it ended on a question to them. A fork set idle or a PR noticed on a settled session is no turn.
  */
 export function remotePushKind(prev: SessionStatus | undefined, next: Session): RemotePush["kind"] | undefined {
   const status = next.status;
   if (prev === status) return undefined;
   if (status === "waiting_input") return "input";
   if ((status === "error" || status === "conflict") && prev !== "error" && prev !== "conflict") return "error";
-  if ((prev === "thinking" || prev === "tool") && awaitsOperator(next)) return awaitsReply(next) ? "input" : "turn";
+  if (prev !== "thinking" && prev !== "tool") return undefined;
+  if (turnFailed(next)) return "error";
+  if (awaitsOperator(next)) return awaitsReply(next) ? "input" : "turn";
   return undefined;
 }
