@@ -328,7 +328,7 @@ export {
   type DocsGateRepo,
   type DocsRepo,
 } from "./doc-policy";
-export { chunkMarkdown, type DocChunk } from "./doc-chunk";
+export { chunkMarkdown, DOC_CHUNKER_VERSION, type DocChunk } from "./doc-chunk";
 export {
   DEFAULT_HELPERS,
   expandHelpers,
