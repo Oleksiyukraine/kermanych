@@ -51,6 +51,7 @@ import {
   refineStepsPrompt,
   scenarioRunActions,
   testRunRefusal,
+  turnFailed,
   worktreeDir,
   type DraftedSteps,
   type ImageInput,
@@ -445,7 +446,7 @@ export class TestingService implements OnModuleInit, OnModuleDestroy {
       if (e.type !== "session_update" || e.session.id !== sid) return;
       const status = e.session.status;
       if (status === "done" || status === "in_review") void this.end(d, "done");
-      else if (status === "error") void this.end(d, "error", e.session.error || "the agent stopped with an error");
+      else if (status === "error" || turnFailed(e.session)) void this.end(d, "error", e.session.error || "the agent stopped with an error");
       else if (status === "stopped" || status === "merged") void this.end(d, "stopped");
     });
   }

@@ -997,6 +997,7 @@ const statusLineSamples: { label: string; session: Session; loop?: PrLoopState; 
   { label: 'error · sign-in', session: lineSession({ status: 'error', errorCode: 'omp_not_authenticated' }) },
   { label: 'conflict', session: lineSession({ status: 'conflict' }) },
   { label: 'stopped', session: lineSession({ status: 'stopped', lastActivityAt: minutesAgo(12) }) },
+  { label: 'stopped · provider error', session: lineSession({ id: 'line-turn-failed', status: 'stopped', restartHold: 'failed', error: '400 The model `nope` is not valid (type=invalid_request_error)', lastActivityAt: minutesAgo(2) }) },
   { label: 'done', session: lineSession({ status: 'done' }) },
   { label: 'done · question', session: lineSession({ status: 'done', awaitingReply: { text: t('kit.gallery.awaitingReply'), since: minutesAgo(5) } }) },
   { label: 'in_review', session: review },
@@ -1302,6 +1303,7 @@ const logSamples: TranscriptEntry[] = [
   { kind: 'notice', id: '7', at: nowMs, level: 'info', text: t('kit.gallery.logSamples.notice7') },
   { kind: 'notice', id: '8', at: nowMs, level: 'warn', text: t('kit.gallery.logSamples.notice8') },
   { kind: 'notice', id: '9', at: nowMs, level: 'error', text: t('kit.gallery.logSamples.notice9') },
+  { kind: 'notice', id: '9a', at: nowMs, level: 'warn', code: 'turn_failed_reason', text: '', params: { reason: '400 The model `nope` is not valid (type=invalid_request_error)' } },
   // `turn` is ledger data for block summaries — it renders nothing, by design.
   { kind: 'turn', id: '10', at: nowMs, model: 'claude-opus-5', ms: 21_300 },
 ];

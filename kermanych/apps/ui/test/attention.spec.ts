@@ -106,6 +106,10 @@ describe('attentionViews', () => {
     expect(map.has('p1')).toBe(false);
   });
 
+  it('marks a stop by an error of the model’s provider as a failure', () => {
+    expect(attentionViews([session({ id: 'a', status: 'stopped', restartHold: 'failed' })], () => false).all.get('p1')).toEqual({ input: 0, error: 1, running: 0, result: 0 });
+  });
+
   // A fork follows its parent's bucket: once the parent is merged, the discussion hanging
   // off it is history, whatever its own status says.
   it('drops a fork of a completed parent but keeps a fork of a live one', () => {
@@ -183,6 +187,12 @@ describe('isYourTurnEvent', () => {
     expect(isYourTurnEvent('done', session({ id: 'a', status: 'done' }), noParent)).toBe(false);
     expect(isYourTurnEvent('done', session({ id: 'a', status: 'thinking' }), noParent)).toBe(false);
     expect(isYourTurnEvent('thinking', session({ id: 'a', status: 'stopped' }), noParent)).toBe(false);
+    // An error of the model's provider ended the turn: only as it happens, not on a wake of that session.
+    const failed = session({ id: 'a', status: 'stopped', restartHold: 'failed' });
+    expect(isYourTurnEvent('thinking', failed, noParent)).toBe(true);
+    expect(isYourTurnEvent('thinking', { ...failed, loopTurn: true }, noParent)).toBe(true);
+    expect(isYourTurnEvent('stopped', failed, noParent)).toBe(false);
+    expect(isYourTurnEvent('error', failed, noParent)).toBe(false);
     expect(isYourTurnEvent('in_review', session({ id: 'a', status: 'merged' }), noParent)).toBe(false);
   });
 

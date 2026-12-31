@@ -234,7 +234,9 @@ only omp is checked.
 
 When the subscription's rate-limit window runs out (Anthropic answers `429 rate_limit_error` with a
 `retry-after`; omp itself retries waits of up to 5 minutes and gives up on longer ones), a managed
-session's turn no longer settles at «готово» (spec: `docs/specs/2026-12-03-usage-limit-pause.md`):
+session's turn no longer settles at «готово» (spec: `docs/specs/2026-12-03-usage-limit-pause.md`).
+Any other error of the provider stops the turn instead of pausing it
+([interrupted turns](#interrupted-turns)):
 
 - **It pauses.** The session rests at `paused_limit` («пауза на ліміті»), its card in «В роботі».
   It holds no agent slot, so other work can start. The log says when it continues; the status line
@@ -319,6 +321,14 @@ its log back, and does not finish the work (spec:
 - **The agent's process died mid-turn.** The session reads «помилка»; the wake after it rests it at
   «зупинено», and the log says that the process cut the turn and what it reported (its words are kept
   until the app restarts).
+- **An error of the model's provider ended the turn** — a model it refuses, a provider that is down, a
+  stream that broke once omp's own retries ran out (spec:
+  `docs/specs/2026-12-31-stop-session-on-provider-error.md`). The session rests at «зупинено», not at
+  «готово», with the provider's words in the log and in the status line's tooltip, and Kermanych does
+  not try again by itself. It counts as a failure where you are told of one: the red dot, the top of
+  «Агенти», the Dock and the pop-up, a notification on the phone. «Створити ПР» or «Закоміти» that
+  was under way goes on with the next turn. A «Посіпака» or a «Розклад» run ends as failed with that
+  text, «Ревізор»'s check ends like one whose reviewer crashed, and a «Тестування» run as an error.
 - **«Перезапустити» on a stalled turn** starts a fresh process and rests the session at «зупинено»
   with a note in the log. Nothing goes on by itself: a turn that hangs every time would hang again.
 - **A wake or a launch that failed with no turn cut** leaves «помилка», and the next successful wake
@@ -659,7 +669,7 @@ most urgent state shows, and hovering the row lists all of them:
 | --- | --- |
 | pulsing orange pill with a number | agents waiting for your answer: an open form or step, or a turn that ended on a question in plain text |
 | blue pill with a number | agents running |
-| red dot | an agent failed or hit a merge conflict |
+| red dot | an agent failed, was stopped by an error of the model's provider, or hit a merge conflict |
 | orange ring | an agent finished (`done` or a PR in review) without asking you anything, and you have not opened it since |
 | nothing | nothing going on — no live agents, nothing unread |
 
@@ -723,9 +733,10 @@ they filter, not in the sidebar:
 
 - «Агенти» — every agent that exists and is not closed out: working, asking you, finished
   but not merged or retired, stopped, crashed or in conflict. The ones that need you
-  (`waiting_input`, `error`, `conflict`) come first, then the rest; both parts in launch
-  order, so agents working at the same time never trade places. A discussion or review
-  branch, and the executor of a [delegated task](#delegated-tasks-доручення), stays under its
+  (`waiting_input`, `error`, `conflict`, a turn
+  [the model's provider ended with an error](#interrupted-turns)) come first, then the rest;
+  both parts in launch order, so agents working at the same time never trade places. A discussion
+  or review branch, and the executor of a [delegated task](#delegated-tasks-доручення), stays under its
   parent and lifts it to the top when it is the one asking. Under a workspace scope a project
   with such an agent leads.
 - «Завершені» — merged and set-aside agents, the history; no count on the tab.
@@ -3321,11 +3332,11 @@ developer's machine. The direction is always task → session.
      pressing it again makes no second one.
    - **The PR opens either way.** After the check the PR turn goes out with a `## Review`
      section Kermanych wrote, which the agent puts into the description unchanged: what was
-     found, what was fixed, and first of all what stayed open. A reviewer that crashes, gives
-     no verdict or runs past 30 minutes does not hold the PR back — it opens with a note that
-     no review happened. Only your own move ends a check with nothing after it: a message to
-     the agent, or ■ on either session. A restart of the app ends a running check as «не
-     відбулася»; press «Створити ПР» again.
+     found, what was fixed, and first of all what stayed open. A reviewer that crashes, is
+     stopped by an error of the model's provider, gives no verdict or runs past 30 minutes does
+     not hold the PR back — it opens with a note that no review happened. Only your own move ends
+     a check with nothing after it: a message to the agent, or ■ on either session. A restart of
+     the app ends a running check as «не відбулася»; press «Створити ПР» again.
    - **A PR the agent opens by itself.** An agent whose task says «open a PR» calls
      `open_pull_request` in its first turn. On a branch the check is due for the tool opens
      nothing: it asks the agent to end its turn, and Kermanych then goes on exactly as if you had
@@ -3800,9 +3811,9 @@ request with nobody watching.
   the board and in the session) reads «Перед «Посіпакою» <дата>: файли з доказів змінено на базі —
   N комітів» with the commits. A finding whose evidence names no file gets no check.
 - **When it pauses.** Two failed runs in a row pause it on this machine: a launch that fails,
-  a crash, a turn that ends without a verdict, a `ready` with no changes or without a PR, a
-  `not_needed` that left changes, or a card that runs past 2 hours. A turn the plan's usage limit
-  cut is none of these: the session waits for the reset and continues
+  a crash, a turn an error of the model's provider ended, a turn that ends without a verdict, a
+  `ready` with no changes or without a PR, a `not_needed` that left changes, or a card that runs
+  past 2 hours. A turn the plan's usage limit cut is none of these: the session waits for the reset and continues
   ([«Пауза на ліміті»](#plan-usage-limit-пауза-на-ліміті)), and neither is a turn a restart of the
   app cut: the run goes on where it was
   ([«Продовжити після перезапуску»](#restart-продовжити-після-перезапуску)). A signed-out AI provider
@@ -4792,7 +4803,8 @@ else sees them and nothing is written to the cloud apart from a run's hidden boa
 - **A scheduled agent only analyses.** It reads, runs tests and the preview and reports; it never
   commits or opens a pull request, cannot ask you anything, and stops at «Посіпака»'s time cap. A
   run the plan's usage limit stops waits for the reset, or is skipped when the next occurrence comes
-  first ([«Пауза на ліміті»](#plan-usage-limit-пауза-на-ліміті)). A run a restart of the app cut is
+  first ([«Пауза на ліміті»](#plan-usage-limit-пауза-на-ліміті)). A run another error of the model's
+  provider ends is recorded as failed, with the provider's words. A run a restart of the app cut is
   continued — or, without a project, run again once — unless the next occurrence is already due
   ([«Продовжити після перезапуску»](#restart-продовжити-після-перезапуску)).
   The first line of its answer is the slip's summary; ideas and bugs arrive as findings. Each run

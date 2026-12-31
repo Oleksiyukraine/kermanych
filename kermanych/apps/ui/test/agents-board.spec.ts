@@ -191,9 +191,11 @@ describe('agentsOrder', () => {
       session({ id: 'stopped', status: 'stopped', createdAt: at(6) }),
       // Asked in plain text and ended its turn (docs/specs/2026-12-29-awaiting-reply.md).
       session({ id: 'asked', status: 'done', createdAt: at(0), awaitingReply: { text: 'Так?', since: at(0) } }),
+      // Stopped by an error of the model's provider, not by the operator.
+      session({ id: 'failed-turn', status: 'stopped', restartHold: 'failed', createdAt: at(7) }),
     ];
     expect(agentsOrder(rows).map((s) => s.id)).toEqual([
-      'merge', 'asking', 'old-crash', 'asked',
+      'failed-turn', 'merge', 'asking', 'old-crash', 'asked',
       'stopped', 'working', 'old-done',
     ]);
   });

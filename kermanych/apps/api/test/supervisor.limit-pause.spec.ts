@@ -160,7 +160,7 @@ describe("a turn the plan's usage limit cut", () => {
     expect(notices(a.id).at(-1)).toMatchObject({ code: "usage_limit_paused", level: "warn", params: { time: expect.stringMatching(/^\d\d:\d\d$/) } });
   });
 
-  it("settles done as before on any other error", async () => {
+  it("is no pause on any other error of the provider: that one stops the session", async () => {
     const { launch, row } = make();
     const a = await launch("a");
     instances[0].emit({ type: "agent_start" } as RpcEvent);
@@ -169,7 +169,7 @@ describe("a turn the plan's usage limit cut", () => {
       message: { role: "assistant", stopReason: "error", errorMessage: "Anthropic stream error (overloaded_error): Overloaded" },
     } as unknown as RpcEvent);
     instances[0].emit({ type: "agent_end", isTerminal: true } as unknown as RpcEvent);
-    expect(row(a.id).status).toBe("done");
+    expect(row(a.id)).toMatchObject({ status: "stopped", restartHold: "failed" });
     expect(row(a.id).limitPause).toBeUndefined();
   });
 

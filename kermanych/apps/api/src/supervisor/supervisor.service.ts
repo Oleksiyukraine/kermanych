@@ -71,6 +71,11 @@ import {
   mayDelegate,
   finalReply,
   limitStopOf,
+  turnErrorOf,
+  TURN_ERROR_UNKNOWN,
+  turnFailed,
+  type TurnError,
+  type LimitStopMessage,
   limitClock,
   LIMIT_AUTO_RESUME_MAX,
   LIMIT_RESUME_GRACE_MS,
@@ -457,6 +462,9 @@ type Live = {
   // «Пауза на ліміті» (docs/specs/2026-12-03-usage-limit-pause.md): the plan's usage limit cut the
   // turn's last assistant message. Read and cleared by the terminal `agent_end`.
   limitStop?: LimitStop;
+  // An error of the model's provider ended the turn's last assistant message
+  // (docs/specs/2026-12-31-stop-session-on-provider-error.md). Read and cleared like `limitStop`.
+  turnError?: TurnError;
   // «Продовжити після перезапуску» (docs/specs/2026-12-05-resume-agents-after-restart.md): the
   // row's `turnOpenAt` is written for the turn this child runs. Set by its first frame, cleared
   // by its terminal `agent_end`.
@@ -886,9 +894,11 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
   // waiting session into an api that is going away, and that child would outlive it.
   private destroyed = false;
 
-  // What the child said as it died mid-turn, for the note under a `died` row's log. Memory only:
-  // after a restart of the app the note says that the process exited, without its words.
-  private deathReasons = new Map<string, string>();
+  // Why a row holds an unfinished turn, in words, for the note under its log: what a child said as it
+  // died mid-turn (`died`), what the model's provider answered (`failed`). Memory only: after a
+  // restart of the app a `died` note says that the process exited, without its words; a `failed`
+  // one reads them again in omp's history (recallTurnError).
+  private holdReasons = new Map<string, string>();
 
   // The sessions whose card launch is under way (taskLaunching).
   private taskLaunches = new Set<string>();
@@ -1276,6 +1286,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     else {
       const l: Partial<Session> = this.map.get(s.id)?.live ?? {};
       merged = { ...s, ...l, status: l.status ?? s.status };
+      const reason = turnFailed(merged) ? this.holdReasons.get(s.id) : undefined;
+      if (reason) merged.error = reason;
     }
     // A form or step kept through a restart: the session waits on the operator until it is
     // answered, whatever a child woken to read the log says (doResume rests it at `done`).
@@ -4222,6 +4234,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
   // A session's log out of omp's history. An opening may name the session whose task its row shows
   // (withOpeningAddendum): a fork's history names the session it was forked from.
   private historyTranscript(id: string, messages: unknown[]) {
+    this.recallTurnError(id, messages);
     return messagesToTranscript(messages, { skillSource: this.skillSource(id), taskOf: (sessionId) => this.registry.getSession(sessionId)?.task });
   }
 
@@ -4386,10 +4399,14 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
       this.clearReply(id);
       this.releaseHold(id);
     }
-    // «Пауза на ліміті»: whether the plan's usage limit cut the turn is told by its last assistant message.
+    // Whether the plan's usage limit («Пауза на ліміті») or another error of the provider ended the
+    // turn is told by its last assistant message.
     if (e.type === "message_end") {
       const m = (e as Extract<RpcEvent, { type: "message_end" }>).message;
-      if (m?.role === "assistant") l.limitStop = limitStopOf(m);
+      if (m?.role === "assistant") {
+        l.limitStop = limitStopOf(m);
+        l.turnError = turnErrorOf(m);
+      }
     }
     // One reducer for the live stream and for rehydrated history, so a session that
     // streamed and the same session after a reload produce identical entries.
@@ -4492,6 +4509,12 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
       const limit = l.limitStop;
       l.limitStop = undefined;
       const paused = limit !== undefined && row !== undefined;
+      // …nor is one an error of the provider ended: it rests at `stopped`, for the operator to
+      // continue (failTurn). A stop of the operator's or the app's quit that omp words as an error
+      // stays what it is.
+      const failure = l.turnError;
+      l.turnError = undefined;
+      const failed = !paused && failure !== undefined && row !== undefined && !l.operatorStop && !this.destroyed;
       let settled: Session["status"] = "paused_limit";
       let review = false;
       // A «Посіпака» run goes on with its docs or PR turn: its work is not over (onMinionTurnEnd).
@@ -4503,6 +4526,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
         // of docs/specs/2026-12-22-agent-team-workflow.md): the check ends, the PR turn goes out.
         const checked = this.checkOf.get(id);
         if (checked) void this.endCheck(checked, "failed", { reason: "reviewer_error", detail: "the plan's usage limit stopped the reviewer" });
+      } else if (failed) {
+        this.failTurn(id, l, failure);
       } else {
         // A turn the operator opened with «Створити ПР» settles at `in_review` once the branch
         // actually has a pull request — a PR URL has surfaced in this session's output. The
@@ -4561,18 +4586,18 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
       // that was aborted and will never send its end frame. Without this the maps only shrink.
       l.toolStarted.clear();
       l.toolArgs.clear();
-      // A paused turn only follows a renamed branch: the conflict and base checks belong to the
-      // turn that ends the work, and a `conflict` written now would lose the pause.
-      if (paused) void this.syncBranch(id).catch(() => {});
+      // A paused or failed turn only follows a renamed branch: the conflict and base checks belong to
+      // the turn that ends the work, and a `conflict` written now would lose the pause or the stop.
+      if (paused || failed) void this.syncBranch(id).catch(() => {});
       else
         void this.checkTurnEnd(id, settled, review).catch((err: unknown) =>
           console.warn(`[supervisor] turn-end check skipped for session ${id}: ${(err as Error).message}`),
         );
       // «Синергія»: what the turn changed becomes one checkpoint (docs/specs/2026-11-06-synergy.md,
       // decision 4). Its requests are taken now, so a message that starts the next turn while
-      // git runs lands in the next checkpoint. A paused turn keeps its requests for the turn that
-      // continues it.
-      if (row?.synergy && !paused) {
+      // git runs lands in the next checkpoint. A paused or failed turn keeps its requests for the
+      // turn that continues it.
+      if (row?.synergy && !paused && !failed) {
         const asks = this.synergyAsks.get(id) ?? [];
         this.synergyAsks.delete(id);
         void this.synergySerial(id, () => this.checkpointSynergy(id, asks)).catch((err: unknown) => this.synergyCheckpointFailed(id, asks, err));
@@ -6710,7 +6735,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     browserHost()?.close(id);
     this.browser?.revoke(id);
     this.registry.removeSession(id);
-    this.deathReasons.delete(id);
+    this.holdReasons.delete(id);
     this.forgetMinionRun(id);
     this.synergyAsks.delete(id);
     this.events.next({ type: "session_removed", sessionId: id });
@@ -8552,17 +8577,42 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
   }
 
   // The session's last turn is unfinished: why, on the row, so every wake rests it at `stopped`
-  // (restAfterWake) and its log says so (restartCutNotice). `reason`: what a child that died said.
+  // (restAfterWake) and its log says so (restartCutNotice). `reason`: what a child that died, or the
+  // provider that failed, said.
   private holdTurn(id: string, hold: RestartHold, reason?: string): void {
     this.registry.setRestartHold(id, hold);
-    if (reason) this.deathReasons.set(id, reason);
-    else this.deathReasons.delete(id);
+    if (reason) this.holdReasons.set(id, reason);
+    else this.holdReasons.delete(id);
   }
 
   // …until a message goes in or a turn runs.
   private releaseHold(id: string): void {
-    this.deathReasons.delete(id);
+    this.holdReasons.delete(id);
     if (this.registry.getSession(id)?.restartHold) this.registry.setRestartHold(id, undefined);
+  }
+
+  // An error of the model's provider ended the turn (docs/specs/2026-12-31-stop-session-on-provider-error.md):
+  // omp has retried as often as it saw fit, so the session rests at `stopped` until the operator goes
+  // on, its PR flags armed for that turn. The unattended work behind it ends the way a death ends it:
+  // the minion or scheduled run has failed, and a reviewer's check goes on without a review.
+  private failTurn(id: string, l: Live, error: TurnError): void {
+    l.replyAsk = undefined;
+    this.holdTurn(id, "failed", error.reason);
+    this.settleStopped(id);
+    this.appendEntry(id, this.noticeEntry(this.holdNotice(id, "failed"), "warn"));
+    const reason = error.reason ?? TURN_ERROR_UNKNOWN;
+    this.onMinionDeath(id, reason, false, true);
+    this.endScheduleRun(id, { outcome: "failed", detail: reason });
+    const checked = this.checkOf.get(id);
+    if (checked) void this.endCheck(checked, "failed", { reason: "reviewer_error", detail: reason });
+  }
+
+  // The provider's words outlive the app in omp's own history: a `failed` row whose reason this
+  // process does not know takes it from the history its log is built of.
+  private recallTurnError(id: string, messages: readonly unknown[]): void {
+    if (this.holdReasons.has(id) || this.registry.getSession(id)?.restartHold !== "failed") return;
+    const reason = turnErrorOf((messages as readonly LimitStopMessage[]).findLast((m) => m.role === "assistant"))?.reason;
+    if (reason) this.holdReasons.set(id, reason);
   }
 
   // What becomes of a turn the restart cut. `resume`: Kermanych continues it. A hold: it is not
@@ -8659,8 +8709,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
   }
 
   // What the log says of an unfinished turn (decision 8): one the restart cut and nothing continued,
-  // one whose child died, one the operator restarted. Synthesised where the log is built — after a
-  // wake's rehydrate, after a native session's history — so a fixed id is enough.
+  // one whose child died, one the operator restarted, one the provider's error ended. Synthesised
+  // where the log is built — after a wake's rehydrate, after a native session's history — so a fixed
+  // id is enough; the live log of a failed turn gets its own row at once (failTurn).
   private restartCutNotice(id: string, hold: RestartHold): TranscriptEntry {
     const notice = this.holdNotice(id, hold);
     return { kind: "notice", id: "restart-cut", at: this.stamp(), level: "warn", text: notice.text, code: notice.code, ...(notice.params ? { params: notice.params } : {}) };
@@ -8678,9 +8729,14 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
       case "setting":
         return { text: `Перезапуск Керманича обірвав цей хід. Автопродовження вимкнено в налаштуваннях — ${next}`, code: "restart_cut_off" };
       case "died": {
-        const reason = this.deathReasons.get(id);
+        const reason = this.holdReasons.get(id);
         const text = `Процес агента завершився посеред ходу й обірвав його — ${next}`;
         return reason ? { text: `${text} Причина: ${reason}`, code: "turn_died_reason", params: { reason } } : { text, code: "turn_died" };
+      }
+      case "failed": {
+        const reason = this.holdReasons.get(id);
+        const text = `Хід обірвала помилка провайдера моделі — ${next}`;
+        return reason ? { text: `${text} Помилка: ${reason}`, code: "turn_failed_reason", params: { reason } } : { text, code: "turn_failed" };
       }
       case "restarted":
         return { text: `Агента перезапущено посеред ходу, хід не закінчено — ${next}`, code: "turn_restarted" };
@@ -9208,13 +9264,15 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
   }
 
   // The child died (wireLive's onExit flipped the row to `error`). A run that already waits on
-  // a person, or that the operator is restarting, does not fail by it.
-  private onMinionDeath(id: string, reason: string, signedOut: boolean): void {
+  // a person, or that the operator is restarting, does not fail by it. Also a turn the provider's
+  // error ended (failTurn): its conversation goes on in the same child, so `keepVerdict` leaves what
+  // the run had reported for the turn that continues it, as a pause on the usage limit does.
+  private onMinionDeath(id: string, reason: string, signedOut: boolean, keepVerdict = false): void {
     const run = this.minionRun(id);
     if (!run || run.phase === "idle") return;
     run.phase = "idle";
     // A verdict the dead turn reported never reached its end: the operator's next turn starts clean.
-    run.verdict = undefined;
+    if (!keepVerdict) run.verdict = undefined;
     void this.recordMinionResult(id, { outcome: "failed", code: "session_error", ...(reason ? { reason } : {}) }, "failure", signedOut);
   }
 
