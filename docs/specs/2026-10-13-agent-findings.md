@@ -1,6 +1,7 @@
 # «Знахідки»: agents report side findings, the operator files them as tasks
 
 > Superseded in part by docs/specs/2026-12-27-no-findings-limit.md: a session has no limit on open findings (decision 7).
+> Superseded in part by docs/specs/2026-12-31-findings-resolve-on-merge.md: a dismissal can be undone («Відхилити», «Out of scope»).
 
 - **Date:** 2026-10-13
 - **Scope:** `packages/core` (finding shape, description renderer), `apps/api` (registry table,

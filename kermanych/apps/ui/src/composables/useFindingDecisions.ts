@@ -1,7 +1,8 @@
 // The decisions on a list of «Знахідки» (docs/specs/2026-10-13-agent-findings.md), shared by a
 // session's «Знахідки» tab (SessionFindings.vue) and the project-wide inbox on «Дошка»
-// (FindingsInbox.vue): «Відхилити» per row, «Створити задачу →» through the task editor
-// (components/tasks/TaskEditor.vue), and the names of the board cards filed findings became.
+// (FindingsInbox.vue): «Відхилити» and «Повернути до відкритих» per row, «Створити задачу →» through
+// the task editor (components/tasks/TaskEditor.vue), and the names of the board cards filed
+// findings became.
 //
 // The card / issue is created by the editor, under the operator's own JWT or tracker token, and
 // only then is the target reported to the api — so a failed create leaves the finding open. A
@@ -37,8 +38,9 @@ export function useFindingDecisions<F extends AgentFinding>(list: Ref<F[]>, sour
     return projects.byId.get(id)?.name ?? store.projects.find((p) => p.id === id)?.name;
   }
 
+  // Where a closed finding had gone is absent from a reopened one, so it must not survive the merge.
   function replace(updated: AgentFinding): void {
-    list.value = list.value.map((x) => (x.id === updated.id ? { ...x, ...updated } : x));
+    list.value = list.value.map((x) => (x.id === updated.id ? { ...x, target: undefined, prs: undefined, notNeeded: undefined, ...updated } : x));
   }
 
   // «Відхилити», per finding: the pressed row spins, a failure is a toast.
@@ -47,6 +49,12 @@ export function useFindingDecisions<F extends AgentFinding>(list: Ref<F[]>, sour
     if (!f) return;
     replace(await api.dismissFinding(f.sessionId, f.id));
     trackFeature('finding_dismissed', { finding_kind: f.kind });
+  });
+
+  // «Повернути до відкритих» on any closed finding: resolved by its card, by a triage, or dismissed.
+  const reopenAction = useKeyedAction(async (findingId: string) => {
+    const f = list.value.find((x) => x.id === findingId);
+    if (f) replace(await api.reopenFinding(f.sessionId, f.id));
   });
 
   // The operator's decision on what a triage found solved (docs/specs/2026-12-30-findings-triage.md,
@@ -112,5 +120,5 @@ export function useFindingDecisions<F extends AgentFinding>(list: Ref<F[]>, sour
     });
   }
 
-  return { dismissAction, decideTriage, triageAction, cardTitles, projectName, openFile };
+  return { dismissAction, reopenAction, decideTriage, triageAction, cardTitles, projectName, openFile };
 }

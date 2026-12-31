@@ -89,7 +89,7 @@ export function earlierFindingsBlock(findings: readonly AgentFinding[]): string 
   if (!findings.length) return "";
   return [
     "\n\n## Findings earlier runs reported",
-    "What the earlier runs of this task already reported through `report_finding`, newest first. Do not report them again; a dismissed one was turned down by the operator.",
+    "What the earlier runs of this task already reported through `report_finding`, newest first. Do not report them again; a dismissed one was turned down by the operator. A resolved one that you still see in code that has the fix is the exception: report it with `duplicateOf` set to its id (`list_findings` gives it), and it opens again.",
     findings.map((f) => `- ${findingLine(f)}`).join("\n"),
   ].join("\n\n");
 }

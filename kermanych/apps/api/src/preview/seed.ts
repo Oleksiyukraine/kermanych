@@ -1,7 +1,7 @@
 // apps/api/src/preview/seed.ts
 import { randomUUID } from "node:crypto";
 import type { RegistryService } from "../registry/registry.service";
-import type { ReviewCheck, SessionStatus, Usage } from "@kermanych/core";
+import type { FindingReport, ReviewCheck, SessionStatus, Usage } from "@kermanych/core";
 
 // Demo data for a Kermanych-on-Kermanych preview. The previewed api boots on a fresh,
 // isolated DB (KERMANYCH_DB in the repository's .kermanych/preview.json), so without this the
@@ -236,6 +236,38 @@ export function seedDemo(registry: RegistryService): void {
     evidence: ["src/list/paginate.ts:31"],
     acceptanceCriteria: ["Друга сторінка відкривається при 20 рядках"],
   });
+
+  // What became of findings whose card is done (docs/specs/2026-12-31-findings-resolve-on-merge.md):
+  // fixed by a merged PR, closed by «Посіпака» as no longer relevant, and one that came back.
+  const overCard = (sessionId: string, report: FindingReport, by: { prs: string[] } | { notNeeded: string }) => {
+    const f = registry.addFinding(sessionId, report);
+    const taskId = randomUUID();
+    registry.resolveFinding(sessionId, f.id, { status: "filed", target: { kind: "board", taskId } });
+    registry.resolveFindingsOfTask(taskId, by);
+    return f.id;
+  };
+  overCard(legacy, {
+    title: "Пошук не екранує спецсимволи в запиті",
+    kind: "bug",
+    context: "Запит «50%» шукає все: `%` іде в LIKE без екранування.",
+    evidence: ["src/search/query.ts:22"],
+    acceptanceCriteria: ["Запит «50%» знаходить лише рядки з «50%»"],
+  }, { prs: ["https://github.com/acme/web/pull/207"] });
+  overCard(legacy, {
+    title: "Дубль стилів кнопки в модалці видалення",
+    kind: "tech-debt",
+    context: "Модалка має власну копію стилів кнопки.",
+    evidence: ["src/modals/delete.scss:9"],
+    acceptanceCriteria: ["Модалка бере спільну кнопку"],
+  }, { notNeeded: "Модалку переписано на спільну кнопку раніше: src/modals/delete.tsx:14 імпортує `Button`, файлу delete.scss на базовій гілці вже немає." });
+  const back = overCard(legacy, {
+    title: "Кошик губить товар після оновлення сторінки",
+    kind: "bug",
+    context: "Після F5 останній доданий товар зникає з кошика.",
+    evidence: ["src/cart/store.ts:48"],
+    acceptanceCriteria: ["Кошик однаковий до й після оновлення сторінки"],
+  }, { prs: ["https://github.com/acme/web/pull/198"] });
+  registry.addFindingSighting(back, merged, ["src/cart/store.ts:61 — persist() не чекає на запис"]);
 
   // «Розбір знахідок» (docs/specs/2026-12-30-findings-triage.md): what a triage left behind — a bug
   // fixed meanwhile and one whose code is gone, both waiting for the operator, one fixed in part, and a

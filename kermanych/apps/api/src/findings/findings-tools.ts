@@ -17,6 +17,7 @@ import {
   FINDING_TITLE_MAX,
   agentLanguageEnglishName,
   findingMatches,
+  findingRecurred,
   findingSeenBy,
   findingText,
   similarFindings,
@@ -36,11 +37,26 @@ const READ_MAX = 10;
 // How many similar findings a refused report names (decision 4).
 const SIMILAR_NAMED = 3;
 
-/** One finding as an agent reads it: `[status → where] (kind) title`. */
+// Before a resolved finding is reported again: an older branch still has the problem the merge fixed.
+const RESOLVED_AGAIN =
+  "A resolved finding opens again when you name it in `duplicateOf`, so first make sure that the code you read already contains its fix: a branch older than the merge still has the problem.";
+
+/**
+ * One finding as an agent reads it: `[status → where] (kind) title`. What closed a resolved one tells
+ * its three ends apart: the merged pull requests, «no longer relevant», or a confirmed triage.
+ */
 export function findingLine(f: AgentFinding): string {
   const t = f.target;
-  const where = f.prs ? ` → ${f.prs.join(", ")}` : t?.kind === "jira" ? ` → Jira ${t.key}` : t?.kind === "plane" ? ` → Plane ${t.key}` : t?.kind === "board" ? " → board card" : "";
-  return `[${f.status}${where}] (${f.kind}) ${f.title}`;
+  const where = f.prs
+    ? ` → ${f.prs.join(", ")}`
+    : f.notNeeded
+      ? ", no longer relevant"
+      : f.status === "resolved" && !t
+        ? ", confirmed after a triage"
+        : t?.kind === "jira" ? ` → Jira ${t.key}` : t?.kind === "plane" ? ` → Plane ${t.key}` : t?.kind === "board" ? " → board card" : "";
+  const r = findingRecurred(f) ? f.recurrence : undefined;
+  const back = r ? `, came back after ${r.prs.length ? r.prs.join(", ") : r.notNeeded ? "it was closed as no longer relevant" : "it was confirmed as fixed"}` : "";
+  return `[${f.status}${where}${back}] (${f.kind}) ${f.title}`;
 }
 
 // The line plus what an agent needs to point at it: its id, the day it was reported, and how
@@ -65,8 +81,9 @@ export function findingTools(language: AgentLanguage | undefined) {
         "This holds while planning or interviewing too, because reporting changes no code. " +
         "If the problem partly overlaps your task, report the part outside it and raise only the overlap. " +
         "Report only what you saw in code or output, with `path:line` references or a reproduction command — no guesses, no style advice. " +
-        "Call list_findings first: it lists the findings of every session of this project, and you do not report anything already there, including dismissed findings. " +
+        "Call list_findings first: it lists the findings of every session of this project, and you do not report anything already there, including dismissed findings. The one exception is a resolved finding whose problem is still there. " +
         "If the project already has a finding like yours, the call is refused and names it: call again with the same fields plus `duplicateOf` when it is the same problem (your evidence joins it), or plus `distinct: true` when it is not. " +
+        `${RESOLVED_AGAIN} ` +
         `Write every field in ${name}; code, identifiers, file paths and commands stay as they are. ` +
         "Nothing is filed until the operator decides. " +
         "There is no limit on how many findings wait: each problem is its own finding, so do not merge different problems or leave a confirmed one out to keep the number down.",
@@ -91,7 +108,7 @@ export function findingTools(language: AgentLanguage | undefined) {
           suggestedFix: { type: "string", description: "Optional: a short idea of the fix." },
           duplicateOf: {
             type: "string",
-            description: "Only after a refusal named similar findings, or when list_findings shows the same problem: the id of that finding. Your evidence is added to it; no new finding is recorded.",
+            description: "Only after a refusal named similar findings, or when list_findings shows the same problem: the id of that finding. Your evidence is added to it; no new finding is recorded, and a resolved one opens again.",
           },
           distinct: { type: "boolean", description: "Only after a refusal named similar findings and none of them is the same problem: record yours as a new finding." },
         },
@@ -102,7 +119,9 @@ export function findingTools(language: AgentLanguage | undefined) {
     {
       name: "list_findings",
       description:
-        "The findings of this project, from every session, in every state: open (waiting for the operator), filed (with the board card, Jira key or Plane key it became), resolved (with the pull requests that were merged for it) and dismissed. " +
+        "The findings of this project, from every session, in every state: open (waiting for the operator), filed (with the board card, Jira key or Plane key it became), " +
+        "resolved (with the pull requests that were merged for it, or `no longer relevant` when an agent took it and found nothing left to do, or `confirmed after a triage`) and dismissed. " +
+        "`came back after …` marks one that was resolved until another session saw the problem again: the earlier fix did not hold. " +
         `This session's come first, then the other sessions' newest first (the latest ${PROJECT_FINDINGS_LISTED}); \`search\` finds older ones. ` +
         "Call it before report_finding so nobody reports the same problem twice.",
       inputSchema: {
@@ -131,16 +150,17 @@ export const FINDING_TOOL_NAMES: ReadonlySet<string> = new Set(findingTools(unde
 const text = (t: string, isError?: true): ToolResult => ({ content: [{ type: "text", text: t }], ...(isError ? { isError } : {}) });
 
 /**
- * One findings tool call for `sessionId`. `reported` is told after a finding is stored, so the
- * session's open counter reaches the operator at once. A refusal is a tool error the agent can
- * act on within its turn.
+ * One findings tool call for `sessionId`. `reported` is told the session that has one more open
+ * finding — the caller after a new report, the first reporter when its resolved one came back — so
+ * its counter reaches the operator at once. A refusal is a tool error the agent can act on within
+ * its turn.
  */
 export function callFindingTool(
   registry: RegistryService,
   sessionId: string,
   name: string,
   args: Record<string, unknown>,
-  reported: () => void,
+  reported: (sessionId: string) => void,
 ): ToolResult {
   const projectId = registry.sessionProjectId(sessionId);
   if (!projectId) return text("This session no longer exists.", true);
@@ -168,10 +188,11 @@ export function callFindingTool(
     if (!same || same.projectId !== projectId) return text(`Not recorded: this project has no finding ${duplicateOf.trim()}.`, true);
     if (same.sessionId === sessionId)
       return text(`Nothing recorded: finding ${same.id} was reported by this session already. Continue your current task.`);
-    registry.addFindingSighting(same.id, sessionId, v.report.evidence);
-    const seen = findingSeenBy(registry.getFinding(same.id)!);
+    const back = registry.addFindingSighting(same.id, sessionId, v.report.evidence);
+    if (back) reported(same.sessionId);
+    const now = registry.getFinding(same.id)!;
     return text(
-      `Added your evidence to finding ${same.id} (${findingLine(same)}); ${seen} sessions have seen it now. No new finding was recorded. Continue your current task.`,
+      `Added your evidence to finding ${now.id} (${findingLine(now)}); ${findingSeenBy(now)} sessions have seen it now. ${back ? "It was resolved and is open again: the operator sees that it came back." : "No new finding was recorded."} Continue your current task.`,
     );
   }
 
@@ -184,13 +205,14 @@ export function callFindingTool(
           ...like.map(findingRef),
           "If one of them is the same problem, call report_finding again with the same fields and `duplicateOf` set to its id: your evidence joins it, and the operator decides on one finding. " +
             "If yours is a different problem, call it again with `distinct: true`.",
+          ...(like.some((f) => f.status === "resolved") ? [RESOLVED_AGAIN] : []),
         ].join("\n"),
         true,
       );
   }
 
   const f = registry.addFinding(sessionId, v.report);
-  reported();
+  reported(sessionId);
   return text(
     `Recorded finding ${f.id}. The operator sees it in «Знахідки» (on the board and in this session) and decides whether it becomes a task. Continue your current task.`,
   );

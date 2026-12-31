@@ -12,6 +12,7 @@
       >
         <div class="findings__head">
           <span class="findings__title">{{ f.title }}</span>
+          <FindingRecurredMark v-if="findingRecurred(f)" />
           <span v-if="findingSeenBy(f) > 1" v-tip="t('agents.findings.seenByTip')" class="findings__seen mono">{{
             t('agents.findings.seenBy', { n: findingSeenBy(f) }, findingSeenBy(f))
           }}</span>
@@ -21,10 +22,10 @@
         <FindingFoot
           :finding="f"
           :card-title="f.target?.kind === 'board' ? cardTitles.get(f.target.taskId) : undefined"
-          :busy="dismissAction.busyFor(f.id) || triageAction.busyFor(f.id)"
+          :busy="dismissAction.busyFor(f.id) || reopenAction.busyFor(f.id)"
           @file="openFile(f)"
           @dismiss="dismissAction.run(f.id)"
-          @reopen="triageAction.run(f.id, 'undo')"
+          @reopen="reopenAction.run(f.id)"
         />
       </li>
     </ul>
@@ -40,12 +41,13 @@
 // with the project-wide inbox on «Дошка»).
 import { ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { findingSeenBy, type AgentFinding, type Session } from '@kermanych/core';
+import { findingRecurred, findingSeenBy, type AgentFinding, type Session } from '@kermanych/core';
 import { api } from '../../lib/api';
 import KTag from 'components/kit/KTag.vue';
 import KSkeleton from 'components/kit/KSkeleton.vue';
 import FindingBody from 'components/findings/FindingBody.vue';
 import FindingFoot from 'components/findings/FindingFoot.vue';
+import FindingRecurredMark from 'components/findings/FindingRecurredMark.vue';
 import { errorText } from '../../composables/useAsyncAction';
 import { useFindingDecisions } from '../../composables/useFindingDecisions';
 import { useLoadPhase } from '../../composables/useLoadPhase';
@@ -98,9 +100,9 @@ watch(
 // A triage's verdict moves no count and says so by itself (`findings_changed`).
 watch(() => [props.session.id, props.session.openFindings, store.findingsRev], () => void load(), { immediate: true });
 
-// «Відхилити», «Створити задачу →» and the filed cards' names. Every finding here is this
-// session's: the task editor's home project, branch and name are the session's own.
-const { dismissAction, triageAction, cardTitles, openFile } = useFindingDecisions(
+// «Відхилити», «Повернути до відкритих», «Створити задачу →» and the filed cards' names. Every
+// finding here is this session's: the task editor's home project, branch and name are its own.
+const { dismissAction, reopenAction, cardTitles, openFile } = useFindingDecisions(
   findings,
   () => ({ projectId: props.session.projectId, branch: props.session.branch, session: props.session.name }),
 );
@@ -129,8 +131,10 @@ const { dismissAction, triageAction, cardTitles, openFile } = useFindingDecision
   border-bottom: 1px solid var(--k-line);
 }
 
-// A dismissed finding stays on the list as a record, one step back from the live ones.
-.findings__item--dismissed {
+// A dismissed finding stays on the list as a record, one step back from the live ones. Its foot
+// does not dim: «Повернути до відкритих» must not look disabled.
+.findings__item--dismissed .findings__head,
+.findings__item--dismissed .finding-body {
   opacity: 0.55;
 }
 

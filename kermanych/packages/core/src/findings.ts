@@ -11,8 +11,9 @@ import { renderTicketDescription } from "./management-actions";
 export const FINDING_KINDS = ["bug", "security", "tech-debt", "docs"] as const;
 export type FindingKind = (typeof FINDING_KINDS)[number];
 
-// `resolved`: the work the finding was handed over with is merged
-// (docs/specs/2026-12-24-agent-task-delegation.md, decision 10); `prs` names the pull requests.
+// `resolved`: the work the finding was filed or handed over with is merged (`prs` names the pull
+// requests), «Посіпака» found nothing left to do (`notNeeded`), or the operator confirmed a triage's
+// «already fixed» (docs/specs/2026-12-31-findings-resolve-on-merge.md).
 export const FINDING_STATUSES = ["open", "filed", "resolved", "dismissed"] as const;
 export type FindingStatus = (typeof FINDING_STATUSES)[number];
 
@@ -61,6 +62,13 @@ export function parseFindingTarget(v: unknown): FindingTarget | undefined {
  * it again (docs/specs/2026-12-08-findings-inbox.md, decision 4).
  */
 export type FindingSighting = { sessionId: string; evidence: string[]; createdAt: string };
+
+/**
+ * A resolved finding whose problem another session saw again, so it is open once more
+ * (docs/specs/2026-12-31-findings-resolve-on-merge.md, decision 4): when, and what had closed it — the
+ * merged pull requests, «Посіпака»'s reason, or neither: a triage the operator confirmed.
+ */
+export type FindingRecurrence = { at: string; prs: string[]; notNeeded?: string };
 
 /** One commit of the base branch that touched a file the finding's evidence names. */
 export type FindingBaseCommit = { sha: string; subject: string; at: string };
@@ -115,9 +123,10 @@ export function triageClosable(f: Pick<AgentFinding, "status" | "triage">): bool
 }
 
 /**
- * One stored finding. `target` is present when `status` is `filed`, and when it is `resolved` by
- * merged work, with `prs` (the pull requests' addresses). `resolved` without a target: the
- * operator confirmed a triage's «already fixed» (`triage`).
+ * One stored finding. `target` is present when `status` is `filed`, and when it is `resolved` by its
+ * card: with `prs` (the merged pull requests' addresses), or with `notNeeded` («Посіпака»'s reason why
+ * nothing was left to do). `resolved` without a target: the operator confirmed a triage's «already
+ * fixed» (`triage`). `recurrence` stays from the last time the problem came back (`findingRecurred`).
  */
 export type AgentFinding = FindingReport & {
   id: string;
@@ -125,6 +134,8 @@ export type AgentFinding = FindingReport & {
   status: FindingStatus;
   target?: FindingTarget;
   prs?: string[];
+  notNeeded?: string;
+  recurrence?: FindingRecurrence;
   // Other sightings of the same problem, oldest first; absent when there are none.
   sightings?: FindingSighting[];
   baseCheck?: FindingBaseCheck;
@@ -150,6 +161,11 @@ export type ProjectFinding = AgentFinding & {
 /** How many sessions saw the problem: the reporter and every session that added a sighting. */
 export function findingSeenBy(f: Pick<AgentFinding, "sessionId" | "sightings">): number {
   return new Set([f.sessionId, ...(f.sightings ?? []).map((s) => s.sessionId)]).size;
+}
+
+/** The finding came back after it was closed and is not closed again yet: «повторилось». */
+export function findingRecurred(f: Pick<AgentFinding, "status" | "recurrence">): boolean {
+  return !!f.recurrence && (f.status === "open" || f.status === "filed");
 }
 
 /** The finding's evidence followed by what its sightings added, without repeats. */

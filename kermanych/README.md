@@ -3439,7 +3439,8 @@ only about a part of the problem that overlaps its own task. Then it continues i
 `list_findings` shows it the findings of every session of its project, in every state: its own
 first, then the others newest first (the latest 50; its `search` finds older ones by words), each
 with how many sessions saw it. That way a session does not report what another one already did
-(spec: `docs/specs/2026-12-08-findings-inbox.md`). It writes
+(spec: `docs/specs/2026-12-08-findings-inbox.md`). It tells apart a finding resolved by a merged
+PR (named), one that is no longer relevant, one confirmed after a triage, and one that came back. It writes
 the finding in the agent communication language («Мова спілкування агента»; English while none
 is chosen, and for an ASD-STE100 level). The tool descriptions are the agent's whole
 instruction, so every runtime gets the same rules, native sessions included. Discussion and
@@ -3500,11 +3501,27 @@ each as its own finding (spec: `docs/specs/2026-12-27-no-findings-limit.md`).
 - **A filed card opens from its finding.** «на дошці: <назва картки>» opens «Дошка» on that
   card: the board switches to the card's project when it shows another scope and reads the card
   by id when it is older than what is loaded.
-- **Відхилити** marks a finding dismissed. This cannot be undone, and the agent sees it in
-  `list_findings`.
-- **Вирішено.** A finding closed by a delegated task («Delegated tasks» below) becomes `resolved`
-  when that task's pull requests are merged, and its row links to them. So does one a triage (below)
-  found already fixed, once you confirm it. A finding you filed yourself stays filed.
+- **Відхилити** marks a finding dismissed, and the agent sees it in `list_findings`. When another
+  session reports the problem again, its evidence is added and the finding stays dismissed.
+- **Вирішено.** A finding becomes `resolved` when (spec:
+  `docs/specs/2026-12-31-findings-resolve-on-merge.md`):
+  - you close the session of its board card with «Закрити задачу», after Kermanych confirmed that the
+    pull requests are merged. Every finding filed as that card is resolved, and its row links to the PRs;
+  - a delegated task («Delegated tasks» below) that names it is merged; its row links to the PRs too;
+  - «Посіпака» took its card, answered `not_needed` and left no changes on the branch. The row reads
+    «вже не актуально», and the opened finding gives the agent's reason;
+  - a triage (below) found it already fixed, and you confirm it.
+
+  Only a finding that is still filed as that card moves. Not covered: a finding filed to Jira or Plane;
+  a card whose session is finished in another way (✓ asks no Git host about the merge); and a
+  card done on another computer. Findings live on the machine that reported them, so such a finding
+  stays filed here.
+- **Повторилось.** When another session reports the problem of a resolved finding again (`duplicateOf`),
+  the finding is open again, marked «повторилось». Opened, it says when, and after which PRs (or for
+  what other reason) it was considered resolved. An earlier triage verdict is dropped. The agent is told
+  to check first that the code it reads already has the fix, since an older branch still has the problem.
+- **Повернути до відкритих** on a resolved or dismissed finding, in the board's tab and in the
+  session's, puts it back among the open ones, whatever had closed it.
 - **Reading one.** `read_findings` gives an agent up to 10 findings of its project in full, by id.
 - **Routes.** `GET /api/findings?projectIds=a,b&status=open|all` lists the findings of those
   projects (all of this machine's when `projectIds` is absent), newest first, with each finding's
@@ -3513,8 +3530,10 @@ each as its own finding (spec: `docs/specs/2026-12-27-no-findings-limit.md`).
   `GET /api/sessions/:id/findings`;
   `POST /api/sessions/:id/findings/:findingId/filed` with `{ "kind": "board", "taskId" }`,
   `{ "kind": "jira", "key", "url" }` or `{ "kind": "plane", "key", "url" }`;
-  `POST /api/sessions/:id/findings/:findingId/dismiss`.
-  An unknown session or finding answers 404, and a finding that is no longer open answers 400.
+  `POST /api/sessions/:id/findings/:findingId/dismiss`;
+  `POST /api/sessions/:id/findings/:findingId/reopen`.
+  An unknown session or finding answers 404. A finding that is no longer open answers 400, and so does
+  `reopen` on one that is neither resolved nor dismissed.
   If the card or issue is created but recording it fails, the finding stays open with the error
   shown in the dialog. The card or issue already exists then: check before filing again.
 
@@ -3655,7 +3674,8 @@ request with nobody watching.
     Ревізор лишив незакритий блокер» — a result for a person, not a failed run;
   - `not_needed`: the problem is already fixed, the card repeats another one, or the code it
     names is gone. The agent changes nothing and gives the evidence; when the branch has no
-    changes, the card closes in «Завершені» with «не потрібно» and the evidence in its tooltip.
+    changes, the card closes in «Завершені» with «не потрібно» and the evidence in its tooltip, and
+    the finding it was filed from becomes resolved, «вже не актуально».
     Changes left on the branch put it on «На ревʼю» with «потрібне рішення» instead. The
     project's carry files (`.env`) do not count as changes;
   - `needs_decision`: the card lands on «На ревʼю» with «потрібне рішення» and the reason — in

@@ -1,6 +1,7 @@
 # «Скринька знахідок»: every finding of a project in one list, one finding per problem
 
 > Superseded in part by docs/specs/2026-12-27-no-findings-limit.md: a session has no limit on open findings, so there are no slots to use (decision 4).
+> Superseded in part by docs/specs/2026-12-31-findings-resolve-on-merge.md: a dismissal can be undone («Out of scope»), and a sighting of a resolved finding opens it again (decision 4).
 
 - **Date:** 2026-12-08
 - **Scope:** `packages/core` (finding shape, similarity, base-check line), `apps/api` (registry,
