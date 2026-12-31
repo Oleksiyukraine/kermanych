@@ -9,15 +9,23 @@
 
 import { GIT_AUTH_RULE, KERMANYCH_COAUTHOR, PR_TOOL_CI_LOG, PR_TOOL_REPLY, gitHostName } from "./agents";
 import type { GitProvider } from "./git-provider";
+import type { Session } from "./types";
 
 // ── Knobs ───────────────────────────────────────────────────────────────────
 
 export type PrLoopMode = "auto" | "manual";
 export const PR_LOOP_MODES = ["auto", "manual"] as const satisfies readonly PrLoopMode[];
 
+/**
+ * Whose session and card Kermanych closes by itself once the pull request is merged
+ * (docs/specs/2026-12-31-auto-close-merged-sessions.md): nobody's, the «Посіпака» runs', everyone's.
+ */
+export type PrLoopAutoClose = "never" | "minion" | "always";
+export const PR_LOOP_AUTO_CLOSE = ["never", "minion", "always"] as const satisfies readonly PrLoopAutoClose[];
+
 /** Per project, on this machine only (decision 2). A project without a row has the defaults. */
-export type PrLoopSettings = { mode: PrLoopMode; maxRounds: number };
-export const PR_LOOP_DEFAULTS: PrLoopSettings = { mode: "auto", maxRounds: 3 };
+export type PrLoopSettings = { mode: PrLoopMode; maxRounds: number; autoClose: PrLoopAutoClose };
+export const PR_LOOP_DEFAULTS: PrLoopSettings = { mode: "auto", maxRounds: 3, autoClose: "minion" };
 export const PR_LOOP_MAX_ROUNDS_MIN = 1;
 export const PR_LOOP_MAX_ROUNDS_MAX = 10;
 
@@ -39,14 +47,24 @@ export function isPrLoopMode(v: unknown): v is PrLoopMode {
   return v === "auto" || v === "manual";
 }
 
+export function isPrLoopAutoClose(v: unknown): v is PrLoopAutoClose {
+  return v === "never" || v === "minion" || v === "always";
+}
+
+/** Whether the setting takes this session once its pull request is merged. */
+export function closesAfterMerge(setting: PrLoopAutoClose, s: Pick<Session, "minion">): boolean {
+  return setting === "always" || (setting === "minion" && s.minion === true);
+}
+
 /** A settings patch, clamped; null when it carries nothing valid. */
 export function normalizePrLoopSettings(v: unknown, base: PrLoopSettings = PR_LOOP_DEFAULTS): PrLoopSettings | null {
   if (!v || typeof v !== "object") return null;
   const o = v as Record<string, unknown>;
   const mode = o.mode === undefined ? base.mode : isPrLoopMode(o.mode) ? o.mode : null;
   const n = o.maxRounds === undefined ? base.maxRounds : typeof o.maxRounds === "number" && Number.isInteger(o.maxRounds) ? o.maxRounds : null;
-  if (mode === null || n === null) return null;
-  return { mode, maxRounds: Math.min(PR_LOOP_MAX_ROUNDS_MAX, Math.max(PR_LOOP_MAX_ROUNDS_MIN, n)) };
+  const autoClose = o.autoClose === undefined ? base.autoClose : isPrLoopAutoClose(o.autoClose) ? o.autoClose : null;
+  if (mode === null || n === null || autoClose === null) return null;
+  return { mode, maxRounds: Math.min(PR_LOOP_MAX_ROUNDS_MAX, Math.max(PR_LOOP_MAX_ROUNDS_MIN, n)), autoClose };
 }
 
 // ── CI ──────────────────────────────────────────────────────────────────────
@@ -194,6 +212,16 @@ export type PrLoopUnavailable = "unsupported_host" | "no_token" | "no_access" | 
  */
 export type PrLoopPhase = "idle" | "quiet" | "waiting_ci" | "busy" | "fixing" | "manual_ready" | "paused" | "ended";
 
+/**
+ * Why a session the setting takes stays open after the merge: work the merged pull request does not
+ * carry (`uncommitted`, `unpushed`), the agent works (`busy`), it waits for the operator (`waiting`),
+ * a message waits for the agent (`queued`), another repository's pull request is not merged (`pulls`),
+ * «Доручення» follows the session (`delegation`), or the close itself did not go through (`failed`).
+ */
+export type PrMergeKept = "uncommitted" | "unpushed" | "busy" | "waiting" | "queued" | "pulls" | "delegation" | "failed";
+/** What became of the session once its pull request was merged. `off`: the setting does not take it. */
+export type PrMergeOutcome = "closed" | "off" | PrMergeKept;
+
 export type PrLoopState = {
   sessionId: string;
   /**
@@ -221,6 +249,11 @@ export type PrLoopState = {
   };
   mergeable: "clean" | "conflict" | "unknown";
   loop: { mode: PrLoopMode; round: number; maxRounds: number; phase: PrLoopPhase; lastSentAt?: string };
+  /**
+   * The api saw this pull request open since it started and now sees it merged: news for the
+   * operator, with what became of the session. Absent for a merge found on the first read.
+   */
+  afterMerge?: PrMergeOutcome;
   checkedAt: string;
 };
 

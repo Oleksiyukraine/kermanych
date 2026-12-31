@@ -6,8 +6,8 @@
 // conversation text, since it travels through Apple's or Google's push service.
 
 const TEXTS = {
-  uk: { input: "Агент чекає на вашу відповідь", turn: "Агент закінчив хід", error: "Агент зупинився з помилкою" },
-  en: { input: "The agent is waiting for your answer", turn: "The agent finished its turn", error: "The agent stopped with an error" },
+  uk: { input: "Агент чекає на вашу відповідь", turn: "Агент закінчив хід", error: "Агент зупинився з помилкою", merged: "ПР змерджено" },
+  en: { input: "The agent is waiting for your answer", turn: "The agent finished its turn", error: "The agent stopped with an error", merged: "The PR is merged" },
 };
 
 function texts() {
@@ -29,7 +29,7 @@ self.addEventListener("push", (event) => {
   const t = texts();
   event.waitUntil(
     self.registration.showNotification(`${push.project}: ${push.title}`, {
-      body: push.kind === "error" ? t.error : push.kind === "turn" ? t.turn : t.input,
+      body: t[push.kind] ?? t.input,
       tag: push.sessionId,
       icon: "/icons/icon-192.png",
       badge: "/icons/icon-192.png",

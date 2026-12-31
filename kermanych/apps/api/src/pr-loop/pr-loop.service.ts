@@ -15,6 +15,11 @@
 // before, and a linked repository's under `<session id>#<project id>` — in this service's maps, in
 // the registry rows and (as `repo`) in every published state.
 //
+// A PR the loop saw open and now sees merged is news (docs/specs/2026-12-31-auto-close-merged-sessions.md):
+// the state says so (`afterMerge`), and the session and its card are closed when the project's
+// setting takes them. What was last seen is kept in the registry, so a merge that happened while
+// the app was closed still closes the session, only without the announcement.
+//
 // Dependency direction: PrLoopService → { RegistryService, SupervisorService }. The supervisor
 // never knows this service: a round goes in through supervisor.sendLoopFeedback, an operator's
 // message comes back on its operatorPrompt$, and this service's events reach the socket through
@@ -25,6 +30,7 @@ import {
   UNFINISHED_STATUSES,
   baseSyncBlock,
   ciSummary,
+  closesAfterMerge,
   emptyPrLoopCi,
   isLoopNoise,
   planRound,
@@ -39,6 +45,7 @@ import {
   type PrLoopSettings,
   type PrLoopState,
   type PrLoopUnavailable,
+  type PrMergeOutcome,
   type Project,
   type RepoRef,
   type Session,
@@ -109,6 +116,8 @@ export class PrLoopService implements OnModuleInit, OnModuleDestroy {
   // A PR merged or closed is not polled again (decision 9) — until its stored PR URL changes (the
   // value is the URL it ended with).
   private ended = new Map<string, string>();
+  // The PRs (by unit key) seen open since the app started: only their merge is announced.
+  private seenOpen = new Set<string>();
   // The sessions last seen with `prOpened`, so a newly opened PR is baselined at once; and a
   // cross-repo session's linked PR URLs as last seen, so one stored later is baselined at once too.
   private prOpened = new Set<string>();
@@ -140,6 +149,8 @@ export class PrLoopService implements OnModuleInit, OnModuleDestroy {
       }
       if (e.type !== "session_update") return;
       const s = e.session;
+      // Finished: reopened after the merge, it must not be closed again.
+      if (s.prOpened && s.status === "merged") this.registry.forgetPrStates(s.id);
       const fresh = s.prOpened && !this.prOpened.has(s.id);
       if (s.prOpened) this.prOpened.add(s.id);
       else this.prOpened.delete(s.id);
@@ -269,7 +280,9 @@ export class PrLoopService implements OnModuleInit, OnModuleDestroy {
       if (g) for (const u of this.unitsOf(s, g)) watched.set(u.key, u);
     }
     // A PR that stopped being watched — its session removed, retired, its tree gone — leaves the UI.
-    for (const [key, st] of [...this.states]) if (!watched.has(key) && (!only || only.has(st.sessionId))) this.drop(key);
+    // Under the lock: an evaluation that is closing the session publishes the merge first.
+    for (const [key, st] of [...this.states])
+      if (!watched.has(key) && (!only || only.has(st.sessionId))) await this.locked(st.sessionId, async () => this.drop(key));
     for (const u of watched.values()) {
       if (this.destroyed) return;
       if (only && !only.has(u.s.id)) continue;
@@ -328,9 +341,13 @@ export class PrLoopService implements OnModuleInit, OnModuleDestroy {
     } catch (err) {
       return this.unavailable(u, settings, hostFailure(err), host.provider);
     }
+    // Finished or deleted while the host answered, or closed by the merge of another of its PRs.
+    if ((this.supervisor.mergedSession(s.id)?.status ?? "merged") === "merged") return;
     this.snapshots.set(u.key, snap);
 
     let row = this.registry.getPrLoop(u.key);
+    const justMerged = snap.pr.state === "merged" && row?.prState === "open" && row.prNumber === snap.pr.number;
+    if (snap.pr.state === "open") this.seenOpen.add(u.key);
     // The baseline (decision 11): the first sight of this PR sends nothing.
     if (!row?.baselined || row.prNumber !== snap.pr.number) {
       if (row && row.prNumber !== snap.pr.number) this.registry.deletePrLoop(u.key);
@@ -342,10 +359,12 @@ export class PrLoopService implements OnModuleInit, OnModuleDestroy {
         ...(snap.ci.state === "success" || snap.ci.state === "failure" ? { ciReportedSha: snap.headSha } : {}),
         round: 0,
         baselined: true,
+        prState: snap.pr.state,
       };
       this.registry.setPrLoop(row);
-    } else if (row.headSha !== snap.headSha) {
-      row = { ...row, headSha: snap.headSha };
+    } else if (row.headSha !== snap.headSha || row.prState !== snap.pr.state) {
+      // A merge is written down once it is dealt with (below): a crash meanwhile tries it again.
+      row = { ...row, headSha: snap.headSha, prState: justMerged ? "open" : snap.pr.state };
       this.registry.setPrLoop(row);
     }
 
@@ -386,7 +405,17 @@ export class PrLoopService implements OnModuleInit, OnModuleDestroy {
         phase = "busy";
       }
     }
-    this.publishState(this.stateOf(u, settings, row, snap, reviews, mergeable, phase));
+    let afterMerge: PrMergeOutcome | undefined;
+    if (justMerged) {
+      const now = this.supervisor.mergedSession(s.id);
+      const outcome = now && closesAfterMerge(settings.autoClose, now) ? await this.supervisor.autoCloseMerged(s.id) : "off";
+      // Deleted meanwhile: its rows went with it.
+      if (!this.supervisor.mergedSession(s.id)) return;
+      row = { ...row, prState: "merged" };
+      this.registry.setPrLoop(row);
+      if (this.seenOpen.has(u.key)) afterMerge = outcome;
+    }
+    this.publishState({ ...this.stateOf(u, settings, row, snap, reviews, mergeable, phase), ...(afterMerge ? { afterMerge } : {}) });
     if (snap.pr.state !== "open") this.ended.set(u.key, r.prUrl ?? "");
   }
 
@@ -520,6 +549,7 @@ export class PrLoopService implements OnModuleInit, OnModuleDestroy {
     this.states.delete(key);
     this.snapshots.delete(key);
     this.ended.delete(key);
+    this.seenOpen.delete(key);
     if (prev) this.supervisor.publish({ type: "pr_loop_update", sessionId: prev.sessionId, ...(prev.repo ? { repo: prev.repo } : {}), state: null });
   }
 

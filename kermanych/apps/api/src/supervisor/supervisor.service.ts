@@ -183,6 +183,9 @@ import {
   MINION_GRACE_MS,
   type MinionResult,
   type MinionVerdictReport,
+  awaitsReply,
+  type PrMergeKept,
+  type PrMergeOutcome,
   type PrCheck,
   type PrCheckState,
   DEFAULT_SKILLS,
@@ -728,6 +731,15 @@ function skillStat(v: Pick<SkillView, "name" | "source">): ToolStat {
   const stat = SKILL_SOURCE_STAT[v.source];
   if (v.source === "default" || !DEFAULT_SKILLS.some((d) => d.name === v.name)) return { key: `chat.toolStat.skill.${stat}` };
   return { key: `chat.toolStat.skill.${stat}Override` };
+}
+
+// Why a merged-PR check's answer does not let a session be closed unattended: another repository's
+// PR is not merged, or the worktrees hold work the merged ones do not. Undefined also for a host
+// that did not answer: closeMerged refuses that itself.
+function notInMerged(pr: PrCheck): PrMergeKept | undefined {
+  if (pr.pulls?.some((p) => p.state === "open" || p.state === "closed" || p.state === "not_found")) return "pulls";
+  if (pr.leftover?.dirty) return "uncommitted";
+  return pr.leftover?.unpushed ? "unpushed" : undefined;
 }
 
 // A path with its symlinks resolved, so a step's directory and the session's roots compare alike
@@ -8059,12 +8071,58 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
   // «Закрити задачу»: the server re-checks the merge itself, so the UI cannot use this route to
   // finish around the documentation gate (decision 3). Everything else is finishSession's. The
   // merge is confirmed here, so here the card's findings become «вирішено», with its PRs.
-  async closeMerged(id: string): Promise<{ finished: true; branch: string }> {
+  // `refuse`: a caller's own look at the check's answer before anything is done; it throws to stop.
+  async closeMerged(id: string, refuse?: (pr: PrCheck) => void): Promise<{ finished: true; branch: string }> {
     const pr = await this.prCheck(id);
+    refuse?.(pr);
     if (pr.state !== "merged") throw new Error("pr is not merged");
     const finished = await this.finishSession(id, { skipDocsGate: true });
     this.resolveCardFindings(id, { prs: (pr.pulls ?? [pr]).flatMap((p) => p.url ?? []) });
     return finished;
+  }
+
+  // closeMerged with nobody watching (docs/specs/2026-12-31-auto-close-merged-sessions.md): «Петля
+  // після ПР» saw the merge and the project's setting takes the session. What the popup only warns
+  // about stops it here. Never throws: whatever stopped it is the answer.
+  async autoCloseMerged(id: string): Promise<Exclude<PrMergeOutcome, "off">> {
+    // The sessions DelegationService follows, an author's and an executor's alike.
+    const row = this.registry.getSession(id);
+    if (row?.delegatedBy || row?.delegations) return "delegation";
+    let kept = this.autoCloseHold(id);
+    if (kept) return kept;
+    try {
+      await this.closeMerged(id, (pr) => {
+        // Asked again: the check waited for the host, and a turn may have started meanwhile.
+        kept = this.autoCloseHold(id) ?? notInMerged(pr);
+        if (kept) throw new Error(`session kept after the merge: ${kept}`);
+      });
+      return "closed";
+    } catch (err) {
+      if (kept) return kept;
+      // «Закрити задачу» or «Завершити» was pressed in the same moment: theirs is the close.
+      if (this.retiring.has(id) || this.registry.getSession(id)?.status === "merged") return "closed";
+      console.warn(`[supervisor] session ${id} not closed after its merge: ${(err as Error).message}`);
+      return "failed";
+    }
+  }
+
+  // Why a session cannot be closed behind the operator's back right now: a message on its way to the
+  // agent, a question or a decision left to the operator, or work under way — its own turn, the check
+  // or the pull request Kermanych goes on with, a fork that works (a «Тестувальник» run included).
+  private autoCloseHold(id: string): PrMergeKept | undefined {
+    const row = this.registry.getSession(id);
+    if (!row) return undefined;
+    const s = this.merge(row);
+    if (s.pendingPrompt !== undefined || s.slotWait) return "queued";
+    if (s.status === "waiting_input" || awaitsReply(s)) return "waiting";
+    // A blocker «Ревізор» left open went into the pull request itself: who merged it has decided.
+    if (s.minionResult?.outcome === "needs_decision" && s.minionResult.code !== "review_blocker") return "waiting";
+    // `turnOpenAt` on a session at rest: a turn a restart cut, not continued yet.
+    const works =
+      UNFINISHED_STATUSES.includes(s.status) || s.turnOpenAt !== undefined || this.holdsSlot(row) || this.resuming.has(id) || this.setup?.running(id) === true ||
+      s.prPending || reviewCheckActive(s.check) || this.minionRuns.get(id)?.advancing ||
+      this.activeSessions().some((x) => x.parentSessionId === id && UNFINISHED_STATUSES.includes(x.status));
+    return works ? "busy" : undefined;
   }
 
   // Work the merged PR does not carry (decision 8): uncommitted changes, or a local branch head

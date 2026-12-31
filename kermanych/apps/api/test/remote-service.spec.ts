@@ -4,7 +4,7 @@
 // tailnet or a push service.
 import { Subject } from "rxjs";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { RemotePushSubscription, RemoteState, ServerEvent, Session } from "@kermanych/core";
+import type { PrLoopState, RemotePushSubscription, RemoteState, ServerEvent, Session } from "@kermanych/core";
 import type { RunResult } from "../src/device/device-proc";
 import { ToolError } from "../src/device/device-proc";
 import { setKeepAwake } from "../src/minion/keep-awake";
@@ -391,6 +391,25 @@ describe("push (decision 4)", () => {
     t.events$.next({ type: "pr_ask_failed", sessionId: "a", notice });
     t.events$.next({ type: "pr_ask_failed", sessionId: "not-listed", notice });
     expect(t.pushes.map((p) => p.payload)).toEqual([{ sessionId: "a", project: "Shop", title: "a", kind: "turn" }]);
+  });
+
+  // docs/specs/2026-12-31-auto-close-merged-sessions.md
+  it("pushes a merged PR, also of a session the merge closed", async () => {
+    const t = make();
+    const d = t.registry.addRemoteDevice("phone", "hash");
+    t.registry.setRemoteDevicePush(d.id, sub("https://push.example/1"));
+    t.rows.current = [session({ id: "a", status: "in_review", minion: true })];
+    await turnOn(t);
+    setPresence(() => "away");
+    t.rows.current = [session({ id: "a", status: "merged", minion: true })];
+    t.events$.next({ type: "session_update", session: t.rows.current[0]! });
+    const state = { sessionId: "a", pr: { number: 7, url: "u", state: "merged" } } as PrLoopState;
+    // A merge the loop only found is no news.
+    t.events$.next({ type: "pr_loop_update", sessionId: "a", state });
+    expect(t.pushes).toEqual([]);
+    t.events$.next({ type: "pr_loop_update", sessionId: "a", state: { ...state, afterMerge: "closed" } });
+    t.events$.next({ type: "pr_loop_update", sessionId: "a", state: null });
+    expect(t.pushes.map((p) => p.payload)).toEqual([{ sessionId: "a", project: "Shop", title: "a", kind: "merged" }]);
   });
 
   it("sends nothing while «Пульт» is off", async () => {

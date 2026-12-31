@@ -462,6 +462,11 @@ export class RemoteService implements OnModuleInit, OnModuleDestroy {
       const s = this.feed.current().find((x) => x.id === e.sessionId);
       if (s) void this.push(s, "turn");
     }
+    // Not off the feed: a session closed after the merge has left the phone's list by now.
+    if (e.type === "pr_loop_update" && e.state?.afterMerge) {
+      const s = this.supervisor.mergedSession(e.sessionId);
+      if (s) void this.push(s, "merged");
+    }
     if (e.type === "session_removed") this.lastStatus.delete(e.sessionId);
     if (e.type === "session_update" || e.type === "session_removed" || e.type === "project_update" || e.type === "project_removed") this.awake();
   }
@@ -472,7 +477,7 @@ export class RemoteService implements OnModuleInit, OnModuleDestroy {
   }
 
   // Decision 4: a push on a transition into a question (in plain text too), a settled turn that
-  // awaits the operator (core awaitsOperator) or a failure, only while «Пульт» is on and
+  // awaits the operator (core awaitsOperator) or a failure, and on a merged PR, only while «Пульт» is on and
   // the operator is not at the computer (presence unknown counts as away). The payload is the
   // project, the title and the kind — never conversation text: it travels through Apple's or
   // Google's push service. A subscription the push service no longer knows (404/410) is cleared.

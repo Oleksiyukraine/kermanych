@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DEFAULT_DOCS_POLICY, multiRepoFolder, type Session } from "@kermanych/core";
 import type { CloudProject, Task } from "@kermanych/cloud";
+import { PrLoopService } from "../src/pr-loop/pr-loop.service";
 import { RegistryService } from "../src/registry/registry.service";
 import { WorktreeService } from "../src/worktree/worktree.service";
 import { SupervisorService } from "../src/supervisor/supervisor.service";
@@ -422,6 +423,39 @@ describe("prCheck over every PR", () => {
     // Finished, its worktrees are gone, and a «Доручення» still reads every pull request.
     for (const r of [fe, be]) writeFileSync(join(r, ".env"), "GIT_TOKEN=ghp_secret\n");
     expect(await sup.prOutcome(id, new GitHostEtagCache())).toMatchObject({ state: "merged", pulls: [{ projectId: FE, number: 1 }, { projectId: BE, number: 2 }] });
+  });
+
+  // docs/specs/2026-12-31-auto-close-merged-sessions.md
+  it("«Петля після ПР» closes the session only with its last merged PR", async () => {
+    const { id, feWt, beWt } = await seed({ status: "in_review", prOpened: true, prUrl: "https://github.com/o/fe/pull/1", minion: true });
+    reg.updateSession(id, { extraRepos: [{ projectId: BE, worktreePath: beWt, baseBranch: "dev", prUrl: "https://github.com/o/be/pull/2" }] });
+    for (const r of [fe, be]) writeFileSync(join(r, ".env"), "GIT_TOKEN=ghp_secret\n");
+    const heads = { fe: git(feWt, "rev-parse", "HEAD"), be: git(beWt, "rev-parse", "HEAD") };
+    const host = (merged: { fe: boolean; be: boolean }) =>
+      vi.stubGlobal("fetch", async (url: string) => {
+        const path = new URL(url).pathname;
+        const m = /^\/repos\/o\/(fe|be)\/pulls\/(\d)$/.exec(path);
+        const repo = m?.[1] as "fe" | "be" | undefined;
+        const body = repo
+          ? { ...pull(repo, Number(m![2]), merged[repo]), head: { sha: heads[repo], ref: BRANCH }, mergeable_state: "clean" }
+          : path.endsWith("/check-runs") ? { check_runs: [] } : path.endsWith("/status") ? { statuses: [] } : [];
+        return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+      });
+    host({ fe: false, be: false });
+    const loop = new PrLoopService(reg, sup);
+    await loop.tick(id);
+    const news: unknown[] = [];
+    sup.events$.subscribe((e) => e.type === "pr_loop_update" && e.state?.afterMerge && news.push([e.repo, e.state.afterMerge]));
+
+    host({ fe: true, be: false });
+    await loop.tick(id);
+    expect(news).toEqual([[undefined, "pulls"]]);
+    expect(reg.getSession(id)!.status).toBe("in_review");
+
+    host({ fe: true, be: true });
+    await loop.tick(id);
+    expect(news.slice(1)).toEqual([[BE, "closed"]]);
+    expect([reg.getSession(id)!.status, existsSync(feWt), existsSync(beWt)]).toEqual(["merged", false, false]);
   });
 
   it("a repository with no PR and nothing on its branch does not hold the card", async () => {

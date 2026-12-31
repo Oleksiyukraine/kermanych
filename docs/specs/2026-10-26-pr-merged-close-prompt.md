@@ -1,5 +1,7 @@
 # A merged PR offers «Закрити задачу» when its session is opened
 
+> Superseded in part by docs/specs/2026-12-31-auto-close-merged-sessions.md: the api watches for the merge and closes the sessions the project's setting names (decision 1, «Out of scope»). The popup stays for the others.
+
 ## Goal
 
 The operator asked: «when we accept a PR on GitHub, can the Kermanych task change its status

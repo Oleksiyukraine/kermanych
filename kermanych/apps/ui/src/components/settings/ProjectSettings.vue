@@ -317,6 +317,15 @@
             :loading="prLoopRoundsPick.pending"
             @update:model-value="prLoopRoundsPick.set"
           />
+          <!-- docs/specs/2026-12-31-auto-close-merged-sessions.md -->
+          <KSelect
+            :label="t('prLoop.settings.autoClose')"
+            :model-value="prLoopAutoClosePick.value"
+            :options="PR_LOOP_AUTO_CLOSE_OPTIONS"
+            :loading="prLoopAutoClosePick.pending"
+            @update:model-value="prLoopAutoClosePick.set"
+          />
+          <p class="set__note">{{ t('prLoop.settings.autoCloseNote') }}</p>
         </template>
         <p class="set__note">{{ t('prLoop.settings.note') }}</p>
       </div>
@@ -533,6 +542,8 @@ import {
   WORKTREE_SETUP_DEFAULT_MINUTES,
   detectGitProvider,
   isGitProvider,
+  PR_LOOP_AUTO_CLOSE,
+  isPrLoopAutoClose,
   isPrLoopMode,
   type DocsPolicyKey,
   type DocsRule,
@@ -1140,6 +1151,9 @@ const PR_LOOP_ROUND_OPTIONS: readonly KSelectOption[] = Array.from(
   { length: PR_LOOP_MAX_ROUNDS_MAX - PR_LOOP_MAX_ROUNDS_MIN + 1 },
   (_, i) => String(PR_LOOP_MAX_ROUNDS_MIN + i),
 ).map((n) => ({ value: n, label: n }));
+const PR_LOOP_AUTO_CLOSE_OPTIONS = computed<readonly KSelectOption[]>(() =>
+  PR_LOOP_AUTO_CLOSE.map((v) => ({ value: v, label: t(`prLoop.settings.autoCloseFor.${v}`) })),
+);
 async function savePrLoop(patch: Partial<PrLoopSettings>): Promise<void> {
   prLoopSettings.value = await prLoopStore.saveSettings(props.projectId, patch);
 }
@@ -1155,6 +1169,14 @@ const prLoopRoundsPick = reactive(
   useOptimisticValue<string>(
     () => String(prLoopSettings.value?.maxRounds ?? PR_LOOP_DEFAULTS.maxRounds),
     (next) => savePrLoop({ maxRounds: Number(next) }),
+  ),
+);
+const prLoopAutoClosePick = reactive(
+  useOptimisticValue<string>(
+    () => prLoopSettings.value?.autoClose ?? PR_LOOP_DEFAULTS.autoClose,
+    async (next) => {
+      if (isPrLoopAutoClose(next)) await savePrLoop({ autoClose: next });
+    },
   ),
 );
 watch(
