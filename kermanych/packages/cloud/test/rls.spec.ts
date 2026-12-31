@@ -1456,6 +1456,20 @@ describe.skipIf(!URL || !ANON || !SERVICE)("supabase RLS and triggers", () => {
       expect(object.error).toBeNull();
     });
 
+    it("diagnostics land with the report, up to 32 KB; Telegram hears only that they exist", async () => {
+      const sender = await makeUser("diagnostics");
+      await sendFeedback(sender.client, sender.id, { kind: "bug", message: "Не стартує", diagnostics: "secret-looking log line" });
+      await sendFeedback(sender.client, sender.id, { kind: "bug", message: "Без журналу" });
+      // Two bytes per letter: the limit is in bytes.
+      await expect(sendFeedback(sender.client, sender.id, { kind: "bug", message: "x", diagnostics: "ї".repeat(16_385) })).rejects.toThrow("check constraint");
+
+      const rows = await admin.from("app_feedback").select("message, diagnostics").eq("user_id", sender.id).order("message");
+      expect(rows.data).toEqual([
+        { message: "Без журналу", diagnostics: null },
+        { message: "Не стартує", diagnostics: "secret-looking log line" },
+      ]);
+    });
+
     it("a forged author and an anonymous insert are refused", async () => {
       const forged = await member.client.from("app_feedback").insert({ kind: "bug", message: "x", user_id: outsider.id });
       expect(forged.error?.code).toBe("42501");

@@ -941,6 +941,37 @@ describe("the run protocol", () => {
     expect(gate).not.toHaveBeenCalled();
   });
 
+  it("not_needed resolves the card's finding as no longer relevant, only once the branch proves empty", async () => {
+    const { minion, bindProject, minionSessions, sup, row, childOf, report, registry, worktree } = make();
+    bindProject("p1");
+    registry.setMinionSettings({ cap: 1, failures: 0 });
+    const reporter = registry.createSession({ projectId: "p1", name: "r", task: "t", worktreePath: "", branch: "r" });
+    const changed = vi.fn();
+    sup.events$.subscribe((e) => e.type === "findings_changed" && changed());
+    // One run per card: with changes left on its branch, then without.
+    const run = async (taskId: string, changes: { path: string; added: number; removed: number }[]) => {
+      const f = registry.addFinding(reporter.id, { title: taskId, kind: "bug", context: "c", evidence: ["src/login.ts:4"], acceptanceCriteria: ["a"] });
+      registry.resolveFinding(reporter.id, f.id, { status: "filed", target: { kind: "board", taskId } });
+      worktree.changedFiles.mockResolvedValue(changes);
+      card({ id: taskId, projectId: "p1" });
+      await minion.poll();
+      const s = minionSessions().find((x) => x.taskId === taskId)!;
+      const child = childOf(s.id);
+      child.emit({ type: "agent_start" } as RpcEvent);
+      await report(s.id, { outcome: "not_needed", summary: "src/login.ts is gone since a1b2c3d." });
+      child.emit({ type: "agent_end" } as RpcEvent);
+      await vi.waitFor(() => expect(row(s.id).minionResult).toBeDefined());
+      return f.id;
+    };
+
+    const left = await run("dirty", [{ path: "src/login.ts", added: 1, removed: 0 }]);
+    const closed = await run("clean", []);
+    await vi.waitFor(() => expect(registry.getFinding(closed)).toMatchObject({ status: "resolved", notNeeded: "src/login.ts is gone since a1b2c3d.", target: { kind: "board", taskId: "clean" } }));
+    expect(registry.getFinding(closed)).not.toHaveProperty("prs");
+    expect(registry.getFinding(left)!.status).toBe("filed");
+    expect(changed).toHaveBeenCalledTimes(1);
+  });
+
   // Kermanych copies them into the worktree itself; one the repository does not ignore is listed.
   it("the project's carry files are not the agent's changes", async () => {
     const { minion, bindProject, minionSessions, row, childOf, report, registry, worktree } = make();

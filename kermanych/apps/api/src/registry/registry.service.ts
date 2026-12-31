@@ -10,7 +10,7 @@ import { FINDING_STATUSES, TRIAGE_VERDICTS, isDelegationStatus, type FindingTria
 import { REVIEW_CHECK_DEFAULTS, isReviewCheckReason, isReviewCheckState, isReviewCheckTrigger, minorAnswerCounts, readReviewFindings, reviewCounts, type AnalyticsCheckRow, type ReviewCheck, type ReviewCheckSettings } from "@kermanych/core";
 import { ADVICE_KEEP, isSetupItemKey, type Advice, type AdviceSettings, type FeatureTipCode, type FeatureTipState, type ProjectSetup, type SetupItemKey } from "@kermanych/core";
 import { isThinkingLevel, isNativeHarness, isAgentLanguage, isSkillImprovementLevel, DEFAULT_SKILL_IMPROVEMENT_LEVEL, isFindingKind, isGitProvider, isPlatform, parseFindingTarget, docsPolicy, combineReportWrites, readMinionResult, isMinionPauseCode, API_ERROR_CODES, clampMinionCap, MINION_CAP_DEFAULT, isDevicePlatform, ACTIVE_STATUSES, validateScheduleSpec, isScheduleRunReaction, SCHEDULE_RUNS_KEEP, SCHEDULE_SLIPS_KEEP, ACTIVITY_SPAN_KINDS, analyticsSessionClass, normalizePrLoopSettings, PR_LOOP_DEFAULTS, isRestartHold } from "@kermanych/core";
-import type { Locale, AgentFinding, AwaitingReply, LeakHit, PortGuideReview, PortGuideVersion, FindingBaseCheck, FindingBaseCommit, FindingSighting, ProjectFinding, DeviceChoice, DocsPolicy, FindingReport, FindingTarget, GitProvider, LimitPause, LimitPauseSettings, MinionPause, MinionResult, NativeSettings, Platform, Project, QuestionnaireSettings, ResourceDecision, RestartHold, RestartResumeSettings, SelfInstall, Session, SessionDevice, SessionRepo, SessionStatus, ThinkingLevel, Usage, AgentLanguage, SkillImprovementLevel, TaskReportsWrite, TesterSettings, ScheduledTask, ScheduleRun, ScheduleRunReason, ScheduleRunStatus, ScheduleRunTrigger, ScheduleSlip, ActivitySpanKind, ActivitySpanRow, AnalyticsFindingRow, AnalyticsImportState, AnalyticsInput, AnalyticsSessionClass, AnalyticsSessionRow, UsageHourRow, PrLoopSettings, RemotePushSubscription, TestRunStatus, WorktreeSetupRun } from "@kermanych/core";
+import type { Locale, AgentFinding, AwaitingReply, LeakHit, PortGuideReview, PortGuideVersion, FindingBaseCheck, FindingBaseCommit, FindingRecurrence, FindingSighting, ProjectFinding, DeviceChoice, DocsPolicy, FindingReport, FindingTarget, GitProvider, LimitPause, LimitPauseSettings, MinionPause, MinionResult, NativeSettings, Platform, Project, QuestionnaireSettings, ResourceDecision, RestartHold, RestartResumeSettings, SelfInstall, Session, SessionDevice, SessionRepo, SessionStatus, ThinkingLevel, Usage, AgentLanguage, SkillImprovementLevel, TaskReportsWrite, TesterSettings, ScheduledTask, ScheduleRun, ScheduleRunReason, ScheduleRunStatus, ScheduleRunTrigger, ScheduleSlip, ActivitySpanKind, ActivitySpanRow, AnalyticsFindingRow, AnalyticsImportState, AnalyticsInput, AnalyticsSessionClass, AnalyticsSessionRow, UsageHourRow, PrLoopSettings, RemotePushSubscription, TestRunStatus, WorktreeSetupRun } from "@kermanych/core";
 
 // A `session_checks` row (docs/specs/2026-12-22-agent-team-workflow.md, decision 22).
 type CheckDbRow = {
@@ -572,6 +572,8 @@ type FindingRow = {
   suggestedFix: string | null;
   target: string | null;
   prs: string | null;
+  notNeeded: string | null;
+  recurrence: string | null;
   baseCheck: string | null;
   triage: string | null;
   createdAt: string;
@@ -581,7 +583,7 @@ type FindingRow = {
 // `id`, `status` or `created_at` of its own.
 function findingColumns(t = ""): string {
   const c = t ? `${t}.` : "";
-  return `${c}id as id, ${c}session_id as sessionId, ${c}status as status, ${c}kind as kind, ${c}title as title, ${c}context as context, ${c}evidence as evidence, ${c}acceptance_criteria as acceptanceCriteria, ${c}suggested_fix as suggestedFix, ${c}target as target, ${c}prs as prs, ${c}base_check as baseCheck, ${c}triage as triage, ${c}created_at as createdAt, ${c}updated_at as updatedAt`;
+  return `${c}id as id, ${c}session_id as sessionId, ${c}status as status, ${c}kind as kind, ${c}title as title, ${c}context as context, ${c}evidence as evidence, ${c}acceptance_criteria as acceptanceCriteria, ${c}suggested_fix as suggestedFix, ${c}target as target, ${c}prs as prs, ${c}not_needed as notNeeded, ${c}recurrence as recurrence, ${c}base_check as baseCheck, ${c}triage as triage, ${c}created_at as createdAt, ${c}updated_at as updatedAt`;
 }
 const FINDING_COLUMNS = findingColumns();
 
@@ -633,6 +635,22 @@ function readTriage(raw: string | null): FindingTriage | undefined {
   }
 }
 
+// Written whole by addFindingSighting.
+function readRecurrence(raw: string | null): FindingRecurrence | undefined {
+  if (!raw) return undefined;
+  try {
+    const v = JSON.parse(raw) as { at?: unknown; prs?: unknown; notNeeded?: unknown };
+    if (typeof v.at !== "string" || !Array.isArray(v.prs)) return undefined;
+    return {
+      at: v.at,
+      prs: v.prs.filter((p): p is string => typeof p === "string"),
+      ...(typeof v.notNeeded === "string" ? { notNeeded: v.notNeeded } : {}),
+    };
+  } catch {
+    return undefined;
+  }
+}
+
 // An unknown word from a hand-edited row reads as `open`: the operator decides again.
 function findingStatus(raw: string): AgentFinding["status"] {
   return FINDING_STATUSES.find((s) => s === raw) ?? "open";
@@ -641,6 +659,7 @@ function findingStatus(raw: string): AgentFinding["status"] {
 function toFinding(r: FindingRow): AgentFinding {
   const target = readTarget(r.target);
   const prs = r.prs ? readLines(r.prs) : [];
+  const recurrence = readRecurrence(r.recurrence);
   const baseCheck = readBaseCheck(r.baseCheck);
   const triage = readTriage(r.triage);
   return {
@@ -656,6 +675,8 @@ function toFinding(r: FindingRow): AgentFinding {
     ...(r.suggestedFix ? { suggestedFix: r.suggestedFix } : {}),
     ...(target ? { target } : {}),
     ...(prs.length ? { prs } : {}),
+    ...(r.notNeeded ? { notNeeded: r.notNeeded } : {}),
+    ...(recurrence ? { recurrence } : {}),
     ...(baseCheck ? { baseCheck } : {}),
     ...(triage ? { triage } : {}),
     createdAt: r.createdAt,
@@ -1293,6 +1314,15 @@ export class RegistryService {
       this.db.exec(`ALTER TABLE session_findings ADD COLUMN prs TEXT`);
     } catch {
       /* column already exists */
+    }
+    // docs/specs/2026-12-31-findings-resolve-on-merge.md: `not_needed` is why «Посіпака» closed the card
+    // of a `resolved` finding, `recurrence` the JSON FindingRecurrence of one that came back.
+    for (const col of ["not_needed TEXT", "recurrence TEXT"]) {
+      try {
+        this.db.exec(`ALTER TABLE session_findings ADD COLUMN ${col}`);
+      } catch {
+        /* column already exists */
+      }
     }
     // «Розбір знахідок» (docs/specs/2026-12-30-findings-triage.md): `triage` is the JSON FindingTriage
     // of the finding's latest triage; `finding_triage_runs` holds what the operator chose for one, by its
@@ -2520,11 +2550,22 @@ export class RegistryService {
     return (this.db.prepare(`SELECT project_id as projectId FROM sessions WHERE id = ?`).get(sessionId) as { projectId: string } | undefined)?.projectId;
   }
 
-  // Another session saw the finding's problem again (decision 4): its evidence joins the finding.
-  addFindingSighting(findingId: string, sessionId: string, evidence: readonly string[]): void {
+  // Another session saw the finding's problem again (decision 4): its evidence joins the finding. A
+  // resolved one is open again and keeps what had closed it (docs/specs/2026-12-31-findings-resolve-on-merge.md,
+  // decision 4) — answered as `true`; its triage goes, for every verdict was given before the
+  // problem came back. A dismissed one stays dismissed: that was the operator's word.
+  addFindingSighting(findingId: string, sessionId: string, evidence: readonly string[]): boolean {
+    const now = new Date().toISOString();
     this.db
       .prepare(`INSERT INTO finding_sightings (id, finding_id, session_id, evidence, created_at) VALUES (?,?,?,?,?)`)
-      .run(randomUUID(), findingId, sessionId, JSON.stringify(evidence), new Date().toISOString());
+      .run(randomUUID(), findingId, sessionId, JSON.stringify(evidence), now);
+    return (
+      this.db
+        .prepare(
+          `UPDATE session_findings SET recurrence = json_object('at', ?, 'prs', json(COALESCE(prs, '[]')), 'notNeeded', not_needed), status = 'open', target = NULL, prs = NULL, not_needed = NULL, triage = NULL, updated_at = ? WHERE id = ? AND status = 'resolved'`,
+        )
+        .run(now, now, findingId).changes > 0
+    );
   }
 
   // The finding a board card was filed from, if this machine holds it (decision 6).
@@ -2593,17 +2634,14 @@ export class RegistryService {
   }
 
   // The operator's decision on an open finding. Only `open` moves: a filed finding already
-  // points at its card or issue, and a dismissed one stays dismissed (no undo in this change).
+  // points at its card or issue, and a closed one opens through `reopenFinding` first.
   // A filed finding needs its target; a dismissed one carries none.
   resolveFinding(
     sessionId: string,
     id: string,
     next: { status: "filed"; target: FindingTarget } | { status: "dismissed" },
   ): AgentFinding {
-    const row = this.db
-      .prepare(`SELECT ${FINDING_COLUMNS} FROM session_findings WHERE id = ? AND session_id = ?`)
-      .get(id, sessionId) as FindingRow | undefined;
-    if (!row) throw new Error("finding not found");
+    const row = this.findingRow(sessionId, id);
     if (row.status !== "open") throw new Error("finding is not open");
     const now = new Date().toISOString();
     const target = next.status === "filed" ? JSON.stringify(next.target) : null;
@@ -2611,6 +2649,24 @@ export class RegistryService {
       .prepare(`UPDATE session_findings SET status = ?, target = ?, updated_at = ? WHERE id = ?`)
       .run(next.status, target, now, id);
     return this.withSightings([toFinding({ ...row, status: next.status, target, updatedAt: now })])[0]!;
+  }
+
+  // «Повернути до відкритих»: a resolved or dismissed finding waits for a decision again, whatever
+  // closed it. Its triage stays: one the operator had confirmed is back where it can be answered.
+  reopenFinding(sessionId: string, id: string): AgentFinding {
+    const row = this.findingRow(sessionId, id);
+    if (row.status !== "resolved" && row.status !== "dismissed") throw new Error("finding is not closed");
+    const now = new Date().toISOString();
+    this.db.prepare(`UPDATE session_findings SET status = 'open', target = NULL, prs = NULL, not_needed = NULL, updated_at = ? WHERE id = ?`).run(now, id);
+    return this.withSightings([toFinding({ ...row, status: "open", target: null, prs: null, notNeeded: null, updatedAt: now })])[0]!;
+  }
+
+  private findingRow(sessionId: string, id: string): FindingRow {
+    const row = this.db
+      .prepare(`SELECT ${FINDING_COLUMNS} FROM session_findings WHERE id = ? AND session_id = ?`)
+      .get(id, sessionId) as FindingRow | undefined;
+    if (!row) throw new Error("finding not found");
+    return row;
   }
 
   // ── «Доручення» (docs/specs/2026-12-24-agent-task-delegation.md) ─────────────────────────────
@@ -2705,6 +2761,18 @@ export class RegistryService {
 
   resolveFindingsOf(ids: readonly string[], taskId: string, prs: readonly string[]): string[] {
     return this.moveFindings(ids, `status = 'filed' AND json_extract(target, '$.taskId') = ?`, [taskId], { status: "resolved", target: JSON.stringify({ kind: "board", taskId }), prs: JSON.stringify(prs) });
+  }
+
+  // The card's own work is over (docs/specs/2026-12-31-findings-resolve-on-merge.md): every finding still
+  // filed as it — one, or a scheduled run's several — is resolved by the merged `prs`, or because
+  // «Посіпака» found nothing left to do.
+  resolveFindingsOfTask(taskId: string, by: { prs: readonly string[] } | { notNeeded: string }): string[] {
+    const rows = this.db
+      .prepare(
+        `UPDATE session_findings SET status = 'resolved', prs = ?, not_needed = ?, updated_at = ? WHERE status = 'filed' AND json_extract(target, '$.kind') = 'board' AND json_extract(target, '$.taskId') = ? RETURNING id`,
+      )
+      .all("prs" in by ? JSON.stringify(by.prs) : null, "notNeeded" in by ? by.notNeeded : null, new Date().toISOString(), taskId) as { id: string }[];
+    return rows.map((r) => r.id);
   }
 
   reopenFindingsOf(ids: readonly string[], taskId: string): string[] {

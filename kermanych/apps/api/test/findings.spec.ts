@@ -167,6 +167,58 @@ describe("report_finding / list_findings", () => {
     expect(registry.listFindings(s.id)[0]!.sightings).toBeUndefined();
   });
 
+  it("opens a resolved finding again when another session sees it, saying what had closed it", async () => {
+    const { registry, s, other, call, updates } = make();
+    const add = (title: string) => registry.addFinding(other.id, { ...report, kind: "bug", title }).id;
+    const [merged, obsolete] = [add("Merged one"), add("Obsolete one")];
+    registry.resolveFinding(other.id, merged, { status: "filed", target: { kind: "board", taskId: "t1" } });
+    registry.resolveFinding(other.id, obsolete, { status: "filed", target: { kind: "board", taskId: "t2" } });
+    registry.resolveFindingsOfTask("t1", { prs: ["https://github.com/o/r/pull/7"] });
+    registry.resolveFindingsOfTask("t2", { notNeeded: "The file is gone." });
+    let listed = (await call("list_findings")).content[0]!.text;
+    expect(listed).toContain("- [resolved → https://github.com/o/r/pull/7] (bug) Merged one");
+    expect(listed).toContain("- [resolved, no longer relevant] (bug) Obsolete one");
+    expect((await call("read_findings", { ids: [obsolete] })).content[0]!.text).toContain("Resolved: closed as no longer relevant: The file is gone.");
+
+    // The refusal warns that an older branch still has the problem.
+    const refused = await call("report_finding", { ...report, title: "Merged one" });
+    expect(refused).toMatchObject({ isError: true, content: [{ text: expect.stringMatching(/already contains its fix/) }] });
+    expect(registry.getFinding(merged)!.status).toBe("resolved");
+
+    const joined = await call("report_finding", { ...report, title: "Merged one", evidence: ["src/again.ts:3"], duplicateOf: merged });
+    expect(joined.content[0]!.text).toMatch(/2 sessions have seen it now\. It was resolved and is open again/);
+    await call("report_finding", { ...report, title: "Obsolete one", duplicateOf: obsolete });
+    const back = registry.getFinding(merged)!;
+    expect(back).toMatchObject({ status: "open", recurrence: { at: expect.any(String), prs: ["https://github.com/o/r/pull/7"] }, sightings: [{ sessionId: s.id, evidence: ["src/again.ts:3"] }] });
+    expect(back).not.toHaveProperty("target");
+    expect(back).not.toHaveProperty("prs");
+    expect(registry.getFinding(obsolete)).toMatchObject({ status: "open", recurrence: { prs: [], notNeeded: "The file is gone." } });
+    expect(registry.getFinding(obsolete)).not.toHaveProperty("notNeeded");
+    // The counter of the session that reported it moves, not the caller's.
+    expect(updates().at(-1)).toMatchObject({ id: other.id, openFindings: 2 });
+
+    listed = (await call("list_findings")).content[0]!.text;
+    expect(listed).toContain("- [open, came back after https://github.com/o/r/pull/7] (bug) Merged one");
+    expect(listed).toContain("- [open, came back after it was closed as no longer relevant] (bug) Obsolete one");
+    expect((await call("read_findings", { ids: [merged] })).content[0]!.text).toMatch(/Came back \d{4}-\d\d-\d\d\. Before that it was fixed by the merged https:\/\/github.com\/o\/r\/pull\/7/);
+
+    // Filed anew it is still the one that came back; resolved anew, the new pull request speaks for it.
+    registry.resolveFinding(other.id, merged, { status: "filed", target: { kind: "board", taskId: "t3" } });
+    expect((await call("list_findings")).content[0]!.text).toContain("[filed → board card, came back after https://github.com/o/r/pull/7]");
+    registry.resolveFindingsOfTask("t3", { prs: ["https://github.com/o/r/pull/9"] });
+    expect((await call("list_findings")).content[0]!.text).toContain("[resolved → https://github.com/o/r/pull/9]");
+  });
+
+  it("keeps a dismissed finding dismissed when another session sees it, and only adds the evidence", async () => {
+    const { registry, s, other, call, updates } = make();
+    const f = registry.addFinding(other.id, { ...report, kind: "bug" });
+    registry.resolveFinding(other.id, f.id, { status: "dismissed" });
+    expect((await call("report_finding", { ...report, duplicateOf: f.id })).content[0]!.text).toMatch(/\[dismissed\].*No new finding was recorded/);
+    expect(registry.getFinding(f.id)).toMatchObject({ status: "dismissed", sightings: [{ sessionId: s.id }] });
+    expect(registry.getFinding(f.id)).not.toHaveProperty("recurrence");
+    expect(updates()).toEqual([]);
+  });
+
   it("answers a deleted session with a tool error", async () => {
     const { registry, s, call } = make();
     registry.removeSession(s.id);
@@ -201,6 +253,27 @@ describe("registry ownership", () => {
     expect(registry.listProjectFindings(["p1"], "all")).toEqual([]);
     await call("report_finding", report, third.id);
     expect(registry.listFindings(third.id)[0]!.sightings).toBeUndefined();
+  });
+});
+
+describe("a card's merged work", () => {
+  it("resolves every finding still filed as that card, and none the operator moved on", () => {
+    const { registry, s } = make();
+    const add = (title: string) => registry.addFinding(s.id, { ...report, kind: "bug", title }).id;
+    const ids = { one: add("one"), two: add("two"), dismissed: add("dismissed"), elsewhere: add("elsewhere"), jira: add("jira"), open: add("open") };
+    // Three went to the card first; the operator took them back and decided otherwise.
+    registry.fileFindingsTo([ids.one, ids.two, ids.dismissed, ids.elsewhere, ids.jira], "card");
+    registry.reopenFindingsOf([ids.dismissed, ids.elsewhere, ids.jira], "card");
+    registry.resolveFinding(s.id, ids.dismissed, { status: "dismissed" });
+    registry.resolveFinding(s.id, ids.elsewhere, { status: "filed", target: { kind: "board", taskId: "other-card" } });
+    registry.resolveFinding(s.id, ids.jira, { status: "filed", target: { kind: "jira", key: "K-1", url: "https://x.atlassian.net/browse/K-1" } });
+
+    expect(registry.resolveFindingsOfTask("card", { prs: ["https://github.com/o/r/pull/7"] }).sort()).toEqual([ids.one, ids.two].sort());
+    const status = Object.fromEntries(registry.listFindings(s.id).map((f) => [f.title, f.status]));
+    expect(status).toEqual({ one: "resolved", two: "resolved", dismissed: "dismissed", elsewhere: "filed", jira: "filed", open: "open" });
+    // Once more changes nothing: a finding already resolved keeps what resolved it.
+    expect(registry.resolveFindingsOfTask("card", { notNeeded: "x" })).toEqual([]);
+    expect(registry.getFinding(ids.one)).toMatchObject({ target: { kind: "board", taskId: "card" }, prs: ["https://github.com/o/r/pull/7"] });
   });
 });
 
@@ -244,6 +317,29 @@ describe("findings routes", () => {
     expect(updates().at(-1)).toMatchObject({ id: s.id });
     expect(updates().at(-1)).not.toHaveProperty("openFindings");
     expect(() => ctl.dismissFinding(s.id, f!.id)).toThrow(expect.objectContaining({ status: 400, message: "finding is not open" }));
+  });
+
+  it("takes a dismissed or resolved finding back among the open ones, and no other", () => {
+    const { registry, s, ctl, updates } = make();
+    const add = (title: string) => registry.addFinding(s.id, { ...report, kind: "bug", title }).id;
+    const [dismissed, merged, obsolete, filed] = [add("dismissed"), add("merged"), add("obsolete"), add("filed")];
+    ctl.dismissFinding(s.id, dismissed);
+    ctl.findingFiled(s.id, merged, { kind: "board", taskId: "t1" });
+    ctl.findingFiled(s.id, obsolete, { kind: "board", taskId: "t2" });
+    ctl.findingFiled(s.id, filed, { kind: "board", taskId: "t3" });
+    registry.resolveFindingsOfTask("t1", { prs: ["https://github.com/o/r/pull/7"] });
+    registry.resolveFindingsOfTask("t2", { notNeeded: "gone" });
+
+    for (const id of [dismissed, merged, obsolete]) {
+      const f = ctl.reopenFinding(s.id, id);
+      expect(f).toEqual(registry.listFindings(s.id).find((x) => x.id === id));
+      expect(f.status).toBe("open");
+      // The operator's own click is no recurrence, and nothing of the closing stays.
+      for (const key of ["target", "prs", "notNeeded", "recurrence"]) expect(f).not.toHaveProperty(key);
+    }
+    expect(updates().at(-1)).toMatchObject({ id: s.id, openFindings: 3 });
+    for (const id of [filed, merged]) expect(() => ctl.reopenFinding(s.id, id)).toThrow(expect.objectContaining({ status: 400, message: "finding is not closed" }));
+    expect(() => ctl.reopenFinding(s.id, "nope")).toThrow(expect.objectContaining({ status: 404 }));
   });
 
   it("404s an unknown session or finding, 400s a malformed target", async () => {

@@ -241,8 +241,9 @@ export type Session = {
   // «Продовжити після перезапуску» (docs/specs/2026-12-05-resume-agents-after-restart.md).
   // `turnOpenAt`: a turn runs, since then (ISO) — still set after a start, it is a turn the
   // restart cut. `restartResumes`: the automatic continues it got in a row (RESTART_RESUME_MAX
-  // caps them); absent means none. `restartHold`: why its cut turn was not continued — the
-  // session then rests at `stopped` until the operator writes to it. All persisted.
+  // caps them); absent means none. `restartHold`: why its last turn is unfinished — a cut turn not
+  // continued, a child that died mid-turn, «Перезапустити» — so a wake rests the session at
+  // `stopped` until the operator writes to it. All persisted.
   turnOpenAt?: string;
   restartResumes?: number;
   restartHold?: RestartHold;

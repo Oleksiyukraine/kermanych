@@ -22,6 +22,8 @@ export type FeedbackInput = {
   userAgent?: string | undefined;
   locale?: string | undefined;
   screen?: string | undefined;
+  /** The tail of the desktop app's log, only when the author ticked «Додати діагностику». */
+  diagnostics?: string | undefined;
 };
 
 /** The table's rate limit (10 reports per user per hour) refused this one. */
@@ -65,6 +67,9 @@ export async function sendFeedback(
       user_agent: input.userAgent?.slice(0, 500) ?? null,
       locale: input.locale ?? null,
       screen: input.screen?.slice(0, 100) ?? null,
+      // Named only when there is something to send: a report without diagnostics must also work
+      // against a database that does not have the column yet (20261231090000).
+      ...(input.diagnostics ? { diagnostics: input.diagnostics } : {}),
     });
     if (error) {
       if (error.message.includes("feedback_rate_limited")) throw new FeedbackRateLimitedError();

@@ -11,9 +11,9 @@
       ><KSpinner v-if="busy" :size="10" /> {{ t('agents.findings.dismiss') }}</button>
     </template>
     <FindingState v-else-if="showState" :finding="finding" :card-title="cardTitle" />
-    <!-- Closed by confirming a triage, not by merged work: that decision can be taken back. -->
+    <!-- However it was closed, that can be taken back; a filed one is still its card's. -->
     <button
-      v-if="finding.status === 'resolved' && !finding.target"
+      v-if="finding.status === 'resolved' || finding.status === 'dismissed'"
       type="button"
       class="finding-foot__action finding-foot__action--quiet"
       :disabled="busy"
@@ -25,9 +25,10 @@
 </template>
 
 <script setup lang="ts">
-// A finding's foot: «Створити задачу →» and «Відхилити» while it is open, where it went once
-// decided (FindingState.vue) — unless the host shows that elsewhere (`show-state` false: the
-// inbox names it in the row's head). The default slot adds the host's own links after them.
+// A finding's foot: «Створити задачу →» and «Відхилити» while it is open, «Повернути до відкритих»
+// once it is closed, where it went once decided (FindingState.vue) — unless the host shows that
+// elsewhere (`show-state` false: the inbox names it in the row's head). The default slot adds the
+// host's own links after them.
 import { useI18n } from 'vue-i18n';
 import type { AgentFinding } from '@kermanych/core';
 import KSpinner from 'components/kit/KSpinner.vue';
