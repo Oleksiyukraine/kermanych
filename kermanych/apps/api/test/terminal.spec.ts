@@ -128,6 +128,27 @@ describe("the /terminal namespace", () => {
     await exited;
   });
 
+  it("says which terminal a window shows and when it last had input or output", async () => {
+    const s = socket(TOKEN);
+    await connected(s);
+    const t = await openTerminal(s);
+    expect(service.viewed(t.id)).toBe(false);
+    await ask(s, "attach", { id: t.id });
+    expect(service.viewed(t.id)).toBe(true);
+
+    const before = service.lastActivity(t.id)!;
+    const seen = output(s, t.id, "ACTIVE-42");
+    s.emit("input", { id: t.id, data: "sleep 0.05; echo ACTIVE-$((40+2))\r" });
+    await seen;
+    expect(service.lastActivity(t.id)).toBeGreaterThan(before);
+
+    // A window that is gone shows nothing, though it never said `detach`.
+    s.disconnect();
+    await vi.waitFor(() => expect(service.viewed(t.id)).toBe(false));
+    service.kill(t.id);
+    await vi.waitFor(() => expect(service.lastActivity(t.id)).toBeUndefined());
+  });
+
   it("keeps the shell across sockets: a new socket gets the replay, a bystander no stream", async () => {
     const first = socket(TOKEN);
     await connected(first);

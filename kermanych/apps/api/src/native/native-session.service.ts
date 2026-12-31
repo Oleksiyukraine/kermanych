@@ -47,6 +47,10 @@ export const CLAUDE_INLINE_ENV = "CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN";
 export type NativePrHost = { host: GitHost; remote: RepoRef };
 export type NativePrLookup = (s: Session) => Promise<NativePrHost | undefined>;
 
+// A running harness as the supervisor's resident cap and idle stop weigh it. `at`: the terminal's
+// last input or output, epoch ms. `viewed`: a window of the app shows the terminal now.
+export type NativeResident = { id: string; at: number; inTurn: boolean; viewed: boolean };
+
 // The live overlay the supervisor merges over a native row while its harness runs.
 export type NativeLive = Pick<Session, "status" | "currentTool" | "error" | "terminalId">;
 
@@ -66,6 +70,10 @@ type Run = {
   reviewPending?: boolean;
   // claude's transcript path as its hooks report it (CLAUDE_CONFIG_DIR may move it).
   transcriptPath?: string;
+  // stop() was called: the harness is on its way out and takes no more input. `keepStatus`: it was
+  // stopped for resting, not by the operator, so its row keeps the status it rests at.
+  stopping?: boolean;
+  keepStatus?: boolean;
   exited: Promise<void>;
   onExit: () => void;
 };
@@ -469,6 +477,14 @@ function num(v: unknown): number {
   return typeof v === "number" && Number.isFinite(v) ? v : 0;
 }
 
+// What the row rests at once the harness is gone. A turn cut mid-way, or a session at rest without
+// a PR, is `stopped`. One at rest on review stays there: its PR still waits on review and merge, and
+// the board must show «На рев'ю». So does one Kermanych stopped for resting (stop, `keepStatus`).
+function exitStatus(run: Run): SessionStatus {
+  if (ACTIVE_STATUSES.includes(run.status)) return "stopped";
+  return run.keepStatus || run.status === "in_review" ? run.status : "stopped";
+}
+
 @Injectable()
 export class NativeSessionService implements OnModuleInit, OnModuleDestroy {
   readonly events$ = new Subject<NativeEvent>();
@@ -524,8 +540,7 @@ export class NativeSessionService implements OnModuleInit, OnModuleDestroy {
     this.sub.unsubscribe();
     for (const [id, run] of this.runs) {
       if (ACTIVE_STATUSES.includes(run.status)) this.registry.setTurnOpen(id, this.registry.getSession(id)?.lastActivityAt ?? new Date().toISOString());
-      // A session at rest on review (its PR) stays there, as at a pty exit (onExit).
-      this.persist(id, run.status === "in_review" ? "in_review" : "stopped");
+      this.persist(id, exitStatus(run));
     }
     this.runs.clear();
   }
@@ -534,11 +549,45 @@ export class NativeSessionService implements OnModuleInit, OnModuleDestroy {
     this.prLookup = lookup;
   }
 
+  // The TUI lives and takes input; one being stopped does not. Whether a turn runs in it: inTurn.
   isRunning(id: string): boolean {
-    return !!this.runs.get(id)?.terminalId;
+    const run = this.runs.get(id);
+    return !!run?.terminalId && !run.stopping;
   }
 
-  /** The sessions whose harness runs now (isRunning). */
+  // A turn runs in the TUI, as its hooks last said: it starts with a prompt (`queued`), works, or
+  // waits on the operator. codex ends some turns with no hook (codexHook): those read as running
+  // until the next prompt.
+  inTurn(id: string): boolean {
+    const run = this.runs.get(id);
+    return !!run?.terminalId && ACTIVE_STATUSES.includes(run.status);
+  }
+
+  // Resolves once no turn runs in the TUI; rejects when the harness goes away with the turn.
+  async atRest(id: string): Promise<void> {
+    if (!this.inTurn(id)) return;
+    const { promise, resolve, reject } = Promise.withResolvers<void>();
+    const sub = this.events$.subscribe((e) => {
+      if (e.sessionId !== id || this.inTurn(id)) return;
+      sub.unsubscribe();
+      if (this.runs.has(id)) resolve();
+      else reject(new Error("the harness exited during its turn"));
+    });
+    return promise;
+  }
+
+  // Every running harness but one already being stopped.
+  residents(): NativeResident[] {
+    const out: NativeResident[] = [];
+    for (const [id, run] of this.runs) {
+      if (!run.terminalId || run.stopping) continue;
+      const at = this.terminal.lastActivity(run.terminalId);
+      if (at !== undefined) out.push({ id, at, inTurn: this.inTurn(id), viewed: this.terminal.viewed(run.terminalId) });
+    }
+    return out;
+  }
+
+  /** The sessions whose harness process is alive, one being stopped included. */
   runningIds(): string[] {
     const ids: string[] = [];
     for (const [id, run] of this.runs) if (run.terminalId) ids.push(id);
@@ -557,12 +606,15 @@ export class NativeSessionService implements OnModuleInit, OnModuleDestroy {
 
   // Launch the harness in the session's working directory. `resume` continues the session's
   // saved conversation when one is known (a fresh start otherwise); `prompt` is submitted as
-  // the harness's positional argument. A running session is left alone.
+  // the harness's positional argument. A running session is left alone; one being stopped starts
+  // again once it has exited.
   start(session: Session, opts: { prompt?: string; resume: boolean }): Promise<void> {
     if (this.isRunning(session.id)) return Promise.resolve();
     const inflight = this.starting.get(session.id);
     if (inflight) return inflight;
-    const p = this.doStart(session, opts).finally(() => this.starting.delete(session.id));
+    const leaving = this.runs.get(session.id)?.exited;
+    const started = leaving ? leaving.then(() => this.doStart(session, opts)) : this.doStart(session, opts);
+    const p = started.finally(() => this.starting.delete(session.id));
     this.starting.set(session.id, p);
     return p;
   }
@@ -579,7 +631,9 @@ export class NativeSessionService implements OnModuleInit, OnModuleDestroy {
     const { file, args } = await this.command(session, cwd, opts.resume, prompt, mcp);
     const asks = project && mcp && this.gitCredentials ? await this.gitCredentials.askCredentials([{ project, dir: cwd }], mcp.url) : [];
 
-    const run = { token, status: prompt ? "queued" : this.settled(session.id) } as Run;
+    // A session stopped while it rested at `conflict` still has the merge to finish.
+    const rest = this.registry.getSession(session.id)?.status === "conflict" ? "conflict" : this.settled(session.id);
+    const run = { token, status: prompt ? "queued" : rest } as Run;
     run.exited = new Promise<void>((resolve) => (run.onExit = resolve));
     this.runs.set(session.id, run);
     try {
@@ -664,10 +718,14 @@ export class NativeSessionService implements OnModuleInit, OnModuleDestroy {
   }
 
   // Kill the harness (SIGHUP, then SIGKILL past a grace period) and resolve once it exited.
-  async stop(id: string): Promise<void> {
+  // `keepStatus`: it is stopped for resting (idle, the resident cap, an archived session), so the
+  // row keeps its status; without it the row reads `stopped`.
+  async stop(id: string, opts: { keepStatus?: boolean } = {}): Promise<void> {
     const run = this.runs.get(id);
     if (!run?.terminalId) return;
     const terminalId = run.terminalId;
+    run.stopping = true;
+    run.keepStatus = opts.keepStatus === true;
     this.terminal.kill(terminalId);
     const grace = setTimeout(() => this.terminal.kill(terminalId, "SIGKILL"), KILL_GRACE_MS);
     try {
@@ -684,11 +742,12 @@ export class NativeSessionService implements OnModuleInit, OnModuleDestroy {
   }
 
   // Hand the harness a prompt. Idle at its input box → bracketed paste (one message, newlines
-  // intact) and Enter a beat later; not running → resumed with the prompt; anything else (mid
-  // turn, waiting on the operator, still starting) → `native_busy`, and the operator retries.
+  // intact) and Enter a beat later; not running, or being stopped → resumed with the prompt;
+  // anything else (mid turn, waiting on the operator, still starting) → `native_busy`, and the
+  // operator retries.
   async send(id: string, text: string): Promise<void> {
     const run = this.runs.get(id);
-    if (!run?.terminalId) {
+    if (!run?.terminalId || run.stopping) {
       if (this.starting.has(id)) throw nativeBusy();
       const session = this.registry.getSession(id);
       if (!session) throw new Error("session not found");
@@ -731,7 +790,14 @@ export class NativeSessionService implements OnModuleInit, OnModuleDestroy {
   // rests at `conflict` instead — unless a new turn has already moved it.
   markConflict(id: string, settled: SessionStatus): void {
     const run = this.runs.get(id);
-    if (run?.status === settled) this.setStatus(id, run, "conflict");
+    if (run) {
+      if (run.status === settled) this.setStatus(id, run, "conflict");
+      return;
+    }
+    // Its TUI was stopped at rest while the tree was read: the row alone says how it rests.
+    if (this.registry.getSession(id)?.status !== settled) return;
+    this.persist(id, "conflict");
+    this.events$.next({ type: "changed", sessionId: id });
   }
 
   // The merge is gone, resolved outside a turn: back to the rest state.
@@ -940,7 +1006,7 @@ export class NativeSessionService implements OnModuleInit, OnModuleDestroy {
         if (live) {
           live.prRequested = false;
           if (live.status === "done") this.setStatus(id, live, "in_review");
-        }
+        } else if (this.registry.getSession(id)?.status === "done") this.persist(id, "in_review");
       }
     }
     this.events$.next({ type: "transcript", sessionId: id, transcript });
@@ -1003,9 +1069,7 @@ export class NativeSessionService implements OnModuleInit, OnModuleDestroy {
 
   private onExit(id: string, run: Run): void {
     this.runs.delete(id);
-    // A turn cut mid-way, or a session at rest without a PR, is `stopped`. One at rest on review
-    // stays there: its PR still waits on review and merge, and the board must show «На рев'ю».
-    this.persist(id, run.status === "in_review" ? "in_review" : "stopped");
+    this.persist(id, exitStatus(run));
     run.onExit();
     this.events$.next({ type: "changed", sessionId: id });
   }

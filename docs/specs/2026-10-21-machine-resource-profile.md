@@ -118,7 +118,8 @@ The limit counts sessions with `kind: "agent"` (managed and native) whose turn r
 - chats, reviews, discussions, the Менеджмент chat and one-shots (release notes, Slack).
 
 A native agent holds its slot while its TUI process lives. Kermanych gates its start and
-«Продовжити», not what the operator types into the terminal.
+«Продовжити», not what the operator types into the terminal. (Superseded by
+`docs/specs/2026-12-31-native-slot-by-turn.md`: it holds the slot while its turn runs.)
 
 ### 5. The queue
 

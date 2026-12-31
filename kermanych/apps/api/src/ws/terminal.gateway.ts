@@ -43,6 +43,8 @@ export class TerminalGateway implements OnGatewayInit, OnModuleInit, OnModuleDes
       if (this.auth.userForToken(typeof token === "string" ? token : undefined)) return next();
       next(new Error("unauthorized"));
     });
+    // A view joins its terminal's room (attach), and a closed socket leaves every room by itself.
+    this.terminals.viewed = (id) => server.adapter.rooms.has(id);
   }
 
   onModuleInit(): void {

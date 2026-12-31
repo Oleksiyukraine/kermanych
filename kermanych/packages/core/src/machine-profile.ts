@@ -35,8 +35,9 @@ export type ResourceLimits = {
   lowerPriority: boolean;
   watchdog: boolean;
   watchdogAction: WatchdogAction;
-  // Resident memory (docs/specs/2026-12-17-performance-16gb.md, decision 4). Live omp children
-  // outside a running turn; past it the least recently active one is stopped. `null`: no cap.
+  // Resident memory (docs/specs/2026-12-17-performance-16gb.md, decision 4). Live omp children and
+  // native TUIs outside a running turn; past it the least recently active one is stopped. `null`:
+  // no cap.
   residentChildren: number | null;
   // Session-browser views kept live at once; past it the least recently used one closes.
   browserViews: number;

@@ -7,7 +7,9 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { Subject } from "rxjs";
 import type { ServerEvent } from "@kermanych/core";
+import type { NativeEvent, NativeSessionService } from "../src/native/native-session.service";
 
 const prompts: string[] = [];
 const eventCbs: ((e: unknown) => void)[] = [];
@@ -86,11 +88,11 @@ function teammateMerges(file: string, text?: string): void {
 }
 
 // A session on review: its branch committed and pushed as the PR's head.
-async function reviewSession(change: { file: string; text?: string }): Promise<{ id: string; dir: string }> {
+async function reviewSession(change: { file: string; text?: string }, native = false): Promise<{ id: string; dir: string }> {
   const g = reg.upsertProject({ id: "p1", name: "g", localRepoPath: repo });
   const dir = join(root, "wt");
   await wt.addWorktree(repo, dir, "feature/s1", "dev");
-  const s = reg.createSession({ projectId: g.id, name: "s1", task: "t", worktreePath: dir, branch: "feature/s1", baseBranch: "dev" });
+  const s = reg.createSession({ projectId: g.id, name: "s1", task: "t", worktreePath: dir, branch: "feature/s1", baseBranch: "dev", ...(native ? { native } : {}) });
   reg.updateSession(s.id, { ompSessionFile: "/tmp/s1.jsonl", status: "in_review", prUrl: "https://github.com/o/r/pull/7" });
   commit(dir, change.file, change.text);
   git(dir, "push", "-q", "origin", "feature/s1");
@@ -225,6 +227,26 @@ describe("«Виправити» on a PR conflict", () => {
     await expect(sup.fixPrConflict(id)).resolves.toEqual({ outcome: "push_failed" });
     expect(fixes[0]).toMatchObject({ ok: false, notice: { code: "conflict_fix_push_failed", params: { branch: "feature/s1" } } });
     expect(hasDev(dir)).toBe(true); // the merge is committed, only the push is missing
+  });
+
+  it("a native session's open TUI is no running turn: it refuses only while the turn runs", async () => {
+    let turn = true;
+    const native = {
+      events$: new Subject<NativeEvent>(),
+      isRunning: () => true,
+      inTurn: () => turn,
+      runningIds: () => [],
+      live: () => ({ status: turn ? "thinking" : "in_review", terminalId: "t1" }),
+      usePrLookup: () => {},
+    } as unknown as NativeSessionService;
+    sup = new SupervisorService(reg, wt, offlineAuth(), stubSkills(), undefined as never, native);
+    const { id, dir } = await reviewSession({ file: "s.txt" }, true);
+    teammateMerges("t.txt");
+
+    await expect(sup.fixPrConflict(id)).rejects.toMatchObject({ code: "pr_conflict_busy" });
+    turn = false;
+    await expect(sup.fixPrConflict(id)).resolves.toEqual({ outcome: "pushed" });
+    expect(pushedHead()).toBe(head(dir));
   });
 
   it("refuses while the agent works", async () => {

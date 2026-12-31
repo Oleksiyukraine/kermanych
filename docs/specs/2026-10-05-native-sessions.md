@@ -136,7 +136,9 @@ Agreed with the operator (session `clear-omp-clear-claude-code`, 2026-10-05):
   kill, wait for exit, resume. The api writes `stopped` for running native rows on
   shutdown (a row at rest on `in_review` keeps it, as at a pty exit), and on start sets
   native rows left in an active status to `stopped` (their
-  pty died with the previous process). The idle reaper does not apply.
+  pty died with the previous process). The idle reaper does not apply. (Superseded by
+  `docs/specs/2026-12-31-native-slot-by-turn.md`: a TUI at rest stops after an hour, for the
+  resident cap and when the session is archived.)
 - **Not available for native** (`native_unsupported`): model and effort changes,
   `/compact` and other harness commands from the composer, interactive answers
   (`answerUi`), discussion branch, review, images. The subagent map stays empty. The UI

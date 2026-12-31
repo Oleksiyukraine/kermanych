@@ -80,11 +80,12 @@ worktrees, the RPC bridge — is shared.
   ([kept forms](#restart-продовжити-після-перезапуску)), and your answer reaches the agent as a
   message; a step whose command is running keeps its agent. ЦУК, Менеджмент and the other chat
   children stop the same way after 15 idle minutes, without waiting for the next question; the
-  next question starts a fresh one.
+  next question starts a fresh one. The TUI of a [native session](#native-sessions) stops after an
+  hour instead: no turn runs in it, its terminal had no input or output, and no window shows it.
 - **Deleting a session** also deletes its omp conversation file (with its subagents' folder) and
   a native session's MCP config. A native agent's own harness transcript (claude's, codex's) stays,
-  so it can still be resumed outside Kermanych. **Archiving** stops its omp child, frees its
-  transcript from the api's memory and closes its session-browser page (the address is kept, so
+  so it can still be resumed outside Kermanych. **Archiving** stops its omp child or its native
+  TUI, frees its transcript from the api's memory and closes its session-browser page (the address is kept, so
   «Відкрити знову» works once it is restored); opening it again reads its log from the session
   file, and a message wakes it as after a restart. **Finishing** closes its session-browser page
   for good.
@@ -213,7 +214,7 @@ the performance cores and picks a profile:
 
 Resident memory (spec: `docs/specs/2026-12-17-performance-16gb.md`, decision 4):
 
-| Profile | omp processes outside a turn | Session-browser pages | Stop an unviewed preview after |
+| Profile | Agent processes outside a turn | Session-browser pages | Stop an unviewed preview after |
 |---|---|---|---|
 | Мінімальна | 2 | 2 | 15 min |
 | Базова | 4 | 3 | 15 min |
@@ -236,7 +237,10 @@ With the limits on:
   across a restart. «Запустити зараз» starts one session past the limit. A «Розклад» run waits
   behind every session of yours, whenever it was queued, and with a limit of 2 or more such runs
   hold at most limit − 1 slots, so one is always left for you; a message that still waits says
-  how many slots they hold.
+  how many slots they hold. A native agent holds a slot while it starts and while its turn runs, as
+  its hooks report it; a TUI that rests at its prompt holds none. **A turn you start by typing into a
+  native TUI cannot wait:** it runs even when every slot is taken and counts as one more, so the
+  limit is exceeded for as long as it runs, and later launches wait.
 - **Inside each agent** (applied when its process starts): omp gets a second `--config` overlay
   with `task.maxConcurrency` and `bash.autoBackground.enabled`; claude gets
   `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` and `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS`. A value you set
@@ -251,10 +255,11 @@ With the limits on:
   rerun it with fewer workers; the agent itself keeps running. MCP servers and other processes
   the agent had when it became ready are never killed. A process that detached from its agent
   (a daemon) is invisible to it.
-- **Resident processes.** When an agent's turn ends or a new `omp` child starts and more children
-  than the cap run no turn — agents' and the ЦУК / Менеджмент chats' — the one silent longest is
-  stopped, an agent's before a chat's (an agent's log and conversation come back with its next
-  message; a chat's next message goes to a new assistant that is given the conversation's
+- **Resident processes.** When an agent's turn ends or a new `omp` child or native TUI starts and
+  more of them than the cap run no turn — agents', native sessions' and the ЦУК / Менеджмент
+  chats' — the one silent longest is stopped, an agent's before a chat's (an agent's log and
+  conversation come back with its next message, a native one's with «Продовжити»; a chat's next
+  message goes to a new assistant that is given the conversation's
   [last messages](#its-conversation)). Never one whose turn runs, one waiting on a
   form or a step, or the most recently active. Empty in Settings = no cap.
 - **Session-browser pages.** At most this many stay alive; past it, the one used longest ago
@@ -2305,10 +2310,18 @@ ChatGPT app is not used. A missing binary shows `command not found` in the «Л�
   quitting the app stops it; «Продовжити» in the «Лог» tab resumes the same conversation
   (`claude --resume <id>` / `omp launch --resume <file>` / `codex resume <id>`). A brand-new
   folder may show claude's trust dialog first — answer it in the terminal.
+- **A resting TUI is stopped to free memory**: after an hour with no turn, no input and no output
+  while no window shows its terminal, when the
+  [resident cap](#machine-resources-ресурси-машини) needs its place, and when you archive the
+  session. The session keeps its status (ready, on review, conflict), and its «Лог» tab offers
+  «Продовжити», as after a restart of the app; text you typed and did not send is lost. The
+  resident cap can stop a TUI you have open, but not the one used last of all.
 - **Helpers** (create PR, commit, resolve conflict, documentation) paste their prompt into
   the terminal only while the agent is idle (or stopped at `conflict`); otherwise they are
   refused with «Агент зараз працює…» and you retry after the turn. On a stopped session they
-  resume it with that prompt. «Створити ПР» and «Закоміти» carry Kermanych's base sync, as for
+  resume it with that prompt. While every agent slot is taken the prompt waits for one like any
+  message, and if you start a turn in the TUI meanwhile it goes in after that turn (it is dropped if
+  the harness exits during it). «Створити ПР» and «Закоміти» carry Kermanych's base sync, as for
   a managed session, and a turn that ends mid-merge settles the card at `conflict`. Kermanych
   writes no notices into a native transcript, so the stale-base note at launch and the
   post-PR warning (see «Cloud tasks and local sessions») are managed-only.
@@ -2324,7 +2337,7 @@ ChatGPT app is not used. A missing binary shows `command not found` in the «Л�
   a future codex changes how it hashes hooks, its «Hooks need review» modal shows in the «Лог»
   tab instead. Esc ends a turn through codex's `Interrupt` hook (codex 0.163+; an older codex
   keeps the card busy until your next prompt). A turn that fails has no hook either way: the
-  card stays busy until the next prompt.
+  card stays busy, and holds its agent slot, until the next prompt or «Зупинити».
 - **codex and git in a worktree.** A task's worktree keeps its git data in the main
   repository's `.git`, outside the folder codex's default sandbox lets it write. So a commit —
   including the one «Закоміти» and «Створити ПР» ask for — makes codex request escalation: the
