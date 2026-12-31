@@ -4234,7 +4234,6 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
   // A session's log out of omp's history. An opening may name the session whose task its row shows
   // (withOpeningAddendum): a fork's history names the session it was forked from.
   private historyTranscript(id: string, messages: unknown[]) {
-    this.recallTurnError(id, messages);
     return messagesToTranscript(messages, { skillSource: this.skillSource(id), taskOf: (sessionId) => this.registry.getSession(sessionId)?.task });
   }
 
@@ -4242,6 +4241,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
   // came with it, so a row opened after a reload can still expand through
   // GET /sessions/:id/tools/:callId instead of 410-ing.
   private rehydrate(l: Live, id: string, messages: unknown[]) {
+    this.recallTurnError(id, messages);
     const { entries, full, shots } = this.historyTranscript(id, messages);
     this.keepShots(id, shots);
     l.transcript = entries;
@@ -4887,6 +4887,10 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
       await this.cancelCheck(id, "operator_message");
       if (cmd?.name === "take" || cmd?.name === "deep") await this.takeBackFromMinion(id, text, cmd.args, cmd.name === "deep");
       else {
+        // What a run reported before the provider's error cut its turn (failTurn) is kept for
+        // «Продовжити» alone: the operator's own message may ask for something else.
+        const run = written?.restartHold === "failed" ? this.minionRun(id) : undefined;
+        if (run) run.verdict = undefined;
         // The operator took over a «Посіпака» run: it works again, with no clock from here on.
         this.attendMinionRun(id);
         await this.deliver(id, text, mode, images, true, undefined, opts);
@@ -8193,6 +8197,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     const messages = await this.fileMessages(s.ompSessionFile);
     // A child started while the file was read: its log is the current one.
     if (!messages || this.map.has(id)) return this.getTranscript(id);
+    // The row carries the reason too (merge): the status line shows it with no wake to push it.
+    if (this.recallTurnError(id, messages)) this.pushUpdate(id);
     const { entries, full, shots } = this.historyTranscript(id, messages);
     this.keepShots(id, shots);
     for (const [callId, lines] of full) this.toolDetails.put(id, callId, lines);
@@ -8608,11 +8614,12 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
   }
 
   // The provider's words outlive the app in omp's own history: a `failed` row whose reason this
-  // process does not know takes it from the history its log is built of.
-  private recallTurnError(id: string, messages: readonly unknown[]): void {
-    if (this.holdReasons.has(id) || this.registry.getSession(id)?.restartHold !== "failed") return;
+  // process does not know takes it from the history its log is built of. True when it did.
+  private recallTurnError(id: string, messages: readonly unknown[]): boolean {
+    if (this.holdReasons.has(id) || this.registry.getSession(id)?.restartHold !== "failed") return false;
     const reason = turnErrorOf((messages as readonly LimitStopMessage[]).findLast((m) => m.role === "assistant"))?.reason;
     if (reason) this.holdReasons.set(id, reason);
+    return reason !== undefined;
   }
 
   // What becomes of a turn the restart cut. `resume`: Kermanych continues it. A hold: it is not
@@ -9266,7 +9273,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
   // The child died (wireLive's onExit flipped the row to `error`). A run that already waits on
   // a person, or that the operator is restarting, does not fail by it. Also a turn the provider's
   // error ended (failTurn): its conversation goes on in the same child, so `keepVerdict` leaves what
-  // the run had reported for the turn that continues it, as a pause on the usage limit does.
+  // the run had reported for «Продовжити»; a message of the operator's drops it (sendMessage).
   private onMinionDeath(id: string, reason: string, signedOut: boolean, keepVerdict = false): void {
     const run = this.minionRun(id);
     if (!run || run.phase === "idle") return;

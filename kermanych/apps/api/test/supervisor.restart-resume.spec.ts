@@ -764,7 +764,12 @@ describe("a turn an error of the model's provider ended", () => {
     await second.sup.onModuleInit();
     // Not continued by itself, and read without a child.
     expect(childOf("a")).toBeUndefined();
+    const pushed: (string | undefined)[] = [];
+    second.sup.events$.subscribe((e) => e.type === "session_update" && pushed.push(e.session.error));
     expect((await second.sup.sessionTranscript(a.id)).at(-1)).toMatchObject({ code: "turn_failed_reason", params: { reason: OVERLOADED } });
+    // The status line hears it with the log, once.
+    await second.sup.sessionTranscript(a.id);
+    expect(pushed).toEqual([OVERLOADED]);
     await second.sup.resume(a.id);
     expect(second.row(a.id)).toMatchObject({ status: "stopped", error: OVERLOADED });
     expect(second.notices(a.id).at(-1)).toMatchObject({ code: "turn_failed_reason", params: { reason: OVERLOADED } });

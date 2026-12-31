@@ -55,7 +55,8 @@ its frame; it is told by `isTerminal: false` and by the message that follows it.
    «Тестування» run `error`.
 7. **The minion's verdict is kept, not consumed** — unlike a death, which drops it. The child and its
    conversation live on, and the continue prompt says «if nothing was left to do, say so»: a run that had
-   reported `ready` goes on to its pull request after «Продовжити».
+   reported `ready` goes on to its pull request after «Продовжити». A message of the operator's own drops
+   the verdict: it may ask for something else, and the old one must not open a pull request behind it.
 8. **An error omp words while the operator's ■ or the app's quit ends the turn is neither**: the first
    stays a plain stop, the second a turn the next start continues.
 9. As in a usage-limit pause: `prRequested`, `reviewPending` and an asked pull request wait for the turn
@@ -94,6 +95,11 @@ sessions. `session_failed` in the analytics still counts only the status `error`
   file; «Продовжити» sent `STOPPED_RESUME_PROMPT` and the turn ended `done`, the hold gone.
 - **Preview, `#/kit`:** the status line of such a session (red «Агент», the text in the tooltip,
   «Продовжити») and the note in the log.
+- **After the review before the pull request** (the operator's own message drops the verdict; the status
+  line hears the reason when the log is opened after a restart): one new test and one extended.
+  `minion`, `review-check` and `supervisor.restart-resume` specs: 123 passed with a 60 s test timeout, the
+  machine being overloaded (with the default 5 s, 4 tests of `review-check` failed on the same code).
+  `supervisor.limit-pause` and `schedules` specs passed, api typecheck clean.
 - **Not verified:** the pop-up, the Dock and the phone's push on a live failure; a real «Посіпака»,
   «Розклад» or «Ревізор» run (tests with a driven child only); a real provider's outage; the end of
   omp's own retries on HTTP 500 and on a refused connection.
