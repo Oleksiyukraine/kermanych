@@ -24,6 +24,13 @@ worktrees, the RPC bridge — is shared.
 
 ## Processes and disk housekeeping
 
+- **Only your OS account can read the data.** `~/.kermanych` holds the tokens of the connected
+  services in plain text (`kermanych.sqlite`), so every start of the api sets the folder (and the one
+  `KERMANYCH_SKILLS_HOME` names, if it is set) to `0700`, and the database with its `-wal` and `-shm`
+  to `0600`; an install made before this is corrected by its next start. A database `KERMANYCH_DB`
+  puts elsewhere gets the same `0600`, but a folder that already existed there keeps its mode. When
+  the mode cannot be changed (a file system without POSIX permissions, another owner), the api starts
+  anyway and logs a `[data-dir]` warning.
 - **Quitting waits for the agents, up to 15 s.** The api stops every `omp` child (the agents', the
   Менеджмент, ЦУК and scheduled chats') and preview before the app exits: stdin EOF, then SIGTERM
   after 1 s and SIGKILL after 4 s to the child's whole process group, so its MCP servers and
