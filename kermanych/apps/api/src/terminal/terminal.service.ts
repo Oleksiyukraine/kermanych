@@ -47,6 +47,8 @@ type Running = {
   pending: number;
   paused: boolean;
   exited: boolean;
+  // The last input or output, epoch ms.
+  lastAt: number;
   onEnd?: (end: StepEnd) => void;
 };
 
@@ -75,8 +77,16 @@ function mouseEncoding(screen: Terminal): string {
 export class TerminalService implements OnModuleDestroy {
   readonly events$ = new Subject<TerminalEvent>();
   private terms = new Map<string, Running>();
+  // Whether a window of the app shows this terminal now. The gateway knows its attached sockets
+  // and sets this.
+  viewed: (id: string) => boolean = () => false;
 
   constructor(private registry: RegistryService) {}
+
+  // When this terminal last had input or output, epoch ms; undefined once it has exited.
+  lastActivity(id: string): number | undefined {
+    return this.terms.get(id)?.lastAt;
+  }
 
   list(): TerminalInfo[] {
     return [...this.terms.values()].map((t) => t.info);
@@ -180,12 +190,13 @@ export class TerminalService implements OnModuleDestroy {
     const screen = new Terminal({ cols: proc.cols, rows: proc.rows, scrollback: TERMINAL_SCROLLBACK, allowProposedApi: true });
     const serializer = new SerializeAddon();
     screen.loadAddon(serializer);
-    const term: Running = { info, pty: proc, screen, serializer, pending: 0, paused: false, exited: false, ...(onEnd ? { onEnd } : {}) };
+    const term: Running = { info, pty: proc, screen, serializer, pending: 0, paused: false, exited: false, lastAt: Date.now(), ...(onEnd ? { onEnd } : {}) };
     this.terms.set(info.id, term);
     proc.onData((data) => {
       this.events$.next({ type: "data", id: info.id, data });
       // Output after the exit would land behind the screen's disposal below.
       if (term.exited) return;
+      term.lastAt = Date.now();
       term.pending += data.length;
       if (!term.paused && term.pending > PENDING_HIGH) {
         term.paused = true;
@@ -231,7 +242,10 @@ export class TerminalService implements OnModuleDestroy {
   // Input and resize for a terminal that has just exited are dropped, not refused: the
   // keystroke raced the exit, and the `exit` event already tells the client.
   write(id: string, data: string): void {
-    this.terms.get(id)?.pty.write(data);
+    const t = this.terms.get(id);
+    if (!t) return;
+    t.lastAt = Date.now();
+    t.pty.write(data);
   }
 
   resize(id: string, cols: number, rows: number): void {

@@ -150,8 +150,9 @@ never the one stopped by the cap. Opening a session no longer needs a child (dec
 stopped child's log stays on screen and the next message respawns it. The three caps show in
 «Ресурси машини» beside the other limits and can be changed there like them (`ResourceLimits`
 `residentChildren`, `browserViews`, `previewIdleMin`; `null` = no cap). The resident cap counts
-managed children outside a turn and idle pool chats, and stops agents before chats (an agent's
-log comes back from its file; a chat would lose its conversation). A web preview counts as viewed
+managed children outside a turn, native TUIs at rest (since
+`docs/specs/2026-12-31-native-slot-by-turn.md`) and idle pool chats, and stops agents before chats
+(an agent's log comes back from its file; a chat would lose its conversation). A web preview counts as viewed
 while its session has a live session-browser view (parked or shown); a device preview while a
 device pane watches it.
 

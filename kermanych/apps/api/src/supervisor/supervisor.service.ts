@@ -889,6 +889,11 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
   // dormant session does. The child is a pure latency cache over the session file omp already
   // persisted, so nothing is lost. Same TTL as the chat pools (RpcChatPool's IDLE_TTL_MS).
   private static readonly CHILD_IDLE_TTL_MS = 15 * 60_000;
+  // The same for a native session's TUI: longer, because starting it again is the operator's own
+  // click, and what was typed into it but not sent does not come back.
+  private static readonly NATIVE_IDLE_TTL_MS = 60 * 60_000;
+  // The TUIs the last tick found past NATIVE_IDLE_TTL_MS (reapIdleNative).
+  private idleNative = new Set<string>();
   // The statuses a child may be stopped at: every one a session rests at between turns, and
   // `waiting_input`, whose open form or step is kept the way a restart keeps it (keepOnIdleStop;
   // docs/specs/2026-12-17-performance-16gb.md, decision 3).
@@ -986,8 +991,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     this.portGuides?.changes$.subscribe(({ sessionId, guide }) => this.events.next({ type: "port_guide_update", sessionId, guide }));
     this.native?.events$.subscribe((e) => {
       if (e.type === "changed") {
-        // A native agent holds its slot while its TUI lives, so its start and its death both
-        // move the queue; the watchdog follows the same process.
+        // A native agent holds its slot while its turn runs, so a turn's end and the TUI's death
+        // both move the queue; the watchdog follows the same process.
         this.onNativeChange(e.sessionId);
         this.pushUpdate(e.sessionId);
         this.drainSlots();
@@ -1010,6 +1015,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
       // A native turn's end is this re-read of the harness's own history — the native
       // counterpart of a managed terminal `agent_end`, and the whole transcript besides.
       void this.queueTaskReport(e.sessionId, e.transcript.entries);
+      // One more process outside a turn. Not at the settle: the harness still writes its file then.
+      this.capResident();
     });
     // «Знахідки»: a report changes the session's open counter, which the UI reads off the row.
     this.browser?.findingReported$.subscribe((id) => this.pushUpdate(id));
@@ -1157,6 +1164,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     // anyway. The chat pools run their own timer (RpcChatPool.sweep).
     this.reaper = setInterval(() => {
       this.reapIdleChildren();
+      this.reapIdleNative();
       this.stopIdlePreviews();
     }, 60_000);
     this.reaper.unref();
@@ -1219,6 +1227,22 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     }
   }
 
+  // Stop every native TUI at rest with no input or output for NATIVE_IDLE_TTL_MS
+  // (docs/specs/2026-12-31-native-slot-by-turn.md, decision 4): the row keeps its status and the log
+  // offers «Продовжити». Never one whose terminal a window shows. It must be past the limit on two
+  // ticks in a row: after the machine sleeps, the first tick can come before the window's socket is
+  // back, and an open terminal then looks closed.
+  private reapIdleNative(now = Date.now()): void {
+    const cutoff = now - SupervisorService.NATIVE_IDLE_TTL_MS;
+    const idle = new Set<string>();
+    for (const t of this.native?.residents() ?? []) {
+      if (t.inTurn || t.viewed || t.at > cutoff || this.slotHolds.has(t.id)) continue;
+      if (this.idleNative.has(t.id)) void this.native?.stop(t.id, { keepStatus: true });
+      else idle.add(t.id);
+    }
+    this.idleNative = idle;
+  }
+
   // «Ресурси машини» (docs/specs/2026-12-17-performance-16gb.md, decision 4): a settled session's
   // preview nobody views stops after `previewIdleMin`. Busy: a turn runs (thinking, tool) or waits
   // for a slot (queued) — `waiting_input` is settled, the agent waits on a person. Asked every
@@ -1245,12 +1269,13 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
   }
 
   // «Ресурси машини» (docs/specs/2026-12-17-performance-16gb.md, decision 4): while the profile is
-  // applied, at most `residentChildren` omp children live outside a running turn — this service's
-  // and the chat pools' (RpcChatPool idleChats). Past it, the least recently active is stopped,
-  // an agent's before a chat's: an agent's child resumes from its session file with nothing
-  // lost, a chat's conversation does not survive its child. Never a child whose turn runs (which
+  // applied, at most `residentChildren` processes live outside a running turn — this service's omp
+  // children, the native TUIs and the chat pools' children (RpcChatPool idleChats). Past it, the
+  // least recently active is stopped, an agent's before a chat's: an agent's child resumes from its
+  // session file with nothing lost (a native one on «Продовжити» or the next prompt), a chat's
+  // conversation does not survive its child. Never a child whose turn runs (which
   // is also every one holding an open form or step: they wait at `waiting_input`), one waking,
-  // or the most recently active of all. Run when a child starts and when a turn settles.
+  // or the most recently active of all. Run when a child or a TUI starts and when a turn settles.
   private capResident(now = Date.now()): void {
     const cap = this.resources?.active()?.residentChildren;
     if (cap == null || this.destroyed) return;
@@ -1263,6 +1288,11 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
       newest = Math.max(newest, at);
       const s = this.registry.getSession(id);
       if (!this.resuming.has(id) && !(s && this.turnRunning(s)) && !l.humanStep && !l.questionnaire) agents.push({ at, stop: () => this.idleStop(id, l) });
+    }
+    for (const t of this.native?.residents() ?? []) {
+      newest = Math.max(newest, t.at);
+      // A slot held at rest: a prompt is on its way into the TUI.
+      if (!t.inTurn && !this.slotHolds.has(t.id)) agents.push({ at: t.at, stop: () => void this.native?.stop(t.id, { keepStatus: true }) });
     }
     const chats = idleChats().map((c) => ({ at: c.lastAt, stop: c.stop }));
     let over = agents.length + chats.length - cap;
@@ -1368,9 +1398,11 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
   // 12: it drives a browser and a preview like an agent). Not counted: chats, other reviews,
   // discussions — their tools cannot run a test suite, and making them queue behind agents would
   // stall a conversation for nothing — and a «Синергія» prototype (countsForSlot).
+  // A native session counts while it waits too: Kermanych cannot queue a turn the operator starts by
+  // hand in the TUI, so one beside its waiting message, or past the limit, runs and takes its slot.
   slotCounts(): { running: number; waiting: number } {
     let running = 0;
-    for (const s of this.slotCandidates()) if (this.countsForSlot(s) && !this.waiting.has(s.id) && this.holdsSlot(s)) running++;
+    for (const s of this.slotCandidates()) if (this.countsForSlot(s) && (s.native || !this.waiting.has(s.id)) && this.holdsSlot(s)) running++;
     return { running, waiting: this.waiting.size };
   }
 
@@ -1454,10 +1486,10 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
   }
 
   // A turn runs: a live child mid-turn (`queued` while starting, thinking, tool, waiting_input —
-  // the last is mid-turn too, blocked on the operator), or a native TUI that lives. A `done` child
-  // the reaper has not reached yet holds nothing.
+  // the last is mid-turn too, blocked on the operator), or a native TUI whose hooks say the same. A
+  // `done` child or a resting TUI the reaper has not reached yet holds nothing.
   private turnRunning(s: Session): boolean {
-    if (s.native) return this.native?.isRunning(s.id) === true;
+    if (s.native) return this.native?.inTurn(s.id) === true;
     // A plain wake (opening an old agent) respawns the child but starts no turn; its rebuilt
     // reducer briefly reads `queued`. A wake for a message holds a slot through slotHolds instead.
     if (this.resuming.has(s.id)) return false;
@@ -1920,8 +1952,11 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     if (pid === undefined) {
       this.nativeSpawned.delete(id);
       this.untrackChild(id);
-    } else if (this.nativeSpawned.get(id) !== pid) this.nativeSpawned.set(id, pid);
-    else this.trackChild(id, pid);
+    } else if (this.nativeSpawned.get(id) !== pid) {
+      this.nativeSpawned.set(id, pid);
+      // One more resident process, as in startChild.
+      this.capResident();
+    } else this.trackChild(id, pid);
   }
 
   // `pid`: untrack only if that process is still the tracked one — a restarted session's old
@@ -4841,7 +4876,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
       // of a native agent starts its TUI, so it takes an agent slot. The operator goes on by hand:
       // the note about a turn the restart cut has been read.
       if (s.restartHold) this.releaseHold(id);
-      await this.withSlot(s, () => this.requireNative().start(s, { resume: true }), () => this.resume(id));
+      const native = this.requireNative();
+      if (!native.isRunning(id)) await this.withSlot(s, () => native.start(s, { resume: true }), () => this.resume(id));
       return { ok: true };
     }
     if (s) this.refuseManagedClaude(s);
@@ -5153,7 +5189,11 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     // The session looked as if a turn waited on the operator (a composer then steers), but no turn
     // runs behind a kept call — nor behind a kept step whose command runs: the message starts one.
     const how = (kept || this.kept.has(id)) && !this.turnRunning(row) ? "prompt" : mode;
-    const parked = replay ?? (() => this.deliver(id, text, how === "prompt" && this.turnRunning(row) ? "follow_up" : how, images, fromOperator, undefined, sent));
+    const again = replay ?? (() => this.deliver(id, text, how === "prompt" && this.turnRunning(row) ? "follow_up" : how, images, fromOperator, undefined, sent));
+    // The operator may have started a turn in the TUI while the message waited. A TUI takes no
+    // follow-up, so the message goes in after that turn; the session holds one slot meanwhile.
+    const native = row.native ? this.native : undefined;
+    const parked = native ? () => native.atRest(id).then(again) : again;
     return this.withSlot(row, () => this.deliverNow(row, text, how, images, fromOperator, sent), parked, { text, images, kermanych: !fromOperator, ...(opts.dropped ? { dropped: opts.dropped } : {}) });
   }
 
@@ -6665,7 +6705,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
   async restartSession(id: string): Promise<{ ok: true }> {
     const s = this.registry.getSession(id);
     if (s?.native) {
-      // A TUI respawn: a running agent keeps its slot across it, a stopped one waits for one.
+      // A TUI respawn: an agent mid-turn keeps its slot across it, one at rest or stopped waits for one.
       const native = this.requireNative();
       await this.withSlot(s, () => native.restart(s), () => this.restartSession(id));
       return { ok: true };
@@ -6783,6 +6823,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
       this.toolDetails.dropSession(id);
       this.skillLabels.delete(id);
     }
+    if (archived && s.native) await this.native?.stop(id, { keepStatus: true });
     // An archived session leaves the board, and its preview with it (decision 7): the device
     // shuts down and keeps its clone (mobile decision 11).
     if (archived) await this.preview?.stop(id);

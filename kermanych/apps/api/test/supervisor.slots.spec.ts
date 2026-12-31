@@ -419,13 +419,14 @@ describe("agent slots", () => {
   });
 });
 
-// The native service as the supervisor sees it: a TUI runs while it has a pid.
+// The native service as the supervisor sees it: a TUI runs while it has a pid, and rests.
 function fakeNative() {
   const events$ = new Subject<NativeEvent>();
   const pids = new Map<string, number>();
   const native = {
     events$,
     isRunning: (id: string) => pids.has(id),
+    inTurn: () => false,
     runningIds: () => [...pids.keys()],
     live: () => undefined,
     pid: (id: string) => pids.get(id),

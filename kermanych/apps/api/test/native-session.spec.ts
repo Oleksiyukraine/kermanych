@@ -405,6 +405,56 @@ describe("send", () => {
   });
 });
 
+describe("a TUI stopped for resting", () => {
+  it("keeps the status it rests at, a conflict included, which a resume opens again", async () => {
+    const { native, create, row } = make();
+    const s = create("omp");
+    await native.start(s, { resume: false });
+    native.markConflict(s.id, "done");
+    await native.stop(s.id, { keepStatus: true });
+    expect(row(s.id).status).toBe("conflict");
+
+    await native.start(row(s.id), { resume: true });
+    expect(native.live(s.id)?.status).toBe("conflict");
+    // The operator's own stop reads `stopped`.
+    await native.stop(s.id);
+    expect(row(s.id).status).toBe("stopped");
+  });
+
+  it("a prompt sent while it exits starts it again instead of going into the dying TUI", async () => {
+    const { native, create, opened, terminal } = make();
+    const s = create("omp");
+    await native.start(s, { resume: false });
+    const stopped = native.stop(s.id, { keepStatus: true });
+    await native.send(s.id, "go on");
+    await stopped;
+    expect(terminal.write).not.toHaveBeenCalled();
+    expect(opened).toHaveLength(2);
+    expect(opened[1].args.slice(-2)).toEqual(["--", "go on"]);
+    expect(native.inTurn(s.id)).toBe(true);
+  });
+
+  it("a merge conflict found after the exit still lands on the row", async () => {
+    const { native, create, row } = make();
+    const s = create("omp");
+    await native.start(s, { resume: false });
+    await native.stop(s.id, { keepStatus: true });
+    native.markConflict(s.id, "in_review");
+    expect(row(s.id).status).toBe("done");
+    native.markConflict(s.id, "done");
+    expect(row(s.id).status).toBe("conflict");
+  });
+
+  it("a wait for the turn's end fails when the harness goes away with the turn", async () => {
+    const { native, create } = make();
+    const s = create("omp");
+    await native.start(s, { prompt: "go", resume: false });
+    const rest = native.atRest(s.id);
+    void native.stop(s.id);
+    await expect(rest).rejects.toThrow("exited during its turn");
+  });
+});
+
 // docs/specs/2026-10-21-machine-resource-profile.md, decision 6: native claude gets the managed
 // claude's limits in its pty environment, and every harness the lower priority right after spawn.
 describe("machine resource profile", () => {

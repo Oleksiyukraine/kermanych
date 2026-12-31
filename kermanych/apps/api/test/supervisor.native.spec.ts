@@ -309,16 +309,6 @@ describe("a native chat row left from before", () => {
   });
 });
 
-describe("archiving a native agent", () => {
-  it("leaves its harness running", async () => {
-    const { sup, registry, terminal } = make();
-    const agent = registry.createSession({ projectId: PROJECT, name: "n", task: "t", worktreePath: "/tmp/wt", branch: "b", runtime: "omp", native: true, status: "stopped" });
-    await sup.resume(agent.id);
-    await sup.setArchived(agent.id, true);
-    expect(terminal.kill).not.toHaveBeenCalled();
-  });
-});
-
 describe("deleting a native session", () => {
   // A native agent's `ompSessionFile` is the harness's own transcript (claude's, codex's): the
   // operator can still resume it outside Kermanych, so deleting the row leaves it. A managed
