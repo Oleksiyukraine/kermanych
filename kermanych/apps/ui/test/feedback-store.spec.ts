@@ -71,6 +71,41 @@ describe('feedback store', () => {
     expect(notify).not.toHaveBeenCalled();
   });
 
+  it('sends the log only while the box is ticked, exactly as shown, and unticks it when the form closes', async () => {
+    const tail = vi.fn<() => Promise<string>>().mockResolvedValue('12:00 err boom');
+    vi.stubGlobal('kermanych', { logs: { tail, open: vi.fn() } });
+    sendFeedback.mockResolvedValue();
+    try {
+      const fb = useFeedback();
+      fb.show();
+      fb.message = 'без діагностики';
+      await fb.send();
+      expect(sendFeedback.mock.calls[0]?.[2]).not.toHaveProperty('diagnostics');
+      expect(tail).not.toHaveBeenCalled();
+
+      fb.show();
+      fb.message = 'з діагностикою';
+      await fb.attachDiagnostics();
+      expect(fb.diagnostics).toBe('12:00 err boom');
+      tail.mockResolvedValue('a later tail');
+      await fb.send();
+      expect(sendFeedback.mock.calls[1]?.[2].diagnostics).toBe('12:00 err boom');
+      expect(fb.diagnostics).toBeNull();
+
+      // Closed while the log is still being read: the late answer must not tick the box.
+      const late = Promise.withResolvers<string>();
+      tail.mockReturnValue(late.promise);
+      fb.show();
+      const reading = fb.attachDiagnostics();
+      fb.hide();
+      late.resolve('late');
+      await reading;
+      expect(fb.diagnostics).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('refuses what the table or the bucket would refuse, and sends nothing then', async () => {
     const fb = useFeedback();
     fb.message = '   ';

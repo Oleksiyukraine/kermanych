@@ -47,6 +47,8 @@ with the facts a maintainer needs to act on a report.
    - Context added automatically: the app version, `desktop` or `web`, the browser's user agent
      (OS and Electron version), the UI language, and the name of the screen the form was opened
      from (the route name, never its parameters). The form says so under the text.
+   - Later, `docs/specs/2026-12-31-app-log-diagnostics.md` adds «Додати діагностику»: the end of the
+     desktop app's log, only when the user ticks it.
    - The author is the account. The form shows `@github-name`, so nobody needs an e-mail field.
 3. **Screenshots get their own private bucket, `feedback-images`.** The path is
    `{user_id}/{uuid}-{name}`. A user may insert, read and delete only under their own folder

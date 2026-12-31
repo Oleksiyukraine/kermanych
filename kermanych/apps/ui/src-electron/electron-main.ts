@@ -6,9 +6,10 @@ import { rm, readdir, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { bootstrap, browserViewsLimit, knownProjectIds } from '@kermanych/api';
+import { bootstrap, browserViewsLimit, knownProjectIds, knownSecretValues } from '@kermanych/api';
 import type { Locale, ScheduleTrayState } from '@kermanych/core';
 import type { INestApplication } from '@nestjs/common';
+import { startAppLog } from './app-log';
 import { closeLoopback, startLoopbackOAuth } from './oauth-loopback';
 import { routeLinksToDefaultBrowser } from './external-links';
 import { htmlToPdf } from './print-pdf';
@@ -20,6 +21,9 @@ import { ScreenCapture } from './screen-capture';
 import { ScheduleTray } from './schedule-tray';
 
 const currentDir = fileURLToPath(new URL('.', import.meta.url));
+
+// First, so that everything below is in the file, a failed start included.
+startAppLog(knownSecretValues);
 
 let mainWindow: BrowserWindow | undefined;
 // Set at the window's first `ready-to-show`. Until then the window stays hidden behind its splash,
@@ -150,6 +154,7 @@ async function startBackend(port: number): Promise<void> {
     void sweepPartitions(knownProjectIds(res.app));
     setBootStatus('ready');
   } catch (err) {
+    console.error('[kermanych] the api did not start:', err);
     backend.reject(err as Error);
     throw err;
   }
