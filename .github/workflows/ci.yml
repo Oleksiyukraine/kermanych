@@ -46,42 +46,49 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      # The type check of core and cloud, and the dist/ the other packages resolve their types
-      # and code through (ui imports types from api).
-      - name: Build core, cloud and api
-        id: build
-        run: pnpm --filter '@kermanych/ui^...' build
+      # The type check of core and cloud, and the dist/ every other package resolves them through.
+      - name: Build core and cloud
+        id: libs
+        run: pnpm --filter @kermanych/core --filter @kermanych/cloud build
 
-      # Every step below runs once the build passed, also after a failed one: one run shows every
-      # package that is broken.
+      # Every step below runs when the build it needs passed, also after a failed one: one run shows
+      # every package that is broken. They call nest and vitest directly, because the packages' own
+      # `build` and `test` scripts first build every dependency (for api that includes remote, with
+      # its type check), and one package's error would turn another's step red.
       - name: Typecheck api
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.libs.outcome == 'success' }}
         run: pnpm --filter @kermanych/api typecheck
 
-      - name: Typecheck ui
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: pnpm --filter @kermanych/ui typecheck
-
       - name: Typecheck remote
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.libs.outcome == 'success' }}
         run: pnpm --filter @kermanych/remote typecheck
 
+      # ui takes its types of the api from the api's dist/.
+      - name: Build api
+        id: api
+        if: ${{ !cancelled() && steps.libs.outcome == 'success' }}
+        run: pnpm --filter @kermanych/api exec nest build
+
+      - name: Typecheck ui
+        if: ${{ !cancelled() && steps.api.outcome == 'success' }}
+        run: pnpm --filter @kermanych/ui typecheck
+
       - name: Test core
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: pnpm --filter @kermanych/core test
+        if: ${{ !cancelled() && steps.libs.outcome == 'success' }}
+        run: pnpm --filter @kermanych/core exec vitest run
 
       - name: Test cloud
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: pnpm --filter @kermanych/cloud test
+        if: ${{ !cancelled() && steps.libs.outcome == 'success' }}
+        run: pnpm --filter @kermanych/cloud exec vitest run
 
       - name: Test remote
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: pnpm --filter @kermanych/remote test
+        if: ${{ !cancelled() && steps.libs.outcome == 'success' }}
+        run: pnpm --filter @kermanych/remote exec vitest run
 
       - name: Test ui
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: pnpm --filter @kermanych/ui test
+        if: ${{ !cancelled() && steps.libs.outcome == 'success' }}
+        run: pnpm --filter @kermanych/ui exec vitest run
 
       - name: Test api
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: pnpm --filter @kermanych/api test
+        if: ${{ !cancelled() && steps.libs.outcome == 'success' }}
+        run: pnpm --filter @kermanych/api exec vitest run

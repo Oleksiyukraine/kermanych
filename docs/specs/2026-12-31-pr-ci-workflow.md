@@ -24,12 +24,14 @@ The red tests the task listed from open findings are all fixed in `dev` already.
 
 ## Decisions
 
-1. **One job, a step per package.** A red check names the package. After a successful build every
-   step runs even when an earlier one failed, so one run shows all that is broken.
-2. **The build comes first.** It is the type check of `core` and `cloud`, and `ui` cannot be
-   type-checked without `api`'s `dist/`.
-3. **The packages' own `test` scripts**, not a bare `vitest run`: CI and a developer run the same
-   command. The price is a repeated build of the dependencies, some seconds per package.
+1. **One job, a step per package.** A red check names the package. A failed step does not stop the
+   others; only the steps that need a failed build are skipped, so one run shows all that is broken.
+2. **Two builds, each only for those who need it.** `core` and `cloud` come first: the build is
+   their type check, and every package resolves them through `dist/`. `api` is built only for
+   `ui`'s typecheck, which reads the api's types from its `dist/`.
+3. **`nest build` and `vitest run` directly**, not the packages' `build` and `test` scripts. Those
+   first build every dependency, and `api` depends on `remote`, whose build type-checks it: a type
+   error in `remote` would turn the steps of `api` and `ui` red.
 4. **`concurrency` by `github.ref`**, not by the head branch's name: two forks may both send a
    branch called `patch-1`, and one would cancel the other's run.
 5. **`persist-credentials: false`** on the checkout: the job runs code from pull requests, and
@@ -60,10 +62,15 @@ No test is guarded by platform.
 - `preview.spec.ts` with the new command and without the fix fails on macOS 3 times out of 3.
 - Before `origin/dev` was merged in, with the `stopShellStep` fix and the human-step tests on bash:
   `apps/api` in full on Linux with 2 CPUs passes 8 runs out of 8.
-- The final code with `origin/dev` at `fa950756` merged in, every step of the workflow, on macOS
-  and in a clean Linux container: all pass. Tests on both: core 808, cloud 244 (102 skipped),
-  remote 40, ui 1505, api 2134 (4 skipped). The four `api` files that start and stop real processes
-  passed 3 more runs on each.
+- The final code with `origin/dev` at `fa950756` merged in, builds, typechecks and tests of every
+  package, on macOS and in a clean Linux container: all pass. Tests on both: core 808, cloud 244
+  (102 skipped), remote 40, ui 1505, api 2134 (4 skipped). The four `api` files that start and stop
+  real processes passed 3 more runs on each. These runs used the packages' own `build` and `test`
+  scripts, before the workflow's steps were split (decisions 2 and 3).
+- The split steps, taken from `ci.yml` with their conditions and run in a clean copy without any
+  `dist/`, on macOS: all pass. With a type error in `apps/remote/src` only «Typecheck remote» fails
+  and every other step runs. With one in `apps/api/src` «Typecheck api» and «Build api» fail and
+  «Typecheck ui» is skipped; the test steps were left out of that run.
 - dash without `-i` under a program that handles Ctrl+C itself: the program runs to its end, the
   rest of the command line does not, and the shell exits by SIGINT.
 - `actionlint` reports nothing on `ci.yml`.

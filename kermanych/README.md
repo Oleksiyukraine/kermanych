@@ -1591,39 +1591,6 @@ do: they resolve through `main: dist/index.js` and `dist/` is gitignored. Runnin
 `vitest run` in a fresh worktree instead fails with «Failed to resolve entry for package»
 until you run `pnpm --filter '@kermanych/ui^...' build` once.
 
-### Checks on a pull request (CI)
-
-`.github/workflows/ci.yml` runs on every pull request, whatever its base branch, and on every
-push to `dev`. One job on Linux (`ubuntu-latest`), without secrets:
-
-- builds `core`, `cloud` and `api` (`tsc` and `nest build`: this is the type check of `core` and
-  `cloud`);
-- runs `typecheck` in `api`, `ui` and `remote`;
-- runs the tests of each package as a step of its own, so a red check names the package. After a
-  successful build every step runs, even when an earlier one failed.
-
-The same locally, from `kermanych/`:
-
-```bash
-pnpm install --frozen-lockfile
-pnpm --filter '@kermanych/ui^...' build          # core, cloud, api; typecheck needs their dist/
-pnpm --filter @kermanych/api typecheck           # then ui, remote
-pnpm --filter @kermanych/core test --maxWorkers=4  # then cloud, remote, ui, api
-```
-
-CI does not cover:
-
-- the RLS and trigger suites of `packages/cloud`: they are skipped without a local Supabase stack
-  ([Running the cloud tests](#running-the-cloud-tests));
-- `apps/api/test/skills.e2e.spec.ts`, which needs a real `omp` (`KERMANYCH_E2E_OMP=1`);
-- anything only macOS does, the production builds of `ui` and `remote`, and packaging: the
-  Release workflow builds the app;
-- the interface itself: the `ui` tests render no page in a browser.
-
-A test of behaviour that exists only on macOS is guarded with
-`it.skipIf(process.platform !== 'darwin')` and a comment that says why. A test that fails only on
-Linux is a real failure: Linux is a supported platform.
-
 Only the app's own UI can hand the API a signed-in session (`POST /api/auth/session`, the one
 route without a bearer). The API accepts the handoff when it carries the current bearer (a
 token refresh), the desktop app's per-launch key, or — for a standalone `pnpm dev:api` — an
@@ -1638,6 +1605,44 @@ with `unauthorized`. A preview API (`KERMANYCH_PREVIEW`) admits everyone, as its
 
 > **Note:** `better-sqlite3` v13 and `node-pty` 1.1 ship N-API prebuilt binaries, so
 > switching Node versions (≥22.12) needs no rebuild.
+
+### Checks on a pull request (CI)
+
+`.github/workflows/ci.yml` runs on every pull request, whatever its base branch, and on every
+push to `dev`. One job on Linux (`ubuntu-latest`), without secrets:
+
+- builds `core` and `cloud` (`tsc`: this is their type check);
+- runs `typecheck` in `api`, `remote` and `ui`; before `ui` it builds `api`, whose `dist/` holds
+  the types `ui` imports;
+- runs the tests of each package as a step of its own, so a red check names the package.
+
+A failed step does not stop the others: only the steps that need a failed build are skipped.
+
+The same locally, from `kermanych/`:
+
+```bash
+pnpm install --frozen-lockfile
+pnpm --filter @kermanych/core --filter @kermanych/cloud build
+pnpm --filter @kermanych/api typecheck             # then remote
+pnpm --filter @kermanych/api exec nest build       # ui's typecheck needs it
+pnpm --filter @kermanych/ui typecheck
+pnpm --filter @kermanych/core exec vitest run --maxWorkers=4  # then cloud, remote, ui, api
+```
+
+CI does not cover:
+
+- the types of the tests in `api`, `core` and `cloud`: their `tsconfig.json` includes only `src`,
+  and vitest does not check types (the tests of `ui` and `remote` are type-checked);
+- the RLS and trigger suites of `packages/cloud`: they are skipped without a local Supabase stack
+  ([Running the cloud tests](#running-the-cloud-tests));
+- `apps/api/test/skills.e2e.spec.ts`, which needs a real `omp` (`KERMANYCH_E2E_OMP=1`);
+- anything only macOS does, the production builds of `ui` and `remote`, and packaging: the
+  Release workflow builds the app;
+- the interface itself: the `ui` tests render no page in a browser.
+
+A test of behaviour that exists only on macOS is guarded with
+`it.skipIf(process.platform !== 'darwin')` and a comment that says why. A test that fails only on
+Linux is a real failure: Linux is a supported platform.
 
 ## Desktop app (macOS, Linux)
 
