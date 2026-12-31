@@ -510,6 +510,21 @@ describe("a check never holds the pull request back", () => {
     expect(reviewer().alive).toBe(false);
   });
 
+  it("a reviewer the model provider's error stopped ends the check like one that died, whatever it had reported", async () => {
+    const h = make();
+    const id = seed(h.registry);
+    await h.sup.createPullRequest(id);
+    const child = reviewer();
+    child.emit({ type: "agent_start" } as RpcEvent);
+    await h.call(reviewerRow(h.registry).id, "report_review", { verdict: "approve", findings: [] });
+    child.emit({ type: "message_end", message: { role: "assistant", stopReason: "error", errorMessage: "Overloaded" } } as unknown as RpcEvent);
+    child.emit({ type: "agent_end", isTerminal: true } as unknown as RpcEvent);
+    await vi.waitFor(() => expect(doer()?.prompts).toHaveLength(1));
+    expect(checkOf(h.sup, id)).toMatchObject({ state: "failed", reason: "reviewer_error", detail: "Overloaded" });
+    expect(doer()!.prompts[0]).toMatch(/open_pull_request/);
+    expect(reviewerRow(h.registry).status).toBe("merged");
+  });
+
   it("a reviewer that cannot start does not stop the PR turn", async () => {
     const h = make();
     const id = seed(h.registry);

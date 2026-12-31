@@ -10,11 +10,12 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { docsPolicy, docsPolicyAppend, synergyMessage, type RpcEvent, type ServerEvent } from "@kermanych/core";
+import type { AuthService } from "../src/auth/auth.service";
 import type { MachineResourcesService } from "../src/machine/machine-resources.service";
 import type { ModelsService } from "../src/models/models.service";
 import { SECRETS_OVERLAY } from "../src/secrets/session-secrets";
 
-type FakeChild = { opts: Record<string, unknown>; prompts: string[]; alive: boolean; stopped: boolean; emit: (e: RpcEvent) => void };
+type FakeChild = { opts: Record<string, unknown>; prompts: string[]; alive: boolean; stopped: boolean; emit: (e: RpcEvent) => void; stop: () => Promise<void> };
 const instances: FakeChild[] = [];
 
 vi.mock("../src/rpc/rpc-session", () => {
@@ -63,6 +64,8 @@ vi.mock("../src/rpc/rpc-session", () => {
   return { RpcSession: FakeRpc };
 });
 
+import { GitAccountService } from "../src/git-account/git-account.service";
+import { GitCredentialService } from "../src/git-account/git-credential.service";
 import { SupervisorService, synergyPagePath } from "../src/supervisor/supervisor.service";
 import { RegistryService } from "../src/registry/registry.service";
 import { WorktreeService } from "../src/worktree/worktree.service";
@@ -374,6 +377,47 @@ describe("the session's secrets", () => {
     expect(card?.hiddenSecrets).toEqual(["GIT_TOKEN", "JWT_SECRET"]);
     // An ordinary word would garble the code the agent reads: left out, and the card says why.
     expect(card?.skippedSecrets).toEqual([{ label: "DB_PASS", reason: "weak" }]);
+  });
+
+  // docs/specs/2026-12-31-mask-git-account-token.md: the token the credential route would answer
+  // with. omp reads the list only at its start, so a renewed token joins it at the next one.
+  it("include the connected Git account's token, and after a renewal the new one from the next start", async () => {
+    git(repo, "remote", "add", "origin", "https://gitlab.com/acme/shop.git");
+    const registry = new RegistryService(":memory:");
+    const auth = { ...offlineAuth(), current: () => ({ userId: "u1" }) } as unknown as AuthService;
+    const wt = new WorktreeService();
+    const account = (accessToken: string, expiresAt: number) =>
+      registry.setGitAccount("u1", { provider: "gitlab", login: "octo", accessToken, refreshToken: "account-refresh-1", expiresAt, refreshExpiresAt: null, state: "ok" });
+    const accounts = new GitAccountService(registry, auth, {
+      fetch: (async () => new Response(JSON.stringify({ access_token: "account-access-2", refresh_token: "account-refresh-2", expires_in: 7200 }))) as unknown as typeof fetch,
+      bitbucketGrant: async () => { throw new Error("no bitbucket"); },
+    });
+    const none = undefined;
+    const sup = new SupervisorService(
+      registry, wt, auth, stubSkills(), models(["claude-opus-4-8"]), none, none, resources, none, none, none, none, none, none, none, none, none, none, none, none,
+      new GitCredentialService(registry, accounts, wt),
+    );
+    registry.upsertProject({ id: "p1", name: "g", localRepoPath: repo });
+    const listed = () => (JSON.parse(readFileSync(join(repo, ".omp", "secrets.yml"), "utf8").replace(/^#.*\n/gm, "")) as { content: string; friendlyName: string }[]).map((e) => [e.friendlyName, e.content]);
+
+    account("account-access-1", Date.now() + 3600_000);
+    const chat = await sup.createChat("p1");
+    await sup.sendMessage(chat.id, "Як влаштовано вхід?", "prompt");
+    (instances[0]!.opts.onSpawn as (pid: number) => void)(4242);
+    expect(listed()).toEqual([["git-account:gitlab", "account-access-1"]]);
+    expect(sup.snapshot().sessions.find((x) => x.id === chat.id)?.hiddenSecrets).toEqual(["git-account:gitlab"]);
+
+    // Renewed while the child runs: it keeps running on the list it read.
+    account("account-access-1", Date.now() + 60_000);
+    expect(await accounts.accessToken("gitlab")).toBe("account-access-2");
+    settle(instances[0]!);
+    expect(instances).toHaveLength(1);
+    expect(instances[0]!.stopped).toBe(false);
+
+    await instances[0]!.stop();
+    await sup.sendMessage(chat.id, "А вихід?", "prompt");
+    expect(instances).toHaveLength(2);
+    expect(listed()).toEqual([["git-account:gitlab", "account-access-2"]]);
   });
 
   // A research chat may read every other bound checkout of its workspace (researchProjects), so

@@ -1,7 +1,8 @@
 // apps/api/src/secrets/session-secrets.ts
 // «Секрети під замком» (docs/specs/2026-12-16-session-secrets.md): what Kermanych itself put
 // within the agent's reach — the secret values of the carried `.env` files, the project's
-// `GIT_TOKEN`, the variables its MCP servers take, the test accounts' passwords — reaches the
+// `GIT_TOKEN`, the variables its MCP servers take, the test accounts' passwords, the token of the
+// connected Git account its git asks for (docs/specs/2026-12-31-mask-git-account-token.md) — reaches the
 // model only as omp's reversible `$$…$$` placeholders, and commands still get the real values.
 // omp does the replacing (its `secrets.enabled: "on"` mode); Kermanych hands it the list in the
 // session folder's `.omp/secrets.yml`, the only per-session place omp reads one from.
@@ -15,8 +16,8 @@ import { mapLimit } from "../git/map-limit";
 import { runGit } from "../git/run-git";
 import { staticOverlay } from "../runtime/static-overlay";
 
-// One value to hide, and the label it goes by: the card names it, omp's placeholder carries it
-// as `friendlyName` (`$$GITTOKEN_3P8W5JH1TK2Q:L$$`). Never the value itself.
+// One value to hide, and the label it goes by: the card names it, and omp gets it as
+// `friendlyName` (omp 19.9.0 shows the model a plain `$$SEC1$$`). Never the value itself.
 export type SessionSecret = { label: string; value: string };
 
 // What turns omp's replacing on. Static: written once and shared by every child.

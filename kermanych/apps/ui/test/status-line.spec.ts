@@ -58,6 +58,13 @@ describe('pipelineOf', () => {
     expect(shape(session({ status: 'stopped' }))).toEqual({ states: states('done', 'todo', 'todo', 'todo', 'todo', 'todo'), current: 'agent' });
   });
 
+  it('a stop by an error of the model’s provider fails the stage and carries what the provider answered', () => {
+    const p = pipelineOf(session({ status: 'stopped', restartHold: 'failed', error: '400 no such model' }), null, NOW);
+    const stage = p.stages.find((s) => s.key === p.current)!;
+    expect(stage).toMatchObject({ key: 'agent', state: 'failed', tip: [{ text: '400 no such model' }] });
+    expect(stage.note[0]).toEqual({ key: 'statusLine.note.turnFailed' });
+  });
+
   it('done without a PR waits for the operator on «Агент», not on «ПР»', () => {
     const p = pipelineOf(session({ status: 'done' }), null, NOW);
     expect(shape(session({ status: 'done' }))).toEqual({ states: states('done', 'waiting', 'todo', 'todo', 'todo', 'todo'), current: 'agent' });

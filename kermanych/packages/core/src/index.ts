@@ -37,6 +37,7 @@ export {
   shouldNotify,
   awaitsReply,
   shownStatus,
+  turnFailed,
   INITIAL_STATUS,
   INTERACTIVE_UI_METHODS,
   ACTIVE_STATUSES,
@@ -56,6 +57,7 @@ export {
   type LimitStop,
   type LimitStopMessage,
 } from "./usage-limit";
+export { turnErrorOf, TURN_ERROR_MAX, TURN_ERROR_UNKNOWN, type TurnError } from "./turn-error";
 export { cutByAppRestart, isRestartHold, keptCallPrompt, RESTART_RESUME_MAX, RESTART_RESUME_PROMPT, STOPPED_RESUME_PROMPT, type RestartHold } from "./restart-resume";
 export {
   slugify,
@@ -328,7 +330,7 @@ export {
   type DocsGateRepo,
   type DocsRepo,
 } from "./doc-policy";
-export { chunkMarkdown, type DocChunk } from "./doc-chunk";
+export { chunkMarkdown, DOC_CHUNKER_VERSION, type DocChunk } from "./doc-chunk";
 export {
   DEFAULT_HELPERS,
   expandHelpers,

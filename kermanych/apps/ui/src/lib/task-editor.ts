@@ -7,7 +7,7 @@
 // the fork base is `tasks.branch` (createSessionFromTask feeds it in as the base).
 import type { Task, TaskInsert, TaskPatch, TaskSource } from '@kermanych/cloud';
 import { BRANCH_PREFIXES, FEATURE_PORT_CARD_KIND, INVESTIGATION_CARD_KIND, type BranchPrefix, type FindingKind, type FindingTarget, type ThinkingLevel } from '@kermanych/core';
-import { cardModesFromCard, estimateMinutesFromText, estimateTextFromMinutes, type NewTaskMode } from './tasks-view';
+import { cardModesFromCard, cardTypeOf, estimateMinutesFromText, estimateTextFromMinutes, type CardType, type NewTaskMode } from './tasks-view';
 import { taskRepoIds } from './task-repos';
 import type { DocChip } from './doc-task';
 
@@ -184,9 +184,6 @@ function modeKind(modes: { investigation: boolean; featurePort: boolean }): stri
   return modes.investigation ? INVESTIGATION_CARD_KIND : modes.featurePort ? FEATURE_PORT_CARD_KIND : '';
 }
 
-// The kinds this form writes; `tasks.kind` carries others too, which the form leaves alone.
-const MODE_KINDS: readonly string[] = [INVESTIGATION_CARD_KIND, FEATURE_PORT_CARD_KIND];
-
 /** Columns only an opener knows (the document a card came from, the finding, the prototype). */
 export type TaskInsertExtra = {
   source?: TaskSource[] | undefined;
@@ -226,23 +223,81 @@ export function taskInsertFromFields(f: TaskFields, extra: TaskInsertExtra = {})
   };
 }
 
-/**
- * The edit of a stored card. Unlike the insert it sends every editable field — an absent key
- * means «leave the column alone», so clearing the model has to travel as '' (toTaskRow nulls
- * it). Two exceptions:
- * - `autoRun` goes only when this form changed it (`openedAutoRun`: the switch as the form
- *   opened): the author may flip it while a colleague's form is open, and a stale copy would
- *   undo that or — sent as `true` by a non-author — make tasks_guard() refuse the whole save.
- * - `projectId` goes only when the first repository was replaced: the card moves with it,
- *   within its workspace (docs/specs/2026-12-05-multi-repo-tasks.md, decision 1).
- * The assignee is not here: the editor writes it at once, as the board always did.
- */
-export function taskPatchFromFields(f: TaskFields, openedAutoRun: boolean, card: Pick<Task, 'projectId' | 'kind'>): TaskPatch {
+// ── Editing a stored card (docs/specs/2026-12-31-concurrent-card-edits.md) ───────────────────
+// The form sends what the operator changed and nothing else, and a card two people edit keeps
+// both edits. Three versions meet here: the card as the form opened on it, the form as it is now,
+// and the card as the server has it at the moment of the write.
+
+/** A field of the form, as «чиє лишити» asks about it: the exclusive modes are one, «Тип задачі». */
+export type TaskField = 'title' | 'text' | 'type' | 'model' | 'effort' | 'repos' | 'prefix' | 'branchSlug' | 'baseBranch' | 'worktree' | 'estimate' | 'hidden';
+
+// In the form's own order. The assignee is not here: the editor writes it at once, as the board
+// always did.
+const FIELD_KEYS: Record<TaskField, readonly (keyof TaskFields)[]> = {
+  title: ['title'],
+  text: ['text'],
+  type: ['deepAnalysis', 'marketer', 'investigation', 'featurePort', 'autoRun'],
+  model: ['model'],
+  effort: ['effort'],
+  repos: ['repos'],
+  prefix: ['prefix'],
+  branchSlug: ['branchSlug'],
+  baseBranch: ['baseBranch'],
+  worktree: ['worktree'],
+  estimate: ['estimate'],
+  hidden: ['hidden'],
+};
+const TASK_FIELDS = Object.keys(FIELD_KEYS) as TaskField[];
+
+// Fields that decide one another (launchShape): several repositories force the worktree and drop
+// the base, an investigation works in one repository.
+const SHAPE_FIELDS: readonly TaskField[] = ['type', 'repos', 'baseBranch', 'worktree'];
+
+// What tasks_guard() counts as the content auto-run endorses, of the fields this form has.
+const ENDORSED_FIELDS: readonly TaskField[] = TASK_FIELDS.filter((x) => x !== 'type' && x !== 'estimate' && x !== 'hidden');
+
+function pickFields(f: TaskFields, of: readonly TaskField[]): Partial<TaskFields> {
+  return Object.fromEntries(of.flatMap((x) => FIELD_KEYS[x]).map((k) => [k, f[k]]));
+}
+
+/** «Тип задачі» as the form would file it. */
+export function fieldsCardType(f: TaskFields): CardType {
+  return cardTypeOf(modesOf(f));
+}
+
+// A field's value as the card would store it, so «1.5» and «1,50», or a trailing space, are no change.
+function fieldValue(f: TaskFields, field: TaskField): string {
+  if (field === 'type') return fieldsCardType(f);
+  if (field === 'repos') return f.repos.join(' ');
+  if (field === 'estimate') return String(estimateMinutesFromText(f.estimate));
+  return String(f[field]).trim();
+}
+
+function differs(a: TaskFields, b: TaskFields, field: TaskField): boolean {
+  return fieldValue(a, field) !== fieldValue(b, field);
+}
+
+/** The form with the fields that decide one another settled, as the card stores them. */
+export function shapedFields(f: TaskFields): TaskFields {
+  const { projectId, linked, worktree, base } = launchShape(f);
+  return { ...f, ...modesOf(f), repos: [projectId, ...linked], worktree, baseBranch: base };
+}
+
+/** Of the asked fields, those whose stored value differs: a base branch that several repositories or
+ *  an investigation drop is the same on both sides, whatever the form still holds. */
+export function visibleConflicts(mine: TaskFields, theirs: TaskFields, asked: readonly TaskField[]): TaskField[] {
+  const [a, b] = [shapedFields(mine), shapedFields(theirs)];
+  return asked.filter((x) => differs(a, b, x));
+}
+
+// Every column the form owns. A refused estimate (the form does not save it) has none.
+function columnsOf(f: TaskFields): TaskPatch {
   const { projectId, linked, worktree, base } = launchShape(f);
   const modes = modesOf(f);
   const estimate = estimateMinutesFromText(f.estimate);
   return {
-    ...(projectId && projectId !== card.projectId ? { projectId } : {}),
+    projectId,
+    linkedProjectIds: linked,
     title: f.title.trim(),
     description: f.text.trim(),
     model: f.model.trim(),
@@ -252,16 +307,75 @@ export function taskPatchFromFields(f: TaskFields, openedAutoRun: boolean, card:
     hidden: f.hidden,
     deepAnalysis: modes.deepAnalysis,
     marketer: modes.marketer,
-    // The mode lives in `tasks.kind`, which other cards use for their own kinds: only an
-    // investigation's or a feature port's is written or cleared here.
-    ...(modeKind(modes) ? { kind: modeKind(modes) } : MODE_KINDS.includes(card.kind ?? '') ? { kind: '' } : {}),
-    ...(modes.autoRun !== openedAutoRun ? { autoRun: modes.autoRun } : {}),
+    // `tasks.kind` carries other cards' own kinds too. Those read as '' on both sides of the
+    // comparison below, so only an investigation's or a feature port's is ever written or cleared.
+    kind: modeKind(modes),
+    autoRun: modes.autoRun,
     branch: base,
     branchSlug: f.branchSlug.trim(),
-    // Always sent, so unpicking every other repository clears the card's selection.
-    linkedProjectIds: [...linked],
-    // A blank field clears the estimate; a refused one (the form does not save it) leaves it.
     ...(estimate === 'invalid' ? {} : { estimateMinutes: estimate }),
+  };
+}
+
+/** What the form is compared with: the card it opened on, and itself as it opened. */
+export type TaskFormBase = { card: Task; fields: TaskFields };
+
+/** The edit to write onto `current`, or the fields to ask about first (then `patch` is empty). */
+export type TaskEdit = { patch: TaskPatch; conflicts: TaskField[] };
+
+/**
+ * The operator's edit of a stored card, written onto `current` — the card as it is now, which
+ * somebody else may have changed since the form opened on `base.card`.
+ *
+ * The patch holds the columns whose value changes and no other: a field the operator left alone is
+ * not sent, a cleared one travels as '' / `null` / `[]` (an absent key means «leave the column
+ * alone»), and a column sent without need can make tasks_guard() refuse the whole save.
+ *
+ * A field is a conflict when both sides changed it and to different values. Two more cases would
+ * lose or approve something nobody was shown, and are asked about as well:
+ * - their change and the operator's cannot both hold (they added a repository, the operator made
+ *   the card an investigation, which has one);
+ * - the operator turns auto-run on, which endorses the card's content for an unattended run, and
+ *   the content is no longer what the form shows.
+ */
+export function mergeTaskEdit(now: TaskFields, base: TaskFormBase, current: Task): TaskEdit {
+  const before = fieldsFromCard(base.card);
+  const theirs = fieldsFromCard(current);
+  const mine = TASK_FIELDS.filter((x) => differs(now, base.fields, x));
+  const others = TASK_FIELDS.filter((x) => differs(theirs, before, x));
+  const merged: TaskFields = { ...theirs, ...pickFields(now, mine) };
+
+  const ask = new Set(others.filter((x) => mine.includes(x)));
+  const myShape = SHAPE_FIELDS.filter((x) => mine.includes(x));
+  const theirShape = SHAPE_FIELDS.filter((x) => others.includes(x));
+  if (myShape.length && theirShape.length) {
+    const kept = shapedFields(merged);
+    const lost = myShape.some((x) => differs(kept, shapedFields(now), x)) || theirShape.some((x) => !mine.includes(x) && differs(kept, shapedFields(theirs), x));
+    if (lost) for (const x of [...myShape, ...theirShape]) ask.add(x);
+  }
+  if (mine.includes('type') && modesOf(now).autoRun) for (const x of others) if (ENDORSED_FIELDS.includes(x)) ask.add(x);
+
+  const conflicts = TASK_FIELDS.filter((x) => ask.has(x) && differs(now, theirs, x));
+  if (visibleConflicts(now, theirs, conflicts).length) return { patch: {}, conflicts };
+  // A new type is compared with the row's own flags: an older client could leave two of them on,
+  // and the one the form does not show would become the card's type.
+  const { deepAnalysis, marketer, autoRun } = current;
+  const is = { ...columnsOf(theirs), ...(mine.includes('type') ? { deepAnalysis, marketer, autoRun } : {}) };
+  const patch = Object.fromEntries(
+    Object.entries(columnsOf(merged)).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(is[k as keyof TaskPatch])),
+  ) as TaskPatch;
+  return { patch, conflicts: [] };
+}
+
+/**
+ * The operator's answer to a conflict with `current`: the form and its base as if it had opened on
+ * that card, with the asked fields theirs or still the operator's. The rest of the edit stays.
+ */
+export function settleConflict(now: TaskFields, base: TaskFormBase, current: Task, asked: readonly TaskField[], keep: 'mine' | 'theirs'): { now: TaskFields; base: TaskFormBase } {
+  const theirs = pickFields(fieldsFromCard(current), asked);
+  return {
+    now: keep === 'theirs' ? { ...now, ...theirs } : now,
+    base: { card: current, fields: { ...base.fields, ...theirs } },
   };
 }
 

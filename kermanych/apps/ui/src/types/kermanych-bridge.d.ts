@@ -122,16 +122,26 @@ declare global {
     // A download the page started finished saving.
     onDownload: (cb: (sessionId: string, file: { name: string; path: string }) => void) => () => void;
   }
-  // Automatic updates (docs/specs/2026-10-12-desktop-releases-and-updates.md). `ready` means
-  // downloaded: the next quit installs it, or install() restarts into it now.
+  // Automatic updates (docs/specs/2026-10-12-desktop-releases-and-updates.md; the transitions:
+  // src-electron/update-state.ts).
   type KermanychUpdateState =
+    // Nothing checked yet: the moment before the check at launch.
     | { phase: 'idle' }
+    // The updater cannot replace this build (a dev run, Linux outside an AppImage).
+    | { phase: 'manual' }
+    | { phase: 'checking' }
+    // No newer version, as of the ISO time `checkedAt`.
+    | { phase: 'current'; checkedAt: string }
     | { phase: 'downloading'; version: string }
-    | { phase: 'ready'; version: string };
+    // Downloaded: the next quit installs it, or install() restarts into it now.
+    | { phase: 'ready'; version: string }
+    // `message` is one short line without a stack; the app's log has the whole error.
+    | { phase: 'error'; step: 'check' | 'download'; message: string };
   interface KermanychUpdatesBridge {
     // A packaged build: the only kind that updates and that the cloud's minimum version gates.
     packaged: boolean;
     state: () => Promise<KermanychUpdateState>;
+    // Resolves when the check has ended, failed or not: its result is the state.
     check: () => Promise<void>;
     install: () => void;
     // CHANGELOG.md as of tag v<version>; null when it cannot be fetched.

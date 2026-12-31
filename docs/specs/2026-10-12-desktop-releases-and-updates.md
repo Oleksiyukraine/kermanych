@@ -121,7 +121,9 @@ that tell them what changed.
      running, they will be stopped, their conversations can be continued. With none active it
      restarts at once (`quitAndInstall()`).
    - The app never restarts by itself. Updater errors (offline, an unsigned local build) are
-     logged, not shown, and the next cycle retries.
+     logged, not shown, and the next cycle retries. Since 2026-12-31 they also show in Settings →
+     «Загальне», which can check on request, and in the blocking screen
+     (`2026-12-31-update-check-and-errors.md`).
    - A dev run (`!app.isPackaged`) checks nothing.
    Rejected: asking before the download (one extra click for nothing); restarting
    automatically when idle (closes terminals and preview servers by surprise).
