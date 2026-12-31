@@ -179,7 +179,7 @@ function planeBoard(v: unknown): ManagementPlaneBoard | undefined {
 // is not a question, it is a way to fill the turn with text nobody retrieved.
 const MAX_DOC_FRAGMENTS = 24;
 
-const DOC_STATUSES = ["ok", "fulltext", "not-indexed"] as const;
+const DOC_STATUSES = ["ok", "fulltext", "not-indexed", "indexing"] as const;
 
 function docFragment(v: unknown): ManagementDocFragment | undefined {
   if (typeof v !== "object" || v === null) return undefined;
@@ -216,7 +216,14 @@ function docsBlock(v: unknown): ManagementDocs | undefined {
       if (row) fragments.push(row);
     }
   }
-  return { status, projectName: typeof x.projectName === "string" ? x.projectName : "", fragments };
+  const behind = typeof x.behind === "object" && x.behind !== null ? (x.behind as Record<string, unknown>) : {};
+  const files = countNum(behind.files);
+  return {
+    status,
+    projectName: typeof x.projectName === "string" ? x.projectName : "",
+    fragments,
+    ...(files ? { behind: { files, updating: behind.updating === true } } : {}),
+  };
 }
 
 // The Team Capacity digest as the browser sent it, rebuilt field by field for `riskRows`'

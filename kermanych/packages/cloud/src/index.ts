@@ -143,12 +143,13 @@ export type {
   DocIndexState,
   DocSearchStatus,
   DocSearchResult,
+  DocSearchUsage,
   DocIndexUpsert,
   DocIndexDelete,
   DocIndexRequest,
   DocIndexResult,
 } from "./doc-rag";
-export { getDocIndexState, searchProjectDocs, indexProjectDocs } from "./doc-rag";
+export { getDocIndexState, getDocSearchUsage, searchProjectDocs, indexProjectDocs } from "./doc-rag";
 
 export {
   toWorkspaceDocLink,

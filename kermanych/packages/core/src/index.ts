@@ -343,6 +343,14 @@ export {
 } from "./doc-policy";
 export { chunkMarkdown, DOC_CHUNKER_VERSION, type DocChunk } from "./doc-chunk";
 export {
+  DOC_SEARCH_RECENT_DAYS,
+  DOC_SEARCH_REFRESH_INTERVAL_MS,
+  type DocIndexHold,
+  type DocIndexStatus,
+  type DocPullRule,
+  type DocSearchRefresh,
+} from "./doc-index";
+export {
   DEFAULT_HELPERS,
   expandHelpers,
   helperNotice,

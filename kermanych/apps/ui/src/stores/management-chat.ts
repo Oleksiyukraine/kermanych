@@ -513,16 +513,32 @@ export const useManagementChat = defineStore('management-chat', () => {
   // omits the block entirely. When a project has no index the block is "not-indexed" (the
   // prompt then makes the assistant say so plainly instead of grepping); otherwise one Edge
   // Function call embeds the question and searches, degrading to full-text if Voyage is down.
+  //
+  // Where the project is bound, the api also compares the index with the checkout and refreshes it
+  // in the background (docs/specs/2026-12-31-docs-index-on-demand-refresh.md, decision 4). The
+  // answer comes from the index as it is; the block says that a refresh or the first index is on
+  // its way. A comparison that failed leaves the block as if there were no checkout.
   async function docsDigest(section: string, query: string): Promise<ManagementDocs | undefined> {
     if (section !== DOCS_SECTION) return undefined;
     const projectId = docsStore.activeProjectId;
     if (!projectId) return undefined;
     const projectName = projects.projects.find((p) => p.id === projectId)?.name ?? '';
+    const bound = store.projects.some((p) => p.id === projectId && p.localRepoPath);
+    const comparing = bound ? api.refreshDocs(projectId).catch(() => undefined) : undefined;
     try {
       const state = await getDocIndexState(auth.client, projectId);
-      if (state.fileCount === 0) return { status: 'not-indexed', projectName, fragments: [] };
-      const res = await searchProjectDocs(auth.client, { projectId, query });
-      return { status: res.status, projectName, fragments: res.fragments };
+      const searching = state.fileCount ? searchProjectDocs(auth.client, { projectId, query }) : undefined;
+      const [refresh, res] = await Promise.all([comparing, searching]);
+      // `indexed` over what was read above: the first run may have written some files by then.
+      if (!res || refresh?.indexed === false)
+        return { status: refresh?.updating && refresh.behind ? 'indexing' : 'not-indexed', projectName, fragments: [] };
+      return {
+        status: res.status,
+        projectName,
+        fragments: res.fragments,
+        // Under a hold the difference says nothing about the index's age: it may be the newer one.
+        ...(refresh?.behind && !refresh.hold ? { behind: { files: refresh.behind, updating: refresh.updating } } : {}),
+      };
     } catch {
       // Retrieval unreachable this turn (network). Omit the block rather than block the
       // question; the model answers from the rest of the context.

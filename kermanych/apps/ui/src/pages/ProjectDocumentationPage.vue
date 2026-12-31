@@ -23,10 +23,10 @@ import KFileTree from 'components/kit/KFileTree.vue';
 import KFileView from 'components/kit/KFileView.vue';
 import { useFileTreeKeys } from '../composables/useFileTreeKeys';
 import { useFullscreenPopover } from '../composables/useFullscreenPopover';
+import { useDocIndexStatus } from '../composables/useDocIndexStatus';
 import { useDocReindex } from '../composables/useDocReindex';
-import { useAuth } from 'stores/auth';
-import { getDocIndexState, type DocIndexState } from '@kermanych/cloud';
 import { api } from '../lib/api';
+import { docIndexLines } from '../lib/doc-index';
 import { describeDocLink, parseDocLinkUrl, type DocLinkProvider } from '../lib/doc-links';
 import { IS_PREVIEW } from '../lib/preview';
 import KModal from 'components/kit/KModal.vue';
@@ -72,44 +72,18 @@ function select(id: string): void {
   docs.setActive(id);
 }
 
-// The cloud documentation index for the selected project: when it was built and how many
-// files it covers, or null when it has never been indexed. Read directly from the cloud under
-// the operator's own JWT (RLS scopes it), the same way every other cloud read in the ui works.
-const auth = useAuth();
-const indexState = ref<DocIndexState | null>(null);
-// The project whose index state has answered. Until it is the selected one the line is a
-// skeleton, never «not indexed yet»; a reply for a project the operator already left is dropped.
-const indexStateFor = ref('');
-let indexSeq = 0;
+// The cloud documentation index of the selected project against its checkout. Read again when a
+// background refresh starts or ends, and with the tree: after a Pull and a manual reindex.
+const indexScope = computed(() => (isBound.value ? selectedId.value : ''));
+const {
+  status: indexStatus,
+  error: indexError,
+  loadedFor: indexLoadedFor,
+} = useDocIndexStatus(indexScope, () => (local.docsIndexRev[indexScope.value] ?? 0) + docs.refreshNonce);
+const indexPhase = useLoadPhase(() => indexLoadedFor.value !== indexScope.value);
+const indexLines = computed(() => (indexStatus.value ? docIndexLines(indexStatus.value, t) : []));
 
-async function loadIndexState(id: string): Promise<void> {
-  const seq = ++indexSeq;
-  // A re-read of the same project (after a reindex) keeps the line on screen until it is replaced.
-  if (id !== indexStateFor.value) {
-    indexState.value = null;
-    indexStateFor.value = '';
-  }
-  if (!id) return;
-  let state: DocIndexState | null;
-  try {
-    state = await getDocIndexState(auth.client, id);
-  } catch {
-    // An unreachable cloud reads as "unknown"; the tab shows nothing rather than a false state.
-    state = null;
-  }
-  if (seq !== indexSeq) return;
-  indexState.value = state;
-  indexStateFor.value = id;
-}
-
-watch(selectedId, (id) => void loadIndexState(id), { immediate: true });
-const indexPhase = useLoadPhase(() => indexStateFor.value !== selectedId.value);
-
-const { run: reindex, busy: reindexing, result: reindexMsg } = useDocReindex(selectedId, t, async (id) => {
-  docs.refreshIfActive(id);
-  // Another project's line stays: the operator reads this one's on the way back.
-  if (id === selectedId.value) await loadIndexState(id);
-});
+const { run: reindex, busy: reindexing, result: reindexMsg } = useDocReindex(selectedId, t, docs.refreshIfActive);
 
 // ── Repository tree + viewer ─────────────────────────────────────────────────
 
@@ -375,13 +349,11 @@ async function removeLink(id: string): Promise<void> {
 
         <div v-if="selectedId && isBound" class="docs__index">
           <div class="docs__index-head">{{ t('docsPage.indexHeading') }}</div>
-          <KSkeleton v-if="indexPhase === 'skeleton'" variant="line" width="80%" />
-          <p v-else-if="indexPhase === 'ready'" class="docs__index-state">
-            <template v-if="indexState && indexState.fileCount > 0">
-              {{ t('docsPage.indexSummary', { files: indexState.fileCount, when: (indexState.lastIndexedAt || '').slice(0, 10) }) }}
-            </template>
-            <template v-else>{{ t('docsPage.indexNever') }}</template>
-          </p>
+          <KSkeleton v-if="indexPhase === 'skeleton'" variant="lines" :rows="4" />
+          <template v-else-if="indexPhase === 'ready'">
+            <p v-for="(line, i) in indexLines" :key="i" :class="i ? 'docs__index-msg' : 'docs__index-state'">{{ line }}</p>
+            <p v-if="indexError" class="docs__index-msg docs__index-msg--error">{{ t('docsPage.indexStatusFail', { error: indexError }) }}</p>
+          </template>
           <button type="button" class="docs__reindex" :disabled="reindexing" @click="reindex">
             {{ reindexing ? t('docsPage.reindexing') : t('docsPage.reindex') }}
           </button>

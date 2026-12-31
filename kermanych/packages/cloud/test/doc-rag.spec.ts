@@ -13,8 +13,8 @@
 // else — every assertion runs through a public-key client carrying a real user JWT, so RLS
 // is under test, never bypassed.
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import { beforeAll, describe, expect, it } from "vitest";
-import { getDocIndexState } from "../src/doc-rag";
+import { beforeAll, describe, expect, it, vi } from "vitest";
+import { getDocIndexState, getDocSearchUsage, searchProjectDocs } from "../src/doc-rag";
 
 const URL = process.env.SUPABASE_TEST_URL;
 const ANON = process.env.SUPABASE_TEST_ANON_KEY;
@@ -42,6 +42,48 @@ function chunkRow(projectId: string, chunkIx: number, content: string) {
     embedding_model: "voyage-4-lite",
   };
 }
+
+// No stack needed: what the client does with the answers.
+describe("documentation RAG client", () => {
+  it("reads an index state longer than one page of PostgREST", async () => {
+    const rows = Array.from({ length: 2300 }, (_, i) => ({
+      folder: "docs", path: `f${i}.md`, file_hash: `h${i}`, chunk_count: 2, indexed_at: "2026-12-30T00:00:00Z",
+    }));
+    const query = {
+      select: () => query,
+      eq: () => query,
+      order: () => query,
+      range: (from: number, to: number) => Promise.resolve({ data: rows.slice(from, Math.min(to + 1, from + 1000)), error: null }),
+    };
+    const state = await getDocIndexState({ from: () => query } as unknown as SupabaseClient, "p");
+    expect(state).toMatchObject({ fileCount: 2300, chunkCount: 4600 });
+    expect(new Set(state.files.map((f) => f.path)).size).toBe(2300);
+  });
+
+  const found = { status: "ok", fragments: [] };
+  const searching = (invoke: () => Promise<unknown>, rpc: () => Promise<unknown>) => {
+    const recorded = vi.fn(rpc);
+    return { recorded, client: { functions: { invoke }, rpc: recorded } as unknown as SupabaseClient };
+  };
+
+  it("counts a search that answered, and answers when the count fails or never returns", async () => {
+    for (const rpc of [
+      () => Promise.resolve({ error: { message: "no such function" } }),
+      () => Promise.reject(new Error("offline")),
+      () => new Promise(() => {}),
+    ]) {
+      const { client, recorded } = searching(() => Promise.resolve({ data: found, error: null }), rpc);
+      expect(await searchProjectDocs(client, { projectId: "p", query: "q" })).toEqual(found);
+      expect(recorded).toHaveBeenCalledWith("record_project_doc_search", { p_project_id: "p" });
+    }
+  });
+
+  it("does not count a search that failed", async () => {
+    const { client, recorded } = searching(() => Promise.resolve({ data: null, error: new Error("down") }), async () => ({}));
+    await expect(searchProjectDocs(client, { projectId: "p", query: "q" })).rejects.toThrow("down");
+    expect(recorded).not.toHaveBeenCalled();
+  });
+});
 
 describe.skipIf(!URL || !ANON || !SERVICE)("documentation RAG index — isolation and search", () => {
   let admin: SupabaseClient;
@@ -215,5 +257,33 @@ describe.skipIf(!URL || !ANON || !SERVICE)("documentation RAG index — isolatio
     const foreign = await getDocIndexState(memberA.client, projectB);
     expect(foreign.fileCount).toBe(0);
     expect(foreign.lastIndexedAt).toBeNull();
+  });
+
+  // ── How often a project is searched ─────────────────────────────────────────────
+  it("a member records searches and reads the count", async () => {
+    expect(await getDocSearchUsage(memberA.client, projectA)).toEqual({ count: 0, lastSearchedAt: null });
+    const record = (u: TestUser) => u.client.rpc("record_project_doc_search", { p_project_id: projectA });
+    expect((await record(memberA)).error).toBeNull();
+    const first = await getDocSearchUsage(owner.client, projectA);
+    expect(first.count).toBe(1);
+    expect((await record(owner)).error).toBeNull();
+    const second = await getDocSearchUsage(memberA.client, projectA);
+    expect(second.count).toBe(2);
+    expect(Date.parse(second.lastSearchedAt!)).toBeGreaterThan(Date.parse(first.lastSearchedAt!));
+  });
+
+  it("an outsider and an anonymous caller neither record nor read, and nobody writes the table", async () => {
+    const anon = createClient(URL ?? "", ANON ?? "", { auth: { autoRefreshToken: false, persistSession: false } });
+    expect((await owner.client.rpc("record_project_doc_search", { p_project_id: projectB })).error).toBeNull();
+    expect((await memberA.client.rpc("record_project_doc_search", { p_project_id: projectB })).error?.code).toBe("42501");
+    expect((await anon.rpc("record_project_doc_search", { p_project_id: projectB })).error?.code).toBe("42501");
+    expect(await getDocSearchUsage(memberA.client, projectB)).toEqual({ count: 0, lastSearchedAt: null });
+    await expect(getDocSearchUsage(anon, projectB)).rejects.toThrow("permission denied");
+    expect((await getDocSearchUsage(owner.client, projectB)).count).toBe(1);
+
+    const table = () => owner.client.from("project_doc_search_usage");
+    expect((await table().insert({ project_id: projectMove, search_count: 99 })).error?.code).toBe("42501");
+    expect((await table().update({ search_count: 99 }).eq("project_id", projectB)).error?.code).toBe("42501");
+    expect((await table().delete().eq("project_id", projectB)).error?.code).toBe("42501");
   });
 });

@@ -14,11 +14,27 @@
 //     directly, so RLS is the isolation surface.
 import { Injectable, Logger } from "@nestjs/common";
 import { createHash } from "node:crypto";
-import { chunkMarkdown, DOC_CHUNKER_VERSION, isDocPath, type DocIndexFailure } from "@kermanych/core";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import {
+  chunkMarkdown,
+  DOC_CHUNKER_VERSION,
+  DOC_SEARCH_RECENT_DAYS,
+  DOC_SEARCH_REFRESH_INTERVAL_MS,
+  isDocPath,
+  type DocIndexFailure,
+  type DocIndexHold,
+  type DocIndexStatus,
+  type DocPullRule,
+  type DocSearchRefresh,
+  type Project,
+} from "@kermanych/core";
 import {
   getDocIndexState,
+  getDocSearchUsage,
   indexProjectDocs,
   type DocIndexDelete,
+  type DocIndexFile,
+  type DocIndexState,
   type DocIndexUpsert,
 } from "@kermanych/cloud";
 import { SupervisorService } from "../supervisor/supervisor.service";
@@ -39,6 +55,9 @@ export type DocReindexResult = {
   failed: DocIndexFailure[];
 };
 
+// The checkout against the cloud index: what a run would write and delete.
+type DocDiff = { state: DocIndexState; local: LocalDocFile[]; changed: LocalDocFile[]; gone: DocIndexFile[]; behind: number };
+
 // One Edge Function call carries at most this many chunks, so a large re-index is split into
 // several bounded requests rather than one payload that could exceed the function's limits.
 const CHUNK_BATCH = 100;
@@ -48,6 +67,10 @@ export class DocIndexService {
   private readonly log = new Logger(DocIndexService.name);
   // The last queued run of each project, see reindex().
   private readonly tail = new Map<string, Promise<unknown>>();
+  // The projects whose run is going now.
+  private readonly running = new Set<string>();
+  // When a search last started a refresh of each project, epoch ms.
+  private readonly searchRefreshAt = new Map<string, number>();
 
   constructor(
     private sup: SupervisorService,
@@ -65,7 +88,117 @@ export class DocIndexService {
   // locks until both time out. A later call waits rather than joining the running one, which may
   // have read the checkout before the pull that asked for it.
   reindex(projectId: string, opts: { full?: boolean } = {}): Promise<DocReindexResult> {
-    const go = () => this.run(projectId, opts);
+    return this.enqueue(projectId, () => this.run(projectId, opts));
+  }
+
+  // After a successful Pull, in the background: refresh the index of a project somebody searches
+  // (docs/specs/2026-12-31-docs-index-on-demand-refresh.md, decisions 2, 3 and 5).
+  afterPull(projectId: string): void {
+    this.background(projectId, async () => {
+      const project = this.project(projectId);
+      if (await this.hold(project, false)) return false;
+      const client = this.auth.cloudClient();
+      const { rule } = await this.pullRule(client, project, async () => (await getDocIndexState(client, projectId)).fileCount > 0);
+      return rule !== "unused";
+    });
+  }
+
+  // A search of the project is about to run: say how far the index is from the checkout, and start
+  // a refresh in the background unless one was started recently or this checkout must not write.
+  async refreshForSearch(projectId: string): Promise<DocSearchRefresh> {
+    const project = this.project(projectId);
+    const { state, behind } = await this.compare(this.auth.cloudClient(), projectId);
+    const indexed = state.fileCount > 0;
+    const hold = await this.hold(project, indexed);
+    const last = this.searchRefreshAt.get(projectId);
+    const start = behind > 0 && !hold && (last === undefined || Date.now() - last >= DOC_SEARCH_REFRESH_INTERVAL_MS);
+    if (start) {
+      this.searchRefreshAt.set(projectId, Date.now());
+      // Asked again when its turn comes: a run before it may take minutes, enough to switch the branch.
+      this.background(projectId, async () => !(await this.hold(project, indexed)));
+    }
+    return { indexed, behind, updating: start || this.running.has(projectId), ...(hold ? { hold } : {}) };
+  }
+
+  // The index block of «Документація».
+  async status(projectId: string): Promise<DocIndexStatus> {
+    const project = this.project(projectId);
+    const client = this.auth.cloudClient();
+    const { state, behind } = await this.compare(client, projectId);
+    const indexed = state.fileCount > 0;
+    const [hold, { rule, usage }] = await Promise.all([
+      this.hold(project, indexed),
+      this.pullRule(client, project, () => indexed),
+    ]);
+    return {
+      fileCount: state.fileCount,
+      lastIndexedAt: state.lastIndexedAt,
+      behind,
+      updating: this.running.has(projectId),
+      usage,
+      afterPull: rule,
+      ...(hold ? { hold } : {}),
+    };
+  }
+
+  private project(projectId: string): Project {
+    const project = this.registry.listProjects().find((p) => p.id === projectId);
+    if (!project) throw new Error("project not found");
+    return project;
+  }
+
+  // Whether this checkout may write the shared index without being asked. On another branch, or
+  // behind the base, it would write older files over a teammate's and delete the ones it lacks.
+  // Lagging commits hold back nothing while there is no index to spoil.
+  private async hold(project: Project, indexed: boolean): Promise<DocIndexHold | undefined> {
+    const at = await this.sup.checkoutState(project.id);
+    if (project.defaultBranch && at.branch !== project.defaultBranch)
+      return { kind: "branch", branch: at.branch ?? "", base: project.defaultBranch };
+    if (indexed && at.base && at.behind > 0) return { kind: "behind", base: at.base, commits: at.behind };
+    return undefined;
+  }
+
+  private async pullRule(
+    client: SupabaseClient,
+    project: Project,
+    indexed: () => boolean | Promise<boolean>,
+  ): Promise<{ rule: DocPullRule; usage: DocIndexStatus["usage"] }> {
+    let usage: NonNullable<DocIndexStatus["usage"]>;
+    try {
+      usage = await getDocSearchUsage(client, project.id);
+    } catch (err) {
+      this.log.debug(`docs search usage of ${project.id} not read: ${err instanceof Error ? err.message : String(err)}`);
+      return { rule: "unknown", usage: null };
+    }
+    const recent = Date.now() - DOC_SEARCH_RECENT_DAYS * 86_400_000;
+    if (usage.lastSearchedAt && Date.parse(usage.lastSearchedAt) >= recent) return { rule: "searched", usage };
+    const user = this.auth.current();
+    const bot = user && project.workspaceId ? this.registry.getSlackToken(project.workspaceId, user.userId) : undefined;
+    return { rule: bot && (await indexed()) ? "slack" : "unused", usage };
+  }
+
+  // An incremental run nobody waits for, when its turn comes and `wanted` still says so. What was
+  // not indexed is toasted, and «Документація» is told when the run starts and when it ends.
+  private background(projectId: string, wanted: () => Promise<boolean>): void {
+    const changed = () => this.sup.publish({ type: "docs_index_changed", projectId });
+    void this.enqueue(projectId, async () => {
+      if (!(await wanted())) return;
+      const run = this.run(projectId, {});
+      changed();
+      try {
+        const { failed } = await run;
+        if (failed.length) this.sup.publish({ type: "docs_index_failed", projectId, failed });
+      } finally {
+        changed();
+      }
+    }).catch((err: unknown) => {
+      const error = err instanceof Error ? err.message : String(err);
+      this.log.warn(`background docs reindex failed for ${projectId}: ${error}`);
+      this.sup.publish({ type: "docs_index_failed", projectId, failed: [], error });
+    });
+  }
+
+  private enqueue<T>(projectId: string, go: () => Promise<T>): Promise<T> {
     const next = this.tail.get(projectId)?.then(go, go) ?? go();
     this.tail.set(projectId, next);
     const done = () => {
@@ -76,26 +209,35 @@ export class DocIndexService {
   }
 
   private async run(projectId: string, opts: { full?: boolean }): Promise<DocReindexResult> {
-    const client = this.auth.cloudClient();
-    const local = await this.collectLocalFiles(projectId);
-    const state = await getDocIndexState(client, projectId);
+    this.running.add(projectId);
+    try {
+      return await this.write(projectId, opts);
+    } finally {
+      this.running.delete(projectId);
+    }
+  }
 
+  private async compare(client: SupabaseClient, projectId: string): Promise<DocDiff> {
+    const [local, state] = await Promise.all([this.collectLocalFiles(projectId), getDocIndexState(client, projectId)]);
     const prevByKey = new Map(state.files.map((f) => [key(f.folder, f.path), f.fileHash]));
     const localKeys = new Set(local.map((f) => key(f.folder, f.path)));
+    const changed = local.filter((f) => prevByKey.get(key(f.folder, f.path)) !== f.hash);
+    const gone = state.files.filter((f) => !localKeys.has(key(f.folder, f.path)));
+    return { state, local, changed, gone, behind: changed.length + gone.length };
+  }
 
-    const upserts: DocIndexUpsert[] = [];
-    let unchangedFiles = 0;
-    for (const f of local) {
-      if (!opts.full && prevByKey.get(key(f.folder, f.path)) === f.hash) {
-        unchangedFiles++;
-        continue;
-      }
-      upserts.push({ folder: f.folder, path: f.path, fileHash: f.hash, chunks: chunkMarkdown(f.content) });
-    }
-
-    const deletes: DocIndexDelete[] = state.files
-      .filter((f) => !localKeys.has(key(f.folder, f.path)))
-      .map((f) => ({ folder: f.folder, path: f.path }));
+  private async write(projectId: string, opts: { full?: boolean }): Promise<DocReindexResult> {
+    const client = this.auth.cloudClient();
+    const { local, changed, gone } = await this.compare(client, projectId);
+    const files = opts.full ? local : changed;
+    const unchangedFiles = local.length - files.length;
+    const upserts: DocIndexUpsert[] = files.map((f) => ({
+      folder: f.folder,
+      path: f.path,
+      fileHash: f.hash,
+      chunks: chunkMarkdown(f.content),
+    }));
+    const deletes: DocIndexDelete[] = gone.map((f) => ({ folder: f.folder, path: f.path }));
 
     let indexedFiles = 0;
     let deletedFiles = 0;
@@ -147,10 +289,8 @@ export class DocIndexService {
   // and a hash of it, prefixed with the chunker's version. Non-doc files (images, source), binary blobs, oversized files and
   // empty files are skipped — the index holds prose only.
   private async collectLocalFiles(projectId: string): Promise<LocalDocFile[]> {
-    const project = this.registry.listProjects().find((p) => p.id === projectId);
-    if (!project) throw new Error("project not found");
     const out: LocalDocFile[] = [];
-    for (const folder of project.docFolders ?? []) {
+    for (const folder of this.project(projectId).docFolders ?? []) {
       // docsRoot re-validates the folder (published + no escape) and throws for an unbound
       // project — the same guard the preview uses.
       await this.walk(this.sup.docsRoot(projectId, folder), folder, "", out);

@@ -186,7 +186,8 @@ import { TestRunRecorder } from "./testing/test-run-recorder";
     // Documentation RAG indexing: walks the bound checkout's published doc folders
     // (SupervisorService.docsRoot guards), hashes and chunks changed files
     // (@kermanych/core), and hands them to the docs-rag Edge Function under the operator's
-    // JWT (AuthService.cloudClient). Triggered after pull and by the manual reindex route.
+    // JWT (AuthService.cloudClient). Triggered by the manual reindex route, and by a Pull or a
+    // documentation search when the project is one somebody searches.
     DocIndexService,
     // The integrated terminal: project-rooted shells (node-pty) that outlive a socket, and
     // their authenticated `/terminal` socket.io namespace.

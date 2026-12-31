@@ -753,7 +753,9 @@ function docsProtocol(): string {
     "  • пиши для нетехнічної людини — простими й зрозумілими словами: поясни, що функція дає користувачеві і як нею користуватися (екрани, кнопки, кроки), а не як вона влаштована всередині. У тексті відповіді — без коду, назв файлів, функцій, ендпоінтів, таблиць бази, ключів конфігурації та іншого внутрішнього жаргону (посилання-цитати лишаються). Технічні подробиці давай, лише коли про них прямо питають, — і тоді теж поясни простими словами, що вони означають; неминучий термін поясни кількома словами;",
     "  • якщо у фрагментах немає відповіді — так і скажи прямо, не додумуй з памʼяті і не вигадуй шляхів;",
     "  • status=\"not-indexed\": проєкт ще не проіндексовано — скажи це прямо і попроси натиснути «Переіндексувати» на вкладці; НЕ грепай репозиторій;",
-    "  • status=\"fulltext\": повнотекстовий резерв (сервіс ембедингів недоступний) — відповідай із фрагментів, але попередь, що пошук цього разу був неповний.",
+    "  • status=\"indexing\": індексу ще не було, і його саме будують — скажи, що індексацію запущено, і порадь спитати ще раз за кілька хвилин; НЕ грепай репозиторій;",
+    "  • status=\"fulltext\": повнотекстовий резерв (сервіс ембедингів недоступний) — відповідай із фрагментів, але попередь, що пошук цього разу був неповний;",
+    "  • рядок «Індекс відстає від репозиторію»: відповідай із фрагментів, а одним реченням додай те, що каже цей рядок, — відповідь могла не врахувати найновіших змін у документах.",
   ].join("\n");
 }
 
@@ -765,17 +767,25 @@ function fragmentLines(f: ManagementDocFragment): string {
   return [head, ...body].join("\n");
 }
 
-// The documentation retrieval block for the turn. Three shapes by status: an indexed project
-// with fragments to answer from, the full-text fallback (Voyage down), and a project with no
-// index at all — the last of which the model must report plainly rather than grep around.
+// The documentation retrieval block for the turn, by status: an indexed project with fragments to
+// answer from (with a line about the lag when the index is older than the checkout), the full-text
+// fallback (Voyage down), and a project with no index, or with its first one being built — which
+// the model must report plainly rather than grep around.
 function docsLines(d: ManagementDocs): string {
   if (d.status === "not-indexed") {
     return `Документація проєкту «${d.projectName}» (management-docs): проєкт НЕ проіндексовано — скажи, що індексу ще немає, і не грепай репозиторій.`;
   }
-  const head =
+  if (d.status === "indexing") {
+    return `Документація проєкту «${d.projectName}» (management-docs): індексу ще не було, індексацію запущено — скажи це, порадь спитати ще раз за кілька хвилин і не грепай репозиторій.`;
+  }
+  const title =
     d.status === "fulltext"
       ? `Документація проєкту «${d.projectName}» — знайдені фрагменти (повнотекстовий резерв, сервіс ембедингів недоступний):`
       : `Документація проєкту «${d.projectName}» — знайдені фрагменти:`;
+  const lag = d.behind
+    ? `Індекс відстає від репозиторію (файлів: ${d.behind.files}) — ${d.behind.updating ? "скажи, що він зараз оновлюється" : "скажи, що найновіших змін у ньому ще немає; не обіцяй, що він оновлюється"}.`
+    : "";
+  const head = lag ? `${lag}\n${title}` : title;
   if (d.fragments.length === 0) return `${head}\n- (за запитом нічого не знайдено)`;
   return [head, ...d.fragments.map(fragmentLines)].join("\n");
 }

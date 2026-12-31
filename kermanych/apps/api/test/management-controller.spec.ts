@@ -347,6 +347,22 @@ describe("ManagementController — documentation context", () => {
     expect(seen!.context.docs).toEqual({ status: "not-indexed", projectName: "kermanych", fragments: [] });
   });
 
+  it("passes the lag of the index on, rebuilt, and drops one that is not a count", async () => {
+    let seen: ManagementChatAsk | undefined;
+    const ctl = make({ chat: { ask: async (a: ManagementChatAsk) => ((seen = a), {}) } as Partial<ManagementChatService> });
+    const send = async (behind: unknown) => {
+      await ctl.ask(chatAsk({
+        context: {
+          workspaceName: "A", section: "management-docs", risks: [], members: [],
+          docs: { status: "ok", projectName: "kermanych", fragments: [], behind },
+        } as unknown as ManagementChatAsk["context"],
+      }), REQ);
+      return seen!.context.docs!.behind;
+    };
+    expect(await send({ files: 3, updating: true, extra: "x" })).toEqual({ files: 3, updating: true });
+    expect(await send({ files: "багато", updating: true })).toBeUndefined();
+  });
+
   it("drops a malformed block rather than printing half a fragment as fact", async () => {
     let seen: ManagementChatAsk | undefined;
     const ctl = make({ chat: { ask: async (a: ManagementChatAsk) => ((seen = a), {}) } as Partial<ManagementChatService> });

@@ -1,5 +1,5 @@
 // apps/api/src/http/projects.controller.ts
-import { BadRequestException, Body, Controller, Get, Logger, NotFoundException, Param, Patch, Post, Put, Query, Req, StreamableFile } from "@nestjs/common";
+import { BadRequestException, Body, Controller, Get, NotFoundException, Param, Patch, Post, Put, Query, Req, StreamableFile } from "@nestjs/common";
 import type { CloudProject } from "@kermanych/cloud";
 import { isGitProvider, type DocsPolicy, type GitProvider, type ThinkingLevel } from "@kermanych/core";
 import { SupervisorService } from "../supervisor/supervisor.service";
@@ -13,7 +13,6 @@ import { sessionFailure } from "./session-failure";
 // local-only concerns (branches, .env). There is deliberately no create/delete here.
 @Controller("projects")
 export class ProjectsController {
-  private readonly log = new Logger(ProjectsController.name);
   constructor(
     private sup: SupervisorService,
     private reg: RegistryService,
@@ -103,22 +102,8 @@ export class ProjectsController {
   async pull(@Param("id") id: string) {
     try {
       const res = await this.sup.projectPull(id);
-      // Re-index the documentation after a successful pull, in the background: changed files
-      // are re-embedded so a teammate's search reflects the new state. Fire-and-forget so the
-      // footer pull does not block on embedding; what was not indexed is toasted, and the
-      // operator can still trigger a manual reindex from the tab.
-      if (res.ok) {
-        void this.docIndex.reindex(id).then(
-          ({ failed }) => {
-            if (failed.length) this.sup.publish({ type: "docs_index_failed", projectId: id, failed });
-          },
-          (err: unknown) => {
-            const error = err instanceof Error ? err.message : String(err);
-            this.log.warn(`post-pull docs reindex failed for ${id}: ${error}`);
-            this.sup.publish({ type: "docs_index_failed", projectId: id, failed: [], error });
-          },
-        );
-      }
+      // In the background, so the footer Pull does not wait for embedding.
+      if (res.ok) this.docIndex.afterPull(id);
       return res;
     } catch (err) {
       throw new BadRequestException((err as Error).message);
@@ -164,6 +149,27 @@ export class ProjectsController {
   async docsReindex(@Param("id") id: string) {
     try {
       return await this.docIndex.reindex(id, { full: true });
+    } catch (err) {
+      throw new BadRequestException((err as Error).message);
+    }
+  }
+
+  // The chat of «Проєктна документація» calls this with every search: how far the index is from
+  // the checkout. The refresh it may start goes on after the answer.
+  @Post(":id/docs/refresh")
+  async docsRefresh(@Param("id") id: string) {
+    try {
+      return await this.docIndex.refreshForSearch(id);
+    } catch (err) {
+      throw new BadRequestException((err as Error).message);
+    }
+  }
+
+  // The index block of the same tab: its size and lag, the searches, and what a Pull will do.
+  @Get(":id/docs/index")
+  async docsIndex(@Param("id") id: string) {
+    try {
+      return await this.docIndex.status(id);
     } catch (err) {
       throw new BadRequestException((err as Error).message);
     }
