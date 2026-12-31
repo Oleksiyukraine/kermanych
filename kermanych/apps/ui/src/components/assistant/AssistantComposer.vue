@@ -10,8 +10,8 @@
          The verdict is the shared one (stores/omp-check.ts); an unknown answer blocks nothing. -->
     <div v-if="ompBlock" class="acomp__omp" role="alert">
       <p class="acomp__omp-text">{{ ompBlock }}</p>
-      <button type="button" class="acomp__omp-recheck mono" @click="ompCheck.recheck()">
-        {{ t('common.omp.recheck') }}
+      <button type="button" class="acomp__omp-recheck mono" :disabled="rechecking" :aria-busy="rechecking" @click="recheckOmp()">
+        <KSpinner v-if="rechecking" :size="10" /> {{ t('common.omp.recheck') }}
       </button>
     </div>
     <!-- Pending attachments, ABOVE the pill rather than inside it: in the dock the strip
@@ -171,6 +171,7 @@ import { percent, planWindow, renderWindow } from '../../lib/format';
 import { until, renderTime } from '../../lib/time';
 import { useNow } from '../../composables/useNow';
 import { useSubscriptionUsage } from '../../composables/useSubscriptionUsage';
+import { useAsyncAction } from '../../composables/useAsyncAction';
 import { useFileAttach } from '../../composables/useFileAttach';
 import { useComposerDictation, type ComposerDictationHost } from '../../composables/useComposerDictation';
 import { useDictationWords } from '../../composables/useDictationWords';
@@ -263,6 +264,7 @@ function onAttachPick(e: Event): void {
 
 // The blocking note's sentence, or '' while omp works or its state is unknown.
 const ompCheck = useOmpCheck();
+const { run: recheckOmp, busy: rechecking } = useAsyncAction(() => ompCheck.recheck());
 const ompBlock = computed(() => {
   if (ompCheck.code === 'omp_binary_missing') return t('common.omp.missing');
   if (ompCheck.code === 'omp_not_authenticated') return t('common.omp.signedOut');

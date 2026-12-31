@@ -130,8 +130,8 @@ export class McpService {
     const rows = (found: Map<string, Found>, location: McpServerRow["location"], onlyInBase = false): McpServerRow[] =>
       [...found].map(([name, { dir, files }]) => {
         const def = (files.get(MCP_JSON_FILE) ?? files.values().next().value!).def;
-        // Sessions spawn with the api's own PATH (the login shell's, taken once at start), so a
-        // command missing from it fails every launch on this machine, the check included.
+        // Sessions spawn with the api's own PATH (runtime/path-refresh.ts), so a command missing
+        // from it fails every launch on this machine, the check included.
         const missing = def.kind === "stdio" && !commandFound(def.command, dir);
         const install = missing ? mcpInstallCommand(def.command, process.platform) : undefined;
         const editable = !onlyInBase && location === "root" && files.has(MCP_JSON_FILE);

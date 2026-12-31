@@ -30,7 +30,7 @@ contextBridge.exposeInMainWorld('kermanych', {
   uiKey,
   focus: () => ipcRenderer.send('kermanych:focus'),
   // Main starts the local api in parallel with the window; resolves once it listens, rejects
-  // when it failed to start (main then shows the error and quits).
+  // when it failed to start (main then replaces this window with the start-failure one).
   backendReady: (): Promise<void> => ipcRenderer.invoke('kermanych:backend-ready'),
   onBootStatus: (cb: (status: KermanychBootStatus) => void): (() => void) => {
     bootListeners.add(cb);

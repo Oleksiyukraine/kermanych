@@ -33,6 +33,7 @@ import { ManagementChatService } from "./management/management-chat.service";
 import { ReleaseNotesService } from "./management/release-notes.service";
 import { CukChatService } from "./cuk/cuk-chat.service";
 import { ModelsService } from "./models/models.service";
+import { MachineToolsService } from "./runtime/machine-tools.service";
 import { RuntimeCheckService } from "./runtime/runtime-check.service";
 import { JiraController } from "./http/jira.controller";
 import { JiraService } from "./jira/jira.service";
@@ -120,6 +121,8 @@ import { TestRunRecorder } from "./testing/test-run-recorder";
     // failure to an empty catalog so a picker always renders, which is precisely the swallowing
     // this check exists to undo.
     RuntimeCheckService,
+    // Which of git, omp, claude and codex are on PATH, for the same endpoint.
+    MachineToolsService,
     // The Менеджмент assistant. Resolves the scoped workspace's local repo paths
     // (RegistryService), drives its own agent children, and hands each child the tracker
     // tools through ManagementMcpService. It deliberately knows nothing about SupervisorService —

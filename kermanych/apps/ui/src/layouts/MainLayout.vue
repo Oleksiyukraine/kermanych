@@ -218,18 +218,19 @@
           ><KIcon class="shell__voice-icon" name="micOff" /></KIconButton>
           <KIconButton :loading="voice.bar.phase === 'ending'" :title="t('kit.voiceBar.end')" @click="void voice.end()">✕</KIconButton>
         </div>
-        <!-- OMP LOGIN REQUIRED — omp, which runs «Керманич» and Kermanych's AI functions, is
-             signed out on this machine (stores/omp-check.ts). Present only then; its tooltip
-             names the command, a click asks again after the operator has logged in. -->
+        <!-- OMP UNUSABLE — omp, which runs «Керманич» and Kermanych's AI functions, is signed out
+             or not installed on this machine (stores/omp-check.ts). Present only then; its tooltip
+             names the command, a click asks again after the operator has run it. -->
         <button
-          v-if="ompCheck.signedOut"
+          v-if="ompPill"
           type="button"
           class="shell__signin mono"
           role="alert"
-          v-tip="signInHint"
-          :aria-label="`${t('common.nav.aiLoginRequired')}. ${signInHint}`"
-          @click="ompCheck.recheck()"
-        ><span aria-hidden="true">⚠</span> {{ t('common.nav.aiLoginRequired') }}</button>
+          v-tip="ompPill.hint"
+          :aria-label="`${ompPill.label}. ${ompPill.hint}`"
+          :aria-busy="ompRechecking"
+          @click="recheckOmp()"
+        ><KSpinner v-if="ompRechecking" :size="10" /><span v-else aria-hidden="true">⚠</span> {{ ompPill.label }}</button>
         <!-- «Кімната відпочинку», a one-minute break game (docs/specs/2026-11-18-nail-hammer-minigame.md):
              a labelled button rather than a bare icon, so the break is found without hovering. The
              dot: a colleague's room waits for players (docs/specs/2026-11-23-lounge-multiplayer.md,
@@ -526,6 +527,7 @@
     <KModal
       :model-value="showOnboarding"
       :title="t('onboarding.provider.title')"
+      width="560px"
       @update:model-value="() => {}"
     >
       <div class="shell__form">
@@ -553,22 +555,9 @@
           </button>
         </div>
 
-        <!-- OMP CHECK — every choice uses omp for Kermanych's AI functions, so omp is asked once
-             when the gate opens. Advisory: it never blocks the choice (the operator may be
-             about to install or sign in); it names the one command that repairs it. The note
-             and the check's verdict share one box: the verdict is about what the note says. -->
-        <div class="shell__runtime-note">
-          <p class="shell__hint">{{ t('onboarding.provider.ompNote') }}</p>
-          <p v-if="ompChecking" class="shell__runtime-status">
-            <KSpinner :size="10" />
-            {{ t('onboarding.provider.checking') }}
-          </p>
-          <p v-else-if="ompProblem" class="shell__error" role="alert">{{ ompProblem }}</p>
-          <p v-else-if="ompOk" class="shell__runtime-status">
-            <span class="shell__runtime-status-dot" aria-hidden="true" />
-            {{ t('onboarding.provider.ready') }}
-          </p>
-        </div>
+        <!-- What the choice needs on this machine and is missing, with the command that installs
+             it. Advisory: `submitOnboarding` does not consult it. -->
+        <ProviderTools :provider="onboardingChoice" />
       </div>
       <template #controls>
         <KBtn
@@ -707,6 +696,8 @@ import { useNow } from '../composables/useNow';
 import { useSubscriptionUsage } from '../composables/useSubscriptionUsage';
 import { hardwareLine, useResourcesConsent } from '../composables/useResourcesConsent';
 import { useOmpCheck } from '../stores/omp-check';
+import { checkFailure } from '../lib/provider-tools';
+import ProviderTools from 'components/onboarding/ProviderTools.vue';
 import KRailItem, { type RailProject } from 'components/kit/KRailItem.vue';
 import KWorkspaceRow from 'components/kit/KWorkspaceRow.vue';
 import KRowMenu from 'components/kit/KRowMenu.vue';
@@ -823,7 +814,7 @@ const remoteTip = computed(() => {
 usePrLoop();
 const route = useRoute();
 const router = useRouter();
-const { t, te } = useI18n();
+const { t } = useI18n();
 
 // The left sidebar narrows to a 76px rail to give the board more width; the choice persists
 // so a reload keeps the operator's layout. breakpoint:0 means the drawer never self-closes, so
@@ -1684,44 +1675,6 @@ const providerOptions = computed<{ value: AgentProvider; label: string; hint: st
   { value: 'codex', label: t('onboarding.provider.codex'), hint: t('onboarding.provider.codexHint') },
 ]);
 
-// OMP CHECK for the gate, run once when it opens. The operator learns omp is missing or signed
-// out while choosing, instead of after a ЦУК or Менеджмент send that never answers. Advisory —
-// `submitOnboarding` does not consult it — because a failing check is often about to be fixed
-// in a terminal, and trapping the operator behind it would be worse than the silence.
-const ompChecking = ref(false);
-const ompOk = ref(false);
-const ompProblem = ref('');
-
-async function checkOmpForGate(): Promise<void> {
-  ompChecking.value = true;
-  ompOk.value = false;
-  ompProblem.value = '';
-  try {
-    const verdict = await api.checkAccountRuntime();
-    if (verdict.ok) {
-      ompOk.value = true;
-      return;
-    }
-    track('runtime_check_failed', { code: verdict.code ?? 'unknown', where: 'provider_gate' });
-    // A classified cause has a localized `errors.runtime_*` message naming the fix; anything
-    // else falls back to the check's own words, which beat a generic "something went wrong".
-    const key = `errors.runtime_${verdict.code ?? ''}`;
-    ompProblem.value =
-      verdict.code && te(key)
-        ? t(key)
-        : verdict.reason || t('onboarding.provider.checkFailed');
-  } catch {
-    // The check itself could not run (api still booting). Not the operator's problem to solve,
-    // and not a reason to claim omp is broken — say nothing and let them proceed.
-    ompProblem.value = '';
-  } finally {
-    ompChecking.value = false;
-  }
-}
-watch(showOnboarding, (open) => {
-  if (open) void checkOmpForGate();
-}, { immediate: true });
-
 // A failure keeps the modal open for a retry and toasts the reason.
 const { run: submitOnboarding, busy: onboardingBusy } = useAsyncAction(async () => {
   if (!onboardingChoice.value) return;
@@ -2033,16 +1986,31 @@ const accountName = computed(() =>
 const { usage: planUsage } = useSubscriptionUsage();
 const planNow = useNow(30_000);
 
-// OMP LOGIN REQUIRED — the top-bar pill. The tooltip reuses the launch-refusal sentence, which
-// names the command that signs omp back in. This layout owns the shared check's refresh rules.
+// OMP UNUSABLE — the top-bar pill. The tooltip reuses the launch-refusal sentence, which names
+// the command that installs omp or signs it back in. This layout owns the shared check's refresh
+// rules.
 const ompCheck = useOmpCheck();
 let stopOmpCheck: (() => void) | undefined;
 onMounted(() => {
   stopOmpCheck = ompCheck.start();
 });
 onUnmounted(() => stopOmpCheck?.());
-const signInHint = computed(() =>
-  ompCheck.signedOut ? `${t('errors.runtime_omp_not_authenticated')}. ${t('common.nav.aiLoginRecheck')}` : '',
+const ompPill = computed(() =>
+  ompCheck.code && {
+    label: t(ompCheck.code === 'omp_binary_missing' ? 'common.nav.ompMissing' : 'common.nav.aiLoginRequired'),
+    hint: `${t(`errors.runtime_${ompCheck.code}`)}. ${t('common.nav.aiLoginRecheck')}`,
+  },
+);
+const { run: recheckOmp, busy: ompRechecking } = useAsyncAction(() => ompCheck.recheck());
+// While the gate is up, or may still come up, it is the gate that reports.
+watch(
+  () => (providerSettled.value ? ompCheck.code : undefined),
+  (code) => {
+    if (!code) return;
+    const missing = (ompCheck.report && checkFailure(ompCheck.report, auth.provider)?.missing_tools) ?? [];
+    track('runtime_check_failed', { code, missing_tools: missing, provider: auth.provider ?? 'none', where: 'top_bar' });
+  },
+  { immediate: true },
 );
 
 const planLines = computed(() =>
@@ -2810,37 +2778,6 @@ const pullHint = computed(() => {
   color: var(--k-muted);
 }
 
-// What every choice shares (omp behind the AI functions) and the check of that omp, in one
-// quiet box under the choices.
-.shell__runtime-note {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 12px 14px;
-  background: var(--k-surface);
-  border: 1px solid var(--k-line);
-  border-radius: var(--k-r);
-}
-
-/* The omp check's line. Muted rather than loud: a working omp is the expected case, and only
-   the failure needs to catch the eye. */
-.shell__runtime-status {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0;
-  font-size: 12.5px;
-  line-height: 1.5;
-  color: var(--k-muted);
-}
-
-.shell__runtime-status-dot {
-  flex: none;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--k-success);
-}
 // A non-owner sees the value, cannot change it, and gets the same greyed-out signal as a
 // disabled KField (which is why the opacity matches KField's :disabled rule).
 .shell__readonly {

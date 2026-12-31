@@ -4,10 +4,10 @@
 // (JSON, rewritten whole with its indentation kept) and `.codex/config.toml` (TOML, where only
 // the one server's table is replaced in the text, so comments and the rest of the file stay byte
 // for byte). Every other file is read only.
-import { accessSync, constants, existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
-import { delimiter, dirname, isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 import {
@@ -24,6 +24,7 @@ import {
   type McpServerDef,
 } from "@kermanych/core";
 import { parseEnv } from "../env/env-text";
+import { executable, findInPath } from "../runtime/find-executable";
 
 /** The nearest folder at or above `dir` that holds `.git` (a folder, or a worktree's file). */
 export function findGitRoot(dir: string): string | undefined {
@@ -250,15 +251,6 @@ export async function removeServer(dir: string, file: McpFile, name: string): Pr
   else await writeJsonServer(dir, file, name, null);
 }
 
-function executable(file: string): boolean {
-  try {
-    accessSync(file, constants.X_OK);
-    return statSync(file).isFile();
-  } catch {
-    return false;
-  }
-}
-
 /**
  * Whether a stdio server's `command` resolves the way spawning it from `cwd` with `path` as `PATH`
  * resolves it: a path is taken from `cwd`, a bare name from the `PATH` folders. A command with a
@@ -268,7 +260,7 @@ function executable(file: string): boolean {
 export function commandFound(command: string, cwd: string, path = process.env.PATH ?? "", platform: NodeJS.Platform = process.platform): boolean {
   if (platform === "win32" || command.includes("$")) return true;
   if (command.includes("/")) return executable(isAbsolute(command) ? command : join(cwd, command));
-  return path.split(delimiter).some((dir) => dir !== "" && executable(join(dir, command)));
+  return findInPath(command, path) !== undefined;
 }
 
 /** `<dir>/.env` as a map; empty when there is none. */

@@ -192,7 +192,8 @@ Native claude uses three things from the managed backend's code:
      endpoint, and the Посіпака preflight directly. Settings runs no check of its own: the pill
      already covers omp everywhere.
    - The pill still shows only for `omp_not_authenticated`. The blocking notes in decision 8 also
-     act on `omp_binary_missing`.
+     act on `omp_binary_missing`. *(Superseded by `docs/specs/2026-12-31-first-run-diagnostics.md`:
+     the pill shows for both.)*
    - Native harnesses show their own sign-in in their terminal, as today.
    - A launch-time `omp_binary_missing` counts as an ordinary Посіпака failure, as the preflight
      already treats it; only `omp_not_authenticated` pauses Посіпака as signed out.

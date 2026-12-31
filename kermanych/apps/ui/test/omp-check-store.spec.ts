@@ -3,20 +3,53 @@
 // opened while omp was signed out gets its models once a check finds omp working.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
-import type { ModelOption } from '@kermanych/core';
+import type { ModelOption, RuntimeReport } from '@kermanych/core';
 import { useOmpCheck } from '../src/stores/omp-check';
 import { useOrchestrator } from '../src/stores/orchestrator';
 
 const models = vi.fn<() => Promise<ModelOption[]>>();
-const checkAccountRuntime = vi.fn<() => Promise<{ ok: boolean; code?: string; reason?: string }>>();
+const checkAccountRuntime = vi.fn<(fresh?: boolean) => Promise<Omit<RuntimeReport, 'tools'>>>();
 vi.mock('../src/lib/api', () => ({
-  api: { models: () => models(), checkAccountRuntime: () => checkAccountRuntime() },
+  api: { models: () => models(), checkAccountRuntime: async (fresh?: boolean) => ({ tools: [], ...(await checkAccountRuntime(fresh)) }) },
 }));
 vi.mock('../src/lib/socket', () => ({ connectSocket: () => ({}) }));
 vi.mock('../src/stores/auth', () => ({ useAuth: () => ({ user: { id: 'me' }, ready: Promise.resolve() }) }));
 vi.mock('../src/boot/i18n', () => ({ globalTr: { t: (k: string) => k } }));
 
 const OPUS: ModelOption = { id: 'claude-opus-5-5', name: 'Claude Opus 5.5', provider: 'anthropic', efforts: ['high'] };
+
+describe('«Перевірити знову»', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    models.mockReset().mockResolvedValue([]);
+    checkAccountRuntime.mockReset();
+  });
+
+  // The background check may have looked at PATH before the tool was there.
+  it('asks again itself when a background check is running, and only then settles', async () => {
+    const omp = useOmpCheck();
+    const background = Promise.withResolvers<{ ok: boolean; code?: string }>();
+    checkAccountRuntime.mockReturnValueOnce(background.promise).mockResolvedValueOnce({ ok: true });
+    const stop = omp.start();
+    await vi.waitFor(() => expect(checkAccountRuntime).toHaveBeenCalledTimes(1));
+    expect(omp.settled).toBe(false);
+    const recheck = omp.recheck();
+    background.resolve({ ok: false, code: 'omp_binary_missing' });
+    await recheck;
+    expect(checkAccountRuntime.mock.calls).toEqual([[false], [true]]);
+    expect(omp.code).toBeUndefined();
+    expect(omp.report?.ok).toBe(true);
+    stop();
+  });
+
+  it('claims nothing about the tools after a check that could not run', async () => {
+    const omp = useOmpCheck();
+    checkAccountRuntime.mockRejectedValue(new Error('api is starting'));
+    await omp.recheck();
+    expect(omp.settled).toBe(true);
+    expect(omp.report).toBeUndefined();
+  });
+});
 
 describe('omp check and the model catalog', () => {
   beforeEach(() => {

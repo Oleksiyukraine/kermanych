@@ -1,7 +1,8 @@
-import { BadRequestException, Body, Controller, Get, Post, Put } from "@nestjs/common";
-import { isAgentLanguage, isSkillImprovementLevel, SKILL_IMPROVEMENT_LEVELS, type AgentLanguage, type Locale, type LimitPauseSettings, type QuestionnaireSettings, type RestartResumeSettings, type SkillImprovementLevel } from "@kermanych/core";
+import { BadRequestException, Body, Controller, Get, Post, Put, Query } from "@nestjs/common";
+import { isAgentLanguage, isSkillImprovementLevel, SKILL_IMPROVEMENT_LEVELS, type AgentLanguage, type Locale, type LimitPauseSettings, type QuestionnaireSettings, type RestartResumeSettings, type RuntimeReport, type SkillImprovementLevel } from "@kermanych/core";
 import { RegistryService } from "../registry/registry.service";
-import { RuntimeCheckService, type RuntimeCheck } from "../runtime/runtime-check.service";
+import { MachineToolsService } from "../runtime/machine-tools.service";
+import { RuntimeCheckService } from "../runtime/runtime-check.service";
 
 // The signed-in user's per-account settings the launch path reads locally, and whether omp is
 // usable on this machine.
@@ -10,14 +11,18 @@ export class AccountController {
   constructor(
     private registry: RegistryService,
     private checks: RuntimeCheckService,
+    private tools: MachineToolsService,
   ) {}
 
   // Is omp usable on THIS machine? Kermanych's AI functions and «Керманич» sessions all run on
   // it, so a signed-out omp is named up front instead of surfacing later as a session that
-  // cannot answer. Read-only: it only tells the operator what to fix (`omp login`).
+  // cannot answer. Read-only: it only tells the operator what to fix (`omp login`), and which of
+  // the tools are missing, with the command that installs each. `fresh=1` is the operator's own
+  // «Перевірити знову»: the tools go first, because they may re-read the PATH omp is run from.
   @Get("runtime/check")
-  checkRuntime(): Promise<RuntimeCheck> {
-    return this.checks.check();
+  async checkRuntime(@Query("fresh") fresh?: string): Promise<RuntimeReport> {
+    const tools = await this.tools.list(fresh === "1");
+    return { ...(await this.checks.check()), tools };
   }
 
   @Get("language")

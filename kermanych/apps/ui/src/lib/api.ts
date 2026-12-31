@@ -87,6 +87,7 @@ import type {
   QuestionnaireSettings,
   LimitPauseSettings,
   RestartResumeSettings,
+  RuntimeReport,
   PrCheck,
   RepoChanges,
   QaRunScope,
@@ -1661,9 +1662,10 @@ export const api = {
 
   // Is omp usable on THIS machine (installed and signed in)? omp runs «Керманич» and every
   // headless AI function, whatever the provider. `code` is a NoticeCode the caller localizes;
-  // `reason` is raw prose for a failure we could not classify.
-  checkAccountRuntime: (): Promise<{ ok: boolean; code?: string; reason?: string }> =>
-    get<{ ok: boolean; code?: string; reason?: string }>('/account/runtime/check'),
+  // `reason` is raw prose for a failure we could not classify. `tools` says which of git, omp,
+  // claude and codex are on PATH. `fresh` looks for a missing one on a re-read PATH.
+  checkAccountRuntime: (fresh = false): Promise<RuntimeReport> =>
+    get<RuntimeReport>(`/account/runtime/check${fresh ? '?fresh=1' : ''}`),
 
   // Account-level communication language. GET reads the cached choice; POST refreshes it
   // (stores/auth.ts writes to the cloud, then pings this to keep the cache current).

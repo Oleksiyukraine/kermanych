@@ -63,7 +63,8 @@ what goes; no new dependency.
 
 - **ui, main process:** `src-electron/app-log/` (`redact.ts`, `log-file.ts`, `index.ts`), started first
   in `electron-main.ts`. A failed api start is also written to the console, hence to the log; the
-  `dialog.showErrorBox` block is unchanged. The bridge gets `logs.open()` and `logs.tail()`.
+  `dialog.showErrorBox` block is unchanged (since replaced by a window that offers this log:
+  `docs/specs/2026-12-31-first-run-diagnostics.md`). The bridge gets `logs.open()` and `logs.tail()`.
 - **ui, renderer:** «Відкрити теку журналів» in «Налаштування → Загальне»; «Додати діагностику» in the
   feedback form; both hidden without the bridge (the web build). Texts in `uk` and `en`. The row with
   the version and its buttons now wraps: the fourth item made a narrow pane scroll sideways.
