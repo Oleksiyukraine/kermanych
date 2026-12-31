@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
-import type { Task, TaskPatch } from '@kermanych/cloud';
+import type { Task, TaskPatch, TaskSave } from '@kermanych/cloud';
 import { useBoard } from '../src/stores/board';
 
 // The launcher puts the images its launch sent onto the card after the session started
@@ -8,14 +8,14 @@ import { useBoard } from '../src/stores/board';
 // append loses the images uploaded from «Дошка», and a failed write that leaves its uploads
 // behind fills the bucket with objects no card names. Neither may throw into the launcher.
 const uploadTaskImages = vi.fn<(client: unknown, projectId: string, files: File[]) => Promise<string[]>>();
-const patchTask = vi.fn<(client: unknown, id: string, patch: TaskPatch) => Promise<Task>>();
+const patchTaskAt = vi.fn<(client: unknown, id: string, patch: TaskPatch, updatedAt: string) => Promise<TaskSave>>();
 const remove = vi.fn<(paths: string[]) => Promise<unknown>>();
 const notify = vi.fn();
 
 vi.mock('@kermanych/cloud', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   uploadTaskImages: (client: unknown, projectId: string, files: File[]) => uploadTaskImages(client, projectId, files),
-  patchTask: (client: unknown, id: string, patch: TaskPatch) => patchTask(client, id, patch),
+  patchTaskAt: (client: unknown, id: string, patch: TaskPatch, updatedAt: string) => patchTaskAt(client, id, patch, updatedAt),
 }));
 vi.mock('../src/stores/auth', () => ({
   useAuth: () => ({
@@ -48,7 +48,7 @@ describe('board.addTaskImages', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
     uploadTaskImages.mockReset();
-    patchTask.mockReset();
+    patchTaskAt.mockReset();
     remove.mockReset().mockResolvedValue({});
     notify.mockReset();
   });
@@ -57,21 +57,31 @@ describe('board.addTaskImages', () => {
     const board = useBoard();
     board.tasks = [card];
     uploadTaskImages.mockResolvedValue(['p1/shot.png']);
-    patchTask.mockImplementation(async (_c, _id, patch) => ({ ...card, imagePaths: patch.imagePaths ?? [] }));
+    patchTaskAt.mockImplementation(async (_c, _id, patch) => ({ saved: true, task: { ...card, imagePaths: patch.imagePaths ?? [] } }));
 
     expect(await board.addTaskImages('t1', [file])).toBe(true);
     expect(uploadTaskImages).toHaveBeenCalledWith(expect.anything(), 'p1', [file]);
-    expect(patchTask).toHaveBeenCalledWith(expect.anything(), 't1', {
-      imagePaths: ['p1/from-board.png', 'p1/shot.png'],
-    });
+    expect(patchTaskAt).toHaveBeenCalledWith(expect.anything(), 't1', { imagePaths: ['p1/from-board.png', 'p1/shot.png'] }, card.updatedAt);
     expect(board.tasks[0]?.imagePaths).toEqual(['p1/from-board.png', 'p1/shot.png']);
+  });
+
+  it('keeps an image somebody added in the meantime', async () => {
+    const board = useBoard();
+    board.tasks = [card];
+    const later = { ...card, imagePaths: ['p1/from-board.png', 'p1/theirs.png'], updatedAt: '2026-10-12T09:01:00.000Z' };
+    uploadTaskImages.mockResolvedValue(['p1/shot.png']);
+    patchTaskAt.mockResolvedValueOnce({ saved: false, current: later });
+    patchTaskAt.mockImplementationOnce(async (_c, _id, patch) => ({ saved: true, task: { ...later, imagePaths: patch.imagePaths ?? [] } }));
+
+    expect(await board.addTaskImages('t1', [file])).toBe(true);
+    expect(patchTaskAt.mock.calls[1]!.slice(2)).toEqual([{ imagePaths: ['p1/from-board.png', 'p1/theirs.png', 'p1/shot.png'] }, later.updatedAt]);
   });
 
   it('a refused patch removes the just-uploaded objects, keeps the card as it was and says why', async () => {
     const board = useBoard();
     board.tasks = [card];
     uploadTaskImages.mockResolvedValue(['p1/shot.png']);
-    patchTask.mockRejectedValue(new Error('permission denied'));
+    patchTaskAt.mockRejectedValue(new Error('permission denied'));
 
     expect(await board.addTaskImages('t1', [file])).toBe(false);
     expect(remove).toHaveBeenCalledWith(['p1/shot.png']);
@@ -85,7 +95,7 @@ describe('board.addTaskImages', () => {
     uploadTaskImages.mockRejectedValue(new Error('storage down'));
 
     expect(await board.addTaskImages('t1', [file])).toBe(false);
-    expect(patchTask).not.toHaveBeenCalled();
+    expect(patchTaskAt).not.toHaveBeenCalled();
     expect(notify).toHaveBeenCalledWith('storage down', 'error');
   });
 });

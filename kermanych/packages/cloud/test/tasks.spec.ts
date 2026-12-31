@@ -16,6 +16,7 @@ import {
   listTaskVersions,
   listTaskVersionsSince,
   patchTask,
+  patchTaskAt,
   pushTaskStatus,
   REALTIME_IN_FILTER_MAX,
   releaseLaunchClaim,
@@ -595,6 +596,35 @@ describe("patchTask", () => {
   });
 });
 
+// docs/specs/2026-12-31-concurrent-card-edits.md: the version is the UPDATE's own condition.
+describe("patchTaskAt", () => {
+  const version = "2026-08-21T00:10:00.123456+00:00";
+
+  it("writes only onto the version the caller read, sent back unchanged", async () => {
+    const { client, queries } = fakeClient({ data: { ...taskRow, title: "New" }, error: null });
+    const answer = await patchTaskAt(client, "t1", { title: "New" }, version);
+    expect(queries[0]!.ops.slice(0, 3)).toEqual([
+      ["update", { title: "New" }],
+      ["eq", "id", "t1"],
+      ["eq", "updated_at", version],
+    ]);
+    expect(answer).toMatchObject({ saved: true, task: { title: "New" } });
+  });
+
+  it("answers with the card as it is now when the version moved", async () => {
+    const { client, queries } = fakeClient({ data: null, error: null }, { data: { ...taskRow, title: "Theirs" }, error: null });
+    await expect(patchTaskAt(client, "t1", { title: "New" }, version)).resolves.toMatchObject({ saved: false, current: { title: "Theirs" } });
+    expect(queries).toHaveLength(2);
+    expect(queries[1]!.ops.map((o) => o[0])).not.toContain("update");
+  });
+
+  it("says a deleted card is gone, and throws a refusal", async () => {
+    await expect(patchTaskAt(fakeClient().client, "t1", { title: "New" }, version)).resolves.toEqual({ saved: false, current: undefined });
+    const { client } = fakeClient({ data: null, error: { message: "only the author can allow auto-run" } });
+    await expect(patchTaskAt(client, "t1", { autoRun: true }, version)).rejects.toThrow(/only the author/);
+  });
+});
+
 // The launch claim carries the status, so two machines that read the same idle card cannot both
 // start it (docs/specs/2026-10-23-minion-auto-run.md, decision 7).
 describe("claimTaskForLaunch", () => {
@@ -859,6 +889,23 @@ describe("tasksFilter", () => {
 });
 
 describe("subscribeTasks", () => {
+  // Every column the binding selects, as the server sends them.
+  const listRow = {
+    ...taskRow,
+    effort: null,
+    branch_slug: null,
+    synergy_branch: null,
+    estimate_minutes: null,
+    linked_project_ids: [],
+    source: null,
+    marketer: false,
+    image_paths: [],
+    jira_key: null,
+    linear_key: null,
+    plane_key: null,
+    session_report: {},
+  };
+
   it("registers exactly one filtered postgres_changes binding, light columns only, before subscribing", () => {
     const rt = fakeRealtime();
 
@@ -917,13 +964,24 @@ describe("subscribeTasks", () => {
     const seen: unknown[] = [];
     subscribeTasks(rt.client, ["p1"], (c) => seen.push(c));
 
-    rt.emit({ eventType: "INSERT", new: taskRow, old: {} });
-    rt.emit({ eventType: "UPDATE", new: { ...taskRow, status: "thinking" }, old: {} });
+    rt.emit({ eventType: "INSERT", new: listRow, old: {} });
+    rt.emit({ eventType: "UPDATE", new: { ...listRow, status: "thinking" }, old: {} });
 
     expect(seen).toEqual([
       { kind: "upsert", task: expect.objectContaining({ id: "t1", status: "backlog" }) },
       { kind: "upsert", task: expect.objectContaining({ id: "t1", status: "thinking" }) },
     ]);
+  });
+
+  it("marks an UPDATE that left columns out, so the board does not read them as empty", () => {
+    const rt = fakeRealtime();
+    const seen: unknown[] = [];
+    subscribeTasks(rt.client, ["p1"], (c) => seen.push(c));
+
+    const { description: _description, ...light } = listRow;
+    rt.emit({ eventType: "UPDATE", new: light, old: {} });
+
+    expect(seen).toEqual([{ kind: "upsert", task: expect.objectContaining({ id: "t1" }), partial: true }]);
   });
 
   it("tolerates a DELETE payload carrying only the primary key", () => {

@@ -392,6 +392,31 @@ export async function patchTask(client: SupabaseClient, id: string, patch: TaskP
   return toTask(data as TaskRow);
 }
 
+/**
+ * What a conditional save came back with: the row as written, or — nothing was written, the card
+ * had changed since — the row as it is now (`undefined`: deleted, or no longer visible).
+ */
+export type TaskSave = { saved: true; task: Task } | { saved: false; current: Task | undefined };
+
+/**
+ * `patchTask` only while the card is still the version the caller read (`updatedAt`, the row's
+ * `updated_at`, sent back exactly as it came: it carries microseconds a Date would drop). The
+ * check is the UPDATE's own WHERE, so a write that lands in between makes this one match no row
+ * (docs/specs/2026-12-31-concurrent-card-edits.md, decision 1).
+ */
+export async function patchTaskAt(client: SupabaseClient, id: string, patch: TaskPatch, updatedAt: string): Promise<TaskSave> {
+  const { data, error } = await client
+    .from("tasks")
+    .update(toTaskRow(patch))
+    .eq("id", id)
+    .eq("updated_at", updatedAt)
+    .select(TASK_COLUMNS)
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  if (data) return { saved: true, task: toTask(data as TaskRow) };
+  return { saved: false, current: await getTask(client, id) };
+}
+
 // ── QA checklist, item by item (docs/specs/2026-11-04-qa-tester-agent.md, decision 3) ─────────
 // A person's tick and the tester's verdict land on the same column concurrently; these go through
 // SQL functions that change it inside one UPDATE (20261104090000), never a whole-column rewrite
@@ -660,7 +685,11 @@ export async function deleteTask(client: SupabaseClient, id: string): Promise<vo
 // deleted row — title and description — to any non-member subscribed without a filter. The
 // board reconciles instead: on (re)subscribe, on visibilitychange and on a slow timer it
 // compares listTaskVersions with what it holds (see the board store).
-export type TaskChange = { kind: "upsert"; task: Task } | { kind: "delete"; taskId: string };
+//
+// `partial`: the UPDATE left columns out. Postgres does not log a large value it did not change
+// (TOAST), so a status push on a card with a long description arrives without the description.
+// Verified live against a local stack. What is missing is unknown, never «empty».
+export type TaskChange = { kind: "upsert"; task: Task; partial?: true } | { kind: "delete"; taskId: string };
 
 // The four states realtime-js hands to a subscribe() callback.
 export type TaskChannelState = "SUBSCRIBED" | "TIMED_OUT" | "CLOSED" | "CHANNEL_ERROR";
@@ -708,7 +737,9 @@ export function subscribeTasks(
         if (id) onChange({ kind: "delete", taskId: id });
         return;
       }
-      onChange({ kind: "upsert", task: toTask(payload.new as TaskRow) });
+      const row = payload.new as TaskRow;
+      const partial = TASK_LIST_COLUMN_NAMES.some((c) => row[c as keyof TaskRow] === undefined);
+      onChange({ kind: "upsert", task: toTask(row), ...(partial ? { partial } : {}) });
     },
   );
   // A binding the server refuses (a `select` column the role cannot read, a table not in the

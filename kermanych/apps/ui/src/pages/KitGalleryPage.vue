@@ -359,6 +359,15 @@
       </KModal>
     </section>
 
+    <!-- 08 — the task form's question when two people changed the same fields of a card -->
+    <section class="kit__section">
+      <div class="kit__label">{{ t('kit.gallery.sec.taskConflict') }}</div>
+      <div class="kit__row">
+        <KBtn @click="conflictOpen = true">{{ t('kit.gallery.btn.openConflict') }}</KBtn>
+      </div>
+      <TaskConflictDialog :conflicts="conflictOpen ? conflictRows : undefined" @keep="conflictOpen = false" @cancel="conflictOpen = false" />
+    </section>
+
     <!-- 09 — data table -->
     <section class="kit__section">
       <div class="kit__label">{{ t('kit.gallery.sec.table') }}</div>
@@ -782,6 +791,7 @@ import KAttentionLegend from 'components/kit/KAttentionLegend.vue';
 import KField from 'components/kit/KField.vue';
 import KToggle from 'components/kit/KToggle.vue';
 import KModal from 'components/kit/KModal.vue';
+import TaskConflictDialog, { type ConflictRow } from 'components/tasks/TaskConflictDialog.vue';
 import KPanel from 'components/kit/KPanel.vue';
 import KLogBlock from 'components/kit/KLogBlock.vue';
 import KRequestBlock from 'components/kit/KRequestBlock.vue';
@@ -1086,6 +1096,13 @@ const view = ref(t('kit.gallery.toggle.workspace'));
 const branch = ref('feat/auth');
 const focused = ref('');
 const modalOpen = ref(false);
+const conflictOpen = ref(false);
+const conflictRows = computed<ConflictRow[]>(() => [
+  { field: 'title', label: t('taskEditor.nameLabel'), theirs: t('kit.gallery.conflict.theirsTitle'), mine: t('kit.gallery.conflict.mineTitle') },
+  { field: 'text', label: t('taskEditor.taskLabel'), theirs: t('kit.gallery.conflict.theirsText'), mine: t('kit.gallery.conflict.mineText') },
+  { field: 'branchSlug', label: t('taskEditor.branch'), theirs: 'report-export', mine: '' },
+  { field: 'estimate', label: t('taskEditor.estimate'), theirs: '4', mine: '1,5' },
+]);
 
 const now = new Date().toISOString();
 // Sessions carry ISO strings; transcript entries carry epoch millis.
