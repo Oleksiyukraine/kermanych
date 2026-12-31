@@ -207,9 +207,10 @@ export type Session = {
   delegatedBy?: string;
   // Live-only: «Секрети під замком» (docs/specs/2026-12-16-session-secrets.md). What Kermanych
   // registered with omp as reversible secrets for the running child — the labels only (a `.env`
-  // variable name, «GIT_TOKEN», a test account's name), never a value; the model sees each of
-  // them as a `$$…$$` placeholder. Set at every spawn of its omp child and kept after the child
-  // exits; absent before the first spawn since the app started, for a native session, and when none.
+  // variable name, «GIT_TOKEN», a test account's name, `git-account:github`), never a value; the
+  // model sees each of them as a `$$…$$` placeholder. Set at every spawn of its omp child and kept
+  // after the child exits; absent before the first spawn since the app started, for a native
+  // session, and when none.
   hiddenSecrets?: string[];
   // Live-only, set alongside `hiddenSecrets`: the values Kermanych did NOT hide, by label, and
   // why — `in-code`: the session's repositories already have the value in tracked files; `weak`:

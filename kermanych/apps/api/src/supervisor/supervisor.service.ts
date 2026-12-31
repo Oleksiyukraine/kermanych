@@ -1752,9 +1752,12 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
   // «Секрети під замком» for one spawn (docs/specs/2026-12-16-session-secrets.md): every secret
   // Kermanych put within the agent's reach goes into `<cwd>/.omp/secrets.yml` — the secret values
   // of each repository's carried files (and the variables its MCP servers take), its project's
-  // `GIT_TOKEN`, its test accounts' passwords — and each https `origin` whose project has a token
-  // gets a credential helper in the child's environment, so the agent never needs to read the
-  // token. A value the repositories' tracked files already have, or a short word or number, is
+  // `GIT_TOKEN`, its test accounts' passwords, the current token of the connected Git account it
+  // works through — and each https `origin` whose project has a token or an account gets a
+  // credential helper in the child's environment, so the agent never needs to read the token.
+  // omp reads the list once, at its start: an account token renewed while the child runs is hidden
+  // from its next start on (docs/specs/2026-12-31-mask-git-account-token.md, decision 2).
+  // A value the repositories' tracked files already have, or a short word or number, is
   // left out (`screenSecrets`): a placeholder there would only garble the code the agent reads.
   // `labels`: what the card names, undefined when the file was not Kermanych's to write;
   // `skipped`: the values left out and why, only alongside `labels`.
@@ -1765,7 +1768,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
       const secrets: SessionSecret[] = [];
       const repos: SecretRepo[] = [];
       const creds: OriginCredential[] = [];
-      for (const { project, dir } of this.secretRepos(row, cwd)) {
+      const own = this.secretRepos(row, cwd);
+      for (const { project, dir } of own) {
         const carryFiles = project.carryFiles ?? [".env"];
         repos.push({ dir, carryFiles });
         const carried = carriedSecrets(dir, carryFiles, new Set(Object.keys(mcpLaunchEnv(dir))));
@@ -1785,9 +1789,10 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
         repos.push({ dir, carryFiles });
         secrets.push(...carriedSecrets(dir, carryFiles, new Set(Object.keys(mcpLaunchEnv(dir)))));
       }
+      if (this.gitCredentials) secrets.push(...(await this.gitCredentials.accountSecrets(own)));
       rememberSecrets(secrets);
       const binding = this.browser?.bindingFor(row.id);
-      if (this.gitCredentials && binding) creds.push(...(await this.gitCredentials.askCredentials(this.secretRepos(row, cwd), binding.url)));
+      if (this.gitCredentials && binding) creds.push(...(await this.gitCredentials.askCredentials(own, binding.url)));
       const { hidden, skipped } = await screenSecrets(secrets, repos);
       const labels = await writeSessionSecrets(cwd, hidden);
       return { env: originCredentialEnv(creds, process.env, binding?.token), ...(labels ? { labels, skipped } : {}) };

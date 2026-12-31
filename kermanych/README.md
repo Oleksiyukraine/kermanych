@@ -1724,8 +1724,8 @@ start. Session names, branches and paths do appear.
 Before a record is written:
 
 - the secret values Kermanych knows become `[secret]`: the ones «Секрети під замком» hides (secret
-  variables of the projects' carried files, `GIT_TOKEN`, MCP keys, test accounts' passwords), from 8
-  characters up, and the password inside a URL;
+  variables of the projects' carried files, `GIT_TOKEN`, MCP keys, test accounts' passwords) and the
+  access and refresh tokens of the Git accounts, from 8 characters up, and the password inside a URL;
 - strings that look like a token (`ghp_…`, `github_pat_…`, `glpat-…`, `xoxb-…`, `sk-…`, a JWT,
   `Bearer …`) become `[token]`, e-mail addresses `[email]`, and the home folder `~`;
 - it is cut at 8000 characters.
@@ -2660,15 +2660,19 @@ before.
   account (@login), or nothing — and, for a GitHub repository the App cannot see, links the App's
   install page.
 - **Tokens stay on this machine**, in the registry SQLite (`git_accounts`), never in the cloud and
-  never in `.env`. Every use renews a token that expires within 5 minutes first; one renewal at a
+  never in `.env`. They are not encrypted there: the file's access permissions are their only
+  protection, so whoever can read the file has the tokens. The app's log masks them, refresh tokens
+  included. Every use renews a token that expires within 5 minutes first; one renewal at a
   time per account, because each host replaces the refresh token on use. «Відключити» forgets them
   here; revoking the access itself is done on the host (GitHub → Settings → Applications, GitLab →
   Preferences → Applications, Bitbucket → Personal settings → App authorizations).
 - **Agents ask for the token at each git call.** A session's repository on the account gets a
   credential helper scoped to its https `origin` that asks the local API
   (`GET /api/git/credential?project=<id>` with the session's own bearer) for the current token, so a
-  session that outlives a token keeps pushing. The token is never in the agent's environment or
-  `.omp/secrets.yml`. Native sessions (Claude Code, Codex) of such a project get the same helper;
+  session that outlives a token keeps pushing. The token is never in the agent's environment. An
+  agent that asks for it itself (`git credential fill`) sees a placeholder, with one limit after a
+  renewal: [Secrets under lock](#secrets-under-lock-секрети-під-замком).
+  Native sessions (Claude Code, Codex) of such a project get the same helper;
   native sessions of a `GIT_TOKEN` project keep the machine's credentials as before.
 - **«Петля після ПР» sees every check.** A GitHub App token may read check runs, so the loop reads
   the checks of every GitHub App, not only GitHub Actions.
@@ -2693,10 +2697,10 @@ Locally both go into `supabase/functions/.env` (see `.env.example`).
 ## Secrets under lock («Секрети під замком»)
 
 Kermanych puts secrets within the agent's reach itself: the carried `.env`, the project's
-`GIT_TOKEN`, the variables its MCP servers take, its test accounts. Each of them reaches the model
-only as an omp placeholder (`$$GITTOKEN_3P8W5JH1TK2Q:L$$`), even when the agent runs `cat .env`.
-A command that uses the placeholder still gets the real value. Spec:
-`docs/specs/2026-12-16-session-secrets.md`.
+`GIT_TOKEN` or the token of the connected Git account, the variables its MCP servers take, its test
+accounts. Each of them reaches the model only as an omp placeholder (`$$SEC1$$` in omp 19.9), even
+when the agent runs `cat .env`. A command that uses the placeholder still gets the real value. Specs:
+`docs/specs/2026-12-16-session-secrets.md`, `docs/specs/2026-12-31-mask-git-account-token.md`.
 
 - **Every omp session Kermanych starts** (agents, chats, discussions, reviews, testers, «Синергія»)
   runs with omp's `secrets.enabled: "on"`, set through a `--config` overlay
@@ -2711,6 +2715,8 @@ A command that uses the placeholder still gets the real value. Spec:
   - the password of every connection URL in those files (`mongodb+srv://user:password@…`);
   - every variable a server in the project's MCP files takes;
   - the project's `GIT_TOKEN`;
+  - without one, the current token of the connected Git account the repository works through
+    ([Git accounts](#git-accounts-git-акаунти)), as `git-account:<provider>`;
   - the passwords of the project's test accounts;
   - for a research chat, a «Розслідування» or a «Перенесення фічі», the same secrets of the
     carried files (and MCP variables) of every other bound project of the workspace, whose
@@ -2735,11 +2741,15 @@ A command that uses the placeholder still gets the real value. Spec:
   ([Git accounts](#git-accounts-git-акаунти)). Other remotes, an ssh `origin` and a project with
   neither keep the machine's own credentials. The prompts of «Створити ПР»,
   «Закоміти», the base sync and «Петля після ПР» no longer tell the agent to read `GIT_TOKEN`.
+- **A Git account's token renewed while the agent runs is hidden from the agent's next start on.**
+  Such a token lives 2–8 hours, and omp reads the list only when it starts. Until then a new
+  gitlab.com or Bitbucket token would reach the model as is if the agent printed it; omp recognises
+  GitHub's by their shape. Kermanych does not restart a running agent for this.
 - **The card shows it.** A lock with a number in the session card's marks row counts the hidden
-  values; its tooltip names them (`GIT_TOKEN`, `DB_ATLAS_URI:password`, `tester:<account>`) and
-  never shows a value. It also names each value left unhidden and why: «є в коді» (already in the
-  code) or «слабкий пароль» (weak password — change it). The mark appears once the agent has
-  started since the app launched.
+  values; its tooltip names them (`GIT_TOKEN`, `git-account:github`, `DB_ATLAS_URI:password`,
+  `tester:<account>`) and never shows a value. It also names each value left unhidden and why:
+  «є в коді» (already in the code) or «слабкий пароль» (weak password — change it). The mark
+  appears once the agent has started since the app launched.
 - **Not covered:** native sessions (Claude Code, Codex in their own terminal), the Менеджмент chat
   and other helper calls. omp's own session files (`~/.omp/agent/sessions`) of a covered session
   keep the placeholders, not the values.
