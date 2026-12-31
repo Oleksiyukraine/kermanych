@@ -14,7 +14,7 @@
 //     directly, so RLS is the isolation surface.
 import { Injectable, Logger } from "@nestjs/common";
 import { createHash } from "node:crypto";
-import { chunkMarkdown, isDocPath, type DocIndexFailure } from "@kermanych/core";
+import { chunkMarkdown, DOC_CHUNKER_VERSION, isDocPath, type DocIndexFailure } from "@kermanych/core";
 import {
   getDocIndexState,
   indexProjectDocs,
@@ -58,7 +58,8 @@ export class DocIndexService {
 
   // Re-index a project's documentation. `full` re-embeds every file regardless of hash (the
   // manual "reindex everything" action); the default is incremental — only files whose hash
-  // differs from the cloud state, plus deletions for files that vanished from the checkout.
+  // differs from the cloud state (the content or the chunker changed), plus deletions for files
+  // that vanished from the checkout.
   //
   // One run per project at a time: two at once write the same rows and wait on each other's
   // locks until both time out. A later call waits rather than joining the running one, which may
@@ -143,7 +144,7 @@ export class DocIndexService {
   }
 
   // Every indexable documentation file under the project's published folders, with content
-  // and a content hash. Non-doc files (images, source), binary blobs, oversized files and
+  // and a hash of it, prefixed with the chunker's version. Non-doc files (images, source), binary blobs, oversized files and
   // empty files are skipped — the index holds prose only.
   private async collectLocalFiles(projectId: string): Promise<LocalDocFile[]> {
     const project = this.registry.listProjects().find((p) => p.id === projectId);
@@ -181,7 +182,7 @@ export class DocIndexService {
         folder,
         path: childRel,
         content: fc.content,
-        hash: createHash("sha256").update(fc.content).digest("hex"),
+        hash: `${DOC_CHUNKER_VERSION}:${createHash("sha256").update(fc.content).digest("hex")}`,
       });
     }
   }

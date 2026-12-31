@@ -4461,6 +4461,15 @@ documentation folders. It is updated after every Pull (only the files that chang
 «Переіндексувати» on «Проєктна документація». The API splits the files into chunks; the Edge
 Function `docs-rag` embeds them with Voyage and writes them under the caller's own access.
 
+- A chunk is one heading's section, at most 4000 characters. A longer section is split at blank
+  lines, and a paragraph that is itself longer (a table, a code block, a list) between its lines.
+  Only a single line over 4000 characters is cut inside. A heading without text of its own is not a
+  chunk; the chunks under it carry it in their heading path.
+- A file counts as changed when its content or the chunker changed: the stored hash starts with
+  `DOC_CHUNKER_VERSION` (`packages/core/src/doc-chunk.ts`). Raise that number with every change to
+  how files are split, and each project gets the new chunks on its next Pull. While some of a
+  project's machines run a Kermanych with another version of the chunker, each Pull indexes the
+  whole project again with its own.
 - A file is written over its old chunks in small statements, so a write that fails leaves the file
   in the search, and the next index retries it.
 - A file that fails does not stop the others. Its name and the reason are shown under
