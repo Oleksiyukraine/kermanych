@@ -1,8 +1,8 @@
 // apps/api/src/docs/doc-index.service.ts
 // The local half of documentation indexing. It walks the project's PUBLISHED doc folders in
 // the bound checkout, hashes each file, diffs against the cloud index state, chunks the
-// files whose content changed, and hands the changes to the docs-rag Edge Function to be
-// embedded and written.
+// files whose hash differs (the content or the chunker changed), and hands the changes to the
+// docs-rag Edge Function to be embedded and written.
 //
 // Division of labour (do not collapse it):
 //   • Path access stays behind SupervisorService.resolveDocsDir(), so this inherits the
