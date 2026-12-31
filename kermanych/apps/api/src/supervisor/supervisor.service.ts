@@ -324,6 +324,7 @@ import { MachineResourcesService } from "../machine/machine-resources.service";
 import { WatchdogService } from "../machine/watchdog.service";
 import { BranchNameService, type BranchContext } from "./branch-name.service";
 import { noAskOverlay } from "../minion/ask-overlay";
+import { rememberSecrets } from "../secrets/known-secrets";
 import { carriedSecrets, screenSecrets, secretsOverlay, writeSessionSecrets, type SecretRepo, type SessionSecret, type SkippedSecret } from "../secrets/session-secrets";
 import { EARLIER_FINDINGS_MAX, runMemoryBlock, scheduledRunPrompt } from "../schedules/schedule-prompt";
 import { findingBaseCheck } from "../findings/finding-base-check";
@@ -1784,6 +1785,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
         repos.push({ dir, carryFiles });
         secrets.push(...carriedSecrets(dir, carryFiles, new Set(Object.keys(mcpLaunchEnv(dir)))));
       }
+      rememberSecrets(secrets);
       const binding = this.browser?.bindingFor(row.id);
       if (this.gitCredentials && binding) creds.push(...(await this.gitCredentials.askCredentials(this.secretRepos(row, cwd), binding.url)));
       const { hidden, skipped } = await screenSecrets(secrets, repos);

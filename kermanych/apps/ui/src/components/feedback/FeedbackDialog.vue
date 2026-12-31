@@ -54,6 +54,25 @@
       </div>
       <KAttachStrip v-if="feedback.images.length" :images="feedback.images" @remove="feedback.removeImage" />
       <p v-if="feedback.imageError" class="fb__error" role="alert">{{ feedback.imageError }}</p>
+      <!-- docs/specs/2026-12-31-app-log-diagnostics.md: the desktop app only, off by default, and
+           what is shown is what is sent. -->
+      <div v-if="hasLogs" class="fb__diag">
+        <KCheckbox
+          :model-value="feedback.diagnostics !== null"
+          :label="t('feedback.diagnostics')"
+          :loading="attaching.busy.value"
+          :disabled="sending.busy.value"
+          @update:model-value="pickDiagnostics"
+        />
+        <p class="fb__note">{{ t('feedback.diagnosticsNote') }}</p>
+        <template v-if="feedback.diagnostics !== null">
+          <p v-if="!feedback.diagnostics" class="fb__note">{{ t('feedback.diagnosticsEmpty') }}</p>
+          <template v-else>
+            <p class="fb__note">{{ t('feedback.diagnosticsPreview') }}</p>
+            <pre class="fb__log mono" tabindex="0" :aria-label="t('feedback.diagnosticsPreview')">{{ feedback.diagnostics }}</pre>
+          </template>
+        </template>
+      </div>
       <p v-if="feedback.refusal" class="fb__error" role="alert">{{ feedback.refusal }}</p>
       <p v-if="error" class="fb__error" role="alert">{{ error }}</p>
       <p class="fb__note">
@@ -64,7 +83,7 @@
     </form>
     <template #controls>
       <KBtn variant="ghost" :disabled="sending.busy.value" @click="feedback.hide()">{{ t('feedback.cancel') }}</KBtn>
-      <KBtn variant="primary" :loading="sending.busy.value" :disabled="!feedback.canSend" @click="submit">
+      <KBtn variant="primary" :loading="sending.busy.value" :disabled="!feedback.canSend || attaching.busy.value" @click="submit">
         {{ t('feedback.send') }}
       </KBtn>
     </template>
@@ -79,6 +98,7 @@ import { FEEDBACK_KINDS, FEEDBACK_MAX_IMAGES, type FeedbackKind } from '@kermany
 import KModal from 'components/kit/KModal.vue';
 import KField from 'components/kit/KField.vue';
 import KBtn from 'components/kit/KBtn.vue';
+import KCheckbox from 'components/kit/KCheckbox.vue';
 import KToggle from 'components/kit/KToggle.vue';
 import KAttachStrip from 'components/kit/KAttachStrip.vue';
 import { useAsyncAction, errorText } from '../../composables/useAsyncAction';
@@ -118,8 +138,18 @@ const sending = useAsyncAction(
   { onError: (e) => { error.value = errorText(e); } },
 );
 
+// The web build has no log to attach.
+const hasLogs = !!window.kermanych?.logs;
+const attaching = useAsyncAction(() => feedback.attachDiagnostics(), { onError: (e) => { error.value = errorText(e); } });
+function pickDiagnostics(on: boolean): void {
+  error.value = null;
+  if (on) void attaching.run();
+  else feedback.dropDiagnostics();
+}
+
 function submit(): void {
-  if (!feedback.canSend) return;
+  // ⌘Enter while the log is being read would send the report without what was just asked for.
+  if (!feedback.canSend || attaching.busy.value) return;
   error.value = null;
   void sending.run();
 }
@@ -178,6 +208,27 @@ watch(
 
 .fb__file {
   display: none;
+}
+
+.fb__diag {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.fb__log {
+  margin: 0;
+  max-height: 200px;
+  padding: 10px;
+  overflow: auto;
+  border: 1px solid var(--k-line);
+  border-radius: var(--k-r);
+  color: var(--k-text);
+  font-size: 11.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
 }
 
 .fb__note {

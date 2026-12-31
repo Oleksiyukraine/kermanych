@@ -86,6 +86,8 @@
           <KTag>{{ APP_VERSION }}</KTag>
           <KBtn variant="ghost" @click="appUpdate.openAllNotes()">{{ t('settings.appGeneral.whatsNew') }}</KBtn>
           <KBtn variant="ghost" @click="feedback.show()">{{ t('feedback.open') }}</KBtn>
+          <!-- docs/specs/2026-12-31-app-log-diagnostics.md: the desktop app only. -->
+          <KBtn v-if="hasLogs" variant="ghost" :loading="openLogs.busy.value" @click="openLogs.run()">{{ t('settings.appGeneral.openLogs') }}</KBtn>
         </div>
       </div>
     </div>
@@ -731,6 +733,8 @@ const { t, te } = useI18n();
 const auth = useAuth();
 const appUpdate = useAppUpdate();
 const feedback = useFeedback();
+const hasLogs = !!window.kermanych?.logs;
+const openLogs = useAsyncAction(async () => window.kermanych?.logs?.open());
 const dialog = useSettingsDialog();
 const route = useRoute();
 const router = useRouter();

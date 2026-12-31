@@ -70,6 +70,15 @@ describe("sendFeedback", () => {
     expect(fake.removed).toEqual([]);
   });
 
+  it("names the diagnostics column only when the report carries diagnostics", async () => {
+    const fake = fakeClient();
+    await sendFeedback(fake.client, "u1", { kind: "bug", message: "x", diagnostics: "log line" });
+    await sendFeedback(fake.client, "u1", { kind: "bug", message: "x" });
+    expect(fake.inserts[0]?.row.diagnostics).toBe("log line");
+    // Before the migration is applied, PostgREST refuses a row that names an unknown column.
+    expect(fake.inserts[1]?.row).not.toHaveProperty("diagnostics");
+  });
+
   it("removes the uploads when the row is refused, and rethrows the database's message", async () => {
     const fake = fakeClient({ insertError: { message: "new row violates check constraint" } });
     await expect(sendFeedback(fake.client, "u1", { kind: "idea", message: "x" }, [png("a.png")])).rejects.toThrow(

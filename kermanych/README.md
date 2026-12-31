@@ -1397,6 +1397,11 @@ maintainers' Telegram chat: the trigger `app_feedback_notify_telegram` and the m
 `app_feedback_telegram_text` (see [Feedback](#feedback-надіслати-відгук)). It only adds, and no
 client changes, so push it whenever. It sends nothing until the two Vault secrets are set.
 
+`20261231090000_app_feedback_diagnostics.sql` adds `app_feedback.diagnostics`, the log lines a user
+chose to attach (at most 32 KB), and the line «Діагностика: є» in the Telegram message. It only adds,
+but push it before releasing a client that has «Додати діагностику»: until then a report with the box
+ticked fails, and one without it is sent as before.
+
 `20261118090000_nail_game.sql` adds «Кімната відпочинку» (the nail game): the table `nail_game_scores` (insert-only for the
 player), its guard trigger and the function `nail_game_leaderboard` (see [Break game
 («Кімната відпочинку»)](#break-game-кімната-відпочинку)). It only adds, and no older client reads it, but push it
@@ -1664,6 +1669,31 @@ a page that refuses — GitHub, or a private Google Doc that redirects to Google
 which the app's window is not signed in to — gets **Відкрити в браузері** instead of a
 blank frame. That button always opens the stored URL in your default browser.
 
+### The app's log
+
+Spec: `docs/specs/2026-12-31-app-log-diagnostics.md`. The desktop app writes what the API and the
+shell print (`console.*`, Nest's `Logger`, Node's warnings), uncaught exceptions and unhandled
+rejections to `kermanych.log`. **Налаштування → Загальне → Відкрити теку журналів** opens its folder:
+
+- macOS: `~/Library/Logs/Kermanych`; a dev run (`pnpm dev:app`) has its own, `~/Library/Logs/Electron`;
+- Linux: `~/.config/Kermanych/logs`.
+
+A file holds 2 MB; the four before it are kept as `kermanych.1.log` (the newest) to `kermanych.4.log`.
+Each record starts with the time (UTC) and `out`, `err` or `fatal`. Not in the log: the window's own
+console, because it holds conversations with agents, and the list of routes Nest prints at every
+start. Session names, branches and paths do appear.
+
+Before a record is written:
+
+- the secret values Kermanych knows become `[secret]`: the ones «Секрети під замком» hides (secret
+  variables of the projects' carried files, `GIT_TOKEN`, MCP keys, test accounts' passwords), from 8
+  characters up, and the password inside a URL;
+- strings that look like a token (`ghp_…`, `github_pat_…`, `glpat-…`, `xoxb-…`, `sk-…`, a JWT,
+  `Bearer …`) become `[token]`, e-mail addresses `[email]`, and the home folder `~`;
+- it is cut at 8000 characters.
+
+A standalone API (`pnpm dev:api`) writes no file, only stdout.
+
 ### Capture into the session («Знімок у сесію»)
 
 From any app, <kbd>⇧</kbd><kbd>⌘</kbd><kbd>2</kbd> (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>2</kbd> on
@@ -1836,6 +1866,10 @@ The form also sends the app version, `desktop` or `web`, the user agent, the UI 
 name of the screen it was opened from (a route name, never ids), and says so under the text. The
 draft stays when the form is closed and clears once the report is sent.
 
+**«Додати діагностику»** (desktop app only, off each time the form opens) adds the end of [the app's
+log](#the-apps-log): at most 200 lines and 32 KB, masked as described there. The form shows the text
+and sends exactly that. Without the tick nothing from the log is sent.
+
 Reports go to the team's cloud: one row in `public.app_feedback` (the author is the signed-in
 account), screenshots in the private Storage bucket `feedback-images` under
 `{user_id}/{uuid}-{name}`. A user may only insert their own reports and upload into their own
@@ -1843,7 +1877,7 @@ folder; no client reads either back. **Maintainers read them in the Supabase das
 Editor → `app_feedback`, Storage → `feedback-images`, or SQL:
 
 ```sql
-select f.created_at, p.github_username, f.kind, f.message, f.app_version, f.client, f.screen, f.image_paths
+select f.created_at, p.github_username, f.kind, f.message, f.app_version, f.client, f.screen, f.image_paths, f.diagnostics
 from public.app_feedback f join public.profiles p on p.id = f.user_id
 order by f.created_at desc;
 ```
@@ -1853,7 +1887,8 @@ new report to the maintainers' Telegram chat through the team's bot
 (`20261220090000_app_feedback_telegram.sql`, an `after insert` trigger calling the Bot API through
 `pg_net`). The message is plain text: the kind and `@github-name`, the version, `desktop`/`web`,
 the language and the screen, how many screenshots there are, the report (cut at 3500 characters)
-and the row's `id`. Screenshots are not attached: open them in Storage → `feedback-images`. The
+and the row's `id`. Screenshots are not attached: open them in Storage → `feedback-images`. Of
+diagnostics the message says only «Діагностика: є»: read them in `app_feedback.diagnostics`. The
 request is sent after the commit and nothing waits for it, so a Telegram outage never loses or
 delays a report; the table stays the full archive. The text and the GitHub name pass through
 Telegram's servers, and a bot chat is not end-to-end encrypted.
