@@ -402,6 +402,8 @@ export class DelegationService implements OnModuleInit, OnModuleDestroy, Delegat
             ? this.registry.fileFindingsTo(d.findingIds, d.taskId)
             : [];
     for (const id of touched) this.supervisor.refresh(id);
+    // «Filed» → «resolved» moves no open count, so the lists of findings are told.
+    if (touched.length) this.supervisor.publish({ type: "findings_changed" });
   }
 
   // Decision 9: everything an author has not heard yet, in one message, once it is free. A
