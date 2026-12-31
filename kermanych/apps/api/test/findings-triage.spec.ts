@@ -8,7 +8,7 @@ import { dirname, join } from "node:path";
 import type { HttpAdapterHost } from "@nestjs/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Task } from "@kermanych/cloud";
-import type { FindingKind, RpcEvent, ServerEvent, Session } from "@kermanych/core";
+import { triageClosable, type FindingKind, type RpcEvent, type ServerEvent, type Session } from "@kermanych/core";
 import type { AuthService } from "../src/auth/auth.service";
 import type { DeviceApi } from "../src/device/device.contract";
 import type { ModelsService } from "../src/models/models.service";
@@ -297,6 +297,20 @@ describe("the operator's decision", () => {
     expect(ctl.decide("reject", { ids: [a] })).toEqual({ ids: [a] });
     expect(ctl.decide("confirm", { ids: [a] })).toEqual({ ids: [] });
     expect(registry.getFinding(a)).toMatchObject({ status: "open", triage: { rejected: true } });
+  });
+
+  it("does not offer to confirm again a finding that came back after the confirmation", async () => {
+    const id = add("A");
+    const s = await start([id]);
+    await record(s, fixed(id));
+    ctl.decide("confirm", { ids: [id] });
+    const seer = registry.createSession({ projectId: reporter.projectId, name: "seer", task: "t", worktreePath: "", branch: "seer" });
+    registry.addFindingSighting(id, seer.id, ["src/a.ts:1"]);
+
+    const back = registry.getFinding(id)!;
+    expect(back).toMatchObject({ status: "open", recurrence: { prs: [] } });
+    expect(triageClosable(back)).toBe(false);
+    expect(ctl.decide("confirm", { ids: [id] })).toEqual({ ids: [] });
   });
 
   it("does not reopen a finding that merged work resolved, and refuses a malformed request", () => {

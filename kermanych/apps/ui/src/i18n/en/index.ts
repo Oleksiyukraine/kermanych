@@ -910,6 +910,15 @@ export const en: MessageSchema = {
       dismissed: 'dismissed',
       resolved: 'resolved:',
       resolvedByTriage: 'resolved by triage',
+      notNeeded: 'no longer relevant',
+      notNeededWhy: 'Why it is no longer relevant',
+      recurred: {
+        mark: 'came back',
+        tip: 'The finding was considered resolved, and another session saw the problem again. Open it to see what had closed it.',
+        afterPrs: 'Came back on {date}: another session saw the problem again. It had been considered resolved by:',
+        afterNotNeeded: 'Came back on {date}: another session saw the problem again. It had been closed as no longer relevant: {reason}',
+        afterTriage: 'Came back on {date}: another session saw the problem again. It had been confirmed as fixed after a triage.',
+      },
       reopen: 'Reopen',
       triage: {
         title: 'Triage',

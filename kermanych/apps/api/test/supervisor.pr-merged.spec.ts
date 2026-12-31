@@ -86,7 +86,7 @@ afterEach(() => {
 
 // An agent session that opened its PR, on a real worktree branched off `dev` with one commit of
 // code (no task document, so the documentation gate fails when the project requires it).
-async function seed(patch: Partial<Session> = {}, docsRequired = false): Promise<{ id: string; wtDir: string; head: string }> {
+async function seed({ taskId, ...patch }: Partial<Session> = {}, docsRequired = false): Promise<{ id: string; wtDir: string; head: string }> {
   reg.upsertProject({ id: P, name: "g", localRepoPath: repo, docsRequired });
   const parent = mkdtempSync(join(tmpdir(), "kmq-pr-merged-wt-"));
   trash.push(parent);
@@ -95,7 +95,7 @@ async function seed(patch: Partial<Session> = {}, docsRequired = false): Promise
   write(wtDir, "src/app.ts", "export const a = 2;\n");
   git(wtDir, "add", "-A");
   git(wtDir, "commit", "-q", "-m", "work");
-  const s = reg.createSession({ projectId: P, name: "task", task: "t", worktreePath: wtDir, branch: BRANCH, baseBranch: "dev" });
+  const s = reg.createSession({ projectId: P, name: "task", task: "t", worktreePath: wtDir, branch: BRANCH, baseBranch: "dev", ...(taskId ? { taskId } : {}) });
   reg.updateSession(s.id, { status: "in_review", prOpened: true, ...patch });
   return { id: s.id, wtDir, head: git(wtDir, "rev-parse", "HEAD") };
 }
@@ -396,11 +396,41 @@ describe("closeMerged", () => {
     expect(git(repo, "rev-parse", BRANCH)).toBe(head); // the branch is kept
   });
 
+  // docs/specs/2026-12-31-findings-resolve-on-merge.md
+  const fileAs = (sessionId: string, taskId: string): string => {
+    const f = reg.addFinding(sessionId, { title: "t", kind: "bug", context: "c", evidence: ["src/app.ts:1"], acceptanceCriteria: ["a"] });
+    reg.resolveFinding(sessionId, f.id, { status: "filed", target: { kind: "board", taskId } });
+    return f.id;
+  };
+
+  it("resolves the findings filed as the session's card with the merged PR, and tells the lists", async () => {
+    const { id, head } = await seed({ prUrl: "https://github.com/o/r/pull/7", taskId: "card" });
+    const reporter = reg.createSession({ projectId: P, name: "r", task: "t", worktreePath: "", branch: "r" });
+    const [mine, other] = [fileAs(reporter.id, "card"), fileAs(reporter.id, "other-card")];
+    github(() => ({ json: pull(7, { merged: true, sha: head }) }));
+    const changed = vi.fn();
+    sup.events$.subscribe((e) => e.type === "findings_changed" && changed());
+
+    await sup.closeMerged(id);
+    expect(reg.getFinding(mine)).toMatchObject({ status: "resolved", target: { kind: "board", taskId: "card" }, prs: ["https://github.com/o/r/pull/7"] });
+    expect(reg.getFinding(other)!.status).toBe("filed");
+    expect(changed).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves the finding filed when the session is finished without a confirmed merge", async () => {
+    const { id } = await seed({ taskId: "card" });
+    const f = fileAs(id, "card");
+    await sup.finishSession(id);
+    expect(reg.getFinding(f)!.status).toBe("filed");
+  });
+
   it("refuses a PR that is still open", async () => {
-    const { id, wtDir } = await seed({ prUrl: "https://github.com/o/r/pull/7" });
+    const { id, wtDir } = await seed({ prUrl: "https://github.com/o/r/pull/7", taskId: "card" });
+    const f = fileAs(id, "card");
     github((u) => (isPull(u, 7) ? { json: pull(7, { state: "open" }) } : { json: [] }));
 
     await expect(sup.closeMerged(id)).rejects.toThrow("pr is not merged");
+    expect(reg.getFinding(f)!.status).toBe("filed");
     expect(existsSync(wtDir)).toBe(true);
     expect(reg.listSessions().find((s) => s.id === id)!.status).toBe("in_review");
   });

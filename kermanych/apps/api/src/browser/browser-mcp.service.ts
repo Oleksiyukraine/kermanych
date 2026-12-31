@@ -1116,7 +1116,7 @@ export class BrowserMcpService {
   // No queue and no host: a findings call only reads and writes this machine's registry.
   // A deleted session is answered by callFindingTool itself.
   private callFinding(sessionId: string, name: string, args: Record<string, unknown>): ToolResult {
-    return callFindingTool(this.registry, sessionId, name, args, () => this.findingReported$.next(sessionId));
+    return callFindingTool(this.registry, sessionId, name, args, (id) => this.findingReported$.next(id));
   }
 
   // A «Тестування» run's report (docs/specs/2026-12-02-testing-scenarios.md, decision 6), on the

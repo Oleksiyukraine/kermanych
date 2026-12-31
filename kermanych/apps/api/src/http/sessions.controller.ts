@@ -697,6 +697,16 @@ export class SessionsController {
     }
   }
 
+  // A resolved or dismissed finding, back among the open ones.
+  @Post(":id/findings/:findingId/reopen")
+  reopenFinding(@Param("id") id: string, @Param("findingId") findingId: string) {
+    try {
+      return this.sup.reopenFinding(id, findingId);
+    } catch (err) {
+      throw findingFailure(err);
+    }
+  }
+
   @Post(":id/archive")
   async archive(@Param("id") id: string) {
     try {

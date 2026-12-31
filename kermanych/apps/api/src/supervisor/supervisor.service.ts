@@ -7236,6 +7236,20 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     return f;
   }
 
+  reopenFinding(id: string, findingId: string): AgentFinding {
+    if (!this.registry.getSession(id)) throw new Error("session not found");
+    const f = this.registry.reopenFinding(id, findingId);
+    this.pushUpdate(id);
+    return f;
+  }
+
+  // The session's card is done: the findings filed as it are resolved
+  // (docs/specs/2026-12-31-findings-resolve-on-merge.md). No open count moves, so the lists are told.
+  private resolveCardFindings(id: string, by: { prs: readonly string[] } | { notNeeded: string }): void {
+    const taskId = this.registry.getSession(id)?.taskId;
+    if (taskId && this.registry.resolveFindingsOfTask(taskId, by).length) this.events.next({ type: "findings_changed" });
+  }
+
   // «Скринька знахідок» (docs/specs/2026-12-08-findings-inbox.md, decision 6): a minion run of a
   // card filed from a finding this machine holds — what the base branch did to the evidence's
   // files since the report. Stored on the finding for the operator, and returned as the run's line
@@ -7978,10 +7992,14 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
   }
 
   // «Закрити задачу»: the server re-checks the merge itself, so the UI cannot use this route to
-  // finish around the documentation gate (decision 3). Everything else is finishSession's.
+  // finish around the documentation gate (decision 3). Everything else is finishSession's. The
+  // merge is confirmed here, so here the card's findings become «вирішено», with its PRs.
   async closeMerged(id: string): Promise<{ finished: true; branch: string }> {
-    if ((await this.prCheck(id)).state !== "merged") throw new Error("pr is not merged");
-    return this.finishSession(id, { skipDocsGate: true });
+    const pr = await this.prCheck(id);
+    if (pr.state !== "merged") throw new Error("pr is not merged");
+    const finished = await this.finishSession(id, { skipDocsGate: true });
+    this.resolveCardFindings(id, { prs: (pr.pulls ?? [pr]).flatMap((p) => p.url ?? []) });
+    return finished;
   }
 
   // Work the merged PR does not carry (decision 8): uncommitted changes, or a local branch head
@@ -9060,6 +9078,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
       this.settleMinionRest(id, "done");
       // A run that reached the time cap counts as failed, whatever it reported (decision 9).
       await this.recordMinionResult(id, { outcome: "not_needed", reason: summary }, run.capped ? "failure" : "success");
+      this.resolveCardFindings(id, { notNeeded: summary });
     } catch (err) {
       run.phase = "idle";
       this.settleMinionRest(id, "in_review");
