@@ -25,6 +25,7 @@ import { GIT_APPS, GIT_OAUTH_REDIRECT, GitOAuthRefused, bitbucketGrant, type Git
 import type { GitAccount, GitDeviceCode, GitProvider } from "@kermanych/core";
 import { AuthService } from "../auth/auth.service";
 import { RegistryService, type GitAccountRow } from "../registry/registry.service";
+import { rememberSecrets } from "../secrets/known-secrets";
 
 /** Renew this long before the host's expiry: a token handed to git must not die mid-push. */
 export const GIT_ACCOUNT_REFRESH_MARGIN_MS = 5 * 60_000;
@@ -201,6 +202,7 @@ export class GitAccountService {
     if (!userId) return "";
     const row = this.registry.getGitAccount(userId, provider);
     if (!row || row.state !== "ok") return "";
+    maskInLog(provider, row.accessToken, row.refreshToken);
     if (row.expiresAt === null || row.expiresAt - GIT_ACCOUNT_REFRESH_MARGIN_MS > Date.now()) return row.accessToken;
     const key = `${userId}:${provider}`;
     let renewal = this.renewing.get(key);
@@ -238,6 +240,7 @@ export class GitAccountService {
       }
       // GitHub answers 200 with `error: bad_refresh_token`; GitLab 400 `invalid_grant`.
       if (!t.access_token) return relogin();
+      maskInLog(row.provider, t.access_token, t.refresh_token);
       const next = rowOf(row.provider, row.login, t, row);
       this.registry.setGitAccount(userId, next);
       return next;
@@ -250,6 +253,7 @@ export class GitAccountService {
 
   // A fresh grant: ask the host whose it is, then keep it.
   private async save(userId: string, provider: GitProvider, t: TokenAnswer): Promise<GitAccount> {
+    maskInLog(provider, t.access_token!, t.refresh_token);
     const login = await this.login(provider, t.access_token!);
     const row = rowOf(provider, login, t);
     this.registry.setGitAccount(userId, row);
@@ -288,6 +292,15 @@ export class GitAccountService {
     if (body && typeof body === "object") return body;
     throw new Error(`${new URL(url).host} answered ${res.status}`);
   }
+}
+
+// Every token goes to the values the app's log masks (known-secrets.ts) before anything is done with
+// it, so an error that quotes one is masked too. A stored token counts from its first use.
+function maskInLog(provider: GitProvider, accessToken: string, refreshToken?: string | null): void {
+  rememberSecrets([
+    { label: `git-account:${provider}`, value: accessToken },
+    ...(refreshToken ? [{ label: `git-account:${provider}:refresh`, value: refreshToken }] : []),
+  ]);
 }
 
 function rowOf(provider: GitProvider, login: string, t: TokenAnswer, prior?: GitAccountRow): GitAccountRow {

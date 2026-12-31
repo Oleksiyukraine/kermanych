@@ -14,8 +14,13 @@ import { RegistryService } from "../registry/registry.service";
 import { WorktreeService } from "../worktree/worktree.service";
 import { createGitHost, GitHostHttpError } from "../git-host";
 import type { OriginCredential } from "../git/git-credentials";
-import { carriedSecrets } from "../secrets/session-secrets";
+import { limit } from "../runtime/limit";
+import { carriedSecrets, type SessionSecret } from "../secrets/session-secrets";
 import { GitAccountService } from "./git-account.service";
+
+// How long a session's start waits for one account's renewal: Bitbucket's goes through an Edge
+// Function call that has no timeout of its own.
+const ACCOUNT_SECRET_WAIT_MS = 20_000;
 
 @Injectable()
 export class GitCredentialService {
@@ -78,6 +83,32 @@ export class GitCredentialService {
       }
     }
     return out;
+  }
+
+  /**
+   * What «Секрети під замком» hides for the repositories above (docs/specs/2026-12-31-mask-git-
+   * account-token.md): the account token the credential route answers a session with, renewed first
+   * when it is about to expire, since the agent's first git call would renew it right after the list
+   * was read. By the route's own rule — no `GIT_TOKEN` in the bound checkout, a usable account —
+   * whatever `origin`'s scheme and whatever the worktree carries: the agent can call the route
+   * without the helper. One label per provider. Never throws.
+   */
+  async accountSecrets(repos: readonly { project: Project }[]): Promise<SessionSecret[]> {
+    const found = await Promise.all(
+      repos.map(async ({ project }): Promise<SessionSecret | undefined> => {
+        try {
+          if (!project.localRepoPath || (await this.projectToken(project.localRepoPath))) return undefined;
+          const provider = await this.accountProvider(project.localRepoPath);
+          if (!provider) return undefined;
+          const value = await limit(this.accounts.accessToken(provider), ACCOUNT_SECRET_WAIT_MS, new Error("the token's renewal takes too long"));
+          return value ? { label: `git-account:${provider}`, value } : undefined;
+        } catch (err) {
+          console.warn(`[git-credential] the git account's token is not hidden for ${project.name}: ${(err as Error).message}`);
+          return undefined;
+        }
+      }),
+    );
+    return found.filter((s) => s !== undefined);
   }
 
   /**
