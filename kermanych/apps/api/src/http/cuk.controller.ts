@@ -5,7 +5,7 @@
 // One global conversation per user, so the body names none: the key is the guard's user id
 // (spec decision 5).
 import { Body, Controller, Post, Req, Res } from "@nestjs/common";
-import { formatZonedWall, isTimeZone } from "@kermanych/core";
+import { chatHistory, formatZonedWall, isTimeZone } from "@kermanych/core";
 import type {
   CukBoardRow,
   CukChatAsk,
@@ -210,7 +210,13 @@ export class CukController {
     const context = cukContext(b.context);
     await streamTurn<CukChatReply>(res, (sink) =>
       this.chat.ask(
-        { text, context, attachments, ...(b.locale === "uk" || b.locale === "en" ? { locale: b.locale } : {}) },
+        {
+          text,
+          context,
+          attachments,
+          history: chatHistory(b.history),
+          ...(b.locale === "uk" || b.locale === "en" ? { locale: b.locale } : {}),
+        },
         req.user.id,
         sink,
       ),

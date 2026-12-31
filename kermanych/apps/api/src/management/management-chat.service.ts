@@ -30,6 +30,7 @@ import { RegistryService } from "../registry/registry.service";
 import { ManagementMcpService } from "./management-mcp.service";
 import { MachineResourcesService } from "../machine/machine-resources.service";
 import type { ManagementToolScope } from "./tracker-tools";
+import { missedHistory } from "../assistant/chat-history";
 import { FAST_MODEL, FAST_THINKING } from "../assistant/models";
 import { RpcChatPool, readTurn, type ChatLaunch, type ChatSink } from "../assistant/rpc-chat-pool";
 import {
@@ -122,7 +123,8 @@ export class ManagementChatService implements OnModuleDestroy {
       ...(resources ? { resources } : {}),
       release: (tools) => this.mcp?.close(tools.token),
       // Same best-effort cleanup as reset: the documents are as disposable as the child, and
-      // the names go with them — an evicted conversation starts its next turn as a new one.
+      // the names go with them — the next child is given the conversation's last words
+      // (assistant/chat-history.ts), never its files.
       onDrop: (key) => {
         void rm(this.attachDir(key), { recursive: true, force: true }).catch(() => {});
         void rm(this.downloadDir(key), { recursive: true, force: true }).catch(() => {});
@@ -205,6 +207,7 @@ export class ManagementChatService implements OnModuleDestroy {
       tools.sink = trackerChanges;
     }
     const first = !live.greeted;
+    const history = missedHistory(live, input.history);
     // Хелпери are expanded HERE rather than inside buildManagementTurn: that function wraps
     // the operator's text in the contract and the context markers, so by the time the child
     // reads it a leading `/el10` is no longer leading and would expand nowhere.
@@ -215,6 +218,7 @@ export class ManagementChatService implements OnModuleDestroy {
     const { images, files } = await this.storeAttachments(key, input.attachments ?? []);
     const message = buildManagementTurn({
       first,
+      history,
       repos,
       context: input.context,
       today: todayIso(),
@@ -243,6 +247,7 @@ export class ManagementChatService implements OnModuleDestroy {
       // Wall time as the operator experienced it — the queue wait and the spawn included,
       // because that is what they sat through.
       ms: Date.now() - startedAt,
+      ...(history.length ? { restarted: true as const } : {}),
     };
     // Stopped: the prose written so far, an unfinished action block cut, and nothing to run.
     if (stopped) return { text: visibleProse(raw).text, actions: [], rejected: [], ...meta, stopped: true };

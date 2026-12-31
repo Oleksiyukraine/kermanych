@@ -40,6 +40,7 @@ import { computed, ref } from 'vue';
 import { findMemberByName, findProjectByName, findRiskByCode, refusalText } from './management-actions';
 import { renderTicketDescription } from '@kermanych/core';
 import type {
+  ChatHistoryTurn,
   ManagementAction,
   ManagementCapacity,
   ManagementChatAsk,
@@ -60,6 +61,7 @@ import { localizeNotice, localizeRejection } from '../lib/i18n-coded';
 import { trackFeature } from '../lib/telemetry';
 import { locale } from '../lib/locale';
 import { api } from '../lib/api';
+import { markRestart, transcriptHistory } from '../lib/chat-restart';
 import { StreamedAnswer, type AssistantStep, type AssistantTurnEntry } from '../lib/streamed-answer';
 import { handleOf } from '../lib/members';
 import { quickTaskInsert } from '../lib/task-editor';
@@ -101,7 +103,8 @@ export type MgmtChatEntry =
   // `files` is what travelled with the words — name always, data URL for images so the
   // bubble can echo the thumbnail. The payloads themselves are not kept on the entry: a
   // transcript holding megabytes of base64 per turn would bloat every deep watch of it.
-  | { kind: 'user'; id: string; at: number; text: string; files?: MgmtEntryFile[] }
+  // `docs`: asked in «Проєктна документація», see `historyFor`.
+  | { kind: 'user'; id: string; at: number; text: string; files?: MgmtEntryFile[]; docs?: true }
   // Grows while the answer streams (lib/streamed-answer.ts).
   | AssistantTurnEntry
   | { kind: 'result'; id: string; at: number; level: 'info' | 'warn' | 'error'; text: string };
@@ -109,6 +112,8 @@ export type MgmtChatEntry =
 export type MgmtEntryFile = { name: string; url?: string };
 
 export type MgmtResultLevel = Extract<MgmtChatEntry, { kind: 'result' }>['level'];
+
+const DOCS_SECTION = 'management-docs';
 
 // Same shape the api keys its omp children by: one conversation per scoped workspace.
 function conversationId(workspaceId: string): string {
@@ -194,6 +199,21 @@ export const useManagementChat = defineStore('management-chat', () => {
     push(workspaceId, entry);
     const list = byWorkspace.value[workspaceId]!;
     return list[list.length - 1] as AssistantTurnEntry;
+  }
+
+  // The last turns the assistant of this section has heard. The api answers documentation from
+  // its own child (management-chat.service.ts `childKey`), so one transcript holds two
+  // conversations: each is sent only its own turns, or the first documentation question would
+  // read as a restart. An answer belongs to the message above it.
+  function historyFor(workspaceId: string, section: string): ChatHistoryTurn[] {
+    const docs = section === DOCS_SECTION;
+    let inDocs = false;
+    return transcriptHistory(
+      (byWorkspace.value[workspaceId] ?? []).filter((e) => {
+        if (e.kind === 'user') inDocs = e.docs === true;
+        return inDocs === docs;
+      }),
+    );
   }
 
   function result(workspaceId: string, level: MgmtResultLevel, text: string): void {
@@ -494,7 +514,7 @@ export const useManagementChat = defineStore('management-chat', () => {
   // prompt then makes the assistant say so plainly instead of grepping); otherwise one Edge
   // Function call embeds the question and searches, degrading to full-text if Voyage is down.
   async function docsDigest(section: string, query: string): Promise<ManagementDocs | undefined> {
-    if (section !== 'management-docs') return undefined;
+    if (section !== DOCS_SECTION) return undefined;
     const projectId = docsStore.activeProjectId;
     if (!projectId) return undefined;
     const projectName = projects.projects.find((p) => p.id === projectId)?.name ?? '';
@@ -783,11 +803,14 @@ export const useManagementChat = defineStore('management-chat', () => {
 
     // Appended before the request, so the operator's words are on screen while the model
     // thinks — a turn that takes twenty seconds must not look like a dropped keystroke.
+    const history = historyFor(workspaceId, section);
+    const messageId = entryId();
     push(workspaceId, {
       kind: 'user',
-      id: entryId(),
+      id: messageId,
       at: Date.now(),
       text: body,
+      ...(section === DOCS_SECTION ? { docs: true as const } : {}),
       ...(attachments.length
         ? { files: attachments.map((f) => ({ name: f.name, ...(f.url ? { url: f.url } : {}) })) }
         : {}),
@@ -858,6 +881,7 @@ export const useManagementChat = defineStore('management-chat', () => {
         // The model is told to answer in the operator's active locale (api rule ґ); the
         // prompt body stays Ukrainian.
         locale: locale.value,
+        ...(history.length ? { history } : {}),
         ...(attachments.length
           ? { attachments: attachments.map((f) => ({ name: f.name, mimeType: f.mimeType, data: f.data })) }
           : {}),
@@ -874,6 +898,7 @@ export const useManagementChat = defineStore('management-chat', () => {
         writing.value = true;
       });
       answer.finish(reply);
+      if (reply.restarted) markRestart(byWorkspace.value[workspaceId]!, messageId);
 
       // Rejections first, then notices: a block that did not validate is the closest thing
       // to a lost instruction, and an operator who believes something was recorded when it

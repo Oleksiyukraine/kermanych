@@ -47,6 +47,7 @@ import { localizeNotice, localizeRejection } from '../lib/i18n-coded';
 import { trackFeature } from '../lib/telemetry';
 import { locale } from '../lib/locale';
 import { api } from '../lib/api';
+import { markRestart, transcriptHistory } from '../lib/chat-restart';
 import { StreamedAnswer, type AssistantTurnEntry } from '../lib/streamed-answer';
 import { handleOf } from '../lib/members';
 import { todoPlainText } from '../lib/home-todo';
@@ -645,9 +646,11 @@ export const useCukChat = defineStore('cuk-chat', () => {
     const body = text.trim();
     if (busy.value || resetting.value || (!body && !attachments.length)) return;
     trackFeature('cuk_message', { files: attachments.length });
+    const history = transcriptHistory(entries.value);
+    const messageId = entryId();
     push({
       kind: 'user',
-      id: entryId(),
+      id: messageId,
       at: Date.now(),
       text: body,
       ...(attachments.length ? { files: attachments.map((f) => ({ name: f.name, ...(f.url ? { url: f.url } : {}) })) } : {}),
@@ -661,6 +664,7 @@ export const useCukChat = defineStore('cuk-chat', () => {
         text: body,
         context: await context(list),
         locale: locale.value,
+        ...(history.length ? { history } : {}),
         ...(attachments.length
           ? { attachments: attachments.map((f) => ({ name: f.name, mimeType: f.mimeType, data: f.data })) }
           : {}),
@@ -672,6 +676,7 @@ export const useCukChat = defineStore('cuk-chat', () => {
         writing.value = true;
       });
       answer.finish(reply);
+      if (reply.restarted) markRestart(entries.value, messageId);
       for (const line of reply.rejected) result('warn', localizeRejection(globalTr, line));
       for (const line of reply.notices) result('info', localizeNotice(globalTr, line));
       // In order: «відкрий проєкт X і запусти там агента» is two actions that only make sense

@@ -1,6 +1,7 @@
 // apps/api/src/http/management.controller.ts
 import { Body, Controller, Post, Req, Res } from "@nestjs/common";
 import {
+  chatHistory,
   isReleaseDate,
   isReleaseGrouping,
   RELEASE_GROUPINGS,
@@ -393,7 +394,11 @@ export class ManagementController {
       ...(docs ? { docs } : {}),
     };
     await streamTurn<ManagementChatReply>(res, (sink) =>
-      this.chat.ask({ ...b, conversationId, text, workspaceId, workspaceProjects, context, attachments }, req.user.id, sink),
+      this.chat.ask(
+        { ...b, conversationId, text, workspaceId, workspaceProjects, context, attachments, history: chatHistory(b.history) },
+        req.user.id,
+        sink,
+      ),
     );
   }
 

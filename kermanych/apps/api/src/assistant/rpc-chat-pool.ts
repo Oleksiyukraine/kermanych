@@ -36,7 +36,8 @@ const START_TIMEOUT_MS = 30_000;
 
 // Every live conversation is a resident omp process of ~400 MB plus its MCP servers. After
 // a quarter of an hour of silence the child is stopped (docs/specs/2026-12-17-performance-16gb.md,
-// decision 3) — the same idle stop agents get — and the next ask starts a fresh one.
+// decision 3) — the same idle stop agents get — and the next ask starts a fresh one, which an
+// assistant with a transcript tells the last turns of it (chat-history.ts).
 const IDLE_TTL_MS = 15 * 60_000;
 // How often every pool looks for children past the TTL: a minute is far finer than the TTL.
 const SWEEP_EVERY_MS = 60_000;

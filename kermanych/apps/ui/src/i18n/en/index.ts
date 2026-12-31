@@ -3480,6 +3480,8 @@ export const en: MessageSchema = {
       cutBroken: 'answer cut off',
       cutStopped: 'stopped',
       streamLost: 'the connection to the assistant broke before the answer ended',
+      // The api's child was replaced mid-conversation (docs/specs/2026-12-31-chat-history-after-restart.md).
+      restarted: 'The assistant restarted after being idle: it remembers the latest messages, but not the results of its earlier actions.',
       stepSec: '{step} · {sec} s',
       step: {
         read: 'Reading {target}',

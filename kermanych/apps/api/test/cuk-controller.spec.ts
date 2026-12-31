@@ -69,6 +69,20 @@ const REQ = { user: { id: "u1" } };
 
 const REPLY: CukChatReply = { text: "Готово.", actions: [], rejected: [], notices: [], ms: 5 };
 
+describe("CukController — the conversation so far", () => {
+  it("keeps the last 8 turns, each cut to 2000 characters, and drops what is not a turn", async () => {
+    const { ctl, seen } = make();
+    const turns = Array.from({ length: 10 }, (_, i) => ({ role: i % 2 ? "assistant" : "user", text: `репліка ${i}` }));
+    turns[9]!.text = "я".repeat(5000);
+    const history = [...turns, { role: "system", text: "зайве" }, { role: "user", text: " " }, null] as unknown as CukChatAsk["history"];
+    await ctl.ask(body({ history }), REQ);
+    const got = seen.ask!.history!;
+    expect(got.slice(0, 7).map((t) => t.text)).toEqual([2, 3, 4, 5, 6, 7, 8].map((i) => `репліка ${i}`));
+    expect(got).toHaveLength(8);
+    expect(got[7]).toEqual({ role: "assistant", text: `${"я".repeat(1999)}…` });
+  });
+});
+
 const body = (over: Record<string, unknown> = {}): CukChatAsk =>
   ({
     text: "hi",

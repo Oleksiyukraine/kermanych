@@ -34,6 +34,7 @@ import {
   type ManagementTodoDelete,
   type ManagementTodoUpdate,
 } from "./management-actions";
+import type { ChatHistoryTurn } from "./chat-history";
 import type { Locale, ManagementRejection, Notice } from "./i18n-codes";
 import {
   scheduleAgentOnly,
@@ -241,6 +242,8 @@ export type CukChatAsk = {
   // Images only: ЦУК has no file tools, so a document could not be read (decision 11).
   attachments?: ManagementAttachment[];
   locale?: Locale;
+  // As ManagementChatAsk.history.
+  history?: ChatHistoryTurn[];
 };
 
 export type CukChatReply = {
@@ -253,6 +256,8 @@ export type CukChatReply = {
   ms: number;
   // Stopped by the operator, as ManagementChatReply.stopped: no actions, no rejections.
   stopped?: true;
+  // As ManagementChatReply.restarted.
+  restarted?: true;
 };
 
 // ── Validation ──────────────────────────────────────────────────────────────

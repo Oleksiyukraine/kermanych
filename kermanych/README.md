@@ -222,7 +222,8 @@ With the limits on:
 - **Resident processes.** When an agent's turn ends or a new `omp` child starts and more children
   than the cap run no turn — agents' and the ЦУК / Менеджмент chats' — the one silent longest is
   stopped, an agent's before a chat's (an agent's log and conversation come back with its next
-  message; a chat starts its next question afresh). Never one whose turn runs, one waiting on a
+  message; a chat's next message goes to a new assistant that is given the conversation's
+  [last messages](#its-conversation)). Never one whose turn runs, one waiting on a
   form or a step, or the most recently active. Empty in Settings = no cap.
 - **Session-browser pages.** At most this many stay alive; past it, the one used longest ago
   closes and keeps its address for «Відкрити знову». Without the profile, 6.
@@ -4722,7 +4723,12 @@ and says when an assistant is thinking, has answered, or there are new notificat
 - **One conversation for the whole app.** ЦУК sees every workspace, project and session on this
   machine and the open board cards; whatever the header has selected is its default target
   («запусти агента» means the selected project). Switching workspace does not end the
-  conversation; it lives until the app restarts, and «×» starts a new one.
+  conversation, and «×» starts a new one. The transcript stays until the window reloads or the app
+  quits, longer than the assistant behind it: that process stops after 15 minutes without a
+  message, when the resident cap needs its place, or when an answer times out. The next message
+  then goes to a new assistant together with the last 8 messages, yours and its own, up to 2000
+  characters each: text only, no files and no results of its actions. A quiet line above your
+  message says that it restarted. (Spec: `docs/specs/2026-12-31-chat-history-after-restart.md`.)
 - **What it does.** Answers about the state («хто чекає на мою відповідь?», «що впало?», «що на
   дошці?», «що доналаштувати в цьому проєкті?», «що порадиш спробувати?»); opens a tab, the findings
   of every project on «Дошка» (this clears the selection above), a section of «ШІ-команда» or Менеджмент, the «Посіпака» or «Тестувальник» page, the
@@ -5417,5 +5423,14 @@ on omp in the first bound repository of the group
 — or in your home directory when none is bound — with no worktree, no branch and no row on
 the Агенти board. Switching workspace in
 the sidebar switches conversation; «Новий чат» drops the child so the next question starts
-from nothing. An idle conversation is stopped after a while, and the next message simply
-spawns a fresh one.
+from nothing. «Проєктна документація» is answered by a second child of the same conversation.
+
+A child stops after 15 minutes without a message, when the resident cap needs its place, or when
+an answer times out; the transcript on screen stays. The browser sends the last 8 messages of the
+transcript with every question (yours and the assistant's, up to 2000 characters each, text only),
+and the API uses them only when it has just started a new child: they go into its first prompt
+after the contract, and a quiet line above your message says that the assistant restarted. The new
+child does not have the files you attached before, nor the results of its earlier actions. Each of
+the two children is given only the messages it took part in. The API stores no transcript, so this
+also works after the API alone restarts. ЦУК works the same way.
+(Spec: `docs/specs/2026-12-31-chat-history-after-restart.md`.)

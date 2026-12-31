@@ -20,6 +20,7 @@ import {
 } from "@kermanych/core";
 import { RegistryService } from "../registry/registry.service";
 import { MachineResourcesService } from "../machine/machine-resources.service";
+import { missedHistory } from "../assistant/chat-history";
 import { FAST_MODEL, FAST_THINKING } from "../assistant/models";
 import { RpcChatPool, readTurn, type ChatSink } from "../assistant/rpc-chat-pool";
 import { todayIso } from "../management/management-prompt";
@@ -90,8 +91,10 @@ export class CukChatService implements OnModuleDestroy {
     const images: ImageInput[] = (input.attachments ?? [])
       .filter((a) => a.mimeType.startsWith("image/"))
       .map((a) => ({ data: a.data, mimeType: a.mimeType }));
+    const history = missedHistory(live, input.history);
     const message = buildCukTurn({
       first: !live.greeted,
+      history,
       context: input.context,
       today: todayIso(),
       text: helped.text,
@@ -105,6 +108,7 @@ export class CukChatService implements OnModuleDestroy {
       ...(usage === undefined ? {} : { usage }),
       ...(model === undefined ? {} : { model }),
       ms: Date.now() - startedAt,
+      ...(history.length ? { restarted: true as const } : {}),
     };
     // Stopped: the prose written so far, an unfinished action block cut, and nothing to run.
     if (stopped) return { text: visibleProse(raw).text, actions: [], rejected: [], ...meta, stopped: true };
