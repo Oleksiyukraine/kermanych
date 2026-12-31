@@ -269,7 +269,8 @@ those turns go on by themselves (spec: `docs/specs/2026-12-05-resume-agents-afte
 
 - **What counts as cut.** A session's row is marked from the first frame of a turn to its end. A
   mark still there when the api starts is a turn the restart cut — after a quit, an update, a crash
-  or a `kill -9` alike. Your own ■, a turn that ended and a child that died on its own leave none.
+  or a `kill -9` alike. Your own ■, a turn that ended and a child that died on its own leave none:
+  nothing continues those by itself ([interrupted turns](#interrupted-turns)).
 - **It continues by itself.** Once the api listens, Kermanych wakes each such session on its saved
   conversation and sends it «Kermanych, the app that runs this session, was restarted while you
   were working… Check the state you left the work in, then continue from where you stopped.» — in
@@ -284,8 +285,9 @@ those turns go on by themselves (spec: `docs/specs/2026-12-05-resume-agents-afte
   «готово», and its log says why when you open it; your next message or «Продовжити» on the
   status line goes on from there. A turn that ends by itself, any message you write, or
   «Продовжити» starts the count over.
-- **«Продовжити» of a stopped session.** On any «зупинено» agent (cut by a restart, or stopped
-  with ■) the status line's «Продовжити» wakes it and sends Kermanych's continue: the restart's
+- **«Продовжити» of a stopped session.** On any «зупинено» agent (cut by a restart, stopped
+  with ■, or [interrupted](#interrupted-turns) otherwise) the status line's «Продовжити» wakes it
+  and sends Kermanych's continue: the restart's
   message above for a cut turn, else «Your turn was stopped earlier, and the operator now asks you
   to continue…». The log shows «продовжено за вашою командою» under it. A native session starts
   its harness on the saved conversation instead, and you go on in its terminal.
@@ -301,7 +303,28 @@ those turns go on by themselves (spec: `docs/specs/2026-12-05-resume-agents-afte
   or finished session, and a turn started by a build older than this feature. A launch cut before
   omp saved its conversation starts again from its task.
 - **API.** `GET`/`PUT /api/account/restart-resume` (`{ autoResume }`); `POST
-  /api/sessions/:id/continue` («Продовжити» of a stopped session; refused unless it is `stopped`).
+  /api/sessions/:id/continue` («Продовжити» of a stopped session; refused unless it is `stopped`
+  with no turn running).
+
+#### Interrupted turns
+
+Waking a session without a message (the composer's ↻, «Перезапустити») brings its agent process and
+its log back, and does not finish the work (spec:
+`docs/specs/2026-12-31-keep-interrupted-status-on-resume.md`; managed sessions):
+
+- **A stopped session stays «зупинено»**, with «Продовжити» on the status line; «Синергія» and a
+  «Дослідження», which have no status line, show the button under the log.
+- **A conflict stays «конфлікт»** while the worktree, or a linked repository's, has unmerged files.
+  Once they are resolved the session wakes as «готово».
+- **The agent's process died mid-turn.** The session reads «помилка»; the wake after it rests it at
+  «зупинено», and the log says that the process cut the turn and what it reported (its words are kept
+  until the app restarts).
+- **«Перезапустити» on a stalled turn** starts a fresh process and rests the session at «зупинено»
+  with a note in the log. Nothing goes on by itself: a turn that hangs every time would hang again.
+- **A wake or a launch that failed with no turn cut** leaves «помилка», and the next successful wake
+  «готово». A wake that failed on an interrupted session does not make it «готово» later.
+
+Your next message or «Продовжити» goes on from there.
 
 ### Agent communication language
 
@@ -3130,7 +3153,8 @@ developer's machine. The direction is always task → session.
    stage is done ✓, running (a spinner), waiting ●, failed ✗ or not reached ○, and shows only
    its name; its short note (`bash: pnpm test · тиша 12 с`, `#41`, `1 з 4 впала`,
    `2 коментарі`) is in the stage's tooltip. On the right sits the
-   action the status calls for (run now, restart a stalled turn, answer, sign in, resume,
+   action the status calls for (run now, restart a stalled turn
+   ([it then rests «зупинено»](#interrupted-turns)), answer, sign in, resume,
    fix a conflict, continue the loop, pass to the agent), and ⌃ folds the line to a strip of thin
    coloured bars across the pane, one per stage, each with the same tooltip; a click on the
    strip unfolds it. The fold is one choice for the device (`kermanych.statusLine.minimized`

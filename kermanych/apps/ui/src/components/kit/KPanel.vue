@@ -190,6 +190,11 @@
           @click="emit('restart')"
         ><KSpinner v-if="restarting" :size="10" /> {{ t('kit.panel.restart') }}</button>
       </div>
+      <!-- «Продовжити» where no status line offers it: ■, or «Перезапустити» above, left the turn unfinished. -->
+      <div v-else-if="continuable && !statusLine && session.status === 'stopped' && !session.archived" class="k-panel__stopped">
+        <span>{{ t('kit.panel.status.stopped') }}</span>
+        <KBtn variant="secondary" :loading="continuing" :disabled="pending" @click="emit('continue')">{{ t('statusLine.action.continue') }}</KBtn>
+      </div>
       <div v-else-if="liveActivity" class="k-panel__thinking" aria-live="polite">{{ liveActivity }}</div>
     </div>
 
@@ -330,6 +335,11 @@ const props = withDefaults(
     composerStop?: boolean;
     // A stalled agent is being restarted — the stall banner's «Перезапустити».
     restarting?: boolean;
+    // The host continues a `stopped` session from here (the `continue` event): the panel then shows
+    // «Продовжити» under the log. A host with the status line has the button there.
+    continuable?: boolean;
+    // The continue is on its way — that button.
+    continuing?: boolean;
     // The host page shows this session's status line (KStatusLine) itself, with the silence and
     // «Перезапустити»: the panel drops its live row over the composer and its stall banner
     // (docs/specs/2026-11-25-status-line-pipeline.md, decision 3).
@@ -380,6 +390,8 @@ const props = withDefaults(
     stopping: false,
     composerStop: false,
     restarting: false,
+    continuable: false,
+    continuing: false,
     statusLine: false,
     answering: false,
     summarizing: false,
@@ -410,6 +422,7 @@ const emit = defineEmits<{
   editor: [];
   branch: [];
   restart: [];
+  continue: [];
   refresh: [];
   summary: [];
   newTask: [text: string];
@@ -1021,6 +1034,17 @@ function answerCancel() {
 }
 .k-panel__stall-btn:hover:not(:disabled) { background: var(--k-accent); color: var(--k-on-accent); }
 .k-panel__stall-btn:disabled { cursor: progress; opacity: 0.8; }
+
+// A stopped session's «Продовжити».
+.k-panel__stopped {
+  margin-top: 14px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-family: var(--k-font-ui);
+  font-size: 13px;
+  color: var(--k-muted);
+}
 
 // «надсилаю…» — the operator's own message, muted until the transcript confirms it.
 .k-panel__outgoing {

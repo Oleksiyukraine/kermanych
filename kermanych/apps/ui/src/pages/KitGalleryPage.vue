@@ -223,6 +223,15 @@
         >
           <KLogBlock v-for="(e, i) in waitingLog" :key="i" :entry="e" session-id="kit-demo" :expand-all="galleryExpandAll" />
         </KPanel>
+        <KPanel
+          :session="stoppedSession"
+          :continuable="true"
+          @send="onSend"
+          @continue="onContinue"
+          @expand-all="onGalleryExpandAll"
+        >
+          <KLogBlock v-for="(e, i) in waitingLog" :key="i" :entry="e" session-id="kit-demo" :expand-all="galleryExpandAll" />
+        </KPanel>
       </div>
       <div class="kit__caption mono">{{ t('kit.gallery.cap.lastAction', { action: lastAction || '—' }) }}</div>
       <!-- «Анкета рішень» wide enough to stand its list beside the open question -->
@@ -1089,6 +1098,7 @@ function mkSession(over: Partial<Session>): Session {
 }
 const runningSession = mkSession({ id: 's1', status: 'thinking', branch: 'main', model: 'opus-5', effort: 'high', contextPercent: 42, usage: { input: 18_400, output: 9_200, cacheRead: 1_240_000, cacheWrite: 62_000, cost: 3.18 } });
 const stalledSession = mkSession({ id: 's3', status: 'thinking', branch: 'feat/wedged', lastEventAt: Date.now() - 90_000 });
+const stoppedSession = mkSession({ id: 's4', status: 'stopped', branch: 'feat/stopped' });
 const waitingSession = mkSession({
   id: 's2', status: 'waiting_input', branch: 'feat/schema',
   pendingUiRequest: {
@@ -1420,6 +1430,7 @@ function onSend(text: string) { lastAction.value = `send: ${text}`; }
 function onAnswer(res: RpcExtensionUIResponse) { lastAction.value = `answer: ${JSON.stringify(res)}`; }
 function onStop() { lastAction.value = 'stop'; }
 function onRestart() { lastAction.value = 'restart'; }
+function onContinue() { lastAction.value = 'continue'; }
 // The panel demo carries a live effort chip, so the pick is reported like every other action
 // here: these sample sessions are plain objects, and a chip that swallowed the choice would
 // be showing a control that does nothing.

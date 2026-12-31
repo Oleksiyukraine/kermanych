@@ -6,6 +6,7 @@
 
 import { isMarkupPath } from "./docs";
 import { FINDING_TITLE_MAX } from "./findings";
+import { cutByAppRestart } from "./restart-resume";
 import { UNFINISHED_STATUSES } from "./status";
 import type { ThinkingLevel } from "./thinking";
 import type { PrCheckState, RepoPull, Session } from "./types";
@@ -172,7 +173,7 @@ export function delegationNext(d: Pick<Delegation, "status" | "executorId">, f: 
   if (working) return "running";
   if (f.pull === "closed") return "closed";
   if (s.status === "merged") return f.pull && PULL_UNDECIDED.includes(f.pull) ? "running" : "finished";
-  if ((s.status === "stopped" && !s.restartHold) || s.status === "error") return f.rested || d.status === "stopped" ? "stopped" : "running";
+  if ((s.status === "stopped" && !cutByAppRestart(s.restartHold)) || s.status === "error") return f.rested || d.status === "stopped" ? "stopped" : "running";
   return "running";
 }
 

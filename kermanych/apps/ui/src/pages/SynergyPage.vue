@@ -185,6 +185,8 @@
             :refreshing="refreshingId === session.id"
             :stopping="stopping"
             :restarting="restarting || sessionPending"
+            :continuable="true"
+            :continuing="continuing || sessionPending"
             :summarizing="summarizing"
             :opening-editor="openingEditor"
             :pending="sessionPending"
@@ -203,6 +205,7 @@
             @answer="onAnswer"
             @editor="onEditor"
             @restart="onRestart"
+            @continue="onContinue"
             @refresh="onRefresh"
             @summary="onSummary"
             @newTask="onNewTask"
@@ -560,6 +563,17 @@ const { run: runRestart, busy: restarting } = useAsyncAction(async (s: Session) 
 function onRestart(): void {
   const s = session.value;
   if (s && !sessionPending.value) void runRestart(s);
+}
+
+// «Продовжити» of a stopped session: Kermanych tells the agent to go on. The button spins until the
+// status leaves `stopped`.
+const { run: runContinue, busy: continuing } = useAsyncAction(async (id: string) => {
+  await store.continueSession(id);
+  pending.mark('session:' + id, () => store.sessions.find((y) => y.id === id)?.status !== 'stopped');
+});
+function onContinue(): void {
+  const s = session.value;
+  if (s && !sessionPending.value) void runContinue(s.id);
 }
 
 async function onRefresh(): Promise<void> {
