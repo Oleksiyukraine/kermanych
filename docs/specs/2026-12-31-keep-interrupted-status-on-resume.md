@@ -46,7 +46,10 @@ turn, any other caller of `liveOrResume` / `resumeSession` — must not make int
 7. **The words of the death are kept in memory** (`deathReasons`). After a restart of the app the
    note still says that the agent's process ended mid-turn, without what it printed. Persisting the
    text belongs to the task about `error`, which is out of scope here.
-8. **Two guards a woken `stopped` session needs.** The row keeps its status while a turn runs, so
+8. **The operator's ■ is told by a flag** (`Live.operatorStop`), not by the status: omp closes an
+   aborted tool call as it exits, and that frame puts the status back to `thinking`, so the stop
+   read as a death. A message omp had not taken when its child died counts as a cut turn here too.
+9. **Two guards a woken `stopped` session needs.** The row keeps its status while a turn runs, so
    `continueStopped` now also refuses a running or starting turn (a second press would send a second
    prompt). And a message to a stopped session whose omp is signed out still ends in `error`: before,
    the wake's `done` made that exit visible.
@@ -72,15 +75,18 @@ sessions.
 ## Verification
 
 - `supervisor.restart-resume.spec.ts`, «a wake without a message»: 11 new tests, 7 of which failed
-  on the old code (the other 4 hold behaviour that must stay). The file: 31 passed.
-- The 73 api spec files that use `SupervisorService` (`--maxWorkers=4`): 922 passed.
-- core `delegation.spec.ts`: 10 passed. ui i18n and `runtime-messages` specs: 50 passed.
+  on the old code (the other 4 hold behaviour that must stay). After the review before the pull
+  request: one more test and two extended, all three failing before the fixes. The file: 32 passed.
+- The 73 api spec files that use `SupervisorService` (`--maxWorkers=4`): 923 passed.
+- core `delegation.spec.ts`: 10 passed. The whole ui suite: 1483 passed.
 - `pnpm --filter @kermanych/api typecheck` and `pnpm --filter @kermanych/ui typecheck`: clean.
 - Real omp 19.9.0 under a real `SupervisorService` and git repository (a throwaway spec, deleted): a
   turn inside `sleep 60` restarted → `stopped` with `turn_restarted`; continued, its child killed
   with `SIGKILL` → `error`, woken → `stopped` with `turn_died_reason`; a message → `done`, the hold
   gone; a real merge conflict → `conflict` after a restart, `done` once resolved.
-- **Not verified:** the buttons and the notes in the running app's UI; a real cloud card.
+- Preview, `#/kit`: a stopped `KPanel` shows «Продовжити» and its click emits `continue`.
+- **Not verified:** the button on «Синергія» and in a «Дослідження», and the notes, on a live session
+  in the app; a real cloud card. The real-omp run came before the review's fixes.
 
 ## Documentation impact
 
