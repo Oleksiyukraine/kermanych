@@ -4579,28 +4579,54 @@ the finish sheet without documentation checkboxes:
 ### Documentation index
 
 The assistant of the Менеджмент tab and the Slack answers search a cloud index of each project's
-documentation folders. It is updated after every Pull (only the files that changed) and in full by
-«Переіндексувати» on «Проєктна документація». The API splits the files into chunks; the Edge
-Function `docs-rag` embeds them with Voyage and writes them under the caller's own access.
+documentation folders. It refreshes by itself only for a project whose documentation somebody
+searches (below), writing just the files that changed; «Переіндексувати» on «Проєктна документація»
+always rewrites it in full. The API splits the files into chunks; the Edge Function `docs-rag` embeds
+them with Voyage and writes them under the caller's own access.
+
+When the index refreshes by itself:
+
+- **After a Pull with the button** when the project was searched in the last 30 days, or when it has
+  an index and this machine holds the Slack bot's tokens for its workspace. Otherwise the Pull leaves
+  the index alone. When the record of searches cannot be read, the Pull refreshes.
+- **When someone asks in «Проєктна документація»** on a machine where the project is bound: the
+  question is answered from the index as it is, and a refresh starts in the background, at most once
+  in 10 minutes per project. The assistant says when the index was behind the repository, or that the
+  first index is being built and it is worth asking again in a few minutes. A question in Slack starts
+  no refresh.
+- **Never from an unsuitable checkout.** The whole team shares the index, so older or unmerged
+  documents must not overwrite it. When the project has a default branch and the checkout is on
+  another one, neither a Pull nor a question refreshes the index. When the checkout lacks commits of
+  its base (as of the last fetch), a question does not refresh an existing index; press Pull.
+  «Переіндексувати» works from any checkout.
+
+A `git pull` in a terminal refreshes nothing by itself: the next question or Pull button does. The index
+block on «Проєктна документація» shows how many files the index is behind the checkout, how often the
+documentation was searched and when it last was, and whether a Pull refreshes the index, with the reason.
+
+The searches are counted per project in `project_doc_search_usage` (migration
+`20261231105500_project_doc_search_usage.sql`), from both the assistant and Slack. Members of the
+project read the count; only `record_project_doc_search()` writes it. Until the migration is applied,
+every Pull on the default branch refreshes the index.
 
 - Only documentation files of the published folders are indexed (Markdown and the like, `README`,
   `CHANGELOG`…). A symlink counts by the file it leads to: one that leaves its folder is not
   indexed, and «Проєктна документація» neither lists nor opens it. A published folder that is
   itself a link out of the repository reads as empty. What was indexed through such a link before
-  is deleted by the next Pull or «Переіндексувати».
+  is deleted by the next refresh or «Переіндексувати».
 - A chunk is one heading's section, at most 4000 characters. A longer section is split at blank
   lines, and a paragraph that is itself longer (a table, a code block, a list) between its lines.
   Only a single line over 4000 characters is cut inside. A heading without text of its own is not a
   chunk; the chunks under it carry it in their heading path.
 - A file counts as changed when its content or the chunker changed: the stored hash starts with
   `DOC_CHUNKER_VERSION` (`packages/core/src/doc-chunk.ts`). Raise that number with every change to
-  how files are split, and each project gets the new chunks on its next Pull. While some of a
-  project's machines run a Kermanych with another version of the chunker, each Pull indexes the
+  how files are split, and each project gets the new chunks on its next refresh. While some of a
+  project's machines run a Kermanych with another version of the chunker, each refresh indexes the
   whole project again with its own.
 - A file is written over its old chunks in small statements, so a write that fails leaves the file
   in the search, and the next index retries it.
 - A file that fails does not stop the others. Its name and the reason are shown under
-  «Переіндексувати», or in a toast after a Pull.
+  «Переіндексувати», or in a toast when the index refreshed by itself.
 - One project is indexed once at a time on a machine; a second run waits for the first.
 
 Merging a change to `supabase/functions/docs-rag` does not deploy it:

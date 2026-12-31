@@ -11,6 +11,8 @@ import type {
   DecisionAnswer,
   DirListing,
   DocIndexFailure,
+  DocIndexStatus,
+  DocSearchRefresh,
   EvidenceItem,
   ImageInput,
   ManagementChatAsk,
@@ -1506,6 +1508,12 @@ export const api = {
     id: string,
   ): Promise<{ indexedFiles: number; deletedFiles: number; unchangedFiles: number; chunkCount: number; embeddingModel: string; failed: DocIndexFailure[] }> =>
     post(`/projects/${id}/docs/reindex`, {}),
+
+  // Sent with every documentation search: how far the index is from the checkout. The refresh the
+  // api may start goes on after the answer.
+  refreshDocs: (id: string): Promise<DocSearchRefresh> => post(`/projects/${id}/docs/refresh`, {}),
+
+  docsIndex: (id: string): Promise<DocIndexStatus> => get<DocIndexStatus>(`/projects/${id}/docs/index`),
 
   // The three finish-sheet actions; the api refuses them while the documentation gate fails.
   finish: (id: string): Promise<{ finished: boolean; branch: string }> =>

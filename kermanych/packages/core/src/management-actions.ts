@@ -495,10 +495,15 @@ export type ManagementDocFragment = {
 //                     answer must say retrieval was degraded.
 //   • "not-indexed" — the project has no index; the assistant must say so plainly and must
 //                     NOT fall back to grepping the repository.
+//   • "indexing"    — the project had no index and one is being built now; the assistant says
+//                     so and suggests asking again in a few minutes.
+// `behind` is set when the search ran over an index older than the checkout: how many files
+// differ, and whether they are being indexed now.
 export type ManagementDocs = {
-  status: "ok" | "fulltext" | "not-indexed";
+  status: "ok" | "fulltext" | "not-indexed" | "indexing";
   projectName: string;
   fragments: ManagementDocFragment[];
+  behind?: { files: number; updating: boolean };
 };
 
 export type ManagementContext = {

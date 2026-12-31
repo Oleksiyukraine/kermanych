@@ -5,20 +5,22 @@
 // Edge Function round trip (which the cloud integration suite covers against a real stack).
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
-import type { DocIndexRequest, DocIndexResult, DocIndexState } from "@kermanych/cloud";
+import type { DocIndexRequest, DocIndexResult, DocIndexState, DocSearchUsage } from "@kermanych/cloud";
 
 // vi.hoisted so these exist when the hoisted vi.mock factory runs (a plain const would be
 // referenced before initialization).
-const { getDocIndexState, indexProjectDocs } = vi.hoisted(() => ({
+const { getDocIndexState, getDocSearchUsage, indexProjectDocs } = vi.hoisted(() => ({
   getDocIndexState:
     vi.fn<(client: unknown, projectId: string) => Promise<DocIndexState>>(),
+  getDocSearchUsage:
+    vi.fn<(client: unknown, projectId: string) => Promise<DocSearchUsage>>(),
   indexProjectDocs:
     vi.fn<(client: unknown, req: DocIndexRequest) => Promise<DocIndexResult>>(),
 }));
 
-vi.mock("@kermanych/cloud", () => ({ getDocIndexState, indexProjectDocs }));
+vi.mock("@kermanych/cloud", () => ({ getDocIndexState, getDocSearchUsage, indexProjectDocs }));
 
-import { DOC_CHUNKER_VERSION } from "@kermanych/core";
+import { DOC_CHUNKER_VERSION, DOC_SEARCH_REFRESH_INTERVAL_MS, type CheckoutState, type ServerEvent } from "@kermanych/core";
 import { DocIndexService } from "../src/docs/doc-index.service";
 import type { DocsRoot } from "../src/worktree/worktree.service";
 
@@ -29,9 +31,20 @@ const current = (s: string): string => `${DOC_CHUNKER_VERSION}:${sha(s)}`;
 // A tiny virtual checkout: folder -> path -> file content.
 type Vfs = Record<string, Record<string, string>>;
 
-function makeService(vfs: Vfs, docFolders: string[]) {
-  const registry = { listProjects: () => [{ id: "p1", docFolders, localRepoPath: "/repo" }] };
-  const sup = { docsRoot: (_id: string, folder: string) => ({ repo: "/repo", dir: `/repo/${folder}` }) };
+// Where the checkout stands, the Slack bots of this machine by workspace, and what was published.
+type World = { checkout: Partial<CheckoutState>; slack: string[]; events: ServerEvent[] };
+
+function makeService(vfs: Vfs, docFolders: string[], world: World = { checkout: {}, slack: [], events: [] }) {
+  const registry = {
+    listProjects: () => [{ id: "p1", docFolders, localRepoPath: "/repo", workspaceId: "w1", defaultBranch: "dev" }],
+    getSlackToken: (workspaceId: string, userId: string) =>
+      userId === "u1" && world.slack.includes(workspaceId) ? { workspaceId } : undefined,
+  };
+  const sup = {
+    docsRoot: (_id: string, folder: string) => ({ repo: "/repo", dir: `/repo/${folder}` }),
+    checkoutState: () => Promise.resolve({ branch: "dev", sha: "abc", base: "dev", behind: 0, ahead: 0, ...world.checkout }),
+    publish: (e: ServerEvent) => world.events.push(e),
+  };
   const worktree = {
     realDocPath: (_root: DocsRoot, rel: string) => Promise.resolve(rel),
     listDocs: ({ dir }: DocsRoot, rel: string) => {
@@ -47,7 +60,7 @@ function makeService(vfs: Vfs, docFolders: string[]) {
       return Promise.resolve({ path: rel, content, binary: false, truncated: false });
     },
   };
-  const auth = { cloudClient: () => ({}) };
+  const auth = { cloudClient: () => ({}), current: () => ({ userId: "u1" }) };
   // Test seam: the four collaborators are exercised only through the narrow surface above.
   return new DocIndexService(
     sup as unknown as ConstructorParameters<typeof DocIndexService>[0],
@@ -68,6 +81,7 @@ function state(files: { folder: string; path: string; fileHash: string }[]): Doc
 
 beforeEach(() => {
   getDocIndexState.mockReset();
+  getDocSearchUsage.mockReset();
   indexProjectDocs.mockReset();
   indexProjectDocs.mockImplementation((_c, req) =>
     Promise.resolve({
@@ -211,5 +225,166 @@ describe("DocIndexService.reindex — concurrent calls", () => {
     gate.reject(new Error("cloud is down"));
     await expect(first).rejects.toThrow("cloud is down");
     await expect(second).resolves.toMatchObject({ indexedFiles: 1 });
+  });
+});
+
+const DAY = 86_400_000;
+const searched = (daysAgo: number): DocSearchUsage => ({
+  count: 1,
+  lastSearchedAt: new Date(Date.now() - daysAgo * DAY).toISOString(),
+});
+const NEVER: DocSearchUsage = { count: 0, lastSearchedAt: null };
+const INDEXED = state([{ folder: "docs", path: "a.md", fileHash: "stale" }]);
+const world = (over: Partial<World> = {}): World => ({ checkout: {}, slack: [], events: [], ...over });
+// Long enough for a background run over these stubs to end; nothing in it waits on a timer.
+const settled = () => new Promise((r) => setTimeout(r, 20));
+
+describe("DocIndexService.afterPull", () => {
+  const cases: [string, Partial<World>, () => Promise<DocSearchUsage>, DocIndexState, boolean][] = [
+    ["never searched", {}, async () => NEVER, INDEXED, false],
+    ["searched 10 days ago", {}, async () => searched(10), INDEXED, true],
+    ["searched 40 days ago", {}, async () => searched(40), INDEXED, false],
+    ["a Slack bot here and an index", { slack: ["w1"] }, async () => NEVER, INDEXED, true],
+    ["a Slack bot here and no index", { slack: ["w1"] }, async () => NEVER, state([]), false],
+    ["a Slack bot of another workspace", { slack: ["w2"] }, async () => NEVER, INDEXED, false],
+    ["the searches cannot be read", {}, () => Promise.reject(new Error("no such table")), INDEXED, true],
+    ["searched, but on another branch", { checkout: { branch: "feature/x" } }, async () => searched(1), INDEXED, false],
+    ["searched, but on a detached HEAD", { checkout: { branch: undefined } }, async () => searched(1), INDEXED, false],
+    ["unreadable searches on another branch", { checkout: { branch: "x" } }, () => Promise.reject(new Error("offline")), INDEXED, false],
+  ];
+  it.each(cases)("%s", async (_name, over, usage, index, runs) => {
+    getDocIndexState.mockResolvedValue(index);
+    getDocSearchUsage.mockImplementation(usage);
+    const w = world(over);
+    makeService({ docs: { "a.md": "# A\nbody" } }, ["docs"], w).afterPull("p1");
+    await settled();
+    expect(indexProjectDocs).toHaveBeenCalledTimes(runs ? 1 : 0);
+    expect(w.events).toEqual(runs ? Array(2).fill({ type: "docs_index_changed", projectId: "p1" }) : []);
+  });
+
+  it("publishes the files left out, and a run that failed whole", async () => {
+    getDocSearchUsage.mockResolvedValue(searched(1));
+    getDocIndexState.mockResolvedValue(INDEXED);
+    indexProjectDocs.mockRejectedValueOnce(new Error("timeout"));
+    const w = world();
+    const svc = makeService({ docs: { "a.md": "# A\nbody" } }, ["docs"], w);
+    svc.afterPull("p1");
+    await settled();
+    expect(w.events).toContainEqual({ type: "docs_index_failed", projectId: "p1", failed: [{ folder: "docs", path: "a.md", error: "timeout" }] });
+
+    getDocIndexState.mockRejectedValue(new Error("cloud is down"));
+    svc.afterPull("p1");
+    await settled();
+    expect(w.events).toContainEqual({ type: "docs_index_failed", projectId: "p1", failed: [], error: "cloud is down" });
+  });
+});
+
+describe("DocIndexService.refreshForSearch", () => {
+  it("answers with the lag before the run ends, and starts one run in ten minutes", async () => {
+    const start = Date.now();
+    const now = vi.spyOn(Date, "now").mockReturnValue(start);
+    try {
+      getDocIndexState.mockResolvedValue(
+        state([
+          { folder: "docs", path: "a.md", fileHash: "stale" },
+          { folder: "docs", path: "gone.md", fileHash: "x" },
+        ]),
+      );
+      const written = Promise.withResolvers<DocIndexResult>();
+      indexProjectDocs.mockReturnValue(written.promise);
+      const svc = makeService({ docs: { "a.md": "# A\nnew", "b.md": "# B\nnew" } }, ["docs"]);
+
+      // Changed, new and deleted.
+      expect(await svc.refreshForSearch("p1")).toEqual({ indexed: true, behind: 3, updating: true });
+      await settled();
+      expect(indexProjectDocs).toHaveBeenCalledTimes(1);
+      // Asked again while it runs, and once it is over: nothing new starts.
+      expect(await svc.refreshForSearch("p1")).toMatchObject({ updating: true });
+      written.resolve({ indexedFiles: 2, deletedFiles: 1, chunkCount: 2, embeddingModel: "m" });
+      await settled();
+      now.mockReturnValue(start + DOC_SEARCH_REFRESH_INTERVAL_MS - 1);
+      expect(await svc.refreshForSearch("p1")).toEqual({ indexed: true, behind: 3, updating: false });
+      await settled();
+      expect(indexProjectDocs).toHaveBeenCalledTimes(1);
+
+      now.mockReturnValue(start + DOC_SEARCH_REFRESH_INTERVAL_MS);
+      expect(await svc.refreshForSearch("p1")).toMatchObject({ updating: true });
+      await settled();
+      expect(indexProjectDocs).toHaveBeenCalledTimes(2);
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  it("starts one run for two searches at once", async () => {
+    getDocIndexState.mockResolvedValue(INDEXED);
+    const svc = makeService({ docs: { "a.md": "# A\nnew" } }, ["docs"]);
+    await Promise.all([svc.refreshForSearch("p1"), svc.refreshForSearch("p1")]);
+    await settled();
+    expect(indexProjectDocs).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not spend the interval on an index that is current", async () => {
+    const text = "# A\nbody";
+    getDocIndexState.mockResolvedValueOnce(state([{ folder: "docs", path: "a.md", fileHash: current(text) }]));
+    const svc = makeService({ docs: { "a.md": text } }, ["docs"]);
+    expect(await svc.refreshForSearch("p1")).toEqual({ indexed: true, behind: 0, updating: false });
+    getDocIndexState.mockResolvedValue(INDEXED);
+    expect(await svc.refreshForSearch("p1")).toMatchObject({ behind: 1, updating: true });
+  });
+
+  it("builds the first index", async () => {
+    getDocIndexState.mockResolvedValue(state([]));
+    const svc = makeService({ docs: { "a.md": "# A" } }, ["docs"], world({ checkout: { behind: 4 } }));
+    expect(await svc.refreshForSearch("p1")).toEqual({ indexed: false, behind: 1, updating: true });
+    await settled();
+    expect(indexProjectDocs).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["another branch", { branch: "feature/x" }, { kind: "branch", branch: "feature/x", base: "dev" }],
+    ["a checkout older than its base", { behind: 4 }, { kind: "behind", base: "dev", commits: 4 }],
+  ])("leaves the shared index alone from %s", async (_name, checkout, hold) => {
+    getDocIndexState.mockResolvedValue(INDEXED);
+    const svc = makeService({ docs: { "a.md": "# A" } }, ["docs"], world({ checkout }));
+    expect(await svc.refreshForSearch("p1")).toEqual({ indexed: true, behind: 1, updating: false, hold });
+    await settled();
+    expect(indexProjectDocs).not.toHaveBeenCalled();
+    // The manual «Переіндексувати» does not ask where the checkout is.
+    await svc.reindex("p1", { full: true });
+    expect(indexProjectDocs).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks for the branch again when its turn comes", async () => {
+    getDocIndexState.mockResolvedValue(INDEXED);
+    const w = world();
+    const svc = makeService({ docs: { "a.md": "# A" } }, ["docs"], w);
+    const manual = Promise.withResolvers<DocIndexResult>();
+    indexProjectDocs.mockReturnValueOnce(manual.promise);
+    const reindexing = svc.reindex("p1", { full: true });
+    await svc.refreshForSearch("p1");
+    w.checkout = { branch: "feature/x" };
+    manual.resolve({ indexedFiles: 1, deletedFiles: 0, chunkCount: 1, embeddingModel: "m" });
+    await reindexing;
+    await settled();
+    expect(indexProjectDocs).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("DocIndexService.status", () => {
+  it("tells the size, the lag, the searches and what a Pull will do", async () => {
+    getDocIndexState.mockResolvedValue(INDEXED);
+    const usage = searched(3);
+    getDocSearchUsage.mockResolvedValue(usage);
+    const files = { docs: { "a.md": "# A", "b.md": "# B" } };
+    expect(await makeService(files, ["docs"]).status("p1")).toEqual({
+      fileCount: 1, lastIndexedAt: "2026-09-10T00:00:00Z", behind: 2, updating: false, usage, afterPull: "searched",
+    });
+    expect(indexProjectDocs).not.toHaveBeenCalled();
+
+    getDocSearchUsage.mockRejectedValue(new Error("no such table"));
+    expect(await makeService(files, ["docs"], world({ checkout: { branch: "x" } })).status("p1")).toMatchObject({
+      usage: null, afterPull: "unknown", hold: { kind: "branch", branch: "x", base: "dev" },
+    });
   });
 });

@@ -562,6 +562,25 @@ describe("documentation retrieval block", () => {
     expect(out).toContain("не грепай репозиторій");
   });
 
+  it("tells the model that the first index is being built", () => {
+    const out = buildManagementTurn({
+      first: false, repos: [], today: TODAY, text: "anything?",
+      context: { ...docsSection, docs: { status: "indexing", projectName: "Beta", fragments: [] } },
+    });
+    expect(out).toContain("індексацію запущено");
+    expect(out).not.toContain("НЕ проіндексовано");
+  });
+
+  it("names the lag of the index, and promises an update only when one is running", () => {
+    const turn = (updating: boolean) =>
+      buildManagementTurn({
+        first: false, repos: [], today: TODAY, text: "anything?",
+        context: { ...docsSection, docs: { status: "ok", projectName: "Beta", fragments: [], behind: { files: 7, updating } } },
+      });
+    expect(turn(true)).toContain("Індекс відстає від репозиторію (файлів: 7) — скажи, що він зараз оновлюється");
+    expect(turn(false)).toContain("не обіцяй, що він оновлюється");
+  });
+
   it("omits the documentation block entirely when there is no docs field", () => {
     const out = buildManagementTurn({ first: false, repos: [], today: TODAY, text: "hi", context: docsSection });
     expect(out).not.toContain("Документація проєкту «");

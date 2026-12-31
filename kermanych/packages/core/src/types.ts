@@ -570,9 +570,11 @@ export type ServerEvent =
   // (docs/specs/2026-12-24-self-opened-pr-review.md, decision 11). The end of its turn was announced
   // to nobody (`prPending`), so this is the moment the session passes to the operator.
   | { type: "pr_ask_failed"; sessionId: string; notice: Notice }
-  // The background documentation index after a pull left files out (`failed`), or did not run at
-  // all (`error`, with no files). Every window toasts it; the next index retries those files.
-  | { type: "docs_index_failed"; projectId: string; failed: DocIndexFailure[]; error?: string };
+  // A background documentation index left files out (`failed`), or did not run at all (`error`,
+  // with no files). Every window toasts it; the next index retries those files.
+  | { type: "docs_index_failed"; projectId: string; failed: DocIndexFailure[]; error?: string }
+  // A background documentation index started or ended: «Документація» reads its index block again.
+  | { type: "docs_index_changed"; projectId: string };
 
 // A documentation file that could not be indexed, or whose removal could not be, and why.
 export type DocIndexFailure = { folder: string; path: string; error: string };

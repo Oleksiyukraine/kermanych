@@ -12,7 +12,7 @@ type Result = { level: 'ok' | 'error'; text: string };
 export function useDocReindex(
   selected: Readonly<Ref<string>>,
   t: (key: string, named?: Record<string, unknown>) => string,
-  onIndexed: (id: string) => Promise<void>,
+  onIndexed: (id: string) => void,
 ) {
   const results = reactive(new Map<string, Result>());
   // Leaving a project drops the result seen there; one that comes later waits for the return.
@@ -31,7 +31,7 @@ export function useDocReindex(
       results.set(id, { level: 'error', text: t('docsPage.reindexFail', { error: errorText(e) }) });
       return;
     }
-    await onIndexed(id);
+    onIndexed(id);
   });
 
   return {

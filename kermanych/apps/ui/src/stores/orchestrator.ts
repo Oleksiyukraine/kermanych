@@ -195,6 +195,8 @@ export const useOrchestrator = defineStore('orchestrator', () => {
   // «Знахідки»: bumped when a triage recorded verdicts or the operator decided on them
   // (docs/specs/2026-12-30-findings-triage.md); an open list reads again. No session's count moves then.
   const findingsRev = ref(0);
+  // By project: bumped when a background documentation index starts or ends.
+  const docsIndexRev = ref<Record<string, number>>({});
   const toasts = ref<Toast[]>([]);
   // The omp model catalog for THIS machine (see loadModels). Empty until it lands, and while omp
   // is missing or signed out: the pickers then hold only «за замовчуванням», with the reason under
@@ -419,6 +421,8 @@ export const useOrchestrator = defineStore('orchestrator', () => {
         announceTurn(s, text);
         notify(`${s.name}: ${text}`, 'info', 15_000, { label: globalTr.t('reviewCheck.notify.open'), run: () => { scopeTo(s); selectSession(s.id); } });
       }
+    } else if (e.type === 'docs_index_changed') {
+      docsIndexRev.value[e.projectId] = (docsIndexRev.value[e.projectId] ?? 0) + 1;
     } else if (e.type === 'docs_index_failed') {
       // Named when it is not the selected project, like the Pull toast it follows.
       const name = e.projectId === selectedProjectId.value ? undefined : projects.value.find((p) => p.id === e.projectId)?.name;
@@ -1231,6 +1235,7 @@ export const useOrchestrator = defineStore('orchestrator', () => {
     configureProjectWorktreeSetup,
     startFindingsTriage,
     findingsRev,
+    docsIndexRev,
     launchPreviewApp,
     setProjectBinding,
     syncProjects,

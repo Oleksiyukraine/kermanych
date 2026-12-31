@@ -28,7 +28,7 @@ describe('useDocReindex', () => {
   });
 
   it('shows the result to an operator who stayed on the project', async () => {
-    const { run, busy, result } = useDocReindex(ref('a'), t, async () => {});
+    const { run, busy, result } = useDocReindex(ref('a'), t, () => {});
     const running = run();
     expect(busy.value).toBe(true);
     replies.get('a')!.resolve(done(3));
@@ -39,7 +39,7 @@ describe('useDocReindex', () => {
 
   it('keeps a result that came after a switch for its own project', async () => {
     const selected = ref('a');
-    const { run, busy, result } = useDocReindex(selected, t, async () => {});
+    const { run, busy, result } = useDocReindex(selected, t, () => {});
     const running = run();
     selected.value = 'b';
     await nextTick();
@@ -56,7 +56,7 @@ describe('useDocReindex', () => {
 
   it('drops a result already seen once the operator leaves the project', async () => {
     const selected = ref('a');
-    const { run, result } = useDocReindex(selected, t, async () => {});
+    const { run, result } = useDocReindex(selected, t, () => {});
     const running = run();
     replies.get('a')!.resolve(done(1));
     await running;

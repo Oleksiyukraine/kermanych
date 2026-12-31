@@ -1,5 +1,5 @@
-// Data access for the documentation RAG index. Two tables (project_doc_chunks,
-// project_doc_index_state) and one Edge Function (docs-rag). Every call runs under the
+// Data access for the documentation RAG index. Three tables (project_doc_chunks,
+// project_doc_index_state, project_doc_search_usage) and one Edge Function (docs-rag). Every call runs under the
 // CALLER's JWT — the api passes the operator's token, the browser its session — so the RLS
 // policies (read AND write = project member) are the only authorization surface. There is
 // no service-role path here on purpose: the Edge Function needs no elevated rights because
@@ -48,17 +48,28 @@ type IndexStateRow = {
   indexed_at: string;
 };
 
+// PostgREST's `max_rows`: it cuts a longer answer without an error.
+const STATE_PAGE = 1000;
+
 // The full per-file index state for a project. The api uses `files` to diff hashes; the ui
 // uses the aggregates. RLS returns rows only for a project the caller is a member of, so an
 // outsider gets an empty (never-indexed-looking) state — which is correct: to them it is.
 export async function getDocIndexState(client: SupabaseClient, projectId: string): Promise<DocIndexState> {
-  const { data, error } = await client
-    .from("project_doc_index_state")
-    .select("folder, path, file_hash, chunk_count, indexed_at")
-    .eq("project_id", projectId)
-    .order("path", { ascending: true });
-  if (error) throw new Error(error.message);
-  const rows = (data ?? []) as IndexStateRow[];
+  const rows: IndexStateRow[] = [];
+  for (;;) {
+    const { data, error } = await client
+      .from("project_doc_index_state")
+      .select("folder, path, file_hash, chunk_count, indexed_at")
+      .eq("project_id", projectId)
+      // The whole key: pages of a partial order could skip a row.
+      .order("folder", { ascending: true })
+      .order("path", { ascending: true })
+      .range(rows.length, rows.length + STATE_PAGE - 1);
+    if (error) throw new Error(error.message);
+    const page = (data ?? []) as IndexStateRow[];
+    rows.push(...page);
+    if (page.length < STATE_PAGE) break;
+  }
   const files: DocIndexFile[] = rows.map((r) => ({
     folder: r.folder,
     path: r.path,
@@ -92,16 +103,37 @@ export type DocSearchResult = {
 // Embed the question and search, in ONE Edge Function round trip. The function embeds with
 // Voyage input_type "query" and calls match_project_doc_chunks under the caller's JWT; if
 // Voyage is down it searches full-text and returns status "fulltext" rather than failing.
+//
+// Every search that answered is counted here, so all callers are counted the same way. The answer
+// neither waits for the count nor fails with it: a lost count only delays the next refresh.
 export async function searchProjectDocs(
   client: SupabaseClient,
   input: { projectId: string; query: string; matchCount?: number },
 ): Promise<DocSearchResult> {
-  return invokeEdge<DocSearchResult>(client, {
+  const found = await invokeEdge<DocSearchResult>(client, {
     action: "search",
     projectId: input.projectId,
     query: input.query,
     ...(input.matchCount === undefined ? {} : { matchCount: input.matchCount }),
   });
+  void client.rpc("record_project_doc_search", { p_project_id: input.projectId }).then(
+    () => undefined,
+    () => undefined,
+  );
+  return found;
+}
+
+// How often the project's documentation was searched and when it last was (`null`: never).
+export type DocSearchUsage = { count: number; lastSearchedAt: string | null };
+
+export async function getDocSearchUsage(client: SupabaseClient, projectId: string): Promise<DocSearchUsage> {
+  const { data, error } = await client
+    .from("project_doc_search_usage")
+    .select("search_count, last_searched_at")
+    .eq("project_id", projectId)
+    .maybeSingle<{ search_count: number; last_searched_at: string }>();
+  if (error) throw new Error(error.message);
+  return data ? { count: data.search_count, lastSearchedAt: data.last_searched_at } : { count: 0, lastSearchedAt: null };
 }
 
 // ── Index (api -> Edge Function) ─────────────────────────────────────────────────
