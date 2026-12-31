@@ -914,7 +914,7 @@ to run it elsewhere and paste the output back. A card opens at the end of «Ло
 path — the checkout is where git-ignored state such as `supabase/.temp` or `.terraform/` lives), the
 command in an editable field, and what output means it worked. «Запустити в терміналі»
 (<kbd>⌘Enter</kbd> in the field) runs the command as you left it in a terminal inside the card:
-your login shell (`$SHELL -l -i -c`, so your profile's `PATH` applies), in its own pty, with pagers
+your login shell (`$SHELL -l -i -c`, so your profile's `PATH` applies; dash runs without `-i`), in its own pty, with pagers
 off (`PAGER=cat`, `AWS_PAGER=`) so `aws …` does not stop on `:`. You type a password or finish the
 sign-in right there; «Розгорнути» gives the terminal most of the window for a long interactive
 session, and <kbd>Ctrl</kbd>+<kbd>C</kbd> stops the command. Once the command ends, the agent gets

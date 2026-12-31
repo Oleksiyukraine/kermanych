@@ -58,12 +58,19 @@ No test is guarded by platform.
 ## Verification
 
 - `preview.spec.ts` with the new command and without the fix fails on macOS 3 times out of 3.
-- After the fix, `apps/api` in full on macOS: 2113 passed, 4 skipped; its typecheck passes.
-- After the fix, `apps/api` in full on Linux with 2 CPUs: 8 runs out of 8 pass.
+- Before `origin/dev` was merged in, with the `stopShellStep` fix and the human-step tests on bash:
+  `apps/api` in full on Linux with 2 CPUs passes 8 runs out of 8.
+- The final code with `origin/dev` at `fa950756` merged in, every step of the workflow, on macOS
+  and in a clean Linux container: all pass. Tests on both: core 808, cloud 244 (102 skipped),
+  remote 40, ui 1505, api 2134 (4 skipped). The four `api` files that start and stop real processes
+  passed 3 more runs on each.
+- dash without `-i` under a program that handles Ctrl+C itself: the program runs to its end, the
+  rest of the command line does not, and the shell exits by SIGINT.
 - `actionlint` reports nothing on `ci.yml`.
 - The workflow itself can only be proven on its pull request; the result is in the pull request.
 - Not verified: Linux x64 before the pull request (the local container was arm64).
 
 ## Documentation impact
 
-`kermanych/README.md`: new section «Checks on a pull request (CI)» under «Setup & run».
+`kermanych/README.md`: new section «Checks on a pull request (CI)» under «Setup & run»; the
+description of «Крок для людини» says that dash runs without `-i`.
