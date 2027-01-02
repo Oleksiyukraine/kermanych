@@ -202,6 +202,48 @@ test("a link that stays inside the folder is indexed and served under its own pa
   expect(await get("raw", "docs", "alias.md")).toEqual({ status: 200, body: "# Deep\nprose" });
 });
 
+test("a linked folder inside the published one is listed as a folder, indexed and served under its own path", async () => {
+  mkdirSync(join(repo, "docs", "sub", "інше", "й"), { recursive: true });
+  writeFileSync(join(repo, "docs", "sub", "інше", "й", "far.md"), "# Far\nprose");
+  symlinkSync("sub", join(repo, "docs", "alias"));
+  commitAndCheckOut("docs/alias");
+
+  await index.reindex("p1", { full: true });
+  expect(sent()).toEqual(["docs/alias/deep.md", "docs/alias/інше/й/far.md", "docs/guide.md", "docs/sub/deep.md", "docs/sub/інше/й/far.md"]);
+  expect(JSON.parse((await get("tree", "docs", "")).body)).toEqual([
+    { name: "alias", type: "dir" },
+    { name: "sub", type: "dir" },
+    { name: "guide.md", type: "file" },
+  ]);
+  expect(await names("docs", "alias")).toEqual(["інше", "deep.md"]);
+  expect((await get("file", "docs", "alias/deep.md")).body).toContain("# Deep");
+});
+
+test("links that lead back or into each other do not make the index run in circles", async () => {
+  mkdirSync(join(repo, "docs", "other"));
+  writeFileSync(join(repo, "docs", "other", "o.md"), "# Other\nprose");
+  symlinkSync(".", join(repo, "docs", "loop"));
+  symlinkSync("..", join(repo, "docs", "sub", "up"));
+  symlinkSync("../other", join(repo, "docs", "sub", "to-other"));
+  symlinkSync("../sub", join(repo, "docs", "other", "to-sub"));
+  commitAndCheckOut("docs/loop", "docs/sub/up", "docs/sub/to-other", "docs/other/to-sub");
+
+  await index.reindex("p1", { full: true });
+  expect(sent()).toEqual(["docs/guide.md", "docs/other/o.md", "docs/other/to-sub/deep.md", "docs/sub/deep.md", "docs/sub/to-other/o.md"]);
+});
+
+test("a link out of the folder is refused inside a linked folder too", async () => {
+  symlinkSync("sub", join(repo, "docs", "alias"));
+  symlinkSync("../../.env", join(repo, "docs", "sub", "x.md"));
+  symlinkSync("../../../outside", join(repo, "docs", "sub", "ext"));
+  commitAndCheckOut("docs/alias", "docs/sub/x.md", "docs/sub/ext");
+
+  await index.reindex("p1", { full: true });
+  expect(sent()).toEqual(["docs/alias/deep.md", "docs/guide.md", "docs/sub/deep.md"]);
+  expect(await names("docs", "alias")).toEqual(["deep.md"]);
+  for (const p of ["alias/x.md", "alias/ext/notes.md"]) await expectRefused("docs", p);
+});
+
 // `docs -> service` puts service/.env inside the published folder, so the folder check alone
 // lets service/x.md -> .env through.
 test("a doc-named link to a file that is not documentation is not indexed", async () => {

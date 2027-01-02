@@ -750,13 +750,29 @@ export class WorktreeService {
   // worktree-relative ("" is the root) and travelled through the browser, so it is guarded
   // the same way fileDiff's path is — no absolute path, no `..` hop out of the session's
   // tree. `.git` is hidden (bookkeeping, never something to open); everything else is
-  // shown, folders first then files, each side alphabetical.
+  // shown, folders first then files, each side alphabetical. A symlink to a folder inside
+  // `dir` is a "dir"; any other symlink is a "file", also one to a folder outside.
   async listTree(dir: string, rel: string): Promise<TreeEntry[]> {
-    const ents = await readdir(join(dir, guardedPath(rel)), { withFileTypes: true });
-    return ents
-      .filter((e) => e.name !== ".git")
-      .map((e) => ({ name: e.name, type: e.isDirectory() ? ("dir" as const) : ("file" as const) }))
-      .sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === "dir" ? -1 : 1));
+    const at = join(dir, guardedPath(rel));
+    const ents = (await readdir(at, { withFileTypes: true })).filter((e) => e.name !== ".git");
+    const root = ents.some((e) => e.isSymbolicLink()) ? await realpath(dir) : "";
+    const entries = await Promise.all(
+      ents.map(async (e): Promise<TreeEntry> => {
+        const folder = e.isDirectory() || (e.isSymbolicLink() && (await this.isFolderInside(join(at, e.name), root)));
+        return { name: e.name, type: folder ? "dir" : "file" };
+      }),
+    );
+    return entries.sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === "dir" ? -1 : 1));
+  }
+
+  // Whether a path leads to a folder inside `root`, itself a real path. False for a dangling link.
+  private async isFolderInside(path: string, root: string): Promise<boolean> {
+    try {
+      const real = await realpath(path);
+      return within(real, root) && (await stat(real)).isDirectory();
+    } catch {
+      return false;
+    }
   }
 
   // A single file opened read-only in the Файли tab. Same guard as listTree, plus a
@@ -821,7 +837,7 @@ export class WorktreeService {
   async listDocs(root: DocsRoot, rel: string): Promise<TreeEntry[]> {
     await this.realDocPath(root, rel);
     const [dir, entries] = await Promise.all([this.realDocsDir(root), this.listTree(root.dir, rel)]);
-    // A link is never listed as a "dir", so only the files can lead out.
+    // listTree gives a link as a "dir" only when it stays inside, so only the files can lead out.
     const kept = await Promise.all(
       entries.map((e) => e.type === "dir" || realpath(join(root.dir, rel.trim(), e.name)).then((real) => within(real, dir), () => false)),
     );
