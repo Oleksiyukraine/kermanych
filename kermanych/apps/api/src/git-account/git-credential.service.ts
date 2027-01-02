@@ -7,7 +7,7 @@
 // a self-managed GitLab keeps `GIT_TOKEN`, decision 7), else nothing. Every api-side reader (the
 // merged-PR check, «Петля після ПР», the PR tools, «Синергія», «Виправити») gets its token here.
 import { Injectable, Optional } from "@nestjs/common";
-import { accountHostOf, GIT_PROVIDER_DEFAULT_HOST, gitProviderOf, parseRemote, type GitCredentialSource, type GitProvider, type Project } from "@kermanych/core";
+import { accountHostOf, accountServesUrl, GIT_PROVIDER_DEFAULT_HOST, gitProviderOf, parseRemote, type GitCredentialSource, type GitProvider, type Project } from "@kermanych/core";
 import { GITHUB_APP_INSTALL_URL } from "@kermanych/cloud";
 import { EnvFileService } from "../env/env-file.service";
 import { RegistryService } from "../registry/registry.service";
@@ -124,7 +124,7 @@ export class GitCredentialService {
     const account = this.accounts.account(target.provider);
     if (!account) return { kind: "none", provider: target.provider, accountAvailable: true };
     const base = { kind: "account" as const, provider: target.provider, login: account.login, state: account.state };
-    if (account.state !== "ok" || !target.path) return base;
+    if (account.state !== "ok") return base;
     const token = await this.accounts.accessToken(target.provider);
     if (!token) return { ...base, state: this.accounts.account(target.provider)?.state ?? "relogin" };
     const reachable = await this.reachable(target.provider, target.path, token);
@@ -133,16 +133,20 @@ export class GitCredentialService {
   }
 
   // The project's provider and its repository on the registration host; undefined for an unknown
-  // provider, a self-managed GitLab, or a checkout without a project.
-  private async target(repoPath: string): Promise<{ provider: GitProvider; path?: string } | undefined> {
+  // provider, an origin that names no repository there (none, unreadable, a self-managed GitLab,
+  // any other host), or a checkout without a project. An http(s) origin is what git sends the token
+  // to, so its host is compared as written; over ssh no token goes, and an alias
+  // (`github.com-work`) is its host.
+  private async target(repoPath: string): Promise<{ provider: GitProvider; path: string } | undefined> {
     const project = this.registry.listProjects().find((p) => p.localRepoPath === repoPath);
     if (!project) return undefined;
     const origin = await this.worktree.originUrl(repoPath).catch(() => "");
     const provider = gitProviderOf(project.gitProvider, origin);
     if (!provider) return undefined;
     const remote = parseRemote(origin, provider);
-    if (!accountHostOf(provider, remote?.host ?? GIT_PROVIDER_DEFAULT_HOST[provider])) return undefined;
-    return { provider, ...(remote ? { path: remote.path } : {}) };
+    if (!remote) return undefined;
+    const served = /^https?:/i.test(origin) ? accountServesUrl(provider, origin) : accountHostOf(provider, remote.host);
+    return served ? { provider, path: remote.path } : undefined;
   }
 
   // Whether the account's token reads the repository's pull requests: 401/403/404 no, 2xx yes,
