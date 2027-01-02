@@ -1,12 +1,13 @@
 import { contextBridge, ipcRenderer } from 'electron';
+import type { BootData } from './boot-data';
 
-// main passes --api-base=<url> and --ui-key=<secret> via webPreferences.additionalArguments.
-const arg = process.argv.find((a) => a.startsWith('--api-base='));
-const apiBase = arg ? arg.slice('--api-base='.length) : 'http://localhost:4317/api';
-// main adds --app-packaged for a packaged build (app.isPackaged is main-only).
-const packaged = process.argv.includes('--app-packaged');
-const keyArg = process.argv.find((a) => a.startsWith('--ui-key='));
-const uiKey = keyArg ? keyArg.slice('--ui-key='.length) : undefined;
+// Synchronous: the page reads these while its modules load. Main answers `null` to anything but the
+// top frame of its main window (boot-data.ts).
+const boot = ipcRenderer.sendSync('kermanych:boot-data') as BootData | null;
+const apiBase = boot?.apiBase ?? 'http://localhost:4317/api';
+const uiKey = boot?.uiKey;
+// app.isPackaged is main-only.
+const packaged = boot?.packaged ?? false;
 
 // Subscribe to one of main's `kermanych:browser:*` events; returns the unsubscribe.
 function subscribe<A extends unknown[]>(channel: string, cb: (...args: A) => void): () => void {

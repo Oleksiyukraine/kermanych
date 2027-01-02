@@ -10,8 +10,8 @@
 //   1. the current bearer (AuthController checks it via AuthService.userForToken) — every
 //      token refresh of a signed-in ui;
 //   2. the per-launch key the desktop app generates, hands to this api through
-//      `bootstrap({ uiKey })` and to its own renderer only, through the preload — sent in
-//      the `x-kermanych-ui-key` header;
+//      `bootstrap({ uiKey })` and to its own renderer only, through the preload, over IPC and
+//      never in a command line — sent in the `x-kermanych-ui-key` header;
 //   3. the request's Origin being one of the trusted ui origins — the dev ui of a
 //      standalone api (`pnpm dev:ui` on :5317). A browser sets Origin itself; a page
 //      cannot forge it. `null` (file://, sandboxed iframes) is never trusted.
