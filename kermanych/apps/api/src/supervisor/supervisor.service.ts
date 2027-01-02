@@ -8421,9 +8421,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
   // після ПР» saw the merge and the project's setting takes the session. What the popup only warns
   // about stops it here. Never throws: whatever stopped it is the answer.
   async autoCloseMerged(id: string): Promise<Exclude<PrMergeOutcome, "off">> {
-    // The sessions DelegationService follows, an author's and an executor's alike.
-    const row = this.registry.getSession(id);
-    if (row?.delegatedBy || row?.delegations) return "delegation";
+    // A finished author gets no results (DelegationService.deliver). An executor's own are read
+    // after it is finished too (docs/specs/2027-01-02-auto-close-delegated-sessions.md).
+    if (this.registry.getSession(id)?.delegations) return "delegation";
     let kept = this.autoCloseHold(id);
     if (kept) return kept;
     try {

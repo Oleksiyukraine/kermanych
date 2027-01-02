@@ -10,6 +10,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { PrLoopAutoClose, PrLoopState, Session } from "@kermanych/core";
+import { DelegationService } from "../src/delegation/delegation.service";
 import { PrLoopService } from "../src/pr-loop/pr-loop.service";
 import { RegistryService } from "../src/registry/registry.service";
 import { WorktreeService } from "../src/worktree/worktree.service";
@@ -464,9 +465,20 @@ describe("closeMerged", () => {
       expect(seen.map((s) => s && [s.pr?.state, s.afterMerge])).toEqual([["merged", "closed"], null]);
     });
 
+    const delegate = (from: string) => reg.addDelegation(from, { title: "t", text: "x", projectIds: [P], findingIds: [] });
+    // Another session handed the card «card» over: whoever runs it is an executor.
+    const handOver = (taskId = "card"): string => {
+      const author = reg.createSession({ projectId: P, name: "author", task: "t", worktreePath: "", branch: "a", status: "done" });
+      reg.saveDelegation({ ...delegate(author.id), status: "filed", taskId });
+      return author.id;
+    };
+
     it("takes the sessions the project's setting names", async () => {
-      const run = async (minion: boolean, autoClose?: PrLoopAutoClose) => {
-        const { id, head, wtDir, loop, seen } = await watched({ minion }, autoClose);
+      let n = 0;
+      const run = async (who: "own" | "minion" | "executor", autoClose?: PrLoopAutoClose) => {
+        const taskId = `card-${n++}`;
+        const { id, head, wtDir, loop, seen } = await watched({ minion: who === "minion", taskId }, autoClose);
+        if (who === "executor") handOver(taskId);
         host("merged", head);
         await loop.tick(id);
         const out = [seen[0]!.afterMerge, statusOf(id)];
@@ -474,16 +486,18 @@ describe("closeMerged", () => {
         await wt.removeBranch(repo, BRANCH);
         return out;
       };
-      expect(await run(false)).toEqual(["off", "in_review"]);
-      expect(await run(true, "never")).toEqual(["off", "in_review"]);
-      expect(await run(false, "always")).toEqual(["closed", "merged"]);
+      // With nothing chosen: the minion's runs (above) and the delegated tasks.
+      expect(await run("own")).toEqual(["off", "in_review"]);
+      expect(await run("executor")).toEqual(["closed", "merged"]);
+      expect(await run("executor", "minion")).toEqual(["off", "in_review"]);
+      expect(await run("minion", "never")).toEqual(["off", "in_review"]);
+      expect(await run("own", "always")).toEqual(["closed", "merged"]);
     });
 
     const other = (s: { id: string }, patch: Partial<Session>): void => {
       const child = reg.createSession({ projectId: P, name: "fork", task: "", worktreePath: "", branch: "", worktree: false, kind: "discussion", parentSessionId: s.id });
       reg.updateSession(child.id, patch);
     };
-    const delegate = (from: string) => reg.addDelegation(from, { title: "t", text: "x", projectIds: [P], findingIds: [] });
     it.each<[string, string, (s: { id: string; wtDir: string }) => void]>([
       ["uncommitted changes", "uncommitted", (s) => write(s.wtDir, "src/app.ts", "export const a = 3;\n")],
       ["a commit the PR does not have", "unpushed", (s) => void git(s.wtDir, "commit", "-q", "--allow-empty", "-m", "late")],
@@ -496,10 +510,10 @@ describe("closeMerged", () => {
       ["a decision the minion asked for", "waiting", (s) => reg.updateSession(s.id, { minionResult: { outcome: "needs_decision", reason: "?" } })],
       ["a queued message", "queued", (s) => reg.setPendingPrompt(s.id, "go on")],
       ["tasks it delegated", "delegation", (s) => void delegate(s.id)],
-      ["being a delegated task", "delegation", (s) => {
-        const author = reg.createSession({ projectId: P, name: "author", task: "t", worktreePath: "", branch: "a" });
-        reg.saveDelegation({ ...delegate(author.id), status: "filed", taskId: "card" });
-      }],
+      ["a delegated task and uncommitted changes", "uncommitted", (s) => { handOver(); write(s.wtDir, "src/app.ts", "export const a = 3;\n"); }],
+      ["a delegated task and an open question", "waiting", (s) => { handOver(); reg.updateSession(s.id, { status: "waiting_input" }); }],
+      ["a delegated task and a queued message", "queued", (s) => { handOver(); reg.setPendingPrompt(s.id, "go on"); }],
+      ["a delegated task and tasks it delegated itself", "delegation", (s) => { handOver(); delegate(s.id); }],
     ])("keeps a session with %s open and says why", async (_what, why, hold) => {
       const s = await watched({ taskId: "card" }, "always");
       hold(s);
@@ -509,6 +523,31 @@ describe("closeMerged", () => {
       expect(s.seen.map((x) => x?.afterMerge)).toEqual([why]);
       expect(statusOf(s.id)).toBe(before);
       expect(existsSync(s.wtDir)).toBe(true);
+    });
+
+    // docs/specs/2027-01-02-auto-close-delegated-sessions.md: what the author gets is read when the
+    // executor's worktree and process are gone. The host and the executor's file are asked for real.
+    it("a closed executor's result still reaches its author: the PR, and its last answer from its file", async () => {
+      const { id, wtDir, head, loop } = await watched({ minion: false, taskId: "card" });
+      const author = handOver();
+      const file = join(repo, "executor.jsonl");
+      writeFileSync(file, JSON.stringify({ type: "message", message: { role: "assistant", content: [{ type: "text", text: "Filter fixed." }] } }));
+      reg.updateSession(id, { ompSessionFile: file });
+      const sent: string[] = [];
+      sup.sendDelegationResults = async (to, text, settled) => {
+        sent.push(`${to}: ${text}`);
+        settled("sent");
+      };
+      host("merged", head);
+      await loop.tick(id);
+      expect([statusOf(id), existsSync(wtDir)]).toEqual(["merged", false]);
+
+      const delegations = new DelegationService(reg, sup, offlineAuth());
+      await delegations.tick();
+      await delegations.tick();
+      expect(delegations.list(author)[0]).toMatchObject({ status: "merged", executorId: id, pulls: [{ number: 7, state: "merged" }], report: { from: "reply", summary: "Filter fixed." } });
+      expect(sent).toHaveLength(1);
+      expect(sent[0]).toMatch(new RegExp(`^${author}: [\\s\\S]*#7 https://github\\.com/o/r/pull/7 \\(merged\\)[\\s\\S]*Filter fixed\\.`));
     });
 
     it("a turn that starts while the host is asked again keeps the session open", async () => {
