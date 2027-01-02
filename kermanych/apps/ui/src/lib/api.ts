@@ -1626,6 +1626,14 @@ export const api = {
   continueSession: (id: string): Promise<Session> =>
     post<Session>(`/sessions/${id}/continue`, {}),
 
+  // A message that waited for a slot and was not delivered: send it again (an answer that still
+  // carries `undelivered` failed again), or put it away.
+  resendUndelivered: (id: string): Promise<Session> =>
+    post<Session>(`/sessions/${id}/undelivered/resend`, {}),
+
+  discardUndelivered: (id: string): Promise<Session> =>
+    post<Session>(`/sessions/${id}/undelivered/discard`, {}),
+
   // Starts a session waiting for an agent slot past the limit, for that one session only.
   runSessionNow: (id: string): Promise<Session> =>
     post<Session>(`/sessions/${id}/run-now`, {}),

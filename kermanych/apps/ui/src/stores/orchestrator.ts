@@ -40,7 +40,7 @@ import { awaitsReply, shownStatus, turnFailed } from '@kermanych/core/status';
 import { unsettledOutgoing, type OutgoingMessage } from '../lib/outgoing';
 import { PENDING_TIMEOUT_MS } from './pending';
 import { confirmAction } from '../lib/confirm';
-import { isYourTurnEvent } from '../lib/attention';
+import { isStallEvent, isYourTurnEvent } from '../lib/attention';
 import { sessionOwner, sessionRepoIds } from '../lib/task-repos';
 import { bounceDock } from '../lib/dock';
 import { synergyOutgoing, type SynergyContext } from '../lib/synergy-outgoing';
@@ -350,6 +350,13 @@ export const useOrchestrator = defineStore('orchestrator', () => {
         const said = awaitsReply(e.session) ? e.session.awaitingReply!.text : failed ? e.session.error : undefined;
         announceTurn(e.session, said ? `${text}: ${said}` : text);
       }
+      // A turn that hangs: a toast as well, since the operator may be on another page of this very window.
+      if (isStallEvent(before, e.session, sessionById)) {
+        const s = e.session;
+        const text = globalTr.t('agents.notify.stalled');
+        announceTurn(s, text);
+        notify(`${s.name}: ${text}`, 'error', 15_000, s.testRun ? undefined : { label: globalTr.t('reviewCheck.notify.open'), run: () => { scopeTo(s); selectSession(s.id); } });
+      }
     } else if (e.type === 'session_heartbeat') {
       // A running turn's liveness tick: only the silence clock moved (the api sends a full
       // `session_update` for anything else), so only `lastEventAt` is patched.
@@ -441,6 +448,8 @@ export const useOrchestrator = defineStore('orchestrator', () => {
     const n = new Notification(s.name, { body });
     n.onclick = () => {
       window.kermanych?.focus();
+      // «Агенти» lists no «Тестування» run: it lives on that page.
+      if (s.testRun) return;
       scopeTo(s);
       selectSession(s.id);
     };
@@ -860,6 +869,18 @@ export const useOrchestrator = defineStore('orchestrator', () => {
     putSession(s);
   }
 
+  // A message that waited for a slot and was not delivered. Each returns the row, which also
+  // arrives as `session_update`; the log arrives as `transcript_reset`.
+  async function resendUndelivered(id: string): Promise<Session> {
+    const s = await api.resendUndelivered(id);
+    putSession(s);
+    return s;
+  }
+
+  async function discardUndelivered(id: string): Promise<void> {
+    putSession(await api.discardUndelivered(id));
+  }
+
   // «Запустити зараз» on a session waiting for an agent slot: the api starts it past the
   // limit and returns the row, which also arrives as `session_update`.
   async function runSessionNow(id: string) {
@@ -1193,6 +1214,8 @@ export const useOrchestrator = defineStore('orchestrator', () => {
     createChat,
     promoteChat,
     sendMessage,
+    resendUndelivered,
+    discardUndelivered,
     provideSynergyContext,
     setEffort,
     models,

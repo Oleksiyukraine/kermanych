@@ -20,11 +20,11 @@ export function listedSessions(all: readonly Session[]): Session[] {
   return all.filter((s) => isTracked(s, parent)).sort((a, b) => needsYou(b) - needsYou(a) || b.lastActivityAt.localeCompare(a.lastActivityAt));
 }
 
-// The phone's «needs you» mark: a question, a failure (core turnFailed included), a conflict (spec →
+// The phone's «needs you» mark: a question, a failure (core turnFailed included), a stalled turn, a conflict (spec →
 // Context, the attention states the desktop already ranks), and a settled turn of a session the
 // operator drives (core awaitsOperator): a question asked in plain text, or a result to look at.
 function needsYou(s: Session): number {
-  return s.status === "waiting_input" || s.status === "error" || s.status === "conflict" || turnFailed(s) || awaitsOperator(s) ? 1 : 0;
+  return s.status === "waiting_input" || s.status === "error" || s.status === "conflict" || turnFailed(s) || s.stalled || awaitsOperator(s) ? 1 : 0;
 }
 
 export type RemoteFeedSource = {

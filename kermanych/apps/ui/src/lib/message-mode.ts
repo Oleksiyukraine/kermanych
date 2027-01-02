@@ -8,6 +8,6 @@ import type { Session, TranscriptEntry } from '@kermanych/core';
 import type { MessageMode } from './api';
 
 export function nextMode(s: Session, history: readonly TranscriptEntry[]): MessageMode {
-  const hasTurn = history.some((e) => e.kind === 'user_text' || e.kind === 'assistant_text');
+  const hasTurn = history.some((e) => (e.kind === 'user_text' && !e.undelivered) || e.kind === 'assistant_text');
   return !hasTurn ? 'prompt' : s.status === 'done' || s.status === 'paused_limit' ? 'follow_up' : 'steer';
 }

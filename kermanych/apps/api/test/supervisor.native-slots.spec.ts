@@ -207,6 +207,28 @@ describe("a native session's agent slot", () => {
     expect(row(b.id).slotWait).toBeUndefined();
   });
 
+  // docs/specs/2026-12-31-queued-prompt-failure-stall-watchdog.md: neither request has anybody
+  // waiting for its answer any more when its turn comes.
+  it("a message or a «Продовжити» that waited and cannot start the TUI rests the session at an error", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { sup, registry, setLimit, tui, terminal, begin, end, row } = make();
+    setLimit(1);
+    const a = await tui("a");
+    const idle = (name: string) => registry.createSession({ projectId: "p1", name, task: "t", worktreePath: `/tmp/${name}`, branch: `feature/${name}`, runtime: "omp", native: true, status: "stopped" }).id;
+    const [b, c] = [idle("b"), idle("c")];
+    begin(a.id);
+    await sup.sendMessage(b, "add the tests", "prompt");
+    await sup.resume(c);
+    terminal.openSession.mockImplementation(() => {
+      throw new Error("no pty left");
+    });
+    end(a.id);
+    await vi.waitFor(() => expect(row(b)).toMatchObject({ status: "error", error: "no pty left", undelivered: { text: "add the tests", reason: "no pty left" } }));
+    await vi.waitFor(() => expect(row(c)).toMatchObject({ status: "error", error: "no pty left" }));
+    expect(row(c).undelivered).toBeUndefined();
+    expect(sup.slotCounts().waiting).toBe(0);
+  });
+
   // A resting TUI holds no slot, so a message to it can wait for one, and the operator can start a
   // turn in the terminal meanwhile. The message is neither refused nor lost: it follows that turn.
   it("a message that waited goes in after the turn the operator started in the same TUI", async () => {

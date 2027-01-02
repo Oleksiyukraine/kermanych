@@ -5,10 +5,10 @@ import { computed } from "vue";
 import type { SessionStatus } from "@kermanych/core";
 import { tierOf } from "../lib/list";
 
-const props = defineProps<{ status: SessionStatus }>();
+const props = defineProps<{ status: SessionStatus; stalled?: boolean }>();
 
 const tone = computed(() => {
-  const tier = tierOf({ status: props.status });
+  const tier = tierOf({ status: props.status, ...(props.stalled ? { stalled: true as const } : {}) });
   if (tier === 0) return "ask";
   if (tier === 1) return "fail";
   if (tier === 3) return "work";

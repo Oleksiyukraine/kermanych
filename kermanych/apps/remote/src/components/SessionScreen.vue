@@ -99,8 +99,8 @@ watch(
       <div class="session__head">
         <span class="session__name">{{ session?.name ?? "" }}</span>
         <span v-if="session" class="session__status">
-          <StatusDot :status="shownStatus(session)" />
-          {{ statusText(shownStatus(session)) }}
+          <StatusDot :status="shownStatus(session)" :stalled="session.stalled" />
+          {{ session.stalled ? t("status.stalled") : statusText(shownStatus(session)) }}
           <span v-if="session.native" class="muted">· {{ t("session.native") }}</span>
         </span>
       </div>

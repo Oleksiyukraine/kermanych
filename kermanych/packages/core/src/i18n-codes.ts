@@ -61,6 +61,8 @@ export type NoticeCode =
   // supervisor.service.ts — the machine resource profile (docs/specs/2026-10-21-machine-resource-profile.md):
   | "slot_wait" // supervisor.service.ts — a message is accepted but waits for an agent slot (params: { running, limit })
   | "slot_wait_background" // supervisor.service.ts — the same, while scheduled runs hold some of the running slots (params: { running, limit, background })
+  | "message_undelivered" // supervisor.service.ts — a message that waited for a slot could not be delivered (params: { reason })
+  | "message_undelivered_images" // … and its images were lost with a restart, so only the text can go again (params: { reason, count })
   | "watchdog_killed" // watchdog.service.ts — the watchdog killed an agent command at critical memory pressure (params: { command, size })
   // supervisor.service.ts — worktree setup (docs/specs/2026-12-02-worktree-setup.md):
   | "worktree_setup_wait" // supervisor.service.ts — a message is accepted but waits for the worktree setup to finish (params: none)
@@ -344,6 +346,8 @@ export const NOTICE_CODES = [
   "project_dir_missing",
   "slot_wait",
   "slot_wait_background",
+  "message_undelivered",
+  "message_undelivered_images",
   "watchdog_killed",
   "worktree_setup_wait",
   "worktree_setup_failed",

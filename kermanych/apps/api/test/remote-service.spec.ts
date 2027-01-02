@@ -294,6 +294,30 @@ describe("presence", () => {
 describe("push (decision 4)", () => {
   const sub = (endpoint: string) => ({ endpoint, expirationTime: null, keys: { p256dh: "p", auth: "a" } });
 
+  it("pushes a stalled turn once, a «Тестування» run's too, which the phone does not list", async () => {
+    const t = make();
+    const d = t.registry.addRemoteDevice("phone", "hash");
+    t.registry.setRemoteDevicePush(d.id, sub("https://push.example/1"));
+    t.rows.current = [session({ id: "a" }), session({ id: "run", kind: "review", tester: true, testRun: "r1" }), session({ id: "chat", kind: "chat" })];
+    await turnOn(t);
+    setPresence(() => "away");
+    const update = (id: string, over: Partial<Session> = {}) => {
+      const s = { ...t.rows.current.find((x) => x.id === id)!, ...over };
+      t.rows.current = t.rows.current.map((x) => (x.id === id ? s : x));
+      t.events$.next({ type: "session_update", session: s });
+    };
+    update("a", { stalled: true });
+    update("a", { stalled: true, contextPercent: 12 });
+    expect(t.pushes.map((p) => p.payload)).toEqual([{ sessionId: "a", project: "Shop", title: "a", kind: "stalled" }]);
+    // The turn moved, then hung again.
+    update("a", { stalled: undefined });
+    update("a", { stalled: true });
+    expect(t.pushes).toHaveLength(2);
+    update("run", { stalled: true });
+    update("chat", { stalled: true });
+    expect(t.pushes.map((p) => p.payload).slice(2)).toEqual([{ sessionId: "run", project: "Shop", title: "run", kind: "stalled", unlisted: true }]);
+  });
+
   it("pushes a question or a failure of a listed session only while the operator is away", async () => {
     const t = make();
     const d = t.registry.addRemoteDevice("phone", "hash");

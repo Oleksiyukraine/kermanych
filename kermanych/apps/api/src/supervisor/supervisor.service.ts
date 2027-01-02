@@ -75,6 +75,9 @@ import {
   turnErrorOf,
   TURN_ERROR_UNKNOWN,
   turnFailed,
+  silentMs,
+  STALL_NOTIFY_MS,
+  type UndeliveredMessage,
   type TurnError,
   type LimitStopMessage,
   limitClock,
@@ -481,6 +484,8 @@ type Live = {
   // The operator stopped the child (stopSession). omp closes an aborted tool call on its way down,
   // and that frame puts `live.status` back to `thinking`: the exit is told by this instead.
   operatorStop?: boolean;
+  // omp waits before it repeats a failed model request, until then (ms): its silence is on purpose.
+  retryAt?: number;
 };
 
 // The longest message an operator trigger's pattern is run against. Operator patterns arrive
@@ -533,21 +538,23 @@ const humanStepClosed = () => new CodedError("human_step_closed", "Цей кро
 // Kermanych's own, folded like the row it becomes (docs/specs/2026-12-22-collapse-kermanych-instructions.md).
 // `dropped`: the sender keeps the text itself and sends it again after a restart, so the row does
 // not hold it; called when the wait ends without the message being sent (a stop, a finish, a delete).
-type ParkedMessage = { text: string; images?: ImageInput[]; kermanych?: boolean; dropped?: () => void };
+// `launch`: the opening prompt of an agent that has not started yet.
+type ParkedMessage = { text: string; images?: ImageInput[]; kermanych?: boolean; dropped?: () => void; launch?: true };
+
+// A parked call. `run` replays the WHOLE original one — a launch spawns with its fork handle, images
+// and opening prompt, «Створити ПР» re-arms its flags after the send — not just the text.
+type ParkedJob = { run: () => Promise<unknown>; message?: ParkedMessage };
+
+// What the operator loses if the call fails: a message of theirs, or the prompt an agent starts with.
+const carriesOperatorsText = ({ message }: ParkedJob): boolean => !!message && (!!message.launch || !message.kermanych);
 
 // One agent waiting for a slot (docs/specs/2026-10-21-machine-resource-profile.md, decision 5).
 type SlotWaiter = {
   // Enqueue time (ms), persisted as `slot_queued_at`: the FIFO order, across restarts too.
   at: number;
-  // The parked calls, replayed in order once a slot is granted. Each replays its WHOLE original
-  // call — a launch spawns with its fork handle, images and opening prompt, «Створити ПР» re-arms
-  // its flags after the send — not just the text.
-  jobs: (() => Promise<unknown>)[];
-  // The texts it waits to send: the persisted `pending_prompt`. Images ride only in `jobs`
-  // (memory): base64 does not belong in the registry, so after a restart the text goes alone.
-  texts: string[];
-  // The `dropped` of the messages that have one.
-  dropped: (() => void)[];
+  // The parked calls, replayed in order once a slot is granted. Images ride only here (memory):
+  // base64 does not belong in the registry, so after a restart the text goes alone.
+  jobs: ParkedJob[];
   // What the log shows meanwhile (the messages, «чекає на слот»). Never in a Live's transcript:
   // appendEntry needs a Live, and the real rows are appended when the delivery runs.
   entries: TranscriptEntry[];
@@ -560,6 +567,13 @@ type SlotWaiter = {
   // `pending_prompt`: the row's `turnOpenAt` is what the next start reads.
   cut: boolean;
 };
+
+// The persisted `pending_prompt` of a wait: the texts it is to send. Undefined for a cut turn with
+// no message; an image-only message leaves an empty one, which still says that the session waits.
+function waitingText({ jobs, cut }: Pick<SlotWaiter, "jobs" | "cut">): string | undefined {
+  const texts = jobs.flatMap(({ message }) => (message && !message.dropped && message.text.trim() ? [message.text] : []));
+  return !cut || texts.length ? texts.join("\n\n") : undefined;
+}
 
 // «Перевірка перед ПР» in flight (docs/specs/2026-12-22-agent-team-workflow.md), by the checked
 // session. Memory only (decision 20): the check's row is saved on every move, but the pipeline
@@ -814,6 +828,13 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
   // passes the gate again inside the hold that started it.
   private waiting = new Map<string, SlotWaiter>();
   private slotHolds = new Map<string, number>();
+  // The failed calls behind each row's `undelivered`, as they were parked — images and all — so
+  // sending again repeats them whole. Memory only: after a restart the row's text is what is left.
+  private undelivered = new Map<string, ParkedJob[]>();
+  // The sessions whose undelivered message is on its way again (resendUndelivered).
+  private resending = new Set<string>();
+  // Why a session whose waiting call failed rests at `error`, for a row with no Live to say it (merge).
+  private startErrors = new Map<string, string>();
   // The pid each session is tracked under by the memory watchdog.
   private tracked = new Map<string, number>();
   // The pid of each native harness whose spawn was seen but which has not reported since.
@@ -911,6 +932,10 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
   // docs/specs/2026-12-17-performance-16gb.md, decision 3).
   private static readonly IDLE_STOP_STATUSES: readonly SessionStatus[] = ["done", "in_review", "paused_limit", "stopped", "waiting_input", "conflict", "error"];
   private reaper?: NodeJS.Timeout;
+  // The watchdog of silent turns (stallTick), and when it last looked.
+  private static readonly STALL_TICK_MS = 15_000;
+  private stallTimer?: NodeJS.Timeout;
+  private stallTickAt = 0;
   // The chat pools' children count toward the resident cap too (capResident).
   private unwatchChats?: () => void;
   // How long a managed child may take to greet (`ready`). omp loads its config, skill library,
@@ -1023,7 +1048,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
       }
       this.keepShots(e.sessionId, e.transcript.shots);
       for (const [callId, lines] of e.transcript.full) this.toolDetails.put(e.sessionId, callId, lines);
-      this.events.next({ type: "transcript_reset", sessionId: e.sessionId, entries: e.transcript.entries });
+      this.events.next({ type: "transcript_reset", sessionId: e.sessionId, entries: this.withUndelivered(e.sessionId, e.transcript.entries) });
       // A native turn's end is this re-read of the harness's own history — the native
       // counterpart of a managed terminal `agent_end`, and the whole transcript besides.
       void this.queueTaskReport(e.sessionId, e.transcript.entries);
@@ -1184,6 +1209,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     // «Пауза на ліміті»: due paused sessions are continued within half a minute of their time.
     this.limitTimer = setInterval(() => this.limitTick(), 30_000);
     this.limitTimer.unref();
+    this.stallTickAt = Date.now();
+    this.stallTimer = setInterval(() => this.stallTick(), SupervisorService.STALL_TICK_MS);
+    this.stallTimer.unref();
     // From rows the GC has repaired: a `queued` launch is replayed only once its row names its
     // worktree again (restoreSlotQueue skips one without), so restoring first would leave it
     // waiting until the next start.
@@ -1209,6 +1237,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     clearInterval(this.reaper);
     this.unwatchChats?.();
     clearInterval(this.limitTimer);
+    clearInterval(this.stallTimer);
     for (const run of this.minionRuns.values()) this.clearMinionClock(run);
     for (const run of this.scheduleRuns.values()) clearTimeout(run.capTimer);
     await Promise.allSettled(
@@ -1236,6 +1265,27 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
       if (this.resuming.has(id) || l.humanStep?.terminalId) continue;
       if ((l.live.lastEventAt ?? now) > cutoff) continue;
       this.idleStop(id, l);
+    }
+  }
+
+  // Mark every turn silent past STALL_NOTIFY_MS (docs/specs/2026-12-31-queued-prompt-failure-stall-watchdog.md):
+  // the update that carries the mark is what the desktop and the phone notify on, once per stall —
+  // only the turn's next event takes the mark off (onRpcEvent), or its end. Nothing is restarted.
+  // While the machine sleeps nothing can come from the provider, so a gap between two ticks is not
+  // the turn's silence: its clock starts over. Native sessions have no clock: a harness's hooks are
+  // silent for as long as the model thinks.
+  private stallTick(now = Date.now()): void {
+    const slept = now - this.stallTickAt > 4 * SupervisorService.STALL_TICK_MS;
+    this.stallTickAt = now;
+    if (this.destroyed) return;
+    for (const [id, l] of this.map) {
+      if (l.live.stalled || !l.rpc.isAlive()) continue;
+      const silence = silentMs(l.live, now);
+      if (slept && silence) l.live.lastEventAt = now;
+      else if (silence >= STALL_NOTIFY_MS) {
+        l.live.stalled = true;
+        this.pushUpdate(id);
+      }
     }
   }
 
@@ -1341,6 +1391,10 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
       const l: Partial<Session> = this.map.get(s.id)?.live ?? {};
       merged = { ...s, ...l, status: l.status ?? s.status };
       const reason = turnFailed(merged) ? this.holdReasons.get(s.id) : undefined;
+      if (reason) merged.error = reason;
+    }
+    if (merged.status === "error" && !merged.error) {
+      const reason = this.startErrors.get(s.id) ?? s.undelivered?.reason;
       if (reason) merged.error = reason;
     }
     // A form or step kept through a restart: the session waits on the operator until it is
@@ -1538,19 +1592,24 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
       await op();
       return true;
     }
-    const limit = this.resources?.active()?.agents;
-    const free =
-      !this.waiting.has(s.id) &&
-      (this.holdsSlot(s) ||
-        limit === undefined ||
-        (this.slotCounts().running < limit &&
-          (!this.background(s.id) || (this.waiting.size === 0 && this.backgroundRunning() < this.backgroundCap(limit)))));
-    if (!free) {
+    if (!this.slotFree(s)) {
       this.park(s.id, replay, message);
       return false;
     }
     await this.inSlot(s.id, op);
     return true;
+  }
+
+  // Whether a session that takes a slot may start a turn now: it holds one, or one is free for it.
+  private slotFree(s: Session): boolean {
+    const limit = this.resources?.active()?.agents;
+    return (
+      !this.waiting.has(s.id) &&
+      (this.holdsSlot(s) ||
+        limit === undefined ||
+        (this.slotCounts().running < limit &&
+          (!this.background(s.id) || (this.waiting.size === 0 && this.backgroundRunning() < this.backgroundCap(limit)))))
+    );
   }
 
   // Hold an agent slot for the session across `op`: the granted half of withSlot, and a minion
@@ -1579,23 +1638,18 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
   // hold, the ones «Запустити зараз» is worth skipping. `cut`: see SlotWaiter.
   private park(
     id: string,
-    job: () => Promise<unknown>,
+    run: () => Promise<unknown>,
     message?: ParkedMessage,
     at = Date.now(),
     background = this.background(id),
     cut = false,
   ): void {
     const first = !this.waiting.has(id);
-    const w = this.waiting.get(id) ?? { at, jobs: [], texts: [], dropped: [], entries: [], background, cut };
+    const w: SlotWaiter = this.waiting.get(id) ?? { at, jobs: [], entries: [], background, cut };
     this.waiting.set(id, w);
-    w.jobs.push(job);
+    w.jobs.push({ run, ...(message ? { message } : {}) });
     const added: TranscriptEntry[] = [];
-    if (message) {
-      // Only text is persisted: an image-only message has nothing a restart could replay.
-      if (message.dropped) w.dropped.push(message.dropped);
-      else if (message.text.trim()) w.texts.push(message.text);
-      if (message.text.trim() || message.images?.length) added.push(this.userEntry(message.text, message.images, { kermanych: message.kermanych }));
-    }
+    if (message && (message.text.trim() || message.images?.length)) added.push(this.userEntry(message.text, message.images, { kermanych: message.kermanych }));
     if (first) {
       const { running } = this.slotCounts();
       const limit = this.resources?.active()?.agents ?? 0;
@@ -1614,34 +1668,43 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     }
     w.entries.push(...added);
     for (const entry of added) this.events.next({ type: "transcript_append", sessionId: id, entry });
-    if (!w.cut || w.texts.length) this.registry.setPendingPrompt(id, w.texts.join("\n\n"), w.at);
+    const text = waitingText(w);
+    if (text !== undefined) this.registry.setPendingPrompt(id, text, w.at);
     this.pushUpdate(id);
   }
 
-  // Take a session off the wait — it starts, stops or goes away: its pending message leaves the
-  // row, and the client's log loses the «чекає на слот» rows (the real ones follow if it runs).
+  // Take a session off the wait — it starts, stops or goes away: the client's log loses the «чекає
+  // на слот» rows (the real ones follow if it runs), and unless it `runs` its pending message leaves
+  // the row; a run takes it off once it is delivered (runJobs).
   private unpark(id: string, runs = false): SlotWaiter | undefined {
     const w = this.waiting.get(id);
     if (!w) return undefined;
     this.waiting.delete(id);
-    if (!runs) for (const dropped of w.dropped) dropped();
+    if (!runs) {
+      for (const { message } of w.jobs) message?.dropped?.();
+      this.registry.setPendingPrompt(id, undefined);
+    }
+    this.resetLog(id);
+    return w;
+  }
+
+  // Send the clients the session's log anew, as opening it would read it.
+  private resetLog(id: string): void {
     const s = this.registry.getSession(id);
-    if (!s) return w;
-    this.registry.setPendingPrompt(id, undefined);
+    if (!s) return;
     if (s.native)
       void this.sessionTranscript(id)
         .then((entries) => this.events.next({ type: "transcript_reset", sessionId: id, entries }))
         .catch(() => {});
     // A parked launch has no conversation yet: an empty log, not the dormant notice whose
     // «send a message» does not apply to an agent that is about to start.
-    else if (!this.map.has(id) && s.status === "queued") this.events.next({ type: "transcript_reset", sessionId: id, entries: [] });
+    else if (!this.map.has(id) && s.status === "queued") this.events.next({ type: "transcript_reset", sessionId: id, entries: this.undeliveredEntries(s) });
     else if (this.map.has(id)) this.events.next({ type: "transcript_reset", sessionId: id, entries: this.getTranscript(id) });
     // No child: the log is the session file's, as opening the session read it.
     else
       void this.sessionTranscript(id)
         .then((entries) => this.events.next({ type: "transcript_reset", sessionId: id, entries }))
         .catch(() => {});
-    return w;
   }
 
   // Start waiting sessions, operators' first, while slots are free; background runs only up to
@@ -1673,20 +1736,192 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     for (const id of this.waiting.keys()) this.pushUpdate(id);
   }
 
-  // Grant the session its slot and replay its parked calls in order. Nobody awaits them any more
-  // (the HTTP request that parked them returned long ago), so a failure is logged; the replayed
-  // call itself already put its own error state on the session.
+  // Grant the session its slot and replay its parked calls in order.
   private async runWaiter(id: string): Promise<void> {
     const w = this.unpark(id, true);
-    if (!w) return;
+    if (w) await this.runJobs(id, w);
+  }
+
+  // The calls of a wait that is over, in a slot. Nobody awaits them any more (the HTTP request that
+  // parked them returned long ago), so a failure settles the session itself (replayFailed). A text
+  // stays on the row until its call is through: an app that quits or crashes in between replays it
+  // at the next start. After a failure the operator's later messages are held back with the failed
+  // one: the agent must not read them without it, nor start on them without its task.
+  // `resend`: they are the row's undelivered message, which stays there until they are through, so
+  // the operator sees it all the way, and a quit in between leaves it to him.
+  private async runJobs(id: string, w: Pick<SlotWaiter, "at" | "jobs" | "cut">, resend = false): Promise<void> {
     this.slotHolds.set(id, (this.slotHolds.get(id) ?? 0) + 1);
+    this.startErrors.delete(id);
     this.pushUpdate(id);
+    const lost: ParkedJob[] = [];
+    let failure: string | undefined;
     try {
-      for (const job of w.jobs)
-        await job().catch((err: unknown) => console.warn(`[supervisor] a call that waited for a slot failed for session ${id}: ${(err as Error).message}`));
+      for (const [i, job] of w.jobs.entries()) {
+        if (failure !== undefined && carriesOperatorsText(job)) {
+          lost.push(job);
+          continue;
+        }
+        try {
+          await job.run();
+        } catch (err) {
+          // Cut short by the app quitting: not a failure, and the row still waits.
+          if (this.destroyed) return;
+          failure ??= (err as Error).message;
+          console.warn(`[supervisor] a call that waited for a slot failed for session ${id}: ${(err as Error).message}`);
+          if (carriesOperatorsText(job)) lost.push(job);
+        }
+        // Not over a wait the session has begun meanwhile (a new worktree setup): that one wrote its own.
+        const left = [...lost, ...w.jobs.slice(i + 1)];
+        if (!resend && !this.waiting.has(id)) this.registry.setPendingPrompt(id, left.length ? waitingText({ jobs: left, cut: w.cut }) : undefined, w.at);
+      }
+      if (failure !== undefined) this.replayFailed(id, lost, failure, w.at, resend);
+      else if (resend) this.discardUndelivered(id);
     } finally {
       this.release(id);
     }
+  }
+
+  // A call that waited has failed (docs/specs/2026-12-31-queued-prompt-failure-stall-watchdog.md):
+  // the operator's text it carried stays with the session as `undelivered`, and a session with no
+  // process rests at `error` with the reason, whatever its row said while it waited. An unattended run
+  // it belonged to has failed; a scheduled one is retired with its worktree, so its prompt is not kept.
+  private replayFailed(id: string, lost: ParkedJob[], reason: string, at: number, resend: boolean): void {
+    if (!this.waiting.has(id)) this.registry.setPendingPrompt(id, undefined);
+    const s = this.registry.getSession(id);
+    if (!s || s.status === "merged" || this.retiring.has(id)) return;
+    if (lost.length && !this.scheduleRuns.has(id)) this.keepUndelivered(s, lost, reason, at, resend);
+    if (!this.map.get(id)?.rpc.isAlive() && !this.native?.isRunning(id)) {
+      this.startErrors.set(id, reason);
+      this.restAtError(id, s);
+      this.onMinionDeath(id, reason, false);
+      this.endScheduleRun(id, { outcome: "failed", detail: reason });
+    } else this.pushUpdate(id);
+    this.resetLog(id);
+  }
+
+  // A session that would not start rests at `error`. That takes the place of the `stopped` or
+  // `paused_limit` that said its work is unfinished, so the row keeps saying it (`restartHold`).
+  // `s`: the row as it was before the attempt.
+  private restAtError(id: string, s: Session): void {
+    this.closeTurn(id);
+    if ((s.status === "stopped" || s.status === "paused_limit" || s.turnOpenAt !== undefined) && !s.restartHold) this.holdTurn(id, "unfinished");
+    this.registry.updateSession(id, { status: "error" });
+    this.pushUpdate(id);
+  }
+
+  // ── Undelivered messages ────────────────────────────────────────────────────────────────────
+
+  // Added to what an earlier failure left, so one action sends everything in order — unless this is
+  // what is left of that very message (`resend`).
+  private keepUndelivered(s: Session, jobs: ParkedJob[], reason: string, at: number, resend: boolean): void {
+    const before = s.undelivered;
+    const kept = before ? this.undeliveredJobs(s, before) : [];
+    const all = resend ? jobs : [...kept, ...jobs];
+    const imagesOf = (list: ParkedJob[]) => list.reduce((n, j) => n + (j.message?.images?.length ?? 0), 0);
+    // The ones a restart has already cost stay counted.
+    const images = (before?.images ?? 0) - imagesOf(kept) + imagesOf(all);
+    this.undelivered.set(s.id, all);
+    this.registry.setUndelivered(s.id, {
+      text: waitingText({ jobs: all, cut: false }) ?? "",
+      at: before?.at ?? new Date(at).toISOString(),
+      reason,
+      ...(images ? { images } : {}),
+      ...(all.some((j) => j.message?.launch) ? { launch: true as const } : {}),
+    });
+  }
+
+  private dropUndelivered(id: string): void {
+    this.undelivered.delete(id);
+    this.registry.setUndelivered(id, undefined);
+  }
+
+  // The calls that send it again: the original ones, or after a restart one made of the row's text.
+  private undeliveredJobs(s: Session, u: UndeliveredMessage): ParkedJob[] {
+    return this.undelivered.get(s.id) ?? [this.replayOf(s, u.text, u.launch === true)];
+  }
+
+  // A parked call rebuilt from the row, whose images did not survive the restart: a launch that never
+  // started, or a message to the agent — the operator's: that is what nearly every one is, and its
+  // triggers and helpers never ran.
+  private replayOf(s: Session, text: string, launch: boolean): ParkedJob {
+    const id = s.id;
+    if (!launch) return { run: () => this.deliver(id, text, this.turnRunning(s) ? "follow_up" : "prompt", undefined, true), message: { text } };
+    return {
+      run: s.tester === true ? () => this.startTester(s, this.testerCwd(s), text, true) : () => this.relaunch(id, text),
+      message: { text, kermanych: s.tester === true, launch: true },
+    };
+  }
+
+  // «Надіслати ще раз»: the undelivered message goes the way it went before, waiting for a slot when
+  // none is free. Another failure leaves it undelivered again, on the session this returns.
+  async resendUndelivered(id: string): Promise<Session> {
+    const s = this.registry.getSession(id);
+    if (!s) throw new Error("session not found");
+    this.refuseRetiring(id);
+    const u = s.undelivered;
+    if (!u || this.resending.has(id) || s.archived || s.status === "merged") throw new Error("there is no undelivered message to send");
+    const w = { at: Date.parse(u.at), jobs: this.undeliveredJobs(s, u), cut: false };
+    this.attendMinionRun(id);
+    if (this.setup?.running(id) || (this.countsForSlot(s) && !this.slotFree(s))) {
+      // It waits like any message from here; a launch's row says so, so a restart launches it.
+      this.dropUndelivered(id);
+      if (u.launch) this.registry.updateSession(id, { status: "queued" });
+      for (const j of w.jobs) this.park(id, j.run, j.message, w.at);
+      this.resetLog(id);
+    } else {
+      this.resending.add(id);
+      try {
+        await this.runJobs(id, w, true);
+      } finally {
+        this.resending.delete(id);
+      }
+    }
+    const after = this.registry.getSession(id);
+    if (!after) throw new Error("session not found");
+    return this.merge(after);
+  }
+
+  // «Прибрати»: the operator does not need the message sent any more. Or it is through.
+  discardUndelivered(id: string): Session {
+    const s = this.registry.getSession(id);
+    if (!s) throw new Error("session not found");
+    this.dropUndelivered(id);
+    this.resetLog(id);
+    this.pushUpdate(id);
+    return this.merge(this.registry.getSession(id) ?? s);
+  }
+
+  // The undelivered message as the log shows it: the operator's own row, marked, and why it did not
+  // go. Synthesised where the log is built, so fixed ids are enough.
+  private undeliveredEntries(s: Session): TranscriptEntry[] {
+    const u = s.undelivered;
+    if (!u) return [];
+    const at = Date.parse(u.at);
+    const images = this.undelivered.get(s.id)?.flatMap((j) => j.message?.images ?? []) ?? [];
+    const gone = (u.images ?? 0) - images.length;
+    const notice: Notice =
+      gone > 0
+        ? { text: `Повідомлення не доставлено: ${u.reason}. Зображення (${gone}) не пережили перезапуск — ще раз піде лише текст.`, code: "message_undelivered_images", params: { reason: u.reason, count: gone } }
+        : { text: `Повідомлення не доставлено: ${u.reason}`, code: "message_undelivered", params: { reason: u.reason } };
+    const row: TranscriptEntry = {
+      kind: "user_text", id: "undelivered", at, text: u.text, undelivered: true,
+      ...(images.length ? { images: images.map((i) => `data:${i.mimeType};base64,${i.data}`) } : {}),
+      ...(s.tester ? { from: "kermanych" as const } : {}),
+    };
+    return [
+      // A launch with no opening prompt (a chat promoted as it is) has nothing to show but the reason.
+      ...(u.text.trim() || u.images ? [row] : []),
+      { kind: "notice", id: "undelivered-reason", at, level: "error", text: notice.text, code: notice.code, params: notice.params },
+    ];
+  }
+
+  // …at its own time in the conversation, so what came later stays below it.
+  private withUndelivered(id: string, entries: TranscriptEntry[]): TranscriptEntry[] {
+    const s = this.registry.getSession(id);
+    if (!s?.undelivered) return entries;
+    const rows = this.undeliveredEntries(s);
+    const i = entries.findLastIndex((e) => e.at <= rows[0]!.at) + 1;
+    return [...entries.slice(0, i), ...rows, ...entries.slice(i)];
   }
 
   // «Запустити зараз»: start a waiting session past the limit, this once.
@@ -1703,13 +1938,14 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
   // App restart: the previous process's waiting sessions wait again, in their original order —
   // every agent row holding a pending prompt, plus a managed launch left `queued` that never got
   // a child (no session handle: one that had a child crashed mid-turn, and is not a launch to
-  // repeat). A `queued` row is a parked launch, any other a parked message (replayed as the
-  // operator's: that is what nearly every one is, and its triggers and helpers never ran). A
-  // parked launch with `schedule` is a scheduled run's and waits behind the operator again.
+  // repeat). A `queued` row is a parked launch, any other a parked message. A parked launch with
+  // `schedule` is a scheduled run's and waits behind the operator again. An undelivered message
+  // stays where it is: only the operator sends it — unless images were all it had.
   private restoreSlotQueue(): void {
     const queuedAt = this.registry.slotQueuedAt();
     const at = (s: Session) => queuedAt.get(s.id) ?? Date.parse(s.createdAt);
     const rows = this.registry.listSessions().filter((s) => {
+      if (s.undelivered && !s.undelivered.text.trim() && !s.undelivered.launch) this.dropUndelivered(s.id);
       // A «Синергія» launch takes no slot, but waits here for a setup run again (decision 11).
       if ((!this.countsForSlot(s) && s.worktreeSetup?.state !== "running") || this.waiting.has(s.id) || this.managedClaude(s) || this.retiring.has(s.id)) return false;
       // A «Тестувальник» run waits with its whole opening prompt on the row (runTester parks it
@@ -1725,14 +1961,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
       return !s.native && s.status === "queued" && !s.ompSessionFile && (!s.worktree || !!s.worktreePath);
     });
     for (const s of rows.sort((a, b) => at(a) - at(b))) {
-      const text = s.pendingPrompt ?? s.task;
-      const job =
-        s.tester === true
-          ? () => this.startTester(s, this.testerCwd(s), text)
-          : s.status === "queued"
-            ? () => this.relaunch(s.id, text)
-            : () => this.deliver(s.id, text, "prompt", undefined, true);
-      this.park(s.id, job, { text, kermanych: s.tester === true }, at(s), !!s.schedule && s.status === "queued");
+      const { run, message } = this.replayOf(s, s.pendingPrompt ?? s.task, s.tester === true || s.status === "queued");
+      this.park(s.id, run, message, at(s), !!s.schedule && s.status === "queued");
     }
     // Started once the api listens, not here: a native harness is handed the api's port, and a
     // managed child its `kermanych` MCP server. The turns the restart cut join the queue then, when
@@ -2960,10 +3190,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     // the run ended and a slot is free), so the launch request does not wait minutes for it.
     // A «Розбір знахідок» only reads the code: it needs no dependencies.
     if (worktree && !session.findingsTriage && (await this.setup?.start(id)))
-      this.park(id, () => this.deferredLaunch(id, () => this.spawnLaunched(this.registry.getSession(id) ?? saved, project, plan, false)), {
-        text: firstPrompt,
-        images,
-      });
+      this.park(id, () => this.spawnLaunched(this.registry.getSession(id) ?? saved, project, plan, false), { text: firstPrompt, images, launch: true });
     else if (opts.direct) await this.inSlot(id, () => this.spawnLaunched(saved, project, plan, true));
     else
       await this.withSlot(
@@ -2971,8 +3198,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
         () => this.spawnLaunched(saved, project, plan, true),
         // Replayed with everything this call had (fork handle, images, opening prompt) but not its
         // git: that is done. A row restored after a restart takes the relaunch path instead.
-        () => this.deferredLaunch(id, () => this.spawnLaunched(this.registry.getSession(id) ?? saved, project, plan, false)),
-        { text: firstPrompt, images },
+        // A failure then lands on the row (replayFailed), with the worktree kept.
+        () => this.spawnLaunched(this.registry.getSession(id) ?? saved, project, plan, false),
+        { text: firstPrompt, images, launch: true },
       );
     return this.merge(this.registry.getSession(id) ?? saved);
   }
@@ -3145,23 +3373,6 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     return out;
   }
 
-  // A launch replayed after waiting for a slot has nobody awaiting it, so a failure lands on the
-  // row: `error`, with the worktree kept — the next message starts the agent there. A scheduled
-  // run that fails so has ended: ScheduleService records it and retires the worktree.
-  private async deferredLaunch(id: string, spawn: () => Promise<unknown>): Promise<void> {
-    try {
-      await spawn();
-    } catch (err) {
-      console.warn(`[supervisor] launch of session ${id} failed after waiting for a slot: ${(err as Error).message}`);
-      // A launch cut short by the app quitting is not a failure: the row still waits, and the
-      // next start replays it.
-      if (this.destroyed || !this.registry.getSession(id)) return;
-      this.registry.updateSession(id, { status: "error" });
-      this.pushUpdate(id);
-      this.endScheduleRun(id, { outcome: "failed", detail: (err as Error).message });
-    }
-  }
-
   // A parked launch restored after an api restart: its git is done, only the spawn is left. The
   // fork handle is the row's own — a promoted chat keeps its conversation there until the
   // agent's first child records one; images did not survive the restart.
@@ -3171,7 +3382,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     this.refuseManagedClaude(s);
     const project = this.boundProject(s.projectId);
     const fork = s.native ? undefined : s.ompSessionFile;
-    await this.deferredLaunch(id, () => this.spawnLaunched(s, project, { firstPrompt, staleFrom: "", ...(fork ? { fork } : {}) }, false));
+    await this.spawnLaunched(s, project, { firstPrompt, staleFrom: "", ...(fork ? { fork } : {}) }, false);
   }
 
   // The opening text the MODEL receives (docs/specs/2026-10-08-deep-analysis-task.md). An
@@ -4044,10 +4255,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
       model,
       effort: settings.effort || TESTER_DEFAULT_EFFORT,
     });
-    // Run now in a free slot, or replayed by the queue when one frees up.
-    const start = () => this.startTester(child, cwd, prompt);
-    // The prompt rides the wait so an api restart can start the run (restoreSlotQueue).
-    await this.withSlot(child, start, start, { text: prompt, kermanych: true });
+    // Run now in a free slot, or replayed by the queue when one frees up. The prompt rides the wait
+    // so an api restart can start the run (restoreSlotQueue).
+    await this.withSlot(child, () => this.startTester(child, cwd, prompt), () => this.startTester(child, cwd, prompt, true), { text: prompt, kermanych: true, launch: true });
     this.pushUpdate(child.id);
     return this.merge(child);
   }
@@ -4061,7 +4271,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
   }
 
   // Spawn a tester child with its opening prompt; a failed spawn removes the row like «Ревізор».
-  private async startTester(child: Session, cwd: string, prompt: string): Promise<void> {
+  // `waited`: nobody awaits this start any more, so the row stays to say that it failed (replayFailed).
+  private async startTester(child: Session, cwd: string, prompt: string, waited = false): Promise<void> {
     if (!this.registry.getSession(child.id)) return; // discarded while it waited
     const configPath = await this.ompSkills(child, cwd, child.id);
     const extensionPath = await this.ompTriggers(child, cwd, child.id);
@@ -4080,8 +4291,10 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
       this.toolDetails.dropSession(child.id);
       this.skillLabels.delete(child.id);
       this.browser?.revoke(child.id);
-      this.registry.removeSession(child.id);
-      this.events.next({ type: "session_removed", sessionId: child.id });
+      if (!waited) {
+        this.registry.removeSession(child.id);
+        this.events.next({ type: "session_removed", sessionId: child.id });
+      }
       throw err;
     }
   }
@@ -4417,9 +4630,12 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     // supervisor's OWN commands (chiefly the 2s get_state poll below), not agent progress:
     // counting them is what made a wedged turn invisible — the poll kept answering, so
     // lastEventAt never aged and the stall banner never fired. Only genuine agent events count
-    // here; refreshState keeps the heartbeat alive across long, event-quiet turns via isStreaming.
+    // here; refreshState moves the clock while omp is busy with what gives no events.
+    const stalled = l.live.stalled === true;
     if (e.type !== "response") {
       l.live.lastEventAt = Date.now();
+      l.live.stalled = undefined;
+      l.retryAt = e.type === "auto_retry_start" && "delayMs" in e && typeof e.delayMs === "number" ? Date.now() + e.delayMs : undefined;
       // Any agent event counts as activity, except per-token streaming deltas
       // (message_update) and subagent telemetry (subagent_*) — both arrive in bursts, and a
       // DB write per frame would amplify one long subagent run into sustained writes. The
@@ -4669,7 +4885,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     }
     if ((l.state.status === "thinking" || l.state.status === "tool") && !l.poll)
       l.poll = setInterval(() => this.refreshState(id), 2000);
-    if (before !== l.state.status || e.type === "tool_execution_start" || spent) this.pushUpdate(id);
+    if (before !== l.state.status || e.type === "tool_execution_start" || spent || (stalled && !l.live.stalled)) this.pushUpdate(id);
     // A settled turn adds a child outside a running turn: the resident cap may stop another.
     if (ACTIVE_STATUSES.includes(before) && !ACTIVE_STATUSES.includes(l.state.status)) this.capResident();
     // The questionnaire and the step open once their tool row is in the log, and close with that tool.
@@ -4800,18 +5016,22 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
       const st = await l.rpc.getState();
       l.live.contextPercent = st.contextUsage?.percent;
       l.live.todoPhases = st.todoPhases;
-      // isStreaming is true for the whole active turn — thinking, model streaming, AND
-      // minutes-long tool calls — and flips false only when the agent run ends. Treat it as the
-      // real progress heartbeat: a busy-but-event-quiet turn (e.g. a long subagent) stays fresh,
-      // so it never trips a false stall; a turn that ended without a terminal agent_end reaching
-      // us (a stalled provider stream) lets lastEventAt age so the UI surfaces the stall + restart.
-      if (st.isStreaming) {
-        l.live.lastEventAt = Date.now();
+      // `isStreaming` says that a run is active, not that it moves: omp reports it for as long as it
+      // awaits a provider that went silent (docs/specs/2026-12-31-queued-prompt-failure-stall-watchdog.md,
+      // «What omp does»). So it stamps the row's activity and leaves the silence clock alone.
+      if (st.isStreaming)
         try {
           this.registry.touchSession(id);
         } catch {
           /* bookkeeping only */
         }
+      // The clock moves only while omp is busy with what gives no events by nature: a tool that runs
+      // (minutes of a test suite, a subagent), a compaction, a wait before a retry, and a background
+      // job the agent has ended its run to wait for — a `bash` past a minute goes there by itself.
+      const quiet = st.isStreaming ? l.toolStarted.size > 0 || st.isCompacting === true : st.hasPendingAsyncWork === true;
+      if (quiet || Date.now() < (l.retryAt ?? 0)) {
+        l.live.lastEventAt = Date.now();
+        l.live.stalled = undefined;
       }
       let row = this.registry.getSession(id);
       if (!row) return;
@@ -4853,8 +5073,10 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     const l = this.map.get(id);
     if (l?.rpc.isAlive()) {
       // A send or wake is activity: stamp it now so the idle reaper never stops a child we are
-      // about to write to — the child's own events only stamp lastEventAt once the turn starts.
-      l.live.lastEventAt = Date.now();
+      // about to write to — the child's own events only stamp lastEventAt once the turn starts. Not
+      // while a turn works: the reaper leaves it alone, and a message steered into a silent one is
+      // no sign of life.
+      if (!silentMs(l.live, Date.now())) l.live.lastEventAt = Date.now();
       return l;
     }
     if (l) {
@@ -6191,8 +6413,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
       await this.withSlot(
         session,
         () => this.spawnLaunched(session, project, plan, false),
-        () => this.deferredLaunch(id, () => this.spawnLaunched(this.registry.getSession(id) ?? session, project, plan, false)),
-        { text: prompt },
+        () => this.spawnLaunched(this.registry.getSession(id) ?? session, project, plan, false),
+        { text: prompt, launch: true },
       );
     } catch (err) {
       // Back to the prototype, unlinked: the next request resumes its conversation.
@@ -6753,6 +6975,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
 
     // Off the slot queue first, so nothing starts it while it is being torn down.
     this.unpark(id);
+    this.undelivered.delete(id);
+    this.startErrors.delete(id);
     this.dropKept(id);
     this.checks.delete(id);
     await this.endMinionRun(id);
@@ -8177,7 +8401,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     if (!row) return undefined;
     const s = this.merge(row);
     if (s.pendingPrompt !== undefined || s.slotWait) return "queued";
-    if (s.status === "waiting_input" || awaitsReply(s)) return "waiting";
+    if (s.status === "waiting_input" || awaitsReply(s) || s.undelivered) return "waiting";
     // A blocker «Ревізор» left open went into the pull request itself: who merged it has decided.
     if (s.minionResult?.outcome === "needs_decision" && s.minionResult.code !== "review_blocker") return "waiting";
     // `turnOpenAt` on a session at rest: a turn a restart cut, not continued yet.
@@ -8312,7 +8536,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
       for (const [callId, lines] of full) this.toolDetails.put(id, callId, lines);
       // A turn the restart cut and nothing continued says so after the history, and a native
       // agent waiting for a slot shows what it waits to send.
-      return [...entries, ...(s.restartHold ? [this.restartCutNotice(id, s.restartHold)] : []), ...(this.waiting.get(id)?.entries ?? [])];
+      return this.withUndelivered(id, [...entries, ...(s.restartHold ? [this.restartCutNotice(id, s.restartHold)] : []), ...(this.waiting.get(id)?.entries ?? [])]);
     }
     // A finished agent's worktree is gone and a backlog card never ran: their notices stay. A
     // finished branch, review or tester run never had a worktree of its own, and its conversation
@@ -8330,12 +8554,12 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     for (const [callId, lines] of full) this.toolDetails.put(id, callId, lines);
     // What a wake adds under the history (doResume), and the message a slot is awaited for.
     const kept = this.kept.get(id);
-    return [
+    return this.withUndelivered(id, [
       ...entries,
       ...(s.restartHold ? [this.restartCutNotice(id, s.restartHold)] : []),
       ...(kept ? [this.keptNotice(kept)] : []),
       ...(this.waiting.get(id)?.entries ?? []),
-    ];
+    ]);
   }
 
   // The conversation omp saved for a managed session, along its current branch — what a wake's
@@ -8355,13 +8579,15 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     // «чекає на слот» notice. Without a Live there is no history yet — not the dormant notice,
     // whose «send a message» the operator has just done.
     const w = this.waiting.get(id);
-    if (w) return [...(l?.transcript ?? []), ...w.entries];
-    if (l) return l.transcript;
+    if (w) return this.withUndelivered(id, [...(l?.transcript ?? []), ...w.entries]);
+    if (l) return this.withUndelivered(id, l.transcript);
     // Dormant: in the registry but no live process (e.g. after an api restart).
     const s = this.registry.getSession(id);
     // A form kept through the restart: the log says why it is there, not «send a message».
     const kept = this.kept.get(id);
-    if (s && kept) return [this.keptNotice(kept)];
+    if (s && kept) return this.withUndelivered(id, [this.keptNotice(kept)]);
+    // Nor when a message was sent and did not go.
+    if (s?.undelivered && s.status !== "merged") return this.undeliveredEntries(s);
     // A research starts its child with its first message (createChat): before it, an empty log.
     if (s?.kind === "chat" && !s.ompSessionFile && s.status !== "merged") return [];
     if (s) {
@@ -8816,25 +9042,15 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     // Stopped, finished or deleted while it waited.
     if (!row?.turnOpenAt) return;
     const n = (row.restartResumes ?? 0) + 1;
-    try {
-      await this.deliverNow(row, RESTART_RESUME_PROMPT, "prompt", undefined, false, {
-        notice: {
-          text: `Керманич перезапустився посеред ходу — агент продовжує роботу (${n} з ${RESTART_RESUME_MAX} автопродовжень поспіль).`,
-          code: "restart_resumed",
-          params: { n, max: RESTART_RESUME_MAX },
-        },
-      });
-    } catch (err) {
-      // Cut short by the app quitting again: the mark stays, and the next start tries once more.
-      if (this.destroyed) return;
-      // The session would not wake (doResume left it at `error`): nothing tries again, and a run
-      // that was in flight has failed.
-      const reason = (err as Error).message;
-      this.closeTurn(id);
-      this.onMinionDeath(id, reason, false);
-      this.endScheduleRun(id, { outcome: "failed", detail: reason });
-      throw err;
-    }
+    // A session that would not wake is settled by replayFailed: nothing tries again. Cut short by the
+    // app quitting again, the mark stays and the next start tries once more.
+    await this.deliverNow(row, RESTART_RESUME_PROMPT, "prompt", undefined, false, {
+      notice: {
+        text: `Керманич перезапустився посеред ходу — агент продовжує роботу (${n} з ${RESTART_RESUME_MAX} автопродовжень поспіль).`,
+        code: "restart_resumed",
+        params: { n, max: RESTART_RESUME_MAX },
+      },
+    });
     this.registry.setRestartResumes(id, n);
     // A native harness reports its own turns, and its row is marked only as the app goes down:
     // the continue is in, so that mark has done its work.
@@ -9477,6 +9693,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     this.map.set(sessionId, live);
     rpc.onExit((_code, reason, cause) => {
       this.stopPoll(live);
+      live.live.stalled = undefined;
       // Stopped for sitting idle (idleStop): the row keeps its status.
       const idle = live.idleStop === true && !this.destroyed;
       // A step's command dies with the child that waits for it: nobody would read its result. A
@@ -9643,13 +9860,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
       this.skillLabels.delete(id);
       // A wake cut short by the app quitting leaves the row as it was, for the next start. One
       // that failed is not tried again: a turn the restart cut ends here.
-      if (!this.destroyed) {
-        this.closeTurn(id);
-        // `error` takes the place of the `stopped` or `paused_limit` that said the work is unfinished.
-        if ((rested === "stopped" || rested === "paused_limit") && !s.restartHold) this.holdTurn(id, "unfinished");
-        this.registry.updateSession(id, { status: "error" });
-        this.pushUpdate(id);
-      }
+      if (!this.destroyed) this.restAtError(id, s);
       throw err;
     }
     // The reducer state rests too, not just the displayed status: onRpcEvent copies
@@ -9662,7 +9873,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     if (s.restartHold) live.transcript.push(this.restartCutNotice(id, s.restartHold));
     const kept = this.kept.get(id);
     if (kept) live.transcript.push(this.keptNotice(kept));
-    this.events.next({ type: "transcript_reset", sessionId: id, entries: live.transcript });
+    this.events.next({ type: "transcript_reset", sessionId: id, entries: this.getTranscript(id) });
     this.pushUpdate(id);
     return live;
   }

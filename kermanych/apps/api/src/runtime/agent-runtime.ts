@@ -5,7 +5,11 @@ import type { AuthFailureCode } from "./auth-failure";
 
 // The state contract a runtime reports through getState(), filled from omp's `get_state` frame.
 export interface RpcStateData {
+  // A model request or a tool runs. Also true for as long as a provider that went silent is awaited.
   isStreaming: boolean;
+  isCompacting?: boolean;
+  // A background job (a long `bash` omp moved to the background, an async `task`) can still wake the agent.
+  hasPendingAsyncWork?: boolean;
   contextUsage?: { percent: number };
   model?: { provider: string; id: string };
   thinkingLevel?: ThinkingLevel;

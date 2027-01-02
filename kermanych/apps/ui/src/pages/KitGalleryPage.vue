@@ -223,6 +223,9 @@
         >
           <KLogBlock v-for="(e, i) in waitingLog" :key="i" :entry="e" session-id="kit-demo" :expand-all="galleryExpandAll" />
         </KPanel>
+        <KPanel :session="undeliveredSession" @send="onSend" @expand-all="onGalleryExpandAll">
+          <KRequestBlock :block="undeliveredBlock" session-id="kit-demo" :open="true" :expand-all="galleryExpandAll" />
+        </KPanel>
         <KPanel
           :session="stoppedSession"
           :continuable="true"
@@ -1020,6 +1023,7 @@ const statusLineSamples: { label: string; session: Session; loop?: PrLoopState; 
   { label: 'thinking', session: lineSession({ status: 'thinking', lastEventAt: galleryNow - 12_000 }) },
   { label: 'tool', session: lineSession({ status: 'tool', currentTool: 'bash: pnpm test', lastEventAt: galleryNow - 40_000 }) },
   { label: 'tool · stall', session: lineSession({ status: 'tool', currentTool: 'bash: pnpm e2e', lastEventAt: galleryNow - 4 * 60_000 }) },
+  { label: 'thinking · stalled', session: lineSession({ id: 'line-stalled', status: 'thinking', lastEventAt: galleryNow - 7 * 60_000, stalled: true }) },
   { label: 'waiting_input', session: lineSession({ status: 'waiting_input', lastActivityAt: minutesAgo(5) }) },
   // «Пауза на ліміті» (docs/specs/2026-12-03-usage-limit-pause.md): with its timer, both actions;
   // held (three automatic continues in a row ran out), «Продовжити зараз» only.
@@ -1145,6 +1149,11 @@ function mkSession(over: Partial<Session>): Session {
 const runningSession = mkSession({ id: 's1', status: 'thinking', branch: 'main', model: 'opus-5', effort: 'high', contextPercent: 42, usage: { input: 18_400, output: 9_200, cacheRead: 1_240_000, cacheWrite: 62_000, cost: 3.18 } });
 const stalledSession = mkSession({ id: 's3', status: 'thinking', branch: 'feat/wedged', lastEventAt: Date.now() - 90_000 });
 const stoppedSession = mkSession({ id: 's4', status: 'stopped', branch: 'feat/stopped' });
+// A message that waited for a slot and was not delivered.
+const undeliveredSession = mkSession({
+  id: 's5', status: 'error', error: 'omp did not start', branch: 'feat/undelivered',
+  undelivered: { text: t('kit.gallery.panelLog.user4'), at: now, reason: 'omp did not start' },
+});
 const waitingSession = mkSession({
   id: 's2', status: 'waiting_input', branch: 'feat/schema',
   pendingUiRequest: {
@@ -1269,6 +1278,10 @@ const panelLog: TranscriptEntry[] = [
 const instructionBlock = buildChatBlocks([
   { kind: 'user_text', id: 'k0', at: nowMs, text: t('kit.gallery.instruction.text'), from: 'kermanych' },
   { kind: 'assistant_text', id: 'k1', at: nowMs, text: t('kit.gallery.instruction.reply') },
+])[0]!;
+const undeliveredBlock = buildChatBlocks([
+  { kind: 'user_text', id: 'undelivered', at: nowMs, text: t('kit.gallery.panelLog.user4'), undelivered: true },
+  { kind: 'notice', id: 'undelivered-reason', at: nowMs, level: 'error', text: '', code: 'message_undelivered', params: { reason: 'omp did not start' } },
 ])[0]!;
 const waitingLog: TranscriptEntry[] = [
   { kind: 'user_text', id: '0', at: nowMs, text: t('kit.gallery.waitingLog.user0') },

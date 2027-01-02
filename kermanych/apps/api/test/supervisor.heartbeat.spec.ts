@@ -54,6 +54,8 @@ describe("the running turn's poll", () => {
 
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
     emit({ type: "agent_start" });
+    // A tool that runs moves the clock without an event.
+    emit({ type: "tool_execution_start", toolCallId: "t1", toolName: "bash", args: { command: "sleep 400" } } as RpcEvent);
     const poll = async () => {
       seen.length = 0;
       await vi.advanceTimersByTimeAsync(2000);

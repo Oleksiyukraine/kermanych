@@ -241,6 +241,17 @@ With the limits on:
   its hooks report it; a TUI that rests at its prompt holds none. **A turn you start by typing into a
   native TUI cannot wait:** it runs even when every slot is taken and counts as one more, so the
   limit is exceeded for as long as it runs, and later launches wait.
+- **A waiting message that could not be delivered** — omp did not start, the project's folder is
+  gone, the branch is not checked out — stays in the log, marked «не доставлено», with the reason
+  under it, and the session rests at «помилка» (spec:
+  `docs/specs/2026-12-31-queued-prompt-failure-stall-watchdog.md`). «Надіслати ще раз» sends it the
+  same way: through the slots, and as a launch when it was an agent's opening prompt. «Прибрати» drops it.
+  Kermanych never sends it by itself. The text survives a restart of the app; its images do not, and
+  the log then says that only the text will go. Messages you wrote after it wait with it and go in
+  the same order. A native session shows it above its terminal. A message still on its way when the
+  app quits has not failed: it is sent after the next start.
+  API: `POST /api/sessions/:id/undelivered/resend` (the answer still carries `undelivered` when it
+  failed again) and `POST /api/sessions/:id/undelivered/discard`.
 - **Inside each agent** (applied when its process starts): omp gets a second `--config` overlay
   with `task.maxConcurrency` and `bash.autoBackground.enabled`; claude gets
   `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` and `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS`. A value you set
@@ -396,12 +407,37 @@ its log back, and does not finish the work (spec:
   «Агенти», the Dock and the pop-up, a notification on the phone. «Створити ПР» or «Закоміти» that
   was under way goes on with the next turn. A «Посіпака» or a «Розклад» run ends as failed with that
   text, «Ревізор»'s check ends like one whose reviewer crashed, and a «Тестування» run as an error.
-- **«Перезапустити» on a stalled turn** starts a fresh process and rests the session at «зупинено»
+- **«Перезапустити» on a [stalled turn](#stalled-turns)** starts a fresh process and rests the session at «зупинено»
   with a note in the log. Nothing goes on by itself: a turn that hangs every time would hang again.
 - **A wake or a launch that failed with no turn cut** leaves «помилка», and the next successful wake
   «готово». A wake that failed on an interrupted session does not make it «готово» later.
 
 Your next message or «Продовжити» goes on from there.
+
+#### Stalled turns
+
+A turn can hang: the model's provider keeps the connection open and sends nothing, or omp stops
+answering. Kermanych measures how long a working turn gives no sign of life (spec:
+`docs/specs/2026-12-31-queued-prompt-failure-stall-watchdog.md`; one definition, `silentMs` in
+`packages/core/src/status.ts`):
+
+- **After 1 minute** the open session says so: the «Агент» stage turns red and the status line offers
+  «Перезапустити».
+- **After 5 minutes** the api marks the session, whether or not a window shows it, and you are told
+  once: a toast, a system notification while the window is unfocused, a Dock bounce, and
+  «Агент довго мовчить» on the phone. The list reads «завис», with a red dot, and puts the session at the top of
+  «Агенти». «Посіпака», «Розклад» and «Тестування» runs are told of too. The mark goes with the
+  turn's next event or its end; a new silence is a new notice.
+- **Nothing is restarted by itself.** «Перезапустити» is yours, and the runs' own time limits stay
+  as they are.
+- **Not a stall:** a tool that runs, however long; a background job the agent waits for (omp moves a
+  `bash` past a minute there by itself); a subagent; a compaction; omp's wait before it repeats a
+  failed request; a question to you; a pause on the plan's limit; the time the computer slept.
+  A command that hangs forever is therefore not noticed.
+- **Not watched:** native sessions, a «Розклад» run without a project, the ЦУК and Менеджмент chats. A
+  «Дослідження» and a «Синергія» prototype show it on their own screen only.
+- omp gives up on a stream that broke off mid-answer after 5 minutes of its own and tries again; a request
+  the provider never answered it may await for much longer.
 
 ### Agent communication language
 
@@ -738,7 +774,7 @@ most urgent state shows, and hovering the row lists all of them:
 | --- | --- |
 | pulsing orange pill with a number | agents waiting for your answer: an open form or step, or a turn that ended on a question in plain text |
 | blue pill with a number | agents running |
-| red dot | an agent failed, was stopped by an error of the model's provider, or hit a merge conflict |
+| red dot | an agent failed, was stopped by an error of the model's provider, hangs ([«завис»](#stalled-turns)), or hit a merge conflict |
 | orange ring | an agent finished (`done` or a PR in review) without asking you anything, and you have not opened it since |
 | nothing | nothing going on — no live agents, nothing unread |
 
@@ -1771,7 +1807,7 @@ while you are in another app, the icon bounces once, and it bounces for a memory
 brings the window back, also when it was minimised. **Налаштування → Сповіщення**
 switches the number and the bounce («Число на іконці», «Підстрибувати»), per machine.
 
-Pop-up notifications (an agent's turn, a memory warning, a «Посіпака» pause, while the window is
+Pop-up notifications (an agent's turn, one that hangs, a memory warning, a «Посіпака» pause, while the window is
 not focused) need an app signed by an Apple team: since Electron 42 macOS refuses them otherwise.
 A release build (signed, see [Installing a release](#installing-a-release)) shows them; neither
 `pnpm dev:app` (the stock `Electron.app` from `node_modules`) nor a local unsigned `pnpm build:app`
@@ -2243,9 +2279,9 @@ it did not answer JSON. It does not get device names, addresses, the tailnet nam
 
 Then «Увімкнути сповіщення» on the phone. A notification comes when an agent waits for your
 answer — a question in a form or in plain text —, when it ends its turn with a result, stops with
-an error, or its pull request is merged, and not while you are using the computer (it was used within
+an error, [has been silent for 5 minutes](#stalled-turns), or its pull request is merged, and not while you are using the computer (it was used within
 the last 2 minutes and the screen is not locked; where the computer cannot tell, it notifies). Runs
-nobody drives («Посіпака», «Розклад», «Тестувальник») notify only about errors and merges. A session
+nobody drives («Посіпака», «Розклад», «Тестувальник») notify only about errors, silence and merges. A session
 that waits for your answer reads «потрібна відповідь» and goes first; one whose agent ended its turn
 with a result is marked «потребує уваги» too and listed above the working ones. Notifications carry
 only the project, the session name and what happened, never the conversation.
@@ -3414,7 +3450,7 @@ developer's machine. The direction is always task → session.
    round. A narrow pane keeps the names only on the current stage and on a failed one. An
    agent's card in the list shows the same pipeline as dots and the current stage's name
    (`ПР`), its note in the tooltip; an agent that waits for your answer shows `чекає відповіді`
-   instead of the name.
+   instead of the name, and one whose turn [hangs](#stalled-turns) `завис`.
    Chats, discussions and reviews have no PR: their line has the one work stage, and their card
    keeps the status dot and word. The line is the only status in the session pane: the header
    names only the harness, and the live row over the composer and the stall banner in the log
