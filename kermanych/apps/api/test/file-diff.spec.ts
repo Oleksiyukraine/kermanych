@@ -4,7 +4,7 @@
 // asking git the right question in a real worktree.
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RegistryService } from "../src/registry/registry.service";
@@ -194,6 +194,53 @@ test("fileDiff of a deleted file is every line removed", async () => {
 
   expect(rows.map((r) => r.kind)).toEqual(["del", "del", "del"]);
   expect(rows[0]!.new).toBeNull();
+});
+
+// «Файли» opens a linked folder, and git has no file under the link's path.
+test("fileDiff of a file opened through a linked folder is the file's own diff", async () => {
+  const { id, wtDir } = await seed((d) => {
+    mkdirSync(join(d, "sub"));
+    symlinkSync("..", join(d, "sub", "up"));
+    writeFileSync(join(d, "fresh.txt"), "x\n");
+  });
+
+  expect(await sup.fileDiff(id, "sub/up/file.txt")).toEqual({ hunks: [], binary: false, truncated: false });
+  expect((await sup.fileDiff(id, "sub/up/fresh.txt")).hunks[0]!.rows).toEqual([
+    { kind: "add", old: null, new: { no: 1, text: "x" } },
+  ]);
+
+  writeFileSync(join(wtDir, "file.txt"), "one\nTWO\nthree\n");
+  const changed = await sup.fileDiff(id, "sub/up/file.txt");
+  expect(changed.hunks).toHaveLength(1);
+  expect(changed).toEqual(await sup.fileDiff(id, "file.txt"));
+});
+
+test("fileDiff shows nothing for a file behind a link out of the worktree", async () => {
+  const outside = mkdtempSync(join(tmpdir(), "kermanych-diff-out-"));
+  try {
+    writeFileSync(join(outside, "a.txt"), "x\n");
+    const { id } = await seed((d) => symlinkSync(outside, join(d, "out")));
+    expect(await sup.fileDiff(id, "out/a.txt")).toEqual({ hunks: [], binary: false, truncated: false });
+  } finally {
+    rmSync(outside, { recursive: true, force: true });
+  }
+});
+
+test("fileDiff of a file whose folder became a link is still its deletion", async () => {
+  for (const name of ["old", "new"]) {
+    mkdirSync(join(repo, name));
+    writeFileSync(join(repo, name, "a.txt"), `${name}\n`);
+  }
+  git(repo, "add", "-A");
+  git(repo, "commit", "-q", "-m", "folders");
+  const { id } = await seed((d) => {
+    rmSync(join(d, "old"), { recursive: true });
+    symlinkSync("new", join(d, "old"));
+  });
+
+  expect((await sup.fileDiff(id, "old/a.txt")).hunks[0]!.rows).toEqual([
+    { kind: "del", old: { no: 1, text: "old" }, new: null },
+  ]);
 });
 
 // The path is round-tripped through the browser, so it is treated as untrusted input.

@@ -3,7 +3,7 @@
 // Both halves take a worktree-relative path that round-tripped through the browser, so the
 // path guard is the point of these tests; the read mirrors fileDiff's binary/oversize flags.
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { WorktreeService } from "../src/worktree/worktree.service";
@@ -44,6 +44,34 @@ test("listTree lists one level, folders first, and hides .git", async () => {
 
 test("listTree descends into a sub-directory", async () => {
   expect(await wt.listTree(dir, "src")).toEqual([{ name: "app.ts", type: "file" }]);
+});
+
+test("listTree gives a link to a folder of the tree as a dir that opens", async () => {
+  symlinkSync("../src", join(dir, "alpha", "rel"));
+  symlinkSync(join(realpathSync(dir), "src"), join(dir, "alpha", "abs"));
+  symlinkSync("..", join(dir, "alpha", "up"));
+  symlinkSync("../app.txt", join(dir, "alpha", "a.txt"));
+  expect(await wt.listTree(dir, "alpha")).toEqual([
+    { name: "abs", type: "dir" },
+    { name: "rel", type: "dir" },
+    { name: "up", type: "dir" },
+    { name: "a.txt", type: "file" },
+  ]);
+  expect(await wt.listTree(dir, "alpha/rel")).toEqual([{ name: "app.ts", type: "file" }]);
+  expect((await wt.readFileContent(dir, "alpha/rel/app.ts")).content).toBe("export const a = 1;\n");
+});
+
+test("listTree gives a link to a folder outside the tree, or to nothing, as a file", async () => {
+  // A sibling whose name continues the tree's own.
+  const outside = `${dir}-x`;
+  trash.push(outside);
+  mkdirSync(outside);
+  symlinkSync(outside, join(dir, "alpha", "out"));
+  symlinkSync("nowhere", join(dir, "alpha", "broken"));
+  expect(await wt.listTree(dir, "alpha")).toEqual([
+    { name: "broken", type: "file" },
+    { name: "out", type: "file" },
+  ]);
 });
 
 test("listTree refuses a path that escapes the worktree", async () => {

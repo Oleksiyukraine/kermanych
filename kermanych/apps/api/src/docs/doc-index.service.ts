@@ -14,6 +14,7 @@
 //     directly, so RLS is the isolation surface.
 import { Injectable, Logger } from "@nestjs/common";
 import { createHash } from "node:crypto";
+import { join } from "node:path";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   chunkMarkdown,
@@ -37,6 +38,7 @@ import {
   type DocIndexState,
   type DocIndexUpsert,
 } from "@kermanych/cloud";
+import { within } from "../runtime/omp-services";
 import { SupervisorService } from "../supervisor/supervisor.service";
 import { WorktreeService, type DocsRoot } from "../worktree/worktree.service";
 import { RegistryService } from "../registry/registry.service";
@@ -298,7 +300,12 @@ export class DocIndexService {
     return out;
   }
 
-  private async walk(root: DocsRoot, folder: string, rel: string, out: LocalDocFile[]): Promise<void> {
+  // `real`: where `rel` really is in the folder; `linked`: the walk came to it through a symlink.
+  // A linked folder is indexed under its own path, like a linked file. Two links are not followed,
+  // so the walk ends: one to a folder it is already in (`docs/loop -> .`), and one met inside a
+  // linked folder. What they lead to is in the published folder and indexed under its real path.
+  // Nor is a link in `node_modules`: pnpm links every package once per package that depends on it.
+  private async walk(root: DocsRoot, folder: string, rel: string, out: LocalDocFile[], real = "", linked = false): Promise<void> {
     let entries: { name: string; type: "dir" | "file" }[];
     try {
       entries = await this.worktree.listDocs(root, rel);
@@ -310,7 +317,11 @@ export class DocIndexService {
     for (const e of entries) {
       const childRel = rel ? `${rel}/${e.name}` : e.name;
       if (e.type === "dir") {
-        await this.walk(root, folder, childRel, out);
+        const dir = await this.worktree.realDocPath(root, childRel).catch(() => null);
+        if (dir === null) continue;
+        const link = dir !== join(real, e.name);
+        if (link && (linked || dir === "" || within(real, dir) || childRel.split("/").includes("node_modules"))) continue;
+        await this.walk(root, folder, childRel, out, dir, linked || link);
         continue;
       }
       // isDocPath excludes images (SVG included, though it is text) and source: only
@@ -318,8 +329,8 @@ export class DocIndexService {
       if (!isDocPath(childRel)) continue;
       // The name of the file really read must pass too: a link `x.md -> .env` inside the folder
       // must not give the index a file it would not take on its own.
-      const real = await this.worktree.realDocPath(root, childRel).catch(() => null);
-      if (!real || !isDocPath(real)) continue;
+      const file = await this.worktree.realDocPath(root, childRel).catch(() => null);
+      if (!file || !isDocPath(file)) continue;
       const fc = await this.worktree.readDoc(root, childRel).catch(() => null);
       if (!fc || fc.binary || fc.truncated || fc.content.trim() === "") continue;
       out.push({
