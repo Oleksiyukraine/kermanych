@@ -646,8 +646,8 @@ type MinionRun = {
   // `checkId` is the check whose result its pull request carries.
   reviewed?: boolean;
   checkId?: string;
-  // The time cap of the work was reached: the run counts as failed, whatever verdict follows. The
-  // cap of a turn after the verdict leaves no mark here: its grace clock says it (onMinionTurnEnd).
+  // The time cap of the work was reached with no verdict: the run counts as failed, whatever verdict
+  // follows. A cap after the verdict leaves no mark here: its grace clock says it (onMinionTurnEnd).
   capped?: boolean;
   // Between a turn's end and the send of the docs or PR turn it leads to: still running.
   advancing?: boolean;
@@ -8421,9 +8421,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
   // після ПР» saw the merge and the project's setting takes the session. What the popup only warns
   // about stops it here. Never throws: whatever stopped it is the answer.
   async autoCloseMerged(id: string): Promise<Exclude<PrMergeOutcome, "off">> {
-    // The sessions DelegationService follows, an author's and an executor's alike.
-    const row = this.registry.getSession(id);
-    if (row?.delegatedBy || row?.delegations) return "delegation";
+    // A finished author gets no results (DelegationService.deliver). An executor's own are read
+    // after it is finished too (docs/specs/2027-01-02-auto-close-delegated-sessions.md).
+    if (this.registry.getSession(id)?.delegations) return "delegation";
     let kept = this.autoCloseHold(id);
     if (kept) return kept;
     try {
@@ -9343,14 +9343,15 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     run.frozen = undefined;
   }
 
-  // report_outcome accepted a verdict: it waits for the end of the turn. The clock of the work
-  // stops — its time cap runs from the spawn to the first verdict. The clock of a later turn runs
-  // to that turn's end, whatever the agent reports in it.
+  // report_outcome accepted a verdict: it waits for the end of the turn. The first one ends the
+  // clock of the work, and the rest of that turn gets the cap of a turn after the verdict
+  // (docs/specs/2026-12-31-post-verdict-time-caps.md). Any other report moves no clock.
   private onMinionVerdict(id: string, report: MinionVerdictReport): void {
     const run = this.minionRun(id);
     if (!run) return;
+    const first = run.phase === "work" && !run.verdict;
     run.verdict = report;
-    if (run.phase === "work") this.clearMinionClock(run);
+    if (first) this.startMinionClock(id, MINION_TURN_CAP_MS);
     this.saveMinionRun(id);
   }
 
@@ -9367,10 +9368,11 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
 
   // Every turn Kermanych starts after the verdict — the answer to «Ревізор»'s findings, the docs,
   // the PR — has a cap of its own (docs/specs/2026-12-31-post-verdict-time-caps.md), from the message
-  // that starts it (deliverNow) to its end. A message into a turn whose clock runs moves nothing.
+  // that starts it (deliverNow) to its end. A message into a turn whose clock runs moves nothing. The
+  // work has one here only once its verdict is in: a run an older build saved has the verdict and no clock.
   private startMinionTurnClock(id: string): void {
     const run = this.minionRuns.get(id);
-    if (!run || run.phase === "work" || run.phase === "idle" || run.capTimer || run.graceTimer) return;
+    if (!run || (run.phase === "work" && !run.verdict) || run.phase === "idle" || run.capTimer || run.graceTimer) return;
     this.startMinionClock(id, MINION_TURN_CAP_MS);
   }
 
@@ -9390,10 +9392,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     this.saveMinionRun(id);
     const s = this.registry.getSession(id);
     if (!s || run.attended || run.phase === "idle") return;
-    if (run.phase === "work") {
-      if (run.verdict) return;
-      run.capped = true;
-    }
+    if (run.phase === "work" && !run.verdict) run.capped = true;
     this.startMinionGrace(id, run);
     await this.sendAsKermanych(id, MINION_TIME_CAP_PROMPT, this.turnRunning(s) ? "steer" : "prompt").catch((err: unknown) =>
       console.warn(`[supervisor] could not tell minion session ${id} its time is up: ${(err as Error).message}`),
@@ -9410,7 +9409,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     this.saveMinionRun(id);
     const { phase, verdict } = run;
     const row = this.registry.getSession(id);
-    if (!row || run.attended || phase === "idle" || (phase === "work" && verdict)) return;
+    if (!row || run.attended || phase === "idle") return;
     const { result, effect } = phase === "pr" ? this.minionPrResult(id, run, row.prOpened === true, true, verdict) : this.minionCapResult(phase, verdict);
     run.phase = "idle";
     run.verdict = undefined;
@@ -9433,8 +9432,10 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
   }
 
   // The result of a run its time cap ended: a person decides, and the code names what it was doing.
+  // In the work turn a verdict means the cap that follows it: the work's own ends at the first one.
   private minionCapResult(phase: Exclude<MinionPhase, "idle">, verdict?: MinionVerdictReport): Pick<MinionRunResult, "result" | "effect"> {
-    return { result: { outcome: "needs_decision", code: TIME_CAP_CODES[phase], ...(verdict ? { reason: verdict.summary } : {}) }, effect: "failure" };
+    const code = phase === "work" && verdict ? "verdict_time_cap" : TIME_CAP_CODES[phase];
+    return { result: { outcome: "needs_decision", code, ...(verdict ? { reason: verdict.summary } : {}) }, effect: "failure" };
   }
 
   // The result of the PR turn, `late` when it reached its cap. A run that reached a time cap counts
@@ -9527,6 +9528,12 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
       case "work": {
         // A run that asked for its pull request and reported nothing is as good as `ready`.
         const asked = this.prAsked.delete(id);
+        // It reported, and only the time cap's request ended the turn: the run goes no further.
+        if (late && verdict) {
+          run.phase = "idle";
+          const { result, effect } = this.minionCapResult("work", verdict);
+          return { review: true, after: record(result, effect) };
+        }
         if (verdict ? verdict.outcome === "ready" : asked) return hold(() => this.advanceMinion(id, run, verdict?.summary));
         if (verdict?.outcome === "not_needed") return hold(() => this.closeNotNeeded(id, run, verdict.summary));
         if (verdict) {

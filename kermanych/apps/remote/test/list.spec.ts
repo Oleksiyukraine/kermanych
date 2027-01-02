@@ -30,6 +30,10 @@ describe("tierOf / needsAttention", () => {
     expect(tierOf({ status: "thinking", stalled: true })).toBe(1);
     expect(tierOf({ status: "done", awaitsOperator: true })).toBe(2);
     expect(tierOf({ status: "in_review", awaitsOperator: true })).toBe(2);
+    // Proposed tasks wait for a decision, whatever their author does meanwhile.
+    expect(tierOf({ status: "stopped", waitingDelegations: 2 })).toBe(2);
+    expect(tierOf({ status: "thinking", waitingDelegations: 2 })).toBe(2);
+    expect(tierOf({ status: "error", waitingDelegations: 2 })).toBe(1);
     // …and a turn that ended on a question in plain text is a question.
     expect(tierOf({ status: "done", awaitsOperator: true, awaitingReply: true })).toBe(0);
     expect(tierOf({ status: "queued" })).toBe(3);

@@ -233,7 +233,7 @@ import { dateChip, subtasksOf, todayIso, type LinearTransitionView } from '../..
 import { useAsyncAction } from '../../composables/useAsyncAction';
 import { useLoadPhase } from '../../composables/useLoadPhase';
 import { useOptimisticValue } from '../../composables/useOptimisticValue';
-import { useDraft } from '../../lib/drafts';
+import { useDraft } from 'stores/drafts';
 import { useLinear } from 'stores/linear';
 import { useOrchestrator } from 'stores/orchestrator';
 

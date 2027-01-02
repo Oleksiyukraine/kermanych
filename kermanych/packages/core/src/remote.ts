@@ -7,7 +7,7 @@
 
 import type { RpcExtensionUIRequest, RpcExtensionUIResponse, Session, SessionStatus, ToolDetail, ToolStat, TranscriptEntry } from "./types";
 import type { ApiErrorCode, ApiErrorParams, Locale } from "./i18n-codes";
-import { awaitsReply, turnFailed } from "./status";
+import { awaitsReply, turnFailed, waitingDelegations } from "./status";
 
 // ── Knobs ───────────────────────────────────────────────────────────────────
 
@@ -127,6 +127,8 @@ export type RemoteSession = {
   turnFailed?: true;
   /** The running turn has been silent for long (`Session.stalled`): it may be stuck. */
   stalled?: true;
+  /** Tasks its agent proposed that wait for the operator's decision (status.ts `waitingDelegations`); absent when none. */
+  waitingDelegations?: number;
 };
 
 export type RemoteProject = { id: string; name: string; color?: string };
@@ -190,6 +192,7 @@ export type RemotePush = { sessionId: string; project: string; title: string; ki
 
 /** The phone's view of a session. */
 export function toRemoteSession(s: Session): RemoteSession {
+  const proposed = waitingDelegations(s);
   return {
     id: s.id,
     projectId: s.projectId,
@@ -205,6 +208,7 @@ export function toRemoteSession(s: Session): RemoteSession {
     ...(awaitsReply(s) ? { awaitingReply: true as const } : {}),
     ...(turnFailed(s) ? { turnFailed: true as const } : {}),
     ...(s.stalled ? { stalled: true as const } : {}),
+    ...(proposed ? { waitingDelegations: proposed } : {}),
   };
 }
 

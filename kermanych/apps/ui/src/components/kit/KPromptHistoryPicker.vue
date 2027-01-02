@@ -40,7 +40,8 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { promptHistory, searchHistory } from '../../lib/prompt-history';
+import { searchHistory } from '../../lib/prompt-history';
+import { promptHistory } from 'stores/prompt-history';
 
 // The Ctrl+R panel: a search over the prompts sent from any composer, newest first
 // (docs/specs/2026-12-14-composer-history-and-word-completion.md, decision 3). Shaped and
@@ -51,13 +52,13 @@ const emit = defineEmits<{ select: [text: string]; close: [] }>();
 
 const { t } = useI18n();
 
-const history = promptHistory();
+const history = computed(promptHistory);
 const query = ref('');
 const active = ref(0);
 const filterEl = ref<HTMLInputElement | null>(null);
 const listEl = ref<HTMLElement | null>(null);
 
-const shown = computed(() => searchHistory(history, query.value));
+const shown = computed(() => searchHistory(history.value, query.value));
 
 watch(
   () => props.open,

@@ -1,6 +1,6 @@
 // apps/ui/src/stores/risks.ts
 import { defineStore } from 'pinia';
-import { ref } from 'vue';
+import { ref, watch } from 'vue';
 import type {
   WorkspaceRisk,
   WorkspaceRiskEvent,
@@ -46,6 +46,27 @@ export const useRisks = defineStore('risks', () => {
   // opened the register only to read it (same call as stores/board.ts).
   const loadError = ref<string | null>(null);
 
+  // What one account read is not the next one's (docs/specs/2027-01-02-isolate-account-data-on-switch.md):
+  // a developer may not open the register a manager just had on screen.
+  let account = 0;
+  watch(
+    () => auth.user?.id,
+    () => {
+      account++;
+      byWorkspace.value = {};
+      eventsByRisk.value = {};
+      loading.value = false;
+      loadError.value = null;
+    },
+    { flush: 'sync' },
+  );
+
+  // For work that awaits: taken when it starts, false once the account that started it is gone.
+  function forAccount(): () => boolean {
+    const mine = account;
+    return () => mine === account;
+  }
+
   function fail(e: unknown): void {
     local.notify(e instanceof Error ? e.message : String(e), 'error');
   }
@@ -69,17 +90,16 @@ export const useRisks = defineStore('risks', () => {
       if (!byWorkspace.value[workspaceId]) byWorkspace.value = { ...byWorkspace.value, [workspaceId]: [] };
       return;
     }
+    const current = forAccount();
     loading.value = true;
     loadError.value = null;
     try {
-      byWorkspace.value = {
-        ...byWorkspace.value,
-        [workspaceId]: await cloudListRisks(auth.client, workspaceId),
-      };
+      const risks = await cloudListRisks(auth.client, workspaceId);
+      if (current()) byWorkspace.value = { ...byWorkspace.value, [workspaceId]: risks };
     } catch (e) {
-      loadError.value = e instanceof Error ? e.message : String(e);
+      if (current()) loadError.value = e instanceof Error ? e.message : String(e);
     } finally {
-      loading.value = false;
+      if (current()) loading.value = false;
     }
   }
 
@@ -98,8 +118,9 @@ export const useRisks = defineStore('risks', () => {
     input: Omit<WorkspaceRiskInsert, 'workspaceId'>,
   ): Promise<WorkspaceRisk> {
     if (!auth.user) throw new Error(globalTr.t('common.notify.signInFirst'));
+    const current = forAccount();
     const created = await cloudCreateRisk(auth.client, { workspaceId, ...input });
-    upsert(workspaceId, created);
+    if (current()) upsert(workspaceId, created);
     return created;
   }
 
@@ -112,7 +133,9 @@ export const useRisks = defineStore('risks', () => {
     id: string,
     patch: WorkspaceRiskPatch,
   ): Promise<WorkspaceRisk> {
+    const current = forAccount();
     const saved = await cloudPatchRisk(auth.client, id, patch);
+    if (!current()) return saved;
     upsert(workspaceId, saved);
     // The history changed with the row, so a cached copy would be a lie the next time the
     // «Історія» tab opens. Drop it rather than guess what the trigger recorded.
@@ -155,7 +178,9 @@ export const useRisks = defineStore('risks', () => {
   // record of something that no longer exists.
   async function remove(workspaceId: string, id: string): Promise<void> {
     if (!auth.user) throw new Error(globalTr.t('common.notify.signInFirst'));
+    const current = forAccount();
     await cloudDeleteRisk(auth.client, id);
+    if (!current()) return;
     byWorkspace.value = {
       ...byWorkspace.value,
       [workspaceId]: (byWorkspace.value[workspaceId] ?? []).filter((r) => r.id !== id),
@@ -167,13 +192,12 @@ export const useRisks = defineStore('risks', () => {
 
   async function loadEvents(riskId: string): Promise<void> {
     if (IS_PREVIEW || !auth.user || eventsByRisk.value[riskId]) return;
+    const current = forAccount();
     try {
-      eventsByRisk.value = {
-        ...eventsByRisk.value,
-        [riskId]: await cloudListRiskEvents(auth.client, riskId),
-      };
+      const events = await cloudListRiskEvents(auth.client, riskId);
+      if (current()) eventsByRisk.value = { ...eventsByRisk.value, [riskId]: events };
     } catch (e) {
-      fail(e);
+      if (current()) fail(e);
     }
   }
 

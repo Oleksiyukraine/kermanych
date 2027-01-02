@@ -140,6 +140,7 @@ function services(registry: RegistryService) {
     changedFiles: async () => [],
     originUrl: async () => "",
     hasUncommitted: async () => false,
+    unmergedFiles: async () => [],
   };
   const auth = { current: () => ({ userId: USER, accessToken: "t" }), cloudClient: () => ({}) } as unknown as AuthService;
   const browser = new BrowserMcpService(registry, { urlOf: () => undefined } as unknown as PreviewService, {} as DeviceApi, http);
@@ -470,6 +471,40 @@ describe("the result", () => {
     await settle(h);
     expect(sent()).toHaveLength(1);
     expect(h.svc.list(h.author)[0]).toMatchObject({ status: "merged", deliveredAt: expect.any(String) });
+  });
+
+  // docs/specs/2027-01-02-auto-close-delegated-sessions.md: «Петля після ПР» closes the executor on
+  // the same merge this service follows, and either may come first.
+  it.each(["the loop closes the executor", "the delegation is followed"])("is the same one message when %s first", async (first) => {
+    const h = make();
+    const f = finding(h, "filter");
+    const executor = launch(h, await propose(h, { findings: [f] }), { prOpened: true, status: "in_review" });
+    await h.call(executor, "report_delegation", { summary: "Filter fixed." });
+    await settle(h);
+    let changed = 0;
+    h.sup.events$.subscribe((e) => e.type === "findings_changed" && changed++);
+    h.sup.prCheck = async () => ({ ...merged(359), leftover: { dirty: false, unpushed: false } });
+    h.pulls.set(executor, merged(359));
+
+    const close = async () => expect(await h.sup.autoCloseMerged(executor)).toBe("closed");
+    if (first === "the loop closes the executor") await close();
+    await settle(h);
+    expect(sent()).toHaveLength(1);
+    if (first === "the delegation is followed") {
+      // Free again: a second message would go out now.
+      h.registry.updateSession(h.author, { status: "done" });
+      await close();
+    }
+    await settle(h);
+    h.registry.updateSession(h.author, { status: "done" });
+    await settle(h);
+
+    expect(h.registry.getSession(executor)).toMatchObject({ status: "merged", worktreePath: "" });
+    expect(h.svc.list(h.author)[0]).toMatchObject({ status: "merged", pulls: [{ number: 359 }], deliveredAt: expect.any(String) });
+    expect(sent()).toHaveLength(1);
+    expect(sent()[0]).toContain("Filter fixed.");
+    expect(h.registry.getFinding(f)).toMatchObject({ status: "resolved", prs: ["https://github.com/o/r/pull/359"] });
+    expect(changed).toBe(1);
   });
 
   it("holds results while the author works and gives them all in one message", async () => {

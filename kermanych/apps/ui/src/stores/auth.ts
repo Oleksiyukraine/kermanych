@@ -15,6 +15,7 @@ import {
 } from '@kermanych/cloud';
 import type { AgentProvider, AgentLanguage, SkillImprovementLevel } from '@kermanych/core';
 import { api, ApiError, setAuthToken, setUnauthorizedHandler } from '../lib/api';
+import { claimUnownedEntries } from '../lib/account-storage';
 import { IS_PREVIEW, PREVIEW_USER_ID } from '../lib/preview';
 import { forgetUser, identifyUser, track } from '../lib/telemetry';
 import { useOrchestrator } from './orchestrator';
@@ -159,6 +160,8 @@ export const useAuth = defineStore('auth', () => {
       };
       if (!user.value) resumed.value = awaitingNetwork.value && !exchanging;
       awaitingNetwork.value = false;
+      // Before `user` is set: that is when the stores read this account's entries.
+      if (user.value?.id !== session.user.id) claimUnownedEntries(session.user.id);
       user.value = { id: session.user.id, ...(session.user.email ? { email: session.user.email } : {}) };
       const appMeta = (session.user.app_metadata ?? {}) as { provider?: string };
       signInProvider.value = appMeta.provider ?? null;

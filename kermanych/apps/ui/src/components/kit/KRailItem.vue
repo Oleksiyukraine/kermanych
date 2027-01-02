@@ -19,7 +19,7 @@ import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { McpRailEntry } from '@kermanych/core';
 import { initialsOf } from '../../lib/initials';
-import { attentionRows, describeAttention, type Attention } from '../../lib/attention';
+import { attentionRows, describeAttention, levelOf, type Attention } from '../../lib/attention';
 import { buttonMenuRequest, pointMenuRequest, type RowMenuRequest } from '../../lib/row-menu';
 import KAttentionBadge from './KAttentionBadge.vue';
 import KIcon from './KIcon.vue';
@@ -39,6 +39,10 @@ import KIcon from './KIcon.vue';
 // the servers its sessions get, grey with advice on adding one when there are none. With
 // `mcpLink` on (the sidebar, docs/specs/2026-12-18-sidebar-mcp-link.md) the plug is a button to
 // the project's «ШІ-команда» → «MCP-сервери», laid over a placeholder like the bot's.
+//
+// With `proposalLink` on (the sidebar) the «чекає рішення» mark is a button to the session whose
+// proposed tasks wait, laid over the mark in the row. It stays put under the pointer: the «⋮» comes
+// up left of it instead of in its place.
 //
 // With `menu` on (the sidebar, not the header switcher) the row carries the «⋮» of its menu
 // (docs/specs/2026-12-12-sidebar-item-menu.md): on hover or focus it takes the attention mark's
@@ -71,6 +75,9 @@ const props = withDefaults(
     // The plug opens the project's MCP servers (`openMcp` event). Off in the header switcher and
     // the gallery's plain rail, where the plug only shows.
     mcpLink?: boolean;
+    // The «чекає рішення» mark opens the tasks that wait (`proposals` event). Off in the header
+    // switcher, whose rows only select.
+    proposalLink?: boolean;
     // The row offers its menu («⋮» + right click). Off in the header switcher.
     menu?: boolean;
     // Its menu is open: the «⋮» stays on screen while the pointer is away.
@@ -83,6 +90,7 @@ const props = withDefaults(
     minionLink: false,
     mcp: undefined,
     mcpLink: false,
+    proposalLink: false,
     menu: false,
     menuOpen: false,
   },
@@ -94,6 +102,7 @@ const emit = defineEmits<{
   menu: [request: RowMenuRequest];
   minion: [];
   openMcp: [];
+  proposals: [];
 }>();
 
 const { t } = useI18n();
@@ -153,6 +162,8 @@ const label = computed(() => {
     (m.servers.length ? t('kit.railItem.mcpLabel', { names: m.servers.map((s) => s.name).join(', ') }) : t('kit.railItem.mcpLabelNone'))
   );
 });
+const proposalMark = computed(() => props.proposalLink && levelOf(props.attention) === 'proposal');
+const proposalLabel = computed(() => t('kit.attention.openProposals', { name: props.project.name }));
 const initials = computed(() => initialsOf(props.project.name, '#'));
 const menuLabel = computed(() => t('kit.railItem.menu', { name: props.project.name }));
 const minionLabel = computed(() =>
@@ -180,7 +191,7 @@ function onDragStart(e: DragEvent): void {
 </script>
 
 <template>
-  <div class="k-rail-row" :class="{ 'k-rail-row--more': menu, 'k-rail-row--menu': menuOpen }" @contextmenu="onContextMenu">
+  <div class="k-rail-row" :class="{ 'k-rail-row--more': menu, 'k-rail-row--menu': menuOpen, 'k-rail-row--proposals': proposalMark }" @contextmenu="onContextMenu">
     <button
       ref="rowEl"
       v-bind="$attrs"
@@ -238,6 +249,16 @@ function onDragStart(e: DragEvent): void {
       :aria-label="mcpLinkLabel"
       @click.stop="emit('openMcp')"
     ><KIcon name="integrations" /></button>
+    <!-- Over the mark in the row, which keeps the place. `k-rail__proposals` lets the minified rail
+         hide it with the mark. -->
+    <button
+      v-if="proposalMark"
+      class="k-rail__proposals"
+      type="button"
+      v-tip="{ text: proposalLabel, rows: attentionRows(attention, t) }"
+      :aria-label="proposalLabel"
+      @click.stop="emit('proposals')"
+    ><KAttentionBadge :attention="attention" /></button>
     <!-- Over the mark's slot, not in the row: it takes turns with the mark (hover, focus, open
          menu) and the name never reflows when it appears. `k-rail__more` names it so the
          minified rail hides it; the right click is the way to the menu there. -->
@@ -348,6 +369,42 @@ function onDragStart(e: DragEvent): void {
 .k-rail-row--menu .k-rail__agents,
 .k-rail-row:has(.k-rail__more:focus-visible) .k-rail__agents {
   visibility: hidden;
+}
+
+// The mark under the button only keeps the place.
+.k-rail-row--proposals .k-rail__agents {
+  visibility: hidden;
+}
+
+// 24px around the 16px pill, its centre on the mark's: the row's border and right padding, less the
+// 4px the box is wider than the pill on each side.
+.k-rail__proposals {
+  position: absolute;
+  top: 50%;
+  right: calc(1px + var(--k-sp-3) - 4px);
+  display: flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 4px;
+  border: none;
+  border-radius: var(--k-r);
+  background: transparent;
+  cursor: pointer;
+  transform: translateY(-50%);
+  transition: background 0.12s;
+
+  &:hover {
+    background: color-mix(in srgb, var(--k-state-waiting) 22%, transparent);
+  }
+
+  &:focus-visible {
+    outline: 1px solid var(--k-accent);
+    outline-offset: 1px;
+  }
+}
+
+.k-rail-row--proposals .k-rail__more {
+  right: 36px;
 }
 
 // Nested under a workspace row: the child's name starts where the PARENT's name starts, so

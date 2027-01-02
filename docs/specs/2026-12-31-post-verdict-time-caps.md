@@ -3,6 +3,8 @@
 - **Date:** 2026-12-31
 - **Branch:** `feature/add-post-verdict-and-testing-time-caps`
 - **Source:** delegated by the session «Зроби загальний аналіз функціоналу.».
+- **Extended:** 2027-01-02, `feature/cap-post-verdict-work-turn`: the rest of the work turn after the
+  verdict (decisions 11-15), the one case the first change left without a cap.
 
 ## Goal
 
@@ -34,8 +36,9 @@ time cap covered only the work up to the first verdict, and a «Тестуван
    open), and the run still counts as failed. This is the rule the cap of the work already had
    (`2026-10-23-minion-auto-run.md`, decision 9); a card that says «no time for the PR» beside an open PR
    would mislead.
-4. **A report does not stop this clock.** `report_outcome` ends the clock of the work, as before. In a
-   later turn only the end of the turn does: an agent that reports and then hangs is stopped too.
+4. **A report does not stop this clock.** The first `report_outcome` ends the clock of the work and
+   starts the one of decision 11. In a later turn only the end of the turn stops the clock: an agent
+   that reports and then hangs is stopped too.
 5. **A turn past its cap in `review` ends the check** as `cancelled` / `stopped`, like the agent's own
    `needs_decision` in that turn. Unlike a reviewer's timeout, it does not go on to the PR: the findings
    were not answered.
@@ -52,17 +55,36 @@ time cap covered only the work up to the first verdict, and a «Тестуван
    сам увійшов через Google»), and the run still holds its target's queue.
 10. Both caps are constants; there is no setting.
 
+Added on 2027-01-02. An agent that reported in the work turn and then hung (a model request, a command)
+held its slot without end: the clock of the work was gone and no new turn had started.
+
+11. **The rest of the work turn has `MINION_TURN_CAP_MS` from the first verdict.** Not what was left of
+    the 2 hours: that is anything from a minute to almost two hours, and the agent only has to end its
+    answer. No new constant.
+12. **A second report moves nothing**, before the cap or within the grace; its summary becomes the
+    verdict's. A first verdict within the grace of the work's own cap starts the 30 minutes too, so the
+    turn is asked to stop once more if it goes on.
+13. **Past it, the path of decision 2, with a code of its own, `verdict_time_cap`**: `needs_decision`, the
+    verdict's summary as `reason`, a failed run. `time_cap` keeps its meaning, a work cap reached with no
+    verdict. A turn that ends by itself within the grace gives the same result.
+14. **The run does not go on with the verdict it has**, whatever that verdict is. Rejected: taking the
+    stop for the end of the turn. It was forced, so whether everything is committed is unknown, and a
+    person decides.
+15. **The other rules of the clocks hold** (decisions 6 and 7), and the saved state keeps its format. A
+    row an older build saved holds the verdict and no clock: the turn that continues it gets the whole
+    30 minutes.
+
 Unchanged: the work up to the verdict, «Розклад» runs, the slot queue, the detection of a hung turn.
 
 ## Changes
 
-- **core:** `MINION_TURN_CAP_MS`, three values in `MINION_REASON_CODES`, `TEST_RUN_CAP_MS`,
+- **core:** `MINION_TURN_CAP_MS`, four values in `MINION_REASON_CODES`, `TEST_RUN_CAP_MS`,
   `TestRunNote` value `time_cap`.
 - **api:** `supervisor.service.ts` — `startMinionTurnClock`, `minionTimeCap`, `minionAbort`,
   `onMinionVerdict`, `onMinionTurnEnd`, `minionCapResult`, `minionPrResult`;
   `testing.service.ts` — `startCap`, `holdCap`, `timeUp`.
-- **ui:** the texts of the three codes and of the note in both catalogs; «Як працює» of «Посіпака»
-  names both limits.
+- **ui:** the texts of the four codes and of the note in both catalogs; «Як працює» of «Посіпака»
+  names the limits.
 - **Data:** no migration. `test_runs.note` and `session_report` are free-form `jsonb`; a build older than
   this one drops an unknown code and shows «потрібне рішення» without a reason, or the run's stored
   `error`.
@@ -82,11 +104,23 @@ Unchanged: the work up to the verdict, «Розклад» runs, the slot queue, 
   the running bundle in both languages.
 - **Not verified:** a real «Посіпака» or «Тестування» run that reaches a cap (tests with a driven child
   only), and the reasons on a real card and a real run page (they need a signed-in user).
-- **Not covered:** the rest of the work turn itself, when the agent reports a verdict and that same turn
-  never ends. The cap of the work ends at the verdict, and no new turn has started yet.
+
+The work turn after its verdict (2027-01-02):
+
+- **api, with a fake clock and a driven child:** `minion.spec.ts` (a turn that ends in time goes on to the
+  PR; one that never ends → the request at 30 minutes, the stop after the grace, the code with the
+  summary, one failure, a free slot, also for a verdict a minute before the work's own cap; an end within
+  the grace → one result; a second report; a first verdict within the grace of the work's cap; the
+  usage-limit pause; the operator's message), `supervisor.restart-resume.spec.ts` (a restart 10 minutes
+  after the verdict keeps the other 20; a row of an older build gets the whole cap). Both files: 106
+  passed.
+- ui, `minion-view.spec.ts` and the specs on both catalogs: 123 passed. `tsc` of api and `vue-tsc` of ui: clean.
+- **Not verified:** a real «Посіпака» run that hangs after its verdict, and the new reason on a real card
+  (tests only).
 
 ## Documentation impact
 
 `kermanych/README.md`: «Пауза на ліміті», «Продовжити після перезапуску», «Посіпака» (time limits, when it
 pauses, `/minion`), «Розклад», «Тестування». Pointers in `2026-10-23-minion-auto-run.md` and
-`2026-12-02-testing-scenarios.md`.
+`2026-12-02-testing-scenarios.md`. On 2027-01-02: the «Time limits» item of «Посіпака» and the first of
+those pointers.

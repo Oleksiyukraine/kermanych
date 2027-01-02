@@ -231,6 +231,16 @@ export const useOnboarding = defineStore('onboarding', () => {
     wizard.value = null;
   }
 
+  // Left open, either would greet the next account — the wizard over the workspace it was opened for.
+  watch(
+    () => auth.user?.id,
+    () => {
+      hide();
+      closeWizard();
+    },
+    { flush: 'sync' },
+  );
+
   // The welcome screen's «Створити воркспейс»: the create-workspace modal lives in MainLayout,
   // which watches this counter, opens it, and follows a successful create with the wizard.
   const createWorkspaceAsked = ref(0);

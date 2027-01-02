@@ -9,9 +9,9 @@
 //      because both parties hold the same store.
 //
 // The store is a reactivity shell only: what a row IS, how HTML is sanitized and where the
-// list persists (localStorage, per workspace) all live in lib/home-todo.ts.
+// list persists (localStorage, per workspace and account) all live in lib/home-todo.ts.
 import { defineStore } from 'pinia';
-import { ref } from 'vue';
+import { ref, watch } from 'vue';
 import {
   newTodoItem,
   readTodo,
@@ -21,18 +21,34 @@ import {
   type TodoItem,
   type TodoKind,
 } from '../lib/home-todo';
+import { useAuth } from './auth';
 
 export const useHomeTodo = defineStore('home-todo', () => {
+  const auth = useAuth();
   const byWorkspace = ref<Record<string, TodoItem[]>>({});
+
+  // The list is the account's own. What the tile has not saved yet goes under the account that typed
+  // it; a list on screen is read again for the next one.
+  watch(
+    () => auth.user?.id,
+    (id, before) => {
+      const shown = Object.entries(byWorkspace.value);
+      for (const [workspaceId, list] of shown) writeTodo(workspaceId, before, list);
+      byWorkspace.value = id ? Object.fromEntries(shown.map(([workspaceId]) => [workspaceId, readTodo(workspaceId, id)])) : {};
+    },
+    { flush: 'sync' },
+  );
 
   // The workspace's list, read from localStorage exactly once — after that the reactive
   // copy is the truth and localStorage is only its shadow (see persist).
   function listFor(workspaceId: string): TodoItem[] {
-    return (byWorkspace.value[workspaceId] ??= readTodo(workspaceId));
+    return (byWorkspace.value[workspaceId] ??= readTodo(workspaceId, auth.user?.id));
   }
 
   function persist(workspaceId: string): void {
-    writeTodo(workspaceId, byWorkspace.value[workspaceId] ?? []);
+    // Not held: the tile's last save comes after its account left, and was made above.
+    const list = byWorkspace.value[workspaceId];
+    if (list) writeTodo(workspaceId, auth.user?.id, list);
   }
 
   // The `todo.create` executor's whole write: plain text in, escaped and sanitized rows

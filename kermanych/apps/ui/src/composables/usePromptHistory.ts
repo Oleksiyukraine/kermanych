@@ -1,6 +1,7 @@
 // apps/ui/src/composables/usePromptHistory.ts
 import { nextTick } from 'vue';
-import { historyStep, promptHistory } from '../lib/prompt-history';
+import { historyStep } from '../lib/prompt-history';
+import { promptHistory } from 'stores/prompt-history';
 
 /**
  * Ctrl+R, the history search, as in omp and a shell. `Ctrl`, not `⌘`: ⌘R reloads the window.

@@ -26,7 +26,7 @@
 // supabase_realtime publication): a note is generated a handful of times per release cycle
 // by people who are looking at the screen, and the screen refetches on open.
 import { defineStore } from 'pinia';
-import { ref } from 'vue';
+import { ref, watch } from 'vue';
 import type {
   WorkspaceReleaseNote,
   WorkspaceReleaseNoteInsert,
@@ -88,6 +88,28 @@ export const useReleaseNotes = defineStore('release-notes', () => {
   // who opened the section only to read it (same call as stores/risks.ts).
   const loadError = ref<string | null>(null);
 
+  // The notes and the generations belong to the account that read or started them: a sign-out or
+  // another user drops both, a refreshed token of the same user does not. A generation already with
+  // the api finishes there; its document is dropped here (docs/specs/2027-01-02-isolate-account-data-on-switch.md).
+  let account = 0;
+  watch(
+    () => auth.user?.id,
+    () => {
+      account++;
+      byWorkspace.value = {};
+      jobs.value = [];
+      loading.value = false;
+      loadError.value = null;
+    },
+    { flush: 'sync' },
+  );
+
+  // For work that awaits: taken when it starts, false once the account that started it is gone.
+  function forAccount(): () => boolean {
+    const mine = account;
+    return () => mine === account;
+  }
+
   // Replace-or-append keyed by id, re-sorted the way the cloud returns a fresh page
   // (newest first), so an edited note does not jump to the top as if it were regenerated.
   function upsert(workspaceId: string, note: WorkspaceReleaseNote): void {
@@ -107,17 +129,16 @@ export const useReleaseNotes = defineStore('release-notes', () => {
       if (!byWorkspace.value[workspaceId]) byWorkspace.value = { ...byWorkspace.value, [workspaceId]: [] };
       return;
     }
+    const current = forAccount();
     loading.value = true;
     loadError.value = null;
     try {
-      byWorkspace.value = {
-        ...byWorkspace.value,
-        [workspaceId]: await cloudListNotes(auth.client, workspaceId),
-      };
+      const notes = await cloudListNotes(auth.client, workspaceId);
+      if (current()) byWorkspace.value = { ...byWorkspace.value, [workspaceId]: notes };
     } catch (e) {
-      loadError.value = e instanceof Error ? e.message : String(e);
+      if (current()) loadError.value = e instanceof Error ? e.message : String(e);
     } finally {
-      loading.value = false;
+      if (current()) loading.value = false;
     }
   }
 
@@ -130,8 +151,9 @@ export const useReleaseNotes = defineStore('release-notes', () => {
     input: Omit<WorkspaceReleaseNoteInsert, 'workspaceId'>,
   ): Promise<WorkspaceReleaseNote> {
     if (!auth.user) throw new Error(globalTr.t('common.notify.signInFirst'));
+    const current = forAccount();
     const created = await cloudCreateNote(auth.client, { workspaceId, ...input });
-    upsert(workspaceId, created);
+    if (current()) upsert(workspaceId, created);
     return created;
   }
 
@@ -140,8 +162,9 @@ export const useReleaseNotes = defineStore('release-notes', () => {
     id: string,
     patch: WorkspaceReleaseNotePatch,
   ): Promise<WorkspaceReleaseNote> {
+    const current = forAccount();
     const saved = await cloudPatchNote(auth.client, id, patch);
-    upsert(workspaceId, saved);
+    if (current()) upsert(workspaceId, saved);
     return saved;
   }
 
@@ -156,6 +179,7 @@ export const useReleaseNotes = defineStore('release-notes', () => {
   async function run(id: string): Promise<void> {
     const job = jobs.value.find((j) => j.id === id);
     if (!job) return;
+    const current = forAccount();
     try {
       const reply = await api.generateReleaseNotes({
         sources: job.sources.map((s) => ({ projectId: s.projectId, branch: s.branch })),
@@ -165,6 +189,9 @@ export const useReleaseNotes = defineStore('release-notes', () => {
         groupBy: job.groupBy,
         ...(job.authors ? { authors: job.authors } : {}),
       });
+      // `create` writes under whoever is signed in now: a document of an account that left is not
+      // stored, and nobody is told about it.
+      if (!current() || !jobs.value.some((j) => j.id === id)) return;
       await create(job.workspaceId, {
         sources: job.sources,
         rangeFrom: job.rangeFrom,
@@ -172,12 +199,14 @@ export const useReleaseNotes = defineStore('release-notes', () => {
         title: reply.title,
         bodyMd: reply.markdown,
       });
+      if (!current()) return;
       jobs.value = jobs.value.filter((j) => j.id !== id);
       // The note is NOT opened for them: the operator walked away on purpose, and a modal
       // that mounts itself over whatever they are doing now is the interruption this whole
       // change removed. The toast says where to find it.
       local.notify(globalTr.t('management.releases.notifyReady', { title: reply.title, count: reply.commitCount }));
     } catch (e) {
+      if (!current()) return;
       const message = e instanceof Error ? e.message : String(e);
       jobs.value = jobs.value.map((j) => (j.id === id ? { ...j, error: message } : j));
       local.notify(globalTr.t('management.releases.notifyFailed', { error: message }), 'error');

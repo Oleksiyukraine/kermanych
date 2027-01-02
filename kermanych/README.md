@@ -756,9 +756,9 @@ hidden. The app version moved from the header to Settings → «Загальне
 
 **Switching to another project opens the session that needs you most.** This holds for the
 sidebar, the header switcher and ЦУК («перемкни на проєкт…»). The order: a question to you (in a
-form or in plain text, also one you have already read), a failure or a merge conflict, a result you have not read, a working agent, then the rest; equals go
-by the «Агенти» list, from the top. A project's only session therefore always opens. Archived and
-merged agents, backlog cards, «Синергія» prototypes and tasks of several repositories do not count,
+form or in plain text, also one you have already read), a failure or a merge conflict, delegated tasks
+that wait for your decision, a result you have not read, a working agent, then the rest; equals go by the
+«Агенти» list, from the top. A project's only session therefore always opens. Archived and merged agents, backlog cards, «Синергія» prototypes and tasks of several repositories do not count,
 because the project's «Агенти» tab does not list them. The tab you are on («Завершені», «Задачі»)
 stays. A click on the project already selected closes the open session. (Spec:
 `docs/specs/2026-12-28-project-switch-opens-session.md`.)
@@ -784,6 +784,7 @@ most urgent state shows, and hovering the row lists all of them:
 | Mark | Meaning |
 | --- | --- |
 | pulsing orange pill with a number | agents waiting for your answer: an open form or step, or a turn that ended on a question in plain text |
+| orange pill in outline with a number | agents whose [delegated tasks](#delegated-tasks-доручення) wait for your decision; a click on it opens them |
 | blue pill with a number | agents running |
 | red dot | an agent failed, was stopped by an error of the model's provider, hangs ([«завис»](#stalled-turns)), or hit a merge conflict |
 | orange ring | an agent finished (`done` or a PR in review) without asking you anything, and you have not opened it since |
@@ -850,7 +851,8 @@ they filter, not in the sidebar:
 - «Агенти» — every agent that exists and is not closed out: working, asking you, finished
   but not merged or retired, stopped, crashed or in conflict. The ones that need you
   (`waiting_input`, `error`, `conflict`, a turn
-  [the model's provider ended with an error](#interrupted-turns)) come first, then the rest;
+  [the model's provider ended with an error](#interrupted-turns), or
+  [delegated tasks](#delegated-tasks-доручення) that wait for your decision) come first, then the rest;
   both parts in launch order, so agents working at the same time never trade places. A discussion
   or review branch, and the executor of a [delegated task](#delegated-tasks-доручення), stays under its
   parent and lifts it to the top when it is the one asking. Under a workspace scope a project
@@ -1821,10 +1823,12 @@ web build shows the same splash.
 
 **The Dock icon calls you when an agent needs you** (spec:
 `docs/specs/2026-11-01-dock-attention.md`). Its number counts the agents whose turn it is, over
-every project: waiting for an answer, failed or stopped on a merge conflict, or finished with a
-result you have not opened yet — the sidebar marks without «працює». A «Синергія» prototype is
+every project: waiting for an answer, failed or stopped on a merge conflict, with delegated tasks that
+wait for your decision, or finished with a result you have not opened yet — the sidebar marks without
+«працює», each agent once. A «Синергія» prototype is
 not counted. A result leaves the number once you open the agent; a question stays until you answer
-it, and a failure until the agent is restarted, archived or deleted. When another agent's turn comes
+it, delegated tasks until you launch or reject the last one, and a failure until the agent is restarted,
+archived or deleted. When another agent's turn comes
 while you are in another app, the icon bounces once, and it bounces for a memory warning and a
 «Посіпака» pause too. A click on the icon
 brings the window back, also when it was minimised. **Налаштування → Сповіщення**
@@ -2307,7 +2311,9 @@ an error, [has been silent for 5 minutes](#stalled-turns), or its pull request i
 the last 2 minutes and the screen is not locked; where the computer cannot tell, it notifies). Runs
 nobody drives («Посіпака», «Розклад», «Тестувальник») notify only about errors, silence and merges. A session
 that waits for your answer reads «потрібна відповідь» and goes first; one whose agent ended its turn
-with a result is marked «потребує уваги» too and listed above the working ones. Notifications carry
+with a result is marked «потребує уваги» too and listed above the working ones, and so is one whose
+[delegated tasks](#delegated-tasks-доручення) wait for your decision: its row and its conversation say how
+many. You launch or reject them on the computer. Notifications carry
 only the project, the session name and what happened, never the conversation.
 
 **Native sessions** (`omp` / `claude` / `codex` in their own terminal) are listed and readable
@@ -2452,7 +2458,7 @@ reply, see [Voice dictation](#voice-dictation-диктування) — free, lo
 - **One conversation per app**, bound to the session it started in: switch pages or agents and
   it keeps talking to that session; a pill beside the settings gear shows it with 🔇 and ✕.
   Starting one elsewhere asks first. It ends on «Завершити», when the session is archived,
-  removed or errors, when the window closes, and after **3 minutes of silence** (GPT-Live silent,
+  removed or errors, when you sign out, when the window closes, and after **3 minutes of silence** (GPT-Live silent,
   nothing handed to the agent, no running turn — background sound does not count). Ending it
   never stops the agent. A dropped connection is not re-established.
 - **A noisy room** (spec: `docs/specs/2026-11-04-voice-background-noise.md`). GPT-Live is told
@@ -2583,7 +2589,8 @@ instead. Switching a project away from Web stops its web previews and closes its
   comments, page URL, frame, viewport and scroll, element position, selector, text, trimmed
   HTML and computed styles. A managed session gets the crops as images; a native session gets
   their file paths (under `$TMPDIR/kermanych-browser/`) and, like any helper, accepts the
-  message only while idle — a refusal keeps the tray. The tray survives an app reload.
+  message only while idle — a refusal keeps the tray. The tray survives an app reload and belongs to the
+  signed-in account.
 - **Sign in as a test account.** The session browser keeps no saved passwords, so **Увійти як**
   offers the project's test accounts («Тестування» → «⚙ Налаштування тестування», the same
   list the QA runs use) as a bar of buttons above the page (spec:
@@ -3232,13 +3239,15 @@ Spec: `docs/specs/2026-11-14-persist-input-drafts.md`.
   comments and work-log notes (per issue), and «Надіслати відгук». A text selection keeps none.
 - An agent or a backlog card with a draft carries a ✎ in the list. The open agent does not:
   its draft is in front of you.
-- Drafts are text only and live on this device (`localStorage`, key `kermanych.drafts`), never in
-  the cloud. An attached image is not kept. A draft untouched for 30 days is dropped.
+- Drafts are text only and live on this device, apart for each account that signs in
+  (`localStorage`, key `kermanych.drafts.<user id>`), never in the cloud. Signing out keeps them: another
+  account in the same window does not see them, and they are back when you sign in again (spec:
+  `docs/specs/2027-01-02-isolate-account-data-on-switch.md`). An attached image is not kept. A draft untouched for 30 days is dropped.
 - A draft for an existing card or issue comes back only while the card still has the text it
   was typed over. If a teammate changed it since, the draft is dropped, so saving it cannot
   overwrite their edit.
 
-A new free-text input binds its refs through `useDraft` (`apps/ui/src/lib/drafts.ts`): call
+A new free-text input binds its refs through `useDraft` (`apps/ui/src/stores/drafts.ts`): call
 `bind(key, base)` when the form opens on a target, with the text it opens with as `base`, and
 `discard()` after a successful save.
 
@@ -3257,8 +3266,8 @@ does. Spec: `docs/specs/2026-12-14-composer-history-and-word-completion.md`.
   the sent messages: type words to narrow the list, <kbd>⏎</kbd> puts the message in the
   composer in place of the draft, <kbd>Ctrl</kbd>+<kbd>R</kbd> or <kbd>↓</kbd> goes to the next
   match, <kbd>Esc</kbd> closes.
-- The history is one list on this device (`localStorage`, key `kermanych.promptHistory`), the 200
-  latest messages, newest first. A message sent again moves to the top. Messages over 8 000
+- The history is one list per account on this device (`localStorage`, key
+  `kermanych.promptHistory.<user id>`), the 200 latest messages, newest first. A message sent again moves to the top. Messages over 8 000
   characters (pasted logs) are not kept.
 - **Word completion.** In an agent's composer the end of the word you are typing shows in grey
   when the agent's omp has a guess. <kbd>Tab</kbd> takes it and adds a space, <kbd>→</kbd> takes it
@@ -3446,25 +3455,29 @@ developer's machine. The direction is always task → session.
    змерджено» like its other events (a toast, a system notification while the window is unfocused,
    «Відкрити» to go to the session) and a push on a phone paired with «Пульт». The project settings →
    «Git» → «Петля після ПР» → «Закривати сесію й картку після мерджу» say, on this machine only, what
-   else happens: «Ніколи — лише сповістити», «Лише запуски Посіпаки» (the default) or «Завжди». The
-   API closes the session itself, with no window open on it, exactly as «Закрити задачу» does: it
-   checks the merge again, removes the worktree (a session without one hands the project folder back
-   to its base branch), keeps the branch, and moves the card to «Завершені».
+   else happens: «Ніколи — лише сповістити», «Лише запуски Посіпаки», «Запуски Посіпаки і доручення»
+   (the default: the runs and the executors of [delegated tasks](#delegated-tasks-доручення), not your
+   own sessions) or «Завжди». A project whose «Петля після ПР» settings were saved with another
+   choice keeps it. The API closes the session itself, with no window open on it, exactly as «Закрити
+   задачу» does: it checks the merge again, removes the worktree (a session without one hands the
+   project folder back to its base branch), keeps the branch, and moves the card to «Завершені».
    The session stays open, and the notification says why, when:
    - the worktree has uncommitted changes, or the branch has commits the merged PR does not;
    - work is going on in it (a turn, a pause on the usage limit, a branch check, a discussion or a
      tester of it), the agent waits for you (a form, a question in plain text, «потрібне рішення»),
      or a message to the agent is queued;
    - not every PR of a session in several repositories is merged: the last merge closes it;
-   - it is part of a delegation, as the author or the executor
-     ([Delegated tasks](#delegated-tasks-доручення)): you close those yourself;
+   - it delegated tasks itself: a finished author does not get their results, so you close it
+     yourself, whatever the setting. A delegated task's own session closes like any other, and its
+     author still gets the result;
    - the close failed, for example because the host did not answer the second check.
 
    Nothing is tried again for the same merge: close such a session yourself, with the prompt above or
    «Завершити». A PR closed without a merge closes nothing. A merge that happened while Kermanych was
    not running closes the session on the next start without a notification. A PR the loop first sees
    already merged, and a session you finished and reopened after the merge, are left alone. (Spec:
-   `docs/specs/2026-12-31-auto-close-merged-sessions.md`.)
+   `docs/specs/2026-12-31-auto-close-merged-sessions.md`,
+   `docs/specs/2027-01-02-auto-close-delegated-sessions.md`.)
 
    **Status line.** Under the session's tabs in «Агенти», on every tab, the task's stages run
    left to right like a GitLab pipeline: `Задача → Агент → ПР → CI → Ревʼю → Злиття`, with
@@ -3926,6 +3939,16 @@ itself. You no longer carry the text and the report between sessions (spec:
   closes. The proposal is a card in the conversation, at the call, and on the session's
   **Доручення** tab, which appears with the first one. Nothing starts without your click. At most
   5 proposals of a session wait at once.
+- **While proposals wait** (spec: `docs/specs/2027-01-02-surface-pending-delegations.md`) their session
+  needs you, whatever its agent does meanwhile. Its card in «Агенти» stands among the first with
+  «чекає рішення» and their number, its project and workspace wear the outlined orange pill in the
+  sidebar, and the Dock counts it. A click on either mark opens the **Доручення** tab, where the
+  waiting ones come first. In the session a strip over the composer says how many wait; at 5 it adds
+  that the agent cannot propose more until you decide one. Opening the session clears nothing: the
+  marks go with the last decision (launched, filed through «Правити», rejected, or replaced by
+  the agent's new version), or when the session is finished or archived. There is no notification of its own. «Пульт»
+  shows the number too, but a task is launched on the computer only. A research has none of these marks: its
+  proposals are the cards in its conversation.
 - **The documents.** The agent can attach up to 5 prose files (Markdown and the like, 100,000
   characters each), such as the task document of a «Глибокий аналіз». A symlink that leaves the
   repository or leads to a file that is not a document is refused: no proposal is made, and the
@@ -3946,6 +3969,8 @@ itself. You no longer carry the text and the report between sessions (spec:
   header («↑ …») and its «Сесія» tab («Доручив») link to the author, and the
   card's description ends with the author's project, branch and session. It is told to report with
   `report_delegation`: a summary, and every departure from the text. It cannot delegate further.
+  Once its pull requests are merged, its session and card close by themselves («After the merge» of
+  the PR feedback loop); the author's session stays open.
 - **The result.** Kermanych checks a launched task every 2 minutes and when its session changes:
 
   | The card says | When | The findings |
@@ -4049,7 +4074,8 @@ request with nobody watching.
   that the files did not change. The result stays on the finding, so its row in «Знахідки» (on
   the board and in the session) reads «Перед «Посіпакою» <дата>: файли з доказів змінено на базі —
   N комітів» with the commits. A finding whose evidence names no file gets no check.
-- **Time limits.** The work has 2 hours, from the launch to the verdict. After it, each turn
+- **Time limits.** The work has 2 hours, from the launch to the verdict. The turn that reported the
+  verdict then has 30 minutes to end; a second report does not extend them. After it, each turn
   Kermanych starts has 30 minutes of its own: the answer to «Ревізор»'s findings, the
   documentation, the PR (spec: `docs/specs/2026-12-31-post-verdict-time-caps.md`). Past a limit the
   agent is told to stop and report; 10 minutes later the turn is stopped. The card waits on «На
@@ -4068,7 +4094,8 @@ request with nobody watching.
   агентів» resumes it. Stopping a minion session yourself is not a failure, and the minion does
   not take that card again.
 - **After the merge.** Once a run's PR is merged, its session and card close by themselves and the
-  worktree goes, so they do not pile up on a machine where nobody opens them. The project setting
+  worktree goes, so they do not pile up on a machine where nobody opens them. By default the sessions
+  of [delegated tasks](#delegated-tasks-доручення) close the same way. The project setting
   that changes this, and what keeps a session open, are in «After the merge» of the PR feedback loop.
 - **Where you see it.** The «Посіпака» mark on its cards and sessions, the `[Minion]` prefix of
   its PR titles (any PR opened from its session, «Створити ПР» by hand too; on GitHub,
@@ -5247,7 +5274,8 @@ Wherever it is opened, that chat is a real assistant, and it is deliberately nar
   the title and the commit count wherever you have walked to — a note written from three
   commits reads very differently from one written from ninety, and that number is your first
   clue the range or the branch was not the one you meant. A failed run keeps a row on the
-  section screen with its reason and a retry. Editing, copying and deleting a stored note
+  section screen with its reason and a retry. Signing out drops a run that has not finished: it is
+  never stored under the next account. Editing, copying and deleting a stored note
   stay on the screen; the assistant has no verb for them and the prompt says so.
   By default the note groups changes by meaning («New», «Improvements», «Fixes», and
   «Maintenance» for work a user does not see) and names nobody. Tick «Звіт по людях» in the
@@ -5302,7 +5330,8 @@ Wherever it is opened, that chat is a real assistant, and it is deliberately nar
 - **It reads the team's capacity.** Team Capacity is the one section marked `read`: the
   screen adds up the tracker's remaining estimates (spread over business days up to
   each ticket's due date) and its worklogs against 8 h per person per business day, for a
-  date range you pick. The tracker is the workspace's Jira board or Plane project. A «Джерело»
+  date range you pick. The range, the hours you set and the people you left out are kept in your
+  browser under your account. The tracker is the workspace's Jira board or Plane project. A «Джерело»
   marker at the top of the screen and on the Home capacity and tasks tiles names it: the tracker,
   then the board's or project's key and name (on the tiles, in the tip). With both connected,
   the tracker name in the marker is a «Jira | Plane» switch that picks one (remembered per
@@ -5329,8 +5358,8 @@ Wherever it is opened, that chat is a real assistant, and it is deliberately nar
   executor lands the change in the same store the tile renders, so it is on the dashboard
   before the confirmation line prints. Moving and resizing the tiles stay on the tile
   (every mirror tile is owned by the section it snapshots), and the list itself is your own
-  scratch pad, stored only in your browser — the assistant says so instead of promising the
-  team will see it.
+  scratch pad, stored only in your browser under your account (the next one to sign in there has
+  its own) — the assistant says so instead of promising the team will see it.
 - **It files and edits tickets on «Дошка».** Say «створи тікет: …» and the ticket appears on the
   board — the board is not a Менеджмент section, so this works from any section, and «створи
   тікет» (or «зміни KRM-101») is never answered with a refusal. What makes it worth having:

@@ -111,7 +111,7 @@ import { PLANE_PRIORITIES, priorityValue } from '../../lib/plane-view';
 import { errorText, useAsyncAction } from '../../composables/useAsyncAction';
 import { useLoadPhase } from '../../composables/useLoadPhase';
 import { useDictationField } from '../../composables/useDictationField';
-import { useDraft } from '../../lib/drafts';
+import { useDraft } from 'stores/drafts';
 import { usePlane } from 'stores/plane';
 import { useI18n } from 'vue-i18n';
 

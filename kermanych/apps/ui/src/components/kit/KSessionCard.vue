@@ -17,6 +17,7 @@
         'k-session-card--selected': selected,
         'k-session-card--running': working,
         'k-session-card--removable': removable,
+        'k-session-card--delegations': !!delegations,
         'k-session-card--pending': pending,
       }"
       :style="working ? { '--k-ring-delay': ringDelay } : undefined"
@@ -90,10 +91,22 @@
           <KIcon name="coins" />
         </span>
       </div>
+      <div v-if="delegations" class="k-session-card__delegations-slot" aria-hidden="true" />
       <!-- The running ring's travelling arc (styles below): its own layer, so it turns on the
            compositor instead of repainting the ring every frame. -->
       <span v-if="working" class="k-session-card__ring" aria-hidden="true" />
     </button>
+
+    <!-- «чекає рішення»: a sibling laid over the card's last row, for the same reason as the ✕. -->
+    <button
+      v-if="delegations"
+      type="button"
+      class="k-session-card__delegations"
+      v-tip="t('kit.sessionCard.delegationsTip', { n: delegations })"
+      :aria-label="t('kit.sessionCard.delegationsTip', { n: delegations })"
+      :disabled="pending"
+      @click="$emit('delegations')"
+    ><KAttentionBadge :attention="{ ...NO_ATTENTION, proposal: delegations }" />{{ t('kit.sessionCard.delegations') }}</button>
 
     <!-- Remove — revealed on hover, and a SIBLING of the card rather than a child: the card
          is itself a <button>, which cannot nest one. Being a sibling is also what makes the
@@ -128,6 +141,8 @@ import KNotNeededMark from './KNotNeededMark.vue';
 import KSpinner from './KSpinner.vue';
 import KIcon from './KIcon.vue';
 import KStatusLine from './KStatusLine.vue';
+import KAttentionBadge from './KAttentionBadge.vue';
+import { NO_ATTENTION } from '../../lib/attention';
 import { tokens, usageTokens, usd } from '../../lib/format';
 import type { LaunchMode } from '../../lib/native-session';
 import type { RepoLoop } from '../../lib/status-line';
@@ -171,6 +186,9 @@ import type { RepoLoop } from '../../lib/status-line';
 // `findings` counts the session's OPEN «Знахідки» — problems its agent reported outside its
 // task, waiting for the operator to file or dismiss them. A ⚑ with the number before the time;
 // absent at zero.
+//
+// `delegations` counts the tasks its agent proposed that wait for the operator: a row of its own with
+// the sidebar's mark, a button that emits `delegations` — the host opens them. Absent at zero.
 //
 // `deepAnalysis` marks a «Глибокий аналіз» card (KAnalysisMark) in the status row, right
 // after the harness: it is HOW this agent works, and it never clips — the status does.
@@ -230,6 +248,7 @@ const props = withDefaults(
     // Unsent text waits for this session or card (lib/drafts.ts hasDraft).
     draft?: boolean;
     findings?: number;
+    delegations?: number;
     pending?: boolean | undefined;
     // The session behind the card, for its compact status line (KStatusLine); a backlog card has none.
     session?: Session | undefined;
@@ -238,10 +257,10 @@ const props = withDefaults(
     loop?: PrLoopState | null | undefined;
     repoLoops?: readonly RepoLoop[];
   }>(),
-  { selected: false, depth: 0, forkContinues: false, forkRail: false, removable: false, browsing: false, draft: false, findings: 0, pending: false, repoLoops: () => [] },
+  { selected: false, depth: 0, forkContinues: false, forkRail: false, removable: false, browsing: false, draft: false, findings: 0, delegations: 0, pending: false, repoLoops: () => [] },
 );
 
-defineEmits<{ click: []; remove: [] }>();
+defineEmits<{ click: []; remove: []; delegations: [] }>();
 
 const { t } = useI18n();
 const removeTitleLabel = computed(() => props.removeTitle ?? t('kit.sessionCard.remove'));
@@ -509,12 +528,52 @@ const spend = computed(() => {
   opacity: 1;
 }
 
-// Hovering the ✕ must not read as leaving the card: the card's own `:hover` fill drops the
-// moment the cursor crosses onto the sibling control, so for a removable card the fill
-// follows the HOST and the row stays lit while it is being acted on.
-.k-session-card-host:hover .k-session-card--removable {
+// Hovering a sibling control must not read as leaving the card: the card's own `:hover` fill
+// drops the moment the cursor crosses onto it, so for a card that has one the fill follows the
+// HOST and the row stays lit while it is being acted on.
+.k-session-card-host:hover .k-session-card--removable,
+.k-session-card-host:hover .k-session-card--delegations {
   background: var(--k-grad-raise), var(--k-surface2);
   box-shadow: var(--k-sheen), var(--k-shadow-card-hover);
+}
+
+// ── Proposed tasks that wait for a decision ───────────────────────────────────────────
+// The card reserves the row; the button is pinned to it from the card's bottom-left padding. Neither
+// a branch nor an executor can delegate, so the card is never an indented one.
+.k-session-card__delegations-slot {
+  height: 20px;
+}
+
+.k-session-card__delegations {
+  position: absolute;
+  bottom: var(--k-sp-3);
+  left: var(--k-sp-3);
+  display: flex;
+  align-items: center;
+  gap: var(--k-sp-1);
+  height: 20px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--k-state-waiting);
+  font-family: var(--k-font-ui);
+  font-size: var(--k-fs-sm);
+  line-height: 1;
+  cursor: pointer;
+
+  &:hover:not(:disabled) {
+    text-decoration: underline;
+  }
+
+  &:focus-visible {
+    outline: 1px solid var(--k-accent);
+    outline-offset: 2px;
+  }
+
+  &:disabled {
+    opacity: 0.6;
+    cursor: progress;
+  }
 }
 
 // ── Fork (a branch of the card above) ─────────────────────────────────────────────────

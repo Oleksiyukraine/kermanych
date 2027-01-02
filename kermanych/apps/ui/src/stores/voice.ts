@@ -367,6 +367,10 @@ export const useVoice = defineStore('voice', () => {
     { flush: 'sync' },
   );
 
+  // The microphone and the agent's messages are the person's who started the conversation: it ends
+  // with the account (docs/specs/2027-01-02-isolate-account-data-on-switch.md).
+  watch(() => auth.user?.id, () => void end(), { flush: 'sync' });
+
   // The threshold picked in Settings → «Голос» reaches a running conversation at once.
   watch(gate, (threshold) => conn?.setGate(threshold));
 

@@ -18,6 +18,7 @@ const { t } = useI18n();
 
 const ROWS: readonly { key: string; attention: Attention }[] = [
   { key: 'input', attention: { ...NO_ATTENTION, input: 1 } },
+  { key: 'proposal', attention: { ...NO_ATTENTION, proposal: 1 } },
   { key: 'running', attention: { ...NO_ATTENTION, running: 2 } },
   { key: 'error', attention: { ...NO_ATTENTION, error: 1 } },
   { key: 'flag', attention: { ...NO_ATTENTION, running: 2, error: 1 } },

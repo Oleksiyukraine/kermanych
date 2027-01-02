@@ -217,6 +217,9 @@
       @end="emit('voiceEnd')"
     />
 
+    <!-- What the host keeps in sight over the composer, whatever the log is scrolled to. -->
+    <slot name="above-composer" />
+
     <!-- floor 3 — composer: attachment strip + input row (paste / drop / 📎), with the
          session-level actions (rehydrate, summarise) parked on its right edge -->
     <div v-if="!isMerged" class="k-panel__composer">
@@ -311,7 +314,8 @@ import { needsSignIn } from '../../lib/session-auth';
 import KUndelivered from './KUndelivered.vue';
 import KVoiceBar from './KVoiceBar.vue';
 import type { VoiceBarState } from '../../lib/voice';
-import { sessionDraftKey, useDraft } from '../../lib/drafts';
+import { sessionDraftKey } from '../../lib/drafts';
+import { useDraft } from 'stores/drafts';
 import { isField } from '../../lib/typing';
 import type { ComposerDictationHost, ComposerDictationState } from '../../composables/useComposerDictation';
 import type { VoiceMode } from '../../composables/useVoicePanel';
