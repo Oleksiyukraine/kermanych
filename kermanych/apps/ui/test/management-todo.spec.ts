@@ -85,7 +85,7 @@ describe('todo.create', () => {
       { html: 'крок один', kind: 'number', done: false },
     ]);
     // …and the persisted one a reload reads.
-    expect(readTodo('w1').map((it) => it.html)).toEqual(['подзвонити Олі', 'крок один']);
+    expect(readTodo('w1', undefined).map((it) => it.html)).toEqual(['подзвонити Олі', 'крок один']);
     // The transcript quotes what landed, pluralized.
     expect(results(chat.entries).join(' ')).toContain('«подзвонити Олі», «крок один»');
   });
@@ -129,7 +129,7 @@ describe('todo.update', () => {
       { html: 'перший', kind: 'check' },
       { html: 'другий оновлений', kind: 'number' },
     ]);
-    expect(readTodo('w1').map((it) => it.html)).toEqual(['перший', 'другий оновлений']);
+    expect(readTodo('w1', undefined).map((it) => it.html)).toEqual(['перший', 'другий оновлений']);
     expect(results(chat.entries).join(' ')).toContain('другий оновлений');
   });
 
@@ -160,7 +160,7 @@ describe('todo.delete', () => {
     const chat = useManagementChat();
     await chat.send('прибери другий', 'management-home');
     expect(useHomeTodo().listFor('w1').map((it) => it.html)).toEqual(['лишити']);
-    expect(readTodo('w1').map((it) => it.html)).toEqual(['лишити']);
+    expect(readTodo('w1', undefined).map((it) => it.html)).toEqual(['лишити']);
     expect(results(chat.entries).join(' ')).toContain('прибрати');
   });
 

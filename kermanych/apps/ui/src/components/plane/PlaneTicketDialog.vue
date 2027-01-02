@@ -365,7 +365,7 @@ import {
 import { useAsyncAction, useKeyedAction } from '../../composables/useAsyncAction';
 import { useLoadPhase } from '../../composables/useLoadPhase';
 import { useOptimisticValue } from '../../composables/useOptimisticValue';
-import { useDraft } from '../../lib/drafts';
+import { useDraft } from 'stores/drafts';
 import { usePlane } from 'stores/plane';
 import { useOrchestrator } from 'stores/orchestrator';
 

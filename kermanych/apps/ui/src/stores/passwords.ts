@@ -1,6 +1,6 @@
 // apps/ui/src/stores/passwords.ts
 import { defineStore } from 'pinia';
-import { ref } from 'vue';
+import { ref, watch } from 'vue';
 import type {
   PasswordHolder,
   PasswordView,
@@ -61,6 +61,27 @@ export const usePasswords = defineStore('passwords', () => {
   // opened the vault only to read it (same call as the register).
   const loadError = ref<string | null>(null);
 
+  // What one account read is not the next one's (docs/specs/2027-01-02-isolate-account-data-on-switch.md).
+  let account = 0;
+  watch(
+    () => auth.user?.id,
+    () => {
+      account++;
+      byWorkspace.value = {};
+      accessByWorkspace.value = {};
+      holdersByWorkspace.value = {};
+      loading.value = false;
+      loadError.value = null;
+    },
+    { flush: 'sync' },
+  );
+
+  // For work that awaits: taken when it starts, false once the account that started it is gone.
+  function forAccount(): () => boolean {
+    const mine = account;
+    return () => mine === account;
+  }
+
   // Replace-or-append keyed by id, then re-sorted by title so a rename does not jump the row.
   function upsertPassword(workspaceId: string, password: WorkspacePassword): void {
     const rows = (byWorkspace.value[workspaceId] ?? []).filter((p) => p.id !== password.id);
@@ -91,6 +112,7 @@ export const usePasswords = defineStore('passwords', () => {
       if (!byWorkspace.value[workspaceId]) byWorkspace.value = { ...byWorkspace.value, [workspaceId]: [] };
       return;
     }
+    const current = forAccount();
     loading.value = true;
     loadError.value = null;
     try {
@@ -99,13 +121,14 @@ export const usePasswords = defineStore('passwords', () => {
         cloudListAccess(auth.client, workspaceId),
         cloudListHolders(auth.client, workspaceId),
       ]);
+      if (!current()) return;
       byWorkspace.value = { ...byWorkspace.value, [workspaceId]: passwords };
       accessByWorkspace.value = { ...accessByWorkspace.value, [workspaceId]: access };
       holdersByWorkspace.value = { ...holdersByWorkspace.value, [workspaceId]: holders };
     } catch (e) {
-      if (seq === loadSeq) loadError.value = e instanceof Error ? e.message : String(e);
+      if (seq === loadSeq && current()) loadError.value = e instanceof Error ? e.message : String(e);
     } finally {
-      if (seq === loadSeq) loading.value = false;
+      if (seq === loadSeq && current()) loading.value = false;
     }
   }
 
@@ -113,9 +136,10 @@ export const usePasswords = defineStore('passwords', () => {
   // worth a toast or the inline load error when it fails: the column simply keeps its last
   // answer until the next open.
   async function refreshHolders(workspaceId: string): Promise<void> {
+    const current = forAccount();
     try {
       const holders = await cloudListHolders(auth.client, workspaceId);
-      holdersByWorkspace.value = { ...holdersByWorkspace.value, [workspaceId]: holders };
+      if (current()) holdersByWorkspace.value = { ...holdersByWorkspace.value, [workspaceId]: holders };
     } catch {
       /* stale column until the next load */
     }
@@ -129,15 +153,18 @@ export const usePasswords = defineStore('passwords', () => {
     file?: File | null,
   ): Promise<WorkspacePassword> {
     if (!auth.user) throw new Error(globalTr.t('common.notify.signInFirst'));
+    const current = forAccount();
     const password = await cloudCreate(auth.client, { workspaceId, ...input }, file);
+    if (!current()) return password;
     upsertPassword(workspaceId, password);
     void refreshHolders(workspaceId);
     return password;
   }
 
   async function rename(workspaceId: string, id: string, title: string): Promise<WorkspacePassword> {
+    const current = forAccount();
     const updated = await cloudRename(auth.client, id, { title });
-    upsertPassword(workspaceId, updated);
+    if (current()) upsertPassword(workspaceId, updated);
     return updated;
   }
 
@@ -175,7 +202,9 @@ export const usePasswords = defineStore('passwords', () => {
   // one the operator can act on ("delete is manager-only").
   async function remove(workspaceId: string, id: string): Promise<void> {
     if (!auth.user) throw new Error(globalTr.t('common.notify.signInFirst'));
+    const current = forAccount();
     await cloudDelete(auth.client, id);
+    if (!current()) return;
     byWorkspace.value = {
       ...byWorkspace.value,
       [workspaceId]: (byWorkspace.value[workspaceId] ?? []).filter((p) => p.id !== id),
@@ -194,8 +223,9 @@ export const usePasswords = defineStore('passwords', () => {
   // returned row so the button flips to "requested" without a refetch.
   async function requestAccess(workspaceId: string, passwordId: string): Promise<WorkspacePasswordAccess> {
     if (!auth.user) throw new Error(globalTr.t('common.notify.signInFirst'));
+    const current = forAccount();
     const row = await cloudRequest(auth.client, passwordId);
-    upsertAccess(workspaceId, row);
+    if (current()) upsertAccess(workspaceId, row);
     return row;
   }
 
@@ -207,7 +237,9 @@ export const usePasswords = defineStore('passwords', () => {
     requestId: string,
     approve: boolean,
   ): Promise<WorkspacePasswordAccess> {
+    const current = forAccount();
     const row = await cloudDecide(auth.client, requestId, approve);
+    if (!current()) return row;
     upsertAccess(workspaceId, row);
     void refreshHolders(workspaceId);
     return row;
@@ -224,7 +256,9 @@ export const usePasswords = defineStore('passwords', () => {
     userIds: readonly string[],
   ): Promise<WorkspacePasswordAccess[]> {
     if (!auth.user) throw new Error(globalTr.t('common.notify.signInFirst'));
+    const current = forAccount();
     const rows = await cloudShare(auth.client, passwordId, userIds);
+    if (!current()) return rows;
     for (const row of rows) upsertAccess(workspaceId, row);
     await refreshHolders(workspaceId);
     return rows;
@@ -237,12 +271,14 @@ export const usePasswords = defineStore('passwords', () => {
   // can say why.
   async function revoke(workspaceId: string, passwordId: string, userId: string): Promise<void> {
     if (!auth.user) throw new Error(globalTr.t('common.notify.signInFirst'));
+    const current = forAccount();
     try {
       await cloudRevoke(auth.client, passwordId, userId);
     } catch (e) {
-      void refreshHolders(workspaceId);
+      if (current()) void refreshHolders(workspaceId);
       throw e;
     }
+    if (!current()) return;
     accessByWorkspace.value = {
       ...accessByWorkspace.value,
       [workspaceId]: (accessByWorkspace.value[workspaceId] ?? []).filter(

@@ -177,8 +177,8 @@ import { useComposerDictation, type ComposerDictationHost } from '../../composab
 import { useDictationWords } from '../../composables/useDictationWords';
 import { ATTACH_ACCEPT, type AttachedFile } from '../../lib/files';
 import { SUPPORTED_IMAGE_TYPES } from '../../lib/images';
-import { useDraft } from '../../lib/drafts';
-import { rememberPrompt } from '../../lib/prompt-history';
+import { useDraft } from 'stores/drafts';
+import { rememberPrompt } from 'stores/prompt-history';
 import { opensHistorySearch, usePromptHistory } from '../../composables/usePromptHistory';
 import { useOmpCheck } from 'stores/omp-check';
 

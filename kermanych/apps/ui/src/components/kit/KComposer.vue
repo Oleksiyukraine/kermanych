@@ -252,7 +252,7 @@ import { useImageAttach } from '../../composables/useImageAttach';
 import { useFileMention } from '../../composables/useFileMention';
 import { opensHistorySearch, usePromptHistory } from '../../composables/usePromptHistory';
 import { useWordPrediction } from '../../composables/useWordPrediction';
-import { rememberPrompt } from '../../lib/prompt-history';
+import { rememberPrompt } from 'stores/prompt-history';
 import { EFFORT_OPTIONS } from '../../lib/effort';
 import { modelOptions } from '../../lib/models';
 import { tokens, usageTokens, usd } from '../../lib/format';

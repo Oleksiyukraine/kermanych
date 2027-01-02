@@ -65,7 +65,7 @@ import KSelect, { type KSelectOption } from 'components/kit/KSelect.vue';
 import { api, type LinearAssignableUser, type LinearIssueDraftWire } from '../../lib/api';
 import { errorText, useAsyncAction } from '../../composables/useAsyncAction';
 import { useDictationField } from '../../composables/useDictationField';
-import { useDraft } from '../../lib/drafts';
+import { useDraft } from 'stores/drafts';
 import { useI18n } from 'vue-i18n';
 
 const props = defineProps<{

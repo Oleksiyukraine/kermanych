@@ -12,6 +12,7 @@ import { loadPicksTray, savePicksTray, type TrayPick } from '../lib/browser-pick
 import { setTipKeepOut } from '../lib/tip';
 import { trackFeature } from '../lib/telemetry';
 import { globalTr } from '../boot/i18n';
+import { useAuth } from './auth';
 import { useOrchestrator } from './orchestrator';
 
 // How long after an agent's browser tool call the Браузер tab keeps its live marker.
@@ -24,6 +25,7 @@ const SPLIT_KEY = 'kermanych.agents.browser-split';
 export const useSessionBrowser = defineStore('sessionBrowser', () => {
   const bridge = window.kermanych?.browser;
   const orchestrator = useOrchestrator();
+  const auth = useAuth();
   const states = ref<Record<string, KermanychBrowserState>>({});
   // Sessions whose agent called a browser tool within AGENT_LIVE_MS. A timer per session
   // drops the mark, so nothing has to tick while no agent is browsing.
@@ -37,10 +39,20 @@ export const useSessionBrowser = defineStore('sessionBrowser', () => {
   const split = ref(localStorage.getItem(SPLIT_KEY) === '1');
   // Kept here, not in the pane, so the tray survives tab switches and session hops; restored
   // from sessionStorage so it survives a renderer reload too (lib/browser-picks.ts).
-  const restored = loadPicksTray(sessionStorage);
+  const restored = loadPicksTray(sessionStorage, auth.user?.id);
   const picks = ref<Record<string, TrayPick[]>>(restored.picks);
   // The general comment typed above «Надіслати агенту», per session.
   const notes = ref<Record<string, string>>(restored.notes);
+  // The tray is the account's own; every change is already saved under its key.
+  watch(
+    () => auth.user?.id,
+    (id) => {
+      const tray = loadPicksTray(sessionStorage, id);
+      picks.value = tray.picks;
+      notes.value = tray.notes;
+    },
+    { flush: 'sync' },
+  );
 
   function markAgent(s: KermanychBrowserState): void {
     const left = s.agentAt + AGENT_LIVE_MS - Date.now();
@@ -76,7 +88,7 @@ export const useSessionBrowser = defineStore('sessionBrowser', () => {
   }
 
   function persistPicks(): void {
-    savePicksTray(sessionStorage, { picks: picks.value, notes: notes.value });
+    savePicksTray(sessionStorage, auth.user?.id, { picks: picks.value, notes: notes.value });
   }
 
   // One subscription each for the app's lifetime: the store is a singleton and main reports

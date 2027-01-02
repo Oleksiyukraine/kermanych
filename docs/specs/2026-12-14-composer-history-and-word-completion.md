@@ -41,7 +41,9 @@ has to be retyped or copied out of the log. Bring both into Kermanych's composer
 1. **History is Kermanych's own, device-local list, shared by every composer.**
    `localStorage` key `kermanych.promptHistory`, newest first, at most 200 entries; a prompt sent
    again moves to the top instead of repeating; a prompt over 8 000 characters (pasted logs) is
-   not kept. Recorded when the composer sends (Enter, the send button, dictation's auto-send).
+   not kept. Since 2027-01-02 the key ends with the user id
+   ([isolate-account-data-on-switch](./2027-01-02-isolate-account-data-on-switch.md)).
+   Recorded when the composer sends (Enter, the send button, dictation's auto-send).
    - Rejected: reading omp's `history.db`. It is omp's private file, the api would have to open
      another program's SQLite under its lock, and it would mix in prompts typed in terminals.
    - Rejected: per-session history. The prompt you want again is usually one you sent to another

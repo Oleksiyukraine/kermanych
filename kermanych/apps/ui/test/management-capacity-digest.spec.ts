@@ -98,7 +98,7 @@ describe('management chat — capacity digest', () => {
       issue({ assigneeAccountId: 'acc1', assigneeName: 'Andrii', remainingEstimateSeconds: 8 * 3600, startDate: '2099-01-04', dueDate: '2099-01-05' }),
       issue({ key: 'KAN-2', assigneeAccountId: 'acc2', assigneeName: 'Olha', remainingEstimateSeconds: 8 * 3600, startDate: '2099-01-04', dueDate: '2099-01-05' }),
     ];
-    localStorage.setItem('capacity:w1', JSON.stringify({ excluded: ['acc2'], teamHoursPerDay: 6 }));
+    localStorage.setItem('capacity:w1.anon', JSON.stringify({ excluded: ['acc2'], teamHoursPerDay: 6 }));
     await useManagementChat().send('capacity?', 'management-capacity');
     const ask = managementChat.mock.calls[0]![0] as ManagementChatAsk;
     const c = ask.context.capacity!;

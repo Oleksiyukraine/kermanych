@@ -18,7 +18,7 @@
 //               open clients of the same project cost one actual poller, and the api keeps
 //               each tick inside Plane's 60-requests-a-minute budget.
 import { defineStore } from 'pinia';
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import type { PlaneColumn, PlaneIntegration, PlaneIssue, PlaneIssueChildren, PlaneWorklog } from '@kermanych/cloud';
 import {
   listPlaneColumns,
@@ -116,10 +116,44 @@ export const usePlane = defineStore('plane', () => {
   // change), and a failed read is not kept, so the next open asks again.
   let lists: { integrationId: string; done: Promise<PlaneEditorLists> } | null = null;
 
+  // Boards, tickets and comments are what one account may read
+  // (docs/specs/2027-01-02-isolate-account-data-on-switch.md): a sign-out or another user forgets them,
+  // stops the feed and drops the answers still on their way.
+  let account = 0;
+  watch(
+    () => auth.user?.id,
+    () => {
+      account++;
+      close();
+      forget();
+      workspaceId.value = null;
+      probeGen++;
+      probing.value = false;
+      inflight = null;
+    },
+    { flush: 'sync' },
+  );
+
+  // Everything read for the workspace's projects: as before its first probe.
+  function forget(): void {
+    generation++; // an in-flight board load belongs to what is being left
+    integrations.value = [];
+    activeId.value = null;
+    probed.value = false;
+    columns.value = [];
+    issues.value = [];
+    children.value = {};
+    loadError.value = null;
+    tokenPresent.value = false;
+    tokenName.value = undefined;
+    tokenKnown.value = false;
+    lists = null;
+  }
+
   function upsert(issue: PlaneIssue): void {
     // Ignore an upsert for a project the user is not looking at: realtime is per-channel,
     // but guarding keeps a late event from a previous project out of the current list.
-    if (activeId.value && issue.integrationId !== activeId.value) return;
+    if (issue.integrationId !== activeId.value) return;
     issues.value = [...issues.value.filter((i) => i.issueId !== issue.issueId), issue];
   }
 
@@ -168,20 +202,7 @@ export const usePlane = defineStore('plane', () => {
     // A different workspace's projects must not stay on screen while this one's are asked:
     // reset synchronously, so `integration === undefined` reads «not loaded for this
     // workspace». A re-probe of the same workspace keeps what is shown.
-    if (workspaceId.value !== ws) {
-      generation++; // an in-flight board load belongs to the workspace being left
-      integrations.value = [];
-      activeId.value = null;
-      probed.value = false;
-      columns.value = [];
-      issues.value = [];
-      children.value = {};
-      loadError.value = null;
-      tokenPresent.value = false;
-      tokenName.value = undefined;
-      tokenKnown.value = false;
-      lists = null;
-    }
+    if (workspaceId.value !== ws) forget();
     workspaceId.value = ws;
     const mine = ++probeGen;
     probing.value = true;
@@ -335,7 +356,9 @@ export const usePlane = defineStore('plane', () => {
   async function startFeed(): Promise<void> {
     const row = active.value;
     if (!row) return;
+    const mine = generation;
     await loadBoard();
+    if (mine !== generation) return; // closed, switched or signed out meanwhile
     unsubscribe = subscribePlaneIssues(auth.client, row.id, (change) => {
       if (change.kind === 'delete') drop(change.issueId);
       else upsert(change.issue);
@@ -352,7 +375,7 @@ export const usePlane = defineStore('plane', () => {
       } catch (e) {
         // A dead token must stop the loop's noise, not toast every 30 s. The Integrations tab
         // is where the state is explained.
-        if (e instanceof Error && /token/.test(e.message)) tokenPresent.value = false;
+        if (mine === generation && e instanceof Error && /token/.test(e.message)) tokenPresent.value = false;
       } finally {
         syncing.value = false;
       }
@@ -429,12 +452,14 @@ export const usePlane = defineStore('plane', () => {
   async function loadChildren(issueId: string): Promise<PlaneIssueChildren | undefined> {
     const row = active.value;
     if (!row) return undefined;
+    const mine = account;
     try {
       const kids = await listPlaneIssueChildren(auth.client, row.id, issueId);
+      if (mine !== account) return undefined;
       children.value = { ...children.value, [issueId]: kids };
       return kids;
     } catch (e) {
-      local.notify(e instanceof Error ? e.message : String(e), 'error');
+      if (mine === account) local.notify(e instanceof Error ? e.message : String(e), 'error');
       return undefined;
     }
   }

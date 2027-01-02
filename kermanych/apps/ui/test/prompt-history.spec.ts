@@ -1,49 +1,49 @@
 // @vitest-environment happy-dom
-// lib/prompt-history.ts reads its list from localStorage at import, so every case imports a fresh
-// module over the storage it sets up — the way the app reads it after a restart.
+// stores/prompt-history.ts reads the account's list from localStorage when it is created, so every
+// case starts a fresh store over the storage it sets up — the way the app reads it after a restart.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type * as History from '../src/lib/prompt-history';
+import { createPinia, setActivePinia } from 'pinia';
+import { HISTORY_ENTRY_MAX, HISTORY_LIMIT, historyStep, searchHistory } from '../src/lib/prompt-history';
+import { promptHistory, rememberPrompt } from '../src/stores/prompt-history';
 import { acceptPrediction, typedInto, wantsPrediction } from '../src/lib/word-prediction';
 
-async function fresh(): Promise<typeof History> {
-  vi.resetModules();
-  return import('../src/lib/prompt-history');
-}
+vi.mock('../src/stores/auth', () => ({ useAuth: () => ({ user: { id: 'u1' } }) }));
 
-beforeEach(() => localStorage.clear());
+const restart = () => setActivePinia(createPinia());
+
+beforeEach(() => {
+  localStorage.clear();
+  restart();
+});
 
 describe('rememberPrompt', () => {
-  it('keeps prompts newest first, moves a repeat to the top, and survives a restart', async () => {
-    let lib = await fresh();
-    lib.rememberPrompt('first');
-    lib.rememberPrompt('  second  ');
-    lib.rememberPrompt('first');
-    expect(lib.promptHistory()).toEqual(['first', 'second']);
-    lib = await fresh();
-    expect(lib.promptHistory()).toEqual(['first', 'second']);
+  it('keeps prompts newest first, moves a repeat to the top, and survives a restart', () => {
+    rememberPrompt('first');
+    rememberPrompt('  second  ');
+    rememberPrompt('first');
+    expect(promptHistory()).toEqual(['first', 'second']);
+    restart();
+    expect(promptHistory()).toEqual(['first', 'second']);
   });
 
-  it('skips blank and oversized prompts and drops the oldest past the limit', async () => {
-    const lib = await fresh();
-    lib.rememberPrompt('   ');
-    lib.rememberPrompt('x'.repeat(lib.HISTORY_ENTRY_MAX + 1));
-    expect(lib.promptHistory()).toEqual([]);
-    for (let i = 0; i <= lib.HISTORY_LIMIT; i++) lib.rememberPrompt(`p${i}`);
-    expect(lib.promptHistory()).toHaveLength(lib.HISTORY_LIMIT);
-    expect(lib.promptHistory()[0]).toBe(`p${lib.HISTORY_LIMIT}`);
-    expect(lib.promptHistory()).not.toContain('p0');
+  it('skips blank and oversized prompts and drops the oldest past the limit', () => {
+    rememberPrompt('   ');
+    rememberPrompt('x'.repeat(HISTORY_ENTRY_MAX + 1));
+    expect(promptHistory()).toEqual([]);
+    for (let i = 0; i <= HISTORY_LIMIT; i++) rememberPrompt(`p${i}`);
+    expect(promptHistory()).toHaveLength(HISTORY_LIMIT);
+    expect(promptHistory()[0]).toBe(`p${HISTORY_LIMIT}`);
+    expect(promptHistory()).not.toContain('p0');
   });
 
-  it('ignores an unreadable stored value', async () => {
-    localStorage.setItem('kermanych.promptHistory', '{"not":"a list"}');
-    const lib = await fresh();
-    expect(lib.promptHistory()).toEqual([]);
+  it('ignores an unreadable stored value', () => {
+    localStorage.setItem('kermanych.promptHistory.u1', '{"not":"a list"}');
+    expect(promptHistory()).toEqual([]);
   });
 });
 
 describe('searchHistory', () => {
-  it('needs every word, in any case and order', async () => {
-    const { searchHistory } = await fresh();
+  it('needs every word, in any case and order', () => {
     const list = ['Fix the failing test', 'run the build', 'Test the login flow'];
     expect(searchHistory(list, 'test')).toEqual(['Fix the failing test', 'Test the login flow']);
     expect(searchHistory(list, 'login TEST')).toEqual(['Test the login flow']);
@@ -54,8 +54,7 @@ describe('searchHistory', () => {
 describe('historyStep', () => {
   const list = ['newest', 'middle', 'oldest'];
 
-  it('walks back from the draft and forward to it again', async () => {
-    const { historyStep } = await fresh();
+  it('walks back from the draft and forward to it again', () => {
     expect(historyStep(list, -1, 'draft', 'older', 'draft')).toEqual({ index: 0, text: 'newest' });
     expect(historyStep(list, 0, 'newest', 'older', 'draft')).toEqual({ index: 1, text: 'middle' });
     expect(historyStep(list, 2, 'oldest', 'older', 'draft')).toBeNull();
@@ -64,8 +63,7 @@ describe('historyStep', () => {
     expect(historyStep(list, -1, 'draft', 'newer', 'draft')).toBeNull();
   });
 
-  it('skips an entry equal to the text on screen, so a step always changes it', async () => {
-    const { historyStep } = await fresh();
+  it('skips an entry equal to the text on screen, so a step always changes it', () => {
     // The draft is the message just sent (a failed send handed it back).
     expect(historyStep(list, -1, 'newest', 'older', 'newest')).toEqual({ index: 1, text: 'middle' });
   });

@@ -522,7 +522,7 @@ export const useManagementChat = defineStore('management-chat', () => {
       const today = todayIso(Date.now());
       const range = digestRange(today);
       const worklogs = await source.fetchWorklogs(range);
-      const prefs = readCapacityPrefs(workspaceId);
+      const prefs = readCapacityPrefs(workspaceId, auth.user?.id);
       const excluded = Array.isArray(prefs?.excluded) ? prefs.excluded : [];
       const hoursPerDay = typeof prefs?.teamHoursPerDay === 'number' ? prefs.teamHoursPerDay : undefined;
       const hoursPerDayByPerson = prefs?.capacityMode === 'member' && prefs.memberHours ? prefs.memberHours : undefined;

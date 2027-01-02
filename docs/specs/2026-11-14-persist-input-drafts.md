@@ -47,7 +47,8 @@ waits.
    shows the card as it is now.
    - Rejected: restore anyway. The next save would overwrite the teammate's text without a word.
 4. **Device-local `localStorage` (`kermanych.drafts`), text only.** Same place as the other screen
-   state; nothing in Supabase.
+   state; nothing in Supabase. Since 2027-01-02 the key ends with the user id
+   ([isolate-account-data-on-switch](./2027-01-02-isolate-account-data-on-switch.md)).
    - Rejected: syncing drafts through the cloud like Slack. It needs a table, RLS and realtime for
      text the operator types on one machine, where the agents run.
    - Images are not kept: base64 of a screenshot is megabytes, past what `localStorage` holds.

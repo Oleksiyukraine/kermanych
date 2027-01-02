@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia';
-import { ref } from 'vue';
+import { ref, watch } from 'vue';
 import { type DocLinkEmbedCheck, type FileContent, type TreeEntry } from '@kermanych/core';
 import {
   createWorkspaceDocLink,
@@ -65,6 +65,24 @@ export const useProjectDocs = defineStore('project-docs', () => {
   const embedChecks = ref<Record<string, DocLinkEmbedCheck>>({});
   const embedInFlight = new Set<string>();
 
+  // The links are cloud rows of the account that read them; the files are this machine's
+  // (docs/specs/2027-01-02-isolate-account-data-on-switch.md).
+  let account = 0;
+  watch(
+    () => auth.user?.id,
+    () => {
+      account++;
+      resetLinks('');
+    },
+    { flush: 'sync' },
+  );
+
+  // For work that awaits: taken when it starts, false once the account that started it is gone.
+  function forAccount(): () => boolean {
+    const mine = account;
+    return () => mine === account;
+  }
+
   function setActive(projectId: string): void {
     if (projectId === activeProjectId.value) return;
     // Orphan any open still in flight so it cannot land in the new project's preview.
@@ -84,13 +102,17 @@ export const useProjectDocs = defineStore('project-docs', () => {
   // The links belong to the workspace, so only a workspace switch resets them.
   function setWorkspace(workspaceId: string): void {
     if (workspaceId === activeWorkspaceId.value) return;
+    resetLinks(workspaceId);
+    void loadLinks(workspaceId);
+  }
+
+  function resetLinks(workspaceId: string): void {
     activeWorkspaceId.value = workspaceId;
     openLinkId.value = '';
     links.value = [];
     linksLoadedFor.value = '';
     linksError.value = null;
     linksLoading.value = false;
-    void loadLinks(workspaceId);
   }
 
   async function treeOf(projectId: string, folder: string, path: string): Promise<TreeEntry[]> {
@@ -131,18 +153,20 @@ export const useProjectDocs = defineStore('project-docs', () => {
       if (workspaceId === activeWorkspaceId.value) linksLoadedFor.value = workspaceId;
       return;
     }
+    const current = forAccount();
+    const shown = (): boolean => current() && workspaceId === activeWorkspaceId.value;
     linksLoading.value = true;
     linksError.value = null;
     try {
       const rows = await listWorkspaceDocLinks(auth.client, workspaceId);
-      if (workspaceId === activeWorkspaceId.value) {
+      if (shown()) {
         links.value = rows;
         linksLoadedFor.value = workspaceId;
       }
     } catch (e) {
-      if (workspaceId === activeWorkspaceId.value) linksError.value = e instanceof Error ? e.message : String(e);
+      if (shown()) linksError.value = e instanceof Error ? e.message : String(e);
     } finally {
-      if (workspaceId === activeWorkspaceId.value) linksLoading.value = false;
+      if (shown()) linksLoading.value = false;
     }
   }
 
@@ -156,8 +180,9 @@ export const useProjectDocs = defineStore('project-docs', () => {
   // only once Postgres has accepted it (the audit columns are server-stamped).
   async function addLink(workspaceId: string, title: string, url: string): Promise<WorkspaceDocLink> {
     if (!auth.user) throw new Error(globalTr.t('common.notify.signInFirst'));
+    const current = forAccount();
     const created = await createWorkspaceDocLink(auth.client, { workspaceId, title, url });
-    if (workspaceId === activeWorkspaceId.value) links.value = [...links.value, created];
+    if (current() && workspaceId === activeWorkspaceId.value) links.value = [...links.value, created];
     return created;
   }
 

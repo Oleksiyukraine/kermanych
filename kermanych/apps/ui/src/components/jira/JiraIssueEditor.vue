@@ -77,7 +77,7 @@ import { api, type JiraAssignableUser, type JiraEditorOptions, type JiraIssueDra
 import { errorText, useAsyncAction } from '../../composables/useAsyncAction';
 import { useLoadPhase } from '../../composables/useLoadPhase';
 import { useDictationField } from '../../composables/useDictationField';
-import { useDraft } from '../../lib/drafts';
+import { useDraft } from 'stores/drafts';
 import { useI18n } from 'vue-i18n';
 
 const props = defineProps<{

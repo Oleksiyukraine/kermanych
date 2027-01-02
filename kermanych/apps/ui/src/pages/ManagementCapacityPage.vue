@@ -216,6 +216,7 @@ import KSkeleton from 'components/kit/KSkeleton.vue';
 import { useLoadPhase } from '../composables/useLoadPhase';
 import CapacityChart from 'components/capacity/CapacityChart.vue';
 import TrackerSource from 'components/capacity/TrackerSource.vue';
+import { useAuth } from 'stores/auth';
 import { useTrackerSource, type TrackerToken } from 'stores/tracker';
 import { useNow } from '../composables/useNow';
 import { formatIsoDate } from '../lib/calendar';
@@ -246,6 +247,7 @@ const props = defineProps<{ workspaceId: string; workspaceName: string }>();
 const { t } = useI18n();
 const router = useRouter();
 const src = useTrackerSource();
+const auth = useAuth();
 // The report is anchored on today; a minute's tick is enough for a screen measured in days.
 const nowMs = useNow(60_000);
 const today = computed(() => todayIso(nowMs.value));
@@ -355,7 +357,7 @@ const granularityTabs = computed(() => [
 watch([from, to, preset, granularityChoice, capacityMode, teamHoursPerDay, memberHours, excluded], () => {
   try {
     localStorage.setItem(
-      capacityStorageKey(props.workspaceId),
+      capacityStorageKey(props.workspaceId, auth.user?.id),
       JSON.stringify({
         from: from.value,
         to: to.value,
@@ -428,7 +430,7 @@ async function enter(id: string): Promise<void> {
   worklogGeneration++;
   worklogs.value = [];
   worklogsFor.value = '';
-  const saved = readCapacityPrefs(props.workspaceId);
+  const saved = readCapacityPrefs(props.workspaceId, auth.user?.id);
   // A remembered PRESET is re-resolved against today — «next 2 weeks» saved last Monday
   // means this coming fortnight, not last week's. Only custom dates are kept verbatim. The
   // shape is validated: a hand-edited or future-format blob must not reach presetRange with

@@ -2,7 +2,7 @@
 // the draft. The draft lives here rather than in the modal so a modal closed by accident keeps
 // the text and the screenshots until the report is sent (decision 6).
 import { defineStore } from 'pinia';
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import {
   FEEDBACK_MAX_IMAGE_BYTES,
   FEEDBACK_MAX_IMAGES,
@@ -14,9 +14,9 @@ import {
 import { useImageAttach } from '../composables/useImageAttach';
 import { imageToFile } from '../lib/images';
 import { track } from '../lib/telemetry';
-import { useDraft } from '../lib/drafts';
 import { globalTr } from '../boot/i18n';
 import { useAuth } from './auth';
+import { useDraft } from './drafts';
 import { useOrchestrator } from './orchestrator';
 import { APP_VERSION } from './app-update';
 
@@ -30,7 +30,7 @@ export const useFeedback = defineStore('feedback', () => {
   const open = ref(false);
   const kind = ref<FeedbackKind>('bug');
   const message = ref('');
-  // The text also outlives a restart (lib/drafts.ts); the screenshots stay in memory only.
+  // The text also outlives a restart (stores/drafts.ts); the screenshots stay in memory only.
   const draft = useDraft({ message });
   draft.bind('feedback', { message: '' });
   const attach = useImageAttach();
@@ -39,6 +39,20 @@ export const useFeedback = defineStore('feedback', () => {
   // form opens, the choice is made again, over a fresh tail of the log.
   const diagnostics = ref<string | null>(null);
   let diagnosticsAsk = 0;
+
+  // The report is one person's. The text follows the account with its draft; the rest was only here
+  // (docs/specs/2027-01-02-isolate-account-data-on-switch.md).
+  let account = 0;
+  watch(
+    () => auth.user?.id,
+    () => {
+      account++;
+      kind.value = 'bug';
+      attach.clear();
+      hide();
+    },
+    { flush: 'sync' },
+  );
 
   // Why the draft cannot go yet, said under the form; null when it can. An empty text is not a
   // refusal: the disabled «Надіслати» says enough.
@@ -94,6 +108,7 @@ export const useFeedback = defineStore('feedback', () => {
   async function send(context: FeedbackContext = {}): Promise<void> {
     if (!auth.user) throw new Error(globalTr.t('common.notify.signInFirst'));
     if (!canSend.value) return;
+    const mine = account;
     try {
       await sendFeedback(
         auth.client,
@@ -114,6 +129,8 @@ export const useFeedback = defineStore('feedback', () => {
       if (e instanceof FeedbackRateLimitedError) throw new Error(globalTr.t('feedback.rateLimited'));
       throw e;
     }
+    // The form already belongs to another account: its text is not the one sent.
+    if (mine !== account) return;
     track('feedback_sent', { kind: kind.value, images: attach.images.value.length, screen: context.screen ?? 'unknown' });
     clear();
     hide();

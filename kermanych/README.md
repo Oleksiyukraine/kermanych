@@ -2444,7 +2444,7 @@ reply, see [Voice dictation](#voice-dictation-диктування) — free, lo
 - **One conversation per app**, bound to the session it started in: switch pages or agents and
   it keeps talking to that session; a pill beside the settings gear shows it with 🔇 and ✕.
   Starting one elsewhere asks first. It ends on «Завершити», when the session is archived,
-  removed or errors, when the window closes, and after **3 minutes of silence** (GPT-Live silent,
+  removed or errors, when you sign out, when the window closes, and after **3 minutes of silence** (GPT-Live silent,
   nothing handed to the agent, no running turn — background sound does not count). Ending it
   never stops the agent. A dropped connection is not re-established.
 - **A noisy room** (spec: `docs/specs/2026-11-04-voice-background-noise.md`). GPT-Live is told
@@ -2575,7 +2575,8 @@ instead. Switching a project away from Web stops its web previews and closes its
   comments, page URL, frame, viewport and scroll, element position, selector, text, trimmed
   HTML and computed styles. A managed session gets the crops as images; a native session gets
   their file paths (under `$TMPDIR/kermanych-browser/`) and, like any helper, accepts the
-  message only while idle — a refusal keeps the tray. The tray survives an app reload.
+  message only while idle — a refusal keeps the tray. The tray survives an app reload and belongs to the
+  signed-in account.
 - **Sign in as a test account.** The session browser keeps no saved passwords, so **Увійти як**
   offers the project's test accounts («Тестування» → «⚙ Налаштування тестування», the same
   list the QA runs use) as a bar of buttons above the page (spec:
@@ -3224,13 +3225,15 @@ Spec: `docs/specs/2026-11-14-persist-input-drafts.md`.
   comments and work-log notes (per issue), and «Надіслати відгук». A text selection keeps none.
 - An agent or a backlog card with a draft carries a ✎ in the list. The open agent does not:
   its draft is in front of you.
-- Drafts are text only and live on this device (`localStorage`, key `kermanych.drafts`), never in
-  the cloud. An attached image is not kept. A draft untouched for 30 days is dropped.
+- Drafts are text only and live on this device, apart for each account that signs in
+  (`localStorage`, key `kermanych.drafts.<user id>`), never in the cloud. Signing out keeps them: another
+  account in the same window does not see them, and they are back when you sign in again (spec:
+  `docs/specs/2027-01-02-isolate-account-data-on-switch.md`). An attached image is not kept. A draft untouched for 30 days is dropped.
 - A draft for an existing card or issue comes back only while the card still has the text it
   was typed over. If a teammate changed it since, the draft is dropped, so saving it cannot
   overwrite their edit.
 
-A new free-text input binds its refs through `useDraft` (`apps/ui/src/lib/drafts.ts`): call
+A new free-text input binds its refs through `useDraft` (`apps/ui/src/stores/drafts.ts`): call
 `bind(key, base)` when the form opens on a target, with the text it opens with as `base`, and
 `discard()` after a successful save.
 
@@ -3249,8 +3252,8 @@ does. Spec: `docs/specs/2026-12-14-composer-history-and-word-completion.md`.
   the sent messages: type words to narrow the list, <kbd>⏎</kbd> puts the message in the
   composer in place of the draft, <kbd>Ctrl</kbd>+<kbd>R</kbd> or <kbd>↓</kbd> goes to the next
   match, <kbd>Esc</kbd> closes.
-- The history is one list on this device (`localStorage`, key `kermanych.promptHistory`), the 200
-  latest messages, newest first. A message sent again moves to the top. Messages over 8 000
+- The history is one list per account on this device (`localStorage`, key
+  `kermanych.promptHistory.<user id>`), the 200 latest messages, newest first. A message sent again moves to the top. Messages over 8 000
   characters (pasted logs) are not kept.
 - **Word completion.** In an agent's composer the end of the word you are typing shows in grey
   when the agent's omp has a guess. <kbd>Tab</kbd> takes it and adds a space, <kbd>→</kbd> takes it
@@ -5247,7 +5250,8 @@ Wherever it is opened, that chat is a real assistant, and it is deliberately nar
   the title and the commit count wherever you have walked to — a note written from three
   commits reads very differently from one written from ninety, and that number is your first
   clue the range or the branch was not the one you meant. A failed run keeps a row on the
-  section screen with its reason and a retry. Editing, copying and deleting a stored note
+  section screen with its reason and a retry. Signing out drops a run that has not finished: it is
+  never stored under the next account. Editing, copying and deleting a stored note
   stay on the screen; the assistant has no verb for them and the prompt says so.
   By default the note groups changes by meaning («New», «Improvements», «Fixes», and
   «Maintenance» for work a user does not see) and names nobody. Tick «Звіт по людях» in the
@@ -5302,7 +5306,8 @@ Wherever it is opened, that chat is a real assistant, and it is deliberately nar
 - **It reads the team's capacity.** Team Capacity is the one section marked `read`: the
   screen adds up the tracker's remaining estimates (spread over business days up to
   each ticket's due date) and its worklogs against 8 h per person per business day, for a
-  date range you pick. The tracker is the workspace's Jira board or Plane project. A «Джерело»
+  date range you pick. The range, the hours you set and the people you left out are kept in your
+  browser under your account. The tracker is the workspace's Jira board or Plane project. A «Джерело»
   marker at the top of the screen and on the Home capacity and tasks tiles names it: the tracker,
   then the board's or project's key and name (on the tiles, in the tip). With both connected,
   the tracker name in the marker is a «Jira | Plane» switch that picks one (remembered per
@@ -5329,8 +5334,8 @@ Wherever it is opened, that chat is a real assistant, and it is deliberately nar
   executor lands the change in the same store the tile renders, so it is on the dashboard
   before the confirmation line prints. Moving and resizing the tiles stay on the tile
   (every mirror tile is owned by the section it snapshots), and the list itself is your own
-  scratch pad, stored only in your browser — the assistant says so instead of promising the
-  team will see it.
+  scratch pad, stored only in your browser under your account (the next one to sign in there has
+  its own) — the assistant says so instead of promising the team will see it.
 - **It files and edits tickets on «Дошка».** Say «створи тікет: …» and the ticket appears on the
   board — the board is not a Менеджмент section, so this works from any section, and «створи
   тікет» (or «зміни KRM-101») is never answered with a refusal. What makes it worth having:

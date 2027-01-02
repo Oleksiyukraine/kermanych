@@ -17,7 +17,7 @@
 //   the tick  — POST /jira/sync/{integrationId} every 30 s; the api's shared lease makes N
 //               open clients of the same board cost one actual poller.
 import { defineStore } from 'pinia';
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import type { JiraColumn, JiraIntegration, JiraIssue, JiraIssueChildren, JiraWorklog } from '@kermanych/cloud';
 import {
   getJiraIntegrationById,
@@ -106,10 +106,43 @@ export const useJira = defineStore('jira', () => {
   // which never calls open(), must not start a poller.
   let sessionOpen = false;
 
+  // Boards, tickets and comments are what one account may read
+  // (docs/specs/2027-01-02-isolate-account-data-on-switch.md): a sign-out or another user forgets them,
+  // stops the feed and drops the answers still on their way.
+  let account = 0;
+  watch(
+    () => auth.user?.id,
+    () => {
+      account++;
+      close();
+      forget();
+      workspaceId.value = null;
+      probeGen++;
+      probing.value = false;
+      inflight = null;
+    },
+    { flush: 'sync' },
+  );
+
+  // Everything read for the workspace's boards: as before its first probe.
+  function forget(): void {
+    generation++; // an in-flight board load belongs to what is being left
+    integrations.value = [];
+    activeId.value = null;
+    probed.value = false;
+    columns.value = [];
+    issues.value = [];
+    children.value = {};
+    loadError.value = null;
+    tokenPresent.value = false;
+    tokenEmail.value = undefined;
+    tokenKnown.value = false;
+  }
+
   function upsert(issue: JiraIssue): void {
     // Ignore an upsert for a board the user is not looking at: realtime is per-channel, but
     // guarding keeps a late event from a previous board out of the current list.
-    if (activeId.value && issue.integrationId !== activeId.value) return;
+    if (issue.integrationId !== activeId.value) return;
     issues.value = [...issues.value.filter((i) => i.issueId !== issue.issueId), issue];
   }
 
@@ -163,19 +196,7 @@ export const useJira = defineStore('jira', () => {
     // A different workspace's boards must not stay on screen while this one's are asked:
     // reset synchronously, so `integration === undefined` reads «not loaded for this
     // workspace». A re-probe of the same workspace keeps what is shown.
-    if (workspaceId.value !== ws) {
-      generation++; // an in-flight board load belongs to the workspace being left
-      integrations.value = [];
-      activeId.value = null;
-      probed.value = false;
-      columns.value = [];
-      issues.value = [];
-      children.value = {};
-      loadError.value = null;
-      tokenPresent.value = false;
-      tokenEmail.value = undefined;
-      tokenKnown.value = false;
-    }
+    if (workspaceId.value !== ws) forget();
     workspaceId.value = ws;
     const mine = ++probeGen;
     probing.value = true;
@@ -311,7 +332,9 @@ export const useJira = defineStore('jira', () => {
   async function startFeed(): Promise<void> {
     const row = active.value;
     if (!row) return;
+    const mine = generation;
     await loadBoard();
+    if (mine !== generation) return; // closed, switched or signed out meanwhile
     unsubscribe = subscribeJiraIssues(auth.client, row.id, (change) => {
       if (change.kind === 'delete') drop(change.issueId);
       else upsert(change.issue);
@@ -326,7 +349,7 @@ export const useJira = defineStore('jira', () => {
       } catch (e) {
         // A dead token must stop the loop's noise, not toast every 30 s. The Integrations tab
         // is where the state is explained.
-        if (e instanceof Error && /token/.test(e.message)) tokenPresent.value = false;
+        if (mine === generation && e instanceof Error && /token/.test(e.message)) tokenPresent.value = false;
       } finally {
         syncing.value = false;
       }
@@ -403,12 +426,14 @@ export const useJira = defineStore('jira', () => {
   async function loadChildren(issueId: string): Promise<JiraIssueChildren | undefined> {
     const row = active.value;
     if (!row) return undefined;
+    const mine = account;
     try {
       const kids = await listJiraIssueChildren(auth.client, row.id, issueId);
+      if (mine !== account) return undefined;
       children.value = { ...children.value, [issueId]: kids };
       return kids;
     } catch (e) {
-      local.notify(e instanceof Error ? e.message : String(e), 'error');
+      if (mine === account) local.notify(e instanceof Error ? e.message : String(e), 'error');
       return undefined;
     }
   }
