@@ -14,7 +14,7 @@ import {
   setMySkillImprovementLevel,
 } from '@kermanych/cloud';
 import type { AgentProvider, AgentLanguage, SkillImprovementLevel } from '@kermanych/core';
-import { api, setAuthToken, setUnauthorizedHandler } from '../lib/api';
+import { api, ApiError, setAuthToken, setUnauthorizedHandler } from '../lib/api';
 import { IS_PREVIEW, PREVIEW_USER_ID } from '../lib/preview';
 import { forgetUser, identifyUser, track } from '../lib/telemetry';
 import { useOrchestrator } from './orchestrator';
@@ -88,12 +88,32 @@ export const useAuth = defineStore('auth', () => {
   // still booting. That retry matters: the guard no longer adopts an unknown
   // bearer, so a dropped handoff would leave every later call 401.
   let handedOff: string | undefined;
+  // The handoff in flight. An auth event and a 401 that carry the same token share it.
+  let handing: { token: string; done: Promise<void> } | undefined;
+  // The renewal in flight (renewHandoff): every request that met a 401 waits for this one.
+  let renewing: Promise<boolean> | undefined;
   // Bumped by every apply(): a handoff that resolves after a NEWER auth event (a sign-out,
   // a fresher token) must not commit its now-stale session over that event's outcome.
   let applied = 0;
   // One sign-out at a time: a page firing several requests that all 401 must not start
   // several, the last of which could land after the operator has already signed back in.
   let signingOut: Promise<void> | undefined;
+
+  // Hand a token to the local api. Rejects when the api refused it or could not be reached.
+  function handOver(token: string): Promise<void> {
+    if (handing?.token === token) return handing.done;
+    // A handoff a newer one has overtaken says nothing about what the api holds now.
+    const done: Promise<void> = api
+      .authSession(token)
+      .then(() => {
+        if (handing?.done === done) handedOff = token;
+      })
+      .finally(() => {
+        if (handing?.done === done) handing = undefined;
+      });
+    handing = { token, done };
+    return done;
+  }
 
   // Mirror the Supabase session into this store AND into the local api. Called
   // on init and on every onAuthStateChange event (SIGNED_IN, TOKEN_REFRESHED,
@@ -110,8 +130,7 @@ export const useAuth = defineStore('auth', () => {
       const fresh = handedOff !== session.access_token;
       if (fresh) {
         try {
-          await api.authSession(session.access_token);
-          handedOff = session.access_token;
+          await handOver(session.access_token);
         } catch {
           // The local api may still be booting (Electron starts it in-process).
           // `handedOff` stays behind, so the next auth event retries.
@@ -184,20 +203,72 @@ export const useAuth = defineStore('auth', () => {
     provider.value = null;
     providerUnset.value = false;
     providerFor = undefined;
-    // Send the sign-out WHILE the token is still installed: DELETE
-    // /api/auth/session is guarded. Skip it entirely if we never had one, so a
-    // 401 cannot bounce back into signOut() and loop.
+    // Send the sign-out WHILE the token is still installed: the current bearer is one of the
+    // proofs DELETE /api/auth/session takes. The desktop app's key is another, so the api forgets
+    // the session even when it no longer knows this token.
     if (had) {
       try {
         await api.clearAuthSession();
       } catch {
-        // Already signed out locally, or the api is down. Nothing to undo.
+        // The api is down: it starts again with this session and learns of the sign-out from the
+        // next sign-in. Until then its scheduled runs say `not_signed_in` once the token expires.
       }
       // A sign-in that started while the DELETE was out owns the token now.
       if (mine !== applied) return;
     }
     handedOff = undefined;
     setAuthToken(undefined);
+  }
+
+  // A local call met a 401 on the token this ui holds. Usually the api has only lost track of it:
+  // a sleep cut the answer to a handoff, and by the next one the api had forgotten the token the
+  // ui was still using (docs/specs/2027-01-02-signout-after-sleep.md). So the Supabase session —
+  // refreshed by getSession() when it has expired — is handed over again, and only the api's
+  // refusal of it ends the session. An api or a cloud that cannot be reached ends nothing.
+  // Resolves `true` when the api holds the session and the request is worth repeating.
+  async function renewHandoff(): Promise<boolean> {
+    const userId = user.value?.id;
+    const live = () => userId !== undefined && user.value?.id === userId && !signingOut;
+    if (!live()) return false;
+    // The api has just said it does not hold it.
+    handedOff = undefined;
+    let token: string | undefined;
+    try {
+      const { data, error } = await client.auth.getSession();
+      // An error is a refresh that failed: the network, or a dead refresh token — and then the
+      // SDK has already sent SIGNED_OUT.
+      if (error || !live()) return false;
+      if (!data.session) {
+        expire();
+        return false;
+      }
+      // Another account signed in from another tab: its own auth event is on the way.
+      if (data.session.user.id !== userId) return false;
+      token = data.session.access_token;
+      await handOver(token);
+    } catch (e) {
+      if (!token || !(e instanceof ApiError) || e.status === undefined || e.status >= 500) return false;
+      // Refused. A token that expired or was replaced while the handoff was out (a sleep again) is
+      // no longer the session's: only the refusal of the current one counts.
+      const now = await client.auth.getSession().catch(() => undefined);
+      const current = now?.data.session?.access_token;
+      if (live() && current === token) expire();
+      return live() && current !== undefined && handedOff === current;
+    }
+    if (!live()) return false;
+    // The session may hold a fresher token than this ui; the auth event that brought it does the
+    // rest of apply().
+    if (handedOff === token) {
+      accessToken.value = token;
+      setAuthToken(token);
+    }
+    return true;
+  }
+
+  function expire(): void {
+    track('session_expired');
+    useOrchestrator().notify(globalTr.t('common.notify.sessionExpired'), 'error');
+    void signOut();
   }
 
   async function loadSignInProviders(): Promise<void> {
@@ -232,20 +303,13 @@ export const useAuth = defineStore('auth', () => {
     }
     // Not awaited: the login screen renders GitHub at once and adds the others when this lands.
     void loadSignInProviders();
-    // Resolved here, not inside the handler, so the toast surface exists before
-    // the first 401 can land. The orchestrator store holds only refs until
-    // connect() is called, which AuthLayout never does.
-    const ui = useOrchestrator();
-    // A 401 from any local call means our token is no longer the one the api
-    // trusts. Surfacing it as a sign-out is the honest response; the guard on
-    // `user` keeps it from recursing — a 401 on the sign-out DELETE itself
-    // cannot bounce back in.
-    setUnauthorizedHandler(() => {
-      if (!user.value) return;
-      track('session_expired');
-      ui.notify(globalTr.t('common.notify.sessionExpired'), 'error');
-      void signOut();
-    });
+    // One renewal at a time, however many requests met a 401.
+    setUnauthorizedHandler(
+      () =>
+        (renewing ??= renewHandoff().finally(() => {
+          renewing = undefined;
+        })),
+    );
     try {
       const { data } = await client.auth.getSession();
       await apply(data.session);

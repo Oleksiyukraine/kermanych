@@ -1,6 +1,6 @@
 import { Injectable, Optional } from "@nestjs/common";
 import { cloudEnv, createCloudClient, getMyAgentLanguage, getMySkillImprovementLevel } from "@kermanych/cloud";
-import type { SupabaseClient } from "@supabase/supabase-js";
+import { isAuthApiError, isAuthRetryableFetchError, type SupabaseClient } from "@supabase/supabase-js";
 import { RegistryService, type AuthSessionRow } from "../registry/registry.service";
 
 export type CloudClientFactory = (opts: {
@@ -25,15 +25,25 @@ function jwtExpiry(token: string): string | undefined {
   }
 }
 
+// Whether setToken failed because the cloud could not be asked, not because it refused the token:
+// the JWKS or the user read never answered. The ui must not read that as «signed out».
+export function verificationUnavailable(err: unknown): boolean {
+  return isAuthRetryableFetchError(err) || (isAuthApiError(err) && err.status >= 500);
+}
+
 @Injectable()
 export class AuthService {
   private cached: AuthSessionRow | undefined;
   // The token the latest setToken replaced, same user only. The ui keeps presenting it
-  // until its handoff of the new one answers — and this method switches `cached` well
-  // before it answers (the runtime/language hydration below are cloud round trips) — so
-  // refusing it would 401 the ui's own in-flight requests and sign the operator out on
-  // every token refresh. Never persisted, dropped by the next rotation and by clear().
+  // until the answer to its handoff of the new one arrives, so refusing it would 401 the
+  // ui's own in-flight requests on every token refresh. One token, not a list: a ui left
+  // further behind hands its session over again (stores/auth.ts `renewHandoff`). Never
+  // persisted, dropped by the next rotation and by clear().
   private superseded: { userId: string; accessToken: string } | undefined;
+  // Every setToken and clear() takes the next turn; `settled` is the latest turn that took
+  // effect. A verification a sleep held back must not undo what came after it.
+  private turns = 0;
+  private settled = 0;
   private client: SupabaseClient | undefined;
   private tokenListeners: TokenListener[] = [];
   private clearListeners: Array<() => void> = [];
@@ -64,12 +74,15 @@ export class AuthService {
   // cloud reachability. A project still on a symmetric JWT secret makes
   // getClaims return `{ data: null, error: null }`; that is the documented
   // "cannot verify locally" signal, and we fall back to getUser().
+  //
+  // Answers right after the verification; the profile is read in the background (`hydrate`).
   async setToken(accessToken: string): Promise<{ userId: string; githubUsername?: string }> {
+    const turn = ++this.turns;
     const { url, apiKey } = cloudEnv("api");
     const client = this.makeClient({ url, apiKey, accessToken });
 
     const verified = await client.auth.getClaims(accessToken);
-    if (verified.error) throw new Error(verified.error.message);
+    if (verified.error) throw verified.error;
 
     let row: AuthSessionRow;
     if (verified.data) {
@@ -86,7 +99,7 @@ export class AuthService {
       };
     } else {
       const { data, error } = await client.auth.getUser(accessToken);
-      if (error || !data.user) throw new Error(error?.message ?? "invalid access token");
+      if (error || !data.user) throw error ?? new Error("invalid access token");
       const meta = (data.user.user_metadata ?? {}) as { user_name?: string };
       row = {
         userId: data.user.id,
@@ -96,10 +109,15 @@ export class AuthService {
       };
     }
 
-    // A refreshed token of the same user keeps the cached level until the read below replaces it,
-    // so an «off» does not lapse into the default while the cloud is unreachable.
+    const answer = { userId: row.userId, githubUsername: row.githubUsername };
+    // A newer token or a sign-out took effect while this one was being verified.
+    if (turn < this.settled) return answer;
+    this.settled = turn;
+
+    // A refreshed token of the same user keeps the cached language and level until the reads below
+    // replace them, so neither lapses into the default while the cloud is unreachable.
     const kept = this.registry.getAuthSession();
-    if (kept?.userId === row.userId && kept.skillImprovementLevel) row = { ...row, skillImprovementLevel: kept.skillImprovementLevel };
+    if (kept?.userId === row.userId) row = { ...row, agentLanguage: kept.agentLanguage, skillImprovementLevel: kept.skillImprovementLevel };
     this.registry.setAuthSession(row);
     const prior = this.cached;
     // Re-presenting the cached token (a retried handoff) is no rotation: keep what it replaced.
@@ -113,31 +131,35 @@ export class AuthService {
     // the persisted row and a working cloudClient().
     for (const cb of this.tokenListeners) cb({ userId: row.userId, accessToken });
 
-    // Bring the user's communication language into the local cache so the first launch on a
-    // new machine speaks it without a network read on the hot path. Best-effort: a failure
-    // leaves the cache as-is, never blocks sign-in.
-    try {
-      const language = await getMyAgentLanguage(this.cloudClient());
-      if (language) {
-        const cur = this.registry.getAuthSession();
-        if (cur) this.registry.setAuthSession({ ...cur, agentLanguage: language });
-      }
-    } catch { /* offline or profile unreadable — cache stays, no directive is injected */ }
+    // The user's communication language, so a launch on a new machine speaks it without a network
+    // read on the hot path; and the skill improvement level
+    // (docs/specs/2026-11-06-skill-improvement-reflection.md), which the improve_skill gate and the
+    // reflection step read locally. Not awaited: these reads have no timeout, and one a sleep cut
+    // would hold the ui's handoff until the next wake.
+    void this.hydrate(row, "agentLanguage", getMyAgentLanguage(client));
+    void this.hydrate(row, "skillImprovementLevel", getMySkillImprovementLevel(client));
 
-    // And for the skill improvement level (docs/specs/2026-11-06-skill-improvement-reflection.md),
-    // so the improve_skill gate and the reflection step read it locally.
-    try {
-      const level = await getMySkillImprovementLevel(this.cloudClient());
-      if (level !== null) {
-        const cur = this.registry.getAuthSession();
-        if (cur) this.registry.setAuthSession({ ...cur, skillImprovementLevel: level });
-      }
-    } catch { /* offline or profile unreadable — cache stays; unknown counts as the default */ }
+    return answer;
+  }
 
-    return { userId: row.userId, githubUsername: row.githubUsername };
+  // Caches one profile setting once its cloud read lands. Best-effort: a failed or empty read
+  // leaves the cache as it is. So does a late one — the session is another token's or gone, or the
+  // operator has changed the setting since (AccountController writes the same row).
+  private async hydrate<K extends "agentLanguage" | "skillImprovementLevel">(
+    row: AuthSessionRow,
+    key: K,
+    read: Promise<AuthSessionRow[K] | null>,
+  ): Promise<void> {
+    try {
+      const value = await read;
+      const cur = this.registry.getAuthSession();
+      if (!value || cur?.userId !== row.userId || cur.accessToken !== row.accessToken || cur[key] !== row[key]) return;
+      this.registry.setAuthSession({ ...cur, [key]: value });
+    } catch { /* offline or profile unreadable */ }
   }
 
   clear(): void {
+    this.settled = ++this.turns;
     this.registry.clearAuthSession();
     this.cached = undefined;
     this.superseded = undefined;

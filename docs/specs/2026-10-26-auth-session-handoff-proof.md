@@ -1,5 +1,9 @@
 # Proof of the app's UI on the session handoff
 
+> Since 2027-01-02 `DELETE /auth/session` takes the same proofs, so the UI sends its key there
+> too, and a token the cloud could not be asked about gets `503`
+> ([signout-after-sleep](./2027-01-02-signout-after-sleep.md)).
+
 ## Goal
 
 Card: «Any web page can switch the local API to an attacker's account via public

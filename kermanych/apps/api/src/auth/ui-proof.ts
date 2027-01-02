@@ -1,9 +1,10 @@
 // apps/api/src/auth/ui-proof.ts
-// Who may hand the local api a session (POST /api/auth/session, the one @Public() route).
+// Who may hand the local api a session or end it (POST and DELETE /api/auth/session, the two
+// @Public() routes).
 // Any valid Supabase JWT is NOT enough: sign-in is open to every GitHub account, and the api
 // answers CORS `*` on 127.0.0.1, so any web page in the operator's browser could push its
 // own throwaway account's token and from then on drive the api — and the /terminal socket —
-// as the operator. The handoff is accepted only from the app's own ui, which proves itself
+// as the operator. Both are accepted only from the app's own ui, which proves itself
 // in one of three ways (docs/specs/2026-10-26-auth-session-handoff-proof.md):
 //
 //   1. the current bearer (AuthController checks it via AuthService.userForToken) — every

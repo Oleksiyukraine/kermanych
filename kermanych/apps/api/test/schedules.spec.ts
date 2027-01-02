@@ -190,6 +190,8 @@ const resources = {
 } as unknown as MachineResourcesService;
 
 let signedIn = true;
+// When the api's token expires; `undefined`: the session does not say.
+let expiresAt: string | undefined;
 // Skill names the library knows; anything else is `missing`.
 let knownSkills = new Set<string>();
 let home = "";
@@ -220,7 +222,7 @@ function make(registry = new RegistryService(":memory:")) {
     readCopy: vi.fn(async (repo: string) => ({ path: `${repo}/.worktrees/kermanych-read`, sha: "abc1234567", stale: false })),
   };
   const auth = {
-    current: () => (signedIn ? { userId: USER, accessToken: "token" } : undefined),
+    current: () => (signedIn ? { userId: USER, accessToken: "token", expiresAt } : undefined),
     cloudClient: () => ({}),
   } as unknown as AuthService;
   const assignedForNames = vi.fn(async (_scope: unknown, names: readonly string[]) => {
@@ -311,6 +313,9 @@ function providerError(child: FakeChild, errorMessage: string) {
 
 const childIn = (cwd: string) => spawns.find((s) => s.opts.cwd === cwd)?.child;
 
+// A 19:00 run's launch and its three retries.
+const TRIES = ["19:00:20", "19:01:30", "19:03:40", "19:08:50"];
+
 beforeEach(() => {
   spawns.length = 0;
   cards.clear();
@@ -322,6 +327,7 @@ beforeEach(() => {
   cloudCalls.fail = [];
   cloudCalls.hold = undefined;
   signedIn = true;
+  expiresAt = undefined;
   agentSlots = null;
   knownSkills = new Set(["weekly-report"]);
   home = mkdtempSync(join(tmpdir(), "kmq-schedules-"));
@@ -753,16 +759,58 @@ describe("a project run", () => {
     bindProject("p1");
     at("2026-11-06T18:00:00Z");
     const task = await svc.create(agentDraft());
-    cloudCalls.fail = ["JWT expired", "JWT expired", "JWT expired", "JWT expired"];
-    for (const when of ["19:00:20", "19:01:30", "19:03:40", "19:08:50"]) {
+    // The network is what failed, whatever became of the token meanwhile.
+    expiresAt = "2026-11-06T12:00:00.000Z";
+    cloudCalls.fail = Array<string>(4).fill("TypeError: fetch failed");
+    for (const when of TRIES) {
       at(`2026-11-06T${when}Z`);
       await svc.tick();
     }
     expect(cloudCalls.calls).toBe(4);
-    expect(registry.listScheduleRuns(task.id)[0]).toMatchObject({ status: "failed", reason: "offline", detail: "JWT expired" });
+    expect(registry.listScheduleRuns(task.id)[0]).toMatchObject({ status: "failed", reason: "offline", detail: "TypeError: fetch failed" });
     expect(slips()).toHaveLength(1);
     expect(slips()[0]).toMatchObject({ status: "failed", reason: "offline" });
     expect(slips()[0]!.text).toMatch(/^Не виконано: немає зв’язку з хмарою/);
+  });
+
+  // The last of the tries comes at 19:08:50; five minutes past the expiry is the border.
+  it.each([
+    ["an hour ago", "2026-11-06T18:08:50.000Z", "not_signed_in", /^Не виконано: ви не ввійшли в Керманич/],
+    ["just before the run", "2026-11-06T19:00:10.000Z", "not_signed_in", /^Не виконано: ви не ввійшли в Керманич/],
+    ["a minute ago, and the window may still refresh it", "2026-11-06T19:07:50.000Z", "offline", /^Не виконано: немає зв’язку з хмарою/],
+    ["at a time the session does not say", undefined, "offline", /^Не виконано: немає зв’язку з хмарою/],
+  ])("a token that expired %s ends the tries with its own reason", async (_when, expiry, reason, text) => {
+    const { svc, registry, bindProject, slips } = make();
+    bindProject("p1");
+    at("2026-11-06T18:00:00Z");
+    const task = await svc.create(agentDraft());
+    expiresAt = expiry;
+    cloudCalls.fail = Array<string>(4).fill("JWT expired");
+    for (const when of TRIES) {
+      expect(slips()).toEqual([]);
+      at(`2026-11-06T${when}Z`);
+      await svc.tick();
+    }
+    expect(cloudCalls.calls).toBe(4);
+    expect(registry.listScheduleRuns(task.id)[0]).toMatchObject({ status: "failed", reason, detail: "JWT expired" });
+    expect(slips()).toHaveLength(1);
+    expect(slips()[0]!.text).toMatch(text);
+  });
+
+  it("launches on the next try when the window refreshed the token meanwhile", async () => {
+    const { svc, registry, bindProject, slips } = make();
+    bindProject("p1");
+    at("2026-11-06T18:00:00Z");
+    const task = await svc.create(agentDraft());
+    expiresAt = "2026-11-06T12:00:00.000Z";
+    cloudCalls.fail = ["JWT expired"];
+    at("2026-11-06T19:00:20Z");
+    await svc.tick();
+    expiresAt = "2026-11-06T20:00:00.000Z";
+    at("2026-11-06T19:01:30Z");
+    await svc.tick();
+    expect(registry.listScheduleRuns(task.id)[0]).toMatchObject({ status: "running", sessionId: registry.listSessions()[0]!.id });
+    expect(slips()).toEqual([]);
   });
 
   it("times out a cloud call that hangs, deletes the card it files late, and tries again", async () => {
@@ -1374,6 +1422,23 @@ describe("after a sleep", () => {
     await vi.waitFor(() => expect(childIn(scheduleDir(task.id))?.prompts).toHaveLength(1));
     answer(childIn(scheduleDir(task.id))!, "Новин немає");
     await vi.waitFor(() => expect(p.slips().at(-1)).toMatchObject({ kind: "run", status: "done", reason: "asleep", late: true, text: "Новин немає" }));
+  });
+
+  it("does not call a token nobody refreshes one the machine has only just woken up with", async () => {
+    at("2026-12-12T09:59:00Z");
+    const p = started();
+    p.bindProject("p1");
+    const task = await p.svc.create(daily10({ name: "Звіт", projectIds: ["p1"] }));
+    await vi.advanceTimersByTimeAsync(SCHEDULE_START_DELAY_MS);
+    expiresAt = "2026-12-12T10:30:00.000Z";
+    cloudCalls.fail = ["JWT expired"];
+
+    // Awake again near the end of the catch-up window: no room for a second try.
+    at("2026-12-12T21:57:30Z");
+    await vi.advanceTimersByTimeAsync(SCHEDULE_TICK_MS - SCHEDULE_START_DELAY_MS);
+    await vi.advanceTimersByTimeAsync(SCHEDULE_TICK_MS);
+    await vi.waitFor(() => expect(p.registry.listScheduleRuns(task.id)[0]).toMatchObject({ status: "failed", reason: "offline", detail: "JWT expired" }));
+    expect(cloudCalls.calls).toBe(1);
   });
 
   it("holds agent runs from a suspend until the machine has been awake a while after the resume", async () => {

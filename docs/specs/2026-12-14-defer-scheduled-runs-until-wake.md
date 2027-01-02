@@ -62,7 +62,9 @@ computer was asleep». The ask:
    next try still falls inside the occurrence's catch-up window. Transient: `fetch failed`, `timed
    out`, connection resets and DNS failures, `JWT expired`. The run stays `running` meanwhile
    (keep-awake held, the next occurrence an overlap). Tries wait for the wake gate too. When they run
-   out, the run fails as `offline`. Every other launch error is still `launch_failed` at once.
+   out, the run fails as `offline` (since 2027-01-02 as `not_signed_in` when nobody refreshes the
+   expired token: [signout-after-sleep](./2027-01-02-signout-after-sleep.md), decision 6). Every
+   other launch error is still `launch_failed` at once.
    Waiting tries live in memory: an app restart fails such a run as before («Kermanych was restarted
    during the run»).
 8. **A child that died across a sleep gets one more launch.** A project run's session that ends
