@@ -65,7 +65,7 @@ export function useDocTaskRequest(): (session: Session, path: string, repo?: Doc
       },
       // «Файли» paths of a multi-repo session start with the repository's folder.
       ...(screensDir
-        ? { loadImages: async () => (await readDesignScreens(s.id, `${folder}${designDirOf(path)!}`)).map((x) => x.file) }
+        ? { loadImages: () => readDesignScreens(s.id, `${folder}${designDirOf(path)!}`) }
         : {}),
     };
   };

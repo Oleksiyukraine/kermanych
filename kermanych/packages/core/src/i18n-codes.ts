@@ -230,6 +230,9 @@ export type ApiErrorCode =
   // supervisor.service.ts sessionDoc — a document that is a symlink out of the repository or to a
   // file that is not documentation (docs/specs/2026-12-31-session-doc-symlink-escape.md)
   | "session_doc_refused" // (params: path)
+  // supervisor.service.ts sessionImage — the same for a design's screenshot on its way to a card
+  // (docs/specs/2027-01-02-design-screens-symlink-escape.md); the form names the file
+  | "session_image_refused" // (params: none)
   // supervisor.service.ts — a managed spawn of a row stamped with a runtime other than omp: a
   // leftover of the removed managed claude-code (docs/specs/2026-11-05-remove-managed-claude-code.md)
   | "managed_claude_removed" // (params: none)
@@ -484,6 +487,7 @@ export const API_ERROR_CODES = [
   "native_busy",
   "native_unsupported",
   "session_doc_refused",
+  "session_image_refused",
   "managed_claude_removed",
   "minion_takeover_unsupported",
   "minion_takeover_running",

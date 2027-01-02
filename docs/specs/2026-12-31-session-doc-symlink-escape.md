@@ -70,7 +70,8 @@ off until it is removed; «Задача →» opens the form with the error and 
 Not verified: the form on screen (it needs a signed-in user) and Windows. The check and the read are two
 steps, so a file replaced by a link between them would still be followed. A proposal made before this
 change keeps the text it was created with. A design's `screens/*.png`, which «Задача →» attaches to the
-card, are read by another route that still follows links: reported as a finding, not part of this task.
+card, were read by another route that followed links: closed by
+[its own task](./2027-01-02-design-screens-symlink-escape.md).
 
 ## Documentation impact
 

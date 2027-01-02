@@ -383,6 +383,10 @@ export function settleConflict(now: TaskFields, base: TaskFormBase, current: Tas
   };
 }
 
+/** An image the card goes without: its file name, and why in the operator's language. */
+export type SkippedImage = { name: string; error: string };
+export type LoadedImages = { files: File[]; skipped?: SkippedImage[] };
+
 /** What an opener hands the editor; every field but `origin` is optional. */
 export type TaskEditorRequest = {
   origin: TaskEditorOrigin;
@@ -414,7 +418,7 @@ export type TaskEditorRequest = {
   /** Read after the editor opened, before the title and text show («Задача →»: its document). */
   load?: (() => Promise<TaskEditorLoaded>) | undefined;
   /** Images read after the editor opened (a design's or a prototype's screens). */
-  loadImages?: (() => Promise<File[]>) | undefined;
+  loadImages?: (() => Promise<LoadedImages>) | undefined;
   /** Images the card starts with (a test run's screenshots). */
   images?: File[] | undefined;
   /** A finding's or a test run's issue kind and labels for Jira / Plane; absent: a plain task (`Task`, no labels). */

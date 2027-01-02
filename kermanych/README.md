@@ -3026,7 +3026,9 @@ is gone: prototyping on the live app is «Синергія» below (spec:
 - **From design to implementation.** «Задача →» on a design's README in the session's
   «Документація» tab creates a card in the same project by default, with the README as the
   description and the design session's marked screenshots (then an older folder's `screens/`)
-  attached as card images. An agent working from such a card follows the default skill
+  attached as card images. A file of `screens/` that is really a symlink out of the repository, or
+  to something that is not an image, is not attached: the form names it and the reason, and the
+  README and the other images stay. An agent working from such a card follows the default skill
   `implement-from-design`: read the README and the card's images, reuse the prototype, build
   every state, compare and mark its own screenshots, delete the prototype.
 
