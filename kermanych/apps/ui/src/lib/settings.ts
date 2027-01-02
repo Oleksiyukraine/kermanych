@@ -401,6 +401,25 @@ export function changedFields<T extends object>(draft: T, base: T): (keyof T)[] 
 }
 
 /**
+ * The project fields that decide what runs on a colleague's machine: only the workspace's owner or
+ * a manager may change them (projects_guard_managers, 20270102090000).
+ */
+type LaunchFields = { gitRemoteUrl: string; defaultBranch: string; conventions: string };
+
+/**
+ * The launch fields a settings save sends: the edited ones only. The fields are locked for a
+ * developer, so their save of another field carries none of the three and cannot be refused over a
+ * difference in whitespace or a value a colleague has changed since.
+ */
+export function launchFieldsPatch(draft: LaunchFields, base: LaunchFields): Partial<LaunchFields> {
+  return {
+    ...(draft.gitRemoteUrl !== base.gitRemoteUrl ? { gitRemoteUrl: draft.gitRemoteUrl } : {}),
+    ...(draft.defaultBranch !== base.defaultBranch ? { defaultBranch: draft.defaultBranch } : {}),
+    ...(draft.conventions !== base.conventions ? { conventions: draft.conventions } : {}),
+  };
+}
+
+/**
  * The «Ресурси машини» draft: the limits plus the «Застосовувати обмеження» switch, which is
  * the stored decision. Flat, so `changedFields` counts it like any other pane.
  */

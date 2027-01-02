@@ -2,6 +2,9 @@
 
 Date: 2026-08-27
 Status: approved (design; membership at the workspace level, 1:1 backfill)
+Superseded in part by `docs/specs/2027-01-02-project-launch-fields-managers.md` (repository root): the
+default branch, the conventions and the git remote, and moving a project into a workspace, belong to the
+workspace's owner and managers.
 
 ## Problem
 

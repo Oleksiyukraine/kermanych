@@ -1552,7 +1552,7 @@ const moving = useKeyedAction(async (projectId: string, workspaceId: string) => 
     // errors): moveRefusalText() is a full sentence, and it is the one message a user
     // reads mid-gesture, with their attention on the pointer rather than on the corner of
     // the screen. notify's 4000 default is for confirmations, which are short.
-    store.notify(isMoveRefusal(raw) ? moveRefusalText() : raw, 'error', 6000);
+    store.notify(isMoveRefusal(raw) ? moveRefusalText(raw) : raw, 'error', 6000);
     // Nothing optimistic to undo — patch() throws before it touches projects.value. The
     // refetch is about the other direction: a refusal means the server's idea of this
     // tree differs from ours, and re-reading is how the tree stops lying. load() degrades

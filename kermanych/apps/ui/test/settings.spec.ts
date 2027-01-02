@@ -7,6 +7,7 @@ import {
   envKeysChange,
   envRequiredKeys,
   folderState,
+  launchFieldsPatch,
   setEnvValue,
   settingsSection,
   SETTINGS_CATEGORIES,
@@ -89,6 +90,23 @@ describe('changedFields', () => {
 
   it('treats an emptied string as a change, which is how a field gets cleared', () => {
     expect(changedFields({ conventions: '' }, { conventions: 'squash' })).toEqual(['conventions']);
+  });
+});
+
+// A developer's save must carry none of the three: the database refuses a changed one, and the
+// server's value can differ from the form's in nothing but whitespace.
+describe('launchFieldsPatch', () => {
+  const saved = { gitRemoteUrl: 'git@github.com:acme/app.git', defaultBranch: 'dev', conventions: 'squash\n' };
+
+  it('sends nothing when none of the launch fields was edited', () => {
+    expect(launchFieldsPatch({ ...saved }, saved)).toEqual({});
+  });
+
+  it('sends the edited ones only, a cleared one included', () => {
+    expect(launchFieldsPatch({ ...saved, defaultBranch: 'main', conventions: '' }, saved)).toEqual({
+      defaultBranch: 'main',
+      conventions: '',
+    });
   });
 });
 

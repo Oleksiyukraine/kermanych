@@ -1847,6 +1847,7 @@ export const en: MessageSchema = {
         urlLabel: 'Repository URL',
         urlHint: 'HTTPS or SSH, from any host: GitHub, GitLab, Bitbucket.',
         urlSaved: 'The project has no repository URL yet — this one is saved in it for the whole team.',
+        urlNotSaved: 'The project has no repository URL yet. Only the workspace owner or a manager can save one for the team; on this machine the project connects anyway.',
         remoteLead: 'Kermanych downloads the project’s code from its repository:',
         localLead: 'Pick the folder where the project’s code already is on this machine. Kermanych downloads nothing.',
         noFolder: 'no folder chosen',
@@ -2496,6 +2497,7 @@ export const en: MessageSchema = {
       noCloudRowLocal:
         'This project exists only on this machine, so shared settings have nowhere to be saved. Publish it to the cloud from the board.',
       noCloudRowPending: 'The cloud has not responded yet, so shared settings have nowhere to be saved.',
+      launchManagersOnly: 'Changed by the workspace owner or a manager.',
     },
     git: {
       provider: 'Git provider',
@@ -5697,6 +5699,8 @@ export const en: MessageSchema = {
     runtime_project_dir_missing:
       'the project folder does not exist on this machine — it was deleted or moved. Bind the folder again in the project settings, then try again',
     move_refusal: 'The cloud refused: a project can only move between workspaces you belong to',
+    move_in_refusal: 'Only the owner or a manager of a workspace can move a project into it',
+    launch_fields_refusal: 'Only the workspace owner or a manager can change the project’s default branch, conventions and git remote',
     assign_other: 'This task is assigned to someone else — only they can run it.',
     assign_not_member: 'This user is not a member of the task’s workspace.',
     member_no_account: 'No Kermanych account for that address — ask your colleague to sign in via GitHub first',

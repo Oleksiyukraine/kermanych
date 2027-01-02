@@ -377,11 +377,13 @@ export const useProjects = defineStore('projects', () => {
     );
   }
 
-  // `platform` absent is «Не визначено» (NULL), the «Новий проєкт» modal's default.
+  // `platform` absent is «Не визначено» (NULL), the «Новий проєкт» modal's default. The remote and
+  // the base branch have to be given here: any member may create a project with them, but only an
+  // owner or a manager may change them afterwards (projects_guard_managers).
   async function create(
     workspaceId: string,
     name: string,
-    opts: { gitRemoteUrl?: string | undefined; platform?: Platform | undefined } = {},
+    opts: { gitRemoteUrl?: string | undefined; platform?: Platform | undefined; defaultBranch?: string | undefined } = {},
   ): Promise<CloudProject> {
     const current = forAccount();
     // exactOptionalPropertyTypes: an absent field is an absent KEY, not `undefined`.
@@ -390,6 +392,7 @@ export const useProjects = defineStore('projects', () => {
       workspaceId,
       ...(opts.gitRemoteUrl ? { gitRemoteUrl: opts.gitRemoteUrl } : {}),
       ...(opts.platform ? { platform: opts.platform } : {}),
+      ...(opts.defaultBranch ? { defaultBranch: opts.defaultBranch } : {}),
     });
     if (!current()) return created;
     projects.value = [...projects.value, created];
@@ -401,9 +404,9 @@ export const useProjects = defineStore('projects', () => {
   }
 
   // Moving a project between workspaces. No dedicated cloud call: it is a patch of
-  // workspace_id, and projects_update_member (USING on the old row, WITH CHECK on the
-  // new) is what requires membership of BOTH groups. A refused move always throws,
-  // in one of two ways: 42501 when the DESTINATION fails WITH CHECK, PGRST116 when
+  // workspace_id. It needs membership of the source (projects_update_member) and the
+  // owner's or a manager's role in the destination (projects_guard_managers). A refused
+  // move always throws, in one of two ways: 42501 for the DESTINATION, PGRST116 when
   // USING never matched the SOURCE. The caller rolls back on either.
   async function moveProject(projectId: string, workspaceId: string): Promise<CloudProject> {
     return patch(projectId, { workspaceId });
@@ -586,7 +589,8 @@ export const useProjects = defineStore('projects', () => {
   // Owner OR a seated manager: the workspace's management role. It authorises the password
   // vault — create/edit/delete a password, read any secret, decide access requests
   // (can_manage_workspace_passwords) — and the risk register, which a developer neither
-  // opens nor sees on Home (can_access_workspace_risks, core `managersOnly`). UX gate only;
+  // opens nor sees on Home (can_access_workspace_risks, core `managersOnly`) — and a project's
+  // launch fields and moving a project in (projects_guard_managers). UX gate only;
   // those SQL predicates are the real ones. `false` until the roster is in for a non-owner,
   // so a screen that must not flash manager content waits on roleSettled.
   function canManageWorkspace(workspaceId: string): boolean {

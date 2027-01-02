@@ -27,21 +27,39 @@ import { globalTr } from '../boot/i18n';
 export const NO_ROWS = /rows returned|coerce the result/;
 
 /**
- * A refused MOVE has TWO shapes, from opposite ends of one policy.
- * projects_update_member evaluates USING against the OLD row and WITH CHECK
- * against the NEW one, so: a destination workspace the user does not belong to
- * fails WITH CHECK and Postgres RAISES `42501 new row violates row-level
- * security policy`, while a SOURCE they cannot see fails USING, matches zero
- * rows, and surfaces through .single() as PGRST116 — i.e. as NO_ROWS above. To
- * the operator both are the same sentence. Only a move can produce 42501; every
- * other write in this app is refused the zero-rows way.
+ * The two refusals projects_guard_managers() raises
+ * (20270102090000_project_launch_fields_managers.sql). Both carry 42501, but
+ * the client drops the code, so the sentence is what tells them apart.
+ */
+const MOVE_IN_REFUSAL = 'project_move_in_managers_only';
+const LAUNCH_FIELDS_REFUSAL = 'project_launch_fields_managers_only';
+
+/**
+ * A refused MOVE has three shapes. The trigger refuses a DESTINATION the user
+ * does not manage (MOVE_IN_REFUSAL) and runs before the policy; a cloud without
+ * it refuses only a destination the user does not belong to, through
+ * projects_update_member's WITH CHECK (`new row violates row-level security
+ * policy`). A SOURCE they cannot see fails USING, matches zero rows, and
+ * surfaces through .single() as PGRST116 — i.e. as NO_ROWS above. To the
+ * operator the last two are the same sentence.
  */
 export function isMoveRefusal(raw: string): boolean {
-  return /42501|row-level security/.test(raw) || NO_ROWS.test(raw);
+  return raw.includes(MOVE_IN_REFUSAL) || /42501|row-level security/.test(raw) || NO_ROWS.test(raw);
 }
 
-export function moveRefusalText(): string {
-  return globalTr.t('errors.move_refusal');
+/** `raw` is what isMoveRefusal() matched. */
+export function moveRefusalText(raw: string): string {
+  return globalTr.t(raw.includes(MOVE_IN_REFUSAL) ? 'errors.move_in_refusal' : 'errors.move_refusal');
+}
+
+/**
+ * A write of the base branch, the conventions or the git remote by someone who
+ * is neither the workspace's owner nor a manager. The screens lock the fields
+ * for them, so this is reached when the role changed after the screen read it.
+ * `undefined` means «not this refusal».
+ */
+export function launchFieldsRefusalText(raw: string): string | undefined {
+  return raw.includes(LAUNCH_FIELDS_REFUSAL) ? globalTr.t('errors.launch_fields_refusal') : undefined;
 }
 
 /**

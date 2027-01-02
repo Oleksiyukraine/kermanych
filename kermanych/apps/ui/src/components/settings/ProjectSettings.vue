@@ -74,8 +74,9 @@
         v-model="draft.gitRemoteUrl"
         :label="t('settings.project.gitRemote')"
         placeholder="git@github.com:org/repo.git"
-        :disabled="cloudLocked"
+        :disabled="!canEditLaunch"
       />
+      <p v-if="launchManagersOnly" class="set__note">{{ t('settings.project.launchManagersOnly') }}</p>
       <!-- What the project ships (docs/specs/2026-11-03-session-browser-preview.md, decision 9).
            A cloud field like the rest of this form, so a local-only project shows it locked;
            publish() carries the local value across. '' is «Не визначено» (NULL). -->
@@ -174,20 +175,22 @@
         v-model="draft.defaultBranch"
         :label="t('settings.git.defaultBranch')"
         :options="branches"
-        :disabled="cloudLocked || !isBound"
+        :disabled="!canEditLaunch || !isBound"
         :loading="branchesLoading"
         :placeholder="t('settings.git.branchPlaceholder')"
         searchable
       />
-      <p v-if="!isBound" class="set__note">{{ t('settings.git.branchBindHint') }}</p>
+      <p v-if="launchManagersOnly" class="set__note">{{ t('settings.project.launchManagersOnly') }}</p>
+      <p v-else-if="!isBound" class="set__note">{{ t('settings.git.branchBindHint') }}</p>
       <KField
         v-model="draft.conventions"
         :label="t('settings.git.conventions')"
         :placeholder="t('settings.git.conventionsPlaceholder')"
         multiline
         :rows="8"
-        :disabled="cloudLocked"
+        :disabled="!canEditLaunch"
       />
+      <p v-if="launchManagersOnly" class="set__note">{{ t('settings.project.launchManagersOnly') }}</p>
 
       <div class="set__group">
         <span class="set__label">{{ t('settings.docs.folders') }}</span>
@@ -521,7 +524,8 @@
 <script setup lang="ts">
 // A project's settings, the inside of the modal its sidebar menu opens
 // (docs/specs/2026-12-27-settings-scopes-modal.md): the CLOUD config any workspace member may edit
-// (projects_update_member), plus THIS machine's folder and its `.env`.
+// (projects_update_member) except the three launch fields, which belong to the workspace's owner
+// and managers (projects_guard_managers), plus THIS machine's folder and its `.env`.
 //
 // `projectId` is the project the modal was opened for, not the selected one, and never changes
 // under this component: SettingsDialog keys it by the opening, so nothing here handles a switch.
@@ -566,13 +570,14 @@ import { useSettingsDialog } from 'stores/settings-dialog';
 import { api } from '../../lib/api';
 import { modelOptions, effortOptions } from '../../lib/models';
 import { EFFORT_OPTIONS } from '../../lib/effort';
-import { isMoveRefusal, moveRefusalText, NO_ROWS } from '../../lib/cloud-errors';
+import { isMoveRefusal, launchFieldsRefusalText, moveRefusalText, NO_ROWS } from '../../lib/cloud-errors';
 import {
   buildEnvRows,
   changedFields,
   envEdits,
   envKeysChange,
   folderState,
+  launchFieldsPatch,
   PLATFORM_CHOICES,
   setEnvValue,
   type EnvRow,
@@ -653,6 +658,22 @@ const isOwnerOfProject = computed(() => projects.isOwner(props.projectId));
 // and drops it is worse than one that refuses it. The binding and the `.env` VALUES stay live;
 // those are this machine's business and always worked without a cloud row.
 const cloudLocked = computed(() => !cloudRow.value);
+
+// The base branch, the conventions and the git remote decide what runs on every teammate's machine,
+// so only the owner or a manager of the project's workspace changes them. The role comes from the
+// workspace's roster, read each time the form opens: until it answers the fields are locked with no
+// reason given, and a failed read leaves them locked.
+const canEditLaunch = computed(() => !!cloudRow.value && projects.canManageWorkspace(cloudRow.value.workspaceId));
+const launchManagersOnly = computed(
+  () => !!cloudRow.value && projects.roleSettled(cloudRow.value.workspaceId) && !canEditLaunch.value,
+);
+watch(
+  () => cloudRow.value?.workspaceId,
+  (workspaceId) => {
+    if (workspaceId) void projects.loadMembers(workspaceId).catch(() => undefined);
+  },
+  { immediate: true },
+);
 
 // The refusal behind those locked fields has to name the RIGHT reason, because the cloud row is
 // missing in TWO states that are not the same sentence: a project we KNOW is local-only (a cloud
@@ -954,11 +975,9 @@ async function saveProject(d: ProjectDraft, name: string): Promise<void> {
     await projects.patch(id, {
       name,
       color: d.color,
-      gitRemoteUrl: d.gitRemoteUrl,
-      defaultBranch: d.defaultBranch,
+      ...(base.value ? launchFieldsPatch(d, base.value) : {}),
       defaultModel: d.defaultModel,
       defaultEffort: d.defaultEffort,
-      conventions: d.conventions,
       platform: d.platform,
       // Never store an empty carry list: the launch path would copy nothing into
       // the worktree.
@@ -996,8 +1015,20 @@ const { run: save, busy: saving } = useAsyncAction(async () => {
     store.notify(t('settings.save.saved'));
   } catch (e) {
     const raw = errorText(e);
-    if (d.workspaceId !== cloudRow.value?.workspaceId && isMoveRefusal(raw)) {
-      paneError.value = moveRefusalText();
+    const launchRefusal = launchFieldsRefusalText(raw);
+    if (launchRefusal) {
+      paneError.value = launchRefusal;
+      // The role was taken away after the form read it. Read it again, which locks the fields, and
+      // put back their saved values: a locked field nobody can change must not fail every next save.
+      const workspaceId = cloudRow.value?.workspaceId;
+      if (workspaceId) await projects.loadMembers(workspaceId).catch(() => undefined);
+      if (draft.value && base.value) {
+        draft.value.gitRemoteUrl = base.value.gitRemoteUrl;
+        draft.value.defaultBranch = base.value.defaultBranch;
+        draft.value.conventions = base.value.conventions;
+      }
+    } else if (d.workspaceId !== cloudRow.value?.workspaceId && isMoveRefusal(raw)) {
+      paneError.value = moveRefusalText(raw);
       // The write was refused, so nothing moved; re-read so the tree cannot keep
       // showing a membership the server has already taken away. That refetch also
       // removes the destination from `workspaceOptions` while the draft still

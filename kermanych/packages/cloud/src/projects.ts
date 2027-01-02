@@ -31,8 +31,10 @@ type ProjectRow = {
 };
 
 // The editable slice of a project. `id` and `createdAt` are never patched. `workspaceId`
-// IS patchable — that is how a project moves between workspaces, and projects_update_member
-// (USING on the old row, WITH CHECK on the new) requires membership of both.
+// IS patchable — that is how a project moves between workspaces: it takes membership of the
+// source (projects_update_member) and the owner's or a manager's role in the destination.
+// `gitRemoteUrl`, `conventions` and `defaultBranch` change only by the owner or a manager of the
+// project's workspace. Both rules are projects_guard_managers()'s (20270102090000).
 export type CloudProjectPatch = Partial<
   Pick<
     CloudProject,
@@ -131,9 +133,10 @@ export async function createProject(client: SupabaseClient, input: CloudProjectI
 }
 
 // Also the move: a patch carrying `workspaceId` re-parents the project, and there is no
-// dedicated mutation for it. An RLS-refused move throws rather than silently doing
-// nothing — 42501 when the destination fails WITH CHECK, PGRST116 when USING never
-// matched the source and `.single()` finds no row.
+// dedicated mutation for it. A refused move throws rather than silently doing nothing —
+// `project_move_in_managers_only` (42501) when the caller does not manage the destination,
+// PGRST116 when USING never matched the source and `.single()` finds no row. A launch field
+// changed by anyone but the owner or a manager throws `project_launch_fields_managers_only`.
 export async function patchProject(client: SupabaseClient, id: string, patch: CloudProjectPatch): Promise<CloudProject> {
   const { data, error } = await client
     .from("projects")

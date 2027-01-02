@@ -150,7 +150,9 @@
             placeholder="https://github.com/org/repo.git"
           />
           <p class="wiz__hint">{{ t('onboarding.wizard.repo.urlHint') }}</p>
-          <p v-if="mode === 'connect'" class="wiz__hint">{{ t('onboarding.wizard.repo.urlSaved') }}</p>
+          <template v-if="mode === 'connect' && cloudProject && projects.roleSettled(cloudProject.workspaceId)">
+            <p class="wiz__hint">{{ t(canSaveRemote ? 'onboarding.wizard.repo.urlSaved' : 'onboarding.wizard.repo.urlNotSaved') }}</p>
+          </template>
         </template>
 
         <template v-else-if="source === 'remote'">
@@ -321,6 +323,7 @@ import { useGitAccounts } from 'stores/git-accounts';
 import { api, ApiError, type GitAuth, type GitHostTarget } from '../../lib/api';
 import { track } from '../../lib/telemetry';
 import { PLATFORM_CHOICES } from '../../lib/settings';
+import { launchFieldsRefusalText } from '../../lib/cloud-errors';
 import { tokenChoices, tokenHostOf, type TokenSource } from '../../lib/token-sources';
 import { useAsyncAction, errorText } from '../../composables/useAsyncAction';
 import { useLoadPhase } from '../../composables/useLoadPhase';
@@ -376,6 +379,16 @@ const stepIndex = computed(() => STEPS.indexOf(step.value));
 const cloudProject = computed(() => (props.projectId ? projects.byId.get(props.projectId) : undefined));
 const localProject = computed(() => (props.projectId ? store.projects.find((p) => p.id === props.projectId) : undefined));
 const projectRemote = computed(() => cloudProject.value?.gitRemoteUrl ?? '');
+// The project's remote is what every teammate clones, so only the workspace's owner or a manager
+// saves it (projects_guard_managers). Connecting works the same without that.
+const canSaveRemote = computed(() => !!cloudProject.value && projects.canManageWorkspace(cloudProject.value.workspaceId));
+watch(
+  () => cloudProject.value?.workspaceId,
+  (workspaceId) => {
+    if (workspaceId) void projects.loadMembers(workspaceId).catch(() => undefined);
+  },
+  { immediate: true },
+);
 const connectName = computed(() => cloudProject.value?.name ?? localProject.value?.name ?? '');
 const connectColor = computed(() => cloudProject.value?.color ?? localProject.value?.color ?? '');
 const connectPlatform = computed(() => {
@@ -407,7 +420,7 @@ function refusal(e: unknown): string {
   if (e instanceof TypeError) return t('onboarding.wizard.errors.unreachable');
   const raw = e instanceof ApiError ? (e.code ?? e.serverMessage) : errorText(e);
   const key = REFUSALS[raw];
-  return key ? t(key, { host: providerName.value }) : errorText(e);
+  return key ? t(key, { host: providerName.value }) : (launchFieldsRefusalText(raw) ?? errorText(e));
 }
 
 // ── 1 · Git access ──────────────────────────────────────────────────────────
@@ -692,6 +705,10 @@ const { run: leaveRepo, busy: leavingRepo } = useAsyncAction(
     if (!canLeaveRepo.value) return;
     repoError.value = '';
     repoRefusedByApp.value = null;
+    // The creation stages depend on the role (saveRemote), so it is known before they start. A
+    // failed read settles it as «not a manager»: the project connects, its remote stays unsaved.
+    const workspaceId = cloudProject.value?.workspaceId;
+    if (workspaceId && !projects.roleSettled(workspaceId)) await projects.loadMembers(workspaceId).catch(() => undefined);
     const identity = source.value === 'local' ? `local:${localPath.value}` : `clone:${cloneUrl.value}`;
     if (identity !== prefilledFor) {
       if (source.value === 'local') {
@@ -798,9 +815,10 @@ const stages = reactive<Record<StageKey, StageStatus>>({
   bind: 'pending',
   env: 'pending',
 });
-// Connecting a project that had no remote, from a typed URL: the URL becomes the project's.
+// Connecting a project that had no remote, from a typed URL: the URL becomes the project's when
+// the operator may save it.
 const saveRemote = computed(
-  () => props.mode === 'connect' && !!cloudProject.value && !projectRemote.value && source.value === 'url',
+  () => props.mode === 'connect' && canSaveRemote.value && !projectRemote.value && source.value === 'url',
 );
 const stageKeys = computed<StageKey[]>(() => [
   ...(cloning.value ? (['clone'] as const) : []),
@@ -887,6 +905,8 @@ async function runCloud(): Promise<void> {
     const created = await projects.create(workspaceId, name.value.trim(), {
       gitRemoteUrl: remote || undefined,
       platform: isPlatform(platform.value) ? platform.value : undefined,
+      // Not in the patch below: a developer may set it only as the project is created.
+      defaultBranch: branch.value.trim() || undefined,
     });
     createdId.value = created.id;
   }
@@ -895,10 +915,9 @@ async function runCloud(): Promise<void> {
   // remote says another one or none (a self-managed GitLab on `git.company.com`). Without a token
   // the switch was never really chosen, and the remote alone decides.
   const override = auth.value && provider.value !== detectGitProvider(remote) ? provider.value : undefined;
-  // create() takes only the remote and the platform; the rest is the ordinary project patch.
+  // What create() does not take is the ordinary project patch, open to every member.
   const patch = {
     ...(color.value ? { color: color.value } : {}),
-    ...(branch.value.trim() ? { defaultBranch: branch.value.trim() } : {}),
     ...(override ? { gitProvider: override } : {}),
   };
   if (Object.keys(patch).length > 0) await projects.patch(createdId.value, patch);
