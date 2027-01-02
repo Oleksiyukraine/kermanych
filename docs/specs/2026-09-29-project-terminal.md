@@ -45,7 +45,8 @@ project's checkout, still alive when the operator switches project or reloads th
   broadcast so every window's tab list agrees. **The handshake must carry the same
   bearer the REST guard accepts** (`AuthService.acceptsToken`): a socket that can
   write to a shell is remote code execution for any local page otherwise, because the
-  API allows CORS `*`. `KERMANYCH_PREVIEW=1` admits everyone, as the REST guard does.
+  API allows CORS `*`. `KERMANYCH_PREVIEW=1` admits only the preview's own page, as the REST guard
+  does (since [2027-01-02](./2027-01-02-restrict-preview-api-origin.md); it admitted everyone before).
   Rejected: Electron IPC — the browser build would get no terminal, and the pty would
   still have to live next to the API that knows the project paths.
 - **Working directory: the project's checkout** (`localRepoPath`), resolved on the server

@@ -1,6 +1,7 @@
 import { CanActivate, ExecutionContext, Injectable, UnauthorizedException } from "@nestjs/common";
 import { Reflector } from "@nestjs/core";
 import { AuthService } from "./auth.service";
+import { fromPreviewPage, isPreviewApi, previewRefusal } from "./preview-origin";
 import { IS_PUBLIC_KEY } from "./public.decorator";
 
 type GuardedRequest = {
@@ -36,14 +37,15 @@ export class SupabaseAuthGuard implements CanActivate {
     const req = context.switchToHttp().getRequest<GuardedRequest>();
 
     // A PREVIEW api — the throwaway second api a session's live preview starts (the Kermanych
-    // repository's .kermanych/preview.json sets KERMANYCH_PREVIEW) — admits everything as a demo user.
-    // It listens on 127.0.0.1 only, on a temp DB seeded with inert rows, bound to no cloud
-    // project, and no OAuth round trip can reach its random port: a login screen there is
-    // one nobody can get past, guarding nothing. `AuthService.current()` stays undefined,
-    // so every cloud path in that process keeps refusing with "not signed in". The real
-    // api — standalone or hosted in Electron — never sets the variable. The ui half of the
-    // switch is apps/ui/src/lib/preview.ts.
-    if (process.env.KERMANYCH_PREVIEW === "1") {
+    // repository's .kermanych/preview.json sets KERMANYCH_PREVIEW) — has no sign-in: it is bound
+    // to no cloud project, and no OAuth round trip can reach its random port. It admits what
+    // the preview's own page sends, as a demo user, and refuses every other request: the
+    // process runs as the operator, terminal and files included (preview-origin.ts).
+    // `AuthService.current()` stays undefined, so every cloud path in that process keeps
+    // refusing with "not signed in". The real api — standalone or hosted in Electron — never
+    // sets the variable. The ui half of the switch is apps/ui/src/lib/preview.ts.
+    if (isPreviewApi()) {
+      if (!fromPreviewPage(req.headers)) throw new UnauthorizedException(previewRefusal());
       req.user = { id: PREVIEW_USER };
       return true;
     }
