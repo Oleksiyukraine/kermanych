@@ -16,7 +16,6 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { confirmAction } from '../lib/confirm';
 import type { TreeEntry } from '@kermanych/core';
-import { useProjects } from 'stores/projects';
 import { useOrchestrator } from 'stores/orchestrator';
 import { useProjectDocs, type DocSource } from 'stores/project-docs';
 import KFileTree from 'components/kit/KFileTree.vue';
@@ -38,39 +37,26 @@ import KTabs from 'components/kit/KTabs.vue';
 import KSkeleton from 'components/kit/KSkeleton.vue';
 import { errorText, useAsyncAction, useKeyedAction } from '../composables/useAsyncAction';
 import { useLoadPhase } from '../composables/useLoadPhase';
+import { useWorkspaceProject } from '../composables/useWorkspaceProject';
 
 const props = defineProps<{ workspaceId: string; workspaceName: string }>();
 const { t } = useI18n();
-const projects = useProjects();
 const local = useOrchestrator();
 const docs = useProjectDocs();
 
-// Projects of this workspace (the aggregation).
-const wsProjects = computed(() => projects.projectsByWorkspace.find((g) => g.workspace.id === props.workspaceId)?.projects ?? []);
-
-const selectedId = ref('');
+const {
+  wsProjects,
+  selectedId,
+  select,
+  listError,
+  phase: projectPhase,
+} = useWorkspaceProject(() => props.workspaceId, docs.setActive);
 const localRow = computed(() => local.projects.find((p) => p.id === selectedId.value));
 const docFolders = computed(() => localRow.value?.docFolders ?? []);
 const isBound = computed(() => !!localRow.value?.localRepoPath);
 
-// Pre-focus the sidebar's selected project if it belongs to this workspace.
-watch(
-  () => [props.workspaceId, local.selectedProjectId] as const,
-  () => {
-    const pre = wsProjects.value.find((p) => p.id === local.selectedProjectId)?.id;
-    if (pre && pre !== selectedId.value) select(pre);
-    else if (!selectedId.value && wsProjects.value[0]) select(wsProjects.value[0].id);
-  },
-  { immediate: true },
-);
-
 // The Links tab's list follows the workspace, never the project switcher.
 watch(() => props.workspaceId, (id) => docs.setWorkspace(id), { immediate: true });
-
-function select(id: string): void {
-  selectedId.value = id;
-  docs.setActive(id);
-}
 
 // The cloud documentation index of the selected project against its checkout. Read again when a
 // background refresh starts or ends, and with the tree: after a Pull and a manual reindex.
@@ -365,7 +351,11 @@ async function removeLink(id: string): Promise<void> {
         </div>
 
         <nav class="docs__tree">
-          <template v-if="!wsProjects.length"><p class="docs__empty">{{ t('docsPage.noProjects') }}</p></template>
+          <template v-if="projectPhase !== 'ready'">
+            <KSkeleton v-if="projectPhase === 'skeleton'" variant="rows" :rows="4" />
+          </template>
+          <p v-else-if="listError" class="docs__index-msg docs__index-msg--error">{{ listError }}</p>
+          <template v-else-if="!wsProjects.length"><p class="docs__empty">{{ t('docsPage.noProjects') }}</p></template>
           <template v-else-if="!selectedId"><p class="docs__empty">{{ t('docsPage.pickProject') }}</p></template>
           <template v-else-if="!isBound"><p class="docs__empty">{{ t('docsPage.bindPrompt') }}</p></template>
           <template v-else-if="!docFolders.length"><p class="docs__empty">{{ t('docsPage.noFolders') }}</p></template>

@@ -722,7 +722,24 @@ export class WorktreeService {
     // it first would miss a file `git rm`/`git mv` took out of the index, which git diffs
     // perfectly well as a deletion.
     const listed = await git(dir, [...RAW_PATHS, ...LITERAL_PATHS, "ls-files", "--", rel]);
-    return listed.out.trim() ? diff : this.untrackedDiff(join(dir, rel));
+    if (listed.out.trim()) return diff;
+    // Git also knows nothing of a file opened through a linked folder: it has it under its real
+    // path, so that is the one to ask about. Only now, because a folder the session replaced with
+    // a link still has its deleted files under the path as given.
+    const real = await this.behindLinkedFolders(dir, rel);
+    if (real === undefined) return diff;
+    return real === rel ? this.untrackedDiff(join(dir, rel)) : this.fileDiff(dir, base, real);
+  }
+
+  // `rel` with the links among its folders resolved; the last name stays as it is, since git tracks
+  // a linked file as the link. Undefined when that is outside `dir`, or the folder is not there.
+  private async behindLinkedFolders(dir: string, rel: string): Promise<string | undefined> {
+    try {
+      const [root, folder] = await Promise.all([realpath(dir), realpath(dirname(join(dir, rel)))]);
+      return within(folder, root) ? join(relative(root, folder), basename(rel)) : undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   // Every line of a never-added file is an addition. Binary or oversized content reports a
@@ -750,13 +767,29 @@ export class WorktreeService {
   // worktree-relative ("" is the root) and travelled through the browser, so it is guarded
   // the same way fileDiff's path is — no absolute path, no `..` hop out of the session's
   // tree. `.git` is hidden (bookkeeping, never something to open); everything else is
-  // shown, folders first then files, each side alphabetical.
+  // shown, folders first then files, each side alphabetical. A symlink to a folder inside
+  // `dir` is a "dir"; any other symlink is a "file", also one to a folder outside.
   async listTree(dir: string, rel: string): Promise<TreeEntry[]> {
-    const ents = await readdir(join(dir, guardedPath(rel)), { withFileTypes: true });
-    return ents
-      .filter((e) => e.name !== ".git")
-      .map((e) => ({ name: e.name, type: e.isDirectory() ? ("dir" as const) : ("file" as const) }))
-      .sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === "dir" ? -1 : 1));
+    const at = join(dir, guardedPath(rel));
+    const ents = (await readdir(at, { withFileTypes: true })).filter((e) => e.name !== ".git");
+    const root = ents.some((e) => e.isSymbolicLink()) ? await realpath(dir) : "";
+    const entries = await Promise.all(
+      ents.map(async (e): Promise<TreeEntry> => {
+        const folder = e.isDirectory() || (e.isSymbolicLink() && (await this.isFolderInside(join(at, e.name), root)));
+        return { name: e.name, type: folder ? "dir" : "file" };
+      }),
+    );
+    return entries.sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === "dir" ? -1 : 1));
+  }
+
+  // Whether a path leads to a folder inside `root`, itself a real path. False for a dangling link.
+  private async isFolderInside(path: string, root: string): Promise<boolean> {
+    try {
+      const real = await realpath(path);
+      return within(real, root) && (await stat(real)).isDirectory();
+    } catch {
+      return false;
+    }
   }
 
   // A single file opened read-only in the Файли tab. Same guard as listTree, plus a
@@ -821,7 +854,7 @@ export class WorktreeService {
   async listDocs(root: DocsRoot, rel: string): Promise<TreeEntry[]> {
     await this.realDocPath(root, rel);
     const [dir, entries] = await Promise.all([this.realDocsDir(root), this.listTree(root.dir, rel)]);
-    // A link is never listed as a "dir", so only the files can lead out.
+    // listTree gives a link as a "dir" only when it stays inside, so only the files can lead out.
     const kept = await Promise.all(
       entries.map((e) => e.type === "dir" || realpath(join(root.dir, rel.trim(), e.name)).then((real) => within(real, dir), () => false)),
     );
@@ -1046,10 +1079,10 @@ export class WorktreeService {
     return /couldn't find remote ref/i.test(r.out) ? "absent" : "failed";
   }
 
-  // credentialEnv for a call to origin. Only a token needs a username, and only then is origin's
-  // URL read for the provider the caller did not name.
+  // credentialEnv for a call to origin. Only a token needs origin's URL: its helper answers for
+  // that URL's host alone.
   private async remoteEnv(repoDir: string, token: string, provider: GitProvider | undefined): Promise<NodeJS.ProcessEnv> {
-    return credentialEnv(token, token && !provider ? await this.originUrl(repoDir) : undefined, provider);
+    return credentialEnv(token, token ? await this.originUrl(repoDir) : undefined, provider);
   }
 
   // «Виправити» on a PR conflict: `origin/<base>` merged into the session's branch without a

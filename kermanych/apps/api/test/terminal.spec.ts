@@ -63,12 +63,13 @@ describe("the /terminal namespace", () => {
     vi.unstubAllEnvs();
   });
 
-  function socket(token: string | undefined): Socket {
+  function socket(token: string | undefined, origin?: string): Socket {
     const s = io(`${base}/terminal`, {
       auth: token === undefined ? {} : { token },
       transports: ["websocket"],
       forceNew: true,
       reconnection: false,
+      ...(origin ? { extraHeaders: { origin } } : {}),
     });
     sockets.push(s);
     return s;
@@ -110,6 +111,20 @@ describe("the /terminal namespace", () => {
   it("refuses a handshake without the local session's bearer", async () => {
     await expect(connected(socket(undefined))).rejects.toThrow("unauthorized");
     await expect(connected(socket("someone-elses-token"))).rejects.toThrow("unauthorized");
+  });
+
+  it("in a preview api admits only the preview's own page", async () => {
+    vi.stubEnv("KERMANYCH_PREVIEW", "1");
+    vi.stubEnv("KERMANYCH_PREVIEW_WEB_PORT", "5999");
+    try {
+      await connected(socket(undefined, "http://localhost:5999"));
+      await expect(connected(socket(undefined, "http://evil.example"))).rejects.toThrow("unauthorized");
+      await expect(connected(socket(TOKEN))).rejects.toThrow("unauthorized");
+    } finally {
+      // Not unstubAllEnvs: SHELL stays stubbed for the whole file.
+      delete process.env.KERMANYCH_PREVIEW;
+      delete process.env.KERMANYCH_PREVIEW_WEB_PORT;
+    }
   });
 
   it("starts the shell in the project's checkout and streams it to the attached socket", async () => {

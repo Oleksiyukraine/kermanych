@@ -108,7 +108,9 @@ Rejected:
 ```
 
 This is Kermanych's own `.kermanych/preview.json`: `setup` builds every workspace package the
-two services need once, so neither service rebuilds them.
+two services need once, so neither service rebuilds them. Since
+[2027-01-02](./2027-01-02-restrict-preview-api-origin.md) the `api` service also gets
+`KERMANYCH_PREVIEW_WEB_PORT` and `KERMANYCH_SKILLS_HOME`.
 
 - **`setup`** (optional): a shell command that runs before the services on every start, from the
   session directory. Timeout 20 min.

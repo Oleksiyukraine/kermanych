@@ -1,5 +1,5 @@
 import "reflect-metadata";
-import type { ExecutionContext } from "@nestjs/common";
+import { UnauthorizedException, type ExecutionContext } from "@nestjs/common";
 import { Reflector } from "@nestjs/core";
 import { afterEach, expect, test, vi } from "vitest";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -91,22 +91,52 @@ test("a request with no Authorization header is rejected", async () => {
   await expect(guard.canActivate(context)).rejects.toThrow("missing bearer token");
 });
 
-// A preview api (apps/api/src/preview/preview.service.ts spawns it with KERMANYCH_PREVIEW)
-// has no session to present and nothing to protect, so the guard lets the previewed ui in
-// with no Authorization header at all — that is what replaces its login screen.
+// A preview api (the repository's .kermanych/preview.json sets KERMANYCH_PREVIEW) has no session
+// to present, so the guard lets the previewed ui in with no Authorization header — that is what
+// replaces its login screen — and tells it from any other page by its Origin.
 afterEach(() => vi.unstubAllEnvs());
 
-test("a preview api admits an unauthenticated request as the demo user", async () => {
+test.each(["http://localhost:5999", "http://127.0.0.1:5999"])("a preview api admits its own page (%s) as the demo user", async (origin) => {
   vi.stubEnv("KERMANYCH_PREVIEW", "1");
+  vi.stubEnv("KERMANYCH_PREVIEW_WEB_PORT", "5999");
   const reg = new RegistryService(":memory:");
   const auth = new AuthService(reg, factory({}));
   const guard = new SupabaseAuthGuard(auth, new Reflector());
-  const { context, req } = ctx({});
+  const { context, req } = ctx({ origin });
   await expect(guard.canActivate(context)).resolves.toBe(true);
   expect(req.user).toEqual({ id: "preview" });
   // No session was invented on the way in: cloud paths in a preview must keep refusing.
   expect(auth.current()).toBeUndefined();
   expect(reg.getAuthSession()).toBeUndefined();
+});
+
+test.each([undefined, "null", "http://evil.example", "http://localhost:5998", "https://localhost:5999", "http://localhost:5999.evil.example"])(
+  "a preview api refuses a request with Origin %s and names the one it accepts",
+  async (origin) => {
+    vi.stubEnv("KERMANYCH_PREVIEW", "1");
+    vi.stubEnv("KERMANYCH_PREVIEW_WEB_PORT", "5999");
+    const reg = new RegistryService(":memory:");
+    const auth = new AuthService(reg, factory({ [FRESH]: "u-1" }));
+    await auth.setToken(FRESH);
+    const guard = new SupabaseAuthGuard(auth, new Reflector());
+    // Not even with a bearer the real api would take.
+    const { context, req } = ctx({ origin, authorization: `Bearer ${FRESH}` });
+    const refusal = guard.canActivate(context);
+    await expect(refusal).rejects.toBeInstanceOf(UnauthorizedException);
+    await expect(refusal).rejects.toThrow('"Origin: http://localhost:5999"');
+    expect(req.user).toBeUndefined();
+  },
+);
+
+test.each([undefined, "", "web"])("a preview api with the web port %j refuses every request", async (port) => {
+  vi.stubEnv("KERMANYCH_PREVIEW", "1");
+  vi.stubEnv("KERMANYCH_PREVIEW_WEB_PORT", port);
+  const guard = new SupabaseAuthGuard(new AuthService(new RegistryService(":memory:"), factory({})), new Reflector());
+  for (const origin of [undefined, "http://localhost", "http://localhost:", `http://localhost:${port}`]) {
+    const refusal = guard.canActivate(ctx({ origin }).context);
+    await expect(refusal).rejects.toBeInstanceOf(UnauthorizedException);
+    await expect(refusal).rejects.toThrow("KERMANYCH_PREVIEW_WEB_PORT");
+  }
 });
 
 test("an unknown token with no reachable cloud is rejected", async () => {

@@ -730,6 +730,23 @@ export type ScheduleRunPause = { sessionId: string; scheduleId: string; resumeAt
 // and the host to ask. No `provider`: nothing says which host it is, so nothing can be asked.
 export type PrSource = { provider?: GitProvider; token: string; stored: PullRef | null; remote: RepoRef | null; host?: GitHost };
 
+// What PATCH /api/projects/:id may change. The table names every key for updateProject's filter;
+// its type makes a field added to one and forgotten in the other a compile error.
+export type ProjectPatch = { name?: string; color?: string; carryFiles?: string[]; docFolders?: string[]; docsRequired?: boolean; docsPolicy?: DocsPolicy; defaultBranch?: string; defaultModel?: string; defaultEffort?: ThinkingLevel | ""; conventions?: string; gitProvider?: GitProvider | null };
+const PROJECT_PATCH_FIELDS: Record<keyof ProjectPatch, true> = {
+  name: true,
+  color: true,
+  carryFiles: true,
+  docFolders: true,
+  docsRequired: true,
+  docsPolicy: true,
+  defaultBranch: true,
+  defaultModel: true,
+  defaultEffort: true,
+  conventions: true,
+  gitProvider: true,
+};
+
 // One repository a session's pull request lives in (prRepos): its own, or another one of a
 // multi-repo session (docs/specs/2026-12-05-multi-repo-tasks.md). `repoPath` is the bound checkout
 // (its origin and `GIT_TOKEN`), `dir` the session's worktree in it, `base` its PR's base ("" unknown).
@@ -2426,7 +2443,10 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     this.events.next({ type: "project_removed", projectId: id });
   }
 
-  async updateProject(id: string, patch: { name?: string; color?: string; carryFiles?: string[]; docFolders?: string[]; docsRequired?: boolean; docsPolicy?: DocsPolicy; defaultBranch?: string; defaultModel?: string; defaultEffort?: ThinkingLevel | ""; conventions?: string; gitProvider?: GitProvider | null }): Promise<Project> {
+  // `body` is a raw request body: only the fields of ProjectPatch reach the registry, which would
+  // take any other too — above all `localRepoPath`, which only bindProject may set, after its check.
+  async updateProject(id: string, body: ProjectPatch): Promise<Project> {
+    let patch: ProjectPatch = Object.fromEntries(Object.entries(body).filter(([k]) => Object.hasOwn(PROJECT_PATCH_FIELDS, k)));
     if (patch.name !== undefined) {
       const name = patch.name.trim();
       if (!name) throw new Error("project name cannot be empty");

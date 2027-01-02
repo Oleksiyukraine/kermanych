@@ -29,7 +29,8 @@ pulled it to `docs-rag` and to `project_doc_chunks`, which every member of the p
 2. **The real path decides.** The real path of the folder must lie in the real path of the repository,
    and the real path of the file in that of the folder. Otherwise the listing leaves the file out, the
    content route answers 400 and the bytes route 404. A folder that is a link out lists as empty.
-   A link that stays inside its folder is read, under its own path.
+   A link that stays inside its folder is read, under its own path; a link to a folder too, since
+   [2027-01-02](./2027-01-02-linked-folders-in-trees.md).
 3. **The indexer also checks the name of the file it really reads.** Decision 2 alone leaves a way
    round: with `docs -> service` committed, the published folder is `service`, and
    `service/x.md -> .env` stays inside it. The indexer skips a link whose target is not a

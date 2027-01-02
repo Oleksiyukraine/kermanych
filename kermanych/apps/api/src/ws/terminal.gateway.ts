@@ -12,6 +12,7 @@ import type { Namespace, Socket } from "socket.io";
 import type { Subscription } from "rxjs";
 import type { TerminalAttachReply, TerminalError, TerminalInfo, TerminalOpenReply } from "@kermanych/core";
 import { AuthService } from "../auth/auth.service";
+import { fromPreviewPage, isPreviewApi } from "../auth/preview-origin";
 import { TerminalRefusal, TerminalService } from "../terminal/terminal.service";
 
 // The integrated terminal's transport: the `/terminal` socket.io namespace.
@@ -24,8 +25,8 @@ import { TerminalRefusal, TerminalService } from "../terminal/terminal.service";
 // The handshake MUST carry the bearer the REST guard accepts (`auth: { token }`). The
 // default namespace only broadcasts, but a socket here writes to a shell, and the api
 // allows CORS `*` — without this check any page open in the operator's browser could run
-// commands on the machine. A preview api (KERMANYCH_PREVIEW) admits everyone, as its
-// REST guard does.
+// commands on the machine. A preview api (KERMANYCH_PREVIEW) has no bearer: it admits only
+// its own page, by the handshake's Origin, as its REST guard does (auth/preview-origin.ts).
 @WebSocketGateway({ namespace: "terminal", cors: { origin: "*" } })
 export class TerminalGateway implements OnGatewayInit, OnModuleInit, OnModuleDestroy {
   @WebSocketServer() server!: Namespace;
@@ -38,7 +39,7 @@ export class TerminalGateway implements OnGatewayInit, OnModuleInit, OnModuleDes
 
   afterInit(server: Namespace): void {
     server.use((socket, next) => {
-      if (process.env.KERMANYCH_PREVIEW === "1") return next();
+      if (isPreviewApi()) return next(fromPreviewPage(socket.handshake.headers) ? undefined : new Error("unauthorized"));
       const token: unknown = socket.handshake.auth?.token;
       if (this.auth.userForToken(typeof token === "string" ? token : undefined)) return next();
       next(new Error("unauthorized"));

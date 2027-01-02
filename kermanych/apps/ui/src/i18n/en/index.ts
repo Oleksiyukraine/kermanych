@@ -1871,6 +1871,7 @@ export const en: MessageSchema = {
         cancel: 'Cancel',
         cancelled: 'Download cancelled, the partial folder was removed.',
         authFailed: 'The repository refused this token. Check the token and its rights.',
+        tokenNeeded: 'The repository does not open without a sign-in: it needs a token that has access to it.',
         accountRefused: "The repository refused the account {'@'}{login}. Check that it has access, sign in again in Settings → “Git accounts”, or paste a token.",
         useToken: 'Paste a token',
         cloneFailed: 'Could not download the code. This is what git said:',
