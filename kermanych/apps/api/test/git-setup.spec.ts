@@ -94,20 +94,36 @@ describe("credentialEnv", () => {
 
   it.each([
     ["https://github.com/o/r.git", "x-access-token"],
-    ["git@github.com-work:o/r.git", "x-access-token"],
     ["https://gitlab.com/o/r.git", "oauth2"],
     ["https://gitlab.example.org/o/r.git", "oauth2"],
     ["https://bitbucket.org/o/r.git", "x-token-auth"],
     ["https://git.example.com/o/r.git", "x-access-token"],
-    [undefined, "x-access-token"],
   ])("names the username for %s", (url, user) => {
     expect(helper(url)).toContain(`username=${user}`);
   });
 
   it("takes the project's provider over the URL's host", () => {
     expect(credentialEnv("tok", "https://git.company.com/g/r.git", "gitlab").GIT_CONFIG_VALUE_1).toContain("username=oauth2");
-    expect(credentialEnv("tok", undefined, "bitbucket").GIT_CONFIG_VALUE_1).toContain("username=x-token-auth");
   });
+
+  it.each([
+    ["https://me@GitHub.com:443/o/r.git", "https://github.com"],
+    ["http://git.company.com:8080/g/r.git", "http://git.company.com:8080"],
+  ])("resets and sets the helper for the host of %s alone", (url, scope) => {
+    const env = credentialEnv("tok", url);
+    expect(env.GIT_CONFIG_COUNT).toBe("2");
+    expect([env.GIT_CONFIG_KEY_0, env.GIT_CONFIG_VALUE_0]).toEqual([`credential.${scope}.helper`, ""]);
+    expect(env.GIT_CONFIG_KEY_1).toBe(`credential.${scope}.helper`);
+  });
+
+  it.each(["git@github.com-work:o/r.git", "ssh://git@github.com/o/r.git", "/srv/git/r.git", "file:///srv/git/r.git", "", undefined])(
+    "sets no helper for %j, and keeps the token out",
+    (url) => {
+      const env = credentialEnv("tok", url, "github");
+      expect(env.KERMANYCH_GIT_TOKEN).toBeUndefined();
+      expect(env.GIT_CONFIG_VALUE_1).toBe(process.env.GIT_CONFIG_VALUE_1);
+    },
+  );
 
   it("carries the token in the environment only, never prompts", () => {
     const env = credentialEnv("secret", "https://github.com/o/r.git");

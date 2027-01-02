@@ -6,9 +6,10 @@
 // access log would keep them — and go only to git's credential helper or the host's
 // Authorization header. Refusals the wizard reacts to carry a stable message
 // (`target_not_empty`, `invalid_clone_request`, `token_invalid`, `git_host_rate_limited`);
-// anything else is git's or the host's own sentence.
+// anything else is git's or the host's own sentence. `git_account_host_mismatch`: the connected
+// account was asked to authenticate a URL that is not on its provider's host.
 import { BadRequestException, Body, Controller, Get, NotFoundException, Param, Post, Req } from "@nestjs/common";
-import { GIT_PROVIDER_DEFAULT_HOST, GIT_PROVIDER_NAMES, isGitProvider, type GitCloneState, type GitInspect, type GitProvider, type GitRepo } from "@kermanych/core";
+import { accountServesUrl, GIT_PROVIDER_DEFAULT_HOST, GIT_PROVIDER_NAMES, isGitProvider, type GitCloneState, type GitInspect, type GitProvider, type GitRepo } from "@kermanych/core";
 import { GitSetupService } from "../git/git-setup.service";
 import { GitAccountService } from "../git-account/git-account.service";
 import { createGitHost, GitHostHttpError, type GitHost } from "../git-host";
@@ -28,10 +29,13 @@ export class GitController {
     private accounts: GitAccountService,
   ) {}
 
-  // The token a request authenticates with: its own, or its provider's connected account's.
-  private async tokenOf(b: CredentialBody, userId: string): Promise<string> {
+  // The token a request authenticates with: its own, or its provider's connected account's. `url`:
+  // the remote git will present it to, when the request names one; the account's token is not even
+  // read for a URL off its provider's host.
+  private async tokenOf(b: CredentialBody, userId: string, url?: string): Promise<string> {
     if (b?.account !== true) return String(b?.token ?? "");
     if (!isGitProvider(b.provider)) throw new BadRequestException("unknown git provider");
+    if (url !== undefined && !accountServesUrl(b.provider, url)) throw new BadRequestException("git_account_host_mismatch");
     const token = await this.accounts.accessToken(b.provider, userId);
     if (!token) throw new BadRequestException("git_account_missing");
     return token;
@@ -49,9 +53,10 @@ export class GitController {
 
   @Post("git/remote-head")
   async remoteHead(@Body() b: { url?: string } & CredentialBody, @Req() req: Authed): Promise<{ defaultBranch: string | null }> {
-    const token = await this.tokenOf(b, req.user.id);
+    const url = String(b?.url ?? "");
+    const token = await this.tokenOf(b, req.user.id, url);
     try {
-      return { defaultBranch: await this.git.remoteHead(String(b?.url ?? ""), token, isGitProvider(b?.provider) ? b.provider : undefined) };
+      return { defaultBranch: await this.git.remoteHead(url, token, isGitProvider(b?.provider) ? b.provider : undefined) };
     } catch (err) {
       throw new BadRequestException((err as Error).message);
     }
@@ -59,10 +64,11 @@ export class GitController {
 
   @Post("git/clone")
   async clone(@Body() b: { url?: string; parentDir?: string; dirName?: string } & CredentialBody, @Req() req: Authed): Promise<GitCloneState> {
-    const token = await this.tokenOf(b, req.user.id);
+    const url = String(b?.url ?? "");
+    const token = await this.tokenOf(b, req.user.id, url);
     try {
       return await this.git.clone({
-        url: String(b?.url ?? ""),
+        url,
         parentDir: String(b?.parentDir ?? ""),
         dirName: String(b?.dirName ?? ""),
         token,

@@ -9,12 +9,14 @@
 //
 // The handshake MUST carry the bearer the REST guard accepts, exactly as `/terminal`: a socket
 // here taps and types on a device signed in to the operator's accounts, and the api allows CORS
-// `*`. A preview api (KERMANYCH_PREVIEW) admits everyone, as its REST guard does.
+// `*`. A preview api (KERMANYCH_PREVIEW) has no bearer: it admits only its own page, by the
+// handshake's Origin, as its REST guard does (auth/preview-origin.ts).
 import { Inject } from "@nestjs/common";
 import { ConnectedSocket, MessageBody, OnGatewayDisconnect, OnGatewayInit, SubscribeMessage, WebSocketGateway, WebSocketServer } from "@nestjs/websockets";
 import type { Namespace, Socket } from "socket.io";
 import { DEVICE_BUTTONS, type DeviceButton, type DeviceInput, type DeviceWatchReply } from "@kermanych/core";
 import { AuthService } from "../auth/auth.service";
+import { fromPreviewPage, isPreviewApi } from "../auth/preview-origin";
 import { DEVICE_API, type DeviceApi } from "../device/device.contract";
 
 @WebSocketGateway({ namespace: "device", cors: { origin: "*" } })
@@ -31,7 +33,7 @@ export class DeviceGateway implements OnGatewayInit, OnGatewayDisconnect {
 
   afterInit(server: Namespace): void {
     server.use((socket, next) => {
-      if (process.env.KERMANYCH_PREVIEW === "1") return next();
+      if (isPreviewApi()) return next(fromPreviewPage(socket.handshake.headers) ? undefined : new Error("unauthorized"));
       const token: unknown = socket.handshake.auth?.token;
       if (this.auth.userForToken(typeof token === "string" ? token : undefined)) return next();
       next(new Error("unauthorized"));

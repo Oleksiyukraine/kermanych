@@ -4,7 +4,8 @@
 // VITE_KERMANYCH_PREVIEW on the web dev server, and only when it also started the preview
 // api next to it (apps/api/src/preview/preview.service.ts).
 //
-// That api admits every request as a demo user, so the preview signs itself in: it renders
+// That api has no sign-in: it admits this page's requests as a demo user, by their Origin, and
+// refuses any other (apps/api/src/auth/preview-origin.ts). So the preview signs itself in: it renders
 // the Агенти view instead of a login screen nobody could get past anyway (the GitHub OAuth
 // redirect points at the real app, never at this run's random port). It also has no cloud —
 // a temp DB seeded with inert rows, bound to no Supabase project — so the cloud reads that
