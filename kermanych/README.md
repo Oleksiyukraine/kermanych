@@ -1557,6 +1557,13 @@ workspace's members only (see [Break game («Кімната відпочинку
 It only adds, and nothing older uses private channels. Push it before shipping a client that has
 the lobby: until then «Колеги онлайн» says it cannot connect, and solo and AI rounds still work.
 
+`20270102100000_profiles_column_update.sql` lets a user update only the settings columns of their own
+`profiles` row (`agent_runtime`, `agent_language`, `skill_improvement_level`). The name, the handle and
+the avatar come from the sign-in provider and cannot be edited. No released client writes any other
+column, so push it whenever. It does not correct rows edited before it. A migration that adds a
+settings column to `profiles` must also `grant update (<column>)` on it to `authenticated`, or the
+save fails with `42501`.
+
 ### Agents reading the team's project
 
 The repository's `.mcp.json` (and `.codex/config.toml` for codex) registers Supabase's hosted MCP

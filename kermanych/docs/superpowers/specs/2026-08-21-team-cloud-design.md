@@ -243,7 +243,7 @@ Triggers and helpers:
 
 | table | select | insert | update | delete |
 |---|---|---|---|---|
-| `profiles` | any authenticated | trigger only (`security definer`) | own row | — |
+| `profiles` | any authenticated | trigger only (`security definer`) | own row, settings columns only (`20270102100000_profiles_column_update.sql`) | — |
 | `projects` | `owner_id = auth.uid() or is_project_member(id, auth.uid())` | any authenticated, `owner_id = auth.uid()` | owner | owner |
 | `project_members` | `is_project_member(project_id, auth.uid())` | **none** — `invite_project_member()` rpc + `handle_new_project()` trigger only | owner | owner |
 | `tasks` | `is_project_member(project_id, auth.uid())` | member, `created_by = auth.uid()` | member (policy) + `tasks_guard` (invariants) | member; `tasks_guard` refuses active |
