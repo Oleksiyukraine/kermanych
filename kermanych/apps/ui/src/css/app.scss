@@ -147,6 +147,11 @@ body,
   border-radius: 50%;
 }
 .k-tip__mark--input { background: var(--k-state-waiting); }
+.k-tip__mark--proposal {
+  width: 12px;
+  border: 1.5px solid var(--k-state-waiting);
+  border-radius: 4px;
+}
 .k-tip__mark--running { background: var(--k-state-running); }
 .k-tip__mark--error { background: var(--k-state-error); }
 .k-tip__mark--result { border: 1.5px solid var(--k-state-waiting); }

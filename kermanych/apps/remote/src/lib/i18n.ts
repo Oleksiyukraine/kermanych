@@ -77,6 +77,7 @@ const uk = {
   "list.emptyHint": "Тут з'являться сесії, які працюють на комп'ютері.",
   "list.attention": "потребує уваги",
   "list.otherProject": "Без проєкту",
+  "list.delegations": "доручень чекає рішення: {n}",
   // Statuses (the sidebar's words, apps/ui i18n → statusWord)
   "status.backlog": "у беклозі",
   "status.queued": "у черзі",
@@ -112,6 +113,7 @@ const uk = {
   "session.jumpEnd": "До кінця",
   "session.photoAlt": "Фото",
   "session.native": "у терміналі",
+  "session.delegations": "Доручень чекає вашого рішення: {n}. Запустити чи відхилити їх можна на комп'ютері.",
   // Question (decision 3)
   "question.title": "Агент питає",
   "question.yes": "Так",
@@ -222,6 +224,7 @@ const en: Record<TextKey, string> = {
   "list.emptyHint": "Sessions running on the computer will show up here.",
   "list.attention": "needs you",
   "list.otherProject": "No project",
+  "list.delegations": "delegations awaiting a decision: {n}",
   "status.backlog": "backlog",
   "status.queued": "queued",
   "status.thinking": "thinking",
@@ -254,6 +257,7 @@ const en: Record<TextKey, string> = {
   "session.jumpEnd": "To the end",
   "session.photoAlt": "Photo",
   "session.native": "in a terminal",
+  "session.delegations": "Delegations awaiting your decision: {n}. Launch or reject them on the computer.",
   "question.title": "The agent asks",
   "question.yes": "Yes",
   "question.no": "No",

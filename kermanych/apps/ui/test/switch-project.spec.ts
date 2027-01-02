@@ -42,20 +42,21 @@ describe('switchProject', () => {
     store.selectProject('p0');
   });
 
-  it('opens a question, then a failure, then an unread result, then a working agent', () => {
+  it('opens a question, then a failure, then proposed tasks, then an unread result, then a working agent', () => {
     add('asks', 1, { status: 'waiting_input' });
     add('failed', 2, { status: 'conflict' });
     add('finished', 3, { status: 'done' });
     add('works', 4, { status: 'tool' });
     add('stopped', 5, {});
+    add('proposed', 0, { delegations: { total: 1, proposed: 1 } });
     const order: (string | undefined)[] = [];
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 6; i++) {
       useOrchestrator().selectProject('p0');
       switchProject('p1');
       order.push(opened());
       reduce!({ type: 'session_removed', sessionId: opened()! });
     }
-    expect(order).toEqual(['asks', 'failed', 'finished', 'works', 'stopped']);
+    expect(order).toEqual(['asks', 'failed', 'proposed', 'finished', 'works', 'stopped']);
   });
 
   it('prefers a working agent to a result already read', () => {
@@ -88,6 +89,21 @@ describe('switchProject', () => {
     useOrchestrator().selectSession('elsewhere');
     switchProject('p1');
     expect([useOrchestrator().selectedProjectId, opened()]).toEqual(['p1', undefined]);
+  });
+
+  // A click on a «чекає рішення» mark (docs/specs/2027-01-02-surface-pending-delegations.md): the page takes
+  // the tab once, and not for a session the operator has gone to since.
+  it('hands the tab asked for to the session it was asked for', () => {
+    const store = useOrchestrator();
+    add('author', 1, { delegations: { total: 1, proposed: 1 } });
+    add('other', 2, {});
+    const author = store.sessionById('author')!;
+    store.revealSession(author, 'delegations');
+    expect(opened()).toBe('author');
+    expect([store.takeTabRequest(), store.takeTabRequest()]).toEqual(['delegations', undefined]);
+    store.revealSession(author, 'delegations');
+    store.selectSession('other');
+    expect(store.takeTabRequest()).toBeUndefined();
   });
 
   it('closes the open session on a click on the project already selected', () => {

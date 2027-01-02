@@ -2,7 +2,7 @@
 // updates»): only the sessions the sidebar's mark counts, only their status and transcript events,
 // in the phone's projection.
 import { describe, expect, it } from "vitest";
-import type { ServerEvent, Session } from "@kermanych/core";
+import { toRemoteSession, type ServerEvent, type Session } from "@kermanych/core";
 import { listedSessions, RemoteFeed } from "../src/remote/remote-feed";
 import { RegistryService } from "../src/registry/registry.service";
 
@@ -59,6 +59,29 @@ describe("listedSessions", () => {
       ["working", false],
       ["minion", false],
     ]);
+  });
+});
+
+// docs/specs/2027-01-02-surface-pending-delegations.md
+describe("tasks proposed by an agent", () => {
+  it("lift their author and travel as a number, until none waits", () => {
+    const rows = {
+      current: [
+        session({ id: "working", lastActivityAt: "2026-11-24T11:00:00.000Z" }),
+        session({ id: "author", status: "stopped", lastActivityAt: "2026-11-24T08:00:00.000Z", delegations: { total: 3, proposed: 2 } }),
+        session({ id: "decided", status: "stopped", lastActivityAt: "2026-11-24T09:00:00.000Z", delegations: { total: 3, proposed: 0 } }),
+        session({ id: "archived", status: "done", archived: true, delegations: { total: 1, proposed: 1 } }),
+      ],
+    };
+    const feed = feedOver(rows);
+    expect(feed.list().sessions.map((s) => [s.id, s.waitingDelegations])).toEqual([
+      ["author", 2],
+      ["working", undefined],
+      ["decided", undefined],
+    ]);
+    const next = { ...rows.current[1]!, delegations: { total: 3, proposed: 1 } };
+    expect(feed.map({ type: "session_update", session: next })).toEqual([{ type: "session", session: expect.objectContaining({ id: "author", waitingDelegations: 1 }) }]);
+    expect(toRemoteSession({ ...next, delegations: { total: 3, proposed: 0 } })).not.toHaveProperty("waitingDelegations");
   });
 });
 

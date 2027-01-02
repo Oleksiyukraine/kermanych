@@ -176,6 +176,8 @@ export const useOrchestrator = defineStore('orchestrator', () => {
   // registry sync — so the map travels one way, downwards.
   const projectWorkspace = ref<Record<string, string>>({});
   const selectedSessionId = ref<string | undefined>(savedSelection.session);
+  // A tab of a session's pane asked for from outside «Агенти» (revealSession), until the page takes it.
+  const tabRequest = ref<{ sessionId: string; tab: string }>();
   // Every session's live-preview state, owned by the api (docs/specs/2026-11-03-session-browser-
   // preview.md, decision 7): the snapshot carries it and `preview_update` keeps it fresh, so a
   // reloaded window shows what runs. No entry = not started since the api started.
@@ -640,11 +642,20 @@ export const useOrchestrator = defineStore('orchestrator', () => {
   // Show a session where it lives: the scope that lists it (scopeTo). A «Синергія» session is
   // only scoped — its page opens it from the route — any other one gets its «Агенти» tab and is
   // selected. The caller routes.
-  function revealSession(s: Session): void {
+  // `tab` — the tab of its pane to show, instead of the one it was left on.
+  function revealSession(s: Session, tab?: string): void {
     scopeTo(s);
     if (s.synergy) return;
     setBucket(bucketOf(s, sessionById));
     selectSession(s.id);
+    if (tab) tabRequest.value = { sessionId: s.id, tab };
+  }
+
+  // The tab asked for, once; nothing when the operator has gone to another session since.
+  function takeTabRequest(): string | undefined {
+    const ask = tabRequest.value;
+    tabRequest.value = undefined;
+    return ask?.sessionId === selectedSessionId.value ? ask?.tab : undefined;
   }
 
   function setProjectBinding(id: string, localRepoPath: string) {
@@ -1208,6 +1219,8 @@ export const useOrchestrator = defineStore('orchestrator', () => {
     onServerEvent,
     selectProject,
     selectSession,
+    tabRequest,
+    takeTabRequest,
     revealSession,
     captureSessionId,
     captureRequest,

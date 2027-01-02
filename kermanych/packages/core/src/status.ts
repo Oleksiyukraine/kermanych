@@ -59,6 +59,15 @@ export function turnFailed(s: { status: SessionStatus; restartHold?: RestartHold
 }
 
 /**
+ * How many of the tasks the session's agent proposed («Доручення») still wait for the operator to
+ * launch or reject them (docs/specs/2027-01-02-surface-pending-delegations.md). THE rule every surface
+ * reads. A finished or archived author is done with: its proposals call nobody.
+ */
+export function waitingDelegations(s: { status: SessionStatus; archived?: boolean; delegations?: { proposed: number } }): number {
+  return s.status === "merged" || s.archived ? 0 : (s.delegations?.proposed ?? 0);
+}
+
+/**
  * How long a working turn may give no sign of life (docs/specs/2026-12-31-queued-prompt-failure-stall-watchdog.md).
  * `STALL_BANNER_MS`: the open pane says so and offers «Перезапустити». `STALL_NOTIFY_MS`: the api
  * marks the session (`Session.stalled`) and the operator is notified, wherever they are.

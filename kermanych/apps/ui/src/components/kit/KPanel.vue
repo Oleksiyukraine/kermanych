@@ -217,6 +217,9 @@
       @end="emit('voiceEnd')"
     />
 
+    <!-- What the host keeps in sight over the composer, whatever the log is scrolled to. -->
+    <slot name="above-composer" />
+
     <!-- floor 3 — composer: attachment strip + input row (paste / drop / 📎), with the
          session-level actions (rehydrate, summarise) parked on its right edge -->
     <div v-if="!isMerged" class="k-panel__composer">

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { attentionRows, describeAttention, type Attention } from '../../lib/attention';
+import { attentionRows, describeAttention, levelOf, type Attention } from '../../lib/attention';
 import { buttonMenuRequest, pointMenuRequest, type RowMenuRequest } from '../../lib/row-menu';
 import KAttentionBadge from './KAttentionBadge.vue';
 import KIcon from './KIcon.vue';
@@ -9,12 +9,13 @@ import KIcon from './KIcon.vue';
 // A workspace row in the left sidebar: the group header that is also the scope selector
 // and the drop target for projects.
 //
-// THREE hit areas, deliberately separate — conflating them is the bug this comment exists
+// Hit areas, deliberately separate — conflating them is the bug this comment exists
 // to prevent:
 //   chevron      -> toggle expansion only, never changes scope
 //   «⋮» button   -> the row menu (docs/specs/2026-12-12-sidebar-item-menu.md), never scopes
+//   «чекає рішення» mark -> the session whose proposed tasks wait; no other mark is a control
 //   rest of row  -> set the workspace scope, never toggles expansion
-// Both buttons therefore stop propagation. Clicking an already-active row is a no-op, not
+// The buttons therefore stop propagation. Clicking an already-active row is a no-op, not
 // a collapse: expansion and scope are independent, and a sidebar that folds the group you
 // just selected hides exactly what you asked to look at.
 //
@@ -42,6 +43,7 @@ const emit = defineEmits<{
   select: [];
   toggle: [];
   menu: [request: RowMenuRequest];
+  proposals: [];
   dragstart: [id: string];
   dragend: [];
 }>();
@@ -84,6 +86,9 @@ const toggleLabel = computed(() =>
 );
 const menuLabel = computed(() => t('kit.workspaceRow.menu', { name: props.workspace.name }));
 
+const proposalMark = computed(() => levelOf(props.attention) === 'proposal');
+const proposalLabel = computed(() => t('kit.attention.openProposals', { name: props.workspace.name }));
+
 const bodyEl = ref<HTMLButtonElement | null>(null);
 
 function onContextMenu(e: MouseEvent): void {
@@ -94,7 +99,7 @@ function onContextMenu(e: MouseEvent): void {
 <template>
   <div
     class="k-ws"
-    :class="{ 'k-ws--active': active, 'k-ws--drop': dropTarget, 'k-ws--menu': menuOpen }"
+    :class="{ 'k-ws--active': active, 'k-ws--drop': dropTarget, 'k-ws--menu': menuOpen, 'k-ws--proposals': proposalMark }"
     :draggable="draggable"
     @dragstart="onDragStart"
     @dragend="emit('dragend')"
@@ -137,9 +142,18 @@ function onContextMenu(e: MouseEvent): void {
          theirs in, which is exactly the raggedness this replaced — and they must not reflow
          into each other either, so the slot's width is fixed and neither move nor truncate the
          name when the swap happens. Nothing is lost while the «⋮» shows: the mark is
-         decoration here (aria-hidden), and the row's own label carries it. -->
+         decoration here (aria-hidden), and the row's own label carries it.
+         The «чекає рішення» mark is a button, so it stays and the «⋮» comes up left of it. -->
     <span class="k-ws__end">
-      <KAttentionBadge class="k-ws__count" :attention="attention" />
+      <button
+        v-if="proposalMark"
+        class="k-ws__proposals"
+        type="button"
+        v-tip="{ text: proposalLabel, rows: attentionRows(attention, t) }"
+        :aria-label="proposalLabel"
+        @click.stop="emit('proposals')"
+      ><KAttentionBadge :attention="attention" /></button>
+      <KAttentionBadge v-else class="k-ws__count" :attention="attention" />
       <button
         class="k-ws__more"
         type="button"
@@ -270,6 +284,38 @@ function onContextMenu(e: MouseEvent): void {
 .k-ws--menu .k-ws__count,
 .k-ws:has(.k-ws__more:focus-visible) .k-ws__count {
   visibility: hidden;
+}
+
+// 24px around the 16px pill, which stays in the marks' column.
+.k-ws__proposals {
+  display: flex;
+  align-items: center;
+  height: 24px;
+  margin-right: -4px;
+  padding: 0 4px;
+  border: none;
+  border-radius: var(--k-r);
+  background: transparent;
+  cursor: pointer;
+  transition: background 0.12s;
+
+  &:hover {
+    background: color-mix(in srgb, var(--k-state-waiting) 22%, transparent);
+  }
+
+  &:focus-visible {
+    outline: 1px solid var(--k-accent);
+    outline-offset: 1px;
+  }
+}
+
+// Over the end of the name there, so filled with the row's own tint.
+.k-ws--proposals .k-ws__more {
+  right: 35px;
+  background: var(--k-surface);
+}
+.k-ws--proposals.k-ws--active .k-ws__more {
+  background: var(--k-surface2);
 }
 
 .k-ws__body {

@@ -307,12 +307,14 @@
             minion-link
             :mcp="r.mcp"
             mcp-link
+            proposal-link
             indent
             draggable
             menu
             :menu-open="galleryMenu?.rowId === r.project.id"
             @minion="lastAction = `minion: ${r.project.id}`"
             @open-mcp="lastAction = `mcp: ${r.project.id}`"
+            @proposals="lastAction = `proposals: ${r.project.id}`"
             @menu="openGalleryMenu(r.project.id, r.project.name, $event, galleryProjectMenu(r.project))"
             @dragstart="wsDragged = $event"
             @dragend="wsDragged = ''"
@@ -515,6 +517,16 @@
         />
       </div>
       <div class="kit__caption mono">{{ t('kit.gallery.cap.sessionFindings') }}</div>
+
+      <!-- DELEGATIONS — the agent proposed tasks; the row stays until the operator decides on them. -->
+      <div class="kit__cards">
+        <KSessionCard
+          branch="chore/pnpm-10" :title="t('kit.gallery.sessionCard.findingsTitle')" :time="t('kit.gallery.sessionCard.findingsTime')"
+          status="done" :status-line="t('kit.gallery.sessionCard.s3Status')" model="opus-5" harness="managed" :delegations="2"
+          @delegations="lastAction = 'delegations'"
+        />
+      </div>
+      <div class="kit__caption mono">{{ t('kit.gallery.cap.sessionDelegations') }}</div>
 
       <!-- DEEP ANALYSIS — a «Глибокий аналіз» task: the mark sits in the accounting line, right
            after the harness, so it never clips. -->
@@ -1394,6 +1406,12 @@ const railProjects: { project: RailProject; active: boolean; attention: Attentio
     attention: { ...NO_ATTENTION, result: 2 },
     workspaceId: 'w2',
     mcp: { servers: [], hidden: [], errors: [] },
+  },
+  {
+    project: { id: 'p6', name: 'search', state: 'bound' },
+    active: false,
+    attention: { ...NO_ATTENTION, proposal: 2, running: 1 },
+    workspaceId: 'w2',
   },
 ];
 

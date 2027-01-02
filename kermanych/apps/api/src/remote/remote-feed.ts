@@ -11,7 +11,7 @@
 // listed, its removal (from the registry, or from the list — archived, merged, its parent
 // merged), the transcript events of listed sessions, and the whole list again when a project
 // changes. Every other event (previews, git, schedules, the minion, …) is not the phone's.
-import { awaitsOperator, isTracked, toRemoteSession, turnFailed, type RemoteEvent, type RemoteList, type RemoteProject, type ServerEvent, type Session } from "@kermanych/core";
+import { awaitsOperator, isTracked, toRemoteSession, turnFailed, waitingDelegations, type RemoteEvent, type RemoteList, type RemoteProject, type ServerEvent, type Session } from "@kermanych/core";
 
 /** The listed sessions of `all`, «needs you» first, then the latest activity. */
 export function listedSessions(all: readonly Session[]): Session[] {
@@ -21,10 +21,11 @@ export function listedSessions(all: readonly Session[]): Session[] {
 }
 
 // The phone's «needs you» mark: a question, a failure (core turnFailed included), a stalled turn, a conflict (spec →
-// Context, the attention states the desktop already ranks), and a settled turn of a session the
-// operator drives (core awaitsOperator): a question asked in plain text, or a result to look at.
+// Context, the attention states the desktop already ranks), a settled turn of a session the
+// operator drives (core awaitsOperator): a question asked in plain text, or a result to look at,
+// and tasks an agent proposed that wait for a decision (core waitingDelegations).
 function needsYou(s: Session): number {
-  return s.status === "waiting_input" || s.status === "error" || s.status === "conflict" || turnFailed(s) || s.stalled || awaitsOperator(s) ? 1 : 0;
+  return s.status === "waiting_input" || s.status === "error" || s.status === "conflict" || turnFailed(s) || s.stalled || awaitsOperator(s) || waitingDelegations(s) ? 1 : 0;
 }
 
 export type RemoteFeedSource = {

@@ -748,9 +748,9 @@ hidden. The app version moved from the header to Settings → «Загальне
 
 **Switching to another project opens the session that needs you most.** This holds for the
 sidebar, the header switcher and ЦУК («перемкни на проєкт…»). The order: a question to you (in a
-form or in plain text, also one you have already read), a failure or a merge conflict, a result you have not read, a working agent, then the rest; equals go
-by the «Агенти» list, from the top. A project's only session therefore always opens. Archived and
-merged agents, backlog cards, «Синергія» prototypes and tasks of several repositories do not count,
+form or in plain text, also one you have already read), a failure or a merge conflict, delegated tasks
+that wait for your decision, a result you have not read, a working agent, then the rest; equals go by the
+«Агенти» list, from the top. A project's only session therefore always opens. Archived and merged agents, backlog cards, «Синергія» prototypes and tasks of several repositories do not count,
 because the project's «Агенти» tab does not list them. The tab you are on («Завершені», «Задачі»)
 stays. A click on the project already selected closes the open session. (Spec:
 `docs/specs/2026-12-28-project-switch-opens-session.md`.)
@@ -776,6 +776,7 @@ most urgent state shows, and hovering the row lists all of them:
 | Mark | Meaning |
 | --- | --- |
 | pulsing orange pill with a number | agents waiting for your answer: an open form or step, or a turn that ended on a question in plain text |
+| orange pill in outline with a number | agents whose [delegated tasks](#delegated-tasks-доручення) wait for your decision; a click on it opens them |
 | blue pill with a number | agents running |
 | red dot | an agent failed, was stopped by an error of the model's provider, hangs ([«завис»](#stalled-turns)), or hit a merge conflict |
 | orange ring | an agent finished (`done` or a PR in review) without asking you anything, and you have not opened it since |
@@ -842,7 +843,8 @@ they filter, not in the sidebar:
 - «Агенти» — every agent that exists and is not closed out: working, asking you, finished
   but not merged or retired, stopped, crashed or in conflict. The ones that need you
   (`waiting_input`, `error`, `conflict`, a turn
-  [the model's provider ended with an error](#interrupted-turns)) come first, then the rest;
+  [the model's provider ended with an error](#interrupted-turns), or
+  [delegated tasks](#delegated-tasks-доручення) that wait for your decision) come first, then the rest;
   both parts in launch order, so agents working at the same time never trade places. A discussion
   or review branch, and the executor of a [delegated task](#delegated-tasks-доручення), stays under its
   parent and lifts it to the top when it is the one asking. Under a workspace scope a project
@@ -1813,10 +1815,12 @@ web build shows the same splash.
 
 **The Dock icon calls you when an agent needs you** (spec:
 `docs/specs/2026-11-01-dock-attention.md`). Its number counts the agents whose turn it is, over
-every project: waiting for an answer, failed or stopped on a merge conflict, or finished with a
-result you have not opened yet — the sidebar marks without «працює». A «Синергія» prototype is
+every project: waiting for an answer, failed or stopped on a merge conflict, with delegated tasks that
+wait for your decision, or finished with a result you have not opened yet — the sidebar marks without
+«працює», each agent once. A «Синергія» prototype is
 not counted. A result leaves the number once you open the agent; a question stays until you answer
-it, and a failure until the agent is restarted, archived or deleted. When another agent's turn comes
+it, delegated tasks until you launch or reject the last one, and a failure until the agent is restarted,
+archived or deleted. When another agent's turn comes
 while you are in another app, the icon bounces once, and it bounces for a memory warning and a
 «Посіпака» pause too. A click on the icon
 brings the window back, also when it was minimised. **Налаштування → Сповіщення**
@@ -2299,7 +2303,9 @@ an error, [has been silent for 5 minutes](#stalled-turns), or its pull request i
 the last 2 minutes and the screen is not locked; where the computer cannot tell, it notifies). Runs
 nobody drives («Посіпака», «Розклад», «Тестувальник») notify only about errors, silence and merges. A session
 that waits for your answer reads «потрібна відповідь» and goes first; one whose agent ended its turn
-with a result is marked «потребує уваги» too and listed above the working ones. Notifications carry
+with a result is marked «потребує уваги» too and listed above the working ones, and so is one whose
+[delegated tasks](#delegated-tasks-доручення) wait for your decision: its row and its conversation say how
+many. You launch or reject them on the computer. Notifications carry
 only the project, the session name and what happened, never the conversation.
 
 **Native sessions** (`omp` / `claude` / `codex` in their own terminal) are listed and readable
@@ -3918,6 +3924,16 @@ itself. You no longer carry the text and the report between sessions (spec:
   closes. The proposal is a card in the conversation, at the call, and on the session's
   **Доручення** tab, which appears with the first one. Nothing starts without your click. At most
   5 proposals of a session wait at once.
+- **While proposals wait** (spec: `docs/specs/2027-01-02-surface-pending-delegations.md`) their session
+  needs you, whatever its agent does meanwhile. Its card in «Агенти» stands among the first with
+  «чекає рішення» and their number, its project and workspace wear the outlined orange pill in the
+  sidebar, and the Dock counts it. A click on either mark opens the **Доручення** tab, where the
+  waiting ones come first. In the session a strip over the composer says how many wait; at 5 it adds
+  that the agent cannot propose more until you decide one. Opening the session clears nothing: the
+  marks go with the last decision (launched, filed through «Правити», rejected, or replaced by
+  the agent's new version), or when the session is finished or archived. There is no notification of its own. «Пульт»
+  shows the number too, but a task is launched on the computer only. A research has none of these marks: its
+  proposals are the cards in its conversation.
 - **The documents.** The agent can attach up to 5 prose files (Markdown and the like, 100,000
   characters each), such as the task document of a «Глибокий аналіз». A symlink that leaves the
   repository or leads to a file that is not a document is refused: no proposal is made, and the
