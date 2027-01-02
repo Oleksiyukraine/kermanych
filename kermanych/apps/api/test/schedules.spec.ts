@@ -194,6 +194,8 @@ let signedIn = true;
 let expiresAt: string | undefined;
 // Skill names the library knows; anything else is `missing`.
 let knownSkills = new Set<string>();
+// Those of the unknown ones whose SKILL.md leads out of the repository.
+let outsideSkills: string[] = [];
 let home = "";
 
 // One run of the app: its database and the two services a restart takes down and brings up.
@@ -231,6 +233,7 @@ function make(registry = new RegistryService(":memory:")) {
       block: found.length ? `\n\n${ASSIGNED_BLOCK_HEADER}\n\n${found.map((n) => `### ${n}\nBody of ${n}.`).join("\n\n")}` : "",
       view: [],
       missing: names.filter((n) => !knownSkills.has(n)),
+      ...(outsideSkills.length ? { outside: outsideSkills } : {}),
     };
   });
   const skills = Object.assign(stubSkills(), { assignedForNames }) as unknown as SkillsService;
@@ -330,6 +333,7 @@ beforeEach(() => {
   expiresAt = undefined;
   agentSlots = null;
   knownSkills = new Set(["weekly-report"]);
+  outsideSkills = [];
   home = mkdtempSync(join(tmpdir(), "kmq-schedules-"));
   process.env.KERMANYCH_SKILLS_HOME = home;
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -858,9 +862,13 @@ describe("a project run", () => {
     run = await svc.runNow(task.id);
     await vi.waitFor(() => expect(registry.getScheduleRun(run.id)).toMatchObject({ status: "failed", reason: "skill_missing", detail: "weekly-report" }));
 
+    outsideSkills = ["weekly-report"];
+    run = await svc.runNow(task.id);
+    await vi.waitFor(() => expect(registry.getScheduleRun(run.id)).toMatchObject({ status: "failed", reason: "skill_outside", detail: "weekly-report" }));
+
     expect(created).toEqual([]);
     expect(spawns).toEqual([]);
-    expect(slips().map((s) => s.reason)).toEqual(["not_signed_in", "project_unbound", "skill_missing"]);
+    expect(slips().map((s) => s.reason)).toEqual(["not_signed_in", "project_unbound", "skill_missing", "skill_outside"]);
   });
 
   it("fails at the time cap and is retired", async () => {
@@ -1517,6 +1525,8 @@ describe("SchedulesController", () => {
     const agent = { ...draft(), kind: "agent" as const, prompt: "x" };
     expect(await refusal(() => ctl.create({ ...agent, projectIds: ["nope"] }))).toMatchObject({ code: "schedule_project_unknown", params: { value: "nope" } });
     expect(await refusal(() => ctl.create({ ...agent, skills: ["no-such-skill"] }))).toMatchObject({ code: "schedule_skill_unknown", params: { value: "no-such-skill" } });
+    outsideSkills = ["linked"];
+    expect(await refusal(() => ctl.create({ ...agent, skills: ["linked"] }))).toMatchObject({ code: "schedule_skill_outside", params: { value: "linked" } });
     expect(() => ctl.snooze("x", { minutes: 5 })).toThrow(BadRequestException);
   });
 

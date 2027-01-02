@@ -52,6 +52,7 @@ import { browserHost } from "../browser/browser-host";
 import { DEVICE_API, type DeviceApi } from "../device/device.contract";
 import { CodedError } from "../management/coded-error";
 import { minutes, spawnShellStep, stopShellStep, stripAnsi, type ShellStep } from "../runtime/shell-step";
+import { OUTSIDE_CONFIG_ERROR, isInsideSync } from "../worktree/real-path";
 import { previewDotenv } from "./preview-dotenv";
 import { previewProject } from "./preview-project";
 
@@ -743,15 +744,18 @@ type ConfigRead = { status: PreviewConfigStatus; config?: PreviewConfig };
 
 // The project's platform decides whether the file needs a `device` block (mobile decision 5).
 function readConfig(dir: string, platform: Platform | undefined): ConfigRead {
+  const file = join(dir, PREVIEW_CONFIG_PATH);
   let text: string;
+  let inside: boolean;
   try {
-    text = readFileSync(join(dir, PREVIEW_CONFIG_PATH), "utf8");
+    text = readFileSync(file, "utf8");
+    inside = isInsideSync(dir, file);
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") return { status: { kind: "missing" } };
     return { status: { kind: "invalid", error: `cannot read the file: ${(err as Error).message}` } };
   }
   const parsed = parsePreviewConfig(text);
-  if (!parsed.ok) return { status: { kind: "invalid", error: parsed.error } };
+  if (!parsed.ok) return { status: { kind: "invalid", error: inside ? parsed.error : OUTSIDE_CONFIG_ERROR } };
   const config = parsed.config;
   if (platformHasDevice(platform) && !config.device) return { status: { kind: "invalid", error: 'device: a Mobile project needs a "device" block naming its app' } };
   if (!platformHasDevice(platform) && config.device) return { status: { kind: "invalid", error: "device: works only in a project whose platform is Mobile" } };

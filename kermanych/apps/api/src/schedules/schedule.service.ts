@@ -59,7 +59,7 @@ import {
 import { RegistryService, type ScheduleRow } from "../registry/registry.service";
 import { SupervisorService, type ScheduleRunEnd, type ScheduleRunPause } from "../supervisor/supervisor.service";
 import { AuthService } from "../auth/auth.service";
-import { SkillsService, type AiScopeSet } from "../skills/skills.service";
+import { SkillsService, type AiScopeSet, type AssignedSkills } from "../skills/skills.service";
 import { MachineResourcesService } from "../machine/machine-resources.service";
 import { RpcChatPool, readTurn } from "../assistant/rpc-chat-pool";
 import { CodedError } from "../management/coded-error";
@@ -148,6 +148,14 @@ function pastOnce(spec: ScheduleSpec, timeZone: string, now: string): ScheduleRe
   return new ScheduleRefusal({ text: `час ${spec.at.replace("T", " ")} уже минув`, code: "schedule_at_past", params: { value: spec.at } });
 }
 
+// Why a task cannot have all its skills: the names that resolve nowhere, else the ones whose
+// SKILL.md leads out of the repository. Undefined when every skill is delivered.
+function undelivered({ missing, outside = [] }: AssignedSkills): { reason: "skill_missing" | "skill_outside"; names: string } | undefined {
+  if (!missing.length) return undefined;
+  const unknown = missing.filter((n) => !outside.includes(n));
+  return unknown.length ? { reason: "skill_missing", names: unknown.join(", ") } : { reason: "skill_outside", names: outside.join(", ") };
+}
+
 // The slip's sentence for a run that was skipped or failed; the UI localizes by `reason` and
 // falls back to this text.
 function reasonText(reason: ScheduleRunReason, detail?: string): string {
@@ -164,6 +172,8 @@ function reasonText(reason: ScheduleRunReason, detail?: string): string {
       return `Не виконано: проєкту більше немає${detail ? `: ${detail}` : ""}`;
     case "skill_missing":
       return `Не виконано: не знайдено навичок${detail ? `: ${detail}` : ""}`;
+    case "skill_outside":
+      return `Не виконано: SKILL.md навички є посиланням за межі репозиторію${detail ? `: ${detail}` : ""}`;
     case "launch_failed":
       return `Не вдалося запустити агента${detail ? `: ${detail}` : ""}`;
     case "run_failed":
@@ -417,9 +427,10 @@ export class ScheduleService implements OnModuleInit, OnModuleDestroy {
     if (projects.length > 1 && projects.some((p) => !p.workspaceId || p.workspaceId !== project!.workspaceId))
       throw new ScheduleRefusal({ text: "усі проєкти задачі мають бути з одного воркспейсу", code: "schedule_projects_workspace" });
     if (!skills.length) return;
-    const { missing } = await this.skills.assignedForNames(this.scope(project?.id, project?.workspaceId), skills, project?.localRepoPath ?? "");
-    if (missing.length)
-      throw new ScheduleRefusal({ text: `невідомі навички: ${missing.join(", ")}`, code: "schedule_skill_unknown", params: { value: missing.join(", ") } });
+    const gap = undelivered(await this.skills.assignedForNames(this.scope(project?.id, project?.workspaceId), skills, project?.localRepoPath ?? ""));
+    if (gap?.reason === "skill_outside")
+      throw new ScheduleRefusal({ text: `SKILL.md цих навичок є посиланням за межі репозиторію: ${gap.names}`, code: "schedule_skill_outside", params: { value: gap.names } });
+    if (gap) throw new ScheduleRefusal({ text: `невідомі навички: ${gap.names}`, code: "schedule_skill_unknown", params: { value: gap.names } });
   }
 
   private scope(projectId: string | undefined, workspaceId: string | undefined): AiScopeSet {
@@ -575,8 +586,8 @@ export class ScheduleService implements OnModuleInit, OnModuleDestroy {
     if (unbound.length) return this.fail(t, run, late, "project_unbound", unbound.join(", "));
     const project = projects[0]!;
     if (t.skills.length) {
-      const { missing } = await this.skills.assignedForNames({ projectId: project.id, ...(project.workspaceId ? { workspaceId: project.workspaceId } : {}), userId: user.userId }, t.skills, project.localRepoPath);
-      if (missing.length) return this.fail(t, run, late, "skill_missing", missing.join(", "));
+      const gap = undelivered(await this.skills.assignedForNames({ projectId: project.id, ...(project.workspaceId ? { workspaceId: project.workspaceId } : {}), userId: user.userId }, t.skills, project.localRepoPath));
+      if (gap) return this.fail(t, run, late, gap.reason, gap.names);
     }
     const client = this.auth.cloudClient();
     let cardId: string | undefined;
@@ -709,7 +720,8 @@ export class ScheduleService implements OnModuleInit, OnModuleDestroy {
       let block = "";
       if (t.skills.length) {
         const resolved = await this.skills.assignedForNames(this.scope(undefined, undefined), t.skills, cwd);
-        if (resolved.missing.length) return this.fail(t, run, late, "skill_missing", resolved.missing.join(", "));
+        const gap = undelivered(resolved);
+        if (gap) return this.fail(t, run, late, gap.reason, gap.names);
         block = resolved.block;
       }
       // A project-less run reads whatever it is pointed at, `.env` files included: omp hides the

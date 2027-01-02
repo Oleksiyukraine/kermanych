@@ -34,6 +34,7 @@ import {
   type SupabaseClient,
 } from "@kermanych/cloud";
 import { AuthService } from "../auth/auth.service";
+import { realPathInside } from "../worktree/real-path";
 import { skillFileDescription } from "./skill-files";
 
 // Every project-level skill directory omp itself discovers in the session cwd. One level
@@ -169,13 +170,19 @@ export async function repoSkillNames(cwd: string): Promise<Map<string, string>> 
 }
 
 // The skills a session's repositories define themselves: its cwd's, or for a multi-repo session
-// every repository's (`scope.repoDirs`) — the first repository to define a name keeps it.
-async function scopeRepoSkills(scope: AiScopeSet, cwd: string): Promise<Map<string, string>> {
-  if (!scope.repoDirs?.length) return repoSkillNames(cwd);
-  const found = new Map<string, string>();
-  for (const dir of scope.repoDirs) for (const [name, file] of await repoSkillNames(dir)) if (!found.has(name)) found.set(name, file);
+// every repository's (`scope.repoDirs`) — the first repository to define a name keeps it. `root`:
+// the checkout the file was found in, the limit for where it may really be (readRepoSkill).
+type RepoSkillFile = { file: string; root: string };
+async function scopeRepoSkills(scope: AiScopeSet, cwd: string): Promise<Map<string, RepoSkillFile>> {
+  const found = new Map<string, RepoSkillFile>();
+  for (const root of scope.repoDirs?.length ? scope.repoDirs : [cwd])
+    for (const [name, file] of await repoSkillNames(root)) if (!found.has(name)) found.set(name, { file, root });
   return found;
 }
+
+// What the names resolved to. `missing`: the ones no text is delivered for. `outside`: those of them
+// whose SKILL.md is a symlink out of its repository, absent when there is none.
+export type AssignedSkills = { block: string; view: SkillView[]; missing: string[]; outside?: string[] };
 
 // A projectId becomes a path segment under the skills root, which is then pruned with a
 // recursive rm, and is interpolated into the config omp loads. Ids arrive from an HTTP body
@@ -279,12 +286,16 @@ async function hasSkillFile(dir: string, name: string): Promise<boolean> {
 // (renderSkillFile writes exactly that, as a JSON string), and any richer YAML scalar simply
 // leaves the label empty rather than pulling a YAML parser into the launch path.
 // `undefined` on any read failure — the caller turns that into a `missing` entry, because a
-// repository file that cannot be read must not crash a launch.
+// repository file that cannot be read must not crash a launch. "outside": the file is really not in
+// the repository — a commit can bring in a symlink to any file of this machine — so its text is not
+// read for the model (docs/specs/2027-01-02-skill-and-config-symlink-escape.md).
 const FRONTMATTER_RE = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*\r?\n?/;
-async function readRepoSkill(path: string, name: string): Promise<SkillDef | undefined> {
+async function readRepoSkill({ file, root }: RepoSkillFile, name: string): Promise<SkillDef | "outside" | undefined> {
   let text: string;
   try {
-    text = await readFile(path, "utf8");
+    const real = await realPathInside(root, file);
+    if (!real) return "outside";
+    text = await readFile(real, "utf8");
   } catch {
     return undefined;
   }
@@ -511,7 +522,7 @@ export class SkillsService {
     agentId: string,
     cwd: string,
     extra: readonly string[] = [],
-  ): Promise<{ block: string; view: SkillView[]; missing: string[] }> {
+  ): Promise<AssignedSkills> {
     assertProjectId(scope.projectId);
     let rows: AiAgentSkill[];
     try {
@@ -543,7 +554,7 @@ export class SkillsService {
     scope: AiScopeSet,
     names: readonly string[],
     cwd: string,
-  ): Promise<{ block: string; view: SkillView[]; missing: string[] }> {
+  ): Promise<AssignedSkills> {
     assertProjectId(scope.projectId);
     // A failed CLOUD read only narrows the library to DEFAULT_SKILLS, which need neither
     // network nor sign-in, so an assigned default is still delivered. A failed REPO SCAN is
@@ -559,20 +570,24 @@ export class SkillsService {
     const defs: SkillDef[] = [];
     const view: SkillView[] = [];
     const missing: string[] = [];
+    const outside: string[] = [];
     const seen = new Set<string>();
     for (const name of names) {
       if (seen.has(name)) continue; // a name delivered twice would just spend context twice
       seen.add(name);
       const hit = resolved.get(name);
-      const repoPath = repo.get(name);
-      if (!hit && !repoPath) {
+      const repoSkill = repo.get(name);
+      if (!hit && !repoSkill) {
         missing.push(name);
         continue;
       }
-      // The repository's own file wins the name, so its text is what the agent must be given.
-      const def = repoPath ? await readRepoSkill(repoPath, name) : hit!.def;
-      if (!def) {
+      // The repository's own file wins the name, so its text is what the agent must be given —
+      // and no library text in its place when it leads out of the repository: the harness follows
+      // the link itself, so the agent would have two skills of one name.
+      const def = repoSkill ? await readRepoSkill(repoSkill, name) : hit!.def;
+      if (!def || def === "outside") {
         missing.push(name);
+        if (def) outside.push(name);
         continue;
       }
       defs.push(def);
@@ -580,10 +595,11 @@ export class SkillsService {
         name: def.name,
         description: def.description,
         source: hit?.source ?? "project",
-        ...(repoPath ? { shadowedByRepo: repoPath } : {}),
+        ...(repoSkill ? { shadowedByRepo: repoSkill.file } : {}),
       });
     }
-    return { block: assignedBlock(defs), view, missing };
+    if (outside.length) console.warn(`[skills] not added, SKILL.md leads out of the repository: ${outside.join(", ")}`);
+    return { block: assignedBlock(defs), view, missing, ...(outside.length ? { outside } : {}) };
   }
 
   // Read-only: the session's EFFECTIVE library — every scope merged by precedence, with the
@@ -612,8 +628,12 @@ export class SkillsService {
     }));
     // Each repository skill with its own description, for the pane's «З репозиторію» block and
     // the assignment pickers' labels. Off the launch path, so reading each file here is fine.
+    // `outside` marks the ones assignedForNames gives no text for.
     const repoSkills = await Promise.all(
-      [...repo].map(async ([name, path]) => [name, { path, description: await skillFileDescription(path) }] as const),
+      [...repo].map(async ([name, path]) => {
+        const [description, inside] = await Promise.all([skillFileDescription(path), realPathInside(cwd, path).catch(() => path)]);
+        return [name, { path, description, ...(inside ? {} : { outside: true as const }) }] as const;
+      }),
     );
     return { view, repo: Object.fromEntries(repoSkills) };
   }
@@ -648,7 +668,7 @@ export class SkillsService {
     // constants needing neither network nor sign-in — those must still land, or a fresh,
     // offline or signed-out machine launches against an empty directory. Neither may prune:
     // in both states the directory the last good launch wrote IS the cache.
-    let repo = new Map<string, string>();
+    let repo = new Map<string, RepoSkillFile>();
     let repoFailed = false;
     let cloudFailed = false;
     try {
@@ -669,7 +689,7 @@ export class SkillsService {
       name: def.name,
       description: def.description,
       source,
-      ...(repo.has(def.name) ? { shadowedByRepo: repo.get(def.name)! } : {}),
+      ...(repo.has(def.name) ? { shadowedByRepo: repo.get(def.name)!.file } : {}),
     }));
 
     let configPath: string | undefined;
@@ -687,7 +707,7 @@ export class SkillsService {
         // is the only one and our directory can never outrank a directory someone else declared.
         // A multi-repo session starts above its repositories, where omp discovers none of their
         // skill directories: each one that holds a skill is named here, ahead of Kermanych's.
-        const repoDirs = scope.repoDirs?.length ? [...repo.values()].map((file) => dirname(dirname(file))) : [];
+        const repoDirs = scope.repoDirs?.length ? [...repo.values()].map(({ file }) => dirname(dirname(file))) : [];
         const dirs = [...new Set([...inherited, ...repoDirs].filter((d) => d !== dir)), dir];
         await writeFile(overlay, renderOverlay(dirs), "utf8");
         configPath = overlay;

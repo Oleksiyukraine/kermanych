@@ -27,6 +27,7 @@
         </div>
         <p class="sk__desc">{{ row.description }}</p>
         <p v-if="row.shadowedByRepo" class="sk__shadow mono">{{ row.shadowedByRepo }}</p>
+        <p v-if="row.shadowedByRepo && repo[row.name]?.outside" class="sk__error">{{ t('settings.skillSeq.outsideNote') }}</p>
         <!-- Keyed per row and held through the reload: a second press on «Видалити» used to send
              a second delete, which then failed because the first had already removed the row. -->
         <div class="sk__actions">
@@ -104,6 +105,7 @@
           </div>
           <p v-if="r.description" class="sk__desc">{{ r.description }}</p>
           <p class="sk__shadow mono">{{ r.path }}</p>
+          <p v-if="r.outside" class="sk__error">{{ t('settings.skillSeq.outsideNote') }}</p>
         </li>
       </ul>
     </section>

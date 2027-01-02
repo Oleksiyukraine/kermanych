@@ -21,19 +21,24 @@ import {
 } from "@kermanych/core";
 import { previewDotenv } from "../preview/preview-dotenv";
 import { minutes, spawnShellStep, stopShellStep, stripAnsi } from "../runtime/shell-step";
+import { OUTSIDE_CONFIG_ERROR, realPathInside } from "./real-path";
 
 export type WorktreeConfigFile = { status: WorktreeConfigStatus; config?: WorktreeConfig };
 
 export async function readWorktreeConfig(dir: string): Promise<WorktreeConfigFile> {
+  const file = join(dir, WORKTREE_CONFIG_PATH);
   let text: string;
   try {
-    text = await readFile(join(dir, WORKTREE_CONFIG_PATH), "utf8");
+    text = await readFile(file, "utf8");
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "ENOENT" || (err as NodeJS.ErrnoException).code === "ENOTDIR") return { status: { kind: "missing" } };
     return { status: { kind: "invalid", error: `cannot read the file: ${(err as Error).message}` } };
   }
   const parsed = parseWorktreeConfig(text);
-  if (!parsed.ok) return { status: { kind: "invalid", error: parsed.error } };
+  if (!parsed.ok) {
+    const inside = await realPathInside(dir, file).catch(() => undefined);
+    return { status: { kind: "invalid", error: inside ? parsed.error : OUTSIDE_CONFIG_ERROR } };
+  }
   return { status: { kind: "ok", setup: !!parsed.config.setup, teardown: !!parsed.config.teardown }, config: parsed.config };
 }
 
@@ -52,11 +57,21 @@ export function previewSetupOf(text: string | undefined): string | undefined {
   return parsed.ok ? parsed.config.setup?.trim() || undefined : undefined;
 }
 
-// Both files as a worktree holds them, for the setup card's opening prompt.
+// Both files as a worktree holds them, for the setup card's opening prompt. One that is really
+// outside the worktree reads as absent: its text would go to the model.
 export async function readProjectSetupFiles(dir: string): Promise<{ text?: string; previewSetup?: string }> {
-  const [text, preview] = await Promise.all([WORKTREE_CONFIG_PATH, PREVIEW_CONFIG_PATH].map((path) => readFile(join(dir, path), "utf8").catch(() => undefined)));
+  const [text, preview] = await Promise.all([WORKTREE_CONFIG_PATH, PREVIEW_CONFIG_PATH].map((path) => readInside(dir, path)));
   const previewSetup = previewSetupOf(preview);
   return { ...(text !== undefined ? { text } : {}), ...(previewSetup ? { previewSetup } : {}) };
+}
+
+async function readInside(dir: string, path: string): Promise<string | undefined> {
+  try {
+    const real = await realPathInside(dir, join(dir, path));
+    return real && (await readFile(real, "utf8"));
+  } catch {
+    return undefined;
+  }
 }
 
 // Decision 10: the worktree's `.env` by the preview's rules, under Kermanych's three names.

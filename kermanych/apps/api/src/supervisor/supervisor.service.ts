@@ -1184,11 +1184,41 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
         this.skills.assignedFor(scope, agentId, cwd, extra),
         this.skills.instructionFor(scope, agentId),
       ]);
+      if (typeof of !== "string") this.noteOutsideSkills(of.id, assigned.outside);
       return { ...(template !== undefined ? { template } : {}), block: assigned.block };
     } catch (err) {
       console.warn(`[supervisor] no project instruction or skills for ${agentId}: ${(err as Error).message}`);
       return { block: "" };
     }
+  }
+
+  // The block of the skills Kermanych itself adds to a prompt, by name. Never throws, like
+  // agentPrompt: the prompt around it is a complete ask without them.
+  private async skillsBlock(s: Session, names: readonly string[], cwd: string): Promise<string> {
+    if (!names.length) return "";
+    try {
+      const { block, outside } = await this.skills.assignedForNames(this.aiScope(s), names, cwd);
+      this.noteOutsideSkills(s.id, outside);
+      return block;
+    } catch (err) {
+      console.warn(`[supervisor] no ${names.join(", ")} for ${s.id}: ${(err as Error).message}`);
+      return "";
+    }
+  }
+
+  // Say in the log which skills a prompt goes without because their SKILL.md leads out of the
+  // repository (docs/specs/2027-01-02-skill-and-config-symlink-escape.md). A session with no open
+  // log — a native one, a dormant one — has only the api's own warning.
+  private noteOutsideSkills(id: string, names: readonly string[] | undefined): void {
+    if (!names?.length || !this.map.has(id)) return;
+    const skills = names.join(", ");
+    this.appendEntry(
+      id,
+      this.noticeEntry(
+        { text: `Навички не додано в промпт: їхній SKILL.md є посиланням за межі репозиторію: ${skills}`, code: "skill_outside_repo", params: { skills } },
+        "warn",
+      ),
+    );
   }
 
   // The owners one session reads for the «ШІ-команда»: its project always, its workspace when
@@ -3428,13 +3458,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     if (session.schedule && this.scheduleRuns.has(session.id) && firstPrompt.trim()) {
       const schedule = this.registry.getSchedule(session.schedule.id);
       const names = schedule?.skills ?? [];
-      let block = "";
-      if (names.length)
-        try {
-          block = (await this.skills.assignedForNames(this.aiScope(session), names, cwd)).block;
-        } catch (err) {
-          console.warn(`[supervisor] no skills for scheduled run ${session.id}: ${(err as Error).message}`);
-        }
+      const block = await this.skillsBlock(session, names, cwd);
       const memoryBlock = schedule
         ? runMemoryBlock(schedule, this.registry.listScheduleRuns(schedule.id), this.registry.listScheduleFindings(schedule.id, EARLIER_FINDINGS_MAX))
         : "";
@@ -3488,24 +3512,14 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     // forked from the base — holds, then the resolved `worktree-config` skill (a repository's own
     // skill of that name wins).
     if (session.worktreeConfig && firstPrompt.trim()) {
-      let block = "";
-      try {
-        block = (await this.skills.assignedForNames(this.aiScope(session), [WORKTREE_CONFIG_SKILL], cwd)).block;
-      } catch (err) {
-        console.warn(`[supervisor] no worktree-config skill for ${session.id}: ${(err as Error).message}`);
-      }
+      const block = await this.skillsBlock(session, [WORKTREE_CONFIG_SKILL], cwd);
       return projectWorktreeConfigPrompt(await readProjectSetupFiles(cwd)) + block;
     }
     // A «Розбір знахідок» (docs/specs/2026-12-30-findings-triage.md): its instruction instead of the
     // card's summary, then the resolved `findings-triage` skill. The findings come through
     // `triage_next`, so a long selection does not fill the opening.
     if (session.findingsTriage && firstPrompt.trim()) {
-      let block = "";
-      try {
-        block = (await this.skills.assignedForNames(this.aiScope(session), [FINDINGS_TRIAGE_SKILL], cwd)).block;
-      } catch (err) {
-        console.warn(`[supervisor] no findings-triage skill for ${session.id}: ${(err as Error).message}`);
-      }
+      const block = await this.skillsBlock(session, [FINDINGS_TRIAGE_SKILL], cwd);
       const chosen = session.taskId ? (this.registry.triageRun(session.taskId)?.length ?? 0) : 0;
       return findingsTriagePrompt(chosen, session.baseBranch) + block;
     }
@@ -3516,12 +3530,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
   // `task` wrapped in the deep-analysis instruction plus the resolved `deep-analysis` skill. The
   // wrapper alone is a complete ask when the skill cannot be resolved.
   private async deepAnalysisOpening(session: Session, task: string, cwd: string): Promise<string> {
-    let block = "";
-    try {
-      block = (await this.skills.assignedForNames(this.aiScope(session), [DEEP_ANALYSIS_SKILL], cwd)).block;
-    } catch (err) {
-      console.warn(`[supervisor] no deep-analysis skill for ${session.id}: ${(err as Error).message}`);
-    }
+    const block = await this.skillsBlock(session, [DEEP_ANALYSIS_SKILL], cwd);
     const delegate = mayDelegate(session) && !session.delegatedBy;
     return deepAnalysisPrompt(task, { questionnaire: this.registry.getQuestionnaireSettings().enabled, delegate }) + block;
   }
@@ -5661,9 +5670,11 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
         // One resolver for every skill body in Kermanych, assignments and triggers alike, and
         // the same composition the rule-file path uses: the instruction, then the skills it
         // names, in the operator's order.
-        const { block, view, missing } = await this.skills.assignedForNames(this.aiScope(s), trigger.skills, cwd);
+        const { block, view, missing, outside } = await this.skills.assignedForNames(this.aiScope(s), trigger.skills, cwd);
+        this.noteOutsideSkills(id, outside);
+        const unknown = missing.filter((n) => !outside?.includes(n));
         const body = [trigger.instruction.trim(), block.trim()].filter(Boolean).join("\n\n");
-        if (missing.length) {
+        if (unknown.length) {
           // Reported, not dropped: a trigger the operator believes is armed and which resolves
           // to nothing is exactly the state the dangling-reference UI exists to surface. Said
           // even when the rest of the body still fires — a sequence delivered short is a
@@ -5672,9 +5683,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
             id,
             this.noticeEntry(
               {
-                text: `тригер «${trigger.label}»: навички не знайдено: ${missing.join(", ")}`,
+                text: `тригер «${trigger.label}»: навички не знайдено: ${unknown.join(", ")}`,
                 code: "trigger_skill_missing",
-                params: { trigger: trigger.label, skills: missing.join(", ") },
+                params: { trigger: trigger.label, skills: unknown.join(", ") },
               },
               "warn",
             ),
@@ -7333,16 +7344,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     if (s.kind !== "agent") throw new Error(`only agent sessions can complete documentation (this is a ${s.kind})`);
     const { failures, repos } = await this.docsGate(id);
     if (!failures.length) return { sent: false, failures: [] };
-    const names = docsFailureSkills(failures);
-    let block = "";
-    if (names.length) {
-      // Degrades like agentPrompt: the failing items alone are still a complete ask.
-      try {
-        block = (await this.skills.assignedForNames(this.aiScope(s), names, s.worktreePath || this.project(s.projectId).localRepoPath)).block;
-      } catch (err) {
-        console.warn(`[supervisor] no documentation skills for ${id}: ${(err as Error).message}`);
-      }
-    }
+    // Degrades like agentPrompt: the failing items alone are still a complete ask.
+    const block = await this.skillsBlock(s, docsFailureSkills(failures), s.worktreePath || this.project(s.projectId).localRepoPath);
     await this.sendAsKermanych(id, docsCompletionPrompt(failures, repos) + block, "prompt");
     return { sent: true, failures };
   }
@@ -7355,12 +7358,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     if (!s) throw new Error("session not found");
     if (s.kind !== "agent") throw new Error(`only agent sessions can configure the live preview (this is a ${s.kind})`);
     const config = this.preview?.info(id).config;
-    let block = "";
-    try {
-      block = (await this.skills.assignedForNames(this.aiScope(s), [PREVIEW_CONFIG_SKILL], s.worktreePath || this.project(s.projectId).localRepoPath)).block;
-    } catch (err) {
-      console.warn(`[supervisor] no preview-config skill for ${id}: ${(err as Error).message}`);
-    }
+    const block = await this.skillsBlock(s, [PREVIEW_CONFIG_SKILL], s.worktreePath || this.project(s.projectId).localRepoPath);
     // The file is the previewed repository's: a multi-repo session's prompt names it.
     const app = previewProject(this.registry, s) ?? this.project(s.projectId);
     const repo = this.repoEntry(s, app.id);
@@ -7533,12 +7531,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     if (!s) throw new Error("session not found");
     if (s.kind !== "agent" || !s.worktreePath) throw new Error("only an agent session with a worktree has a worktree setup");
     const { status } = await readWorktreeConfig(s.worktreePath);
-    let block = "";
-    try {
-      block = (await this.skills.assignedForNames(this.aiScope(s), [WORKTREE_CONFIG_SKILL], s.worktreePath)).block;
-    } catch (err) {
-      console.warn(`[supervisor] no worktree-config skill for ${id}: ${(err as Error).message}`);
-    }
+    const block = await this.skillsBlock(s, [WORKTREE_CONFIG_SKILL], s.worktreePath);
     // The file read above is the first repository's: a multi-repo session's prompt names it.
     const repo = this.repoEntry(s, s.projectId);
     await this.sendAsKermanych(id, (repo ? `${repoScopeNote(repo)}\n\n` : "") + worktreeConfigPrompt(status.kind === "invalid" ? status.error : undefined) + block, "prompt");
@@ -7584,12 +7577,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     const s = this.registry.getSession(id);
     if (!s) throw new Error("session not found");
     if (s.kind !== "agent") throw new Error(`only agent sessions can write documentation (this is a ${s.kind})`);
-    let block = "";
-    try {
-      block = (await this.skills.assignedForNames(this.aiScope(s), docsFailureSkills([DOCS_WRITE_FAILURE[kind]]), s.worktreePath || this.project(s.projectId).localRepoPath)).block;
-    } catch (err) {
-      console.warn(`[supervisor] no documentation skill for ${id}: ${(err as Error).message}`);
-    }
+    const block = await this.skillsBlock(s, docsFailureSkills([DOCS_WRITE_FAILURE[kind]]), s.worktreePath || this.project(s.projectId).localRepoPath);
     const repo = docsWriteRepo(kind, this.crossRepoEntries(s).entries);
     await this.sendAsKermanych(id, (repo ? `${repoScopeNote(repo)}\n\n` : "") + docsWritePrompt(kind) + block, "prompt");
     return { sent: true };

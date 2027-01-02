@@ -43,6 +43,7 @@ const RUN_REASONS: Record<ScheduleRunReason, true> = {
   project_unbound: true,
   project_missing: true,
   skill_missing: true,
+  skill_outside: true,
   launch_failed: true,
   run_failed: true,
   timeout: true,

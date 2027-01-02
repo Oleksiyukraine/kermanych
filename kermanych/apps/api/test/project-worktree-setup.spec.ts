@@ -196,6 +196,14 @@ describe("«Налаштувати» for the project", () => {
     expect(status.card).toMatchObject({ taskId: card.id, sessionId: s.id, branch: "chore/worktree-setup" });
   });
 
+  it("starts without a skill whose SKILL.md leads out of the repository, and says so in the log", async () => {
+    const linked = { ...stubSkills(), assignedForNames: async (_scope: unknown, names: string[]) => ({ block: "", missing: names, outside: names }) } as unknown as SkillsService;
+    sup = new SupervisorService(registry, new WorktreeService(), signedIn, linked, { validModel: async (m?: string) => m } as unknown as ModelsService);
+    const s = await sup.configureProjectWorktreeSetup("p1", USER);
+    await vi.waitFor(() => expect(instances[0]?.prompts).toHaveLength(1));
+    expect(sup.getTranscript(s.id)).toContainEqual(expect.objectContaining({ kind: "notice", level: "warn", code: "skill_outside_repo", params: { skills: "worktree-config" } }));
+  });
+
   it("is refused while the project's setup card is open, and a failed launch leaves no card behind", async () => {
     await sup.configureProjectWorktreeSetup("p1", USER);
     await expect(sup.configureProjectWorktreeSetup("p1", USER)).rejects.toMatchObject({ code: "worktree_setup_card_open" });

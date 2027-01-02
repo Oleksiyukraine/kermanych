@@ -19,6 +19,7 @@
              the launcher still reads it, so it is shown with the one control that fixes it. -->
         <span v-if="item.broken" class="ss__note">{{ t('settings.skillSeq.brokenNote') }}</span>
         <span v-else-if="item.shadowedByRepo" class="ss__shadow mono">{{ item.shadowedByRepo }}</span>
+        <span v-if="item.outside" class="ss__note">{{ t('settings.skillSeq.outsideNote') }}</span>
 
         <span class="ss__ctl">
           <!-- Arrows carry the label in `aria-label`: three words of Ukrainian per row twice
@@ -174,7 +175,8 @@ const items = computed(() => {
   const byName = new Map(props.view.map((v) => [v.name, v]));
   return props.names.map((name) => {
     const hit = byName.get(name);
-    const repoPath = Object.hasOwn(props.repo, name) ? props.repo[name]!.path : undefined;
+    const repoSkill = Object.hasOwn(props.repo, name) ? props.repo[name] : undefined;
+    const repoPath = repoSkill?.path;
     const skill: AssignedSkill = !hit
       ? repoPath === undefined
         ? { name, broken: true }
@@ -189,17 +191,18 @@ const items = computed(() => {
           // the badge only asks whether it is there.
           ...(hit.shadowedByRepo ? { shadowedByRepo: hit.shadowedByRepo } : {}),
         };
-    return { ...skill, badge: assignmentBadge(skill) };
+    return { ...skill, badge: assignmentBadge(skill), outside: repoSkill?.outside };
   });
 });
 
-// What the sequence COSTS. A broken name contributes no bytes and counts as measured: there is
-// no body to pay for, so the total stays an honest figure rather than an open question.
+// What the sequence COSTS. A broken name contributes no bytes and counts as measured, and so does
+// one whose SKILL.md leads out of the repository: no body of theirs is pasted, so the total stays
+// an honest figure rather than an open question.
 const cost = computed(() => {
   let bytes = 0;
   const unmeasured: string[] = [];
   for (const item of items.value) {
-    if (item.broken) continue;
+    if (item.broken || item.outside) continue;
     if (Object.hasOwn(props.bodyBytes, item.name)) bytes += props.bodyBytes[item.name]!;
     else unmeasured.push(item.name);
   }
