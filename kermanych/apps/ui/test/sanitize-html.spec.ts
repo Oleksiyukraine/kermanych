@@ -97,6 +97,21 @@ describe('policy', () => {
     expect(clean('<form><p>kept</p><button>go</button></form>').querySelector('p')?.textContent).toBe('kept');
   });
 
+  it.each(['video', 'audio', 'noscript'])('keeps the fallback of <%s>, sanitized', (tag) => {
+    const out = clean(`<${tag}><a href="https://a.b/f">file</a><img src="x" onerror="alert(1)"></${tag}>`);
+    expect(out.querySelector(tag)).toBeNull();
+    expect(out.querySelector('a')?.getAttribute('href')).toBe('https://a.b/f');
+    expect(out.textContent).toBe('file');
+  });
+
+  it.each(['title', 'xmp', 'noembed', 'noframes'])('leaves no markup from the raw text of <%s>', (tag) => {
+    expect(clean(`<p>a</p><${tag}><img src="x" onerror="alert(1)"></${tag}>`).querySelector('img')).toBeNull();
+  });
+
+  it('drops svg and math together with their content', () => {
+    expect(sanitizeJiraHtml('<svg><text>a</text></svg><math><mi>b</mi></math>')).toBe('');
+  });
+
   it('returns an empty string for an empty string', () => {
     expect(sanitizeJiraHtml('')).toBe('');
   });

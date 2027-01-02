@@ -29,9 +29,12 @@ const POLICY: Config = {
   ALLOWED_ATTR: ['href', 'title', 'src', 'alt', 'width', 'height', 'colspan', 'rowspan', 'data-type', 'data-checked'],
   ALLOW_DATA_ATTR: false,
   ALLOW_ARIA_ATTR: false,
-  // An unknown tag is unwrapped: `<font>text</font>` keeps its text. DOMPurify removes script,
-  // style and iframe whole by itself.
-  ADD_FORBID_CONTENTS: ['object', 'embed'],
+  // An unknown tag is unwrapped: `<font>text</font>` keeps its text, `<video>` its fallback link.
+  // Only these go together with their content: the payload of an active element, svg and math,
+  // whose content changes meaning when parsed again as HTML, and selectedcontent, the browser's
+  // copy of an <option>. This replaces DOMPurify's default list, which also drops video, audio,
+  // noscript, title and others.
+  FORBID_CONTENTS: ['script', 'style', 'iframe', 'object', 'embed', 'svg', 'math', 'selectedcontent'],
 };
 
 // http(s) and site-relative only: `javascript:`, `data:` and friends are how an href
