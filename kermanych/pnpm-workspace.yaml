@@ -10,3 +10,16 @@ onlyBuiltDependencies:
   - node-pty
 patchedDependencies:
   '@quasar/app-vite@2.3.0': patches/@quasar__app-vite@2.3.0.patch
+
+# Fixed versions inside the same major for packages whose parent pins a vulnerable one. Each entry is
+# limited to that parent; remove it when the parent itself moves to a fixed version.
+overrides:
+  # NestJS 10 pins these exactly.
+  '@nestjs/platform-express>body-parser': ^1.20.9
+  '@nestjs/platform-express>express': ^4.22.3
+  '@nestjs/platform-express>multer': ^2.5.0
+  '@nestjs/cli>glob': ^10.5.0
+  '@angular-devkit/core>ajv': ^8.18.0
+  '@angular-devkit/core>picomatch': ^4.0.4
+  # Allows patch releases of 7.7 only.
+  'electron-updater>semver': ^7.8.6
