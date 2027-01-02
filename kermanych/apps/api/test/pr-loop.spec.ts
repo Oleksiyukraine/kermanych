@@ -25,6 +25,8 @@ import {
 } from "@kermanych/core";
 import { RegistryService } from "../src/registry/registry.service";
 import { PrLoopService } from "../src/pr-loop/pr-loop.service";
+import { PrLoopController } from "../src/http/pr-loop.controller";
+import { nativeStarting } from "../src/native/native-session.service";
 import { GitHostHttpError, type GitHost, type HostChecks, type HostCiLog, type HostComments, type HostPull, type HostReview } from "../src/git-host/git-host";
 
 const P = "66666666-6666-4666-8666-666666666666";
@@ -630,5 +632,13 @@ describe("multi-repo session", () => {
     expect(calls).toContain("pulls o/r2 kermanych/s1 all");
     expect(lastState(id)).toMatchObject({ pr: { number: 7 } });
     expect(lastState(id, BE)).toBeUndefined();
+  });
+});
+
+// The window words a refusal by its code; without one it shows the api's Ukrainian text.
+describe("the loop's endpoints", () => {
+  it("pass on the code of a native session's refusal", async () => {
+    const refusing = { send: async () => Promise.reject(nativeStarting()) } as unknown as PrLoopService;
+    await expect(new PrLoopController(refusing).send("s1", {})).rejects.toMatchObject({ status: 400, response: { code: "native_starting" } });
   });
 });

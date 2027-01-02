@@ -423,8 +423,11 @@ describe("agent slots", () => {
 function fakeNative() {
   const events$ = new Subject<NativeEvent>();
   const pids = new Map<string, number>();
+  // At a dialog of its start: up, and not at its input box yet.
+  const held = new Set<string>();
   const native = {
     events$,
+    isReady: (id: string) => pids.has(id) && !held.has(id),
     isRunning: (id: string) => pids.has(id),
     inTurn: () => false,
     runningIds: () => [...pids.keys()],
@@ -433,7 +436,7 @@ function fakeNative() {
     send: vi.fn(async () => {}),
     usePrLookup: () => {},
   } as unknown as NativeSessionService;
-  return { native, events$, pids };
+  return { native, events$, pids, held };
 }
 
 describe("native agents", () => {
@@ -472,14 +475,18 @@ describe("watchdog baseline", () => {
     expect(tracks).toEqual([{ id: a.id, pid: CHILD_PID }]);
   });
 
-  it("a native harness is tracked on its first report after the spawn, not on the spawn", () => {
+  // Its MCP servers start after the dialog: tracked before, they would be candidates for a kill.
+  it("a native harness is tracked on its first report after the spawn, not on the spawn nor at a startup dialog", () => {
     const { watchdog, tracks } = fakeWatchdog();
-    const { native, events$, pids } = fakeNative();
+    const { native, events$, pids, held } = fakeNative();
     const { registry } = make(undefined, { native, watchdog });
     const n = registry.createSession({ projectId: "p1", name: "n", task: "t", worktreePath: "/tmp/wt", branch: "feature/n", runtime: "claude-code", native: true });
     pids.set(n.id, 77);
+    held.add(n.id);
+    events$.next({ type: "changed", sessionId: n.id });
     events$.next({ type: "changed", sessionId: n.id });
     expect(tracks).toEqual([]);
+    held.delete(n.id);
     events$.next({ type: "changed", sessionId: n.id });
     expect(tracks).toEqual([{ id: n.id, pid: 77 }]);
   });

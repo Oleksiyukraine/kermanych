@@ -68,6 +68,14 @@ type Run = {
   prFrom?: number;
   // «Закоміти» was pasted onto a session with a PR: the turn it starts settles on `in_review`.
   reviewPending?: boolean;
+  // Whether the harness has reached its input box. Until then it may show a dialog of its own (the
+  // folder's trust, new MCP servers, a login), where a paste would answer the dialog. `held`: no
+  // word of it for READY_TIMEOUT_MS, so most likely it waits there on the operator.
+  startup: "starting" | "held" | "ready";
+  startTimer?: NodeJS.Timeout;
+  // Resolves when `startup` leaves `starting`, and when the harness exits.
+  started: Promise<void>;
+  onStarted: () => void;
   // claude's transcript path as its hooks report it (CLAUDE_CONFIG_DIR may move it).
   transcriptPath?: string;
   // stop() was called: the harness is on its way out and takes no more input. `keepStatus`: it was
@@ -99,9 +107,16 @@ const CODEX_FLUSH_MS = 300;
 const SUBMIT_DELAY_MS = 150;
 // SIGHUP first (a closed terminal window); a harness that ignores it is killed after this.
 const KILL_GRACE_MS = 3000;
+// How long a harness may take to reach its input box before it counts as held by a dialog.
+// Measured (docs/specs/2027-01-02-native-startup-readiness.md): claude 0.4-0.5 s, omp 0.9-3.4 s.
+export const READY_TIMEOUT_MS = 30_000;
 
 export function nativeBusy(): CodedError {
   return new CodedError("native_busy", "Агент зараз працює або чекає на тебе в терміналі — дочекайся кінця ходу і спробуй ще раз.");
+}
+
+export function nativeStarting(): CodedError {
+  return new CodedError("native_starting", "Термінал агента ще стартує або чекає відповіді в стартовому діалозі — відкрий його у вкладці «Лог», дай відповідь і спробуй ще раз.");
 }
 
 export function nativeUnsupported(): CodedError {
@@ -539,6 +554,7 @@ export class NativeSessionService implements OnModuleInit, OnModuleDestroy {
   onModuleDestroy(): void {
     this.sub.unsubscribe();
     for (const [id, run] of this.runs) {
+      clearTimeout(run.startTimer);
       if (ACTIVE_STATUSES.includes(run.status)) this.registry.setTurnOpen(id, this.registry.getSession(id)?.lastActivityAt ?? new Date().toISOString());
       this.persist(id, exitStatus(run));
     }
@@ -553,6 +569,11 @@ export class NativeSessionService implements OnModuleInit, OnModuleDestroy {
   isRunning(id: string): boolean {
     const run = this.runs.get(id);
     return !!run?.terminalId && !run.stopping;
+  }
+
+  // The harness has reached its input box (Run.startup).
+  isReady(id: string): boolean {
+    return this.runs.get(id)?.startup === "ready";
   }
 
   // A turn runs in the TUI, as its hooks last said: it starts with a prompt (`queued`), works, or
@@ -633,8 +654,19 @@ export class NativeSessionService implements OnModuleInit, OnModuleDestroy {
 
     // A session stopped while it rested at `conflict` still has the merge to finish.
     const rest = this.registry.getSession(session.id)?.status === "conflict" ? "conflict" : this.settled(session.id);
-    const run = { token, status: prompt ? "queued" : rest } as Run;
-    run.exited = new Promise<void>((resolve) => (run.onExit = resolve));
+    const exit = Promise.withResolvers<void>();
+    const started = Promise.withResolvers<void>();
+    const run: Run = {
+      token,
+      status: prompt ? "queued" : rest,
+      // codex reports itself only with the first prompt (docs/specs/2026-10-16-native-codex.md), so
+      // there is nothing to wait for.
+      startup: session.runtime === "codex" ? "ready" : "starting",
+      started: started.promise,
+      onStarted: started.resolve,
+      exited: exit.promise,
+      onExit: exit.resolve,
+    };
     this.runs.set(session.id, run);
     try {
       const info = this.terminal.openSession({
@@ -664,6 +696,10 @@ export class NativeSessionService implements OnModuleInit, OnModuleDestroy {
       });
       run.terminalId = info.id;
       run.pid = info.pid;
+      if (run.startup === "starting") {
+        run.startTimer = setTimeout(() => this.holdStart(session.id, run), READY_TIMEOUT_MS);
+        run.startTimer.unref();
+      }
       // Right after the spawn, so the MCP servers and tools the harness starts inherit it.
       this.resources?.renice(info.pid);
     } catch (err) {
@@ -742,18 +778,29 @@ export class NativeSessionService implements OnModuleInit, OnModuleDestroy {
   }
 
   // Hand the harness a prompt. Idle at its input box → bracketed paste (one message, newlines
-  // intact) and Enter a beat later; not running, or being stopped → resumed with the prompt;
-  // anything else (mid turn, waiting on the operator, still starting) → `native_busy`, and the
-  // operator retries.
+  // intact) and Enter a beat later; not running, or being stopped → resumed with the prompt; still
+  // starting → pasted once it is ready. Held by a dialog of its start, or starting with a prompt of
+  // its own → `native_starting`; mid turn or waiting on the operator → `native_busy`. The operator
+  // retries after either.
   async send(id: string, text: string): Promise<void> {
     const run = this.runs.get(id);
     if (!run?.terminalId || run.stopping) {
-      if (this.starting.has(id)) throw nativeBusy();
+      const starting = this.starting.get(id);
+      if (starting) {
+        await starting;
+        return this.send(id, text);
+      }
       const session = this.registry.getSession(id);
       if (!session) throw new Error("session not found");
       await this.start(session, { prompt: text, resume: true });
       return;
     }
+    if (run.startup === "starting" && PASTE_OK.includes(run.status)) {
+      await run.started;
+      // Not started again with the message: whoever closed the dialog or the session meant it.
+      if (this.runs.get(id) !== run || run.stopping) throw new Error("the harness exited before it was ready");
+    }
+    if (run.startup !== "ready") throw nativeStarting();
     if (!PASTE_OK.includes(run.status)) throw nativeBusy();
     const terminalId = run.terminalId;
     this.terminal.write(terminalId, `\x1b[200~${text}\x1b[201~`);
@@ -764,10 +811,11 @@ export class NativeSessionService implements OnModuleInit, OnModuleDestroy {
 
   // Type a Kermanych message into the TUI whatever it is doing — the memory watchdog telling the
   // agent that its command was killed. Unlike send(), a running turn does not refuse it: the
-  // harness queues typed input behind its turn, which is the moment the agent needs it.
+  // harness queues typed input behind its turn, which is the moment the agent needs it. Nothing is
+  // typed before the harness is ready: a dialog would take it.
   typeRaw(id: string, text: string): boolean {
     const terminalId = this.runs.get(id)?.terminalId;
-    if (!terminalId) return false;
+    if (!terminalId || !this.isReady(id)) return false;
     this.terminal.write(terminalId, `\x1b[200~${text}\x1b[201~`);
     setTimeout(() => this.terminal.write(terminalId, "\r"), SUBMIT_DELAY_MS);
     return true;
@@ -808,6 +856,25 @@ export class NativeSessionService implements OnModuleInit, OnModuleDestroy {
     this.events$.next({ type: "changed", sessionId: id });
   }
 
+  // The harness is not ready in time. One started with a prompt waits on the operator, and says so;
+  // one started without rests as it did, and only refuses messages.
+  private holdStart(id: string, run: Run): void {
+    run.startup = "held";
+    run.onStarted();
+    if (run.status === "queued") this.setStatus(id, run, "waiting_input");
+  }
+
+  // The harness has reported: it is at its input box, past any dialog of its start. A prompt it was
+  // started with is on its way again, until the hooks say more.
+  private markReady(id: string, run: Run): void {
+    if (run.startup === "ready") return;
+    const held = run.startup === "held";
+    run.startup = "ready";
+    clearTimeout(run.startTimer);
+    run.onStarted();
+    if (held && run.status === "waiting_input") this.setStatus(id, run, "queued");
+  }
+
   authorize(id: string, token: string | undefined): boolean {
     const run = this.runs.get(id);
     if (!run || !token) return false;
@@ -821,6 +888,9 @@ export class NativeSessionService implements OnModuleInit, OnModuleDestroy {
     const run = this.runs.get(id);
     if (!run) return;
     if (typeof body.transcript_path === "string") run.transcriptPath = body.transcript_path;
+    // `SessionStart` says it, and so does any event of a turn: each hook is a request of its own, and
+    // they may arrive out of order. A notification may come from a dialog.
+    if (body.hook_event_name !== "Notification") this.markReady(id, run);
     switch (body.hook_event_name) {
       case "SessionStart": {
         // `/clear` and resume can start a new session id: the next resume must continue it.
@@ -858,6 +928,7 @@ export class NativeSessionService implements OnModuleInit, OnModuleDestroy {
   ompEvent(id: string, body: Record<string, unknown>): void {
     const run = this.runs.get(id);
     if (!run) return;
+    this.markReady(id, run);
     switch (body.event) {
       case "session": {
         const file = typeof body.sessionFile === "string" && body.sessionFile ? body.sessionFile : undefined;
@@ -1069,8 +1140,10 @@ export class NativeSessionService implements OnModuleInit, OnModuleDestroy {
 
   private onExit(id: string, run: Run): void {
     this.runs.delete(id);
+    clearTimeout(run.startTimer);
     this.persist(id, exitStatus(run));
     run.onExit();
+    run.onStarted();
     this.events$.next({ type: "changed", sessionId: id });
   }
 

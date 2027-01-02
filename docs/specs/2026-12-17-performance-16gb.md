@@ -146,7 +146,8 @@ Delegated to the implementer (no behaviour the operator sees changes):
 | Потужна / Максимальна | no cap | 6 (as today) | none (as today) |
 
 A child in a running turn, one holding an open form or step, and the most recently active one are
-never the one stopped by the cap. Opening a session no longer needs a child (decision 2), so a
+never the one stopped by the cap, nor is a native TUI whose terminal a window shows
+(`docs/specs/2027-01-02-native-startup-readiness.md`). Opening a session no longer needs a child (decision 2), so a
 stopped child's log stays on screen and the next message respawns it. The three caps show in
 «Ресурси машини» beside the other limits and can be changed there like them (`ResourceLimits`
 `residentChildren`, `browserViews`, `previewIdleMin`; `null` = no cap). The resident cap counts

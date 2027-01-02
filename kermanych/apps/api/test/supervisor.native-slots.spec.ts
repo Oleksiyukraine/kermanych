@@ -5,7 +5,7 @@
 import { setImmediate as nextMacrotask } from "node:timers/promises";
 import { Subject } from "rxjs";
 import type { HttpAdapterHost } from "@nestjs/core";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Project, RpcEvent, Session, TerminalInfo } from "@kermanych/core";
 import type { WorktreeService } from "../src/worktree/worktree.service";
 import type { MachineResourcesService } from "../src/machine/machine-resources.service";
@@ -60,7 +60,7 @@ vi.mock("../src/rpc/rpc-session", () => {
 
 import { SupervisorService } from "../src/supervisor/supervisor.service";
 import { RegistryService } from "../src/registry/registry.service";
-import { NativeSessionService } from "../src/native/native-session.service";
+import { NativeSessionService, READY_TIMEOUT_MS } from "../src/native/native-session.service";
 import { offlineAuth } from "./offline-auth";
 import { stubSkills } from "./skills-stub";
 
@@ -121,10 +121,12 @@ function make() {
   const inner = sup as unknown as Inner;
 
   const row = (id: string) => sup.snapshot().sessions.find((s) => s.id === id)!;
-  // A native session whose TUI is up and rests at its input box.
-  const tui = async (name: string, idleMin = 0) => {
+  // A native session whose TUI is up and rests at its input box, or still stands at a dialog of its
+  // start (`ready: false`).
+  const tui = async (name: string, idleMin = 0, ready = true) => {
     const s = registry.createSession({ projectId: "p1", name, task: "t", worktreePath: `/tmp/${name}`, branch: `feature/${name}`, runtime: "omp", native: true, status: "stopped" });
     await sup.resume(s.id);
+    if (ready) native.ompEvent(s.id, { event: "session", sessionId: name });
     const terminalId = row(s.id).terminalId!;
     lastAt.set(terminalId, Date.now() - idleMin * MIN);
     return { id: s.id, terminalId };
@@ -150,6 +152,9 @@ function make() {
 
 beforeEach(() => {
   instances.length = 0;
+});
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 describe("a native session's agent slot", () => {
@@ -252,7 +257,62 @@ describe("a native session's agent slot", () => {
   });
 });
 
+// docs/specs/2027-01-02-native-startup-readiness.md
+describe("a native session at a dialog of its start", () => {
+  it("takes no slot and keeps its status; a message to it is refused and leaves the slot free", async () => {
+    vi.useFakeTimers();
+    const { sup, setLimit, tui, terminal, row } = make();
+    setLimit(1);
+    const a = await tui("a", 0, false);
+    expect(sup.slotCounts()).toEqual({ running: 0, waiting: 0 });
+    const refused = expect(sup.sendMessage(a.id, "add the tests", "prompt")).rejects.toMatchObject({ code: "native_starting" });
+    await vi.advanceTimersByTimeAsync(READY_TIMEOUT_MS);
+    await refused;
+    expect(row(a.id).status).toBe("done");
+    expect(sup.slotCounts()).toEqual({ running: 0, waiting: 0 });
+    expect(terminal.write).not.toHaveBeenCalled();
+  });
+
+  it("a message that waited for a slot and meets the dialog stays as undelivered, and goes in once it is answered", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { sup, native, setLimit, tui, terminal, begin, end, row } = make();
+    setLimit(1);
+    const a = await tui("a");
+    const b = await tui("b", 0, false);
+    begin(a.id);
+    await sup.sendMessage(b.id, "add the tests", "prompt");
+    await vi.advanceTimersByTimeAsync(READY_TIMEOUT_MS);
+    end(a.id);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(row(b.id)).toMatchObject({ status: "done", undelivered: { text: "add the tests" } });
+    expect(row(b.id).pendingPrompt).toBeUndefined();
+    expect(sup.slotCounts()).toEqual({ running: 0, waiting: 0 });
+
+    native.ompEvent(b.id, { event: "session", sessionId: "b" });
+    await sup.resendUndelivered(b.id);
+    expect(terminal.write).toHaveBeenCalledWith(b.terminalId, expect.stringContaining("add the tests"));
+    expect(row(b.id).undelivered).toBeUndefined();
+  });
+});
+
 describe("the resident cap over native TUIs", () => {
+  it("never stops one a window shows, and does not count it", async () => {
+    const { inner, native, terminal, shown, tui, setCap } = make();
+    const open = await tui("open", 50);
+    shown.add(open.terminalId);
+    const old = await tui("old", 40);
+    await tui("recent", 5);
+    setCap(2);
+    inner.capResident();
+    expect(terminal.kill).not.toHaveBeenCalled();
+
+    setCap(1);
+    inner.capResident();
+    await vi.waitFor(() => expect(native.isRunning(old.id)).toBe(false));
+    expect(native.isRunning(open.id)).toBe(true);
+  });
+
   it("stops the longest idle TUI at rest, never one in a turn or the most recently active", async () => {
     const { inner, native, row, tui, begin, setCap } = make();
     const busy = await tui("busy", 50);

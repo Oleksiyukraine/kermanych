@@ -14,7 +14,7 @@ import type { RepoRef, Session, TerminalInfo } from "@kermanych/core";
 import type { GitHost, HostPull } from "../src/git-host/git-host";
 import { RegistryService } from "../src/registry/registry.service";
 import type { TerminalEvent, TerminalService } from "../src/terminal/terminal.service";
-import { claudeFileUsage, codexFileMessages, codexFileUsage, NativeSessionService, ompFileUsage, type NativeEvent } from "../src/native/native-session.service";
+import { claudeFileUsage, codexFileMessages, codexFileUsage, NativeSessionService, ompFileUsage, READY_TIMEOUT_MS, type NativeEvent } from "../src/native/native-session.service";
 import { codexHookHash } from "../src/native/native-hooks";
 import { messagesToTranscript } from "../src/supervisor/messages-to-transcript";
 import { NativeController } from "../src/http/native.controller";
@@ -355,6 +355,7 @@ describe("send", () => {
     const { native, create, terminal } = make();
     const s = create("claude-code");
     await native.start(s, { resume: false });
+    native.claudeHook(s.id, { hook_event_name: "SessionStart" });
     await native.send(s.id, "line1\nline2");
     expect(terminal.write).toHaveBeenCalledWith("t1", "\x1b[200~line1\nline2\x1b[201~");
     expect(terminal.write).not.toHaveBeenCalledWith("t1", "\r");
@@ -402,6 +403,138 @@ describe("send", () => {
     expect(terminal.write).toHaveBeenCalledWith("t1", "\x1b[200~your command was stopped\x1b[201~");
     vi.advanceTimersByTime(150);
     expect(terminal.write).toHaveBeenLastCalledWith("t1", "\r");
+  });
+});
+
+// docs/specs/2027-01-02-native-startup-readiness.md: until the harness reports itself it may show a
+// dialog of its own, where a paste would answer the dialog.
+describe("a harness that is not ready yet", () => {
+  const ready = (native: NativeSessionService, s: Session) =>
+    s.runtime === "omp" ? native.ompEvent(s.id, { event: "session", sessionId: "x" }) : native.claudeHook(s.id, { hook_event_name: "SessionStart" });
+
+  it.each(["claude-code", "omp"] as const)("%s: a message waits for the signal and is pasted once after it", async (runtime) => {
+    vi.useFakeTimers();
+    const { native, create, terminal } = make();
+    const s = create(runtime);
+    await native.start(s, { resume: false });
+    const sent = native.send(s.id, "add the tests");
+    await vi.advanceTimersByTimeAsync(READY_TIMEOUT_MS - 1);
+    expect(terminal.write).not.toHaveBeenCalled();
+    expect(native.live(s.id)?.status).toBe("done");
+
+    ready(native, s);
+    await sent;
+    await vi.advanceTimersByTimeAsync(READY_TIMEOUT_MS);
+    expect(terminal.write.mock.calls).toEqual([["t1", "\x1b[200~add the tests\x1b[201~"], ["t1", "\r"]]);
+    expect(native.live(s.id)?.status).toBe("queued");
+  });
+
+  it("a message sent while the launch is still being prepared waits too", async () => {
+    const { native, create, terminal, opened } = make();
+    const s = create("claude-code");
+    const starting = native.start(s, { resume: false });
+    const sent = native.send(s.id, "go on");
+    await starting;
+    expect(terminal.write).not.toHaveBeenCalled();
+    native.claudeHook(s.id, { hook_event_name: "SessionStart" });
+    await sent;
+    expect(opened).toHaveLength(1);
+    expect(terminal.write).toHaveBeenCalledWith("t1", expect.stringContaining("go on"));
+  });
+
+  it("past the limit the message is refused, later ones at once, and the session keeps its status", async () => {
+    vi.useFakeTimers();
+    const { native, create, terminal, row } = make();
+    const s = create("claude-code");
+    await native.start(s, { resume: false });
+    const refused = expect(native.send(s.id, "add the tests")).rejects.toMatchObject({ code: "native_starting" });
+    await vi.advanceTimersByTimeAsync(READY_TIMEOUT_MS);
+    await refused;
+    await expect(native.send(s.id, "again")).rejects.toMatchObject({ code: "native_starting" });
+    expect(native.typeRaw(s.id, "stopped")).toBe(false);
+    expect(terminal.write).not.toHaveBeenCalled();
+    expect(native.inTurn(s.id)).toBe(false);
+    expect(row(s.id).status).toBe("done");
+
+    // The operator answered the dialog.
+    native.claudeHook(s.id, { hook_event_name: "SessionStart" });
+    expect(native.live(s.id)?.status).toBe("done");
+    await native.send(s.id, "again");
+    expect(terminal.write).toHaveBeenCalledTimes(1);
+  });
+
+  it("one started with a prompt asks for the operator past the limit, and goes on with the hooks", async () => {
+    vi.useFakeTimers();
+    const { native, create, row, events } = make();
+    const s = create("claude-code");
+    await native.start(s, { prompt: "fix the bug", resume: false });
+    await expect(native.send(s.id, "and the tests")).rejects.toMatchObject({ code: "native_starting" });
+    await vi.advanceTimersByTimeAsync(READY_TIMEOUT_MS - 1);
+    expect(native.live(s.id)?.status).toBe("queued");
+    events.length = 0;
+    await vi.advanceTimersByTimeAsync(1);
+    expect(row(s.id).status).toBe("waiting_input");
+    expect(events).toEqual([{ type: "changed", sessionId: s.id }]);
+
+    // A dialog can notify too: that is no readiness.
+    native.claudeHook(s.id, { hook_event_name: "Notification", notification_type: "idle_prompt" });
+    expect(native.isReady(s.id)).toBe(false);
+    native.claudeHook(s.id, { hook_event_name: "SessionStart" });
+    expect(row(s.id).status).toBe("queued");
+    native.claudeHook(s.id, { hook_event_name: "UserPromptSubmit" });
+    expect(row(s.id).status).toBe("thinking");
+    native.claudeHook(s.id, { hook_event_name: "PermissionRequest" });
+    // `/clear` starts a session again: no status of a turn is undone by it.
+    native.claudeHook(s.id, { hook_event_name: "SessionStart" });
+    expect(row(s.id).status).toBe("waiting_input");
+  });
+
+  it("one that is ready in time never asks, whichever hook arrives first", async () => {
+    vi.useFakeTimers();
+    const { native, create, row } = make();
+    const s = create("claude-code");
+    await native.start(s, { prompt: "fix the bug", resume: false });
+    native.claudeHook(s.id, { hook_event_name: "UserPromptSubmit" });
+    native.claudeHook(s.id, { hook_event_name: "SessionStart" });
+    await vi.advanceTimersByTimeAsync(READY_TIMEOUT_MS * 2);
+    expect(row(s.id).status).toBe("thinking");
+  });
+
+  it("of two waiting messages one goes in, and the other meets a busy harness", async () => {
+    const { native, create, terminal } = make();
+    const s = create("omp");
+    await native.start(s, { resume: false });
+    const first = native.send(s.id, "one");
+    const second = expect(native.send(s.id, "two")).rejects.toMatchObject({ code: "native_busy" });
+    ready(native, s);
+    await first;
+    await second;
+    expect(terminal.write).toHaveBeenCalledTimes(1);
+  });
+
+  it("a harness that exits at its dialog refuses the message and is not started again with it", async () => {
+    const { native, create, terminal, opened } = make();
+    const s = create("claude-code");
+    await native.start(s, { resume: false });
+    const refused = expect(native.send(s.id, "go on")).rejects.toThrow("exited before it was ready");
+    terminal.events$.next({ type: "exit", id: "t1", exitCode: 1 });
+    await refused;
+    expect(opened).toHaveLength(1);
+    expect(terminal.write).not.toHaveBeenCalled();
+  });
+
+  // It reports itself only with the first prompt: there is nothing to wait for.
+  it("codex counts as ready from its spawn", async () => {
+    vi.useFakeTimers();
+    const { native, create, terminal, row } = make();
+    const idle = create("codex");
+    await native.start(idle, { resume: false });
+    await native.send(idle.id, "go on");
+    expect(terminal.write).toHaveBeenCalledWith("t1", expect.stringContaining("go on"));
+    const s = create("codex");
+    await native.start(s, { prompt: "fix the bug", resume: false });
+    await vi.advanceTimersByTimeAsync(READY_TIMEOUT_MS);
+    expect(row(s.id).status).toBe("queued");
   });
 });
 

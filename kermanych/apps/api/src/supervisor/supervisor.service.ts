@@ -1355,7 +1355,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
   // session file with nothing lost (a native one on «Продовжити» or the next prompt), a chat's
   // conversation does not survive its child. Never a child whose turn runs (which
   // is also every one holding an open form or step: they wait at `waiting_input`), one waking,
-  // or the most recently active of all. Run when a child or a TUI starts and when a turn settles.
+  // or the most recently active of all; nor a TUI a window shows, which may hold text typed and not
+  // sent: those do not count, so the cap may be exceeded by as many. Run when a child or a TUI
+  // starts and when a turn settles.
   private capResident(now = Date.now()): void {
     const cap = this.resources?.active()?.residentChildren;
     if (cap == null || this.destroyed) return;
@@ -1372,7 +1374,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
     for (const t of this.native?.residents() ?? []) {
       newest = Math.max(newest, t.at);
       // A slot held at rest: a prompt is on its way into the TUI.
-      if (!t.inTurn && !this.slotHolds.has(t.id)) agents.push({ at: t.at, stop: () => void this.native?.stop(t.id, { keepStatus: true }) });
+      if (!t.inTurn && !t.viewed && !this.slotHolds.has(t.id)) agents.push({ at: t.at, stop: () => void this.native?.stop(t.id, { keepStatus: true }) });
     }
     const chats = idleChats().map((c) => ({ at: c.lastAt, stop: c.stop }));
     let over = agents.length + chats.length - cap;
@@ -2205,8 +2207,9 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
   }
 
   // A native harness is tracked once it is up, not at its spawn: the first `changed` is the pty
-  // spawn itself, before the harness started its MCP servers; any later one comes from its own
-  // hooks, so by then they run and land in the baseline.
+  // spawn itself, before the harness started its MCP servers, and one before the harness is ready
+  // says that a dialog of its start holds it. Any later one comes from its own hooks, so by then
+  // the servers run and land in the baseline.
   private onNativeChange(id: string): void {
     const pid = this.native?.pid(id);
     if (pid === undefined) {
@@ -2216,7 +2219,7 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
       this.nativeSpawned.set(id, pid);
       // One more resident process, as in startChild.
       this.capResident();
-    } else this.trackChild(id, pid);
+    } else if (this.native?.isReady(id)) this.trackChild(id, pid);
   }
 
   // `pid`: untrack only if that process is still the tracked one — a restarted session's old
@@ -5205,7 +5208,8 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
 
   // «Петля після ПР»'s round (docs/specs/2026-11-23-pr-feedback-loop.md): delivered like any of
   // Kermanych's own prompts — a managed child through sendAsKermanych (it may park for a slot), a
-  // native harness through NativeSessionService.send, which throws `native_busy` unless idle.
+  // native harness through NativeSessionService.send, which throws `native_busy` unless idle and
+  // `native_starting` while a dialog of its start holds it.
   // `loopTurn` marks the turn as the loop's before it starts, so its settle at `in_review` rides
   // with the flag (no «your turn» notification); a manual pass by the operator is not one.
   async sendLoopFeedback(id: string, text: string, opts: { loopTurn: boolean }): Promise<void> {

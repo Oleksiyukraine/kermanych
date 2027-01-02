@@ -272,7 +272,9 @@ With the limits on:
   conversation come back with its next message, a native one's with «Продовжити»; a chat's next
   message goes to a new assistant that is given the conversation's
   [last messages](#its-conversation)). Never one whose turn runs, one waiting on a
-  form or a step, or the most recently active. Empty in Settings = no cap.
+  form or a step, the most recently active, or a native TUI whose terminal a window shows. Such
+  TUIs are not counted, so the cap may be exceeded by as many terminals as you have open. Empty in
+  Settings = no cap.
 - **Session-browser pages.** At most this many stay alive; past it, the one used longest ago
   closes and keeps its address for «Відкрити знову». Without the profile, 6.
 - **Preview idle stop.** A running preview stops, as ◼ stops it, once its session runs no turn
@@ -2359,13 +2361,23 @@ ChatGPT app is not used. A missing binary shows `command not found` in the «Л�
 - **Lifecycle.** Exiting the harness (`/exit`, <kbd>Ctrl</kbd>+<kbd>D</kbd>), «Зупинити», or
   quitting the app stops it; «Продовжити» in the «Лог» tab resumes the same conversation
   (`claude --resume <id>` / `omp launch --resume <file>` / `codex resume <id>`). A brand-new
-  folder may show claude's trust dialog first — answer it in the terminal.
+  folder may show claude's trust dialog first, and a folder with a new `.mcp.json` its list of MCP
+  servers — answer them in the terminal; Kermanych never does.
+- **Until the harness is ready Kermanych types nothing into it** (spec:
+  `docs/specs/2027-01-02-native-startup-readiness.md`): a paste would answer such a dialog. Claude
+  Code and omp report that they are ready, usually within a second. A message sent meanwhile waits
+  for that and then goes in. A harness that has not reported 30 seconds after its launch counts as
+  waiting for you: a message is refused with «Термінал агента ще стартує або чекає відповіді в
+  стартовому діалозі…», and a session launched with a prompt shows «потрібна відповідь» until
+  you answer the dialog. Two limits: codex reports nothing before its first prompt, so it counts as ready at once;
+  and omp reports itself ready while its own setup screen (first launch, or new steps after an
+  update) still shows, so finish that screen before you send a message.
 - **A resting TUI is stopped to free memory**: after an hour with no turn, no input and no output
   while no window shows its terminal, when the
   [resident cap](#machine-resources-ресурси-машини) needs its place, and when you archive the
   session. The session keeps its status (ready, on review, conflict), and its «Лог» tab offers
-  «Продовжити», as after a restart of the app; text you typed and did not send is lost. The
-  resident cap can stop a TUI you have open, but not the one used last of all.
+  «Продовжити», as after a restart of the app; text you typed and did not send is lost. A
+  TUI whose terminal a window shows is stopped by neither the hour nor the cap.
 - **Helpers** (create PR, commit, resolve conflict, documentation) paste their prompt into
   the terminal only while the agent is idle (or stopped at `conflict`); otherwise they are
   refused with «Агент зараз працює…» and you retry after the turn. On a stopped session they

@@ -399,8 +399,8 @@ export class PrLoopService implements OnModuleInit, OnModuleDestroy {
         };
         this.registry.setPrLoop(row);
       } catch (err) {
-        // A native harness that is not idle after all (`native_busy`), or a session gone: the
-        // round waits for the next tick.
+        // A native harness that is not idle after all (`native_busy`) or stands at a dialog of its
+        // start (`native_starting`), or a session gone: the round waits for the next tick.
         console.warn(`[pr-loop] ${u.key}: round not sent: ${(err as Error).message}`);
         phase = "busy";
       }
