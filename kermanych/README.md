@@ -4047,7 +4047,8 @@ request with nobody watching.
   that the files did not change. The result stays on the finding, so its row in «Знахідки» (on
   the board and in the session) reads «Перед «Посіпакою» <дата>: файли з доказів змінено на базі —
   N комітів» with the commits. A finding whose evidence names no file gets no check.
-- **Time limits.** The work has 2 hours, from the launch to the verdict. After it, each turn
+- **Time limits.** The work has 2 hours, from the launch to the verdict. The turn that reported the
+  verdict then has 30 minutes to end; a second report does not extend them. After it, each turn
   Kermanych starts has 30 minutes of its own: the answer to «Ревізор»'s findings, the
   documentation, the PR (spec: `docs/specs/2026-12-31-post-verdict-time-caps.md`). Past a limit the
   agent is told to stop and report; 10 minutes later the turn is stopped. The card waits on «На
