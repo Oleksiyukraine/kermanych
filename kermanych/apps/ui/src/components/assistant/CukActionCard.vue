@@ -15,6 +15,10 @@
         <dt>{{ t('cuk.card.project') }}</dt>
         <dd>{{ action.project }}</dd>
       </template>
+      <template v-if="'assignee' in action && action.assignee">
+        <dt>{{ t('cuk.card.assignee') }}</dt>
+        <dd>{{ action.assignee }}</dd>
+      </template>
       <template v-if="'session' in action">
         <dt>{{ t('cuk.card.session') }}</dt>
         <dd>{{ sessionName }}</dd>
@@ -227,6 +231,7 @@ function run(): void {
       project: a.project,
       task: text.value.trim(),
       ...(name ? { title: name } : {}),
+      ...(a.assignee !== undefined ? { assignee: a.assignee } : {}),
       ...(deep.value ? { deepAnalysis: true } : {}),
       ...(marketer.value ? { marketer: true } : {}),
     });

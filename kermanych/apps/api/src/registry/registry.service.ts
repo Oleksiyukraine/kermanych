@@ -400,8 +400,8 @@ function readMinionPause(raw: string | null): MinionPause | undefined {
 }
 
 // A stored scheduled task: everything of ScheduledTask but what the service computes on each
-// read (`nextAt`, `running`).
-export type ScheduleRow = Omit<ScheduledTask, "nextAt" | "running">;
+// read (`nextAt`, `running`, `lastRun`).
+export type ScheduleRow = Omit<ScheduledTask, "nextAt" | "running" | "lastRun">;
 
 type ScheduleDbRow = {
   id: string;
@@ -3494,6 +3494,16 @@ export class RegistryService {
   // Newest first.
   listScheduleRuns(scheduleId: string): ScheduleRun[] {
     const rows = this.db.prepare(`SELECT ${RUN_COLUMNS} FROM schedule_runs WHERE schedule_id = ? ORDER BY started_at DESC, rowid DESC`).all(scheduleId) as RunDbRow[];
+    return rows.map(readRunRow);
+  }
+
+  // Each task's latest run, in the order its history lists them, in one read for the whole list.
+  lastScheduleRuns(): ScheduleRun[] {
+    const rows = this.db
+      .prepare(
+        `SELECT ${RUN_COLUMNS} FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY schedule_id ORDER BY started_at DESC, rowid DESC) AS newest FROM schedule_runs) WHERE newest = 1`,
+      )
+      .all() as RunDbRow[];
     return rows.map(readRunRow);
   }
 

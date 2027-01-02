@@ -53,6 +53,16 @@ test("task.create / agent.start carry the marketer mode, and refuse it beside de
   });
 });
 
+// docs/specs/2027-01-02-cuk-work-state-digest.md, decision 6.
+test.each(["task.create", "agent.start"])("%s carries the assignee's name; what is not a name is refused, not dropped", (kind) => {
+  const base = { kind, project: "Альфа", task: "x" };
+  expect(validateCukAction({ ...base, assignee: " Оля " })).toEqual({ ...base, assignee: "Оля" });
+  for (const unnamed of [undefined, null, "  "]) expect(validateCukAction({ ...base, assignee: unnamed })).toEqual(base);
+  expect(validateCukAction({ ...base, assignee: ["Оля"] })).toMatchObject({
+    error: { code: "field_not_name_string", params: { field: "assignee", value: '["Оля"]' } },
+  });
+});
+
 test("session verbs need the session; a message needs its text", () => {
   expect(validateCukAction({ kind: "session.stop" })).toMatchObject({ error: { code: "cuk_session_missing" } });
   expect(validateCukAction({ kind: "session.message", session: "abc" })).toMatchObject({

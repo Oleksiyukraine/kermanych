@@ -5,19 +5,28 @@
 // One global conversation per user, so the body names none: the key is the guard's user id
 // (spec decision 5).
 import { Body, Controller, Post, Req, Res } from "@nestjs/common";
-import { chatHistory, formatZonedWall, isTimeZone } from "@kermanych/core";
+import { chatHistory, FINDING_KINDS, formatZonedWall, isFindingKind, isTimeZone } from "@kermanych/core";
 import type {
   CukBoardRow,
   CukChatAsk,
   CukChatReply,
   CukContext,
+  CukFindingRow,
+  CukFindings,
   CukPlace,
+  CukPlanRow,
+  CukPrCi,
+  CukPrRow,
   CukProjectRow,
+  CukScheduleLast,
   CukScheduleRow,
   CukSessionRow,
   CukSetupRow,
   CukTipRow,
   CukWorkspaceRow,
+  FindingKind,
+  PrLoopReviewDecision,
+  ScheduleRunStatus,
   SessionStatus,
 } from "@kermanych/core";
 import { CukChatService } from "../cuk/cuk-chat.service";
@@ -45,6 +54,14 @@ const MAX_SETUP_ITEMS = 20;
 // More than the tips' catalogue holds (core FEATURE_TIPS).
 const MAX_TIPS = 20;
 const MAX_TIP_TEXT = 600;
+// The work state (docs/specs/2027-01-02-cuk-work-state-digest.md, decision 8). The findings beyond
+// the cap are told by their counts.
+const MAX_FINDINGS = 20;
+const MAX_MEMBERS = 100;
+// One per repository of a session; a card names a handful.
+const MAX_PRS = 10;
+// Providers with a metered plan, and the windows of one.
+const MAX_PLANS = 10;
 const MAX_NAME = 200;
 const MAX_REF = 40;
 
@@ -63,6 +80,16 @@ const SESSION_STATUS: Record<SessionStatus, true> = {
   conflict: true,
   paused_limit: true,
 };
+
+// Complete by construction, as SESSION_STATUS.
+const PR_STATE: Record<NonNullable<CukPrRow["state"]>, true> = { open: true, merged: true, closed: true };
+const PR_CI: Record<CukPrCi, true> = { none: true, pending: true, success: true, failure: true, stuck: true, unknown: true };
+const PR_REVIEW: Record<PrLoopReviewDecision, true> = { none: true, approved: true, changes_requested: true };
+const RUN_STATUS: Record<ScheduleRunStatus, true> = { running: true, done: true, skipped: true, failed: true };
+
+function oneOf<K extends string>(known: Record<K, true>, v: unknown): K | undefined {
+  return typeof v === "string" && Object.hasOwn(known, v) ? (v as K) : undefined;
+}
 
 function isStatus(v: unknown): v is SessionStatus {
   return typeof v === "string" && Object.hasOwn(SESSION_STATUS, v);
@@ -99,11 +126,32 @@ function projectRow(x: Record<string, unknown>): CukProjectRow | undefined {
   return name ? { name, workspace: text(x.workspace), bound: x.bound === true, selected: x.selected === true } : undefined;
 }
 
+function prRow(x: Record<string, unknown>): CukPrRow | undefined {
+  const number = count(x.number);
+  if (!number) return undefined;
+  const repo = text(x.repo);
+  const state = oneOf(PR_STATE, x.state);
+  const ci = oneOf(PR_CI, x.ci);
+  const review = oneOf(PR_REVIEW, x.review);
+  const comments = count(x.comments);
+  return {
+    number,
+    ...(repo ? { repo } : {}),
+    ...(state ? { state } : {}),
+    ...(ci ? { ci } : {}),
+    ...(review ? { review } : {}),
+    ...(comments ? { comments } : {}),
+    ...(x.conflict === true ? { conflict: true } : {}),
+    ...(x.waits === true ? { waits: true } : {}),
+  };
+}
+
 function sessionRow(x: Record<string, unknown>): CukSessionRow | undefined {
   const ref = text(x.ref, MAX_REF);
   // A row without a ref cannot be addressed by any action; one with a status this build
   // does not know would be printed as a state the app has no meaning for.
   if (!ref || !isStatus(x.status)) return undefined;
+  const pr = rows(x.pr, MAX_PRS, prRow).rows;
   return {
     ref,
     project: text(x.project),
@@ -113,6 +161,7 @@ function sessionRow(x: Record<string, unknown>): CukSessionRow | undefined {
     waiting: x.waiting === true,
     archived: x.archived === true,
     ...(x.preview === true ? { preview: true } : {}),
+    ...(pr.length ? { pr } : {}),
   };
 }
 
@@ -126,12 +175,24 @@ function placeRow(x: Record<string, unknown>): CukPlace | undefined {
   return id ? { id, label: text(x.label) } : undefined;
 }
 
+function scheduleLast(v: unknown): CukScheduleLast | undefined {
+  if (!v || typeof v !== "object") return undefined;
+  const x = v as Record<string, unknown>;
+  const at = text(x.at, 40);
+  const status = oneOf(RUN_STATUS, x.status);
+  if (!at || !status) return undefined;
+  const reason = text(x.reason);
+  const summary = text(x.summary, MAX_TIP_TEXT);
+  return { at, status, ...(reason ? { reason } : {}), ...(summary ? { summary } : {}) };
+}
+
 function scheduleRow(x: Record<string, unknown>): CukScheduleRow | undefined {
   const ref = text(x.ref, MAX_REF);
   // A row the model cannot address, or of a kind this build does not know, is dropped.
   if (!ref || (x.type !== "reminder" && x.type !== "agent")) return undefined;
   const projects = Array.isArray(x.projects) ? x.projects.map((p) => text(p)).filter(Boolean) : [];
   const next = text(x.next, 40);
+  const last = scheduleLast(x.last);
   return {
     ref,
     name: text(x.name),
@@ -139,6 +200,7 @@ function scheduleRow(x: Record<string, unknown>): CukScheduleRow | undefined {
     projects,
     when: text(x.when),
     ...(next ? { next } : {}),
+    ...(last ? { last } : {}),
     enabled: x.enabled === true,
   };
 }
@@ -161,6 +223,38 @@ function tipRow(x: Record<string, unknown>): CukTipRow | undefined {
   return code && words ? { code, text: words, ...(place ? { place } : {}) } : undefined;
 }
 
+function findingRow(x: Record<string, unknown>): CukFindingRow | undefined {
+  const title = text(x.title);
+  return title && isFindingKind(x.kind) ? { kind: x.kind, title, project: text(x.project), date: text(x.date, 40) } : undefined;
+}
+
+// Undefined when the body carries none, which the prompt says in words. A kind counts at least
+// the rows it is seen in, so the total never contradicts the list.
+function findings(v: unknown): CukFindings | undefined {
+  if (!v || typeof v !== "object") return undefined;
+  const x = v as Record<string, unknown>;
+  if (!Array.isArray(x.rows)) return undefined;
+  const list = rows(x.rows, MAX_FINDINGS, findingRow).rows;
+  const told = (x.counts && typeof x.counts === "object" ? x.counts : {}) as Record<string, unknown>;
+  const counts = Object.fromEntries(
+    FINDING_KINDS.map((k) => [k, Math.max(count(told[k]), list.filter((f) => f.kind === k).length)]),
+  ) as Record<FindingKind, number>;
+  return { rows: list, counts };
+}
+
+// A window without a readable percent says nothing, and a provider without windows neither.
+function planRow(x: Record<string, unknown>): CukPlanRow | undefined {
+  const provider = text(x.provider, 40);
+  const windows = rows(x.windows, MAX_PLANS, (w) => {
+    const label = text(w.label, 40);
+    const used = w.usedPercent;
+    if (!label || typeof used !== "number" || !Number.isFinite(used) || used < 0) return undefined;
+    const resets = text(w.resets, 40);
+    return { label, usedPercent: Math.min(used, 100), ...(resets ? { resets } : {}) };
+  }).rows;
+  return provider && windows.length ? { provider, windows } : undefined;
+}
+
 function cukContext(v: unknown): CukContext {
   const x = v as Record<string, unknown>;
   const sessions = rows(x.sessions, MAX_SESSIONS, sessionRow);
@@ -168,6 +262,9 @@ function cukContext(v: unknown): CukContext {
   const workspace = text(x.workspace);
   const project = text(x.project);
   const timeZone = isTimeZone(x.timeZone) ? x.timeZone : Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const found = findings(x.findings);
+  const plan = rows(x.plan, MAX_PLANS, planRow).rows;
+  const members = Array.isArray(x.members) ? x.members.slice(0, MAX_MEMBERS).map((m) => text(m)).filter(Boolean) : [];
   return {
     view: text(x.view, 80),
     ...(workspace ? { workspace } : {}),
@@ -190,6 +287,9 @@ function cukContext(v: unknown): CukContext {
     skills: Array.isArray(x.skills) ? [...new Set(x.skills.slice(0, MAX_SKILLS).map((s) => text(s)).filter(Boolean))] : [],
     setup: rows(x.setup, MAX_PROJECTS, setupRow).rows,
     advice: rows(x.advice, MAX_TIPS, tipRow).rows,
+    ...(found ? { findings: found } : {}),
+    ...(plan.length ? { plan } : {}),
+    ...(members.length ? { members } : {}),
   };
 }
 

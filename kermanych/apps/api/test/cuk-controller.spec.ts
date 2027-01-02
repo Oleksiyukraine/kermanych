@@ -257,6 +257,68 @@ describe("CukController", () => {
     expect(seen.ask!.context.advice).toEqual([{ code: "remote", text: "Агенти чекали", place: "settings:app-remote" }, { code: "native", text: "Спробуйте" }]);
   });
 
+  // docs/specs/2027-01-02-cuk-work-state-digest.md, decisions 7 and 8.
+  it("caps and rebuilds the findings, the plan, the members, the PRs and the last runs", async () => {
+    const { ctl, seen } = make();
+    const context = body().context as object;
+    const session = { project: "Альфа", name: "x", kind: "agent", status: "in_review", waiting: false, archived: false };
+    const schedule = { name: "Огляд", type: "agent", projects: [], when: "щодня", enabled: true };
+    await ctl.ask(
+      body({
+        context: {
+          ...context,
+          findings: {
+            rows: [
+              { kind: "bug", title: "т".repeat(500), project: "Альфа", date: "2027-01-01", context: "apps/api/secret.ts:1", evidence: ["x"] },
+              { kind: "gossip", title: "не тип" },
+              { kind: "docs", title: " " },
+              ...Array.from({ length: 30 }, (_, i) => ({ kind: "security", title: `s${i}`, project: "Бета", date: "2026-12-31" })),
+            ],
+            counts: { bug: 7, security: "багато", gossip: 3 },
+          },
+          plan: [
+            { provider: "anthropic", windows: [{ label: "5 Hour", usedPercent: 62.5, resets: "2027-01-02T19:00", id: "5h" }, { label: "7 Day", usedPercent: 140 }, { label: "x", usedPercent: "12" }] },
+            { provider: "openai", windows: [] },
+          ],
+          members: [" olia ", "", 7, ...Array.from({ length: 120 }, (_, i) => `m${i}`)],
+          sessions: [
+            { ...session, ref: "a1", pr: [{ number: 512, state: "open", ci: "failure", review: "changes_requested", comments: 2, conflict: true, waits: true, url: "https://x" }, { number: 7, repo: "Бета", state: "melted", ci: "purple" }, { number: "9" }] },
+            { ...session, ref: "b2", pr: [] },
+          ],
+          schedules: [
+            { ...schedule, ref: "r1", last: { at: "2027-01-02T03:00", status: "failed", reason: "Запуск завершився помилкою.", summary: "п".repeat(900), detail: "/Users/me" } },
+            { ...schedule, ref: "r2", last: { at: "2027-01-02T03:00", status: "exploded" } },
+          ],
+        },
+      }),
+      REQ,
+    );
+    const c = seen.ask!.context;
+    expect(c.findings!.rows).toHaveLength(18);
+    expect(c.findings!.rows[0]).toEqual({ kind: "bug", title: "т".repeat(200), project: "Альфа", date: "2027-01-01" });
+    // An unreadable count is at least what the rows show.
+    expect(c.findings!.counts).toEqual({ bug: 7, security: 17, "tech-debt": 0, docs: 0 });
+    expect(c.plan).toEqual([{ provider: "anthropic", windows: [{ label: "5 Hour", usedPercent: 62.5, resets: "2027-01-02T19:00" }, { label: "7 Day", usedPercent: 100 }] }]);
+    expect(c.members!.slice(0, 2)).toEqual(["olia", "m0"]);
+    expect(c.members!.length).toBeLessThanOrEqual(100);
+    expect(c.sessions[0]!.pr).toEqual([
+      { number: 512, state: "open", ci: "failure", review: "changes_requested", comments: 2, conflict: true, waits: true },
+      { number: 7, repo: "Бета" },
+    ]);
+    expect(c.sessions[1]).not.toHaveProperty("pr");
+    expect(c.schedules[0]!.last).toEqual({ at: "2027-01-02T03:00", status: "failed", reason: "Запуск завершився помилкою.", summary: "п".repeat(600) });
+    expect(c.schedules[1]).not.toHaveProperty("last");
+  });
+
+  it("leaves the work state an older window does not send absent, not empty", async () => {
+    const { ctl, seen } = make();
+    await ctl.ask(body(), REQ);
+    for (const key of ["findings", "plan", "members"]) expect(seen.ask!.context).not.toHaveProperty(key);
+    // No open finding is an answer of its own.
+    await ctl.ask(body({ context: { ...(body().context as object), findings: { rows: [], counts: {} } } }), REQ);
+    expect(seen.ask!.context.findings).toEqual({ rows: [], counts: { bug: 0, security: 0, "tech-debt": 0, docs: 0 } });
+  });
+
   it("gives a digest without a clock this machine's zone and time", async () => {
     const { ctl, seen } = make();
     await ctl.ask(body(), REQ);

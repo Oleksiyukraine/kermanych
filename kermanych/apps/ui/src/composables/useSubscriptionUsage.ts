@@ -1,4 +1,4 @@
-import { onMounted, onUnmounted, ref, type Ref } from 'vue';
+import { onMounted, onUnmounted, ref, shallowRef, type Ref } from 'vue';
 import type { SubscriptionUsage } from '@kermanych/core';
 import { api } from '../lib/api';
 import { useAuth } from '../stores/auth';
@@ -12,6 +12,13 @@ export interface SubscriptionUsagePoll {
    */
   failed: Ref<boolean>;
 }
+
+/**
+ * The newest answer any caller's poll got, for a reader that must not ask on its own: ЦУК's context
+ * (docs/specs/2027-01-02-cuk-work-state-digest.md, decision 3). The shell's chip (MainLayout) polls
+ * for as long as the app is open. `undefined` until the first answer.
+ */
+export const lastSubscriptionUsage = shallowRef<SubscriptionUsage | undefined>(undefined);
 
 // The provider plan behind this machine's agents, polled while the caller is mounted. The
 // api answers from a one-minute cache (apps/api/src/usage/usage.service.ts), so polling at
@@ -32,6 +39,7 @@ export function useSubscriptionUsage(intervalMs = 60_000): SubscriptionUsagePoll
   async function poll(): Promise<void> {
     try {
       const next = await api.subscriptionUsage();
+      lastSubscriptionUsage.value = next;
       if (stopped) return;
       usage.value = next;
       failed.value = false;

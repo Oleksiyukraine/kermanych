@@ -453,9 +453,11 @@ describe("the tick", () => {
     await svc.tick();
     await vi.waitFor(() => expect(childIn(scheduleDir(task.id))).toBeDefined());
     expect(svc.list()[0]!.running).toBe(true);
+    expect(svc.list()[0]!.lastRun).toEqual({ status: "running", startedAt: "2026-11-06T08:00:10.000Z" });
 
     at("2026-11-06T09:00:10Z");
     await svc.tick();
+    expect(svc.list()[0]!.lastRun).toMatchObject({ status: "skipped", reason: "overlap" });
     const [latest] = registry.listScheduleRuns(task.id);
     expect(latest).toMatchObject({ scheduledFor: "2026-11-06T09:00:00.000Z", status: "skipped", reason: "overlap" });
     expect(slips().at(-1)).toMatchObject({ status: "skipped", reason: "overlap" });

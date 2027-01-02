@@ -29,6 +29,7 @@ import {
   taskNameFromText,
   type CukAction,
   type CukChatAsk,
+  type CukFindings,
   type CukScheduleAction,
   type CukSessionVerb,
   type CukSetupRow,
@@ -40,7 +41,7 @@ import {
   type ScheduledTask,
   type Session,
 } from '@kermanych/core';
-import { listAiSkills, type Task } from '@kermanych/cloud';
+import { listAiSkills, type CloudProject, type Task, type WorkspaceMember } from '@kermanych/cloud';
 import type { AttachedFile } from '../lib/files';
 import { globalTr } from '../boot/i18n';
 import { localizeNotice, localizeRejection } from '../lib/i18n-coded';
@@ -49,6 +50,8 @@ import { locale } from '../lib/locale';
 import { api } from '../lib/api';
 import { markRestart, transcriptHistory } from '../lib/chat-restart';
 import { StreamedAnswer, type AssistantTurnEntry } from '../lib/streamed-answer';
+import { lastSubscriptionUsage } from '../composables/useSubscriptionUsage';
+import { analyticsProjectIds } from '../lib/analytics';
 import { handleOf } from '../lib/members';
 import { todoPlainText } from '../lib/home-todo';
 import { nextMode } from '../lib/message-mode';
@@ -56,7 +59,17 @@ import { defaultLaunchMode, nativeRuntimeFor } from '../lib/native-session';
 import { quickTaskInsert } from '../lib/task-editor';
 import { IS_PREVIEW } from '../lib/preview';
 import { formatFiring, machineTimeZone, scheduleUndo } from '../lib/schedules';
-import { cukBoardRows, cukScheduleRows, cukSessionRows, findSessionByRef } from '../lib/cuk-digest';
+import {
+  cukBoardRows,
+  cukFindings,
+  cukMemberNames,
+  cukPlanRows,
+  cukPrRows,
+  cukScheduleRows,
+  cukSessionRows,
+  findSessionByRef,
+} from '../lib/cuk-digest';
+import { findAssignee } from '../lib/cuk-assignee';
 import { adviceText } from '../lib/advice';
 import { cukPlaces, featureTipPlace, setupItemPlace, type Place } from '../lib/cuk-places';
 import { openPlace } from '../lib/open-place';
@@ -68,6 +81,7 @@ import { useAuth } from './auth';
 import { useBoard } from './board';
 import { useHomeTodo } from './home-todo';
 import { useOrchestrator } from './orchestrator';
+import { usePrLoop } from './pr-loop';
 import { useProjects } from './projects';
 import { useSchedules } from './schedules';
 
@@ -125,6 +139,7 @@ export const useCukChat = defineStore('cuk-chat', () => {
   const overlay = useAssistantOverlay();
   const schedules = useSchedules();
   const advice = useAdvice();
+  const prLoop = usePrLoop();
 
   const entries = ref<CukEntry[]>([]);
   const busy = ref(false);
@@ -214,7 +229,8 @@ export const useCukChat = defineStore('cuk-chat', () => {
     if (task.assigneeId === auth.user?.id) return globalTr.t('cuk.me');
     const ws = projects.byId.get(task.projectId)?.workspaceId;
     const member = ws ? projects.members[ws]?.find((m) => m.userId === task.assigneeId) : undefined;
-    return member ? handleOf(member) : '';
+    // Names only: an id or an address stands for nobody here, as in the members' list.
+    return member ? (cukMemberNames([member])[0] ?? '') : '';
   }
 
   // The skill names a scheduled agent task may name (scheduled-tasks spec, «Defaults → Skills»):
@@ -285,23 +301,56 @@ export const useCukChat = defineStore('cuk-chat', () => {
     });
   }
 
+  // The open findings of the selected workspace's projects, of every project here without one.
+  // Undefined when they cannot be read, or which of the workspace's projects are on this machine is
+  // not known yet: the prompt then says «невідомо», never «жодної».
+  async function findings(timeZone: string): Promise<CukFindings | undefined> {
+    const workspaceId = store.selectedWorkspaceId;
+    if (workspaceId && !store.snapshotReceived) return undefined;
+    const projectIds = analyticsProjectIds(
+      { workspaceId },
+      { projects: projects.projects, listRead: projects.listRead },
+      store.projectWorkspace,
+      store.projects.map((p) => p.id),
+    );
+    return api.findings({ projectIds, status: 'open' }).then(
+      (rows) => cukFindings(rows, projectName, timeZone),
+      () => undefined,
+    );
+  }
+
+  // A workspace's people; undefined when they cannot be read.
+  async function rosterOf(workspaceId: string): Promise<WorkspaceMember[] | undefined> {
+    return projects.members[workspaceId] ?? projects.loadMembers(workspaceId).catch(() => undefined);
+  }
+
   async function context(list: Place[]): Promise<CukChatAsk['context']> {
     // The board is read once per app run by whoever opens it first; a console asked «що на
     // дошці» before anybody did reads it here. The schedule list likewise, if the socket's
     // first read has not answered yet.
     const timeZone = machineTimeZone();
-    const [skills, setup] = await Promise.all([
+    const selectedWorkspace = store.selectedWorkspaceId;
+    const [skills, setup, found, roster] = await Promise.all([
       skillNames(),
       setupRows(list, timeZone),
+      findings(timeZone),
+      selectedWorkspace ? rosterOf(selectedWorkspace) : undefined,
       board.loaded ? undefined : board.load(),
       schedules.tasks ? undefined : schedules.load(),
     ]);
     const ws = store.selectedWorkspaceId;
     const pid = store.selectedProjectId;
-    const sessions = cukSessionRows(store.sessions, projectName, (id) => {
-      const phase = store.previews[id]?.phase;
-      return phase === 'starting' || phase === 'running';
-    });
+    const sessions = cukSessionRows(
+      store.sessions,
+      projectName,
+      (id) => {
+        const phase = store.previews[id]?.phase;
+        return phase === 'starting' || phase === 'running';
+      },
+      (s) => cukPrRows(s, prLoop.states[s.id], prLoop.repos[s.id], projectName),
+    );
+    const plan = cukPlanRows(lastSubscriptionUsage.value, timeZone, new Date());
+    const members = cukMemberNames(roster ?? []);
     const scoped = ws ? board.tasks.filter((t) => projects.byId.get(t.projectId)?.workspaceId === ws) : board.tasks;
     const cards = cukBoardRows(scoped, projectName, assigneeName);
     const local = new Map(store.projects.map((p) => [p.id, p]));
@@ -328,10 +377,13 @@ export const useCukChat = defineStore('cuk-chat', () => {
         : {}),
       now: formatZonedWall(new Date(), timeZone, true),
       timeZone,
-      schedules: cukScheduleRows(schedules.tasks ?? [], projectName),
+      schedules: cukScheduleRows(schedules.tasks ?? [], projectName, (reason) => globalTr.t(`cuk.schedule.reason.${reason}`)),
       skills,
       setup,
       advice: tipRows(list),
+      ...(found ? { findings: found } : {}),
+      ...(plan.length ? { plan } : {}),
+      ...(members.length ? { members } : {}),
     };
   }
 
@@ -582,6 +634,42 @@ export const useCukChat = defineStore('cuk-chat', () => {
     await go(s.synergy ? { name: 'synergy', query: { session: s.id } } : { name: 'agents' });
   }
 
+  // Who the card an action files goes to (docs/specs/2027-01-02-cuk-work-state-digest.md, decision 6):
+  // the operator unless a name is given. The name is looked up in the PROJECT's workspace, whose
+  // people are the only ones its cards can belong to; one nobody or several answer to is a refusal,
+  // never a card in the wrong queue. Nor does an agent start on somebody else's card: the launch
+  // claims the card for the operator and would fail with the card already filed.
+  async function assigneeOf(action: CukTaskAction, project: CloudProject, userId: string): Promise<{ id: string; name?: string } | { refusal: string }> {
+    const t = globalTr.t.bind(globalTr);
+    const name = action.assignee;
+    if (name === undefined || name.toLowerCase() === t('cuk.me').toLowerCase()) return { id: userId };
+    const roster = await rosterOf(project.workspaceId);
+    if (!roster) return { refusal: t('cuk.result.assigneeUnread', { assignee: name }) };
+    const member = findAssignee(roster, name);
+    if (!member) return { refusal: t('cuk.result.assigneeMissing', { assignee: name, project: project.name, known: cukMemberNames(roster).join(', ') || '—' }) };
+    if (action.kind === 'agent.start' && member.userId !== userId) return { refusal: t('cuk.result.assigneeLaunch', { assignee: handleOf(member) }) };
+    return { id: member.userId, name: handleOf(member) };
+  }
+
+  // What the transcript gets for an action that waits for «Виконати»: its card, naming the person the
+  // words resolved to, or the refusal when they resolve to none. A project that does not exist is the
+  // execution's own refusal.
+  async function propose(action: CukAction): Promise<void> {
+    const { current, result } = forAccount();
+    let shown = action;
+    const userId = auth.user?.id;
+    if ((action.kind === 'task.create' || action.kind === 'agent.start') && action.assignee !== undefined && userId) {
+      const project = findProjectByName(projects.projects, action.project);
+      const assignee = project ? await assigneeOf(action, project, userId) : undefined;
+      if (assignee && 'refusal' in assignee) {
+        result('warn', assignee.refusal);
+        return;
+      }
+      if (assignee?.name) shown = { ...action, assignee: assignee.name };
+    }
+    if (current()) push({ kind: 'card', id: entryId(), at: Date.now(), action: shown, state: 'pending' });
+  }
+
   // «Нова задача» from words: the card first, as the launcher does, so a failed launch loses
   // nothing — the card is on the board and can be run from there.
   async function runTask(action: CukTaskAction): Promise<void> {
@@ -601,7 +689,11 @@ export const useCukChat = defineStore('cuk-chat', () => {
       result('warn', globalTr.t('cuk.result.projectUnbound', { project: project.name }));
       return;
     }
-    // The card «Нова задача» on «Агенти» would start with (lib/task-editor.ts), assigned to me.
+    const assignee = await assigneeOf(action, project, userId);
+    if (!current()) return;
+    // Thrown, so the card goes back to waiting: the roster may be readable the next time.
+    if ('refusal' in assignee) throw new Error(assignee.refusal);
+    // The card «Нова задача» on «Агенти» would start with (lib/task-editor.ts).
     const created = await board.createTask(
       quickTaskInsert(
         'agents',
@@ -610,6 +702,7 @@ export const useCukChat = defineStore('cuk-chat', () => {
           title: action.title ?? taskNameFromText(action.task),
           text: action.task,
           mode: action.deepAnalysis ? 'deepAnalysis' : action.marketer ? 'marketer' : 'task',
+          assigneeId: assignee.id,
         },
         local,
         userId,
@@ -625,7 +718,8 @@ export const useCukChat = defineStore('cuk-chat', () => {
       return;
     }
     if (action.kind === 'task.create') {
-      result('info', globalTr.t('cuk.result.cardCreated', { title: created.title, project: project.name }));
+      const line = { title: created.title, project: project.name };
+      result('info', assignee.name ? globalTr.t('cuk.result.cardCreatedFor', { ...line, assignee: assignee.name }) : globalTr.t('cuk.result.cardCreated', line));
       return;
     }
     const native = nativeRuntimeFor(defaultLaunchMode(auth.provider, { synergy: !!created.synergyBranch }));
@@ -729,7 +823,7 @@ export const useCukChat = defineStore('cuk-chat', () => {
       // one after the other. A stopped turn carries none.
       for (const action of reply.actions) {
         if (!current()) return;
-        if (cukNeedsConfirm(action, scheduleKindOf)) push({ kind: 'card', id: entryId(), at: Date.now(), action, state: 'pending' });
+        if (cukNeedsConfirm(action, scheduleKindOf)) await propose(action);
         else await runNow(action);
       }
     } catch (e) {

@@ -56,6 +56,7 @@ vi.mock('../src/stores/auth', async () => {
 vi.mock('../src/stores/app-update', () => ({ APP_VERSION: '1' }));
 vi.mock('../src/stores/advice', () => ({ useAdvice: () => ({ list: [] }) }));
 vi.mock('../src/stores/schedules', () => ({ useSchedules: () => ({ tasks: [] }) }));
+vi.mock('../src/stores/pr-loop', () => ({ usePrLoop: () => ({ states: {}, repos: {} }) }));
 const tracker = { integration: null, integrations: [], activeId: null, tokenPresent: false, issues: [] };
 vi.mock('../src/stores/jira', () => ({ useJira: () => tracker }));
 vi.mock('../src/stores/plane', () => ({ usePlane: () => tracker }));

@@ -4940,6 +4940,16 @@ and says when an assistant is thinking, has answered, or there are new notificat
   then goes to a new assistant together with the last 8 messages, yours and its own, up to 2000
   characters each: text only, no files and no results of its actions. A quiet line above your
   message says that it restarted. (Spec: `docs/specs/2026-12-31-chat-history-after-restart.md`.)
+- **It knows the state of the work.** «Що горить?» is answered from the sessions and also from their
+  pull requests (the CI, the review's decision, new comments, a conflict, merged or closed, a
+  «Петля після ПР» that waits for you), from how each scheduled task's last run ended and why, and
+  from the open findings: of the selected workspace, or of every project here when none is selected, the
+  newest 20 by title and the rest as a count per kind. «Скільки лишилось ліміту?» is answered
+  from the plan's windows, the same figures as the chip at the bottom left, with each reset in
+  your time. What Kermanych has not read — no token for the Git host, a provider that reports no
+  limits — it calls unknown. All of this is for reading: filing or dismissing a finding, answering a
+  review, rerunning a CI or merging stays with you, and ЦУК opens the place.
+  (Spec: `docs/specs/2027-01-02-cuk-work-state-digest.md`.)
 - **What it does.** Answers about the state («хто чекає на мою відповідь?», «що впало?», «що на
   дошці?», «що доналаштувати в цьому проєкті?», «що порадиш спробувати?»); opens a tab, the findings
   of every project on «Дошка» (this clears the selection above), a section of «ШІ-команда» or Менеджмент, the «Посіпака» or «Тестувальник» page, the
@@ -4970,6 +4980,12 @@ and says when an assistant is thinking, has answered, or there are new notificat
   launch, a card, a message, stop, resume, restart, archive, unarchive, preview — appears as a card
   under the answer: what will happen, the text editable, «Виконати» / «Скасувати». The line that
   says what happened is written by the app after the call answered, never by the model.
+- **A card for someone else.** «Заведи картку … на Олю» files it with that assignee: a member of
+  the project's workspace, by the name the board shows or by a first name only one of them has; the
+  card under the answer names the person before you press «Виконати». A name nobody or several
+  people have files nothing, and the line says who is there. Without a name the card is yours. An
+  agent starts only on your own card, as in «Нова задача», so «запусти агента, виконавець — Оля» is
+  refused.
 - **What it does not do.** Nothing irreversible: deleting a session or a card, finish, a pull
   request, a merge, risks, release notes, Jira. Asked for one, it opens the screen with the button
   and names it. The one deletion it offers is a scheduled task of yours, and only on a card.

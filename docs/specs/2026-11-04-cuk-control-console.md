@@ -4,6 +4,8 @@
 >
 > Decision 11 is extended by docs/specs/2026-11-15-faster-assistant-answers.md: ЦУК also pins low thinking effort, streams its answer and can be stopped.
 >
+> Decisions 3 and 5 are extended by docs/specs/2027-01-02-cuk-work-state-digest.md: the digest also carries the open findings, the plan's windows, the pull requests and the schedule's last results, and a card can name its assignee.
+>
 > Decisions 2, 9 and 10 are amended by docs/specs/2026-11-16-research-mode.md: the accordion holds three panels (ЦУК, «Дослідження» for every role, the Менеджмент assistant for managers), each panel keeps its own composer, and the window opens on the panel used last.
 
 - **Branch:** `feature/redesign-avatar-control-console`
