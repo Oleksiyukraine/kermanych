@@ -680,7 +680,8 @@ socket event), `GET /api/git/clone/:jobId`, `POST /api/git/clone/:jobId/cancel`,
 token is only ever in the request body). A clone authenticates the way a «Синергія» push does: the
 token reaches git as a credential helper through the environment, never in the URL, the command
 line or the clone's `origin`; the username it pairs with is the provider's (`x-access-token`,
-`oauth2`, `x-token-auth`).
+`oauth2`, `x-token-auth`). The helper answers for the scheme and host of the remote's URL alone, so a
+redirect to another host does not get the token.
 
 **The git provider belongs to the project** (spec: `docs/specs/2026-12-07-git-providers.md`). It
 is read from the project's remote — `github.com`, a host starting with `gitlab.`, `bitbucket.org` —
@@ -1744,7 +1745,13 @@ reached, or cannot reach the cloud to check the token (`503`), signs nobody out.
 The API's socket.io stream of session events (the default namespace: a snapshot on connect,
 then every session's live updates) admits a handshake only with that same signed-in bearer
 (`auth: { token }`), like the `/terminal` and `/device` namespaces; anything else is refused
-with `unauthorized`. A preview API (`KERMANYCH_PREVIEW`) admits everyone, as its REST routes do.
+with `unauthorized`.
+
+A preview API (`KERMANYCH_PREVIEW=1`) has no sign-in and accepts only its own page, over REST and
+over the sockets: the `Origin` must be `http://localhost:<port>` or `http://127.0.0.1:<port>`, where
+the port is `KERMANYCH_PREVIEW_WEB_PORT`. Anything else gets `401` (a socket: `unauthorized`), and
+without that variable every request does. To call it from a terminal, send the header yourself:
+`curl -H 'Origin: http://localhost:<web port>' http://127.0.0.1:<api port>/api/projects`.
 
 > **Note:** `better-sqlite3` v13 and `node-pty` 1.1 ship N-API prebuilt binaries, so
 > switching Node versions (≥22.12) needs no rebuild.
@@ -2662,12 +2669,17 @@ their ports, ▶ / ◼, ↻ (restart), **Змінні**, **Логи** and, while
     "setup": "cd kermanych && pnpm install && pnpm --filter '@kermanych/ui^...' build",
     "services": [
       { "name": "api", "command": "cd kermanych && pnpm --filter @kermanych/api start",
-        "env": { "KERMANYCH_DB": "${PREVIEW_DIR}/kermanych.sqlite", "KERMANYCH_SEED": "1", "KERMANYCH_PREVIEW": "1" } },
+        "env": { "KERMANYCH_DB": "${PREVIEW_DIR}/kermanych.sqlite", "KERMANYCH_SEED": "1",
+                 "KERMANYCH_SKILLS_HOME": "${PREVIEW_DIR}/home",
+                 "KERMANYCH_PREVIEW": "1", "KERMANYCH_PREVIEW_WEB_PORT": "${PORT_WEB}" } },
       { "name": "web", "open": true, "command": "cd kermanych && pnpm --filter @kermanych/ui exec quasar dev",
         "env": { "VITE_API_BASE": "http://localhost:${PORT_API}/api", "VITE_KERMANYCH_PREVIEW": "1" } }
     ]
   }
   ```
+
+  Its api keeps its database and everything else of `~/.kermanych` (dictation models, screenshots,
+  schedules, …) in the preview's own directory, and accepts requests only from the preview's page.
 
   - `setup` (optional) runs before the services on every start, so it must be idempotent; it
     has 20 minutes.
@@ -2824,7 +2836,9 @@ before.
 
   gitlab.com and Bitbucket sign in only in the desktop app (the browser build has no loopback).
 - **Which token a project uses.** Its own `GIT_TOKEN` when it has one, always. Otherwise the
-  connected account of its provider, when its remote is on github.com, gitlab.com or bitbucket.org.
+  connected account of its provider, when its remote is on github.com, gitlab.com or bitbucket.org
+  (an https remote by its exact host; a remote Kermanych cannot read as a repository there gets no
+  account).
   Otherwise nothing, as before (a GitHub project's PR tools still fall back to `gh auth token`).
   Nothing switches by itself: to move a project to the account, remove its `GIT_TOKEN` in the
   project's settings → «Git». That pane says what the project works with now — `GIT_TOKEN`, the
@@ -2853,6 +2867,9 @@ Routes: `GET /api/git-accounts`, `POST /api/git-accounts/github/device`,
 `PUT /api/git-accounts/:provider` (`{ code }`, gitlab and bitbucket), `DELETE /api/git-accounts/:provider`,
 `GET /api/projects/:id/git-source`. The wizard's `POST /api/git-host/token-check`, `/api/git-host/repos`,
 `/api/git/remote-head` and `/api/git/clone` take `{ provider, account: true }` instead of a token.
+The last two accept it only for an `https://` URL on the provider's own host, and answer any other
+URL with 400 `git_account_host_mismatch`; the wizard reads such a URL without credentials, like a
+public repository.
 
 **Setting it up on another Supabase project** (the team's already has it): the three registrations
 are Kermanych's own and their public ids are compiled in (`GIT_APPS` in

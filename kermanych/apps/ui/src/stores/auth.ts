@@ -286,7 +286,7 @@ export const useAuth = defineStore('auth', () => {
   async function init(): Promise<void> {
     if (initialized) return ready;
     initialized = true;
-    // A preview never signs in: its api admits every request as this demo user, and no
+    // A preview never signs in: its api admits this page's requests as this demo user, and no
     // OAuth redirect can come back to its random port (lib/preview.ts). Adopt that user
     // and stop — the Supabase client is left untouched (no session to read, no token to
     // hand over), and deliberately no 401 handler is installed: a preview must never

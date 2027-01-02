@@ -159,6 +159,23 @@ export type GitCredentialSource =
   | { kind: "none"; provider?: GitProvider; accountAvailable: boolean };
 
 /** The hosts Kermanych's registrations live on: a self-managed GitLab keeps `GIT_TOKEN` (decision 7). */
-export function accountHostOf(provider: GitProvider, host: string | undefined): boolean {
-  return (host ?? GIT_PROVIDER_DEFAULT_HOST[provider]) === GIT_PROVIDER_DEFAULT_HOST[provider];
+export function accountHostOf(provider: GitProvider, host: string): boolean {
+  return host === GIT_PROVIDER_DEFAULT_HOST[provider];
+}
+
+/**
+ * Whether the connected account of `provider` may authenticate git to `url`: an https URL whose
+ * literal host is the provider's own (docs/specs/2027-01-02-restrict-git-token-to-provider-host.md).
+ * The account's token goes to whatever host this accepts, so unlike `parseRemote` it folds no ssh
+ * alias and no `www.`. It also refuses what `new URL` and git read differently: for
+ * `https://github.com\@evil.example/x.git` the former says github.com and git connects to evil.example.
+ */
+export function accountServesUrl(provider: GitProvider, url: string): boolean {
+  const s = url.trim();
+  if (!/^https:\/\/[^\s\\]+$/i.test(s)) return false;
+  try {
+    return accountHostOf(provider, new URL(s).hostname);
+  } catch {
+    return false;
+  }
 }
