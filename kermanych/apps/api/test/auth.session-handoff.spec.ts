@@ -2,14 +2,14 @@ import "reflect-metadata";
 import { Module, type INestApplication } from "@nestjs/common";
 import { APP_GUARD, NestFactory, Reflector } from "@nestjs/core";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import type { SupabaseClient } from "@supabase/supabase-js";
+import { AuthRetryableFetchError, type SupabaseClient } from "@supabase/supabase-js";
 import { RegistryService } from "../src/registry/registry.service";
 import { AuthService, type CloudClientFactory } from "../src/auth/auth.service";
 import { SupabaseAuthGuard } from "../src/auth/auth.guard";
 import { AuthController } from "../src/auth/auth.controller";
 import { DEV_UI_ORIGINS, setUiProof, uiProofFor, UI_KEY_HEADER } from "../src/auth/ui-proof";
 
-// POST /api/auth/session is the api's one @Public() route, and the api answers CORS `*`.
+// POST and DELETE /api/auth/session are the api's @Public() routes, and the api answers CORS `*`.
 // Every token below verifies (the stub stands in for the project's JWKS): what decides is
 // only whether the request proves it comes from the app's own ui.
 
@@ -27,6 +27,8 @@ function jwt(sub: string, ttl: number): string {
 const OPERATOR = jwt("u-operator", 3600);
 const OPERATOR_ROTATED = jwt("u-operator", 7200);
 const ATTACKER = jwt("u-attacker", 3600);
+// The cloud does not answer when this one is verified.
+const UNVERIFIABLE = jwt("u-operator", 9000);
 const USERS: Record<string, string> = {
   [OPERATOR]: "u-operator",
   [OPERATOR_ROTATED]: "u-operator",
@@ -37,6 +39,7 @@ const factory: CloudClientFactory = () =>
   ({
     auth: {
       getClaims: async (token?: string) => {
+        if (token === UNVERIFIABLE) return { data: null, error: new AuthRetryableFetchError("fetch failed", 0) };
         const sub = token ? USERS[token] : undefined;
         if (!sub) return { data: null, error: { message: "invalid JWT" } };
         return { data: { claims: { sub }, header: { alg: "ES256" }, signature: new Uint8Array() }, error: null };
@@ -47,7 +50,7 @@ const factory: CloudClientFactory = () =>
 const KEY = "a".repeat(64);
 const EVIL = "https://evil.example";
 
-describe("POST /auth/session over HTTP", () => {
+describe("/auth/session over HTTP", () => {
   let app: INestApplication;
   let base: string;
   let auth: AuthService;
@@ -87,6 +90,7 @@ describe("POST /auth/session over HTTP", () => {
     });
 
   const whoAmI = (token: string) => fetch(`${base}/auth/session`, { headers: { authorization: `Bearer ${token}` } });
+  const signOut = (headers: Record<string, string> = {}) => fetch(`${base}/auth/session`, { method: "DELETE", headers });
 
   it("refuses a foreign page establishing a session on a signed-out api", async () => {
     const r = await handoff(ATTACKER, { origin: EVIL });
@@ -129,6 +133,31 @@ describe("POST /auth/session over HTTP", () => {
     expect((await handoff(ATTACKER, { [UI_KEY_HEADER]: KEY })).status).toBe(201);
     expect(auth.current()?.userId).toBe("u-attacker");
     expect((await whoAmI(OPERATOR)).status).toBe(401);
+  });
+
+  it("answers 400 to a token the cloud refuses and 503 when it could not be asked", async () => {
+    expect((await handoff("garbage", { [UI_KEY_HEADER]: KEY })).status).toBe(400);
+    expect((await handoff(UNVERIFIABLE, { [UI_KEY_HEADER]: KEY })).status).toBe(503);
+    expect(auth.current()).toBeUndefined();
+  });
+
+  it("signs out on the current bearer, or on the ui's key with a bearer it no longer knows", async () => {
+    expect((await handoff(OPERATOR, { [UI_KEY_HEADER]: KEY })).status).toBe(201);
+    expect((await signOut({ authorization: `Bearer ${OPERATOR}` })).status).toBe(200);
+    expect(auth.current()).toBeUndefined();
+
+    expect((await handoff(OPERATOR, { [UI_KEY_HEADER]: KEY })).status).toBe(201);
+    expect((await signOut({ authorization: `Bearer ${OPERATOR_ROTATED}`, [UI_KEY_HEADER]: KEY })).status).toBe(200);
+    expect(auth.current()).toBeUndefined();
+    expect((await whoAmI(OPERATOR)).status).toBe(401);
+  });
+
+  it("refuses a sign-out without a proof, and the session stays", async () => {
+    expect((await handoff(OPERATOR, { [UI_KEY_HEADER]: KEY })).status).toBe(201);
+    expect((await signOut()).status).toBe(403);
+    expect((await signOut({ origin: EVIL, authorization: `Bearer ${ATTACKER}` })).status).toBe(403);
+    expect((await signOut({ [UI_KEY_HEADER]: "b".repeat(64) })).status).toBe(403);
+    expect((await whoAmI(OPERATOR)).status).toBe(200);
   });
 
   it("a standalone api trusts the dev ui's origin and nothing else", async () => {

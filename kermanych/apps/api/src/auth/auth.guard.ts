@@ -13,7 +13,7 @@ type GuardedRequest = {
 export const PREVIEW_USER = "preview";
 
 // The token of an `Authorization: Bearer <token>` header, if any. Shared with
-// POST /api/auth/session, where the current bearer proves the caller is the ui.
+// POST and DELETE /api/auth/session, where the current bearer proves the caller is the ui.
 export function bearerToken(headers: Record<string, string | string[] | undefined>): string | undefined {
   const raw = headers.authorization ?? headers.Authorization;
   const header = Array.isArray(raw) ? raw[0] : raw;

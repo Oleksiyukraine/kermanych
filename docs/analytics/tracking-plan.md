@@ -80,7 +80,7 @@ Bitbucket і бачить порожній застосунок, доки не �
 | `sign_in_failed` | `pages/LoginPage.vue` (`signIn`, catch) | `provider`, `error` (очищений текст) | 1, 5 |
 | `sign_in_completed` | `router/index.ts` (watcher `auth.user`; повернення OAuth у веб-збірці) | `provider` | 1, 2 |
 | `signed_out` | `stores/auth.ts` (`apply(null)`) | — | — |
-| `session_expired` | `stores/auth.ts` (обробник 401) | — | 5 |
+| `session_expired` | `stores/auth.ts` (`expire`: локальний api відмовив і в повторній передачі сесії після 401) | — | 5 |
 | `ai_provider_chosen` | `stores/auth.ts` (`chooseProvider`) | `provider`, `first_run` | 1 |
 | `runtime_check_failed` | `components/onboarding/ProviderTools.vue` (гейт), `layouts/MainLayout.vue` (пілюля в шапці) | `code`, `where`, `missing_tools`, `provider` (див. нижче) | 1, 5 |
 | `welcome_screen_viewed` | `components/onboarding/WelcomeScreen.vue` | `state` (`offline`/`no-workspace`/`no-project`/`connect`) | 1, 2 |

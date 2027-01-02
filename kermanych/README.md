@@ -1729,12 +1729,18 @@ do: they resolve through `main: dist/index.js` and `dist/` is gitignored. Runnin
 `vitest run` in a fresh worktree instead fails with «Failed to resolve entry for package»
 until you run `pnpm --filter '@kermanych/ui^...' build` once.
 
-Only the app's own UI can hand the API a signed-in session (`POST /api/auth/session`, the one
-route without a bearer). The API accepts the handoff when it carries the current bearer (a
-token refresh), the desktop app's per-launch key, or — for a standalone `pnpm dev:api` — an
+Only the app's own UI can hand the API a signed-in session (`POST /api/auth/session`) and end it
+(`DELETE /api/auth/session`). These are the two routes the API opens without a bearer it knows.
+It accepts them when they carry the current bearer (a token refresh, a sign-out), the desktop
+app's per-launch key, or — for a standalone `pnpm dev:api` — an
 `Origin` of `http://localhost:5317` / `http://127.0.0.1:5317`. Any other page in your
 browser gets `403`, even with a valid Supabase token. If you serve the dev UI from another
 origin, list it in `KERMANYCH_UI_ORIGINS` (comma-separated) for the API.
+
+When the API answers `401` to the token the UI holds (a sleep cut a token refresh, the API was
+restarted without its session), the UI hands its current session over again and repeats the
+request. It signs you out only when the API refuses that handoff too; an API that cannot be
+reached, or cannot reach the cloud to check the token (`503`), signs nobody out.
 
 The API's socket.io stream of session events (the default namespace: a snapshot on connect,
 then every session's live updates) admits a handshake only with that same signed-in bearer
@@ -5152,7 +5158,10 @@ else sees them and nothing is written to the cloud apart from a run's hidden boa
 - **Limits.** One run per occurrence; an occurrence that comes while the previous run of the same
   task is still going is skipped. A project run takes an agent slot and waits in the queue like any
   launch; the precondition checks (signed in, every project bound here, skills found) fail it
-  before anything is spent. The latest 50 runs per task and 200 slips are kept.
+  before anything is spent. A launch the network broke, or one whose sign-in token had expired, is
+  tried again after 1, 2 and 5 minutes. If it still fails, the slip says there was no connection to the
+  cloud — or that you are not signed in, when the token expired over 5 minutes ago and nothing
+  refreshed it. The latest 50 runs per task and 200 slips are kept.
 
 ## The Менеджмент tab and its assistant
 

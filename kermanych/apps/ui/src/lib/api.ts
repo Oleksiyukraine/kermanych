@@ -137,15 +137,16 @@ const BASE =
   'http://localhost:4317/api';
 
 // The local API is guarded by SupabaseAuthGuard: every route except
-// POST /auth/session needs the user's Supabase access token. boot/supabase.ts
+// /auth/session needs the user's Supabase access token. boot/supabase.ts
 // pushes the token in here on every auth state change, so this module never
 // imports the auth store (that would be circular: store → api → store).
 let authToken: string | undefined;
-let onUnauthorized: (() => void) | undefined;
+let onUnauthorized: (() => Promise<boolean>) | undefined;
 
-// POST /auth/session itself is accepted only from this ui (apps/api/src/auth/ui-proof.ts):
+// POST and DELETE /auth/session are accepted only from this ui (apps/api/src/auth/ui-proof.ts):
 // with the current bearer, the desktop app's per-launch key (`UI_KEY` below), or — the web
 // build — from the dev ui's own origin, which the browser sets.
+const AUTH_SESSION = '/auth/session';
 const UI_KEY: Record<string, string> =
   typeof window !== 'undefined' && window.kermanych?.uiKey ? { 'x-kermanych-ui-key': window.kermanych.uiKey } : {};
 
@@ -159,7 +160,10 @@ export function getAuthToken(): string | undefined {
   return authToken;
 }
 
-export function setUnauthorizedHandler(fn: () => void): void {
+// What a 401 on the token the ui still holds runs (stores/auth.ts `renewHandoff`): it hands the
+// session over again and resolves `true` when the api took it, so the request is worth
+// repeating. It never rejects.
+export function setUnauthorizedHandler(fn: () => Promise<boolean>): void {
   onUnauthorized = fn;
 }
 
@@ -174,7 +178,11 @@ function authHeaders(json: boolean, token: string | undefined): Record<string, s
 // the ui has since replaced — a refresh handed over while the request was in flight, or
 // a sign-out followed by a new sign-in — says nothing about the CURRENT session and must
 // not end it. Only the guard answers 401 (integration-token refusals are 403), so the
-// handler never ran and re-sending once with the current token is safe for any method.
+// handler never ran and re-sending with the current token is safe for any method.
+//
+// A 401 on the token the ui STILL holds means the api lost track of it (a handoff a sleep
+// broke, an api restarted with a cleared cache): the session is handed over once and the request
+// repeated once, whatever it answers. The handoff's own route is left out: it would wait on itself.
 async function send(
   method: string,
   path: string,
@@ -195,15 +203,19 @@ async function send(
       used = authToken;
       r = await attempt(used);
     }
+    if (r.status === 401 && used === authToken && path !== AUTH_SESSION && (await onUnauthorized?.())) {
+      r = await attempt(authToken);
+    }
   } catch (e) {
     // Never reached the local api (it is down or restarting): status 0 in the analytics.
     trackApiFailure(method, path, 0);
     throw e;
   }
   if (!r.ok) {
-    const err = await toError(r, used);
-    // A 401 is reported as `session_expired` by the handler it triggers (stores/auth.ts).
-    if (r.status !== 401) trackApiFailure(method, path, r.status, err instanceof ApiError ? err.code : undefined);
+    const err = await toError(r);
+    // A 401 shows in the analytics through the handoff it triggers: as `session_expired` when the
+    // api refuses the session (stores/auth.ts), as that request's own failure otherwise.
+    if (r.status !== 401) trackApiFailure(method, path, r.status, err.code);
     throw err;
   }
   return r;
@@ -219,19 +231,21 @@ export type TriageDecision = 'confirm' | 'undo' | 'reject';
 // line (falling back to `serverMessage` for an unknown code), so every existing `e.message`
 // call site shows localized prose with no change; `code`/`serverMessage` stay available.
 // `body` is the parsed error body, for a route that answers more than a message (a test run's
-// `refusal`).
+// `refusal`). `status` is the HTTP status; absent on an error a stream reported.
 export class ApiError extends Error {
   readonly code: ApiErrorCode | undefined;
   readonly params: ApiErrorParams | undefined;
   readonly serverMessage: string;
   readonly body: Record<string, unknown> | undefined;
-  constructor(message: string, serverMessage: string, code?: ApiErrorCode, params?: ApiErrorParams, body?: Record<string, unknown>) {
+  readonly status: number | undefined;
+  constructor(message: string, serverMessage: string, code?: ApiErrorCode, params?: ApiErrorParams, body?: Record<string, unknown>, status?: number) {
     super(message);
     this.name = 'ApiError';
     this.serverMessage = serverMessage;
     this.code = code;
     this.params = params;
     this.body = body;
+    this.status = status;
   }
 }
 
@@ -242,7 +256,7 @@ export class TestRunRefusedError extends ApiError {
     e: ApiError,
     readonly refusal: TestRunRefusal,
   ) {
-    super(e.message, e.serverMessage, e.code, e.params, e.body);
+    super(e.message, e.serverMessage, e.code, e.params, e.body, e.status);
     this.name = 'TestRunRefusedError';
   }
 }
@@ -250,11 +264,7 @@ export class TestRunRefusedError extends ApiError {
 // Turn a non-2xx Response into an ApiError. Nest error bodies look like
 // { statusCode, message, error } — or, from a coded refusal, { code, message, params };
 // message may be a string or an array of validation strings. Fall back to statusText.
-async function toError(r: Response, used: string | undefined): Promise<Error> {
-  // 401 means the api no longer trusts the token we are STILL holding (another
-  // machine signed out, api restarted with a cleared cache). A refusal of a token we
-  // have already replaced is stale news — see send().
-  if (r.status === 401 && used === authToken) onUnauthorized?.();
+async function toError(r: Response): Promise<ApiError> {
   const text = await r.text();
   let serverMessage = r.statusText || `HTTP ${r.status}`;
   let code: ApiErrorCode | undefined;
@@ -277,7 +287,7 @@ async function toError(r: Response, used: string | undefined): Promise<Error> {
       serverMessage = text;
     }
   }
-  return new ApiError(localizeError(globalTr, code, params, serverMessage), serverMessage, code, params, parsed);
+  return new ApiError(localizeError(globalTr, code, params, serverMessage), serverMessage, code, params, parsed, r.status);
 }
 
 async function post<T>(path: string, body: unknown): Promise<T> {
@@ -1665,16 +1675,18 @@ export const api = {
   mergeBranch: (id: string, summary?: string): Promise<{ merged: boolean }> =>
     post<{ merged: boolean }>(`/sessions/${id}/merge`, { summary }),
 
-  // Token handoff to the local api. POST is @Public() on the server (the UI has
-  // no bearer to present yet) but carries the ui's proof (`UI_KEY` above); DELETE and
-  // GET are guarded like everything else.
+  // Token handoff to the local api, and its end. Both are @Public() on the server (the api may
+  // not know the bearer: none yet, or one it has forgotten) but carry the ui's proof
+  // (`UI_KEY` above).
   authSession: async (accessToken: string): Promise<{ userId: string; githubUsername?: string }> =>
-    (await (await send('POST', '/auth/session', { json: { accessToken } }, UI_KEY)).json()) as {
+    (await (await send('POST', AUTH_SESSION, { json: { accessToken } }, UI_KEY)).json()) as {
       userId: string;
       githubUsername?: string;
     },
 
-  clearAuthSession: (): Promise<void> => del('/auth/session'),
+  clearAuthSession: async (): Promise<void> => {
+    await send('DELETE', AUTH_SESSION, undefined, UI_KEY);
+  },
 
   // Is omp usable on THIS machine (installed and signed in)? omp runs «Керманич» and every
   // headless AI function, whatever the provider. `code` is a NoticeCode the caller localizes;

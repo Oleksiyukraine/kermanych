@@ -83,12 +83,18 @@ export const LAUNCH_CALL_TIMEOUT_MS = 30_000;
 // while the occurrence's catch-up window lasts.
 export const LAUNCH_RETRY_MS = [60_000, 120_000, 300_000] as const;
 
+// How long past its expiry a token may still be one the window is about to refresh. The ui
+// refreshes 90 s before the expiry, looks every 30 s, and waits 60 s after a refresh that failed
+// (auth-js): a token older than this, on a machine awake all that time, has nobody to refresh it.
+export const TOKEN_REFRESH_GRACE_MS = 5 * 60_000;
+
 // How long the wake gate waits for the cloud to answer.
 const REACH_TIMEOUT_MS = 10_000;
 
 // The launch errors another try can cure: the network not up yet after a wake, a request a sleep
 // cut, a token the window has not refreshed yet.
 const TRANSIENT = /fetch failed|timed out|network|ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH|socket hang up|JWT expired/i;
+const TOKEN_EXPIRED = /JWT expired/i;
 
 // `call`, or a rejection once LAUNCH_CALL_TIMEOUT_MS passes; `late` gets what a call that timed
 // out returns after all (a card filed late is deleted).
@@ -555,8 +561,9 @@ export class ScheduleService implements OnModuleInit, OnModuleDestroy {
   // share a workspace). A launch that throws deletes the card, so a failing daily task fills no
   // backlog.
   // A cloud call that does not answer times out; a launch that failed on the network or an
-  // expired token waits in `pending` for another try (retryLater), and fails as `offline` once
-  // the tries or the catch-up window run out.
+  // expired token waits in `pending` for another try (retryLater). Once the tries or the catch-up
+  // window run out it fails as `not_signed_in` when nobody refreshes the token (signInLost), else
+  // as `offline`.
   private async runProject(t: ScheduleRow, run: ScheduleRun, late: boolean): Promise<void> {
     const user = this.auth.current();
     if (!user) return this.fail(t, run, late, "not_signed_in");
@@ -609,8 +616,18 @@ export class ScheduleService implements OnModuleInit, OnModuleDestroy {
       if (cardId) await discardTask(client, cardId).catch((e: unknown) => console.warn(`[schedules] could not delete card ${cardId}: ${(e as Error).message}`));
       const transient = TRANSIENT.test(message);
       if (transient && this.retryLater(t, run, late)) return;
+      if (TOKEN_EXPIRED.test(message) && this.signInLost()) return this.fail(t, run, late, "not_signed_in", message);
       this.fail(t, run, late, transient ? "offline" : "launch_failed", message);
     }
+  }
+
+  // Whether the token the cloud called expired is one nobody refreshes: expired longer than
+  // TOKEN_REFRESH_GRACE_MS ago, with the machine awake ever since. A session without a known
+  // expiry is not judged.
+  private signInLost(): boolean {
+    const since = Date.now() - TOKEN_REFRESH_GRACE_MS;
+    const expiresAt = this.auth.current()?.expiresAt;
+    return expiresAt !== undefined && Date.parse(expiresAt) < since && !this.wake.sleptSince(since);
   }
 
   // The next try of a launch that failed on the network, after LAUNCH_RETRY_MS. `false` when the
