@@ -3,7 +3,7 @@ import { Module, type INestApplication } from "@nestjs/common";
 import { NestFactory } from "@nestjs/core";
 import { Subject } from "rxjs";
 import { io, type Socket } from "socket.io-client";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { AuthService } from "../src/auth/auth.service";
 import { RegistryService } from "../src/registry/registry.service";
 import { SupervisorService } from "../src/supervisor/supervisor.service";
@@ -43,18 +43,20 @@ describe("the events socket (default namespace)", () => {
 
   afterEach(() => {
     for (const s of sockets.splice(0)) s.disconnect();
+    vi.unstubAllEnvs();
   });
 
   afterAll(async () => {
     await app?.close();
   });
 
-  function socket(token: string | undefined, transport: "websocket" | "polling" = "websocket"): Socket {
+  function socket(token: string | undefined, transport: "websocket" | "polling" = "websocket", origin?: string): Socket {
     const s = io(base, {
       auth: token === undefined ? {} : { token },
       transports: [transport],
       forceNew: true,
       reconnection: false,
+      ...(origin ? { extraHeaders: { origin } } : {}),
     });
     sockets.push(s);
     return s;
@@ -71,6 +73,16 @@ describe("the events socket (default namespace)", () => {
     for (const transport of ["websocket", "polling"] as const) {
       await expect(nextEvent(socket(undefined, transport))).rejects.toThrow("unauthorized");
       await expect(nextEvent(socket("someone-elses-token", transport))).rejects.toThrow("unauthorized");
+    }
+  });
+
+  it("in a preview api admits only the preview's own page, on either transport", async () => {
+    vi.stubEnv("KERMANYCH_PREVIEW", "1");
+    vi.stubEnv("KERMANYCH_PREVIEW_WEB_PORT", "5999");
+    for (const transport of ["websocket", "polling"] as const) {
+      expect(await nextEvent(socket(undefined, transport, "http://localhost:5999"))).toMatchObject({ type: "snapshot" });
+      await expect(nextEvent(socket(undefined, transport, "http://evil.example"))).rejects.toThrow("unauthorized");
+      await expect(nextEvent(socket(TOKEN, transport))).rejects.toThrow("unauthorized");
     }
   });
 
