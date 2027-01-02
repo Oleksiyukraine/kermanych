@@ -680,7 +680,8 @@ socket event), `GET /api/git/clone/:jobId`, `POST /api/git/clone/:jobId/cancel`,
 token is only ever in the request body). A clone authenticates the way a «Синергія» push does: the
 token reaches git as a credential helper through the environment, never in the URL, the command
 line or the clone's `origin`; the username it pairs with is the provider's (`x-access-token`,
-`oauth2`, `x-token-auth`).
+`oauth2`, `x-token-auth`). The helper answers for the scheme and host of the remote's URL alone, so a
+redirect to another host does not get the token.
 
 **The git provider belongs to the project** (spec: `docs/specs/2026-12-07-git-providers.md`). It
 is read from the project's remote — `github.com`, a host starting with `gitlab.`, `bitbucket.org` —
@@ -2818,7 +2819,9 @@ before.
 
   gitlab.com and Bitbucket sign in only in the desktop app (the browser build has no loopback).
 - **Which token a project uses.** Its own `GIT_TOKEN` when it has one, always. Otherwise the
-  connected account of its provider, when its remote is on github.com, gitlab.com or bitbucket.org.
+  connected account of its provider, when its remote is on github.com, gitlab.com or bitbucket.org
+  (an https remote by its exact host; a remote Kermanych cannot read as a repository there gets no
+  account).
   Otherwise nothing, as before (a GitHub project's PR tools still fall back to `gh auth token`).
   Nothing switches by itself: to move a project to the account, remove its `GIT_TOKEN` in the
   project's settings → «Git». That pane says what the project works with now — `GIT_TOKEN`, the
@@ -2847,6 +2850,9 @@ Routes: `GET /api/git-accounts`, `POST /api/git-accounts/github/device`,
 `PUT /api/git-accounts/:provider` (`{ code }`, gitlab and bitbucket), `DELETE /api/git-accounts/:provider`,
 `GET /api/projects/:id/git-source`. The wizard's `POST /api/git-host/token-check`, `/api/git-host/repos`,
 `/api/git/remote-head` and `/api/git/clone` take `{ provider, account: true }` instead of a token.
+The last two accept it only for an `https://` URL on the provider's own host, and answer any other
+URL with 400 `git_account_host_mismatch`; the wizard reads such a URL without credentials, like a
+public repository.
 
 **Setting it up on another Supabase project** (the team's already has it): the three registrations
 are Kermanych's own and their public ids are compiled in (`GIT_APPS` in

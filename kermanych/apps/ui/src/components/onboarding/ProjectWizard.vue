@@ -278,7 +278,7 @@
         <KBtn variant="ghost" @click="close()">{{ t('onboarding.wizard.close') }}</KBtn>
         <KBtn v-if="failure.stage === 'clone'" variant="ghost" @click="step = 'place'">{{ t('onboarding.wizard.back') }}</KBtn>
         <KBtn v-if="failure.authFailed" :variant="failure.app ? 'ghost' : 'primary'" @click="toToken()">
-          {{ useAccount ? t('onboarding.wizard.create.useToken') : t('onboarding.wizard.create.toToken') }}
+          {{ accountServesClone ? t('onboarding.wizard.create.useToken') : t('onboarding.wizard.create.toToken') }}
         </KBtn>
         <!-- The App can be installed while this is open: the same clone then goes through. -->
         <KBtn v-if="!failure.authFailed || failure.app" variant="primary" :loading="creating" @click="runCreation()">{{ t('onboarding.wizard.create.retry') }}</KBtn>
@@ -302,6 +302,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import {
+  accountServesUrl,
   detectGitProvider,
   GIT_PROVIDER_DEFAULT_HOST,
   GIT_PROVIDER_NAMES,
@@ -665,13 +666,14 @@ const cloneUrl = computed(() => {
   return '';
 });
 
+// The account's token goes to its provider's own host only. Any other URL (ssh, another server) is
+// read without credentials, as a public repository is; the api refuses the account there.
+const accountServesClone = computed(() => useAccount.value && accountServesUrl(provider.value, cloneUrl.value));
+const cloneAuth = computed(() => (tokenValue.value || accountServesClone.value ? auth.value : undefined));
+
 // The github.com repository git reads with the account's token, which reaches only what Kermanych's
 // App is installed on. null when it reads with anything else: a pasted token, an ssh URL.
-const appRepo = computed(() => {
-  if (!useAccount.value || provider.value !== 'github' || !/^https?:\/\//i.test(cloneUrl.value)) return null;
-  const repo = parseRemote(cloneUrl.value);
-  return repo?.provider === 'github' ? repo : null;
-});
+const appRepo = computed(() => (accountServesClone.value && provider.value === 'github' ? parseRemote(cloneUrl.value) : null));
 // GitHub knows the account but keeps this repository from it: a 403, or «not found» for a private
 // one. `Authentication failed` is a token GitHub no longer takes, and the App is not the reason.
 function refusedByApp(output: string): RepoRef | null {
@@ -703,7 +705,7 @@ const { run: leaveRepo, busy: leavingRepo } = useAsyncAction(
         // only a new project reads the remote's HEAD. It doubles as an early access check:
         // a private repository the token cannot read fails here, before anything is cloned.
         else if (props.mode === 'create') {
-          const head = await api.gitRemoteHead(cloneUrl.value, auth.value);
+          const head = await api.gitRemoteHead(cloneUrl.value, cloneAuth.value);
           branch.value = head.defaultBranch ?? '';
         }
       }
@@ -868,7 +870,7 @@ async function runClone(): Promise<void> {
     dirName: dirName.value.trim(),
     // The provider picks the username git presents the token under (decision 10); on the account
     // the api clones with this machine's sign-in and nothing is written to `.env`.
-    ...(auth.value ?? {}),
+    ...(cloneAuth.value ?? {}),
   });
   const final = untilFinal(started.jobId);
   cloneState.value = seenClones.get(started.jobId) ?? started;
@@ -959,9 +961,9 @@ const { run: runCreation, busy: creating } = useAsyncAction(
             s.phase === 'cancelled'
               ? t('onboarding.wizard.create.cancelled')
               : s.authFailed
-                ? useAccount.value
+                ? accountServesClone.value
                   ? t('onboarding.wizard.create.accountRefused', { login: connectedAccount.value?.login ?? '' })
-                  : t('onboarding.wizard.create.authFailed')
+                  : t(cloneAuth.value ? 'onboarding.wizard.create.authFailed' : 'onboarding.wizard.create.tokenNeeded')
                 : t('onboarding.wizard.create.cloneFailed'),
           output: s.phase === 'failed' ? s.error ?? '' : '',
           authFailed: s.authFailed,

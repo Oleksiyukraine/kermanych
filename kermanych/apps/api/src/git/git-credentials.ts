@@ -20,21 +20,25 @@ export function isSshUrl(url: string): boolean {
 // refused.
 const BATCH_SSH = "ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new";
 
-// `process.env` plus: no terminal prompt; with `token`, a credential helper that answers with it
-// (the machine's helpers are reset first, so a stale keychain entry cannot win); for an ssh `url`,
-// a batch-mode ssh unless the environment already names its own GIT_SSH_COMMAND. The username a
+// `process.env` plus: no terminal prompt; with `token` and an http(s) `url`, a credential helper
+// that answers with it for that URL's host alone (the machine's helpers are reset for the host
+// first, so a stale keychain entry cannot win) — whatever other host git ends up talking to, by a
+// redirect or a rewritten remote, never sees it. The host and not the path: a renamed repository
+// redirects to another path of the same host. For an ssh `url`, no helper, and a batch-mode ssh
+// unless the environment already names its own GIT_SSH_COMMAND. The username a
 // token authenticates with differs per provider (core tokenUsername): the project's own provider
 // when the caller knows it — a self-managed GitLab's host may say nothing — else the one the
 // remote's host says (docs/specs/2026-12-07-git-providers.md, decision 10).
 export function credentialEnv(token: string, url?: string, provider?: GitProvider): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env, GIT_TERMINAL_PROMPT: "0" };
-  if (token)
+  const remote = token && url ? httpUrl(url) : undefined;
+  if (remote)
     Object.assign(env, {
       KERMANYCH_GIT_TOKEN: token,
       GIT_CONFIG_COUNT: "2",
-      GIT_CONFIG_KEY_0: "credential.helper",
+      GIT_CONFIG_KEY_0: `credential.${remote.protocol}//${remote.host}.helper`,
       GIT_CONFIG_VALUE_0: "",
-      GIT_CONFIG_KEY_1: "credential.helper",
+      GIT_CONFIG_KEY_1: `credential.${remote.protocol}//${remote.host}.helper`,
       GIT_CONFIG_VALUE_1: `!f() { test "$1" = get && echo username=${tokenUsername(provider ?? detectGitProvider(url))} && echo "password=$KERMANYCH_GIT_TOKEN"; }; f`,
     });
   if (url && isSshUrl(url) && !env.GIT_SSH_COMMAND) env.GIT_SSH_COMMAND = BATCH_SSH;
@@ -99,11 +103,16 @@ export function originCredentialEnv(repos: readonly OriginCredential[], base: No
 // `scheme://host[:port]/path` of an http(s) remote, without credentials, a trailing slash or
 // `.git`; undefined for ssh and anything unparsable.
 function httpsScope(url: string): string | undefined {
+  const u = httpUrl(url);
+  const path = u?.pathname.replace(/\/+$/, "").replace(/\.git$/i, "");
+  return u && path ? `${u.protocol}//${u.host}${path}` : undefined;
+}
+
+// An http(s) remote parsed; undefined for ssh, a local path and anything unparsable.
+function httpUrl(url: string): URL | undefined {
   if (!/^https?:\/\//i.test(url.trim())) return undefined;
   try {
-    const u = new URL(url.trim());
-    const path = u.pathname.replace(/\/+$/, "").replace(/\.git$/i, "");
-    return path ? `${u.protocol}//${u.host}${path}` : undefined;
+    return new URL(url.trim());
   } catch {
     return undefined;
   }
