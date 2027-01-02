@@ -219,7 +219,8 @@ Every release:
   (`electron-updater`, IPC `kermanych:update:*`, `quitAndInstall(true, true)` so an AppImage
   relaunches too), `electron-main.ts` wires both before the api boots;
   `electron-preload.ts` exposes `window.kermanych.updates` (`packaged`, `state`, `check`,
-  `install`, `changelog`, `onState`); main passes `--app-packaged` to the preload.
+  `install`, `changelog`, `onState`); the preload gets `packaged` from main over IPC
+  ([ui-key-over-ipc](./2027-01-02-ui-key-over-ipc.md)).
 - **Core** `packages/core/src/app-release.ts`: `compareAppVersions`, `isBelowMinimumVersion`,
   `changelogEntries` / `changelogSection` / `changelogBetween` (shared by the app and the
   release script).

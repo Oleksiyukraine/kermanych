@@ -67,5 +67,6 @@ Not verified: a real sign-in and the session after a sleep (no test account), a 
 ## Documentation impact
 
 - `docs/specs/2026-10-26-auth-session-handoff-proof.md`: how the key reaches the window.
+- `docs/specs/2026-10-12-desktop-releases-and-updates.md`: how `packaged` reaches the preload.
 - `kermanych/README.md` («Setup & run») names the per-launch key but not how it travels: still true, not
   changed. The plans of 2026-08 that show `additionalArguments` are records of that work, not changed.
