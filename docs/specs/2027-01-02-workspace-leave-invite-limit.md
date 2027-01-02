@@ -20,7 +20,8 @@
 ## Decisions
 
 1. **20 attempts per user per hour,** hits and misses together, across all their workspaces. A blank
-   address and a call by someone who is not the owner are refused before the count.
+   address and a call by someone who is not the owner are refused before the count. One kind of hit escapes
+   the count: see «Known limit» in decision 2.
 2. **An address without an account is no longer an exception.** An exception rolls the transaction back
    together with the attempt's row, and the misses are the attempts worth counting. The function returns
    `NULL`; the client turns it into «no Kermanych account for …».
@@ -30,6 +31,14 @@
      `user_id=eq.null`. The database answers `invalid input syntax for type uuid: "null"`, and the app
      shows that text: still an error and no false success, but not a clear one until the app is updated.
      Returning a real `null` would need another return type, which the task rules out.
+   - **Known limit: a hit can be made free.** PostgREST applies the client's `select` to the function's
+     result in the same statement. A direct call with `?select=role::int` therefore fails on a hit, after the
+     function has run (`invalid input syntax for type integer: "developer"`), and the rollback takes both the
+     attempt's row and the membership. The error itself says that the account exists. A miss cannot escape
+     this way: `NULL` casts without an error and the attempt is counted. So the limit holds back guessing at
+     unknown addresses, but not confirming a list where most addresses do have accounts. Closing it means a
+     result that is the same for a hit and a miss under any cast, which is another contract than the `NULL`
+     the task asks for.
 3. **One inviter's attempts run one at a time** (`pg_advisory_xact_lock`, as `nail_game_scores` does).
    Calls sent together would otherwise all count the ledger before any of them had committed.
 4. **The owner cannot leave:** the invariant of `workspace_members_delete_owner` holds.
@@ -60,6 +69,8 @@ Against a local Supabase stack of this branch's migrations, with its own project
   skipped. The limit test sends 22 attempts at once after two others: 18 pass, 4 are refused.
 - In `psql`: with the 20 rows moved 61 minutes back the next attempt passes, and rows 25 hours old are gone
   after it.
+- The known limit of decision 2, over HTTP: 26 hits with `?select=role::int` all answered 400 and left no
+  attempt and no membership; a miss with the same `select` answered 200 and was counted.
 - `apps/ui`: typecheck clean; the 11 test files around the store, the settings and the texts, 164 tests, pass.
 - The app itself, `quasar dev` and the local api on that stack, signed in with two test accounts:
   - A member with a project of the workspace selected left it. The settings closed, the message appeared,
