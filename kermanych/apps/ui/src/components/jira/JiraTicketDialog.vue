@@ -412,7 +412,7 @@ import {
 import { useAsyncAction, useKeyedAction } from '../../composables/useAsyncAction';
 import { useLoadPhase } from '../../composables/useLoadPhase';
 import { useOptimisticValue } from '../../composables/useOptimisticValue';
-import { useDraft } from '../../lib/drafts';
+import { useDraft } from 'stores/drafts';
 import { useJira } from 'stores/jira';
 import { useOrchestrator } from 'stores/orchestrator';
 

@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createPinia, setActivePinia } from 'pinia';
+import { createPinia, disposePinia, getActivePinia, setActivePinia } from 'pinia';
 import { VOICE_SILENCE_HANGUP_MS, type ServerEvent, type Session, type TranscriptEntry } from '@kermanych/core';
 import type { LiveEvent, VoiceConnectionHandlers } from '../src/lib/voice-connection';
 
@@ -26,7 +26,11 @@ vi.mock('../src/lib/socket', () => ({
   },
 }));
 vi.mock('../src/boot/i18n', () => ({ globalTr: { t: (k: string) => k } }));
-vi.mock('../src/stores/auth', () => ({ useAuth: () => ({ language: 'uk' }) }));
+vi.mock('../src/stores/auth', async () => {
+  const { reactive } = await import('vue');
+  const auth = reactive({ language: 'uk', user: { id: 'a' } });
+  return { useAuth: () => auth };
+});
 
 const sent: Record<string, unknown>[] = [];
 let handlers: VoiceConnectionHandlers | undefined;
@@ -40,6 +44,7 @@ vi.mock('../src/lib/voice-connection', () => ({
   micErrorWords: (e: unknown) => e,
 }));
 
+import { useAuth } from '../src/stores/auth';
 import { useDecisionDrafts } from '../src/stores/decision-drafts';
 import { useOrchestrator } from '../src/stores/orchestrator';
 import { useVoice } from '../src/stores/voice';
@@ -78,7 +83,11 @@ describe('the voice store bridges GPT-Live and the agent', () => {
     setOutputMuted.mockReset();
     vi.useFakeTimers();
   });
-  afterEach(() => vi.useRealTimers());
+  afterEach(() => {
+    vi.useRealTimers();
+    // A finished case's store would go on following `auth.user`.
+    disposePinia(getActivePinia()!);
+  });
 
   it('sends what the operator said as a voice message, in the mode typed text would take', async () => {
     await talking();
@@ -247,5 +256,22 @@ describe('the voice store bridges GPT-Live and the agent', () => {
 
     await vi.advanceTimersByTimeAsync(20_000);
     expect(said()).toEqual([paragraph('один')]);
+  });
+
+  // docs/specs/2027-01-02-isolate-account-data-on-switch.md: the microphone must not go on under
+  // whoever signs in next.
+  it('ends with the account that started it, not with its refreshed token', async () => {
+    const { voice } = await talking();
+    const auth = useAuth() as unknown as { user: { id: string } | null };
+    auth.user = { id: 'a' };
+    expect(voice.phase).toBe('live');
+    auth.user = null;
+    expect(voice.phase).toBe('ending');
+    expect(sentOf('session.close')).toHaveLength(1);
+    live({ type: 'session.input_transcript.delta', delta: 'ще слова', start_ms: 100, end_ms: 500 });
+    live({ type: 'session.delegation.created', offset_ms: 900, delegation: { id: 'del_9', target: 'client' } });
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(voice.phase).toBe('idle');
+    expect(sendMessage).not.toHaveBeenCalled();
   });
 });

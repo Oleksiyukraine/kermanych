@@ -5,6 +5,7 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
+import { watch } from 'vue';
 
 type FakeSession = { access_token: string; user: { id: string } };
 
@@ -249,4 +250,27 @@ describe('a 401 of the local api', () => {
     expect(auth.user).toBeNull();
     expect(h.track).not.toContain('session_expired');
   });
+});
+
+// docs/specs/2027-01-02-isolate-account-data-on-switch.md
+it('hands the entries without an account to the first user before anyone reads them, once', async () => {
+  const data = new Map([['kermanych.promptHistory', '["old"]']]);
+  vi.stubGlobal('localStorage', {
+    get length() { return data.size; },
+    key: (i: number) => [...data.keys()][i] ?? null,
+    getItem: (k: string) => data.get(k) ?? null,
+    setItem: (k: string, v: string) => void data.set(k, v),
+    removeItem: (k: string) => void data.delete(k),
+  });
+  const auth = useAuth();
+  let seen: string | undefined;
+  watch(() => auth.user?.id, (id) => { seen ??= data.get(`kermanych.promptHistory.${id}`); }, { flush: 'sync' });
+  await signedIn('A');
+  expect(seen).toBe('["old"]');
+  expect([...data.keys()]).toEqual(['kermanych.promptHistory.u1']);
+  // A refreshed token of the same user is not a sign-in.
+  data.set('kermanych.drafts', '{}');
+  refreshed('B');
+  await vi.waitFor(() => expect(getAuthToken()).toBe('B'));
+  expect(data.has('kermanych.drafts')).toBe(true);
 });

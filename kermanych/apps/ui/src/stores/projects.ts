@@ -1,6 +1,6 @@
 // apps/ui/src/stores/projects.ts
 import { defineStore } from 'pinia';
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import type { Platform, Project } from '@kermanych/core';
 import type {
   AssignableRole,
@@ -207,6 +207,40 @@ export const useProjects = defineStore('projects', () => {
     writeOrderCache();
   }
 
+  // Everything above is one account's picture of the cloud (docs/specs/2027-01-02-isolate-account-data-on-switch.md):
+  // another user, or none, starts as a fresh window does, from the caches stamped with its own id. A
+  // refreshed token of the same user changes nothing.
+  let account = 0;
+  watch(
+    () => auth.user?.id,
+    (id, before) => {
+      account++;
+      reading = null;
+      workspaces.value = [];
+      projects.value = [];
+      members.value = {};
+      membersFailed.value = {};
+      workspaceOrder.value = [];
+      loading.value = false;
+      offlineError.value = null;
+      loadSettled.value = false;
+      listRead.value = false;
+      local.setProjectWorkspaces({});
+      readTreeCache();
+      readOrderCache();
+      // The layout reads the list when it mounts; a switch with no sign-out between keeps it mounted.
+      if (id && before) void load();
+    },
+    { flush: 'sync' },
+  );
+
+  // For work that awaits: taken when it starts, false once the account that started it is gone. Its
+  // answer then stays out of the store.
+  function forAccount(): () => boolean {
+    const mine = account;
+    return () => mine === account;
+  }
+
   // The read in flight, if any: ensureList() joins it rather than sending a second one.
   let reading: Promise<CloudProject[]> | null = null;
 
@@ -219,6 +253,7 @@ export const useProjects = defineStore('projects', () => {
   }
 
   async function readList(): Promise<CloudProject[]> {
+    const current = forAccount();
     loading.value = true;
     try {
       // Workspaces first: the tree cannot place a project without its group, and RLS
@@ -227,27 +262,34 @@ export const useProjects = defineStore('projects', () => {
         cloudListWorkspaces(auth.client),
         cloudListProjects(auth.client),
       ]);
+      // A list another account read neither shows here nor prunes the local registry below.
+      if (!current()) return projects.value;
       workspaces.value = wsList;
       projects.value = list;
       // Before the mirror below, deliberately: this says the CLOUD answered, and the
       // mirror writes the local api, which is a different question.
       listRead.value = true;
       local.setProjectWorkspaces(projectWorkspaceMap(list));
+      // The selection is this machine's and may name a workspace only the previous account sees.
+      if (local.selectedWorkspaceId && !wsList.some((w) => w.id === local.selectedWorkspaceId)) local.selectWorkspace();
       writeTreeCache();
       // This IS the full cloud list, so prune is safe: local rows missing from it are
       // stale cache. The api still refuses to prune a row that owns local sessions.
       await api.syncProjects(list, true);
-      offlineError.value = null;
+      if (current()) offlineError.value = null;
       return list;
     } catch (e) {
+      if (!current()) return projects.value;
       // Offline degrades, it does not crash: record why and keep whatever is already
       // cached. The rail is driven by the LOCAL rows, so a failed cloud read means "no
       // fresh config", not "no projects" — and the caller gets a list, not an exception.
       offlineError.value = e instanceof Error ? e.message : String(e);
       return projects.value;
     } finally {
-      loading.value = false;
-      loadSettled.value = true;
+      if (current()) {
+        loading.value = false;
+        loadSettled.value = true;
+      }
     }
   }
 
@@ -265,19 +307,23 @@ export const useProjects = defineStore('projects', () => {
   async function createWorkspace(name: string, color?: string): Promise<Workspace> {
     const userId = auth.user?.id;
     if (!userId) throw new Error('not signed in');
+    const current = forAccount();
     // exactOptionalPropertyTypes: an absent colour is an absent KEY, not `undefined`.
     const created = await cloudCreateWorkspace(auth.client, {
       name,
       ownerId: userId,
       ...(color ? { color } : {}),
     });
+    if (!current()) return created;
     workspaces.value = [...workspaces.value, created];
     writeTreeCache();
     return created;
   }
 
   async function patchWorkspace(id: string, patch: CloudWorkspacePatch): Promise<Workspace> {
+    const current = forAccount();
     const updated = await cloudPatchWorkspace(auth.client, id, patch);
+    if (!current()) return updated;
     workspaces.value = workspaces.value.map((w) => (w.id === id ? updated : w));
     writeTreeCache();
     return updated;
@@ -290,12 +336,15 @@ export const useProjects = defineStore('projects', () => {
     if (projects.value.some((p) => p.workspaceId === id)) {
       throw new Error(globalTr.t('errors.workspace_has_projects'));
     }
+    const current = forAccount();
     await cloudDeleteWorkspace(auth.client, id);
     // By ID, not by list length: cloudListWorkspaces returns the whole RLS-scoped set,
     // which a teammate can change between our last load() and this call, and a count
     // would then read a successful delete as refused (or the reverse). remove() below
     // does the same thing the same way.
-    workspaces.value = await cloudListWorkspaces(auth.client);
+    const left = await cloudListWorkspaces(auth.client);
+    if (!current()) return;
+    workspaces.value = left;
     if (workspaces.value.some((w) => w.id === id)) {
       throw new Error(globalTr.t('errors.workspace_delete_not_owner'));
     }
@@ -334,6 +383,7 @@ export const useProjects = defineStore('projects', () => {
     name: string,
     opts: { gitRemoteUrl?: string | undefined; platform?: Platform | undefined } = {},
   ): Promise<CloudProject> {
+    const current = forAccount();
     // exactOptionalPropertyTypes: an absent field is an absent KEY, not `undefined`.
     const created = await cloudCreateProject(auth.client, {
       name,
@@ -341,6 +391,7 @@ export const useProjects = defineStore('projects', () => {
       ...(opts.gitRemoteUrl ? { gitRemoteUrl: opts.gitRemoteUrl } : {}),
       ...(opts.platform ? { platform: opts.platform } : {}),
     });
+    if (!current()) return created;
     projects.value = [...projects.value, created];
     pushProjectWorkspace(created);
     writeTreeCache();
@@ -371,6 +422,7 @@ export const useProjects = defineStore('projects', () => {
   // syncProjects() overwrites name, colour, platform, carry files, branch and conventions
   // from the cloud row, so publishing a bare name would silently blank the local setup.
   async function publish(localRow: Project, workspaceId: string): Promise<CloudProject> {
+    const current = forAccount();
     // exactOptionalPropertyTypes: an unset field is an absent KEY, and an absent key is
     // also what makes toProjectRow() leave that column at its Postgres default.
     const created = await cloudCreateProject(auth.client, {
@@ -386,6 +438,7 @@ export const useProjects = defineStore('projects', () => {
       ...(localRow.docsRequired ? { docsRequired: true } : {}),
       ...(localRow.docsPolicy ? { docsPolicy: localRow.docsPolicy } : {}),
     });
+    if (!current()) return created;
     projects.value = [...projects.value, created];
     pushProjectWorkspace(created);
     writeTreeCache();
@@ -396,7 +449,9 @@ export const useProjects = defineStore('projects', () => {
   }
 
   async function patch(id: string, p: CloudProjectPatch): Promise<CloudProject> {
+    const current = forAccount();
     const updated = await cloudPatchProject(auth.client, id, p);
+    if (!current()) return updated;
     projects.value = projects.value.map((x) => (x.id === id ? updated : x));
     // A patch may carry `workspaceId` (that IS the move), so the map and the cached tree
     // are refreshed unconditionally rather than only on the move path.
@@ -407,13 +462,15 @@ export const useProjects = defineStore('projects', () => {
   }
 
   async function loadMembers(workspaceId: string): Promise<WorkspaceMember[]> {
+    const current = forAccount();
     let list: WorkspaceMember[];
     try {
       list = await cloudListMembers(auth.client, workspaceId);
     } catch (e) {
-      membersFailed.value = { ...membersFailed.value, [workspaceId]: true };
+      if (current()) membersFailed.value = { ...membersFailed.value, [workspaceId]: true };
       throw e;
     }
+    if (!current()) return list;
     members.value = { ...members.value, [workspaceId]: list };
     if (membersFailed.value[workspaceId]) {
       const next = { ...membersFailed.value };
@@ -426,7 +483,9 @@ export const useProjects = defineStore('projects', () => {
   // Re-inviting someone already in the workspace succeeds (invite_workspace_member is
   // idempotent), so merge by user id — appending would show them twice.
   async function inviteMember(workspaceId: string, email: string): Promise<WorkspaceMember> {
+    const now = forAccount();
     const m = await cloudInviteMember(auth.client, workspaceId, email);
+    if (!now()) return m;
     const current = members.value[workspaceId] ?? [];
     members.value = {
       ...members.value,
@@ -438,7 +497,9 @@ export const useProjects = defineStore('projects', () => {
   }
 
   async function removeMember(workspaceId: string, userId: string): Promise<void> {
+    const current = forAccount();
     await cloudRemoveMember(auth.client, workspaceId, userId);
+    if (!current()) return;
     members.value = {
       ...members.value,
       [workspaceId]: (members.value[workspaceId] ?? []).filter((m) => m.userId !== userId),
@@ -453,7 +514,9 @@ export const useProjects = defineStore('projects', () => {
     userId: string,
     role: AssignableRole,
   ): Promise<WorkspaceMember> {
+    const current = forAccount();
     const m = await cloudSetMemberRole(auth.client, workspaceId, userId, role);
+    if (!current()) return m;
     members.value = {
       ...members.value,
       [workspaceId]: (members.value[workspaceId] ?? []).map((x) => (x.userId === m.userId ? m : x)),
@@ -464,11 +527,14 @@ export const useProjects = defineStore('projects', () => {
   // Deleting a project is a CLOUD act — there is no local delete route. The local rows follow
   // through load()'s prune, which never drops a row that still owns sessions.
   async function remove(id: string): Promise<void> {
+    const current = forAccount();
     await cloudDeleteProject(auth.client, id);
+    if (!current()) return;
     // projects_delete_owner refuses a non-owner by matching zero rows and never errors, so
     // re-read rather than trust the call. load() is also the drop-and-prune: it replaces
     // `projects` with the cloud truth and mirrors it into the registry with prune=true.
     const after = await load();
+    if (!current()) return;
     // load() degrades instead of throwing, so a failed re-read leaves the PREVIOUS list in
     // place — which still contains this id. Claiming a refusal there would be a lie about a
     // delete that most likely landed, so the two outcomes get distinct signals.

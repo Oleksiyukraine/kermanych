@@ -58,6 +58,25 @@ export const useNailGame = defineStore('nail-game', () => {
   const board = computed(() => boards.value[scopeKey.value]);
   const boardError = computed(() => boardErrors.value[scopeKey.value] ?? null);
 
+  // A board answers for the account that asked: its own row, and workspaces only it may see
+  // (docs/specs/2027-01-02-isolate-account-data-on-switch.md).
+  let account = 0;
+  watch(
+    () => auth.user?.id,
+    () => {
+      account++;
+      boards.value = {};
+      boardErrors.value = {};
+    },
+    { flush: 'sync' },
+  );
+
+  // For work that awaits: taken when it starts, false once the account that started it is gone.
+  function forAccount(): () => boolean {
+    const mine = account;
+    return () => mine === account;
+  }
+
   const ownRow = (rows: NailGameLeaderRow[] | undefined) => rows?.find((r) => r.userId === auth.user?.id) ?? null;
   /** The player's best score on the whole leaderboard; null before their first round. */
   const myBest = computed(() => ownRow(boards.value[ALL])?.bestScore ?? null);
@@ -88,10 +107,12 @@ export const useNailGame = defineStore('nail-game', () => {
   // A reply is stored under the key it was asked for, so a late one for the other scope never
   // shows in this one.
   async function fetchBoard(key: string): Promise<NailGameLeaderRow[]> {
+    const current = forAccount();
     const rows = await nailGameLeaderboard(auth.client, {
       workspaceId: key === ALL ? undefined : key,
       limit: NAIL_GAME_BOARD_LIMIT,
     });
+    if (!current()) return rows;
     boards.value = { ...boards.value, [key]: rows };
     boardErrors.value = { ...boardErrors.value, [key]: undefined };
     return rows;
@@ -99,10 +120,11 @@ export const useNailGame = defineStore('nail-game', () => {
 
   /** Load one scope's leaderboard (the current one by default); a failure is shown in place of it. */
   async function loadBoard(key: string = scopeKey.value): Promise<void> {
+    const current = forAccount();
     try {
       await fetchBoard(key);
     } catch (e) {
-      boardErrors.value = { ...boardErrors.value, [key]: e instanceof Error ? e.message : String(e) };
+      if (current()) boardErrors.value = { ...boardErrors.value, [key]: e instanceof Error ? e.message : String(e) };
     }
   }
 
@@ -134,7 +156,10 @@ export const useNailGame = defineStore('nail-game', () => {
     if (!auth.user) throw new Error(globalTr.t('common.notify.signInFirst'));
     if (score <= 0) return { score, record: false, place: null, players: null };
     // The best before this round; undefined when it cannot be read, so no record is claimed.
+    const current = forAccount();
     if (boards.value[ALL] === undefined) await loadBoard(ALL);
+    // The round was another account's: it is not saved as this one's.
+    if (!current()) return { score, record: false, place: null, players: null };
     const before = boards.value[ALL];
     const previous = before === undefined ? undefined : (ownRow(before)?.bestScore ?? null);
     try {

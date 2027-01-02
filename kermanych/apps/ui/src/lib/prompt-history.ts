@@ -4,9 +4,10 @@
 // every composer — agents, research, «Синергія», ЦУК, Менеджмент — the way omp keeps one prompt
 // history for every terminal.
 //
-// Device-local, like the drafts (lib/drafts.ts): one localStorage entry, never Supabase. Every
-// storage access is guarded; a refused storage only means the history lasts until the app restarts.
-import { reactive } from 'vue';
+// Device-local, like the drafts (lib/drafts.ts): one localStorage entry per account, never Supabase.
+// Every storage access is guarded; a refused storage only means the history lasts until the app
+// restarts. The live list is in stores/prompt-history.ts.
+import { accountKey } from './account-storage';
 
 const STORAGE_KEY = 'kermanych.promptHistory';
 /** At most this many prompts are kept; the oldest goes first. */
@@ -14,9 +15,9 @@ export const HISTORY_LIMIT = 200;
 /** A longer prompt (a pasted log) is not kept: a few of them would fill the storage. */
 export const HISTORY_ENTRY_MAX = 8000;
 
-function load(): string[] {
+export function readHistory(userId: string | undefined): string[] {
   try {
-    const raw = typeof localStorage === 'undefined' ? null : localStorage.getItem(STORAGE_KEY);
+    const raw = typeof localStorage === 'undefined' ? null : localStorage.getItem(accountKey(STORAGE_KEY, userId));
     if (!raw) return [];
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
@@ -26,31 +27,12 @@ function load(): string[] {
   }
 }
 
-const entries = reactive<string[]>(load());
-
-function save(): void {
+export function writeHistory(userId: string | undefined, entries: readonly string[]): void {
   try {
-    if (typeof localStorage !== 'undefined') localStorage.setItem(STORAGE_KEY, JSON.stringify(entries));
+    if (typeof localStorage !== 'undefined') localStorage.setItem(accountKey(STORAGE_KEY, userId), JSON.stringify(entries));
   } catch {
     // storage refused (quota, private mode): the history still holds in memory
   }
-}
-
-/** Reactive, newest first. */
-export function promptHistory(): readonly string[] {
-  return entries;
-}
-
-/** Records a sent prompt. Sent again, it moves to the top instead of repeating. */
-export function rememberPrompt(text: string): void {
-  const v = text.trim();
-  if (!v || v.length > HISTORY_ENTRY_MAX) return;
-  const at = entries.indexOf(v);
-  if (at === 0) return;
-  if (at > 0) entries.splice(at, 1);
-  entries.unshift(v);
-  if (entries.length > HISTORY_LIMIT) entries.splice(HISTORY_LIMIT);
-  save();
 }
 
 /** The entries holding every word of `query`, case-insensitive, in history order. */

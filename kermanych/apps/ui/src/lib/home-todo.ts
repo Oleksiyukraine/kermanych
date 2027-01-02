@@ -4,10 +4,12 @@
 // these functions, and every decision worth a test (what survives a saved blob, what HTML is
 // allowed back into the DOM, how a numbered run counts) lives here.
 //
-// localStorage, not the cloud, and the same per-workspace scope as the tile layout
-// (dashboard.ts): a personal scratch list on one operator's overview is their view of the
+// localStorage, not the cloud, per workspace like the tile layout (dashboard.ts) and, unlike it,
+// per account (lib/account-storage.ts): a personal scratch list on one operator's overview is their view of the
 // workspace, not workspace data — promoting it to a section with a Supabase table is a
 // different feature.
+
+import { accountKey } from './account-storage';
 
 export type TodoKind = 'check' | 'number';
 
@@ -126,24 +128,24 @@ export function mergeTodo(saved: unknown): TodoItem[] {
   return out;
 }
 
-export function todoStorageKey(workspaceId: string): string {
-  return `mgmt-todo:${workspaceId}`;
+export function todoStorageKey(workspaceId: string, userId: string | undefined): string {
+  return accountKey(`mgmt-todo:${workspaceId}`, userId);
 }
 
-export function readTodo(workspaceId: string): TodoItem[] {
+export function readTodo(workspaceId: string, userId: string | undefined): TodoItem[] {
   try {
-    const raw = localStorage.getItem(todoStorageKey(workspaceId));
+    const raw = localStorage.getItem(todoStorageKey(workspaceId, userId));
     return mergeTodo(raw ? (JSON.parse(raw) as unknown) : null);
   } catch {
     return [];
   }
 }
 
-export function writeTodo(workspaceId: string, items: readonly TodoItem[]): void {
+export function writeTodo(workspaceId: string, userId: string | undefined, items: readonly TodoItem[]): void {
   // mergeTodo on the way OUT too: the widget stores what contenteditable produced, and this
   // is the one funnel where it becomes the sanitized shape readTodo promises.
   try {
-    localStorage.setItem(todoStorageKey(workspaceId), JSON.stringify(mergeTodo(items)));
+    localStorage.setItem(todoStorageKey(workspaceId, userId), JSON.stringify(mergeTodo(items)));
   } catch {
     /* private mode: the list just does not stick */
   }

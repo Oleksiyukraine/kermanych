@@ -8,6 +8,7 @@
 // The template follows the UI language (`browserPicks.*`): the message lands in the operator's
 // own chat as their turn, next to the words they typed in that language.
 import type { DevicePick, ImageInput } from '@kermanych/core';
+import { accountKey } from './account-storage';
 import type { Translator } from './i18n-coded';
 
 // One tray entry: what the picker returned plus what the operator typed next to it. A project's
@@ -143,18 +144,19 @@ export function picksImages(picks: TrayPick[], opts: { native: boolean }): Image
 // ── Persistence ────────────────────────────────────────────────────────────
 // sessionStorage, not localStorage: the tray is work in progress for this window — it has to
 // survive a renderer reload (Cmd+R, a Vite HMR full reload), not an app restart, whose
-// browsers start over anyway.
-export const PICKS_STORAGE_KEY = 'kermanych.browser.picks';
+// browsers start over anyway. Per account: the comments are what the operator typed.
+export const picksStorageKey = (userId: string | undefined): string => accountKey('kermanych.browser.picks', userId);
 
 // A few crops already run into megabytes of base64, and sessionStorage holds ~5 MB. On a
 // quota error the image bytes go first (the temp-file path stays, and the message falls back
 // to it); if even that does not fit, the tray stays in memory only. Never throws: the tray in
 // memory is the source of truth and a failed save must not break adding a pick.
-export function savePicksTray(storage: Storage, tray: PicksTray): void {
+export function savePicksTray(storage: Storage, userId: string | undefined, tray: PicksTray): void {
+  const key = picksStorageKey(userId);
   const write = (value: PicksTray): boolean => {
     try {
-      if (!Object.keys(value.picks).length && !Object.keys(value.notes).length) storage.removeItem(PICKS_STORAGE_KEY);
-      else storage.setItem(PICKS_STORAGE_KEY, JSON.stringify(value));
+      if (!Object.keys(value.picks).length && !Object.keys(value.notes).length) storage.removeItem(key);
+      else storage.setItem(key, JSON.stringify(value));
       return true;
     } catch {
       return false;
@@ -171,18 +173,18 @@ export function savePicksTray(storage: Storage, tray: PicksTray): void {
   }
   if (write({ picks, notes: tray.notes })) return;
   try {
-    storage.removeItem(PICKS_STORAGE_KEY);
+    storage.removeItem(key);
   } catch {
     // Storage unusable altogether: nothing to clean up.
   }
 }
 
 // A missing, unreadable or foreign value reads as an empty tray.
-export function loadPicksTray(storage: Storage): PicksTray {
+export function loadPicksTray(storage: Storage, userId: string | undefined): PicksTray {
   const empty: PicksTray = { picks: {}, notes: {} };
   let raw: string | null;
   try {
-    raw = storage.getItem(PICKS_STORAGE_KEY);
+    raw = storage.getItem(picksStorageKey(userId));
   } catch {
     return empty;
   }

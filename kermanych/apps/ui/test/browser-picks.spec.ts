@@ -9,7 +9,7 @@ import {
   isDevicePick,
   loadPicksTray,
   picksImages,
-  PICKS_STORAGE_KEY,
+  picksStorageKey,
   savePicksTray,
   type TrayPick,
 } from '../src/lib/browser-picks';
@@ -303,44 +303,44 @@ describe('picks tray persistence', () => {
   it('round-trips picks and general comments', () => {
     const s = storage();
     const tray = { picks: { s1: [pick({ screenshot: shot }, 'зламано')] }, notes: { s1: 'загальне' } };
-    savePicksTray(s, tray);
-    expect(loadPicksTray(s)).toEqual(tray);
+    savePicksTray(s, 'u1', tray);
+    expect(loadPicksTray(s, 'u1')).toEqual(tray);
   });
 
   it('drops the image bytes but keeps the file path when the full tray does not fit', () => {
     const big = { ...shot, data: 'A'.repeat(10_000) };
     const s = storage(5_000);
-    savePicksTray(s, { picks: { s1: [pick({ screenshot: big })] }, notes: {} });
-    const restored = loadPicksTray(s).picks.s1![0]!.pick.screenshot;
+    savePicksTray(s, 'u1', { picks: { s1: [pick({ screenshot: big })] }, notes: {} });
+    const restored = loadPicksTray(s, 'u1').picks.s1![0]!.pick.screenshot;
     expect(restored).toEqual({ ...big, data: '' });
   });
 
   it('drops a device crop’s bytes too when the tray does not fit, keeping the pick', () => {
     const s = storage(5_000);
-    savePicksTray(s, { picks: { s1: [devicePick({ screenshot: { data: 'A'.repeat(10_000), mimeType: 'image/png' } })] }, notes: {} });
-    const restored = loadPicksTray(s).picks.s1![0]!.pick;
+    savePicksTray(s, 'u1', { picks: { s1: [devicePick({ screenshot: { data: 'A'.repeat(10_000), mimeType: 'image/png' } })] }, notes: {} });
+    const restored = loadPicksTray(s, 'u1').picks.s1![0]!.pick;
     expect(isDevicePick(restored) && restored.screenshot).toEqual({ data: '', mimeType: 'image/png' });
     expect(isDevicePick(restored) && restored.element?.label).toBe('Увійти');
   });
 
   it('never throws: a tray that fits in no form leaves nothing stale behind', () => {
     const s = storage(10);
-    s.data.set(PICKS_STORAGE_KEY, 'stale');
-    expect(() => savePicksTray(s, { picks: { s1: [pick()] }, notes: {} })).not.toThrow();
-    expect(s.data.has(PICKS_STORAGE_KEY)).toBe(false);
+    s.data.set(picksStorageKey('u1'), 'stale');
+    expect(() => savePicksTray(s, 'u1', { picks: { s1: [pick()] }, notes: {} })).not.toThrow();
+    expect(s.data.has(picksStorageKey('u1'))).toBe(false);
   });
 
   it('clears the key once every tray is empty', () => {
     const s = storage();
-    savePicksTray(s, { picks: { s1: [pick()] }, notes: {} });
-    savePicksTray(s, { picks: {}, notes: {} });
-    expect(s.data.has(PICKS_STORAGE_KEY)).toBe(false);
+    savePicksTray(s, 'u1', { picks: { s1: [pick()] }, notes: {} });
+    savePicksTray(s, 'u1', { picks: {}, notes: {} });
+    expect(s.data.has(picksStorageKey('u1'))).toBe(false);
   });
 
   it('reads a missing or corrupt value as an empty tray', () => {
     const s = storage();
-    expect(loadPicksTray(s)).toEqual({ picks: {}, notes: {} });
-    s.data.set(PICKS_STORAGE_KEY, '{not json');
-    expect(loadPicksTray(s)).toEqual({ picks: {}, notes: {} });
+    expect(loadPicksTray(s, 'u1')).toEqual({ picks: {}, notes: {} });
+    s.data.set(picksStorageKey('u1'), '{not json');
+    expect(loadPicksTray(s, 'u1')).toEqual({ picks: {}, notes: {} });
   });
 });
