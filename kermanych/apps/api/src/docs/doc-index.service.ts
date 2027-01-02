@@ -107,13 +107,14 @@ export class DocIndexService {
 
   // A search of the project is about to run: say how far the index is from the checkout, and start
   // a refresh in the background unless one was started recently or this checkout must not write.
-  async refreshForSearch(projectId: string): Promise<DocSearchRefresh> {
+  // `buildFirst: false` leaves a project without an index without one.
+  async refreshForSearch(projectId: string, { buildFirst = true }: { buildFirst?: boolean } = {}): Promise<DocSearchRefresh> {
     const project = this.project(projectId);
     const { state, behind } = await this.compare(this.auth.cloudClient(), projectId);
     const indexed = state.fileCount > 0;
     const hold = await this.hold(project, indexed);
     const last = this.searchRefreshAt.get(projectId);
-    const start = behind > 0 && !hold && (last === undefined || Date.now() - last >= DOC_SEARCH_REFRESH_INTERVAL_MS);
+    const start = behind > 0 && !hold && (indexed || buildFirst) && (last === undefined || Date.now() - last >= DOC_SEARCH_REFRESH_INTERVAL_MS);
     if (start) {
       this.searchRefreshAt.set(projectId, Date.now());
       // Asked again when its turn comes: a run before it may take minutes, enough to switch the branch.
