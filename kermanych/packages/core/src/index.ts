@@ -38,6 +38,7 @@ export {
   awaitsReply,
   shownStatus,
   turnFailed,
+  waitingDelegations,
   silentMs,
   looksStalled,
   STALL_BANNER_MS,

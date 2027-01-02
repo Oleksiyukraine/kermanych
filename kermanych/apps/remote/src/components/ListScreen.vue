@@ -65,6 +65,7 @@ const pushOnTop = computed(
                     <span v-if="s.native" class="row__tag">{{ t("session.native") }}</span>
                     · {{ g.name ?? t("list.otherProject") }} · {{ relativeTime(s.lastActivityAt, now) }}
                   </span>
+                  <span v-if="s.waitingDelegations" class="row__delegations">{{ t("list.delegations", { n: s.waitingDelegations }) }}</span>
                 </span>
                 <span v-if="needsAttention(s)" class="row__mark">{{ t("list.attention") }}</span>
               </button>
@@ -190,6 +191,10 @@ const pushOnTop = computed(
 }
 .row__status {
   color: var(--k-text);
+}
+.row__delegations {
+  color: var(--k-state-waiting);
+  font-size: var(--k-fs-sm);
 }
 .row__tag {
   margin-left: var(--k-sp-1);

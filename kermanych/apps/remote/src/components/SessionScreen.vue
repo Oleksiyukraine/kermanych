@@ -140,6 +140,8 @@ watch(
         @reply="composer?.focus()"
       />
       <p v-else-if="nativeAsks" class="session__native">{{ t("question.native") }}</p>
+      <!-- Launching needs the board, which only the computer has (docs/specs/2027-01-02-surface-pending-delegations.md). -->
+      <p v-if="session.waitingDelegations" class="session__delegations">{{ t("session.delegations", { n: session.waitingDelegations }) }}</p>
       <MessageComposer ref="composer" :session-id="id" :form="isQuestionnaire(question)" @drafting="drafting = $event" />
     </footer>
 
@@ -242,6 +244,11 @@ watch(
   border-radius: var(--k-r);
   background: color-mix(in srgb, var(--k-accent) 12%, var(--k-surface));
   font-size: var(--k-fs-base);
+}
+.session__delegations {
+  margin: 0;
+  color: var(--k-state-waiting);
+  font-size: var(--k-fs-sm);
 }
 .sheet {
   position: fixed;

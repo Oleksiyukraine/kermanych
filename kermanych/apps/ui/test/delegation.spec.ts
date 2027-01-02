@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { delegationTextOf, proposedDelegationText, type Delegation, type TranscriptEntry } from '@kermanych/core';
 import type { Task } from '@kermanych/cloud';
-import { delegationOfCall, delegationSeed, filedCard, pullLabel } from '../src/lib/delegation';
+import { delegationOfCall, delegationsOrder, delegationSeed, filedCard, pullLabel } from '../src/lib/delegation';
 import { launchErrorText } from '../src/lib/launch-error';
 import { quickTaskInsert } from '../src/lib/task-editor';
 
@@ -22,6 +22,13 @@ describe('the card of a call', () => {
     expect(delegationOfCall(call(proposedDelegationText(id(2))), list)?.title).toBe('Task 2');
     expect(delegationOfCall(call(proposedDelegationText(id(9))), list)).toBeUndefined();
     expect(delegationOfCall(call(), list)).toBeUndefined();
+  });
+});
+
+describe('the tab', () => {
+  it('lists what waits for a decision first, each part newest first', () => {
+    const list = [delegation(1), delegation(2, { status: 'merged' }), delegation(3), delegation(4, { status: 'running' }), delegation(5, { status: 'rejected' })];
+    expect(delegationsOrder(list).map((d) => d.title)).toEqual(['Task 3', 'Task 1', 'Task 5', 'Task 4', 'Task 2']);
   });
 });
 

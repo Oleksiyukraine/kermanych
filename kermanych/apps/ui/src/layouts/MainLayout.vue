@@ -63,6 +63,7 @@
               draggable
               @select="onWorkspaceSelect(group.workspace.id)"
               @toggle="toggleWorkspace(group.workspace.id)"
+              @proposals="openProposals((s) => !!sidebarProjects.byWorkspace.get(group.workspace.id)?.some((p) => p.id === s.projectId))"
               @menu="openRowMenu({ kind: 'workspace', id: group.workspace.id, label: group.workspace.name }, $event)"
               @dragstart="draggingWorkspaceId = $event"
               @dragend="onDragEnd"
@@ -93,6 +94,8 @@
                   @click="selectProject(p.id)"
                   @minion="openMinion(p.id)"
                   @open-mcp="openMcp(p.id)"
+                  proposal-link
+                  @proposals="openProposals((s) => listedUnder(sessionRepoIds(sessionOwner(s, store.sessionById)), p.id))"
                   @menu="openRowMenu({ kind: 'project', id: p.id, label: p.name, state: p.state }, $event)"
                   @dragstart="draggingProjectId = $event"
                   @dragend="onDragEnd"
@@ -120,6 +123,8 @@
                   @click="selectProject(p.id)"
                   @minion="openMinion(p.id)"
                   @open-mcp="openMcp(p.id)"
+                  proposal-link
+                  @proposals="openProposals((s) => listedUnder(sessionRepoIds(sessionOwner(s, store.sessionById)), p.id))"
                   @menu="openRowMenu({ kind: 'project', id: p.id, label: p.name, state: p.state }, $event)"
                 />
               </li>
@@ -679,11 +684,12 @@ import { IS_PREVIEW } from '../lib/preview';
 import { api } from '../lib/api';
 import { track, trackFeature } from '../lib/telemetry';
 import { pullSummary } from '../lib/git-pull';
-import { isPlatform, MANAGEMENT_DEFAULT_SECTION, MINION_AGENT_ID } from '@kermanych/core';
+import { isPlatform, MANAGEMENT_DEFAULT_SECTION, MINION_AGENT_ID, type Session } from '@kermanych/core';
 import { canDropProject, sessionScopedProjectIds } from '../lib/scope';
 import { PLATFORM_CHOICES } from '../lib/settings';
-import { attentionViews, attentionOutside, describeAttention, levelOf, sumAttention, yourTurnCount, NO_ATTENTION, reuseAttention, type Attention, type AttentionViews } from '../lib/attention';
+import { attentionViews, attentionOutside, describeAttention, levelOf, sumAttention, proposingSession, NO_ATTENTION, reuseAttention, type Attention, type AttentionViews } from '../lib/attention';
 import { switchProject } from '../lib/switch-project';
+import { listedUnder, sessionOwner, sessionRepoIds } from '../lib/task-repos';
 import { dockBadgeOn } from '../lib/dock';
 import { theme, toggleTheme } from '../lib/theme';
 import type { KTheme } from '@kermanych/tokens';
@@ -693,6 +699,7 @@ import { installReconcile } from '../lib/reconcile';
 import { percent, planWindow, renderWindow } from '../lib/format';
 import { until, renderTime } from '../lib/time';
 import { useNow } from '../composables/useNow';
+import { useOpenSession } from '../composables/useOpenSession';
 import { useSubscriptionUsage } from '../composables/useSubscriptionUsage';
 import { hardwareLine, useResourcesConsent } from '../composables/useResourcesConsent';
 import { useOmpCheck } from '../stores/omp-check';
@@ -1014,6 +1021,13 @@ function openMcp(id: string): void {
   selectProject(id);
   void router.push({ name: 'ai-team', params: { section: 'mcp' }, query: { scope: 'project' } });
 }
+// The «чекає рішення» mark on a row: the session whose proposed tasks wait, on its «Доручення» tab
+// (docs/specs/2027-01-02-surface-pending-delegations.md, decision 4). `inRow`: what that row's mark counts.
+const openSession = useOpenSession();
+function openProposals(inRow: (s: Session) => boolean): void {
+  const s = proposingSession(store.sessions, inRow, store.sessionById);
+  if (s) openSession(s, 'delegations');
+}
 // At full width the row body only scopes and the chevron folds (KWorkspaceRow). In the rail
 // the mark is the one control left, so it does both: the click that picks a workspace is also
 // the one that shows or hides its projects.
@@ -1226,10 +1240,10 @@ function rowAttention(projectId: string): Attention {
 }
 
 // The Dock icon's number (docs/specs/2026-11-01-dock-attention.md): «ваш хід» summed over every
-// project — questions, failures and unread results, the sidebar's marks without «працює». Sent on
+// project — questions, failures, proposed tasks and unread results, the sidebar's marks without «працює». Sent on
 // every change and when «Число на іконці» flips; 0 once this shell unmounts (sign-out). The web
 // build has no Dock, and no bridge to send it through.
-const dockCount = computed(() => (dockBadgeOn.value ? yourTurnCount(sumAttention(attentionById.value.values())) : 0));
+const dockCount = computed(() => (dockBadgeOn.value ? sumAttention(attentionById.value.values()).yourTurn : 0));
 watch(dockCount, (n) => window.kermanych?.dock?.setBadge(n), { immediate: true });
 onBeforeUnmount(() => window.kermanych?.dock?.setBadge(0));
 
@@ -2198,6 +2212,7 @@ const pullHint = computed(() => {
 .shell--min :deep(.k-rail__minion),
 .shell--min :deep(.k-rail__mcp),
 .shell--min :deep(.k-rail__agents),
+.shell--min :deep(.k-rail__proposals),
 .shell--min :deep(.k-rail__more) {
   display: none;
 }
@@ -2245,6 +2260,7 @@ const pullHint = computed(() => {
   :deep(.k-rail__minion),
   :deep(.k-rail__mcp),
   :deep(.k-rail__agents),
+  :deep(.k-rail__proposals),
   :deep(.k-ws__name),
   :deep(.k-ws__end),
   :deep(.k-ws__chevron) {

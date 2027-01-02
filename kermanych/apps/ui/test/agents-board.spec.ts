@@ -193,10 +193,14 @@ describe('agentsOrder', () => {
       session({ id: 'asked', status: 'done', createdAt: at(0), awaitingReply: { text: 'Так?', since: at(0) } }),
       // Stopped by an error of the model's provider, not by the operator.
       session({ id: 'failed-turn', status: 'stopped', restartHold: 'failed', createdAt: at(7) }),
+      // Handed tasks over that wait for a decision (docs/specs/2027-01-02-surface-pending-delegations.md)…
+      session({ id: 'proposed', status: 'done', createdAt: '2026-08-30T02:30:00.000Z', delegations: { total: 2, proposed: 2 } }),
+      // …and one whose tasks are all decided.
+      session({ id: 'decided', status: 'done', createdAt: at(8), delegations: { total: 2, proposed: 0 } }),
     ];
     expect(agentsOrder(rows).map((s) => s.id)).toEqual([
-      'failed-turn', 'merge', 'asking', 'old-crash', 'asked',
-      'stopped', 'working', 'old-done',
+      'failed-turn', 'merge', 'asking', 'proposed', 'old-crash', 'asked',
+      'decided', 'stopped', 'working', 'old-done',
     ]);
   });
 

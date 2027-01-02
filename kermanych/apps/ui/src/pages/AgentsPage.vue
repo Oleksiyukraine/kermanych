@@ -198,12 +198,14 @@
               :browsing="sessionBrowser.agentLive.has(item.session.id)"
               :draft="store.selectedSessionId !== item.session.id && hasDraft(sessionDraftKey(item.session.id))"
               :findings="item.session.openFindings ?? 0"
+              :delegations="waitingDelegations(item.session)"
               :pending="isSessionPending(item.session.id) || deleteAction.busyFor(item.session.id)"
               :session="item.session"
               :loop="prLoop.states[item.session.id]"
               :repo-loops="repoLoops[item.session.id] ?? NO_REPO_LOOPS"
               :remove-title="t('agents.board.removeStranded', { name: item.session.name })"
               @click="onRowClick(item.session)"
+              @delegations="openSession(item.session, 'delegations')"
               @remove="onDeleteStranded(item.session)"
             />
           </div>
@@ -684,6 +686,9 @@
                   />
                 </template>
                 <div v-else class="agents__log-empty mono">{{ t('agents.detail.logEmpty') }}</div>
+              </template>
+              <template #above-composer>
+                <WaitingDelegations :session="selectedSession" @open="detailTab = 'delegations'" />
               </template>
             </KPanel>
           </div>
@@ -1365,7 +1370,7 @@ import { terminalPath } from '../lib/screen-capture';
 import { isField, isTyping } from '../lib/typing';
 import { bucketOf, reviewCheckSummary, type Bucket } from '@kermanych/core';
 // Directly from core's status module, like lib/attention.ts (see the note there).
-import { shownStatus } from '@kermanych/core/status';
+import { shownStatus, waitingDelegations } from '@kermanych/core/status';
 import { activeAgentCount, projectNodeId, sessionNodeId, workspaceNodeId } from '../lib/agentMap';
 import { changedDocsView, ownReports, unionInOrder } from '../lib/session-reports';
 import { myBacklogTasks, type NewTaskMode } from '../lib/tasks-view';
@@ -1392,6 +1397,7 @@ import KTag from 'components/kit/KTag.vue';
 import KSessionCard from 'components/kit/KSessionCard.vue';
 import SessionFindings from 'components/agents/SessionFindings.vue';
 import SessionDelegations from 'components/agents/SessionDelegations.vue';
+import WaitingDelegations from 'components/agents/WaitingDelegations.vue';
 import KAnalysisMark from 'components/kit/KAnalysisMark.vue';
 import KMarketerMark from 'components/kit/KMarketerMark.vue';
 import KInvestigationMark from 'components/kit/KInvestigationMark.vue';
@@ -2361,6 +2367,18 @@ watch(
       (saved === 'device' && deviceTab.value && !paneSplit.value)
         ? saved
         : 'log';
+  },
+  { immediate: true },
+);
+// Asked for from outside the page (a click on a «чекає рішення» mark). After the watcher above, so it
+// wins over the tab the session was left on; the session may be open already, under the map.
+watch(
+  () => store.tabRequest,
+  (ask) => {
+    const tab = ask && store.takeTabRequest();
+    if (!tab) return;
+    mapOpen.value = false;
+    detailTab.value = tab;
   },
   { immediate: true },
 );

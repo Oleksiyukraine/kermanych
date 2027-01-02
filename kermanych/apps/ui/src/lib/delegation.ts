@@ -16,6 +16,12 @@ export function delegationOfCall(entry: ToolEntry, list: readonly Delegation[]):
   return undefined;
 }
 
+/** The order of the «Доручення» tab: what waits for a decision first, then the rest; each part newest first. */
+export function delegationsOrder(list: readonly Delegation[]): Delegation[] {
+  const newest = [...list].reverse();
+  return [...newest.filter((d) => d.status === 'proposed'), ...newest.filter((d) => d.status !== 'proposed')];
+}
+
 /** What the operator picked on the card; '' is «за замовчуванням». */
 export type DelegationModel = { model: string; effort: ThinkingLevel | '' };
 
