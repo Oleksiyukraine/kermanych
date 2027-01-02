@@ -20,6 +20,7 @@ vi.mock("../src/rpc/rpc-session", () => {
   return { RpcSession: FakeRpc };
 });
 import { SupervisorService } from "../src/supervisor/supervisor.service";
+import { ProjectsController } from "../src/http/projects.controller";
 
 function make() {
   const registry = new RegistryService(":memory:");
@@ -129,6 +130,32 @@ describe("updateProject", () => {
     expect(updated.name).toBe("renamed");
     expect(events.some((e) => e.type === "project_update" && e.project.name === "renamed")).toBe(true);
     await expect(sup.updateProject("p1", { name: "   " })).rejects.toThrow(/empty/);
+  });
+
+  it("PATCH changes the declared fields only: a raw body cannot rebind, re-identify or move the project", async () => {
+    const { sup, registry } = make();
+    registry.upsertProject({ id: "p1", workspaceId: "w1", name: "old", localRepoPath: "/tmp/x", platform: "web" });
+    const before = registry.listProjects()[0]!;
+    const events: ServerEvent[] = [];
+    const sub = sup.events$.subscribe((e) => events.push(e));
+    const controller = new ProjectsController(sup, registry, {} as never, {} as never);
+    const allowed = {
+      name: "new", color: "#ff563c", carryFiles: [".env.local"], docFolders: ["guide"], docsRequired: true,
+      docsPolicy: { ...DEFAULT_DOCS_POLICY, handoff: "required" as const }, defaultBranch: "dev", defaultModel: "m",
+      defaultEffort: "high" as const, conventions: "rule", gitProvider: "gitlab" as const,
+    };
+    const raw = JSON.parse(JSON.stringify({ ...allowed, localRepoPath: "/", id: "p2", workspaceId: "w2", platform: "mobile", createdAt: "x" }));
+
+    const updated = await controller.update("p1", raw);
+    sub.unsubscribe();
+
+    expect(updated).toEqual({ ...before, ...allowed });
+    expect(registry.listProjects()).toEqual([updated]);
+    expect(events).toEqual([{ type: "project_update", project: updated }]);
+
+    // A body of undeclared fields alone changes nothing.
+    await controller.update("p1", { localRepoPath: "/", id: "p2" } as never);
+    expect(registry.listProjects()).toEqual([updated]);
   });
 });
 

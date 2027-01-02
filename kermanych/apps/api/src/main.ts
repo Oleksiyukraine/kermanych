@@ -13,6 +13,7 @@ import { setKeepAwake, type KeepAwake } from "./minion/keep-awake";
 import { setPresence, type PresenceProbe } from "./remote/presence";
 import { setScheduleTray, type ScheduleTrayListener } from "./schedules/schedule-tray";
 import { setPowerSource, type PowerSource } from "./schedules/wake-gate";
+import { isPreviewApi, previewOrigins, previewRefusal } from "./auth/preview-origin";
 import { setUiProof, uiProofFor } from "./auth/ui-proof";
 import { rememberProjectSecrets } from "./secrets/known-secrets";
 import { ChildLedger, setChildLedger } from "./runtime/child-ledger";
@@ -89,7 +90,9 @@ export async function bootstrap(
   const app = await NestFactory.create<NestExpressApplication>(AppModule, { bodyParser: false, abortOnError: false });
   app.useBodyParser("json", { limit: "64mb" });
   app.useBodyParser("urlencoded", { extended: true, limit: "64mb" });
-  app.enableCors({ origin: "*" });
+  // A preview api answers only its own page (auth/preview-origin.ts), to the browser as well.
+  app.enableCors({ origin: isPreviewApi() ? previewOrigins() : "*" });
+  if (isPreviewApi() && !previewOrigins().length) console.warn(`[preview] ${previewRefusal()}`);
   app.setGlobalPrefix("api", { exclude: [] });
   app.enableShutdownHooks();
   // Only a preview api sets KERMANYCH_SEED (the repository's .kermanych/preview.json); the real api never
