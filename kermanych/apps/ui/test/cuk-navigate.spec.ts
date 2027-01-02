@@ -38,6 +38,7 @@ vi.mock('../src/lib/api', () => ({
     adviceSetups: () => Promise.resolve({ setups: [] }),
     adviceSetup: () => Promise.reject(new Error('offline')),
     projectSkills: () => Promise.resolve({ view: [], repo: {} }),
+    findings: () => Promise.resolve([]),
     cukChat: (ask: CukChatAsk) => Promise.resolve(void (asked = ask)).then(() => ({ text: 'ok', actions, rejected: [], notices: [] })),
   },
 }));
@@ -50,6 +51,7 @@ vi.mock('../src/stores/projects', () => ({
     workspaces: [{ id: 'w', name: 'Work' }],
     workspaceById: new Map([['w', { id: 'w', name: 'Work' }]]),
     members: {},
+    loadMembers: () => Promise.reject(new Error('offline')),
     myRole: () => 'developer',
     canManageWorkspace: () => false,
   }),
@@ -63,6 +65,7 @@ vi.mock('../src/stores/advice', () => ({
   useAdvice: () => ({ list: [{ id: 't1', kind: 'feature', code: 'findings', params: { n: 12 }, at: '2026-12-26T10:00:00Z', seen: false }] }),
 }));
 vi.mock('../src/stores/schedules', () => ({ useSchedules: () => ({ tasks: [] }) }));
+vi.mock('../src/stores/pr-loop', () => ({ usePrLoop: () => ({ states: {}, repos: {} }) }));
 
 describe('ЦУК navigates after its own scope change', () => {
   const pushed: RouteLocationRaw[] = [];

@@ -45,6 +45,7 @@ import {
   type ScheduleDraft,
   type ScheduleDue,
   type ScheduledTask,
+  type ScheduleLastRun,
   type SchedulePatch,
   type ScheduleRun,
   type ScheduleRunReaction,
@@ -191,6 +192,11 @@ function reasonText(reason: ScheduleRunReason, detail?: string): string {
   }
 }
 
+// What the task list says of a run; the notes and the error's detail stay in the task's history.
+function lastRunOf({ status, reason, startedAt, endedAt, summary }: ScheduleRun): ScheduleLastRun {
+  return { status, startedAt, ...(reason ? { reason } : {}), ...(endedAt ? { endedAt } : {}), ...(summary ? { summary } : {}) };
+}
+
 @Injectable()
 export class ScheduleService implements OnModuleInit, OnModuleDestroy {
   private timer?: NodeJS.Timeout;
@@ -250,15 +256,16 @@ export class ScheduleService implements OnModuleInit, OnModuleDestroy {
   list(): ScheduledTask[] {
     const now = new Date();
     const running = new Set(this.registry.listRunningScheduleRuns().map((r) => r.scheduleId));
-    return this.registry.listSchedules().map((t) => this.view(t, now, running));
+    const last = new Map(this.registry.lastScheduleRuns().map((r) => [r.scheduleId, r]));
+    return this.registry.listSchedules().map((t) => this.view(t, now, running, last.get(t.id)));
   }
 
   // `nextAt` on every read: the next occurrence after now that may still fire — so never one at
   // or before the arming.
-  private view(t: ScheduleRow, now: Date, running: Set<string>): ScheduledTask {
+  private view(t: ScheduleRow, now: Date, running: Set<string>, last: ScheduleRun | undefined): ScheduledTask {
     const after = new Date(Math.max(now.getTime(), Date.parse(t.armedAt)));
     const next = t.enabled ? nextOccurrences(t.schedule, t.timeZone, after, 1)[0] : undefined;
-    return { ...t, ...(next ? { nextAt: next.toISOString() } : {}), running: running.has(t.id) };
+    return { ...t, ...(next ? { nextAt: next.toISOString() } : {}), running: running.has(t.id), ...(last ? { lastRun: lastRunOf(last) } : {}) };
   }
 
   private viewOf(id: string): ScheduledTask {

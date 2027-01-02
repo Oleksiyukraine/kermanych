@@ -35,7 +35,9 @@ import {
   type ManagementTodoUpdate,
 } from "./management-actions";
 import type { ChatHistoryTurn } from "./chat-history";
+import type { FindingKind } from "./findings";
 import type { Locale, ManagementRejection, Notice } from "./i18n-codes";
+import type { PrLoopCi, PrLoopReviewDecision } from "./pr-loop";
 import {
   scheduleAgentOnly,
   scheduleName,
@@ -43,6 +45,7 @@ import {
   validateScheduleSkills,
   validateScheduleWhen,
   type ScheduleKind,
+  type ScheduleRunStatus,
   type ScheduleWhen,
 } from "./schedules";
 import type { SessionStatus, Usage } from "./types";
@@ -82,9 +85,13 @@ export type CukAction =
   // File a card on the board («в беклог»). `title` optional: the executor derives one from
   // the task text the way the launcher does. `deepAnalysis` and `marketer` are the card's mode;
   // the two never come together (docs/specs/2026-12-02-marketer-agent.md, decision 14).
-  | { kind: "task.create"; project: string; task: string; title?: string; deepAnalysis?: boolean; marketer?: boolean }
-  // File the card AND launch an agent on it, as «Нова задача» → «Запустити».
-  | { kind: "agent.start"; project: string; task: string; title?: string; deepAnalysis?: boolean; marketer?: boolean }
+  // `assignee` is a NAME off `context.members`, which the executor resolves in the project's own
+  // workspace; absent, the card is the operator's. A name nobody or several people answer to files
+  // no card (docs/specs/2027-01-02-cuk-work-state-digest.md, decision 6).
+  | { kind: "task.create"; project: string; task: string; title?: string; assignee?: string; deepAnalysis?: boolean; marketer?: boolean }
+  // File the card AND launch an agent on it, as «Нова задача» → «Запустити». Only a card's assignee
+  // can launch it, so an `assignee` other than the operator is refused by the executor.
+  | { kind: "agent.start"; project: string; task: string; title?: string; assignee?: string; deepAnalysis?: boolean; marketer?: boolean }
   // One message into a live session's conversation.
   | { kind: "session.message"; session: string; text: string }
   | { kind: CukSessionVerb; session: string }
@@ -159,6 +166,28 @@ export type CukWorkspaceRow = { name: string; role: string; selected: boolean };
 // `bound`: the project has a repository on THIS machine — an agent can launch only then.
 export type CukProjectRow = { name: string; workspace: string; bound: boolean; selected: boolean };
 
+// A pull request's CI as the status line shows it. `stuck`: a check hangs past the limit; `unknown`:
+// the token may not read a part of it, so it is not known to be green.
+export type CukPrCi = PrLoopCi["state"] | "stuck" | "unknown";
+
+// One pull request of a session, from «Петля після ПР»
+// (docs/specs/2027-01-02-cuk-work-state-digest.md, decision 4). `repo` names a linked repository's
+// project; absent = the session's own. `state` is absent while the host was not read (no token, the
+// first poll ahead). The rest is present only for an open one: what a merged or closed pull request's
+// CI or review said last is nobody's business any more.
+export type CukPrRow = {
+  number: number;
+  repo?: string;
+  state?: "open" | "merged" | "closed";
+  ci?: CukPrCi;
+  review?: PrLoopReviewDecision;
+  // New comments nobody handed to the agent yet.
+  comments?: number;
+  conflict?: true;
+  // The loop stopped until the operator acts: the round limit, or manual mode with something to pass.
+  waits?: true;
+};
+
 // One live session. `ref` is the first characters of its id — enough to name it uniquely,
 // short enough not to spend the turn on uuids.
 export type CukSessionRow = {
@@ -173,12 +202,30 @@ export type CukSessionRow = {
   waiting: boolean;
   archived: boolean;
   preview?: boolean;
+  // One entry per repository that has a pull request; absent when there is none.
+  pr?: CukPrRow[];
 };
 
 export type CukBoardRow = { title: string; project: string; status: string; assignee: string };
 
+// One open finding of «Знахідки»: its title only, never the context or the evidence. `date` is the
+// local day it was reported.
+export type CukFindingRow = { kind: FindingKind; title: string; project: string; date: string };
+
+// The newest open findings of the scope, and how many of each kind there are in all.
+export type CukFindings = { rows: CukFindingRow[]; counts: Record<FindingKind, number> };
+
+// What one provider's plan has left: its rolling windows, `resets` as local wall time.
+export type CukPlanRow = { provider: string; windows: { label: string; usedPercent: number; resets?: string }[] };
+
+// How a scheduled task's latest run ended, or that it still goes. `at` is its start as local wall
+// time; `reason` the screens' own sentence for a skipped or failed run; `summary` the first line of
+// its answer.
+export type CukScheduleLast = { at: string; status: ScheduleRunStatus; reason?: string; summary?: string };
+
 // One scheduled task. `ref` is the first 8 characters of its id; `when` the schedule in words
-// (`describeSchedule`, uk); `next` the next firing as local wall time ("2026-11-06T19:00").
+// (`describeSchedule`, uk); `next` the next firing as local wall time ("2026-11-06T19:00"); `last`
+// absent when the task never ran.
 export type CukScheduleRow = {
   ref: string;
   name: string;
@@ -186,6 +233,7 @@ export type CukScheduleRow = {
   projects: string[];
   when: string;
   next?: string;
+  last?: CukScheduleLast;
   enabled: boolean;
 };
 
@@ -234,6 +282,13 @@ export type CukContext = {
   setup: CukSetupRow[];
   // The open feature tips, newest first.
   advice: CukTipRow[];
+  // The work state (docs/specs/2027-01-02-cuk-work-state-digest.md). Each absent when it is not
+  // known — not read, or an older window that does not send it — and the prompt then says so.
+  // The open findings of the selected workspace's projects; of every project here without one.
+  findings?: CukFindings;
+  plan?: CukPlanRow[];
+  // The names an `assignee` may take: the selected workspace's people, as the board shows them.
+  members?: string[];
 };
 
 export type CukChatAsk = {
@@ -367,6 +422,14 @@ function taskAction(kind: "task.create" | "agent.start", o: Record<string, unkno
         params: { max: CUK_TITLE_MAX },
       },
     };
+  // Something that is not a name is refused, not dropped: the card would silently be the operator's.
+  if (o.assignee !== undefined && o.assignee !== null && typeof o.assignee !== "string") {
+    const value = JSON.stringify(o.assignee);
+    return {
+      error: { text: `поле assignee має бути іменем-рядком, а не ${value}`, code: "field_not_name_string", params: { field: "assignee", value } },
+    };
+  }
+  const assignee = str(o.assignee);
   const deepAnalysis = o.deepAnalysis === true || o.deepAnalysis === "true";
   const marketer = o.marketer === true || o.marketer === "true";
   if (deepAnalysis && marketer)
@@ -378,6 +441,7 @@ function taskAction(kind: "task.create" | "agent.start", o: Record<string, unkno
     project,
     task,
     ...(title !== undefined ? { title } : {}),
+    ...(assignee !== undefined ? { assignee } : {}),
     ...(deepAnalysis ? { deepAnalysis: true } : {}),
     ...(marketer ? { marketer: true } : {}),
   };

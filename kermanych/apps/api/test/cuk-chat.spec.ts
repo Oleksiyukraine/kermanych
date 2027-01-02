@@ -199,14 +199,70 @@ describe("CukChatService", () => {
     expect(sent[0]?.text).toContain("ТІЛЬКИ аналізує");
     for (const s of sent) {
       expect(s.text).toContain("Зараз: 2026-11-06T18:42+02:00 · часовий пояс Europe/Kyiv");
-      expect(s.text).toContain("- 1a2b3c4d · «Вітаміни» · reminder · особиста · щодня о 19:00 · 2026-11-06T19:00 · увімкнена");
-      expect(s.text).toContain("- 5e6f7a8b · «Огляд» · agent · Альфа FE + Альфа BE · щопонеділка о 09:00 · — · на паузі");
+      expect(s.text).toContain("- 1a2b3c4d · «Вітаміни» · reminder · особиста · щодня о 19:00 · 2026-11-06T19:00 · увімкнена · запусків не видно");
+      expect(s.text).toContain("- 5e6f7a8b · «Огляд» · agent · Альфа FE + Альфа BE · щопонеділка о 09:00 · — · на паузі · запусків не видно");
       expect(s.text).toContain("- weekly-report");
       expect(s.text).toContain(
         "- Альфа · 5 з 7 · перевірено 2026-11-06T08:00 · бракує: MCP-сервери → ai-team:mcp; Тека на цій машині → без місця; Slack (за потреби) → management-integrations",
       );
       expect(s.text).toContain("- dictation · За місяць ви написали агентам 64 повідомлення. → settings:app-voice");
     }
+  });
+
+  // docs/specs/2027-01-02-cuk-work-state-digest.md.
+  it("prints the work state into the digest", async () => {
+    const svc = make();
+    turns = [reply("ок")];
+    const row = context.sessions[0]!;
+    const work: CukContext = {
+      ...context,
+      sessions: [
+        { ...row, pr: [{ number: 512, state: "open", ci: "failure", review: "none", conflict: true }] },
+        {
+          ...row,
+          ref: "b2",
+          waiting: false,
+          pr: [
+            { number: 7, state: "open", ci: "success", review: "approved" },
+            { number: 8, repo: "Альфа BE", state: "open", ci: "stuck", review: "changes_requested", comments: 3, waits: true },
+          ],
+        },
+        { ...row, ref: "c3", waiting: false, pr: [{ number: 9, state: "merged" }, { number: 10, state: "closed" }, { number: 11 }] },
+      ],
+      schedules: [
+        { ...context.schedules[0]!, last: { at: "2026-11-05T19:00", status: "done", summary: "Усе гаразд" } },
+        { ...context.schedules[1]!, last: { at: "2026-11-06T03:00", status: "failed", reason: "Запуск завершився помилкою." } },
+      ],
+      findings: {
+        rows: [{ kind: "security", title: "Токен у лозі", project: "Альфа", date: "2026-11-06" }],
+        counts: { bug: 4, security: 1, "tech-debt": 0, docs: 0 },
+      },
+      plan: [{ provider: "anthropic", windows: [{ label: "5 Hour", usedPercent: 62.9, resets: "2026-11-06T21:00" }, { label: "7 Day", usedPercent: 10 }] }],
+      members: ["olia", "Іван Петренко"],
+    };
+    await svc.ask(ask("що горить?", { context: work }), "u1");
+    const text = sent[0]!.text;
+    for (const line of [
+      " · waiting_input · waiting · ПР #512 · CI впав · конфлікт\n",
+      " · ПР #7 · CI пройшов · схвалено · ПР #8 (Альфа BE) · CI завис · просять змін · нових коментарів: 3 · петля чекає оператора\n",
+      " · ПР #9 · змерджено · ПР #10 · закрито без мерджу · ПР #11 · стан невідомий\n",
+      " · увімкнена · останній запуск 2026-11-05T19:00: виконано — Усе гаразд\n",
+      " · на паузі · останній запуск 2026-11-06T03:00: не вдався — Запуск завершився помилкою.\n",
+      "Відкриті знахідки вибраного воркспейсу (5: bug 4, security 1) — тип · заголовок · проєкт · дата, найновіші перші:\n- security · Токен у лозі · Альфа · 2026-11-06\n- …і ще 4\n",
+      "- anthropic · 5 Hour: використано 62.9%, лишилось 37.1%, скинеться 2026-11-06T21:00; 7 Day: використано 10%, лишилось 90%, час скидання невідомий\n",
+      "Учасники воркспейсу (2) — імена для assignee: olia, Іван Петренко\n",
+    ])
+      expect(text).toContain(line);
+  });
+
+  it("says what it was not told, instead of «none»", async () => {
+    const svc = make();
+    turns = [reply("ок"), reply("ок")];
+    await svc.ask(ask("що горить?"), "u1");
+    for (const line of ["Відкриті знахідки вибраного воркспейсу: невідомо\n", "Ліміт плану: невідомий\n", "Учасники воркспейсу: невідомо\n"]) expect(sent[0]!.text).toContain(line);
+    const { workspace: _none, ...everywhere } = context;
+    await svc.ask(ask("а знахідки?", { context: { ...everywhere, findings: { rows: [], counts: { bug: 0, security: 0, "tech-debt": 0, docs: 0 } } } }), "u1");
+    expect(sent[1]!.text).toContain("Відкриті знахідки усіх проєктів цієї машини (0) — тип · заголовок · проєкт · дата, найновіші перші:\n- жодної\n");
   });
 
   it("hands validated actions to the browser and reports a refused one", async () => {

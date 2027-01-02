@@ -71,6 +71,18 @@ test("an occurrence is claimed once; manual runs never collide", () => {
   expect(r.listScheduleRuns("t1").map((x) => x.id).sort()).toEqual(["a", "m1", "m2"]);
 });
 
+test("the latest run of every task comes in one read, the one its history lists first", () => {
+  const r = new RegistryService(":memory:");
+  for (const id of ["t1", "t2", "t3"]) r.putSchedule({ ...task, id });
+  r.claimScheduleRun(run({ id: "new", startedAt: "2026-11-08T08:00:00.000Z" }));
+  r.claimScheduleRun(run({ id: "old", startedAt: "2026-11-07T08:00:00.000Z" }));
+  // Started in the same millisecond: the later claim wins, as in the history.
+  r.claimScheduleRun(run({ id: "a", scheduleId: "t2" }));
+  r.claimScheduleRun(run({ id: "b", scheduleId: "t2", status: "skipped", reason: "overlap" }));
+  expect(r.lastScheduleRuns().map((x) => [x.scheduleId, x.id]).sort()).toEqual([["t1", "new"], ["t2", "b"]]);
+  for (const id of ["t1", "t2"]) expect(r.lastScheduleRuns().find((x) => x.scheduleId === id)).toEqual(r.listScheduleRuns(id)[0]);
+});
+
 test("runs keep the newest SCHEDULE_RUNS_KEEP per task, never one in flight", () => {
   const r = new RegistryService(":memory:");
   r.putSchedule(task);

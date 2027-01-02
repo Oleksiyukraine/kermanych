@@ -180,11 +180,30 @@ describe('cukScheduleRows', () => {
         task({ id: 'aa11bb22-0000-0000-0000-000000000000', name: 'Звіт', kind: 'agent', projectIds: ['p1', 'p2'], enabled: false }),
       ],
       (id) => (({ p1: 'Керманич', p2: 'Лендинг' }) as Record<string, string>)[id] ?? '',
+      (reason) => reason,
     );
     expect(rows[0]).toMatchObject({ ref: '0f3a9c21', name: 'Вітаміни', type: 'reminder', projects: [], next: '2026-11-06T19:00', enabled: true });
     expect(rows[1]).toMatchObject({ ref: 'aa11bb22', type: 'agent', projects: ['Керманич', 'Лендинг'], enabled: false });
     expect(rows[1]).not.toHaveProperty('next');
     expect(rows[0]!.when).toContain('19:00');
+  });
+
+  // docs/specs/2027-01-02-cuk-work-state-digest.md, decision 5.
+  it('tells how the last run ended, in the screens’ words and the task’s own clock', () => {
+    const rows = cukScheduleRows(
+      [
+        task({ kind: 'agent', lastRun: { status: 'failed', reason: 'run_failed', startedAt: '2026-11-06T01:00:00.000Z', endedAt: '2026-11-06T01:05:00.000Z' } }),
+        task({ kind: 'agent', lastRun: { status: 'done', startedAt: '2026-11-06T22:30:00.000Z', summary: 'Три нові баги' } }),
+        task(),
+      ],
+      () => '',
+      (reason) => `слова ${reason}`,
+    );
+    expect(rows.map((r) => r.last)).toEqual([
+      { at: '2026-11-06T03:00', status: 'failed', reason: 'слова run_failed' },
+      { at: '2026-11-07T00:30', status: 'done', summary: 'Три нові баги' },
+      undefined,
+    ]);
   });
 });
 

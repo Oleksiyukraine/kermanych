@@ -83,7 +83,13 @@ export type ScheduledTask = {
   nextAt?: string;
   // A run of this task is in flight.
   running: boolean;
+  // The run that started last, a running one included; absent when the task never ran
+  // (docs/specs/2027-01-02-cuk-work-state-digest.md, decision 5).
+  lastRun?: ScheduleLastRun;
 };
+
+/** How a task's latest run went, without what only its history shows (the notes, the error's detail). */
+export type ScheduleLastRun = Pick<ScheduleRun, "status" | "reason" | "startedAt" | "endedAt" | "summary">;
 
 export type ScheduleDraft = {
   name: string;

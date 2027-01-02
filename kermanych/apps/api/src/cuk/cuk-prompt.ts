@@ -3,20 +3,27 @@
 // one, the state digest the browser sent on every one, then the operator's words. Spec:
 // docs/specs/2026-11-04-cuk-control-console.md (decisions 3, 4, 5, 11); the schedule verbs and
 // their context rows: docs/specs/2026-11-06-scheduled-tasks.md (decisions 2, 3, 7, 9); the setup and tip rows:
-// docs/specs/2026-12-25-cuk-setup-and-feature-advice.md (decision 11).
+// docs/specs/2026-12-25-cuk-setup-and-feature-advice.md (decision 11); the findings, the plan's
+// windows, the pull requests, the schedule's results and the assignee:
+// docs/specs/2027-01-02-cuk-work-state-digest.md.
 //
 // Ukrainian like management-prompt.ts, and for its reason: the body is the tested contract,
 // and only the «answer in X» line follows the operator's UI locale.
 import {
   CUK_TITLE_MAX,
+  FINDING_KINDS,
   MANAGEMENT_ACTION_FENCE,
   type ChatHistoryTurn,
   type CukContext,
+  type CukPlanRow,
+  type CukPrCi,
+  type CukPrRow,
   type CukScheduleRow,
   type CukSessionRow,
   type CukSetupRow,
   type CukTipRow,
   type Locale,
+  type ScheduleRunStatus,
 } from "@kermanych/core";
 import { historyBlock } from "../assistant/chat-history";
 import { homeTodoLines, localeDirective } from "../management/management-prompt";
@@ -49,8 +56,9 @@ function contract(locale: Locale | undefined): string {
     '  { "kind": "todo.update", "index": N, "patch": { "text": "…", "kind": "check" | "number", "done": true | false } } — змінити пункт #N. Приклад: { "kind": "todo.update", "index": 2, "patch": { "done": true } }',
     '  { "kind": "todo.delete", "index": N } — прибрати пункт #N. Приклад: { "kind": "todo.delete", "index": 3 }',
     "Через картку (оператор підтверджує кнопкою «Виконати»):",
-    `  { "kind": "task.create", "project": <назва>, "task": <текст задачі>, "title": <необовʼязково, до ${CUK_TITLE_MAX} символів>, "deepAnalysis": <необовʼязково, true>, "marketer": <необовʼязково, true> } — завести картку в беклог. Приклад: { "kind": "task.create", "project": "Альфа", "task": "Додати експорт у CSV" }`,
+    `  { "kind": "task.create", "project": <назва>, "task": <текст задачі>, "title": <необовʼязково, до ${CUK_TITLE_MAX} символів>, "assignee": <необовʼязково, імʼя виконавця>, "deepAnalysis": <необовʼязково, true>, "marketer": <необовʼязково, true> } — завести картку в беклог. Приклад: { "kind": "task.create", "project": "Альфа", "task": "Додати експорт у CSV" }`,
     '  { "kind": "agent.start", "project": <назва>, "task": <текст задачі>, "title": <необовʼязково>, "deepAnalysis": <необовʼязково, true>, "marketer": <необовʼязково, true> } — завести картку І запустити на ній агента, як «Нова задача» → «Запустити»; deepAnalysis — режим «Глибокий аналіз». Приклад: { "kind": "agent.start", "project": "Альфа", "task": "Полагодити вхід через Google", "deepAnalysis": true }',
+    '  assignee — імʼя з переліку «Учасники воркспейсу», РІВНО як надруковано; тільки коли оператор назвав, на кого картка. Без нього картка стає карткою самого оператора, тож для «на мене» поля не вказуй. Імені, якого в переліку немає або яке підходить кільком, не вгадуй — спитай прозою. Запустити агента можна лише на власній картці: для «запусти агента, виконавець — інша людина» поясни це і запропонуй task.create з assignee. Приклад: { "kind": "task.create", "project": "Альфа", "task": "Додати експорт у CSV", "assignee": "olia" }',
     '  marketer — режим «Маркетолог»: аналіз поведінки користувачів продукту (PostHog, Google Analytics) або налаштування трекінгу. Для прохань на кшталт «подивись, як люди користуються …», «де відвалюються користувачі», «налаштуй аналітику». Не разом із deepAnalysis. Приклад: { "kind": "agent.start", "project": "Альфа", "task": "Налаштуй аналітику", "marketer": true }. Регулярний аналіз — це schedule.create з навичкою product-analytics.',
     '  { "kind": "session.message", "session": <ref>, "text": <повідомлення> } — написати агентові в його сесію. Приклад: { "kind": "session.message", "session": "a1b2c3", "text": "Додай тести на парсер" }',
     '  { "kind": "session.stop", "session": <ref> } — зупинити агента. Приклад: { "kind": "session.stop", "session": "a1b2c3" }',
@@ -89,17 +97,72 @@ function contract(locale: Locale | undefined): string {
     "(є) ніколи не викликай інтерактивний інструмент або запит, який чекає відповіді в інтерфейсі: за цим маршрутом немає де на нього відповісти. Будь-яке уточнення — прозою;",
     "(ж) на питання «що доналаштувати?» відповідай із переліку «Налаштування проєктів»: назви, чого бракує, спершу без позначки «за потреби», і віддай navigate до місця пункту (перше, якщо оператор не назвав, з чого почати). Живе прев'ю налаштовують не на самому екрані «Агенти», а в сесії проєкту: рядок «Прев'ю» → «Доручити агенту» — скажи це. Місця налаштувань проєкту відкриваються для проєкту, вибраного вгорі: для іншого спершу віддай scope.select. Пункт без місця відкривається з меню проєкту в бічній панелі: ⋮ → «Стан налаштування». Проєкту немає в переліку — скажи, що Керманич його ще не перевіряв, і назви те саме меню;",
     "(з) на питання «що порадиш спробувати?», «якими можливостями я не користуюсь?» відповідай з переліку «Поради»: назви відкриті поради своїми словами разом із їхнім числом і віддай navigate до місця першої (або тієї, яку оператор назвав). Не вигадуй порад, яких там немає; якщо перелік порожній — скажи, що зараз порад немає;",
-    `(и) ${localeDirective(locale)}`,
+    "(и) на «що горить?», «що впало?», «що чекає на мене?» дивись не лише на сесії з waiting і помилкою, а й на ПР із позначками «CI впав», «CI завис», «конфлікт», «нових коментарів», «петля чекає оператора», на задачі за розкладом, чий останній запуск не вдався або пропущений, і на відкриті знахідки (назви кількість і найважливіші, security та bug — першими). Починай з того, що чекає рішення оператора. Чого в контексті «невідомо» — так і скажи, а не «все гаразд»;",
+    "(і) на питання про ліміт плану відповідай ТІЛЬКИ з рядків «Ліміт плану»: скільки лишилось і коли скинеться (людськими словами: «сьогодні о 15:10», «у четвер о 22:00»), по кожному вікну. Якщо там «невідомий» — скажи, що даних немає; цифр не вигадуй і на токени чи гроші не переводь;",
+    "(ї) знахідки, ПР, CI і запуски розкладу ти лише бачиш. Подати знахідку на дошку чи відхилити її, відповісти на ревʼю, перезапустити CI, змерджити — не твої дії: не обіцяй їх, а віддай navigate (для знахідок — `board:findings`, якщо він є в «Місцях») або session.open до сесії з цим ПР. Взагалі не обіцяй нічого, чого немає серед дозволених `kind`;",
+    `(й) ${localeDirective(locale)}`,
   ].join("\n");
 }
 
+const PR_CI_WORDS: Record<CukPrCi, string> = {
+  none: "без CI",
+  pending: "CI виконується",
+  success: "CI пройшов",
+  failure: "CI впав",
+  stuck: "CI завис",
+  unknown: "стан CI невідомий",
+};
+
+// «ПР #512 · CI впав · конфлікт»: what an open pull request is at; a merged or closed one only says so.
+function prFlags(p: CukPrRow): string {
+  const name = `ПР #${p.number}${p.repo ? ` (${p.repo})` : ""}`;
+  if (p.state !== "open") return `${name} · ${p.state === "merged" ? "змерджено" : p.state === "closed" ? "закрито без мерджу" : "стан невідомий"}`;
+  return [
+    name,
+    p.ci ? PR_CI_WORDS[p.ci] : "",
+    p.review === "approved" ? "схвалено" : p.review === "changes_requested" ? "просять змін" : "",
+    p.comments ? `нових коментарів: ${p.comments}` : "",
+    p.conflict ? "конфлікт" : "",
+    p.waits ? "петля чекає оператора" : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
 function sessionLine(s: CukSessionRow): string {
-  const flags = [s.waiting ? "waiting" : "", s.archived ? "archived" : "", s.preview ? "preview" : ""].filter(Boolean);
+  const flags = [s.waiting ? "waiting" : "", s.archived ? "archived" : "", s.preview ? "preview" : "", ...(s.pr ?? []).map(prFlags)].filter(Boolean);
   return `- ${s.ref} · ${s.project} · «${s.name}» · ${s.kind} · ${s.status}${flags.length ? ` · ${flags.join(" · ")}` : ""}`;
 }
 
+const RUN_WORDS: Record<ScheduleRunStatus, string> = { running: "триває", done: "виконано", skipped: "пропущено", failed: "не вдався" };
+
+function lastRun(l: CukScheduleRow["last"]): string {
+  return l ? [`останній запуск ${l.at}: ${RUN_WORDS[l.status]}`, l.reason, l.summary].filter(Boolean).join(" — ") : "запусків не видно";
+}
+
 function scheduleLine(s: CukScheduleRow): string {
-  return `- ${s.ref} · «${s.name}» · ${s.type} · ${s.projects.length ? s.projects.join(" + ") : "особиста"} · ${s.when} · ${s.next ?? "—"} · ${s.enabled ? "увімкнена" : "на паузі"}`;
+  return `- ${s.ref} · «${s.name}» · ${s.type} · ${s.projects.length ? s.projects.join(" + ") : "особиста"} · ${s.when} · ${s.next ?? "—"} · ${s.enabled ? "увімкнена" : "на паузі"} · ${lastRun(s.last)}`;
+}
+
+function findingLines(c: CukContext): string[] {
+  const of = c.workspace ? "вибраного воркспейсу" : "усіх проєктів цієї машини";
+  if (!c.findings) return [`Відкриті знахідки ${of}: невідомо`];
+  const { rows, counts } = c.findings;
+  const total = FINDING_KINDS.reduce((n, k) => n + counts[k], 0);
+  const kinds = FINDING_KINDS.filter((k) => counts[k]).map((k) => `${k} ${counts[k]}`);
+  return [
+    `Відкриті знахідки ${of} (${[total, ...(kinds.length ? [kinds.join(", ")] : [])].join(": ")}) — тип · заголовок · проєкт · дата, найновіші перші:`,
+    ...(rows.length ? rows.map((f) => `- ${f.kind} · ${f.title} · ${f.project || "—"} · ${f.date || "—"}`) : ["- жодної"]),
+    ...(total > rows.length ? [`- …і ще ${total - rows.length}`] : []),
+  ];
+}
+
+// The rest is rounded to the one decimal the provider's figure has: 100 − 62.9 has a float tail.
+function planLine(p: CukPlanRow): string {
+  const windows = p.windows.map(
+    (w) => `${w.label}: використано ${w.usedPercent}%, лишилось ${Math.round((100 - w.usedPercent) * 10) / 10}%, ${w.resets ? `скинеться ${w.resets}` : "час скидання невідомий"}`,
+  );
+  return `- ${p.provider} · ${windows.join("; ")}`;
 }
 
 function setupLine(s: CukSetupRow): string {
@@ -138,11 +201,14 @@ function contextBlock(c: CukContext, today: string): string {
       ? c.board.map((b) => `- «${b.title}» · ${b.project} · ${b.status}${b.assignee ? ` · ${b.assignee}` : ""}`)
       : ["- порожньо"]),
     ...(c.boardOmitted > 0 ? [`- …і ще ${c.boardOmitted}`] : []),
+    ...findingLines(c),
+    ...(c.plan?.length ? ["Ліміт плану — провайдер · вікна:", ...c.plan.map(planLine)] : ["Ліміт плану: невідомий"]),
+    c.members?.length ? `Учасники воркспейсу (${c.members.length}) — імена для assignee: ${c.members.join(", ")}` : "Учасники воркспейсу: невідомо",
     "Місця для navigate — id · назва:",
     ...(c.places.length ? c.places.map((p) => `- ${p.id} · ${p.label}`) : ["- жодного"]),
     "Записничок («Список дій» вибраного воркспейсу) — #N для todo.update / todo.delete:",
     c.notes === undefined ? "- воркспейс не вибрано" : c.notes.length ? homeTodoLines(c.notes) : "- порожньо",
-    `Задачі за розкладом (${c.schedules.length}) — ref · назва · тип · проєкти · розклад · наступний запуск · стан:`,
+    `Задачі за розкладом (${c.schedules.length}) — ref · назва · тип · проєкти · розклад · наступний запуск · стан · останній запуск:`,
     ...(c.schedules.length ? c.schedules.map(scheduleLine) : ["- жодної"]),
     `Навички для задач агента (${c.skills.length}):`,
     c.skills.length ? c.skills.map((s) => `- ${s}`).join("\n") : "- жодної",
