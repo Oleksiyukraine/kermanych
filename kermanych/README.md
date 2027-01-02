@@ -2587,8 +2587,9 @@ instead. Switching a project away from Web stops its web previews and closes its
   per-session bearer; a session's calls run one at a time (dialog, console, network and the
   preview tools answer at once). The same server also carries the findings tools
   `report_finding`, `list_findings` and `read_findings` (see «Agent findings» below), for a triage of
-  findings also `triage_next` and `record_triage`, and `delegate_task` or
-  `report_delegation` (see «Delegated tasks» below); a Back-end project's
+  findings also `triage_next` and `record_triage`, `delegate_task` or
+  `report_delegation` (see «Delegated tasks» below), and `search_documentation` (see
+  [Documentation index](#documentation-index)); a Back-end project's
   sessions get only those, a Mobile project's get the preview and device tools instead of the
   browser ones. An API started without the desktop app still hands the server out, but it lists
   no browser tools. Agent sessions of a project with a known git provider also get the pull
@@ -4676,11 +4677,11 @@ the finish sheet without documentation checkboxes:
 
 ### Documentation index
 
-The assistant of the Менеджмент tab and the Slack answers search a cloud index of each project's
-documentation folders. It refreshes by itself only for a project whose documentation somebody
-searches (below), writing just the files that changed; «Переіндексувати» on «Проєктна документація»
-always rewrites it in full. The API splits the files into chunks; the Edge Function `docs-rag` embeds
-them with Voyage and writes them under the caller's own access.
+The assistant of the Менеджмент tab, the Slack answers and the agents of the sessions search a cloud
+index of each project's documentation folders. It refreshes by itself only for a project whose
+documentation somebody searches (below), writing just the files that changed; «Переіндексувати» on
+«Проєктна документація» always rewrites it in full. The API splits the files into chunks; the Edge
+Function `docs-rag` embeds them with Voyage and writes them under the caller's own access.
 
 When the index refreshes by itself:
 
@@ -4692,20 +4693,34 @@ When the index refreshes by itself:
   in 10 minutes per project. The assistant says when the index was behind the repository, or that the
   first index is being built and it is worth asking again in a few minutes. A question in Slack starts
   no refresh.
+- **When an agent searches,** by the same rules as a question in «Проєктна документація», except that
+  an agent never builds the first index. In a project without one it is told to read the files; a person
+  builds the index with a question or «Переіндексувати».
 - **Never from an unsuitable checkout.** The whole team shares the index, so older or unmerged
   documents must not overwrite it. When the project has a default branch and the checkout is on
-  another one, neither a Pull nor a question refreshes the index. When the checkout lacks commits of
-  its base (as of the last fetch), a question does not refresh an existing index; press Pull.
-  «Переіндексувати» works from any checkout.
+  another one, neither a Pull, nor a question, nor an agent's search refreshes the index. When the
+  checkout lacks commits of its base (as of the last fetch), a question or an agent's search does not
+  refresh an existing index; press Pull. «Переіндексувати» works from any checkout.
 
-A `git pull` in a terminal refreshes nothing by itself: the next question or Pull button does. The index
-block on «Проєктна документація» shows how many files the index is behind the checkout, how often the
-documentation was searched and when it last was, and whether a Pull refreshes the index, with the reason.
+A `git pull` in a terminal refreshes nothing by itself: the next question, agent's search or Pull
+button does. The index block on «Проєктна документація» shows how many files the index is behind the
+checkout, how often the documentation was searched and when it last was, and whether a Pull refreshes
+the index, with the reason.
 
 The searches are counted per project in `project_doc_search_usage` (migration
-`20261231105500_project_doc_search_usage.sql`), from both the assistant and Slack. Members of the
-project read the count; only `record_project_doc_search()` writes it. Until the migration is applied,
-every Pull on the default branch refreshes the index.
+`20261231105500_project_doc_search_usage.sql`), from the assistant, Slack and the agents alike. Members
+of the project read the count; only `record_project_doc_search()` writes it. Until the migration is
+applied, every Pull on the default branch refreshes the index.
+
+**The agents' search.** A session's agent searches the index with the `search_documentation` tool of its
+`kermanych` MCP server: a question in words, optionally the name of another project of the workspace
+(`repository`) and the number of excerpts (`limit`, 6 by default, at most 12). It gets excerpts of up to
+1500 characters with the file, its lines and its headings, the paths counted from the root of the git
+repository, and opens the file itself for the rest. The tool can search every project of the session's
+workspace that is bound on this machine and has documentation folders; with no such project, or in a
+project outside any workspace, it is not listed. A «Синергія» prototype, a «Тестування» run and a
+«Ревізор» do not get it. Spec:
+[`docs/specs/2027-01-02-agent-docs-search-tool.md`](../docs/specs/2027-01-02-agent-docs-search-tool.md).
 
 - Only documentation files of the published folders are indexed (Markdown and the like, `README`,
   `CHANGELOG`…). A symlink counts by the file it leads to: one that leaves its folder is not

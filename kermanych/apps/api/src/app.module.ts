@@ -46,6 +46,7 @@ import { SlackController } from "./http/slack.controller";
 import { SlackService } from "./slack/slack.service";
 import { SlackReleaseNotesService } from "./slack/slack-release-notes.service";
 import { DocIndexService } from "./docs/doc-index.service";
+import { DocSearchService } from "./docs/doc-search.service";
 import { DocsController } from "./http/docs.controller";
 import { ManagementMcpController } from "./http/management-mcp.controller";
 import { ManagementMcpService } from "./management/management-mcp.service";
@@ -190,6 +191,9 @@ import { TestRunRecorder } from "./testing/test-run-recorder";
     // JWT (AuthService.cloudClient). Triggered by the manual reindex route, and by a Pull or a
     // documentation search when the project is one somebody searches.
     DocIndexService,
+    // The agents' `search_documentation` over that index
+    // (docs/specs/2027-01-02-agent-docs-search-tool.md), served through BrowserMcpService.
+    DocSearchService,
     // The integrated terminal: project-rooted shells (node-pty) that outlive a socket, and
     // their authenticated `/terminal` socket.io namespace.
     TerminalService,

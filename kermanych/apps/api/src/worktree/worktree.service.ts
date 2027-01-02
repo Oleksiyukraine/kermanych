@@ -316,6 +316,14 @@ export class WorktreeService {
     return { path: dir, sha: (await this.revParse(dir, "HEAD")).slice(0, 10), stale: from.stale };
   }
 
+  // Where `dir` sits in its git repository: `sub/folder/`, or "" at the root. A project may be bound
+  // to a subfolder, while a worktree always starts at the root.
+  async repoPrefix(dir: string): Promise<string> {
+    const r = await gitStdout(dir, ["rev-parse", "--show-prefix"]);
+    if (!r.ok) throw new Error("its folder on this machine is not a readable git checkout");
+    return r.out.replace(/\n$/, "");
+  }
+
   // The copy is Kermanych's, not the repository's: in a repository whose `.gitignore` does not
   // name the worktrees folder, a rule in its own `info/exclude` — local, nothing committed —
   // keeps the copy out of the operator's `git status` there.
