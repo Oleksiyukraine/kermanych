@@ -3,6 +3,9 @@
 > Since 2027-01-02 `DELETE /auth/session` takes the same proofs, so the UI sends its key there
 > too, and a token the cloud could not be asked about gets `503`
 > ([signout-after-sleep](./2027-01-02-signout-after-sleep.md)).
+>
+> Since 2027-01-02 the key reaches the window over IPC instead of its command line, which every
+> user of the machine could read ([ui-key-over-ipc](./2027-01-02-ui-key-over-ipc.md)).
 
 ## Goal
 
@@ -40,8 +43,8 @@ socket accepted the attacker's bearer: project paths, `.env` files, sessions, a 
   hole; every other route already needs the cached bearer, which a foreign page cannot get.
   `null` is never a trusted origin, even when listed in `KERMANYCH_UI_ORIGINS`.
 - **Per-launch key**: Electron main generates 32 random bytes per launch, passes them to
-  `bootstrap({ uiKey })` and to its own window only (`--ui-key` in `additionalArguments`,
-  exposed by the preload as `window.kermanych.uiKey`). The session-browser views have no
+  `bootstrap({ uiKey })` and to its own window only (the preload asks for it over IPC and
+  exposes it as `window.kermanych.uiKey`). The session-browser views have no
   preload, so pages there never see it. Compared with `timingSafeEqual`.
 - **Trusted origins**: a standalone api (no key) trusts `http://localhost:5317` and
   `http://127.0.0.1:5317` (the dev UI, `quasar.config.ts`). The desktop app (a key) trusts no

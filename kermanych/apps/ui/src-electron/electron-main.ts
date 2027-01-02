@@ -10,6 +10,7 @@ import { bootstrap, browserViewsLimit, knownProjectIds, knownSecretValues, regis
 import type { Locale, ScheduleTrayState } from '@kermanych/core';
 import type { INestApplication } from '@nestjs/common';
 import { startAppLog } from './app-log';
+import { bootDataFor, type BootData } from './boot-data';
 import { handleRegistryBackups } from './registry-backups';
 import { closeLoopback, startLoopbackOAuth } from './oauth-loopback';
 import { routeLinksToDefaultBrowser } from './external-links';
@@ -37,8 +38,14 @@ let nest: INestApplication | undefined;
 const browsers = new SessionBrowsers();
 // The per-launch secret that lets this window's renderer — and nothing else — hand the local api
 // a session (apps/api/src/auth/ui-proof.ts). The api learns it through bootstrap(), the
-// renderer through the preload; a web page in the operator's browser never sees it.
+// renderer through the preload, which asks for it over IPC: never in a command line, which every
+// user of the machine can read. A web page in the operator's browser never sees it.
 const uiKey = randomBytes(32).toString('hex');
+// Set by createWindow. The preload waits in `sendSync`, so every request gets an answer.
+let bootData: BootData | undefined;
+ipcMain.on('kermanych:boot-data', (event) => {
+  event.returnValue = bootDataFor(event.senderFrame, mainWindow, bootData);
+});
 
 // Background mode (docs/specs/2026-11-06-scheduled-tasks.md, decision 4): while the api reports
 // an enabled scheduled task, closing the window hides it (the renderer stays alive, so its auth
@@ -227,6 +234,7 @@ ipcMain.on('kermanych:theme', (_event, background: unknown) => {
 });
 
 async function createWindow(apiBase: string) {
+  bootData = { apiBase, uiKey, packaged: app.isPackaged };
   const saved = readWindowState(windowStateFile);
   mainWindow = new BrowserWindow({
     icon: path.resolve(currentDir, 'icons/icon.png'), // tray icon
@@ -237,14 +245,13 @@ async function createWindow(apiBase: string) {
     backgroundColor: windowBackground,
     webPreferences: {
       contextIsolation: true,
-      sandbox: false, // preload needs process.argv to read --api-base and --ui-key
+      sandbox: true, // the preload imports only contextBridge and ipcRenderer, which a sandbox allows
       plugins: true, // Chromium's built-in PDF viewer — the file viewers' PDF preview
       // More info: https://v2.quasar.dev/quasar-cli-vite/developing-electron-apps/electron-preload-script
       preload: path.resolve(
         currentDir,
         path.join(process.env.QUASAR_ELECTRON_PRELOAD_FOLDER, 'electron-preload' + process.env.QUASAR_ELECTRON_PRELOAD_EXTENSION)
       ),
-      additionalArguments: [`--api-base=${apiBase}`, `--ui-key=${uiKey}`, ...(app.isPackaged ? ['--app-packaged'] : [])],
     },
   });
   // Maximized / full screen are applied at the first show, so the window appears in its last
