@@ -15,6 +15,14 @@
 // through the admin API — the same provisioning path GitHub OAuth drives.
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { beforeAll, describe, expect, it } from "vitest";
+import {
+  getMyAgentLanguage,
+  getMyAgentProvider,
+  getMySkillImprovementLevel,
+  setMyAgentLanguage,
+  setMyAgentProvider,
+  setMySkillImprovementLevel,
+} from "../src/account";
 import { listAiAgentSkills, setAiAgentSkills } from "../src/agent-skills";
 import { deleteAiAgent, listAiAgents, upsertAiAgent } from "../src/ai-agents";
 import { createProject, listProjects, patchProject } from "../src/projects";
@@ -97,6 +105,12 @@ describe.skipIf(!URL || !ANON || !SERVICE)("supabase RLS and triggers", () => {
     return { id: created.data.user.id, email, client };
   }
 
+  async function readProfile(user: TestUser): Promise<Record<string, unknown>> {
+    const { data, error } = await user.client.from("profiles").select("*").eq("id", user.id).single();
+    if (error) throw error;
+    return data;
+  }
+
   beforeAll(async () => {
     admin = createClient(URL ?? "", SERVICE ?? "", {
       auth: { autoRefreshToken: false, persistSession: false },
@@ -165,6 +179,42 @@ describe.skipIf(!URL || !ANON || !SERVICE)("supabase RLS and triggers", () => {
     expect(data?.display_name).toBe("owner Tester");
     expect(data?.github_username).toMatch(/^owner-/);
     expect(data?.avatar_url).toBe("https://example.test/owner.png");
+  });
+
+  // Everyone reads profiles, so a user who could write these columns could pass for a colleague.
+  it.each([
+    ["github_username", "octocat"],
+    ["display_name", "Somebody Else"],
+    ["avatar_url", "https://example.test/somebody-else.png"],
+    ["created_at", "2000-01-01T00:00:00+00:00"],
+  ])("a user cannot rewrite %s in their own profile", async (column, forged) => {
+    const before = await readProfile(owner);
+    const update = await owner.client.from("profiles").update({ [column]: forged }).eq("id", owner.id);
+    expect(update.error?.code).toBe("42501");
+    expect(await readProfile(owner)).toEqual(before);
+  });
+
+  it("a user saves each of their own profile settings", async () => {
+    await setMyAgentProvider(owner.client, "codex");
+    await setMyAgentLanguage(owner.client, "pl");
+    await setMySkillImprovementLevel(owner.client, "active");
+
+    expect(await getMyAgentProvider(owner.client)).toBe("codex");
+    expect(await getMyAgentLanguage(owner.client)).toBe("pl");
+    expect(await getMySkillImprovementLevel(owner.client)).toBe("active");
+  });
+
+  // The column grant covers the settings of every row; the policy still narrows it to the own one.
+  it("a user cannot change a colleague's profile settings", async () => {
+    const before = await readProfile(owner);
+    const update = await member.client
+      .from("profiles")
+      .update({ agent_runtime: "omp", agent_language: "fr", skill_improvement_level: "off" })
+      .eq("id", owner.id)
+      .select("id");
+    expect(update.error).toBeNull();
+    expect(update.data).toEqual([]);
+    expect(await readProfile(owner)).toEqual(before);
   });
 
   // Open sign-in: any GitHub account may become a user. The gate that used to
