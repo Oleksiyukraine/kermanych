@@ -3,14 +3,24 @@
   <main v-else class="login">
     <section class="login__card">
       <h1 class="login__brand">KERMANYCH</h1>
-      <p class="login__hint">
+      <template v-if="waiting">
+        <div class="login__offline" role="status">
+          <p class="login__offline-title">{{ t('common.login.offlineTitle') }}</p>
+          <p class="login__hint">{{ t('common.login.offlineText') }}</p>
+        </div>
+        <KBtn variant="primary" :loading="retrying || auth.resumed" @click="retry()">
+          {{ t('common.login.offlineRetry') }}
+        </KBtn>
+        <p class="login__hint">{{ t('common.login.otherAccount') }}</p>
+      </template>
+      <p v-else class="login__hint">
         {{ t('common.login.hint') }}
       </p>
       <div class="login__providers">
         <KBtn
           v-for="(p, i) in auth.signInProviders"
           :key="p"
-          :variant="i === 0 ? 'primary' : 'secondary'"
+          :variant="i === 0 && !waiting ? 'primary' : 'secondary'"
           @click="signIn(p)"
         >
           {{ t('common.login.signInWith', { provider: PROVIDER_LABEL[p] }) }}
@@ -26,11 +36,15 @@
 // Supabase project has switched on (stores/auth.ts signInProviders): GitHub always, GitLab and
 // Bitbucket once enabled there. In the browser this redirects away and comes back signed in;
 // in Electron the store routes through the loopback bridge instead.
-import { ref } from 'vue';
+//
+// It also waits out a start without a network (stores/auth.ts awaitingNetwork): the session is
+// saved, so the card says the app will sign in by itself, and the sign-in buttons stay below.
+import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useAuth, type SignInProvider } from 'stores/auth';
 import KBtn from 'components/kit/KBtn.vue';
 import AuthLoader from 'components/auth/AuthLoader.vue';
+import { useAsyncAction } from '../composables/useAsyncAction';
 import { scrub, track } from '../lib/telemetry';
 
 // Brand names, not translated.
@@ -44,6 +58,12 @@ const auth = useAuth();
 const busy = ref(false);
 const error = ref<string | null>(null);
 const { t } = useI18n();
+
+// `resumed` keeps the card as it is until the router has left for the last page.
+const waiting = computed(() => auth.awaitingNetwork || auth.resumed);
+const { run: retry, busy: retrying } = useAsyncAction(async () => {
+  if (!(await auth.retrySession())) throw new Error(t('common.login.stillOffline'));
+});
 
 // The whole wait is AuthLoader: in the browser until the page navigates away to the git host, in
 // Electron until the session exists. Success leaves `busy` up — the `auth.user` watcher in
@@ -101,6 +121,21 @@ async function signIn(provider: SignInProvider): Promise<void> {
   font-size: 13px;
   line-height: 1.6;
   color: var(--k-muted);
+}
+
+.login__offline {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.login__offline-title {
+  margin: 0;
+  font-family: var(--k-font-ui);
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.4;
+  color: var(--k-text);
 }
 
 .login__providers {

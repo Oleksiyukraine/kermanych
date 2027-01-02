@@ -9,6 +9,11 @@ export const en: MessageSchema = {
       signingIn: 'Signing in…',
       startingBackend: 'Starting the local service…',
       signInWith: 'Sign in with {provider}',
+      offlineTitle: 'No connection to the cloud',
+      offlineText: 'Your session is saved. The app will sign in by itself as soon as the network is back.',
+      offlineRetry: 'Try now',
+      stillOffline: 'Still no connection to the cloud. Your session is saved, and the app will keep trying.',
+      otherAccount: 'Or sign in with another account:',
       quotes: {
         vonKarman: {
           text: '“Scientists study the world as it is; engineers create the world that has never been.”',

@@ -18,6 +18,12 @@ export const uk = {
       startingBackend: 'Запускаю локальний сервіс…',
       // {provider}: GitHub, GitLab or Bitbucket (LoginPage.vue PROVIDER_LABEL).
       signInWith: 'Увійти через {provider}',
+      // A start without a network: the saved session waits to be refreshed (LoginPage.vue).
+      offlineTitle: 'Немає звʼязку з хмарою',
+      offlineText: 'Ваша сесія збережена. Застосунок увійде сам, щойно мережа повернеться.',
+      offlineRetry: 'Спробувати зараз',
+      stillOffline: 'Звʼязку з хмарою досі немає. Сесія збережена, застосунок пробуватиме далі.',
+      otherAccount: 'Або увійдіть іншим акаунтом:',
       // The sign-in loader (components/auth/AuthLoader.vue): a quote under the pixel word, one
       // picked at random per launch. The ids are SIGN_IN_QUOTES in lib/sign-in-loader.ts.
       quotes: {
