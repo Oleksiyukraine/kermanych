@@ -228,6 +228,28 @@ describe("which token a project gets", () => {
     expect(await creds.token(project("e", "https://gitlab.com/acme/e.git"))).toBe("old-access");
   });
 
+  // docs/specs/2027-01-02-restrict-git-token-to-provider-host.md
+  it.each([
+    ["an ssh alias written as an https host", "https://github.com-x/o/r.git"],
+    ["another host", "https://evil.example/o/r.git"],
+    ["another host behind the provider's name", "https://github.com@evil.example/o/r.git"],
+    ["plain http", "http://github.com/o/r.git"],
+    ["a path that is no repository", "https://evil.example/x.git"],
+    ["a path that is no repository on the host itself", "https://github.com/o/r/extra"],
+    ["no origin", ""],
+  ])("no account for %s", async (_what, origin) => {
+    stored("github");
+    const repo = project("g", origin, { provider: "github" });
+    expect(await creds.accountProvider(repo)).toBeUndefined();
+    expect(await creds.token(repo)).toBe("");
+    expect(await creds.source(registry.listProjects().find((p) => p.id === "g")!)).toEqual({ kind: "none", accountAvailable: false });
+  });
+
+  it("an ssh alias is still its host", async () => {
+    stored("github");
+    expect(await creds.accountProvider(project("h", "git@github.com-work:acme/h.git"))).toBe("github");
+  });
+
   it("an account that needs a new sign-in serves nothing", async () => {
     stored("bitbucket", { state: "relogin" });
     const repo = project("f", "https://bitbucket.org/acme/f.git");

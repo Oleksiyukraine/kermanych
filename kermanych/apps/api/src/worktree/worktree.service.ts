@@ -1046,10 +1046,10 @@ export class WorktreeService {
     return /couldn't find remote ref/i.test(r.out) ? "absent" : "failed";
   }
 
-  // credentialEnv for a call to origin. Only a token needs a username, and only then is origin's
-  // URL read for the provider the caller did not name.
+  // credentialEnv for a call to origin. Only a token needs origin's URL: its helper answers for
+  // that URL's host alone.
   private async remoteEnv(repoDir: string, token: string, provider: GitProvider | undefined): Promise<NodeJS.ProcessEnv> {
-    return credentialEnv(token, token && !provider ? await this.originUrl(repoDir) : undefined, provider);
+    return credentialEnv(token, token ? await this.originUrl(repoDir) : undefined, provider);
   }
 
   // «Виправити» on a PR conflict: `origin/<base>` merged into the session's branch without a

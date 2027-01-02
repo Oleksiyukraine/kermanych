@@ -7,7 +7,9 @@
       "env": {
         "KERMANYCH_DB": "${PREVIEW_DIR}/kermanych.sqlite",
         "KERMANYCH_SEED": "1",
-        "KERMANYCH_PREVIEW": "1"
+        "KERMANYCH_SKILLS_HOME": "${PREVIEW_DIR}/home",
+        "KERMANYCH_PREVIEW": "1",
+        "KERMANYCH_PREVIEW_WEB_PORT": "${PORT_WEB}"
       }
     },
     {

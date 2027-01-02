@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { detectGitProvider, gitProviderOf, isGitProvider, parsePullUrl, parseRemote, pullWebUrl, tokenUsername } from "../src/git-provider";
+import { accountServesUrl, detectGitProvider, gitProviderOf, isGitProvider, parsePullUrl, parseRemote, pullWebUrl, tokenUsername } from "../src/git-provider";
 
 // docs/specs/2026-12-07-git-providers.md, decision 2: the provider a remote's host says.
 describe("detectGitProvider", () => {
@@ -108,6 +108,43 @@ describe("parsePullUrl", () => {
   it("round-trips through pullWebUrl", () => {
     for (const url of ["https://github.com/o/r/pull/1", "https://gitlab.com/g/s/r/-/merge_requests/2", "https://bitbucket.org/w/s/pull-requests/3"])
       expect(pullWebUrl(parsePullUrl(url)!)).toBe(url);
+  });
+});
+
+// docs/specs/2027-01-02-restrict-git-token-to-provider-host.md: where an account's token may go.
+describe("accountServesUrl", () => {
+  it.each([
+    ["github", "https://github.com/o/r.git"],
+    ["github", " HTTPS://GitHub.com/o/r.git "],
+    ["github", "https://github.com:443/o/r.git"],
+    ["github", "https://me@github.com/o/r.git"],
+    ["gitlab", "https://gitlab.com/g/sub/r.git"],
+    ["bitbucket", "https://me@bitbucket.org/ws/slug.git"],
+  ] as const)("%s serves %s", (provider, url) => {
+    expect(accountServesUrl(provider, url)).toBe(true);
+  });
+
+  it.each([
+    ["github", "http://github.com/o/r.git"],
+    ["github", "git@github.com:o/r.git"],
+    ["github", "ssh://git@github.com/o/r.git"],
+    ["github", "https://evil.example/x.git"],
+    ["github", "https://github.com@evil.example/x.git"],
+    ["github", "https://github.com:443@evil.example/x.git"],
+    // git reads the host after the `@`; `new URL` takes the backslash for a slash.
+    ["github", "https://github.com\\@evil.example/x.git"],
+    ["github", "https://git\thub.com/o/r.git"],
+    // To git this is ssh to a host named `https`.
+    ["github", "https:github.com/o/r.git"],
+    ["github", "https://github.com-x/o/r.git"],
+    ["github", "https://github.com.evil.example/o/r.git"],
+    ["github", "https://gitlab.com/g/r.git"],
+    ["gitlab", "https://gitlab.company.com/g/r.git"],
+    ["github", "/srv/git/r.git"],
+    ["github", "https://"],
+    ["github", ""],
+  ] as const)("%s does not serve %j", (provider, url) => {
+    expect(accountServesUrl(provider, url)).toBe(false);
   });
 });
 
