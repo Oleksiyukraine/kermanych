@@ -1,7 +1,7 @@
 // apps/ui/src/stores/auth.ts
 import { defineStore } from 'pinia';
 import { markRaw, ref } from 'vue';
-import type { Session as SupabaseSession, SupabaseClient } from '@supabase/supabase-js';
+import { isAuthRetryableFetchError, type Session as SupabaseSession, type SupabaseClient } from '@supabase/supabase-js';
 import {
   cloudEnv,
   createCloudClient,
@@ -73,6 +73,13 @@ export const useAuth = defineStore('auth', () => {
   // The provider the current session signed in with (Supabase's `app_metadata.provider`), for
   // product analytics; null while signed out.
   const signInProvider = ref<string | null>(null);
+  // A start without a network (docs/specs/2027-01-02-keep-session-on-offline-startup.md): the
+  // saved session has expired and could not be refreshed yet. Nobody is signed in, and nobody is
+  // signed out either — /login says so and waits. Only init() raises it.
+  const awaitingNetwork = ref(false);
+  // The current user came back from that wait, not through a sign-in: the router returns to the
+  // last page and records no `sign_in_completed`.
+  const resumed = ref(false);
 
   let resolveReady: () => void = () => undefined;
   // Resolves once the initial session (if any) has been read and handed to the
@@ -99,6 +106,11 @@ export const useAuth = defineStore('auth', () => {
   // One sign-out at a time: a page firing several requests that all 401 must not start
   // several, the last of which could land after the operator has already signed back in.
   let signingOut: Promise<void> | undefined;
+  // The attempt to refresh the saved session in flight (retrySession).
+  let retrying: Promise<boolean> | undefined;
+  // True while a desktop sign-in exchanges its code: a session that lands now is a sign-in, even
+  // over a saved one that was waiting for the network.
+  let exchanging = false;
 
   // Hand a token to the local api. Rejects when the api refused it or could not be reached.
   function handOver(token: string): Promise<void> {
@@ -146,6 +158,8 @@ export const useAuth = defineStore('auth', () => {
         full_name?: string;
         avatar_url?: string;
       };
+      if (!user.value) resumed.value = awaitingNetwork.value && !exchanging;
+      awaitingNetwork.value = false;
       // Before `user` is set: that is when the stores read this account's entries.
       if (user.value?.id !== session.user.id) claimUnownedEntries(session.user.id);
       user.value = { id: session.user.id, ...(session.user.email ? { email: session.user.email } : {}) };
@@ -199,6 +213,12 @@ export const useAuth = defineStore('auth', () => {
     const had = accessToken.value;
     if (user.value) track('signed_out');
     forgetUser();
+    resumed.value = false;
+    if (awaitingNetwork.value) {
+      // The saved session is dead, so the cloud has answered: the providers can be read now.
+      awaitingNetwork.value = false;
+      void loadSignInProviders();
+    }
     signInProvider.value = null;
     user.value = null;
     profile.value = null;
@@ -274,6 +294,27 @@ export const useAuth = defineStore('auth', () => {
     void signOut();
   }
 
+  // Ask the cloud for the saved session now: the window's `online` event and «Спробувати зараз».
+  // Resolves `false` while the cloud still cannot be reached. One attempt at a time; auth-js
+  // repeats the request itself for about 25 s before it gives up.
+  function retrySession(): Promise<boolean> {
+    return (retrying ??= (async () => {
+      if (!awaitingNetwork.value) return true;
+      // For 60 s after a failed refresh auth-js 2.112.3 answers from this protected cache without a
+      // request, and no public call skips it: without the reset a retry would do nothing.
+      Object.assign(client.auth, { lastRefreshFailure: null });
+      const { data, error } = await client.auth.getSession();
+      if (isAuthRetryableFetchError(error)) return false;
+      if (data.session) await apply(data.session);
+      // The storage was emptied meanwhile. A refused refresh needs nothing here: auth-js has
+      // already sent SIGNED_OUT.
+      else if (!error && awaitingNetwork.value) await apply(null);
+      return true;
+    })().finally(() => {
+      retrying = undefined;
+    }));
+  }
+
   async function loadSignInProviders(): Promise<void> {
     try {
       const res = await fetch(`${env.url}/auth/v1/settings`, { headers: { apikey: env.apiKey } });
@@ -314,9 +355,20 @@ export const useAuth = defineStore('auth', () => {
         })),
     );
     try {
-      const { data } = await client.auth.getSession();
-      await apply(data.session);
-      client.auth.onAuthStateChange((_event, session) => {
+      const { data, error } = await client.auth.getSession();
+      if (isAuthRetryableFetchError(error)) {
+        // The session stays in the storage; auth-js removes it only when the cloud refuses it.
+        awaitingNetwork.value = true;
+        window.addEventListener('online', () => {
+          if (awaitingNetwork.value) retrySession().catch((e) => console.error('[auth] retry failed', e));
+        });
+      } else {
+        await apply(data.session);
+      }
+      client.auth.onAuthStateChange((event, session) => {
+        // Sent once on subscribing. Its `null` also means «could not be refreshed», and the read
+        // above already knows which it is; the end of a session comes as SIGNED_OUT.
+        if (event === 'INITIAL_SESSION' && !session) return;
         void apply(session);
       });
       // The desktop app keeps the session refreshing while its window is hidden
@@ -362,11 +414,18 @@ export const useAuth = defineStore('auth', () => {
       // `${storageKey}-flow-${flowId}-code-verifier`, and the fixed legacy key
       // only mirrors the most recent flow. Same client instance, same storage —
       // that is why the exchange happens here and not in the main process.
-      const exchanged = await client.auth.exchangeCodeForSession(
-        code,
-        data.flowId ? { flowId: data.flowId } : undefined,
-      );
-      if (exchanged.error) throw exchanged.error;
+      exchanging = true;
+      try {
+        const exchanged = await client.auth.exchangeCodeForSession(
+          code,
+          data.flowId ? { flowId: data.flowId } : undefined,
+        );
+        if (exchanged.error) throw exchanged.error;
+        // The new session replaced the saved one; its auth event may still be on the way to `user`.
+        awaitingNetwork.value = false;
+      } finally {
+        exchanging = false;
+      }
       return;
     }
     // Browser: a plain redirect. detectSessionInUrl finishes the exchange when
@@ -427,6 +486,9 @@ export const useAuth = defineStore('auth', () => {
     init,
     signInProviders,
     signInProvider,
+    awaitingNetwork,
+    resumed,
+    retrySession,
     signIn,
     signOut,
     chooseProvider,

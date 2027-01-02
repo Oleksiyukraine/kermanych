@@ -527,6 +527,14 @@ shows one button per provider. A GitLab or Bitbucket account whose verified emai
 matches an existing account signs in to that same account (Supabase links identities
 by email). Such an account has no GitHub `@handle`: the UI shows its name instead.
 
+**A start without a network does not sign you out** (spec:
+`docs/specs/2027-01-02-keep-session-on-offline-startup.md`). When the saved session has expired and the
+cloud cannot be reached — typically right after a wake — the login screen says «Немає звʼязку з хмарою» and
+that your session is saved. It appears after about 25 seconds of tries behind the splash. The app signs in
+by itself once the network is back and opens the page you were last on; «Спробувати зараз» tries at once.
+The sign-in buttons stay below for another account. If the cloud refuses the saved session, the usual login
+screen returns.
+
 ### Workspaces, projects and tasks
 
 Three levels, and the first one is the newest:

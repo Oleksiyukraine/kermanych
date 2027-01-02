@@ -78,7 +78,7 @@ Bitbucket і бачить порожній застосунок, доки не �
 | `$pageview` | `router/index.ts` (`afterEach`); `stores/settings-dialog.ts` (модалка налаштувань проєкту чи воркспейсу — `screen = settings`, `section = project-…` / `workspace-…`, як коли це був екран) | `screen`, `section` | 4 |
 | `sign_in_started` | `pages/LoginPage.vue` (`signIn`) | `provider` | 1 |
 | `sign_in_failed` | `pages/LoginPage.vue` (`signIn`, catch) | `provider`, `error` (очищений текст) | 1, 5 |
-| `sign_in_completed` | `router/index.ts` (watcher `auth.user`; повернення OAuth у веб-збірці) | `provider` | 1, 2 |
+| `sign_in_completed` | `router/index.ts` (watcher `auth.user`; повернення OAuth у веб-збірці). Не надсилається, коли збережена сесія дочекалась мережі після старту без зв'язку: це не вхід | `provider` | 1, 2 |
 | `signed_out` | `stores/auth.ts` (`apply(null)`) | — | — |
 | `session_expired` | `stores/auth.ts` (`expire`: локальний api відмовив і в повторній передачі сесії після 401) | — | 5 |
 | `ai_provider_chosen` | `stores/auth.ts` (`chooseProvider`) | `provider`, `first_run` | 1 |

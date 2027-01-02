@@ -27,6 +27,14 @@ export default defineRouter(({ store }) => {
     history: createHistory(process.env.VUE_ROUTER_BASE),
   });
 
+  // The page the operator was last on, when it still exists and needs a session.
+  const lastPage = (): string | undefined => {
+    const last = readLastRoute();
+    if (!last || last === '/') return undefined;
+    const { matched } = Router.resolve(last);
+    return matched.length && !matched.some((r) => r.meta.public === true) ? last : undefined;
+  };
+
   // Auth gate. `ready` resolves once boot/supabase.ts has read the persisted
   // session, so a signed-in user never sees /login flash by. The pinia instance
   // comes from defineRouter's context because guards run outside a component.
@@ -50,12 +58,15 @@ export default defineRouter(({ store }) => {
             // back to /auth/callback, and Electron sitting on /login while
             // exchangeCodeForSession resolved in place. The sign-in loader gets
             // its minimum time first; the session or the route may change meanwhile.
+            //
+            // A saved session that waited for the network comes back here too. That is no
+            // sign-in: nothing is recorded, and the operator returns to the last page.
             if (at === 'login' || at === 'auth-callback') {
-              track('sign_in_completed', { provider: auth.signInProvider });
+              if (!auth.resumed) track('sign_in_completed', { provider: auth.signInProvider });
               void signInLoaderHold().then(() => {
                 const still = Router.currentRoute.value.name;
                 if (auth.user && (still === 'login' || still === 'auth-callback')) {
-                  void Router.replace({ name: 'agents' });
+                  void Router.replace((auth.resumed && lastPage()) || { name: 'agents' });
                 }
               });
             }
@@ -72,11 +83,8 @@ export default defineRouter(({ store }) => {
     // A restart opens the app at «/»; the first navigation goes back to the page the operator
     // was last on instead. A reload (⌘R) keeps its hash and never lands here with «/».
     if (from === START_LOCATION && auth.user && to.fullPath === '/') {
-      const last = readLastRoute();
-      if (last && last !== '/') {
-        const resolved = Router.resolve(last);
-        if (resolved.matched.length && !resolved.matched.some((r) => r.meta.public === true)) return last;
-      }
+      const last = lastPage();
+      if (last) return last;
     }
     // Already signed in: the signed-out screens have nothing to show. Covers a
     // persisted session landing straight on /auth/callback, where no `user`
