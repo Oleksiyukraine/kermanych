@@ -1833,10 +1833,11 @@ another page of the app's own origin is ignored.
 
 The other deliberate exception is **Менеджмент → Project Documentation → Посилання**.
 The screen splits documentation into two tabs, always both present, on two levels:
-**Репозиторій** is per project (pick the project, then browse the bound checkout's doc
-folders) and **Посилання** is per *workspace* (pages outside any repository, shared by
-every project of the workspace — the project switcher does not apply to it, and the tab
-is there even with no project selected or bound); each tab keeps its own open item. Links
+**Репозиторій** is per project (it opens on the sidebar's project, else the workspace's
+first; browse the bound checkout's doc folders) and **Посилання** is per *workspace*
+(pages outside any repository, shared by every project of the workspace — the project
+switcher does not apply to it, and the tab is there even with no project selected or
+bound); each tab keeps its own open item. Links
 the team adds on the **Посилання** tab (a Google Doc, a Figma file, a published Claude
 artifact, any page) are shown as preview cards and open *embedded* in the screen's
 preview pane, with a full-screen toggle (`Esc` leaves it). Only the title and URL are
@@ -4743,7 +4744,9 @@ project outside any workspace, it is not listed. A «Синергія» prototyp
   `CHANGELOG`…). A symlink counts by the file it leads to: one that leaves its folder is not
   indexed, and «Проєктна документація» neither lists nor opens it. A published folder that is
   itself a link out of the repository reads as empty. What was indexed through such a link before
-  is deleted by the next refresh or «Переіндексувати».
+  is deleted by the next refresh or «Переіндексувати». A link to a folder inside the published one
+  opens as a folder, and its files are indexed under the link's path too; a link back to a folder it
+  is in, one inside a linked folder, or one in `node_modules` adds nothing to the index.
 - A chunk is one heading's section, at most 4000 characters. A longer section is split at blank
   lines, and a paragraph that is itself longer (a table, a code block, a list) between its lines.
   Only a single line over 4000 characters is cut inside. A heading without text of its own is not a
