@@ -663,7 +663,8 @@ the cloud that this machine does not connect.
 **Connect mode** is the same wizard for a project that already exists: the token, then «Склонувати»
 the project's remote or «Вже є на цій машині» (warned when the folder's `origin` is another
 repository), then the parent folder. Name, colour and platform belong to the project and are
-shown read-only. A URL typed for a project that had no remote is saved to it. Connect mode opens
+shown read-only. A URL typed for a project that had no remote is saved to it when the workspace owner or
+a manager connects; for a developer the project connects and its remote stays empty. Connect mode opens
 wherever a project not connected on this machine is first needed: the welcome screen, the first
 «Запустити» on the board (the launch continues afterwards) and the project's settings: «Підключити
 теку…» is the first row of «Основне» and stands above «Git Налаштування», «Файли сесії» and «Змінні
@@ -706,6 +707,7 @@ owner's call too.
 | set a workspace's colour or emoji marker | the workspace owner |
 | reorder workspaces in your sidebar | any member — a per-account, per-machine view |
 | create a project, edit its config, work the board | any workspace member |
+| change a project's default branch, PR and commit conventions or Git remote | the workspace owner or a manager |
 | add, rename or remove a project's documentation links | any workspace member |
 | delete a project | the workspace owner |
 | create a task | any workspace member |
@@ -714,13 +716,23 @@ owner's call too.
 | force a stuck task to `stopped` | its assignee, or the workspace owner |
 | delete a task (it goes to the archive), restore one from it | any workspace member |
 | delete an archived task forever | its author, or the workspace owner |
-| move a project to another workspace | a member of **both** |
+| move a project to another workspace | a member of the one it leaves who is the owner or a manager of the one it enters |
 
 Nothing disappears by cascade: a workspace that still holds projects cannot be
 deleted at all. Move a project by dragging it onto another workspace's row in the
 sidebar, or — without a mouse — by picking the new workspace in the project's
-settings. Both paths require membership of the source *and* the destination, and
-it is the database that enforces that, not the UI.
+settings. Both paths require membership of the source and the owner's or a manager's role
+in the destination, and it is the database that enforces that, not the UI.
+
+**The default branch, the conventions and the Git remote decide what runs on every teammate's
+machine**: a launch forks from the branch and runs the `setup` it holds, the conventions go into the
+agent's turns, and the remote is what a colleague clones. So only the workspace owner or a manager
+changes them, and a developer sees them locked in the project settings. A developer still creates a
+project with any values of the three. Bringing a project into a workspace has the same limit, or a
+developer could take one out, edit it and bring it back. Taking one out is open to every member. This
+needs migration `20270102090000_project_launch_fields_managers.sql`
+([Applying a migration](#applying-a-migration-to-the-teams-project)). Spec:
+`docs/specs/2027-01-02-project-launch-fields-managers.md`.
 
 **Each workspace carries a marker in the sidebar** — a coloured dot by default, or an
 emoji its owner sets in the workspace's settings (a flag, a face, a thumbs-up, from an
@@ -1527,6 +1539,15 @@ already taken, so push it before shipping a client that knows it: until then no 
 `task_archive`, a trigger on `tasks` that fills it, and the function `restore_archived_task`. It only
 adds, and deletes made by older clients are archived too. Push it before shipping a client that has
 «Архів»: until then the tab shows an error, and a deleted card is lost as before.
+
+`20270102090000_project_launch_fields_managers.sql` lets only the workspace owner or a manager change a
+project's `default_branch`, `conventions` and `git_remote_url`, or move a project into the workspace
+(the table in [The project wizard](#the-project-wizard)). Push it together with the release that knows the rule: it
+applies to every installed version, and an older one shows a developer the raw
+`project_launch_fields_managers_only` when they create a project with a default branch in the wizard,
+or save project settings where one of the three values differs from the stored one. It is numbered
+after `20261231110000_workspace_password_secret_columns.sql`, which stops `supabase db push` until its
+own release is out ([the order](#who-opened-a-password-in-storage)).
 
 `20261113090000_app_feedback.sql` adds the «Надіслати відгук» table `app_feedback` (insert-only
 for the author, `select` for `service_role` only), its rate-limit trigger and the private bucket

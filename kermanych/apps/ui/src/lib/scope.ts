@@ -163,7 +163,8 @@ export function filterTasks(tasks: Task[], filters: TaskFilters): Task[] {
 // Drop validity, decided from the dragged id held in component state — NOT from
 // dataTransfer, whose getData() is unreadable during `dragover` (protected mode
 // exposes only the types). Membership is not checked here: the user only ever sees
-// workspaces they belong to, and projects_update_member has the final say.
+// workspaces they belong to, and whether they manage the target is the database's to
+// say (projects_guard_managers): this machine knows their role only where a roster was read.
 export function canDropProject(
   draggedProjectId: string | undefined,
   targetWorkspaceId: string,

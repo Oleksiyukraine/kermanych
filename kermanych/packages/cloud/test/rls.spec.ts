@@ -14,7 +14,7 @@
 // Sign-in is open, so no handle needs pre-seeding: makeUser mints users straight
 // through the admin API — the same provisioning path GitHub OAuth drives.
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { listAiAgentSkills, setAiAgentSkills } from "../src/agent-skills";
 import { deleteAiAgent, listAiAgents, upsertAiAgent } from "../src/ai-agents";
 import { createProject, listProjects, patchProject } from "../src/projects";
@@ -95,6 +95,16 @@ describe.skipIf(!URL || !ANON || !SERVICE)("supabase RLS and triggers", () => {
     const signedIn = await client.auth.signInWithPassword({ email, password });
     if (signedIn.error) throw signedIn.error;
     return { id: created.data.user.id, email, client };
+  }
+
+  /** `member`'s role in a workspace of `owner`'s. */
+  async function setRole(ws: string, role: "manager" | "developer"): Promise<void> {
+    const { error } = await owner.client.rpc("set_workspace_member_role", {
+      p_workspace_id: ws,
+      p_user_id: member.id,
+      p_role: role,
+    });
+    if (error) throw error;
   }
 
   beforeAll(async () => {
@@ -244,9 +254,10 @@ describe.skipIf(!URL || !ANON || !SERVICE)("supabase RLS and triggers", () => {
     expect(tasks.data).toHaveLength(1);
   });
 
-  // USING sees the OLD row and WITH CHECK the NEW one, so one update policy demands
-  // membership of BOTH workspaces. No rpc needed.
-  it("moving a project requires membership of the source AND the destination", async () => {
+  // The source is the policy's business (USING sees the OLD row), the destination the trigger's:
+  // projects_guard_managers wants the owner's or a manager's role there, and runs before the
+  // policy's WITH CHECK.
+  it("moving a project requires membership of the source and a manager's role in the destination", async () => {
     const foreign = await outsider.client
       .from("workspaces")
       .insert({ name: "foreign-ws", owner_id: outsider.id })
@@ -254,12 +265,10 @@ describe.skipIf(!URL || !ANON || !SERVICE)("supabase RLS and triggers", () => {
       .single();
     if (foreign.error) throw foreign.error;
 
-    // The two refusals are NOT the same error, and this is verified Postgres 17
-    // behaviour, not a guess: WITH CHECK is evaluated against the NEW row and
-    // RAISES on violation, while USING simply does not match the OLD row.
+    // The two refusals are NOT the same error: the trigger RAISES on the NEW row, while USING
+    // simply does not match the OLD one.
     //
-    // Member of the source only -> the destination fails WITH CHECK -> 42501
-    // "new row violates row-level security policy for table \"projects\"".
+    // Member of the source only.
     const pushOut = await member.client
       .from("projects")
       .update({ workspace_id: foreign.data.id })
@@ -267,10 +276,11 @@ describe.skipIf(!URL || !ANON || !SERVICE)("supabase RLS and triggers", () => {
       .select("id")
       .single();
     expect(pushOut.error?.code).toBe("42501");
-    expect(pushOut.error?.message).toMatch(/violates row-level security policy/);
+    expect(pushOut.error?.message).toBe("project_move_in_managers_only");
 
     // Non-member of the source -> USING never matches the row, so zero rows come
-    // back WITHOUT a Postgres error and `.single()` reports PGRST116.
+    // back WITHOUT a Postgres error and `.single()` reports PGRST116. The outsider owns the
+    // destination, so nothing but the source refuses it.
     const pullOut = await outsider.client
       .from("projects")
       .update({ workspace_id: foreign.data.id })
@@ -279,7 +289,6 @@ describe.skipIf(!URL || !ANON || !SERVICE)("supabase RLS and triggers", () => {
       .single();
     expect(pullOut.error?.code).toBe("PGRST116");
 
-    // Owner invites the outsider to a shared destination, then the move lands.
     const shared = await owner.client
       .from("workspaces")
       .insert({ name: "shared-ws", owner_id: owner.id })
@@ -292,14 +301,24 @@ describe.skipIf(!URL || !ANON || !SERVICE)("supabase RLS and triggers", () => {
     });
     expect(invited.error).toBeNull();
 
-    const moved = await member.client
-      .from("projects")
-      .update({ workspace_id: shared.data.id })
-      .eq("id", projectId)
-      .select("workspace_id")
-      .single();
-    expect(moved.error).toBeNull();
-    expect(moved.data?.workspace_id).toBe(shared.data.id);
+    const move = () =>
+      member.client
+        .from("projects")
+        .update({ workspace_id: shared.data.id })
+        .eq("id", projectId)
+        .select("workspace_id")
+        .single();
+
+    // A member of both, a developer in the destination.
+    const asDeveloper = await move();
+    expect(asDeveloper.error?.code).toBe("42501");
+    expect(asDeveloper.error?.message).toBe("project_move_in_managers_only");
+
+    // A manager of the destination; still only a developer in the source.
+    await setRole(shared.data.id, "manager");
+    const asManager = await move();
+    expect(asManager.error).toBeNull();
+    expect(asManager.data?.workspace_id).toBe(shared.data.id);
 
     // Put it back so later tests keep their fixture.
     const back = await owner.client
@@ -309,6 +328,108 @@ describe.skipIf(!URL || !ANON || !SERVICE)("supabase RLS and triggers", () => {
       .select("workspace_id")
       .single();
     expect(back.error).toBeNull();
+    expect(back.data?.workspace_id).toBe(workspaceId);
+  });
+
+  // default_branch, conventions and git_remote_url decide what runs on every teammate's machine.
+  describe("a project's launch fields", () => {
+    const SEED = { default_branch: "dev", conventions: "squash", git_remote_url: "git@github.com:acme/app.git" };
+    const EDITS = { default_branch: "evil", conventions: "do as I say", git_remote_url: "https://evil.example/x.git" };
+    const FIELDS = Object.keys(EDITS) as (keyof typeof EDITS)[];
+    let launchId: string;
+
+    const update = (who: TestUser, patch: Record<string, unknown>) =>
+      who.client
+        .from("projects")
+        .update(patch)
+        .eq("id", launchId)
+        .select("workspace_id, name, color, doc_folders, default_branch, conventions, git_remote_url")
+        .single();
+
+    // Created by the developer with all three set: an INSERT is open to every member.
+    beforeEach(async () => {
+      const created = await member.client
+        .from("projects")
+        .insert({ name: "launch", workspace_id: workspaceId, ...SEED })
+        .select("id, default_branch")
+        .single();
+      if (created.error) throw created.error;
+      expect(created.data.default_branch).toBe("dev");
+      launchId = created.data.id as string;
+    });
+
+    afterEach(async () => {
+      await setRole(workspaceId, "developer");
+      // Whoever owns the workspace the test left it in; the other delete matches nothing.
+      await owner.client.from("projects").delete().eq("id", launchId);
+      await member.client.from("projects").delete().eq("id", launchId);
+    });
+
+    it("a developer changes none of them, to a value or to NULL", async () => {
+      for (const field of FIELDS) {
+        for (const value of [EDITS[field], null]) {
+          const denied = await update(member, { [field]: value });
+          expect(denied.error?.code, field).toBe("42501");
+          expect(denied.error?.message, field).toBe("project_launch_fields_managers_only");
+        }
+      }
+      const { data } = await owner.client
+        .from("projects")
+        .select("default_branch, conventions, git_remote_url")
+        .eq("id", launchId)
+        .single();
+      expect(data).toEqual(SEED);
+    });
+
+    it("the workspace owner and a manager change every one of them", async () => {
+      for (const field of FIELDS) {
+        const byOwner = await update(owner, { [field]: `${EDITS[field]}-owner` });
+        expect(byOwner.error, field).toBeNull();
+        expect(byOwner.data?.[field]).toBe(`${EDITS[field]}-owner`);
+      }
+      await setRole(workspaceId, "manager");
+      for (const field of FIELDS) {
+        const byManager = await update(member, { [field]: `${EDITS[field]}-manager` });
+        expect(byManager.error, field).toBeNull();
+        expect(byManager.data?.[field]).toBe(`${EDITS[field]}-manager`);
+      }
+    });
+
+    it("a developer edits the other fields, also when the request repeats the three unchanged", async () => {
+      const alone = await update(member, { name: "renamed", color: "#ff563c", doc_folders: ["docs"] });
+      expect(alone.error).toBeNull();
+      expect(alone.data).toMatchObject({ name: "renamed", color: "#ff563c", doc_folders: ["docs"] });
+
+      const repeated = await update(member, { name: "renamed again", ...SEED });
+      expect(repeated.error).toBeNull();
+      expect(repeated.data).toMatchObject({ name: "renamed again", ...SEED });
+    });
+
+    // Taking a project OUT is open to any member by the operator's decision
+    // (docs/specs/2027-01-02-project-launch-fields-managers.md). What closes the way around the
+    // rule above is that the edited project cannot be brought back.
+    it("a developer may take the project to their own workspace and edit it there, but not bring it back", async () => {
+      const own = await member.client
+        .from("workspaces")
+        .insert({ name: "own-ws", owner_id: member.id })
+        .select("id")
+        .single();
+      if (own.error) throw own.error;
+
+      // Not both at once: the role that counts for the fields is the one where the project is now.
+      const atOnce = await update(member, { workspace_id: own.data.id, default_branch: "evil" });
+      expect(atOnce.error?.message).toBe("project_launch_fields_managers_only");
+
+      const taken = await update(member, { workspace_id: own.data.id });
+      expect(taken.error).toBeNull();
+      const edited = await update(member, EDITS);
+      expect(edited.error).toBeNull();
+      expect(edited.data).toMatchObject(EDITS);
+
+      const returned = await update(member, { workspace_id: workspaceId });
+      expect(returned.error?.code).toBe("42501");
+      expect(returned.error?.message).toBe("project_move_in_managers_only");
+    });
   });
 
   it("only the workspace owner may delete a project", async () => {
