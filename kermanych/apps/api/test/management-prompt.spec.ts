@@ -520,6 +520,45 @@ describe("home overview lines", () => {
   });
 });
 
+// The workspace's own board — what «що в нас у роботі?» is answered from, and where
+// `ticket.assign` takes its ref.
+describe("own board lines", () => {
+  const turn = (board: ManagementContext["board"], first = false) =>
+    buildManagementTurn({ first, repos: [], context: { ...context, ...(board ? { board } : {}) }, today: TODAY, text: "?" });
+
+  it("prints each card with its ref, status and assignee, and how many are not shown", () => {
+    const out = turn({
+      rows: [
+        { ref: "3f9a0c1d", title: "Експорт", project: "UI", status: "thinking", assignee: "olya" },
+        { ref: "77aa0c1d", title: "Логін", project: "API", status: "backlog", assignee: "" },
+      ],
+      omitted: 12,
+      older: true,
+    });
+    expect(out).toContain("карток 14");
+    expect(out).toContain("- 3f9a0c1d · «Експорт» · UI · thinking · olya");
+    expect(out).toContain("- 77aa0c1d · «Логін» · API · backlog · без виконавця");
+    expect(out).toContain("і ще 12");
+    expect(out).toContain("завантажив лише найновіші картки");
+  });
+
+  it("tells an empty board from one that is unavailable this turn", () => {
+    expect(turn({ rows: [], omitted: 0 })).toContain("- карток немає");
+    const absent = turn(undefined);
+    expect(absent).toContain("Власна дошка («Дошка» → «Задачі»): цього ходу недоступна");
+    expect(absent).not.toContain("- карток немає");
+  });
+
+  it("teaches ticket.assign in the menu and keeps it off the trackers and the status", () => {
+    const out = turn(undefined, true);
+    const menu = out.slice(0, out.indexOf("Не вигадуй інші `kind`"));
+    expect(menu).toContain('"kind": "ticket.assign"');
+    expect(out).toContain("ticket.assign їх не торкається");
+    expect(out).toContain("СТАТУС НЕ ЗМІНЮЄ НІХТО ВРУЧНУ");
+    expect(out).toContain("(в-3) ВИКОНАВЕЦЬ КАРТКИ");
+  });
+});
+
 describe("documentation retrieval block", () => {
   const docsSection: ManagementContext = { ...context, section: "management-docs" };
 

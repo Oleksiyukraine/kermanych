@@ -5277,8 +5277,9 @@ Wherever it is opened, that chat is a real assistant, and it is deliberately nar
   the ones the section table marks `read_write`: the Risk Registry, Release Notes, and the
   Home overview — the last through create, update and delete on its Action List tile (below).
   Everywhere else in Менеджмент it reads, explains and refuses, and says which it is doing.
-  The fourth write target is not a section at all — it is «Дошка», where it files tickets
-  (below) — and the fifth is Jira itself, through its live Jira tools (below).
+  The fourth write target is not a section at all — it is «Дошка», where it files tickets and
+  sets a card's assignee (below) — and the fifth is Jira itself, through its live Jira tools
+  (below).
 - **It keeps the risk register.** Ask it to file a risk and it emits a `risk.create`
   action carrying that schema's own vocabulary — threat or opportunity, one of the
   fourteen categories, cause·event·consequence, 1–5 probability × impact, a PMI
@@ -5395,6 +5396,24 @@ Wherever it is opened, that chat is a real assistant, and it is deliberately nar
   (every mirror tile is owned by the section it snapshots), and the list itself is your own
   scratch pad, stored only in your browser under your account (the next one to sign in there has
   its own) — the assistant says so instead of promising the team will see it.
+- **It sees the workspace's own board and hands cards over.** The cards of «Дошка» → «Задачі» travel
+  with every turn as `context.board`: title, project, status and assignee, the 60 with the latest
+  change, the rest as a number. So «що в нас у роботі?» and «хто чим зайнятий?» are answered from the
+  board on your screen, also in a workspace with no tracker. Hidden cards, the shadow cards of Jira,
+  Linear and Plane tickets and the deleted ones («Архів») are left out, and so are the older cards the
+  board has not loaded («Завантажити ще»); the assistant says when it does not see everything.
+  - «Передай картку про експорт Олені» or «зніми виконавця з …» emits `ticket.assign`. It runs at once,
+    without a confirmation, and the chat prints «Виконавця картки … змінено на …». A name that fits
+    nobody in the team, or several people, changes nothing and the chat lists the team.
+  - The board's own rules decide who may: anyone in the workspace can assign a card nobody has; a taken
+    card is handed over by its assignee or the workspace owner; a card an agent is working on, or
+    waiting for an answer on, by nobody until the agent ends or is stopped. A refusal is said in the
+    chat, never reported as done.
+  - It does not move cards between columns, and neither does anybody else: the column is the state of
+    the agent's work. Asked to, it says so and points to launching the card. The title, the text and the
+    deletion of a card stay on «Дошка» too. Tickets of Jira and Plane are not touched by this action —
+    they have tools of their own (below).
+    (Spec: `docs/specs/2027-01-02-management-assistant-native-board.md`.)
 - **It files and edits tickets on «Дошка».** Say «створи тікет: …» and the ticket appears on the
   board — the board is not a Менеджмент section, so this works from any section, and «створи
   тікет» (or «зміни KRM-101») is never answered with a refusal. What makes it worth having:

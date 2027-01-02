@@ -22,7 +22,7 @@ vi.mock('../src/stores/orchestrator', () => ({ useOrchestrator: () => ({ selecte
 vi.mock('../src/stores/projects', () => ({
   useProjects: () => ({ projects: [], members: { w1: [] }, workspaceById: new Map([['w1', { id: 'w1', name: 'Acme' }]]), loadMembers: vi.fn(), canManageWorkspace: () => true }),
 }));
-vi.mock('../src/stores/board', () => ({ useBoard: () => ({ createTask: vi.fn() }) }));
+vi.mock('../src/stores/board', () => ({ useBoard: () => ({ loaded: true, tasks: [], createTask: vi.fn() }) }));
 vi.mock('../src/stores/jira', () => ({
   useJira: () => ({
     get integration() {

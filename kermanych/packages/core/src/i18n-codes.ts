@@ -638,6 +638,9 @@ export type ManagementRejectionCode =
   // ticket.questions — the unfiled-ticket questions block:
   | "ticket_questions_no_target" // a ticket.questions without a forTicket (params: none)
   | "ticket_questions_empty" // a ticket.questions with no questions (params: { forTicket })
+  // ticket.assign — the assignee of a card on the own board:
+  | "ticket_assign_no_ref" // a ticket.assign that names no card (params: none)
+  | "ticket_assign_no_assignee" // a ticket.assign without the assignee field (params: { ticket })
   // todo.* — the Home overview's Action List (create / update / delete):
   | "todo_create_empty" // a todo.create without items (params: none)
   | "todo_item_not_object" // an items row that is not an object (params: none)
@@ -728,6 +731,8 @@ export const MANAGEMENT_REJECTION_CODES = [
   "ticket_prefix_unknown",
   "ticket_questions_no_target",
   "ticket_questions_empty",
+  "ticket_assign_no_ref",
+  "ticket_assign_no_assignee",
   "todo_create_empty",
   "todo_item_not_object",
   "todo_item_no_text",

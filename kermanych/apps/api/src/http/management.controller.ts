@@ -9,6 +9,8 @@ import {
   isRiskKind,
   isRiskResponse,
   isRiskStatus,
+  type ManagementBoard,
+  type ManagementBoardRow,
   type ManagementCapacity,
   type ManagementCapacityPerson,
   type ManagementCapacityWeek,
@@ -31,6 +33,7 @@ import {
   type ReleaseNotesAuthorsReply,
   type ReleaseNotesReply,
   type ReleaseSource,
+  type SessionStatus,
 } from "@kermanych/core";
 import { ManagementChatService } from "../management/management-chat.service";
 import { ReleaseNotesService } from "../management/release-notes.service";
@@ -109,6 +112,62 @@ function memberRows(v: unknown): ManagementMember[] {
     rows.push({ name: x.name.trim(), role: typeof x.role === "string" ? x.role : "" });
   }
   return rows;
+}
+
+// The own board as the browser sent it, rebuilt row by row for `riskRows`' reason: `tasks` is
+// behind RLS, and every line is printed as a card `ticket.assign` may name. The caps hold a
+// pathological body, and what they cut joins `omitted`, so «їх більше» stays honest. `undefined`
+// means the board was not read, which the prompt says; an empty list is an empty board.
+const MAX_BOARD = 60;
+const MAX_BOARD_REF = 40;
+const MAX_BOARD_TEXT = 200;
+
+// Complete by construction: a status added to core fails to compile here until it is listed.
+const CARD_STATUS: Record<SessionStatus, true> = {
+  backlog: true,
+  queued: true,
+  thinking: true,
+  tool: true,
+  waiting_input: true,
+  done: true,
+  in_review: true,
+  error: true,
+  stopped: true,
+  merged: true,
+  conflict: true,
+  paused_limit: true,
+};
+
+// One line of text: a line break inside a title would start a row of its own in the prompt.
+function oneLine(v: unknown, max: number): string {
+  return typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, max) : "";
+}
+
+function boardRow(v: unknown): ManagementBoardRow | undefined {
+  if (typeof v !== "object" || v === null) return undefined;
+  const x = v as Record<string, unknown>;
+  const ref = oneLine(x.ref, MAX_BOARD_REF);
+  const title = oneLine(x.title, MAX_BOARD_TEXT);
+  const status = x.status;
+  if (!ref || !title || typeof status !== "string" || !Object.hasOwn(CARD_STATUS, status)) return undefined;
+  return {
+    ref,
+    title,
+    project: oneLine(x.project, MAX_BOARD_TEXT),
+    status: status as SessionStatus,
+    assignee: oneLine(x.assignee, MAX_BOARD_TEXT),
+  };
+}
+
+function ownBoard(v: unknown): ManagementBoard | undefined {
+  if (typeof v !== "object" || v === null) return undefined;
+  const x = v as Record<string, unknown>;
+  if (!Array.isArray(x.rows)) return undefined;
+  return {
+    rows: x.rows.slice(0, MAX_BOARD).flatMap((r) => boardRow(r) ?? []),
+    omitted: countNum(x.omitted) + Math.max(0, x.rows.length - MAX_BOARD),
+    ...(x.older === true ? { older: true as const } : {}),
+  };
 }
 
 // The workspace's Jira boards, or an empty list. `undefined`/absent per board is a
@@ -384,6 +443,7 @@ export class ManagementController {
     if (!b?.context) throw badRequest("section_context_missing", "не передано контекст розділу");
     // Rebuilt rather than forwarded: `risks` is printed into the prompt as the state the
     // write actions operate on, and the rest of the block is prose the model reads as fact.
+    const board = ownBoard(b.context.board);
     const jira = jiraBoards(b.context.jira);
     const plane = planeBoards(b.context.plane);
     const capacity = capacityDigest(b.context.capacity);
@@ -394,6 +454,7 @@ export class ManagementController {
       section: typeof b.context.section === "string" ? b.context.section : "",
       risks: riskRows(b.context.risks),
       members: memberRows(b.context.members),
+      ...(board ? { board } : {}),
       ...(jira.length ? { jira } : {}),
       ...(plane.length ? { plane } : {}),
       ...(capacity ? { capacity } : {}),
