@@ -18,14 +18,15 @@ export const PR_LOOP_MODES = ["auto", "manual"] as const satisfies readonly PrLo
 
 /**
  * Whose session and card Kermanych closes by itself once the pull request is merged
- * (docs/specs/2026-12-31-auto-close-merged-sessions.md): nobody's, the «Посіпака» runs', everyone's.
+ * (docs/specs/2026-12-31-auto-close-merged-sessions.md): nobody's, the «Посіпака» runs', those and the
+ * executors' of «Доручення» (docs/specs/2027-01-02-auto-close-delegated-sessions.md), everyone's.
  */
-export type PrLoopAutoClose = "never" | "minion" | "always";
-export const PR_LOOP_AUTO_CLOSE = ["never", "minion", "always"] as const satisfies readonly PrLoopAutoClose[];
+export type PrLoopAutoClose = "never" | "minion" | "delegated" | "always";
+export const PR_LOOP_AUTO_CLOSE = ["never", "minion", "delegated", "always"] as const satisfies readonly PrLoopAutoClose[];
 
 /** Per project, on this machine only (decision 2). A project without a row has the defaults. */
 export type PrLoopSettings = { mode: PrLoopMode; maxRounds: number; autoClose: PrLoopAutoClose };
-export const PR_LOOP_DEFAULTS: PrLoopSettings = { mode: "auto", maxRounds: 3, autoClose: "minion" };
+export const PR_LOOP_DEFAULTS: PrLoopSettings = { mode: "auto", maxRounds: 3, autoClose: "delegated" };
 export const PR_LOOP_MAX_ROUNDS_MIN = 1;
 export const PR_LOOP_MAX_ROUNDS_MAX = 10;
 
@@ -48,12 +49,13 @@ export function isPrLoopMode(v: unknown): v is PrLoopMode {
 }
 
 export function isPrLoopAutoClose(v: unknown): v is PrLoopAutoClose {
-  return v === "never" || v === "minion" || v === "always";
+  return (PR_LOOP_AUTO_CLOSE as readonly unknown[]).includes(v);
 }
 
 /** Whether the setting takes this session once its pull request is merged. */
-export function closesAfterMerge(setting: PrLoopAutoClose, s: Pick<Session, "minion">): boolean {
-  return setting === "always" || (setting === "minion" && s.minion === true);
+export function closesAfterMerge(setting: PrLoopAutoClose, s: Pick<Session, "minion" | "delegatedBy">): boolean {
+  if (setting === "always") return true;
+  return (setting !== "never" && s.minion === true) || (setting === "delegated" && !!s.delegatedBy);
 }
 
 /** A settings patch, clamped; null when it carries nothing valid. */
@@ -216,7 +218,7 @@ export type PrLoopPhase = "idle" | "quiet" | "waiting_ci" | "busy" | "fixing" | 
  * Why a session the setting takes stays open after the merge: work the merged pull request does not
  * carry (`uncommitted`, `unpushed`), the agent works (`busy`), it waits for the operator (`waiting`),
  * a message waits for the agent (`queued`), another repository's pull request is not merged (`pulls`),
- * «Доручення» follows the session (`delegation`), or the close itself did not go through (`failed`).
+ * the session handed out «Доручення» itself (`delegation`), or the close did not go through (`failed`).
  */
 export type PrMergeKept = "uncommitted" | "unpushed" | "busy" | "waiting" | "queued" | "pulls" | "delegation" | "failed";
 /** What became of the session once its pull request was merged. `off`: the setting does not take it. */

@@ -120,16 +120,25 @@ describe("planRound", () => {
 
 describe("settings", () => {
   it("clamps the round limit and rejects junk", () => {
-    expect(normalizePrLoopSettings({ maxRounds: 50 })).toEqual({ mode: "auto", maxRounds: 10, autoClose: "minion" });
+    expect(normalizePrLoopSettings({ maxRounds: 50 })).toEqual({ mode: "auto", maxRounds: 10, autoClose: "delegated" });
     expect(normalizePrLoopSettings({ mode: "off" })).toBeNull();
-    expect(normalizePrLoopSettings({ mode: "manual" })).toEqual({ mode: "manual", maxRounds: 3, autoClose: "minion" });
+    expect(normalizePrLoopSettings({ mode: "manual" })).toEqual({ mode: "manual", maxRounds: 3, autoClose: "delegated" });
     expect(normalizePrLoopSettings({ autoClose: "sometimes" })).toBeNull();
     expect(normalizePrLoopSettings({ autoClose: "always" }, { mode: "manual", maxRounds: 5, autoClose: "never" })).toEqual({ mode: "manual", maxRounds: 5, autoClose: "always" });
   });
 
-  it("closes nobody's, the minion's or everyone's session after the merge", () => {
-    const takes = (setting: PrLoopAutoClose) => [closesAfterMerge(setting, { minion: true }), closesAfterMerge(setting, {})];
-    expect([takes("never"), takes("minion"), takes("always")]).toEqual([[false, false], [true, false], [true, true]]);
+  it.each<[PrLoopAutoClose, { minion: boolean; executor: boolean; own: boolean }]>([
+    ["never", { minion: false, executor: false, own: false }],
+    ["minion", { minion: true, executor: false, own: false }],
+    ["delegated", { minion: true, executor: true, own: false }],
+    ["always", { minion: true, executor: true, own: true }],
+  ])("«%s» names whose sessions close after the merge", (setting, takes) => {
+    expect({
+      minion: closesAfterMerge(setting, { minion: true }),
+      executor: closesAfterMerge(setting, { delegatedBy: "author" }),
+      own: closesAfterMerge(setting, {}),
+    }).toEqual(takes);
+    expect(normalizePrLoopSettings({ autoClose: setting })!.autoClose).toBe(setting);
   });
 });
 

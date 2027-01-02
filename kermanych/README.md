@@ -3438,25 +3438,29 @@ developer's machine. The direction is always task → session.
    змерджено» like its other events (a toast, a system notification while the window is unfocused,
    «Відкрити» to go to the session) and a push on a phone paired with «Пульт». The project settings →
    «Git» → «Петля після ПР» → «Закривати сесію й картку після мерджу» say, on this machine only, what
-   else happens: «Ніколи — лише сповістити», «Лише запуски Посіпаки» (the default) or «Завжди». The
-   API closes the session itself, with no window open on it, exactly as «Закрити задачу» does: it
-   checks the merge again, removes the worktree (a session without one hands the project folder back
-   to its base branch), keeps the branch, and moves the card to «Завершені».
+   else happens: «Ніколи — лише сповістити», «Лише запуски Посіпаки», «Запуски Посіпаки і доручення»
+   (the default: the runs and the executors of [delegated tasks](#delegated-tasks-доручення), not your
+   own sessions) or «Завжди». A project whose «Петля після ПР» settings were saved with another
+   choice keeps it. The API closes the session itself, with no window open on it, exactly as «Закрити
+   задачу» does: it checks the merge again, removes the worktree (a session without one hands the
+   project folder back to its base branch), keeps the branch, and moves the card to «Завершені».
    The session stays open, and the notification says why, when:
    - the worktree has uncommitted changes, or the branch has commits the merged PR does not;
    - work is going on in it (a turn, a pause on the usage limit, a branch check, a discussion or a
      tester of it), the agent waits for you (a form, a question in plain text, «потрібне рішення»),
      or a message to the agent is queued;
    - not every PR of a session in several repositories is merged: the last merge closes it;
-   - it is part of a delegation, as the author or the executor
-     ([Delegated tasks](#delegated-tasks-доручення)): you close those yourself;
+   - it delegated tasks itself: a finished author does not get their results, so you close it
+     yourself, whatever the setting. A delegated task's own session closes like any other, and its
+     author still gets the result;
    - the close failed, for example because the host did not answer the second check.
 
    Nothing is tried again for the same merge: close such a session yourself, with the prompt above or
    «Завершити». A PR closed without a merge closes nothing. A merge that happened while Kermanych was
    not running closes the session on the next start without a notification. A PR the loop first sees
    already merged, and a session you finished and reopened after the merge, are left alone. (Spec:
-   `docs/specs/2026-12-31-auto-close-merged-sessions.md`.)
+   `docs/specs/2026-12-31-auto-close-merged-sessions.md`,
+   `docs/specs/2027-01-02-auto-close-delegated-sessions.md`.)
 
    **Status line.** Under the session's tabs in «Агенти», on every tab, the task's stages run
    left to right like a GitLab pipeline: `Задача → Агент → ПР → CI → Ревʼю → Злиття`, with
@@ -3938,6 +3942,8 @@ itself. You no longer carry the text and the report between sessions (spec:
   header («↑ …») and its «Сесія» tab («Доручив») link to the author, and the
   card's description ends with the author's project, branch and session. It is told to report with
   `report_delegation`: a summary, and every departure from the text. It cannot delegate further.
+  Once its pull requests are merged, its session and card close by themselves («After the merge» of
+  the PR feedback loop); the author's session stays open.
 - **The result.** Kermanych checks a launched task every 2 minutes and when its session changes:
 
   | The card says | When | The findings |
@@ -4060,7 +4066,8 @@ request with nobody watching.
   агентів» resumes it. Stopping a minion session yourself is not a failure, and the minion does
   not take that card again.
 - **After the merge.** Once a run's PR is merged, its session and card close by themselves and the
-  worktree goes, so they do not pile up on a machine where nobody opens them. The project setting
+  worktree goes, so they do not pile up on a machine where nobody opens them. By default the sessions
+  of [delegated tasks](#delegated-tasks-доручення) close the same way. The project setting
   that changes this, and what keeps a session open, are in «After the merge» of the PR feedback loop.
 - **Where you see it.** The «Посіпака» mark on its cards and sessions, the `[Minion]` prefix of
   its PR titles (any PR opened from its session, «Створити ПР» by hand too; on GitHub,
