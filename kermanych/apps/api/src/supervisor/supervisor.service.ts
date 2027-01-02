@@ -5,7 +5,7 @@ import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { readdir, readFile, rm, rmdir, unlink } from "node:fs/promises";
 import { realpathSync } from "node:fs";
-import { basename, dirname, join, posix } from "node:path";
+import { basename, dirname, extname, join, posix } from "node:path";
 import { Observable, Subject } from "rxjs";
 import { RegistryService } from "../registry/registry.service";
 import { DocOutsideError, orderedPatches, READ_COPY_FOLDER, WorktreeService, type BranchFetch, type ChangedFile, type DocsRoot, type WorkMark } from "../worktree/worktree.service";
@@ -42,6 +42,7 @@ import {
   docsLayoutKind,
   docsPolicy,
   docsPolicyAppend,
+  isDocImagePath,
   isDocPath,
   isMarkupPath,
   type DocsGate,
@@ -7725,12 +7726,36 @@ export class SupervisorService implements OnModuleInit, OnModuleDestroy, ReviewT
   // Throws `session_doc_refused` unless the file really read is documentation of the checkout. For
   // a link the file's own name must say so: under `docs/` isDocPath takes any file, `docs/.env` too.
   private async refuseNonDoc(dir: string, rel: string): Promise<void> {
-    const real = await this.worktree.realDocPath({ repo: dir, dir }, rel).catch((err: unknown) => {
+    const real = await this.realRepoPath(dir, rel);
+    if (real !== undefined && isDocPath(real) && (real === posix.normalize(rel) || isDocPath(basename(real)))) return;
+    throw new CodedError("session_doc_refused", `«${rel}» не можна передати: справжній файл лежить поза репозиторієм або не є документом.`, { path: rel });
+  }
+
+  // Where a file of the checkout `dir` really is, relative to it; undefined when that is outside.
+  private async realRepoPath(dir: string, rel: string): Promise<string | undefined> {
+    return this.worktree.realDocPath({ repo: dir, dir }, rel).catch((err: unknown) => {
       if (err instanceof DocOutsideError) return undefined;
       throw err;
     });
-    if (real !== undefined && isDocPath(real) && (real === posix.normalize(rel) || isDocPath(basename(real)))) return;
-    throw new CodedError("session_doc_refused", `«${rel}» не можна передати: справжній файл лежить поза репозиторієм або не є документом.`, { path: rel });
+  }
+
+  // «Задача →» on a design's README: a screenshot of the design folder as the card will carry it.
+  // Its bytes leave this machine, so — unlike sessionRaw, which «Файли» reads — a link out of the
+  // repository or to a file that is not an image is refused
+  // (docs/specs/2027-01-02-design-screens-symlink-escape.md). `path` is a «Файли» one: a
+  // multi-repo session's starts with the repository's folder, and that repository is the limit.
+  async sessionImage(id: string, path: string): Promise<{ bytes: Buffer; contentType: string } | null> {
+    const s = this.registry.getSession(id);
+    if (!s) throw new Error("session not found");
+    const at = s.extraRepos?.length ? this.folderPath(s, path) : undefined;
+    if (s.extraRepos?.length && !at) throw new Error("the path names no repository of the session");
+    const dir = this.sessionDir(s, this.boundProject(s.projectId), at?.repo);
+    const rel = at?.path ?? path;
+    const real = await this.realRepoPath(dir, rel);
+    // The extension alone: isDocImagePath cuts a name at `#`, `?` and `:`, which a file's may have.
+    if (real === undefined || !isDocImagePath(extname(real)))
+      throw new CodedError("session_image_refused", "Справжній файл лежить поза репозиторієм або не є зображенням.");
+    return this.worktree.readFileBytes(dir, rel);
   }
 
   // What a card filed from documents is told about their origin (decision 14; several since

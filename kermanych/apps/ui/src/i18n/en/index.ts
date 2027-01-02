@@ -1059,6 +1059,7 @@ export const en: MessageSchema = {
     dragHint: 'paste (⌘V) or drag here',
     imagesLoading: 'Reading the images…',
     imagesFailed: 'The images could not be read: {error}. The task will be created without them.',
+    imageSkipped: 'The image “{name}” was not added: {error}.',
     nameLabel: 'Task name',
     namePlaceholder: 'derived from the task',
     model: 'Model',
@@ -5699,6 +5700,7 @@ export const en: MessageSchema = {
     native_busy: 'The agent is working or waiting for you in the terminal — try again once it finishes its turn',
     native_unsupported: 'In a native session, do this in the harness itself',
     session_doc_refused: '“{path}” cannot be handed over: the real file is outside the repository or is not a document',
+    session_image_refused: 'the real file is outside the repository or is not an image',
     // A row of managed claude-code, which no longer exists (2026-11-05 spec, decision 9).
     managed_claude_removed:
       'Managed claude-code was removed from Kermanych, so this session cannot continue in Kermanych mode. Open its conversation in a terminal: claude --resume <the id on its Session tab>.',

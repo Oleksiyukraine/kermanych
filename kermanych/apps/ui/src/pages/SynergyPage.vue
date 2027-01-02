@@ -785,8 +785,9 @@ function openHandoff(): void {
     launchable: false,
     managedOnly: true,
     // The pages the prototype touched, shot by Kermanych in the session browser (decision 3).
-    loadImages: async () =>
-      (await api.synergyScreens(s.id)).map((x) => imageToFile({ data: x.data, mimeType: x.mimeType, url: '', name: x.page })),
+    loadImages: async () => ({
+      files: (await api.synergyScreens(s.id)).map((x) => imageToFile({ data: x.data, mimeType: x.mimeType, url: '', name: x.page })),
+    }),
     // A refused push files nothing; the branch the card continues is the pushed one.
     before: async () => {
       const { branch, base } = await api.pushSynergy(s.id);

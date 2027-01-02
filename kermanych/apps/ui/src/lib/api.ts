@@ -1488,6 +1488,11 @@ export const api = {
   sessionRaw: (id: string, path: string, repo?: string): Promise<Blob> =>
     getBlob(`/sessions/${id}/raw?path=${encodeURIComponent(path)}${repoQuery(repo)}`),
 
+  // A design folder's screenshot for a card: refused when the file is really a symlink out of the
+  // repository or to something that is not an image. `path` is a «Файли» one.
+  sessionImage: (id: string, path: string): Promise<Blob> =>
+    getBlob(`/sessions/${id}/image?path=${encodeURIComponent(path)}`),
+
   projectTree: (id: string, path: string): Promise<TreeEntry[]> =>
     get<TreeEntry[]>(`/projects/${id}/tree${path ? `?path=${encodeURIComponent(path)}` : ''}`),
 

@@ -144,6 +144,7 @@
         <KSkeleton v-if="onBoard && imagesPhase === 'skeleton'" variant="block" height="56px" :label="t('taskEditor.imagesLoading')" />
         <KAttachStrip v-else-if="onBoard && images.length && !native" :images="images" @remove="removeImage" />
         <p v-if="imagesNote" class="task-editor__hint mono">{{ imagesNote }}</p>
+        <p v-for="s in imagesSkipped" :key="s.name" class="task-editor__hint mono" role="status">{{ t('taskEditor.imageSkipped', s) }}</p>
         <p v-if="imageError" class="task-editor__error" role="alert">{{ imageError }}</p>
 
         <div class="task-editor__name">
@@ -529,6 +530,8 @@ import {
   settleConflict,
   shapedFields,
   taskInsertFromFields,
+  type LoadedImages,
+  type SkippedImage,
   type TaskEditorRequest,
   type TaskField,
   type TaskFields,
@@ -1051,6 +1054,7 @@ function onDropEvent(e: DragEvent): void {
 // A context's images read after the editor opened (a design's screens, a prototype's pages).
 const imagesLoading = ref(false);
 const imagesFailed = ref<string | null>(null);
+const imagesSkipped = ref<SkippedImage[]>([]);
 const imagesPhase = useLoadPhase(() => imagesLoading.value);
 const imagesNote = computed(() => (imagesFailed.value ? t('taskEditor.imagesFailed', { error: imagesFailed.value }) : ''));
 
@@ -1107,6 +1111,7 @@ async function onOpen(): Promise<void> {
   repoChoices.value = req.repoChoices;
   error.value = null;
   imagesFailed.value = null;
+  imagesSkipped.value = [];
   helperOpen.value = false;
   docPickerOpen.value = false;
   deepTouched = false;
@@ -1179,11 +1184,13 @@ async function readText(gen: number, req: TaskEditorRequest): Promise<void> {
   }
 }
 
-async function readImages(gen: number, load: () => Promise<File[]>): Promise<void> {
+async function readImages(gen: number, load: () => Promise<LoadedImages>): Promise<void> {
   imagesLoading.value = true;
   try {
-    const files = await load();
-    if (gen === generation) await addFiles(files);
+    const { files, skipped } = await load();
+    if (gen !== generation) return;
+    imagesSkipped.value = skipped ?? [];
+    await addFiles(files);
   } catch (e) {
     if (gen === generation) imagesFailed.value = errorText(e);
   } finally {

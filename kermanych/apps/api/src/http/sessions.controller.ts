@@ -590,6 +590,20 @@ export class SessionsController {
     return new StreamableFile(file.bytes, { type: file.contentType, length: file.bytes.length });
   }
 
+  // A design folder's screenshot for a card: :id/raw for a file that leaves this machine, so a
+  // symlink to something else is refused (docs/specs/2027-01-02-design-screens-symlink-escape.md).
+  @Get(":id/image")
+  async image(@Param("id") id: string, @Query("path") path?: string) {
+    let file: { bytes: Buffer; contentType: string } | null;
+    try {
+      file = await this.sup.sessionImage(id, path ?? "");
+    } catch (err) {
+      throw sessionFailure(err);
+    }
+    if (!file) throw new NotFoundException("file not found");
+    return new StreamableFile(file.bytes, { type: file.contentType, length: file.bytes.length });
+  }
+
   // A failing documentation gate is a plain 400 starting `documentation required:`.
   @Post(":id/finish")
   async finish(@Param("id") id: string) {
