@@ -994,6 +994,7 @@ export const en: MessageSchema = {
       no_outcome: 'finished without a verdict',
       no_pr: 'no PR was opened',
       time_cap: 'the run ran out of time',
+      verdict_time_cap: 'the agent reported its result, but the turn did not end in time',
       review_time_cap: 'the run ran out of time answering the Reviewer',
       docs_time_cap: 'the run ran out of time on the documentation',
       pr_time_cap: 'the run ran out of time opening the PR',

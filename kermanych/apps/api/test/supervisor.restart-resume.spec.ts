@@ -849,6 +849,40 @@ describe("a «Посіпака» run the restart cut", () => {
     await vi.waitFor(() => expect(instances[1].prompts.at(-1)).toBe(kermanychMessagePrompt(MINION_TIME_CAP_PROMPT)));
   });
 
+  // `saved`: the row as this build leaves it, or as an older one did — the verdict and no clock,
+  // so the continued turn gets the whole cap.
+  it.each([
+    ["this build", MINION_TURN_CAP_MS - 10 * 60_000],
+    ["an older build", MINION_TURN_CAP_MS],
+  ] as const)("keeps the cap of a work turn that had reported its verdict (row of %s)", async (saved, left) => {
+    vi.useRealTimers();
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.setSystemTime(T0);
+    const registry = new RegistryService(":memory:");
+    const first = make(registry);
+    const m = await first.minionAtWork();
+    instances[0].emit({ type: "agent_start" } as RpcEvent);
+    first.inner.onMinionVerdict(m.id, { outcome: "ready", summary: "Added login." });
+    vi.setSystemTime(T0 + 10 * 60_000);
+    instances[0].emit({ type: "agent_start" } as RpcEvent);
+    await first.sup.onModuleDestroy();
+    if (saved === "an older build") registry.setRunState(m.id, JSON.stringify({ kind: "minion", phase: "work", verdict: { outcome: "ready", summary: "Added login." } }));
+
+    vi.setSystemTime(T0 + 5 * HOUR);
+    const second = make(registry);
+    await second.sup.onModuleInit();
+    await vi.waitFor(() => expect(instances[1]?.prompts).toEqual([kermanychMessagePrompt(RESTART_RESUME_PROMPT)]));
+    instances[1].emit({ type: "agent_start" } as RpcEvent);
+    vi.advanceTimersByTime(left - 60_000);
+    expect(instances[1].prompts).toHaveLength(1);
+    vi.advanceTimersByTime(2 * 60_000);
+    await vi.waitFor(() => expect(instances[1].prompts.at(-1)).toBe(kermanychMessagePrompt(MINION_TIME_CAP_PROMPT)));
+    vi.advanceTimersByTime(MINION_GRACE_MS);
+    await vi.waitFor(() => expect(second.row(m.id).minionResult).toEqual({ outcome: "needs_decision", code: "verdict_time_cap", reason: "Added login." }));
+    expect(second.row(m.id).status).toBe("in_review");
+    expect(instances[1].alive).toBe(false);
+  });
+
   it("keeps the cap of the turn after its verdict, with what was left of it", async () => {
     vi.useRealTimers();
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
