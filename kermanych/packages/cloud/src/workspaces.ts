@@ -154,8 +154,11 @@ export async function inviteMember(
     p_email: address,
   });
   if (invited.error) throw new Error(invited.error.message);
-  const row = invited.data as { user_id: string } | null;
-  if (!row) throw new Error(`invite for ${address} returned no membership row`);
+  // No account holds the address: the rpc returns NULL instead of raising, so that the attempt
+  // still counts towards its hourly limit. PostgREST renders a NULL of a composite type as an
+  // object whose every field is null.
+  const row = invited.data as { user_id: string | null } | null;
+  if (!row?.user_id) throw new Error(`no Kermanych account for ${address}`);
   // Re-read for the joined profile: the rpc returns a bare row, and every consumer
   // expects the shape listMembers() hands out.
   const { data, error } = await client
@@ -175,6 +178,25 @@ export async function removeMember(client: SupabaseClient, workspaceId: string, 
     .eq("workspace_id", workspaceId)
     .eq("user_id", userId);
   if (error) throw new Error(error.message);
+}
+
+// The caller's own exit, open to every member but the owner (workspace_members_delete_self). A
+// DELETE the policy refuses matches zero rows WITHOUT an error, so the seat is read back: whoever
+// still holds one can see it. A seat the owner removed meanwhile reads as gone too, which is what
+// the caller asked for.
+export async function leaveWorkspace(client: SupabaseClient, workspaceId: string): Promise<void> {
+  const { data: auth, error: authError } = await client.auth.getUser();
+  if (authError) throw new Error(authError.message);
+  const userId = auth.user.id;
+  await removeMember(client, workspaceId, userId);
+  const { data, error } = await client
+    .from("workspace_members")
+    .select("user_id")
+    .eq("workspace_id", workspaceId)
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  if (data) throw new Error("the cloud refused to leave the workspace");
 }
 
 // Change a member's role to 'manager' or 'developer'. Owner-only and refused for the

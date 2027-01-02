@@ -4,6 +4,7 @@ import {
   createWorkspace,
   deleteWorkspace,
   inviteMember,
+  leaveWorkspace,
   listMembers,
   listWorkspaces,
   patchWorkspace,
@@ -28,6 +29,7 @@ function fakeClient(...results: Result[]) {
     then: (resolve: (v: Result) => unknown) => Promise.resolve(result).then(resolve),
   });
   const client = {
+    auth: { getUser: async () => ({ data: { user: { id: "u2" } }, error: null }) },
     from(table: string) {
       const { q, result } = enqueue(table);
       const builder: Record<string, unknown> = { ...thenable(result) };
@@ -153,6 +155,18 @@ describe("inviteMember", () => {
     expect(queries).toHaveLength(0);
   });
 
+  // PostgREST's rendering of a NULL of a composite type, and a plain null.
+  it.each([{ workspace_id: null, user_id: null, role: null, added_at: null }, null])(
+    "says an address has no account when the rpc answers %j",
+    async (data) => {
+      const { client, queries } = fakeClient({ data, error: null });
+      await expect(inviteMember(client, "w1", "nobody@example.com")).rejects.toThrow(
+        "no Kermanych account for nobody@example.com",
+      );
+      expect(queries).toHaveLength(1);
+    },
+  );
+
   it("surfaces the rpc's refusal message unchanged", async () => {
     const { client } = fakeClient({
       data: null,
@@ -171,6 +185,21 @@ describe("removeMember", () => {
     expect(queries[0]!.ops[0]).toEqual(["delete"]);
     expect(queries[0]!.ops[1]).toEqual(["eq", "workspace_id", "w1"]);
     expect(queries[0]!.ops[2]).toEqual(["eq", "user_id", "u2"]);
+  });
+});
+
+describe("leaveWorkspace", () => {
+  it("deletes the caller's own seat and reads back that it is gone", async () => {
+    const { client, queries } = fakeClient({ data: null, error: null }, { data: null, error: null });
+    await leaveWorkspace(client, "w1");
+    const own = [["eq", "workspace_id", "w1"], ["eq", "user_id", "u2"]];
+    expect(queries[0]!.ops).toEqual([["delete"], ...own]);
+    expect(queries[1]!.ops).toEqual([["select", "user_id"], ...own, ["maybeSingle"]]);
+  });
+
+  it("throws when the seat is still there: a refused delete is not an error", async () => {
+    const { client } = fakeClient({ data: null, error: null }, { data: { user_id: "u2" }, error: null });
+    await expect(leaveWorkspace(client, "w1")).rejects.toThrow("refused to leave the workspace");
   });
 });
 

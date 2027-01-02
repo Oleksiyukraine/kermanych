@@ -2395,8 +2395,8 @@ export const en: MessageSchema = {
       },
       'workspace-danger': {
         label: 'Danger zone',
-        sub: 'deletion',
-        blurb: 'A workspace can be deleted only when empty — and only by its owner.',
+        sub: 'leaving, deletion',
+        blurb: 'A member can leave the workspace. Only its owner can delete it — and only when empty.',
       },
       'app-general': {
         label: 'General',
@@ -2658,7 +2658,7 @@ export const en: MessageSchema = {
       remove: 'Remove from workspace',
       empty: 'The roster has not been read yet.',
       note: 'One invitation opens access to ALL projects in the workspace — no need to invite into each separately. Repository permissions are configured on the git host side.',
-      ownerOnly: 'The workspace roster is changed by its owner.',
+      ownerOnly: 'The workspace roster is changed by its owner. You can leave by yourself in “Danger zone”.',
       loadError: 'Could not read members: {error}',
       invited: '@{handle} is in workspace “{workspace}”',
       removed: '@{handle} removed from the workspace — along with all their projects',
@@ -2968,6 +2968,11 @@ export const en: MessageSchema = {
         'Its team roster disappears with it. Projects are not deleted — a workspace can only be removed when empty.',
       workspaceHasProjects: 'The workspace still has projects: move or delete them first.',
       workspaceOwnerOnly: 'Only its owner can delete the workspace.',
+      leaveTitle: 'Leave workspace',
+      leaveNote:
+        'You lose access to its projects, tasks and vault. Tasks assigned to you stay yours until someone hands them over. You can come back only if the owner invites you again.',
+      leave: 'Leave workspace',
+      left: 'You left workspace “{name}”',
     },
     modal: {
       cancel: 'Cancel',
@@ -5701,11 +5706,14 @@ export const en: MessageSchema = {
     assign_not_member: 'This user is not a member of the task’s workspace.',
     member_no_account: 'No Kermanych account for that address — ask your colleague to sign in via GitHub first',
     member_bad_email: 'That does not look like an email — we invite by the address a colleague signs into Kermanych with',
+    member_invite_rate_limited: 'Too many invitations: at most 20 attempts per hour. Try again later',
     member_not_owner_invite: 'The cloud refused: only the workspace owner can invite people to it',
     member_not_owner_roles: 'The cloud refused: only the workspace owner can change roles',
+    member_leave_refused: 'The cloud refused: you are still in the workspace. Its owner cannot leave it',
     cloud_unreachable: 'the cloud cannot be reached',
     workspace_has_projects: 'Move or delete this workspace’s projects first',
     workspace_delete_not_owner: 'The cloud refused: only the owner can delete a workspace',
+    workspace_left_not_reread: 'You left the workspace, but the list did not refresh: {error}',
     oauth_no_url: 'Supabase did not return an authorization URL',
     attachments_too_many: 'too many files: {count} (max {max})',
     attachment_too_large: 'file “{name}” is too large (max 20 MiB)',
@@ -7251,6 +7259,7 @@ export const en: MessageSchema = {
       disconnect: 'Disconnect',
       reset: 'Reset',
       leave: 'Leave',
+      leaveWorkspace: 'Leave',
       revoke: 'Revoke',
       clear: 'Clear',
       kill: 'Stop it',
@@ -7271,6 +7280,10 @@ export const en: MessageSchema = {
     removeMember: {
       title: 'Remove member?',
       message: '{who} is removed from workspace “{workspace}” and loses access to its projects and tasks.',
+    },
+    leaveWorkspace: {
+      title: 'Leave the workspace?',
+      message: 'You lose access to the projects, tasks and vault of workspace “{workspace}”. You can come back only if its owner invites you again.',
     },
     resetResources: {
       title: 'Reset resource limits?',

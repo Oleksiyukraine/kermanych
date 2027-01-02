@@ -76,17 +76,20 @@ export function assignmentRefusalText(raw: string): string | undefined {
 
 /**
  * The refusals a workspace MEMBERSHIP write really produces. The first two come
- * from inviteMember / the cloud client, the third from
- * invite_workspace_member's own owner check. Removal needs no branch: a DELETE
- * the policy refuses matches zero rows WITHOUT an error, which the caller
- * catches by re-reading instead.
+ * from inviteMember / the cloud client, the next two from
+ * invite_workspace_member's own hourly limit and owner check. Removal needs no
+ * branch: a DELETE the policy refuses matches zero rows WITHOUT an error, which
+ * the caller catches by re-reading instead; for one's own exit the cloud client
+ * re-reads and throws.
  */
 export function memberErrorText(e: unknown): string {
   const raw = e instanceof Error ? e.message : String(e);
   if (raw.includes('no Kermanych account for')) return globalTr.t('errors.member_no_account');
   if (raw.includes('not a valid email address')) return globalTr.t('errors.member_bad_email');
+  if (raw.includes('invite_rate_limited')) return globalTr.t('errors.member_invite_rate_limited');
   if (raw.includes('only the workspace owner can invite')) return globalTr.t('errors.member_not_owner_invite');
   if (raw.includes('only the workspace owner can change roles')) return globalTr.t('errors.member_not_owner_roles');
+  if (raw.includes('refused to leave the workspace')) return globalTr.t('errors.member_leave_refused');
   return raw;
 }
 

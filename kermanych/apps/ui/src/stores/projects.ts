@@ -17,6 +17,7 @@ import {
   deleteProject as cloudDeleteProject,
   deleteWorkspace as cloudDeleteWorkspace,
   inviteMember as cloudInviteMember,
+  leaveWorkspace as cloudLeaveWorkspace,
   listMembers as cloudListMembers,
   listProjects as cloudListProjects,
   listWorkspaces as cloudListWorkspaces,
@@ -506,6 +507,24 @@ export const useProjects = defineStore('projects', () => {
     };
   }
 
+  // The caller's own exit; the cloud client throws unless the seat is really gone. load() then does
+  // what it does for someone the owner removed: drops the workspace and its projects, the selection
+  // and the cached tree, and prunes the local rows that own no sessions.
+  async function leaveWorkspace(id: string): Promise<void> {
+    const current = forAccount();
+    await cloudLeaveWorkspace(auth.client, id);
+    if (!current()) return;
+    await load();
+    if (!current()) return;
+    // load() degrades instead of throwing, so after a failed read the left workspace is still listed.
+    if (workspaceById.value.has(id)) {
+      throw new Error(globalTr.t('errors.workspace_left_not_reread', { error: offlineError.value ?? '' }));
+    }
+    const rest = { ...members.value };
+    delete rest[id];
+    members.value = rest;
+  }
+
   // The role change lands server-side (set_workspace_member_role rpc) and comes back
   // with the joined profile; merge it in by user id. A refusal throws — the caller
   // surfaces it — so there is nothing to roll back here.
@@ -628,6 +647,7 @@ export const useProjects = defineStore('projects', () => {
     loadMembers,
     inviteMember,
     removeMember,
+    leaveWorkspace,
     setMemberRole,
     isOwner,
     isWorkspaceOwner,

@@ -21,7 +21,7 @@ import { createProject, listProjects, patchProject } from "../src/projects";
 import { createWorkspaceRisk, listRiskEvents, listWorkspaceRisks } from "../src/risks";
 import { deleteAiSkill, listAiSkills, upsertAiSkill } from "../src/skills";
 import { deleteAiTrigger, listAiTriggers, setAiTriggerSkills, upsertAiTrigger } from "../src/triggers";
-import { listMembers } from "../src/workspaces";
+import { inviteMember, leaveWorkspace, listMembers } from "../src/workspaces";
 import { PRESENCE_MIN_GAP_MS, joinLoungeLobby, joinLoungeRoom, loungeRoomTopic, type LoungeMember, type LoungeWindow } from "../src/lounge";
 import { setTimeout as sleep } from "node:timers/promises";
 import { NailGameTooSoonError, nailGameLeaderboard, submitNailGameScore } from "../src/nail-game";
@@ -1001,12 +1001,18 @@ describe.skipIf(!URL || !ANON || !SERVICE)("supabase RLS and triggers", () => {
     expect(outsiderTry.error?.code).toBe("42501");
   });
 
-  it("invite_workspace_member refuses an email with no account", async () => {
-    const { error } = await owner.client.rpc("invite_workspace_member", {
+  // NULL, not an exception, which would roll back the attempt's row in the limit's ledger. PostgREST
+  // renders a NULL of a composite type as an object of nulls.
+  it("an email with no account gets a NULL membership, which inviteMember turns into the refusal", async () => {
+    const { data, error } = await owner.client.rpc("invite_workspace_member", {
       p_workspace_id: workspaceId,
       p_email: "nobody@kermanych.test",
     });
-    expect(error?.message).toMatch(/no Kermanych account/);
+    expect(error).toBeNull();
+    expect(data).toEqual({ workspace_id: null, user_id: null, role: null, added_at: null });
+    await expect(inviteMember(owner.client, workspaceId, "nobody@kermanych.test")).rejects.toThrow(
+      "no Kermanych account for nobody@kermanych.test",
+    );
   });
 
   it("invite_workspace_member refuses a blank address before looking anything up", async () => {
@@ -1176,20 +1182,21 @@ describe.skipIf(!URL || !ANON || !SERVICE)("supabase RLS and triggers", () => {
     expect(still.data?.role).toBe("owner");
   });
 
-  // Removal is the owner's; a plain member's delete matches zero rows and does not error.
-  // Last among the tests that involve `member`, because it ends with `member` removed.
-  it("only the owner removes a member", async () => {
-    await member.client
-      .from("workspace_members")
-      .delete()
-      .eq("workspace_id", workspaceId)
-      .eq("user_id", member.id);
-    const still = await owner.client
-      .from("workspace_members")
-      .select("user_id")
-      .eq("workspace_id", workspaceId)
-      .eq("user_id", member.id);
-    expect(still.data).toHaveLength(1);
+  // Removing SOMEONE ELSE is the owner's; a plain member's delete matches zero rows and does not
+  // error. Last among the tests that involve `member`, because it ends with `member` removed.
+  it("only the owner removes another member", async () => {
+    const colleague = await makeUser("colleague");
+    await inviteMember(owner.client, workspaceId, colleague.email);
+    for (const seat of [member.id, owner.id]) {
+      const tried = await colleague.client
+        .from("workspace_members")
+        .delete()
+        .eq("workspace_id", workspaceId)
+        .eq("user_id", seat);
+      expect(tried.error).toBeNull();
+    }
+    const still = (await listMembers(owner.client, workspaceId)).map((m) => m.userId);
+    expect(still.sort()).toEqual([owner.id, member.id, colleague.id].sort());
 
     await owner.client
       .from("workspace_members")
@@ -1202,6 +1209,54 @@ describe.skipIf(!URL || !ANON || !SERVICE)("supabase RLS and triggers", () => {
       .eq("workspace_id", workspaceId)
       .eq("user_id", member.id);
     expect(gone.data).toEqual([]);
+  });
+
+  it("a member leaves by themselves and no longer sees the workspace's projects", async () => {
+    const leaver = await makeUser("leaver");
+    await inviteMember(owner.client, workspaceId, leaver.email);
+    expect((await listProjects(leaver.client)).map((p) => p.id)).toContain(projectId);
+
+    await leaveWorkspace(leaver.client, workspaceId);
+
+    expect((await listMembers(owner.client, workspaceId)).map((m) => m.userId)).not.toContain(leaver.id);
+    expect(await listProjects(leaver.client)).toEqual([]);
+  });
+
+  it("the owner cannot leave: the seat stays and leaveWorkspace throws", async () => {
+    await expect(leaveWorkspace(owner.client, workspaceId)).rejects.toThrow("refused to leave the workspace");
+    expect((await listMembers(owner.client, workspaceId)).map((m) => m.userId)).toContain(owner.id);
+  });
+
+  // Its own inviter: the limit is per user, and the fixture's owner invites all over this file.
+  it("the 21st invitation attempt within an hour is refused, hits and misses together, in any workspace", async () => {
+    const inviter = await makeUser("inviter");
+    const makeWorkspace = async (name: string): Promise<string> => {
+      const ws = await inviter.client.from("workspaces").insert({ name, owner_id: inviter.id }).select("id").single();
+      if (ws.error) throw ws.error;
+      return ws.data.id as string;
+    };
+    const first = await makeWorkspace("limit-1");
+    const attempt = async (ws: string, email: string) =>
+      (await inviter.client.rpc("invite_workspace_member", { p_workspace_id: ws, p_email: email })).error?.message;
+
+    expect(await attempt(first, outsider.email)).toBeUndefined();
+    expect(await attempt(first, outsider.email)).toBeUndefined();
+    // Sent together: none may slip past the count of the others.
+    const burst = await Promise.all(Array.from({ length: 22 }, (_, i) => attempt(first, `nobody-${i}@kermanych.test`)));
+    expect(burst.filter((m) => m === undefined)).toHaveLength(18);
+    expect(burst.filter((m) => m === "invite_rate_limited")).toHaveLength(4);
+
+    expect(await attempt(await makeWorkspace("limit-2"), outsider.email)).toBe("invite_rate_limited");
+    // Another user's invitations are not held back by it.
+    await expect(inviteMember(owner.client, workspaceId, outsider.email)).resolves.toMatchObject({ userId: outsider.id });
+    await leaveWorkspace(outsider.client, workspaceId);
+  });
+
+  it("no client reads or writes the ledger of invitation attempts", async () => {
+    const ledger = () => owner.client.from("workspace_invite_attempts");
+    expect((await ledger().select("*")).error?.code).toBe("42501");
+    expect((await ledger().insert({ inviter_id: outsider.id })).error?.code).toBe("42501");
+    expect((await ledger().delete().eq("inviter_id", owner.id)).error?.code).toBe("42501");
   });
 
   // The one place the TypeScript column contract meets the real database. Everything

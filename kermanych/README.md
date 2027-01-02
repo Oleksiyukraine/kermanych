@@ -696,13 +696,19 @@ on all three; without a known provider they are unavailable and say so.
 colleague by the email address their account signed in with, and that one
 invitation opens every project in the workspace. There are no pending
 invitations: the address must already belong to an account, so ask a newcomer to
-press **Увійти через GitHub** once before inviting them. Removing a member is the
-owner's call too.
+press **Увійти через GitHub** once before inviting them. An owner has 20 invitation
+attempts per hour across all their workspaces, an address without an account
+included; past that the database refuses until the hour is out. Removing a member
+is the owner's call too, and any other member can leave by themselves: the
+workspace's settings → «Небезпечна зона» → «Вийти з воркспейсу». Either way the
+person loses the projects, the tasks and every granted password at once, the
+cards assigned to them stay assigned, and only a new invitation brings them back.
 
 | action | who |
 |---|---|
 | create a workspace | anyone signed in — you become its owner |
 | rename or delete a workspace; invite or remove a member | the workspace owner |
+| leave a workspace | any member except its owner |
 | set a workspace's colour or emoji marker | the workspace owner |
 | reorder workspaces in your sidebar | any member — a per-account, per-machine view |
 | create a project, edit its config, work the board | any workspace member |
