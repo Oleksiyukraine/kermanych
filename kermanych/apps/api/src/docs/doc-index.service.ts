@@ -304,6 +304,7 @@ export class DocIndexService {
   // A linked folder is indexed under its own path, like a linked file. Two links are not followed,
   // so the walk ends: one to a folder it is already in (`docs/loop -> .`), and one met inside a
   // linked folder. What they lead to is in the published folder and indexed under its real path.
+  // Nor is a link in `node_modules`: pnpm links every package once per package that depends on it.
   private async walk(root: DocsRoot, folder: string, rel: string, out: LocalDocFile[], real = "", linked = false): Promise<void> {
     let entries: { name: string; type: "dir" | "file" }[];
     try {
@@ -319,7 +320,7 @@ export class DocIndexService {
         const dir = await this.worktree.realDocPath(root, childRel).catch(() => null);
         if (dir === null) continue;
         const link = dir !== join(real, e.name);
-        if (link && (linked || dir === "" || within(real, dir))) continue;
+        if (link && (linked || dir === "" || within(real, dir) || childRel.split("/").includes("node_modules"))) continue;
         await this.walk(root, folder, childRel, out, dir, linked || link);
         continue;
       }

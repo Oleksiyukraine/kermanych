@@ -4713,7 +4713,7 @@ every Pull on the default branch refreshes the index.
   itself a link out of the repository reads as empty. What was indexed through such a link before
   is deleted by the next refresh or «Переіндексувати». A link to a folder inside the published one
   opens as a folder, and its files are indexed under the link's path too; a link back to a folder it
-  is in, or one inside a linked folder, adds nothing to the index.
+  is in, one inside a linked folder, or one in `node_modules` adds nothing to the index.
 - A chunk is one heading's section, at most 4000 characters. A longer section is split at blank
   lines, and a paragraph that is itself longer (a table, a code block, a list) between its lines.
   Only a single line over 4000 characters is cut inside. A heading without text of its own is not a

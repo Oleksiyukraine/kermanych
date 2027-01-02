@@ -722,7 +722,24 @@ export class WorktreeService {
     // it first would miss a file `git rm`/`git mv` took out of the index, which git diffs
     // perfectly well as a deletion.
     const listed = await git(dir, [...RAW_PATHS, ...LITERAL_PATHS, "ls-files", "--", rel]);
-    return listed.out.trim() ? diff : this.untrackedDiff(join(dir, rel));
+    if (listed.out.trim()) return diff;
+    // Git also knows nothing of a file opened through a linked folder: it has it under its real
+    // path, so that is the one to ask about. Only now, because a folder the session replaced with
+    // a link still has its deleted files under the path as given.
+    const real = await this.behindLinkedFolders(dir, rel);
+    if (real === undefined) return diff;
+    return real === rel ? this.untrackedDiff(join(dir, rel)) : this.fileDiff(dir, base, real);
+  }
+
+  // `rel` with the links among its folders resolved; the last name stays as it is, since git tracks
+  // a linked file as the link. Undefined when that is outside `dir`, or the folder is not there.
+  private async behindLinkedFolders(dir: string, rel: string): Promise<string | undefined> {
+    try {
+      const [root, folder] = await Promise.all([realpath(dir), realpath(dirname(join(dir, rel)))]);
+      return within(folder, root) ? join(relative(root, folder), basename(rel)) : undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   // Every line of a never-added file is an addition. Binary or oversized content reports a

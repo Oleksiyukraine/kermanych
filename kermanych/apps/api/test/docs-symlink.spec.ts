@@ -232,6 +232,20 @@ test("links that lead back or into each other do not make the index run in circl
   expect(sent()).toEqual(["docs/guide.md", "docs/other/o.md", "docs/other/to-sub/deep.md", "docs/sub/deep.md", "docs/sub/to-other/o.md"]);
 });
 
+// pnpm's layout: the package in `.pnpm`, a link to it from the top and from each dependent.
+test("a package of node_modules is indexed once, not once per link to it", async () => {
+  const pnpm = join(repo, "docs", "node_modules", ".pnpm");
+  mkdirSync(join(pnpm, "b@1", "node_modules", "b"), { recursive: true });
+  writeFileSync(join(pnpm, "b@1", "node_modules", "b", "README.md"), "# B\nprose");
+  mkdirSync(join(pnpm, "a@1", "node_modules"), { recursive: true });
+  symlinkSync("../../b@1/node_modules/b", join(pnpm, "a@1", "node_modules", "b"));
+  symlinkSync(".pnpm/b@1/node_modules/b", join(repo, "docs", "node_modules", "b"));
+
+  await index.reindex("p1", { full: true });
+  expect(sent()).toEqual(["docs/guide.md", "docs/node_modules/.pnpm/b@1/node_modules/b/README.md", "docs/sub/deep.md"]);
+  expect(await names("docs", "node_modules/b")).toEqual(["README.md"]);
+});
+
 test("a link out of the folder is refused inside a linked folder too", async () => {
   symlinkSync("sub", join(repo, "docs", "alias"));
   symlinkSync("../../.env", join(repo, "docs", "sub", "x.md"));

@@ -34,19 +34,27 @@ Two differences with the task were left:
    It does not follow a link to a folder it is already in (`docs/loop -> .`), nor a link met inside a
    linked folder. Without the second rule, folders that link to each other multiply the files with every
    link. Nothing is lost: what such a link leads to is in the published folder and is indexed there.
+   Links in `node_modules` are not followed either: pnpm links a package once per package that depends
+   on it, and each link would index its README again.
+5. **The diff of a file opened through a linked folder is that of the real file.** Git has nothing under
+   the link's path, so «Файли» showed an unchanged file as added whole. `fileDiff` asks git about the
+   path as given first: a folder the session replaced with a link has its deleted files there. A file
+   behind a link out of the worktree has no diff.
 
 ## Changes
 
-- `kermanych/apps/api/src/worktree/worktree.service.ts`: `listTree` resolves the links of a level.
+- `kermanych/apps/api/src/worktree/worktree.service.ts`: `listTree` resolves the links of a level;
+  `fileDiff` resolves the linked folders of a path (decision 5).
 - `kermanych/apps/api/src/docs/doc-index.service.ts`: `walk` knows where a folder really is (decision 4).
-- `kermanych/apps/api/test/file-tree.spec.ts`, `docs-symlink.spec.ts`: five tests.
+- `kermanych/apps/api/test/file-tree.spec.ts`, `docs-symlink.spec.ts`, `file-diff.spec.ts`: nine tests.
 
 A project with such links gets their files in the index on its next refresh.
 
 ## Verification
 
 - `vitest run --maxWorkers=4` over `worktree-docs`, `file-tree`, `doc-index`, `supervisor-docs`,
-  `docs-raw-route`, `delegation`, `docs-symlink`, `session-doc-symlink`, `cross-repo`: 110 tests pass.
+  `docs-raw-route`, `delegation`, `docs-symlink`, `session-doc-symlink`, `cross-repo`, `file-diff`:
+  130 tests pass.
 - `pnpm --filter @kermanych/api typecheck`: clean.
 
 Not verified: the trees on screen (they need a signed-in user; both load a level only when it is opened),
