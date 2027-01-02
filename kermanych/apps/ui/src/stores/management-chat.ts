@@ -42,6 +42,7 @@ import { renderTicketDescription } from '@kermanych/core';
 import type {
   ChatHistoryTurn,
   ManagementAction,
+  ManagementBoard,
   ManagementCapacity,
   ManagementChatAsk,
   ManagementHome,
@@ -52,6 +53,7 @@ import type {
   ManagementReleaseNotes,
   ManagementRiskExport,
   ManagementRiskRow,
+  ManagementTicketAssign,
   ManagementTicketCreate,
   ManagementWorkspaceProject,
 } from '@kermanych/core';
@@ -63,7 +65,10 @@ import { locale } from '../lib/locale';
 import { api } from '../lib/api';
 import { markRestart, transcriptHistory } from '../lib/chat-restart';
 import { StreamedAnswer, type AssistantStep, type AssistantTurnEntry } from '../lib/streamed-answer';
-import { handleOf } from '../lib/members';
+import { ACTIVE_STATUSES } from '@kermanych/core/status';
+import { handleOf, resolveAssignee as assigneeOf } from '../lib/members';
+import { boardDigest, findCardByRef } from '../lib/board-digest';
+import { canAssignTask } from '../lib/tasks-view';
 import { quickTaskInsert } from '../lib/task-editor';
 import {
   capacityDigest,
@@ -92,7 +97,7 @@ import { useAuth } from './auth';
 import { sortRisks } from '../lib/risk';
 import type { RiskExportContext } from '../lib/risk-export';
 import { saveRiskRegister } from '../lib/export-file';
-import type { WorkspaceRisk } from '@kermanych/cloud';
+import type { Task, WorkspaceRisk } from '@kermanych/cloud';
 import { getDocIndexState, searchProjectDocs } from '@kermanych/cloud';
 
 // One line of the conversation. `result` is neither the user's words nor the model's: it is
@@ -402,6 +407,27 @@ export const useManagementChat = defineStore('management-chat', () => {
     return (projects.members[workspaceId] ?? []).map((m) => ({ name: handleOf(m), role: m.role }));
   }
 
+  // The cards the board store holds for this workspace. It follows the SELECTED workspace, which
+  // the operator may have switched while a turn ran: then it holds none of this one's.
+  function boardCards(workspaceId: string): Task[] {
+    const ids = new Set(projects.projects.filter((p) => p.workspaceId === workspaceId).map((p) => p.id));
+    return board.tasks.filter((t) => ids.has(t.projectId));
+  }
+
+  // The own board as the assistant is shown it, from the store «Дошка» renders. Undefined when it
+  // was not read — no page has answered (`total`), or the store has moved to another workspace —
+  // because an unread board sent as an empty one is «у вас немає задач».
+  function boardDigestFor(workspaceId: string): ManagementBoard | undefined {
+    if (board.total === undefined || store.selectedWorkspaceId !== workspaceId) return undefined;
+    const names = new Map(projects.projects.map((p) => [p.id, p.name]));
+    const roster = projects.members[workspaceId] ?? [];
+    return boardDigest(boardCards(workspaceId), {
+      projectName: (id) => names.get(id) ?? '',
+      assigneeName: (t) => assigneeOf(t.assigneeId, roster)?.name ?? '',
+      older: board.hasMore,
+    });
+  }
+
   // The workspace's Jira boards, or nothing — the only thing that tells the model the second
   // board exists. `canWrite` is the token on THIS machine: a member who can SEE the mirror
   // but has no personal token cannot write anything to Jira, because every Jira write is
@@ -676,6 +702,56 @@ export const useManagementChat = defineStore('management-chat', () => {
       );
   }
 
+  // The assignee of one card on the own board, written by the store «Дошка» writes it with. The
+  // two refusals this browser can foresee are the board's own (tasks_guard), named here because
+  // the store reports them in a toast that is gone in seconds; whatever else the cloud refuses
+  // stays the store's to word, and the transcript says the change did not land.
+  async function assignTicket(workspaceId: string, action: ManagementTicketAssign): Promise<void> {
+    const { result } = forAccount();
+    const card = findCardByRef(boardCards(workspaceId), action.ticket);
+    if (!card) {
+      result(workspaceId, 'warn', globalTr.t('management.chat.ticketAssignNoCard', { ticket: action.ticket }));
+      return;
+    }
+    const { title } = card;
+    const roster = projects.members[workspaceId] ?? [];
+    const member = action.assignee ? findMemberByName(roster, action.assignee) : undefined;
+    if (action.assignee && !member) {
+      const known = roster.map(handleOf).join(', ');
+      result(
+        workspaceId,
+        'warn',
+        globalTr.t('management.chat.ticketAssignNoMember', { name: action.assignee, title }) +
+          (known ? globalTr.t('management.chat.releaseNotesKnownProjects', { known }) : ''),
+      );
+      return;
+    }
+    if (card.assigneeId === member?.userId) {
+      result(workspaceId, 'info', globalTr.t('management.chat.ticketAssignUnchanged', { title }));
+      return;
+    }
+    if (ACTIVE_STATUSES.includes(card.status)) {
+      result(workspaceId, 'warn', globalTr.t('management.chat.ticketAssignActive', { title }));
+      return;
+    }
+    if (!canAssignTask(card, auth.user?.id ?? '', projects.isWorkspaceOwner(workspaceId))) {
+      const assignee = assigneeOf(card.assigneeId, roster)?.name ?? '';
+      result(workspaceId, 'warn', globalTr.t('management.chat.ticketAssignForeign', { title, assignee }));
+      return;
+    }
+    if (!(await board.assignTask(card.id, member?.userId ?? null))) {
+      result(workspaceId, 'error', globalTr.t('management.chat.ticketAssignFailed', { title }));
+      return;
+    }
+    result(
+      workspaceId,
+      'info',
+      member
+        ? globalTr.t('management.chat.ticketAssigned', { title, assignee: handleOf(member) })
+        : globalTr.t('management.chat.ticketUnassigned', { title }),
+    );
+  }
+
   // One validated action -> one result line. Never throws: an action that fails must not
   // swallow the actions after it, and a batch where the second is refused still has to
   // report the others.
@@ -773,6 +849,10 @@ export const useManagementChat = defineStore('management-chat', () => {
     }
     if (action.kind === 'ticket.create') {
       await createBoardTicket(workspaceId, action);
+      return;
+    }
+    if (action.kind === 'ticket.assign') {
+      await assignTicket(workspaceId, action);
       return;
     }
     // The Home overview's create write. Rows land in the same store the Action List tile renders —
@@ -897,6 +977,9 @@ export const useManagementChat = defineStore('management-chat', () => {
       // turn would flash the Risk Registry screen's loading state on each message.
       if (projects.canManageWorkspace(workspaceId) && !risks.byWorkspace[workspaceId])
         await risks.load(workspaceId);
+      // The layout reads the board at start; a question asked before that read answered waits for
+      // one. It never throws: a board that could not be read is left out of the turn.
+      if (!board.loaded) await board.load();
       if (jira.integration === undefined) await jira.probe(workspaceId);
       if (plane.integration === undefined) await plane.probe(workspaceId);
       // The active board's mirror, loaded ONCE for the turn: the capacity and home digests
@@ -914,6 +997,9 @@ export const useManagementChat = defineStore('management-chat', () => {
       // failure (network) leaves `docs` undefined and the turn answers without the block; the
       // Voyage-down case does NOT throw — the function returns status "fulltext".
       const docs = await docsDigest(section, body);
+      const home = await homeDigestFor(workspaceId);
+      // Last, after everything that waits, so a card moved meanwhile is sent as it stands now.
+      const boardNow = boardDigestFor(workspaceId);
       const ask: ManagementChatAsk = {
         conversationId: conversationId(workspaceId),
         workspaceId,
@@ -924,10 +1010,11 @@ export const useManagementChat = defineStore('management-chat', () => {
           section,
           risks: riskDigest(workspaceId),
           members: memberDigest(workspaceId),
+          ...(boardNow ? { board: boardNow } : {}),
           ...(jiraBoards.length ? { jira: jiraBoards } : {}),
           ...(planeBoards.length ? { plane: planeBoards } : {}),
           ...(capacity ? { capacity } : {}),
-          home: await homeDigestFor(workspaceId),
+          home,
           ...(docs ? { docs } : {}),
         },
         // The model is told to answer in the operator's active locale (api rule ґ); the

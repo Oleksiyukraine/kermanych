@@ -45,7 +45,7 @@ import {
   type RiskStatus,
 } from "./risks";
 import { isReleaseDate, RELEASE_GROUPINGS, type ReleaseGrouping } from "./release-notes";
-import type { Usage } from "./types";
+import type { SessionStatus, Usage } from "./types";
 import type { ChatHistoryTurn } from "./chat-history";
 import type { Locale, ManagementRejection, Notice } from "./i18n-codes";
 import { BRANCH_PREFIXES, type BranchPrefix } from "./worktree-names";
@@ -265,6 +265,14 @@ export type ManagementAction =
   // unmistakable line — «тікет не створено, очікую відповіді» — beside the numbered
   // questions, and the next turn either answers them or the ticket stays unfiled.
   | { kind: "ticket.questions"; forTicket: string; questions: string[] }
+  // Hand one card of the workspace's OWN board to somebody, or to nobody — never a tracker's
+  // ticket: Jira and Plane are changed live by the api's tools. The one field of an existing card
+  // this surface writes: its status is the state of the agent's session, which no person moves.
+  //
+  // `ticket` is the `ref` the context block prints beside the card (ManagementBoardRow).
+  // `assignee` is a name off the roster, as in `ticket.create`; "" takes the assignee off. It is
+  // required, because a block that forgot the field must not read as «unassign».
+  | { kind: "ticket.assign"; ticket: string; assignee: string }
   // The operator's personal Action List on the Home overview — the section management-home
   // is writable through. Full CRUD: `todo.create` appends, `todo.update` changes one and
   // `todo.delete` removes one, each addressed by the 1-based position the digest prints as
@@ -293,6 +301,7 @@ export type ManagementRiskExport = Extract<ManagementAction, { kind: "risk.expor
 export type ManagementReleaseNotes = Extract<ManagementAction, { kind: "release.notes" }>;
 export type ManagementTicketCreate = Extract<ManagementAction, { kind: "ticket.create" }>;
 export type ManagementTicketQuestions = Extract<ManagementAction, { kind: "ticket.questions" }>;
+export type ManagementTicketAssign = Extract<ManagementAction, { kind: "ticket.assign" }>;
 export type ManagementTodoCreate = Extract<ManagementAction, { kind: "todo.create" }>;
 export type ManagementTodoUpdate = Extract<ManagementAction, { kind: "todo.update" }>;
 export type ManagementTodoDelete = Extract<ManagementAction, { kind: "todo.delete" }>;
@@ -373,6 +382,32 @@ export type ManagementMember = {
   // `owner | manager | developer` as the cloud spells it. A plain string here rather than
   // the union, because that union lives in @kermanych/cloud, which depends on THIS package.
   role: string;
+};
+
+// One card of the workspace's own board, on one line: enough to answer «хто чим зайнятий» and
+// to name the card in `ticket.assign`. The description stays on the screen.
+export type ManagementBoardRow = {
+  // The head of the card's id, the handle ЦУК names sessions by. Never the whole uuid: eight
+  // characters are what a model copies without a slip.
+  ref: string;
+  title: string;
+  project: string;
+  status: SessionStatus;
+  // The name the roster prints; blank = nobody.
+  assignee: string;
+};
+
+// The own board as the browser holds it. Cards that live on a tracker's view and the ones
+// hidden from the board are not in it, exactly as on the screen; deleted cards («Архів») are not
+// board rows at all.
+export type ManagementBoard = {
+  // Latest change first.
+  rows: ManagementBoardRow[];
+  // How many more cards the browser holds beyond `rows`.
+  omitted: number;
+  // The browser holds the newest cards only and has not loaded the older ones, so neither
+  // `rows` nor `omitted` counts them.
+  older?: true;
 };
 
 // One of the workspace's connected Jira boards, as the assistant is shown it.
@@ -527,6 +562,10 @@ export type ManagementContext = {
   // every turn for the register's reason: membership changes, and a name the assistant
   // remembers from turn one is a foreign-key error on turn nine.
   members: ManagementMember[];
+  // The workspace's own board («Дошка» → «Задачі»). Re-sent every turn like the register: cards
+  // move between turns. Optional: absent when the client predates it or could not read the board,
+  // and the prompt then says the board is unavailable — never that it is empty.
+  board?: ManagementBoard;
   // The connected Jira boards, empty/absent when the workspace has none. A workspace may
   // connect up to ten. Absent means the assistant may not offer Jira at all — which is also
   // why this is context and not contract: a board connected mid-conversation must reach the
@@ -1272,6 +1311,24 @@ export function validateManagementAction(raw: unknown): ManagementAction | { err
         },
       };
     return { kind: "ticket.questions", forTicket, questions };
+  }
+  // Whether the ref names a card and the name a teammate is the browser's to answer: it holds the
+  // board and the roster (stores/management-chat.ts), as with `ticket.create`.
+  if (kind === "ticket.assign") {
+    const ticket = str(o.ticket);
+    if (ticket === undefined)
+      return { error: { text: "ticket.assign без картки — назви її ref зі списку власної дошки", code: "ticket_assign_no_ref" } };
+    if (!has(o, "assignee"))
+      return {
+        error: {
+          text: `ticket.assign ${ticket} без виконавця — назви імʼя з команди або постав порожній рядок, щоб зняти виконавця`,
+          code: "ticket_assign_no_assignee",
+          params: { ticket },
+        },
+      };
+    const assignee = ticketName(o, "assignee");
+    if (isFail(assignee)) return assignee;
+    return { kind: "ticket.assign", ticket, assignee: assignee ?? "" };
   }
   if (kind === "todo.create") {
     if (!Array.isArray(o.items) || o.items.length === 0)

@@ -299,6 +299,49 @@ describe("ManagementController — home context", () => {
   });
 });
 
+describe("ManagementController — own board context", () => {
+  const card = { ref: "3f9a0c1d", title: "Експорт", project: "UI", status: "thinking", assignee: "olya" };
+  async function boardOf(board: unknown) {
+    let seen: ManagementChatAsk | undefined;
+    const ctl = make({ chat: { ask: async (a: ManagementChatAsk) => ((seen = a), {}) } as Partial<ManagementChatService> });
+    await ctl.ask(chatAsk({ context: { workspaceName: "A", section: "s", risks: [], members: [], board } as unknown as ManagementChatAsk["context"] }), REQ);
+    return seen!.context;
+  }
+
+  it("rebuilds each card, cuts long text and drops the rows no action could name", async () => {
+    const { board } = await boardOf({
+      rows: [
+        { ...card, extra: 1 },
+        { ...card, ref: "aaaaaaaa", title: `перший\n- bbbbbbbb · ${"я".repeat(400)}`, assignee: undefined },
+        { ...card, ref: "" },
+        { ...card, title: " " },
+        { ...card, status: "blocked" },
+        "junk",
+      ],
+      omitted: 3.7,
+      older: true,
+    });
+    expect(board!.rows).toHaveLength(2);
+    expect(board!.rows[0]).toEqual(card);
+    // A line break in a title must not open a row of its own in the prompt.
+    expect(board!.rows[1]!.title).toMatch(/^перший - bbbbbbbb · я+$/);
+    expect(board!.rows[1]!.title).toHaveLength(200);
+    expect(board!.rows[1]!.assignee).toBe("");
+    expect(board).toMatchObject({ omitted: 3, older: true });
+  });
+
+  it("caps the rows at sixty and counts what it cut", async () => {
+    const { board } = await boardOf({ rows: Array.from({ length: 75 }, () => card), omitted: 10 });
+    expect(board!.rows).toHaveLength(60);
+    expect(board!.omitted).toBe(25);
+  });
+
+  it("keeps an empty board apart from one that was not sent", async () => {
+    expect((await boardOf({ rows: [], omitted: 0 })).board).toEqual({ rows: [], omitted: 0 });
+    for (const none of [undefined, "junk", { omitted: 4 }]) expect("board" in (await boardOf(none))).toBe(false);
+  });
+});
+
 // The retrieved documentation block is the whole point of the RAG feature: the browser
 // embeds the question, searches, and sends the passages so the assistant answers from them
 // instead of grepping. It travels in `context` like capacity and home — and a context field

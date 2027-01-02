@@ -616,6 +616,44 @@ test("a Jira ticket is held to the same ticket rules as a board card", () => {
   });
 });
 
+// Whether the ref and the name exist is the browser's to answer (apps/ui management-board.spec.ts);
+// what is refused here is a block that does not say WHICH card or WHAT should happen to it.
+describe("ticket.assign", () => {
+  it("carries the card's ref and a name, and an empty name takes the assignee off", () => {
+    expect(validateManagementAction({ kind: "ticket.assign", ticket: " 3f9a0c1d ", assignee: " olya " })).toEqual({
+      kind: "ticket.assign",
+      ticket: "3f9a0c1d",
+      assignee: "olya",
+    });
+    for (const assignee of ["", "  "])
+      expect(validateManagementAction({ kind: "ticket.assign", ticket: "3f9a0c1d", assignee })).toEqual({
+        kind: "ticket.assign",
+        ticket: "3f9a0c1d",
+        assignee: "",
+      });
+  });
+
+  it("refuses a block without the assignee field instead of reading it as «unassign»", () => {
+    for (const block of [
+      { kind: "ticket.assign", ticket: "3f9a0c1d" },
+      { kind: "ticket.assign", ticket: "3f9a0c1d", assignee: null },
+    ])
+      expect(validateManagementAction(block)).toMatchObject({
+        error: { code: "ticket_assign_no_assignee", params: { ticket: "3f9a0c1d" } },
+      });
+    expect(validateManagementAction({ kind: "ticket.assign", ticket: "3f9a0c1d", assignee: ["olya"] })).toMatchObject({
+      error: { code: "field_not_name_string", params: { field: "assignee" } },
+    });
+  });
+
+  it("refuses a block that names no card", () => {
+    for (const ticket of [undefined, "  ", 42])
+      expect(validateManagementAction({ kind: "ticket.assign", ticket, assignee: "olya" })).toMatchObject({
+        error: { code: "ticket_assign_no_ref" },
+      });
+  });
+});
+
 // The other half of «no open questions in a ticket»: the assistant has to be able to ASK, and
 // the app has to be able to say that nothing was filed. An empty list is neither.
 test("ticket.questions carries the blocked ticket and at least one question", () => {

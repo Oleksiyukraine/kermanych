@@ -32,7 +32,7 @@ vi.mock('../src/stores/projects', () => ({
     canManageWorkspace: () => true,
   }),
 }));
-vi.mock('../src/stores/board', () => ({ useBoard: () => ({ createTask: vi.fn() }) }));
+vi.mock('../src/stores/board', () => ({ useBoard: () => ({ loaded: true, tasks: [], createTask: vi.fn() }) }));
 vi.mock('../src/stores/jira', () => ({
   useJira: () => ({
     integration: null,

@@ -9,6 +9,7 @@
 // that has no store behind it.
 import { homedir } from "node:os";
 import {
+  ACTIVE_STATUSES,
   BRANCH_PREFIXES,
   isTerminalRiskStatus,
   MANAGEMENT_ACTION_FENCE,
@@ -22,6 +23,8 @@ import {
   RISK_SCORE_MIN,
   RISK_STATUS_VALUES,
   type ChatHistoryTurn,
+  type ManagementBoard,
+  type ManagementBoardRow,
   type ManagementCapacity,
   type ManagementCapacityPerson,
   type ManagementCapacityWeek,
@@ -144,6 +147,7 @@ function contract(locale: Locale | undefined): string {
     '  { "kind": "release.notes", "project": "…", "branch": "…", "rangeFrom": "РРРР-ММ-ДД", "rangeTo": "РРРР-ММ-ДД" }',
     '  { "kind": "ticket.create", "project": "…", "ticket": { … }, "assignee": "…", "prefix": "…" }',
     '  { "kind": "ticket.questions", "forTicket": "…", "questions": ["…", "…"] }',
+    '  { "kind": "ticket.assign", "ticket": "<ref картки власної дошки>", "assignee": "<імʼя з команди>" | "" }',
     // Listed HERE and not only in homeProtocol() below — the risk.delete lesson: the menu
     // declares itself exhaustive, and a verb it does not carry is one the model will refuse
     // or invent a screen for.
@@ -157,6 +161,8 @@ function contract(locale: Locale | undefined): string {
     releaseProtocol(),
     "",
     ticketProtocol(),
+    "",
+    boardProtocol(),
     "",
     jiraProtocol(),
     "",
@@ -173,6 +179,9 @@ function contract(locale: Locale | undefined): string {
     '(б) якщо просять ЗМІНИТИ розділ, у якого capability НЕ read_write — віддай { "kind": "unsupported", "section": "<назва розділу>", "request": "<що просили>" } І поясни це прозою, цитуючи обмеження цього розділу зі списку вище. Ніколи не пиши, що ти щось записав, створив або оновив;',
     "(в) якщо просять ПРОЧИТАТИ або пояснити — відповідай звичайною прозою, без блоку дії. Ти можеш читати репозиторії воркспейсу (див. контекст) своїми read/grep/glob, Jira — інструментами jira_*, а Plane — інструментами plane_*;",
     "(в-1) СТВОРЕННЯ ТІКЕТА — окремий випадок: дошка задач не є розділом Менеджменту, тому тікет можна створити з будь-якого розділу, і на прохання «створи тікет» (або кілька тікетів) НІКОЛИ не відповідай unsupported. Будь-яка дія з Jira (створити, змінити, перевести, прокоментувати, звʼязати тікети, спринти, версії) — теж не unsupported: роби її інструментами jira_*. Так само будь-яка дія з Plane (створити, змінити, перевести в інший стан, прокоментувати, цикли, модулі) — інструментами plane_*. Дій за протоколами ТІКЕТІВ, JIRA і PLANE нижче;",
+    // «Передай картку Олені» is a request to CHANGE something outside the section table, which
+    // rule (б) alone would turn into `unsupported`.
+    "(в-3) ВИКОНАВЕЦЬ КАРТКИ власної дошки — теж не розділ і не unsupported: блок ticket.assign, з будь-якого розділу. Дій за протоколом ВЛАСНОЇ ДОШКИ нижче;",
     // Rule (в) says a READ is answered in prose, and an export reads like a read — without this
     // line the model summarises the register in the chat instead of producing the file.
     "(в-2) ЕКСПОРТ РЕЄСТРУ РИЗИКІВ у файл (PDF чи Excel) — теж блок дії, risk.export, хоча нічого не змінює, і працює з будь-якого розділу. Не переписуй реєстр у чат замість файлу. Дій за протоколом РЕЄСТРУ РИЗИКІВ нижче;",
@@ -377,6 +386,38 @@ function ticketProtocol(): string {
     "Картку на ВЛАСНІЙ дошці створює застосунок, не ти: у прозі скажи, який тікет подаєш, і не пиши, що він уже",
     "створений — рядок з номером картки чат покаже сам. У Jira і Plane навпаки: ти пишеш сам інструментами, тож кажи те,",
     "що інструмент справді відповів (ключ, посилання, відмову), і нічого понад це.",
+  ].join("\n");
+}
+
+// The own board: what the assistant reads off it and the one thing it may change. Most of the
+// words go to what it must NOT do, because each is what a model fluent in trackers does next: move
+// a card (the status is the agent's session, no person moves it), take a tracker key for a ref, or
+// answer «що в роботі» from the wrong board.
+function boardProtocol(): string {
+  return [
+    "ВЛАСНА ДОШКА («Дошка» → «Задачі»). Її картки — у блоці «Власна дошка» контексту: ref · картка · проєкт · статус · виконавець.",
+    "  Це НЕ Jira і НЕ Plane. Тікети трекерів читай і змінюй інструментами jira_* і plane_*; ticket.assign їх не торкається, і ключ",
+    "  тікета (KRM-101, WEB-42) ніколи не є ref.",
+    "  ЧИТАННЯ. «Що в нас у роботі», «хто чим зайнятий», «що на дошці» без назви трекера — відповідай прозою з цього блоку й",
+    "    скажи, що це власна дошка. Підключено ще й Jira чи Plane — додай, що там своя робота, і подивись її інструментами, коли",
+    "    питають і про неї. Карток, яких у блоці немає, не вигадуй; сказано, що є ще, — скажи, що бачиш не все. ref у прозі не пиши,",
+    "    картку називай її назвою.",
+    "  СТАТУСИ словами дошки: backlog — «Беклог»; queued, thinking, tool, paused_limit — «В роботі» (paused_limit: пауза на ліміті",
+    "    підписки, продовжиться сама); waiting_input — «Чекає відповіді»; in_review — «На ревʼю»; done, merged, stopped, error,",
+    "    conflict — «Завершені».",
+    '  ПРИЗНАЧИТИ АБО ЗНЯТИ ВИКОНАВЦЯ: { "kind": "ticket.assign", "ticket": "<ref>", "assignee": "<імʼя>" }; "assignee": "" знімає.',
+    "    ticket — ref СУВОРО з блоку. Картку назвали словами — знайди її там сам; підходить кілька — спитай прозою, яку саме; немає",
+    "      жодної — скажи це прозою, без блоку дії.",
+    "    assignee — імʼя зі списку «Команда воркспейсу». Такого імені немає або підходить кілька людей — спитай прозою, не вгадуй.",
+    "    Кілька карток — окрема дія на кожну.",
+    `    Картку у статусі ${ACTIVE_STATUSES.join(", ")} передати не можна, доки агент не закінчить або виконавець не зупинить його в`,
+    "      «Агентах»: поясни це, без блоку дії.",
+    "    Картку, яка вже має виконавця, передає лише він сам або власник воркспейсу. Не дозволено — чат покаже відмову; не обіцяй",
+    "      результату наперед і не пиши, що вже призначено.",
+    "  СТАТУС НЕ ЗМІНЮЄ НІХТО ВРУЧНУ: це стан роботи агента над карткою. Просять перенести картку в іншу колонку, закрити її чи",
+    "    взяти в роботу — блоку дії для цього немає: поясни прозою, що статус змінює робота агента, і скажи, що можна зробити:",
+    "    відкрити картку на «Дошці» й запустити її (призначену запускає її виконавець, непризначену — будь-хто з команди).",
+    "  Назву, опис і видалення наявної картки роблять на самій «Дошці» — дії для них у тебе немає.",
   ].join("\n");
 }
 
@@ -615,6 +656,23 @@ function riskLine(r: ManagementRiskRow): string {
   return `- ${r.code} · ${r.kind} · ${r.category} · «${r.event}» · ${r.probability}×${r.impact}=${r.probability * r.impact} · ${r.response} · ${r.status}`;
 }
 
+function boardRowLine(r: ManagementBoardRow): string {
+  return `- ${r.ref} · «${r.title}» · ${r.project} · ${r.status} · ${r.assignee || "без виконавця"}`;
+}
+
+// The own board, one line per card. Absent means it was not read this turn (or the client predates
+// it), and the line says so: «порожньо» there would be a false answer to «що в роботі».
+function boardLines(b: ManagementBoard | undefined): string {
+  if (b === undefined)
+    return "Власна дошка («Дошка» → «Задачі»): цього ходу недоступна — скажи це прямо, не вигадуй карток і не давай ticket.assign";
+  return [
+    `Власна дошка («Дошка» → «Задачі»), карток ${b.rows.length + b.omitted}, останні змінені першими — ref · картка · проєкт · статус · виконавець:`,
+    ...(b.rows.length ? b.rows.map(boardRowLine) : ["- карток немає"]),
+    ...(b.omitted > 0 ? [`- …і ще ${b.omitted}, змінених раніше`] : []),
+    ...(b.older ? ["- застосунок завантажив лише найновіші картки: давніші, якщо вони є, тут не видно й не пораховано"] : []),
+  ].join("\n");
+}
+
 // The Jira boards' lines. The FIRST line is the only thing that tells the model Jira exists in
 // this workspace at all: absent means there is no connected board and the tools have nothing
 // to reach — and each board line says which of the two failures a refusal would be, because
@@ -816,6 +874,7 @@ function contextBlock(repos: ManagementRepo[], c: ManagementContext, today: stri
     // assigns by. Re-sent every turn for the register's reason: membership changes.
     `Команда воркспейсу (${c.members.length}) — імʼя · роль (виконавця тікета на ВЛАСНІЙ дошці називай саме цим імʼям):`,
     c.members.length ? c.members.map((m) => `- ${m.name} · ${m.role}`).join("\n") : "- список недоступний",
+    boardLines(c.board),
     jiraLines(c.jira),
     planeLines(c.plane),
     capacityLines(c.capacity),

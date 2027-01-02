@@ -59,7 +59,7 @@ vi.mock('../src/stores/projects', () => ({
   }),
 }));
 vi.mock('../src/stores/board', () => ({
-  useBoard: () => ({ createTask: (input: unknown) => createTask(input) }),
+  useBoard: () => ({ loaded: true, tasks: [], createTask: (input: unknown) => createTask(input) }),
 }));
 vi.mock('../src/stores/jira', () => ({
   useJira: () => ({
