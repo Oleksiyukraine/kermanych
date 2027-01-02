@@ -125,7 +125,8 @@ Agreed with the operator (session `clear-omp-clear-claude-code`, 2026-10-05):
 - **Helpers paste with bracketed paste**: `ESC[200~ text ESC[201~`, then `\r` 150 ms
   later, so a multi-line prompt is one message. Allowed while `done` / `in_review` /
   `error`; a stopped session is resumed with the prompt as the positional argument;
-  anything else → `native_busy`. A pasted helper sets `queued` at once, so a second one is
+  anything else → `native_busy`. (Since `docs/specs/2027-01-02-native-startup-readiness.md` nothing is
+  pasted before the harness reports itself; one held by a startup dialog → `native_starting`.) A pasted helper sets `queued` at once, so a second one is
   refused until a hook moves the session on. «Створити ПР» on a native session does not
   ask for the QA checklist block — there is no event stream to capture it from — and its PR
   scan only looks at history after the moment it was armed.

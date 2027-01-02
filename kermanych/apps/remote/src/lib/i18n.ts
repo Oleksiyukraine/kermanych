@@ -70,6 +70,7 @@ const uk = {
   "reason.runtime_omp_not_authenticated": "omp на комп'ютері не авторизований — увійдіть в omp на комп'ютері.",
   "reason.runtime_omp_binary_missing": `На комп'ютері не знайдено omp. Установіть його там у терміналі: ${OMP.command} (інструкція: ${OMP.url}).`,
   "reason.runtime_project_dir_missing": "Папки проєкту на комп'ютері немає.",
+  "reason.native_starting": "Термінал агента ще стартує або чекає відповіді в стартовому діалозі — відкрийте його на комп'ютері.",
   // List
   "list.title": "Агенти",
   "list.empty": "Немає агентів",
@@ -215,6 +216,7 @@ const en: Record<TextKey, string> = {
   "reason.runtime_omp_not_authenticated": "omp is signed out on the computer — sign in to omp there.",
   "reason.runtime_omp_binary_missing": `omp was not found on the computer. Install it there in a terminal: ${OMP.command} (guide: ${OMP.url}).`,
   "reason.runtime_project_dir_missing": "The project's folder is missing on the computer.",
+  "reason.native_starting": "The agent's terminal is still starting or waits for an answer in its startup dialog — open it on the computer.",
   "list.title": "Agents",
   "list.empty": "No agents",
   "list.emptyHint": "Sessions running on the computer will show up here.",

@@ -272,9 +272,10 @@ describe("a native session refuses managed-only actions", () => {
   });
 
   it("a helper into a busy harness answers native_busy", async () => {
-    const { sup, registry } = make();
+    const { sup, registry, native } = make();
     const s = registry.createSession({ projectId: PROJECT, name: "n", task: "t", worktreePath: "/tmp/wt", branch: "b", runtime: "omp", native: true, status: "stopped" });
     await sup.resume(s.id);
+    native.ompEvent(s.id, { event: "session", sessionId: "x" });
     // Started without a prompt: idle, so the first message is pasted…
     await sup.sendMessage(s.id, "first", "prompt");
     // …and the harness is busy with it until it settles.

@@ -226,6 +226,7 @@ export type ApiErrorCode =
   | "runtime_project_dir_missing" // rpc-session.ts start() — the project's folder does not exist (params: none)
   // native/native-session.service.ts via supervisor.service.ts — a native session refusing:
   | "native_busy" // a helper prompt while the native harness is mid-turn or waiting on the operator (params: none)
+  | "native_starting" // a prompt while the native harness is not ready yet: it starts, or a dialog of its start waits for the operator (params: none)
   | "native_unsupported" // an action only a managed session supports (model, effort, branch, review, images…) (params: none)
   // supervisor.service.ts sessionDoc — a document that is a symlink out of the repository or to a
   // file that is not documentation (docs/specs/2026-12-31-session-doc-symlink-escape.md)
@@ -482,6 +483,7 @@ export const API_ERROR_CODES = [
   "runtime_omp_binary_missing",
   "runtime_project_dir_missing",
   "native_busy",
+  "native_starting",
   "native_unsupported",
   "session_doc_refused",
   "managed_claude_removed",

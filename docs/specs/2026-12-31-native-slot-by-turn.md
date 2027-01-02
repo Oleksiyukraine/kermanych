@@ -31,8 +31,10 @@ Given by the task: 1–6.
 2. **A turn the operator starts by hand in a TUI is neither stopped nor queued.** It counts as a taken
    slot, so the limit is exceeded by one for as long as it runs, and later launches wait.
 3. **The resident cap counts TUIs at rest** beside managed children: the longest idle goes first, never
-   one mid-turn, never the most recently active. As the task words it, the cap may stop a TUI that is
-   open in a window; the exception for an open terminal is the idle stop's alone.
+   one mid-turn, never the most recently active. Nor one whose terminal a window shows: it may hold
+   text typed and not sent. Such TUIs are not counted, so the cap may be exceeded by as many, on
+   purpose. (Changed by `2027-01-02-native-startup-readiness.md`: at first the exception for an open
+   terminal was the idle stop's alone.)
 4. **An hour of rest stops a TUI** (`NATIVE_IDLE_TTL_MS`): no turn, no input and no output, and no
    window attached to its terminal. The api knows the last one from the socket rooms of the `/terminal`
    gateway.
