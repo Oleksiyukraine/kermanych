@@ -98,6 +98,15 @@
 
     <!-- ── WORKSPACE · НЕБЕЗПЕЧНА ЗОНА ──────────────────────────────────── -->
     <div v-else-if="section === 'workspace-danger'" class="set__form">
+      <div v-if="!isOwnerOfWorkspace" class="set__danger">
+        <span class="set__danger-text">
+          <span class="set__danger-title">{{ t('settings.danger.leaveTitle') }}</span>
+          <span class="set__note">{{ t('settings.danger.leaveNote') }}</span>
+        </span>
+        <KBtn variant="ghost" class="set__danger-btn" :loading="leaving" @click="askLeave">
+          {{ t('settings.danger.leave') }}
+        </KBtn>
+      </div>
       <div class="set__danger">
         <span class="set__danger-text">
           <span class="set__danger-title">{{ t('settings.danger.workspaceTitle') }}</span>
@@ -400,7 +409,32 @@ const { run: confirmDeleteWorkspace, busy: deletingWorkspace } = useAsyncAction(
   },
 );
 
-dialog.usePanel({ dirty: () => dirtyCount.value > 0, busy: () => saving.value || deletingWorkspace.value });
+// Anyone but the owner may leave, and asks nobody: an invitation seats people without their consent.
+async function askLeave(): Promise<void> {
+  if (leaving.value) return;
+  const ok = await confirmAction({
+    title: t('confirmations.leaveWorkspace.title'),
+    message: t('confirmations.leaveWorkspace.message', { workspace: workspaceName.value }),
+    confirmLabel: t('confirmations.label.leaveWorkspace'),
+  });
+  if (ok) void leave();
+}
+
+const { run: leave, busy: leaving } = useAsyncAction(
+  async () => {
+    // Read first: the row is gone from the store once the exit lands.
+    const name = workspaceName.value;
+    await projects.leaveWorkspace(props.workspaceId);
+    dialog.drop();
+    store.notify(t('settings.danger.left', { name }));
+  },
+  { onError: (e) => store.notify(memberErrorText(e), 'error', 6000) },
+);
+
+dialog.usePanel({
+  dirty: () => dirtyCount.value > 0,
+  busy: () => saving.value || deletingWorkspace.value || leaving.value,
+});
 </script>
 
 <style scoped lang="scss" src="./settings-form.scss"></style>

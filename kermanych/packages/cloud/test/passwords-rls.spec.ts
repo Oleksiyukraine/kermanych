@@ -23,7 +23,7 @@ import {
   setPasswordFile,
   sharePassword,
 } from "../src/passwords";
-import { inviteMember, removeMember, setMemberRole } from "../src/workspaces";
+import { inviteMember, leaveWorkspace, removeMember, setMemberRole } from "../src/workspaces";
 
 const URL = process.env.SUPABASE_TEST_URL;
 const ANON = process.env.SUPABASE_TEST_ANON_KEY;
@@ -177,13 +177,16 @@ describe.skipIf(!URL || !ANON || !SERVICE)("password vault — the view log and 
     expect(views).not.toContain(`secret:${manager.handle}`);
   });
 
-  it("a removed member loses the secret, the file and the grant, and does not get it back on return", async () => {
+  it.each([
+    ["removed by the owner", () => removeMember(owner.client, workspaceId, developer.id)],
+    ["who left", () => leaveWorkspace(developer.client, workspaceId)],
+  ])("a member %s loses the secret, the file and the grant, and does not get it back on return", async (_how, unseat) => {
     const path = (await filePathOf(passwordId)) ?? "";
     await openPasswordSecret(developer.client, passwordId);
     const other = await createWorkspacePassword(owner.client, { workspaceId, title: "Asked for", secret: "s", fields: [], requiresTwoFactor: false });
     await requestPasswordAccess(developer.client, other.id);
 
-    await removeMember(owner.client, workspaceId, developer.id);
+    await unseat();
 
     expect(await openPasswordSecret(developer.client, passwordId)).toBeNull();
     expect(await openPasswordFile(developer.client, passwordId)).toBeNull();

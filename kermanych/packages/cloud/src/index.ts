@@ -170,6 +170,7 @@ export {
   listMembers,
   inviteMember,
   removeMember,
+  leaveWorkspace,
   setMemberRole,
 } from "./workspaces";
 
