@@ -1826,10 +1826,11 @@ another page of the app's own origin is ignored.
 
 The other deliberate exception is **Менеджмент → Project Documentation → Посилання**.
 The screen splits documentation into two tabs, always both present, on two levels:
-**Репозиторій** is per project (pick the project, then browse the bound checkout's doc
-folders) and **Посилання** is per *workspace* (pages outside any repository, shared by
-every project of the workspace — the project switcher does not apply to it, and the tab
-is there even with no project selected or bound); each tab keeps its own open item. Links
+**Репозиторій** is per project (it opens on the sidebar's project, else the workspace's
+first; browse the bound checkout's doc folders) and **Посилання** is per *workspace*
+(pages outside any repository, shared by every project of the workspace — the project
+switcher does not apply to it, and the tab is there even with no project selected or
+bound); each tab keeps its own open item. Links
 the team adds on the **Посилання** tab (a Google Doc, a Figma file, a published Claude
 artifact, any page) are shown as preview cards and open *embedded* in the screen's
 preview pane, with a full-screen toggle (`Esc` leaves it). Only the title and URL are
