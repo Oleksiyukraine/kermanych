@@ -18,11 +18,13 @@ body,
   box-sizing: border-box;
 }
 
-// SIDEBAR COLLAPSE TWEEN. QDrawer writes its `width` prop straight onto the <aside> as an
-// inline style and only transitions it while `body.q-body--layout-animate` is on — a class
-// Quasar adds when a drawer is SHOWN or HIDDEN, never when its width changes. This drawer
-// is permanently shown (`model-value`, `breakpoint: 0`) and only ever changes width, so
-// without these two rules the rail snapped between 264px and 76px in a single frame.
+// SIDEBAR COLLAPSE TWEEN. QDrawer puts its `width` prop on the <aside> as the inline variable
+// `--q-drawer-width`, and Quasar's own `.q-drawer` rule sets `width` from it, so a `width` rule
+// of ours there can override the prop. Quasar only transitions it while
+// `body.q-body--layout-animate` is on — a class it adds when a drawer is SHOWN or HIDDEN,
+// never when its width changes. This drawer is permanently shown (`model-value`,
+// `breakpoint: 0`) and only ever changes width, so without these two rules the rail snapped
+// between 264px and 76px in a single frame.
 //
 // Both halves of the move are here: the aside itself, and the page's left padding, which
 // QPageContainer derives from the same drawer size — tweening one and not the other would
