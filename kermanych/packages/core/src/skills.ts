@@ -24,8 +24,10 @@ export type SkillView = {
 /**
  * One skill the bound checkout's own skill directories define: the absolute path of its
  * SKILL.md and its frontmatter description ('' when there is none or it does not parse).
+ * `outside`: the file is a symlink out of the checkout. The skill keeps its name, because a
+ * harness follows the link, but Kermanych adds its text to no prompt.
  */
-export type RepoSkill = { path: string; description: string };
+export type RepoSkill = { path: string; description: string; outside?: true };
 
 /**
  * What `GET /projects/:id/skills` answers: the resolved library, and the names the bound
@@ -34,8 +36,8 @@ export type RepoSkill = { path: string; description: string };
  * The two lists are NOT interchangeable and neither subsumes the other. `view` is the
  * LIBRARY — Kermanych's defaults plus the project's rows, with `shadowedByRepo` set on the
  * names the repository also defines. `repo` is the REPOSITORY, and it holds names the
- * library has never heard of. A name in `repo` alone is still deliverable: the resolver
- * reads the repository's file for it (SkillsService.assignedForNames), so a consumer that
+ * library has never heard of. A name in `repo` alone is still deliverable unless it is
+ * `outside`: the resolver reads the repository's file for it (SkillsService.assignedForNames), so a consumer that
  * treats absence from `view` as "no such skill" would be wrong about it.
  */
 export type ProjectSkillsPayload = {

@@ -66,7 +66,7 @@ const prompt = (over: Partial<AiTrigger>): AiTrigger =>
 // `operatorTriggers` for the match, `assignedForNames` for a `prompt` action's skill bodies —
 // and `assignedFor`/`instructionFor` because the agent a fired trigger runs renders its own
 // instruction.
-function make(triggers: AiTrigger[], blocks: Record<string, string> = {}) {
+function make(triggers: AiTrigger[], blocks: Record<string, string> = {}, outside: string[] = []) {
   const registry = new RegistryService(":memory:");
   const worktree = {
     isGitRepo: vi.fn().mockResolvedValue(true),
@@ -76,7 +76,7 @@ function make(triggers: AiTrigger[], blocks: Record<string, string> = {}) {
   } as unknown as WorktreeService;
   const skills = {
     materialize: async () => ({ view: [] }),
-    assignedFor: async () => ({ block: "", view: [], missing: [] }),
+    assignedFor: async () => ({ block: "", view: [], missing: outside, ...(outside.length ? { outside } : {}) }),
     instructionFor: async () => undefined,
     materializeTriggers: async () => ({ packagePath: "/tmp/kmq-triggers/s1" }),
     operatorTriggers: async () => triggers,
@@ -88,6 +88,7 @@ function make(triggers: AiTrigger[], blocks: Record<string, string> = {}) {
         // reads the skill names off it.
         view: hits.map((n) => ({ name: n, description: "d", source: "project" as const })),
         missing: names.filter((n) => !blocks[n]),
+        ...(outside.length ? { outside } : {}),
       };
     },
   } as unknown as SkillsService;
@@ -285,6 +286,25 @@ describe("an operator trigger fires before the message is forwarded", () => {
       "SKILL\n\nтут конфлікт",
     ]);
     expect(notices(sup.getTranscript(chat.id))).toEqual(["тригер «Хоче ПР» додав навички: s"]);
+  });
+
+  it("says which of a trigger's skills lead out of the repository, apart from the unknown ones", async () => {
+    const { sup, project } = make([prompt({ id: "aaa", skills: ["gone", "linked"], pattern: "конфлікт", instruction: "Дій." })], {}, ["linked"]);
+    const chat = await liveChat(sup, project.id);
+    await sup.sendMessage(chat.id, "тут конфлікт", "prompt");
+
+    expect(notices(sup.getTranscript(chat.id))).toEqual([
+      "Навички не додано в промпт: їхній SKILL.md є посиланням за межі репозиторію: linked",
+      "тригер «Хоче ПР»: навички не знайдено: gone",
+    ]);
+    expect(sent.at(-1)!.text).toBe("Дій.\n\nтут конфлікт");
+  });
+
+  it("says in the log which assigned skills an agent's instruction goes without", async () => {
+    const { sup, project } = make([], {}, ["linked"]);
+    const chat = await liveChat(sup, project.id);
+    await sup.resolveConflict(chat.id);
+    expect(notices(sup.getTranscript(chat.id))).toEqual(["Навички не додано в промпт: їхній SKILL.md є посиланням за межі репозиторію: linked"]);
   });
 
   it("forwards the message untouched when the agent could not run", async () => {

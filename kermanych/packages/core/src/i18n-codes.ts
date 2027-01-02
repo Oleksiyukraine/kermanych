@@ -23,6 +23,7 @@ export type NoticeCode =
   | "skill_added_by_trigger" // supervisor.service.ts:1074 — a trigger injected skills (params: { trigger, skills } — comma-joined names)
   | "trigger_launches_agent" // supervisor.service.ts:1060 — a trigger launches an agent (params: { trigger, agent })
   | "trigger_skill_missing" // supervisor.service.ts:1070 — a trigger's skills were not found (params: { trigger, skills } — comma-joined names)
+  | "skill_outside_repo" // supervisor.service.ts — skills a prompt goes without: their SKILL.md is a symlink out of the repository (params: { skills } — comma-joined names)
   | "trigger_agent_launch_failed" // supervisor.service.ts:1101 — a trigger failed to launch its agent (params: { trigger, reason, reasonCode?, reasonParams? } — the failure's own ApiErrorCode and its params as JSON, so the UI words `reason` too)
   | "session_dormant_merged" // supervisor.service.ts:1496 — merged session, reopen to continue (params: none)
   | "session_dormant_inactive" // supervisor.service.ts:1497 — inactive session, message to resume (params: none)
@@ -326,6 +327,7 @@ export const NOTICE_CODES = [
   "skill_added_by_trigger",
   "trigger_launches_agent",
   "trigger_skill_missing",
+  "skill_outside_repo",
   "trigger_agent_launch_failed",
   "session_dormant_merged",
   "session_dormant_inactive",
@@ -672,6 +674,7 @@ export type ManagementRejectionCode =
   | "schedule_timezone_invalid" // a time zone Intl does not know (params: { value })
   | "schedule_project_unknown" // apps/api schedules — a projectId not in the local registry (params: { value })
   | "schedule_skill_unknown" // apps/api schedules — skill names that resolve nowhere (params: { value } — comma-joined names)
+  | "schedule_skill_outside" // apps/api schedules — skills whose SKILL.md is a symlink out of the repository (params: { value } — comma-joined names)
   | "schedule_at_past" // apps/api schedules — a «once» whose date and time has already passed, on create, reschedule or resume (params: { value })
   | "schedule_run_no_result" // apps/api schedules — a reaction on a run that did not finish with a result (params: none)
   // parseManagementReply — the block never parsed as JSON:
@@ -757,6 +760,7 @@ export const MANAGEMENT_REJECTION_CODES = [
   "schedule_timezone_invalid",
   "schedule_project_unknown",
   "schedule_skill_unknown",
+  "schedule_skill_outside",
   "schedule_at_past",
   "schedule_run_no_result",
   "block_unreadable",

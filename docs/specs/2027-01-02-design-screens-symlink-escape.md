@@ -55,9 +55,9 @@ the other `readFile` calls and git reads of the api that take a path inside a ch
 | `baseDoc`, `sessionDoc` of a retired worktree, `projectWorktreeSetup`, `advice.service.ts`, `mcp.service.ts` → `showFile`, `filesAt` | a card (documents), settings and the setup advice on this machine | git gives a link's own text, not its target's |
 | `diff`: «Ревізор» | the model | git gives a link's own text, for an untracked link too (`--no-index`, checked with git 2.54) |
 | `PortGuideService.gather`: manifests, `.env*` | names and hosts to look for in a guide | does not carry out the file's content |
-| `readMcpFile`, the preview's `readConfig`, `readWorktreeConfig` | settings, processes started on this machine; the parse error of an invalid `worktree.json` also goes into the agent's prompt | not into a card, the cloud or a branch |
+| `readMcpFile`, the preview's `readConfig`, `readWorktreeConfig` | settings, processes started on this machine; the parse error of an invalid `worktree.json` also went into the agent's prompt | not into a card, the cloud or a branch; the error is closed by [the same task](./2027-01-02-skill-and-config-symlink-escape.md) |
 | `readSkillDir`: skill import | the editor; the cloud after «Зберегти» | left as it is: the operator picks the folder and sees the text before saving |
-| `readRepoSkill` (a repository's `SKILL.md`), `readProjectSetupFiles` (`.kermanych/worktree.json`) | the agent's prompt, so the model provider | **left open**, reported as a finding |
+| `readRepoSkill` (a repository's `SKILL.md`), `readProjectSetupFiles` (`.kermanych/worktree.json`) | the agent's prompt, so the model provider | left open here; closed by [its own task](./2027-01-02-skill-and-config-symlink-escape.md) |
 | `report_qa_result`'s `screenshot` | the card gets the path only | does not carry it out |
 | `markedScreens` → `sessionShot`, pull request evidence → `readShot` | a card, the Git host | read from Kermanych's own store, not the repository |
 | Jira and Plane `upload` | the tracker | files the operator attached to the conversation, not the repository |

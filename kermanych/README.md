@@ -2992,7 +2992,9 @@ the agent starts, and clean it up before it is removed (spec:
 `docs/specs/2026-12-02-worktree-setup.md`). Without the file nothing changes.
 
 - **The config is a file in the repository, `.kermanych/worktree.json`**, read from the worktree
-  itself, so it travels with the branch like `preview.json`. Kermanych's own:
+  itself, so it travels with the branch like `preview.json`. When either file is a symlink out of the
+  repository, its text is not given to an agent: the setup card's agent is told there is none, and the
+  error of an invalid one does not quote it. Its commands still run. Kermanych's own:
 
   ```json
   { "setup": "cd kermanych && pnpm install" }
@@ -4389,7 +4391,11 @@ places:
 | the Kermanych library (user, project and workspace rows plus the defaults) | as a library the model picks from | no |
 
 A skill **assigned** in «Агенти» or «Тригери» is pasted into the agent's instruction. A
-repository skill with the same name always wins over a library skill.
+repository skill with the same name always wins over a library skill. When its `SKILL.md` is really a
+symlink out of the repository (the file or its folder; for a multi-repo session, out of that one
+repository), Kermanych does not add its text to the prompt and gives no library text instead: the
+session's log, the «Розклад» run and the settings say why. A link that stays in the repository works,
+and the harness still follows either one itself.
 
 - **Import from disk.** «Імпортувати з диска…» lists the skills in the four home folders on this
   machine. «Інша тека…» browses any folder, hidden ones included, and takes either one skill

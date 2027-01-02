@@ -116,6 +116,7 @@ export type ScheduleRunReason =
   | "project_unbound" // the project has no repository on this machine
   | "project_missing" // the project is gone
   | "skill_missing" // a named skill no longer resolves
+  | "skill_outside" // a named skill's SKILL.md is a symlink out of the repository (docs/specs/2027-01-02-skill-and-config-symlink-escape.md)
   | "launch_failed"
   | "run_failed"
   | "timeout" // «Посіпака»'s time cap
